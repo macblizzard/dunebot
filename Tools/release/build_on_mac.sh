@@ -74,8 +74,13 @@ IOS_APP=$(find build/DuneMobile.xcarchive/Products/Applications -maxdepth 1 -nam
 test -n "$IOS_APP" || { echo "no .app in the archive"; exit 1; }
 rm -rf Payload && mkdir -p Payload
 cp -R "$IOS_APP" Payload/
-# Same reason as the Mac: the directory inside the IPA is what an installer shows.
-mv "Payload/$(basename "$IOS_APP")" "Payload/$PRODUCT.app"
+# Same reason as the Mac: the directory inside the IPA is what an installer shows. When the build
+# already produced the product's name (PRODUCT_NAME == the shipped name) the move is a rename onto
+# itself, which `mv` refuses with "Invalid argument" — so only move when the names actually differ.
+BUILT_APP="$(basename "$IOS_APP")"
+if [ "$BUILT_APP" != "$PRODUCT.app" ]; then
+  mv "Payload/$BUILT_APP" "Payload/$PRODUCT.app"
+fi
 codesign --force --deep --sign - "Payload/$PRODUCT.app" || echo "ad-hoc signing skipped"
 
 # Zip from the repository root, NOT from `dist` with `../Payload`. Zipping a path that climbs out of the
