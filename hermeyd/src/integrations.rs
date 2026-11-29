@@ -23,7 +23,7 @@
 //! account is returned: showing only the first made a second Gmail invisible and made Disconnect revoke
 //! whichever it happened to find.
 //!
-//! The key lives in `$HERMEY_HOME/.env` (`HERMEY_COMPOSIO_API_KEY`) — never the production managed env.
+//! The key lives in `$DUNE_HOME/.env` (`HERMEY_COMPOSIO_API_KEY`) — never the production managed env.
 
 use crate::routes::{require_device, AppState};
 use axum::extract::{Path, State};
@@ -39,7 +39,7 @@ type Fail = (StatusCode, Json<Value>);
 const API: &str = "https://backend.composio.dev/api/v3.1";
 const TIMEOUT_SECS: u64 = 20;
 const DEFAULT_USER: &str = "hermey-owner";
-const USER_AGENT: &str = "hermeyd/1.0";
+const USER_AGENT: &str = "duned/1.0";
 
 /// What the Integrations screen offers, in the order the app shows them.
 ///
@@ -89,7 +89,7 @@ fn env_or_file(name: &str, text: &str) -> String {
 fn composio(st: &AppState) -> &'static Composio {
     static CLIENT: OnceLock<Composio> = OnceLock::new();
     CLIENT.get_or_init(|| {
-        // `host_env` owns the location: `HERMEY_HOME/.env` first, then the engine home's own, then
+        // `host_env` owns the location: `DUNE_HOME/.env` first, then the engine home's own, then
         // its parent. A missing file is an empty text, which `env_or_file` already models.
         let env_text = crate::host_env::read_text(&st.engine_home);
         let user = env_or_file("HERMEY_COMPOSIO_USER_ID", &env_text);
@@ -577,10 +577,10 @@ pub async fn run(
         .map_err(|e| bad(StatusCode::CONFLICT, e))
 }
 
-/// Kept for callers that resolve the key file path themselves (the bridge uses /etc/hermey).
+/// Kept for callers that resolve the key file path themselves (the bridge uses /etc/dune).
 #[allow(dead_code)]
 fn key_file() -> &'static FsPath {
-    FsPath::new("/etc/hermey/composio.key")
+    FsPath::new("/etc/dune/composio.key")
 }
 
 // ---------------------------------------------------------------------------------------------

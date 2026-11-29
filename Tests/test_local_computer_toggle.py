@@ -80,7 +80,7 @@ class LocalComputerPrototype(unittest.TestCase):
         self.assertIn('http://127.0.0.1:8788', cli)          # hermeyd, not the retired bridge's 8787
         self.assertIn('HERMES_BRIDGE_URL', cli)             # a bridge host still works, by override
         self.assertIn('Authorization', cli)                 # the route needs a bearer
-        self.assertIn('HERMEYD_LOCAL_TOKEN_FILE', cli)      # …read from the service, never hardcoded
+        self.assertIn('DUNED_LOCAL_TOKEN_FILE', cli)      # …read from the service, never hardcoded
         self.assertIn('"/v1/local-computers"', cli)
         self.assertIn('args.command[1:] if args.command and args.command[0] == "--"', cli)
         self.assertIn('base64.b64decode(result.get("stdout", ""))', cli)

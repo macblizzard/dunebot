@@ -698,7 +698,7 @@ mod tests {
         assert_eq!(error.0, StatusCode::UNPROCESSABLE_ENTITY);
 
         // And the folders themselves stay the boundary: outside them it is a refusal, whoever asks.
-        let error = fetch(&st, Some("jason"), Some("@file:../hermeyd/bridge.db")).await.unwrap_err();
+        let error = fetch(&st, Some("jason"), Some("@file:../duned/bridge.db")).await.unwrap_err();
         assert_eq!(error.0, StatusCode::UNPROCESSABLE_ENTITY);
 
         let _ = std::fs::remove_dir_all(&dir);

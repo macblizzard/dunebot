@@ -57,7 +57,7 @@ pub const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
 
 /// Where logs land. Overridable so a scratch host, a test or a non-standard install can move it
 /// without moving the code; production is the service's own convention, `/var/log/hermey`.
-const DEFAULT_LOG_DIR: &str = "/var/log/hermey";
+const DEFAULT_LOG_DIR: &str = "/var/log/dune";
 
 /// The file mode: root writes it, root's group may read it, nothing else can.
 const FILE_MODE: u32 = 0o640;
@@ -146,7 +146,7 @@ fn now_secs() -> u64 {
 }
 
 fn log_dir() -> PathBuf {
-    std::env::var_os("HERMEYD_LOG_DIR")
+    std::env::var_os("DUNED_LOG_DIR")
         .map(PathBuf::from)
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| PathBuf::from(DEFAULT_LOG_DIR))
@@ -162,7 +162,7 @@ fn header_block(upload: &Upload, device_id: &str, saved_at: u64) -> String {
     out.push_str(&format!("# device: {}\n", one_line(&upload.device, "unnamed")));
     out.push_str(&format!("# device-id: {}\n", one_line(device_id, "unknown")));
     out.push_str(&format!(
-        "# app: Hermey {} (build {})\n",
+        "# app: Dunebot {} (build {})\n",
         one_line(&upload.app_version, "?"),
         one_line(&upload.app_build, "?")
     ));
@@ -351,7 +351,7 @@ mod tests {
             .map(|d| d.as_nanos())
             .unwrap_or(0);
         let dir = std::env::temp_dir().join(format!(
-            "hermeyd-clientlogs-{tag}-{}-{nanos}",
+            "duned-clientlogs-{tag}-{}-{nanos}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&dir);
@@ -391,7 +391,7 @@ mod tests {
         assert!(head.starts_with("# hermey client log\n"));
         assert!(head.contains("# device: Mo’s iPhone"));
         assert!(head.contains("# device-id: dev-42"));
-        assert!(head.contains("# app: Hermey 0.1.662 (build 662)"));
+        assert!(head.contains("# app: Dunebot 0.1.662 (build 662)"));
         assert!(head.contains("# os: iOS 18.2"));
         assert!(head.contains("# captured: 2025-11-24T16:00:00Z"));
         assert!(head.contains("# saved: 2025-11-26T02:17:36Z"));

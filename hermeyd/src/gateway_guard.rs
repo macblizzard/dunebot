@@ -32,7 +32,7 @@ pub struct Owner {
 /// What boot (or a spawn site) should do.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Decision {
-    /// No launcher was asked for (`HERMEYD_SPAWN_GATEWAY` is off): detection is informational.
+    /// No launcher was asked for (`DUNED_SPAWN_GATEWAY` is off): detection is informational.
     #[default]
     NotRequested,
     /// Nothing else owns the ticker: spawning one is safe.
@@ -67,7 +67,7 @@ pub fn truthy(value: Option<&str>) -> bool {
 
 /// Whether this process was configured to own a gateway/cron ticker.
 pub fn spawn_requested() -> bool {
-    truthy(std::env::var("HERMEYD_SPAWN_GATEWAY").ok().as_deref())
+    truthy(std::env::var("DUNED_SPAWN_GATEWAY").ok().as_deref())
 }
 
 /// The decision, with no I/O — the test suite pins this.
@@ -148,7 +148,7 @@ pub fn scan(proc_root: &Path, engine_home: &Path, self_pid: u32) -> Vec<Owner> {
 
 /// `scan`, but "I could not look" is `Err` instead of "nothing found".
 ///
-/// The difference matters only where the answer is *reported* (`hermeyd status`): an unreadable
+/// The difference matters only where the answer is *reported* (`duned status`): an unreadable
 /// `/proc` and a home nobody ticks are opposite facts, and a line that prints the second when the
 /// first is true is the kind of reassurance this service must not give. Boot keeps using [`scan`],
 /// where nothing can be proven and nothing is claimed either way.
@@ -217,7 +217,7 @@ pub fn refusal_message(engine_home: &Path, owners: &[Owner]) -> String {
     }
     out.push_str(
         "\n  what to do: the process above is already ticking this cron store, so a second one \
-         would fire every routine twice. Leave it running and set HERMEYD_SPAWN_GATEWAY=0, or \
+         would fire every routine twice. Leave it running and set DUNED_SPAWN_GATEWAY=0, or \
          stop it first (systemctl --user stop hermes-gateway) if this service is meant to own the \
          ticker. Nothing was killed.",
     );
@@ -229,7 +229,7 @@ pub fn refusal_message(engine_home: &Path, owners: &[Owner]) -> String {
 pub fn detected_line(engine_home: &Path, owners: &[Owner]) -> String {
     let pids: Vec<String> = owners.iter().map(|o| o.pid.to_string()).collect();
     format!(
-        "gateway: {} already owns {} (pid {}); hermeyd is not spawning one (HERMEYD_SPAWN_GATEWAY is off)",
+        "gateway: {} already owns {} (pid {}); duned is not spawning one (DUNED_SPAWN_GATEWAY is off)",
         if owners.len() == 1 { "a gateway" } else { "gateways" },
         engine_home.display(),
         pids.join(",")
@@ -237,7 +237,7 @@ pub fn detected_line(engine_home: &Path, owners: &[Owner]) -> String {
 }
 
 // ---------------------------------------------------------------------------------------------
-// What `hermeyd status` prints
+// What `duned status` prints
 // ---------------------------------------------------------------------------------------------
 
 /// The severity of one reported line. Its own type so the wording can be unit-tested in this
@@ -272,16 +272,16 @@ pub struct Status {
 /// The `status` answer, from the scan's result — no I/O, so every combination is testable.
 ///
 /// The wording rule this replaces: `status` used to call `evaluate(home, true)`, i.e. it asked what a
-/// *spawning* process would decide, on a host where `HERMEYD_SPAWN_GATEWAY` is off and nothing was
+/// *spawning* process would decide, on a host where `DUNED_SPAWN_GATEWAY` is off and nothing was
 /// ever asked to spawn. It then printed "refused … must not spawn a second ticker" at a service that
 /// had not attempted anything. Five cases, five honest sentences:
 ///
 /// | spawning | another gateway | line |
 /// |---|---|---|
-/// | off | yes | `ok` — one gateway owns the ticker; expected, hermeyd does not spawn one |
+/// | off | yes | `ok` — one gateway owns the ticker; expected, duned does not spawn one |
 /// | off | no  | `warn` — nothing ticks the cron store, so routines will not fire |
-/// | on  | yes | `warn` — hermeyd will not spawn a duplicate |
-/// | on  | no  | `ok` — hermeyd would spawn one |
+/// | on  | yes | `warn` — duned will not spawn a duplicate |
+/// | on  | no  | `ok` — duned would spawn one |
 /// | —   | cannot look | `fail` |
 pub fn status(engine_home: &Path, spawn_requested: bool, found: Result<Vec<Owner>, String>) -> Status {
     let home = engine_home.display();
@@ -304,8 +304,8 @@ pub fn status(engine_home: &Path, spawn_requested: bool, found: Result<Vec<Owner
         Decision::NotRequested if !owners.is_empty() => Status {
             verdict: Verdict::Ok,
             detail: format!(
-                "one gateway owns the ticker (pid {}) — expected; hermeyd does not spawn one \
-                 (HERMEYD_SPAWN_GATEWAY is off in this shell)",
+                "one gateway owns the ticker (pid {}) — expected; duned does not spawn one \
+                 (DUNED_SPAWN_GATEWAY is off in this shell)",
                 pids.join(",")
             ),
             owners,
@@ -314,14 +314,14 @@ pub fn status(engine_home: &Path, spawn_requested: bool, found: Result<Vec<Owner
             verdict: Verdict::Warn,
             detail: format!(
                 "no gateway ticks {home} — routines will not fire; start one, or set \
-                 HERMEYD_SPAWN_GATEWAY=1 and let hermeyd spawn it"
+                 DUNED_SPAWN_GATEWAY=1 and let duned spawn it"
             ),
             owners: Vec::new(),
         },
         Decision::Clear => Status {
             verdict: Verdict::Ok,
             detail: format!(
-                "nothing owns {home} and HERMEYD_SPAWN_GATEWAY is on — hermeyd would spawn one \
+                "nothing owns {home} and DUNED_SPAWN_GATEWAY is on — duned would spawn one \
                  (it has not, yet)"
             ),
             owners: Vec::new(),
@@ -330,7 +330,7 @@ pub fn status(engine_home: &Path, spawn_requested: bool, found: Result<Vec<Owner
             verdict: Verdict::Warn,
             detail: format!(
                 "{} other gateway process{} already tick{} {home} (pid {}); spawning is enabled, so \
-                 hermeyd will not spawn a duplicate",
+                 duned will not spawn a duplicate",
                 owners.len(),
                 if one_owner { "" } else { "es" },
                 if one_owner { "s" } else { "" },
@@ -379,7 +379,7 @@ mod tests {
             .map(|d| d.as_nanos())
             .unwrap_or(0);
         let dir = std::env::temp_dir().join(format!(
-            "hermeyd-gateway-{tag}-{}-{nanos}",
+            "duned-gateway-{tag}-{}-{nanos}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&dir);
@@ -574,7 +574,7 @@ mod tests {
         assert!(!decision.refused());
         let line = detected_line(&engine, &owners);
         assert!(line.contains("pid 9"), "{line}");
-        assert!(line.contains("HERMEYD_SPAWN_GATEWAY is off"), "{line}");
+        assert!(line.contains("DUNED_SPAWN_GATEWAY is off"), "{line}");
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -624,7 +624,7 @@ mod tests {
             reported.detail
         );
         assert!(reported.detail.contains("expected"), "{}", reported.detail);
-        assert!(reported.detail.contains("hermeyd does not spawn one"), "{}", reported.detail);
+        assert!(reported.detail.contains("duned does not spawn one"), "{}", reported.detail);
         assert!(
             !reported.detail.contains("refused"),
             "nothing was refused: {}",
@@ -662,16 +662,16 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// Spawning enabled, nothing there: hermeyd *would* spawn one, and the line has to say which of
+    /// Spawning enabled, nothing there: duned *would* spawn one, and the line has to say which of
     /// the two things is true rather than leave it ambiguous.
     #[test]
-    fn status_says_hermeyd_would_spawn_when_spawning_is_enabled_and_nothing_owns_it() {
+    fn status_says_duned_would_spawn_when_spawning_is_enabled_and_nothing_owns_it() {
         let root = scratch("status-clear");
         let engine = engine_dir(&root);
 
         let reported = status(&engine, true, Ok(Vec::new()));
         assert_eq!(reported.verdict, Verdict::Ok, "{reported:?}");
-        assert!(reported.detail.contains("hermeyd would spawn one"), "{}", reported.detail);
+        assert!(reported.detail.contains("duned would spawn one"), "{}", reported.detail);
         assert!(reported.detail.contains("it has not, yet"), "{}", reported.detail);
         assert!(reported.owners.is_empty());
         let _ = std::fs::remove_dir_all(&root);

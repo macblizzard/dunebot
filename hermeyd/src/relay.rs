@@ -186,7 +186,7 @@ pub const SERVER_REQUEST_METHODS: &[&str] =
 /// Whether an engine→app server request may travel.
 ///
 /// `SERVER_REQUEST_METHODS` is the *retired bridge's* client capability set — six methods. The shipping
-/// Hermey apps answer more than that: theme cards (`theme.pick`, `theme.apply`), onboarding `setup_beat`,
+/// Dunebot apps answer more than that: theme cards (`theme.pick`, `theme.apply`), onboarding `setup_beat`,
 /// previews, tours, window reads and `vault.save_login`. Gating on the six does not protect anything — the
 /// request comes from the engine, which is trusted — it silently disables those features, because the app
 /// never sees the request it would have answered. So: known methods pass, and any other well-formed method
@@ -2759,14 +2759,14 @@ mod tests {
         let rewritten = inspect_engine_text(&state, &raw).expect("an oversized frame is trimmed");
         assert!(rewritten.len() <= history::MAX_RELAY_BYTES);
         let trimmed: Value = serde_json::from_str(&rewritten).unwrap();
-        assert!(trimmed["_hermeyd_trimmed"]["field"].is_string());
+        assert!(trimmed["_duned_trimmed"]["field"].is_string());
         assert!(trimmed["params"]["type"] == json!("tool.output"));
     }
 
     /// A state with a real audit file, so the wiring (not just `AuditLog::emit`) is exercised.
     fn audited_state(tag: &str) -> (ConnectionState, Arc<AuditLog>, std::path::PathBuf) {
         let dir = std::env::temp_dir().join(format!(
-            "hermeyd-relay-audit-{tag}-{}-{}",
+            "duned-relay-audit-{tag}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

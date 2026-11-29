@@ -107,6 +107,6 @@ If the file is one the owner should read *in* the app rather than download, keep
 
 ## Requirements
 
-The service is at `@@API@@`; the bearer is `$HERMEYD_LOCAL_TOKEN`, or the contents of
+The service is at `@@API@@`; the bearer is `$DUNED_LOCAL_TOKEN`, or the contents of
 `@@TOKEN_FILE@@` when that is unset. If it is unreachable or answers 401, say so plainly — do not
 retry in a loop and do not claim a file was delivered.

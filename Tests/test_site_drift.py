@@ -18,16 +18,16 @@ class AssetUrls(unittest.TestCase):
         single-quoted JS literal. A scrape that stops only at whitespace, `"` and `<` swallows the
         quote and the comma after it, and then probes a URL no browser ever requests.
         """
-        page = """fetch('https://macblizzard.github.io/hermey-downloads/altstore.json', {cache: 'no-store'})"""
+        page = """fetch('https://macblizzard.github.io/dunebot-downloads/altstore.json', {cache: 'no-store'})"""
         self.assertEqual(check_drift.asset_urls(page),
-                         ["https://macblizzard.github.io/hermey-downloads/altstore.json"])
+                         ["https://macblizzard.github.io/dunebot-downloads/altstore.json"])
 
     def test_it_reads_html_and_markdown_forms_too(self):
-        text = ('<a href="https://macblizzard.github.io/hermey-downloads/Hermey-macOS-0.1.580.dmg">x</a>\n'
-                "[feed](https://macblizzard.github.io/hermey-downloads/appcast.xml).\n")
+        text = ('<a href="https://macblizzard.github.io/dunebot-downloads/Dunebot-macOS-0.1.580.dmg">x</a>\n'
+                "[feed](https://macblizzard.github.io/dunebot-downloads/appcast.xml).\n")
         self.assertEqual(check_drift.asset_urls(text),
-                         ["https://macblizzard.github.io/hermey-downloads/Hermey-macOS-0.1.580.dmg",
-                          "https://macblizzard.github.io/hermey-downloads/appcast.xml"])
+                         ["https://macblizzard.github.io/dunebot-downloads/Dunebot-macOS-0.1.580.dmg",
+                          "https://macblizzard.github.io/dunebot-downloads/appcast.xml"])
 
     def test_other_hosts_are_ignored(self):
         self.assertEqual(check_drift.asset_urls("https://example.com/x.dmg"), [])

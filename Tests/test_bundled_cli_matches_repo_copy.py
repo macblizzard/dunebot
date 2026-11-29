@@ -28,7 +28,7 @@ class BundledCliMatchesRepoCopy(unittest.TestCase):
 
     def test_the_bundled_cli_knows_the_local_bearer(self):
         text = BUNDLED_CLI.read_text(encoding="utf-8")
-        for needle in ("HERMEYD_LOCAL_TOKEN", "HERMEYD_LOCAL_TOKEN_FILE", "8788"):
+        for needle in ("DUNED_LOCAL_TOKEN", "DUNED_LOCAL_TOKEN_FILE", "8788"):
             self.assertIn(needle, text, f"the bundled CLI lost {needle} — it cannot authenticate")
 
 

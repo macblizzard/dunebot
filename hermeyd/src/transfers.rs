@@ -10,14 +10,14 @@
 //!  "session_id": "d8cff42a", "text": "…", "at": 1794769942.7180102}
 //! ```
 //!
-//! That is not where this service keeps its own state. It reads `$HERMEY_HOME/bridge.db` while the
+//! That is not where this service keeps its own state. It reads `$DUNE_HOME/bridge.db` while the
 //! bridge read `HERMES_BRIDGE_DB` — on a host that ran the bridge first those are different
-//! directories (`/var/lib/hermey` vs `var/hermeyd`), and the old reader looked for `transfers.jsonl`
+//! directories (`/var/lib/hermey` vs `var/duned`), and the old reader looked for `transfers.jsonl`
 //! under `engine_home.parent()`, which matched neither name nor place. The page was empty on a host
 //! with 41 real exchanges in it.
 //!
 //! So the reader now searches every layout that has been seen in the field (the bridge's state dir,
-//! this service's home, the engine home, the user's `~/.hermey`, `/var/lib/hermey`), under both the
+//! this service's home, the engine home, the user's `~/.dune`, `/var/lib/hermey`), under both the
 //! Python filename and the old Rust one, and reads the newest non-empty match. A zero-byte file — a
 //! producer that has just created it — never hides a populated one. Which file was chosen is logged
 //! once (and again if it changes), so an empty page can be told from an empty file.
@@ -67,9 +67,9 @@ const MAX_TEXT_CHARS: usize = 2000;
 
 /// Every directory the records file has plausibly lived in, best-known first.
 ///
-/// `attachments_dir` is built by `main` as `$HERMEY_HOME/attachments`, and `$HERMEY_HOME/bridge.db`
+/// `attachments_dir` is built by `main` as `$DUNE_HOME/attachments`, and `$DUNE_HOME/bridge.db`
 /// is this service's own state dir — the same layout the bridge used when it fell back to
-/// `~/.hermey`. The bridge-specific variables come from hosts that point the bridge at a shared
+/// `~/.dune`. The bridge-specific variables come from hosts that point the bridge at a shared
 /// state directory (this one uses `HERMES_BRIDGE_DB=/var/lib/hermey/bridge.db`), which is exactly
 /// the file with history in it.
 fn candidate_dirs(st: &AppState) -> Vec<PathBuf> {
@@ -92,7 +92,7 @@ fn candidate_dirs(st: &AppState) -> Vec<PathBuf> {
     if let Some(attachments) = st.attachments_dir.parent() {
         push(attachments.to_path_buf());
     }
-    if let Some(dir) = std::env::var_os("HERMEY_HOME") {
+    if let Some(dir) = std::env::var_os("DUNE_HOME") {
         push(PathBuf::from(dir));
     }
     // The engine home and its parent: the old reader's guess, still worth a look on a development
@@ -102,7 +102,7 @@ fn candidate_dirs(st: &AppState) -> Vec<PathBuf> {
     }
     push(st.engine_home.clone());
     if let Some(home) = std::env::var_os("HOME") {
-        push(PathBuf::from(home).join(".hermey"));
+        push(PathBuf::from(home).join(".dune"));
     }
     // The Debian service install's state directory (`StateDirectory=hermey`): what this host
     // actually ran the bridge under.
@@ -399,7 +399,7 @@ mod tests {
     fn fixture(name: &str, lines: &[&str]) -> (PathBuf, PathBuf) {
         static COUNTER: AtomicU64 = AtomicU64::new(0);
         let dir = std::env::temp_dir().join(format!(
-            "hermeyd-transfers-{}-{}-{}",
+            "duned-transfers-{}-{}-{}",
             std::process::id(),
             name,
             COUNTER.fetch_add(1, Ordering::Relaxed)
@@ -490,7 +490,7 @@ mod tests {
     #[test]
     fn a_missing_file_is_empty_not_an_error() {
         let dir =
-            std::env::temp_dir().join(format!("hermeyd-transfers-missing-{}", std::process::id()));
+            std::env::temp_dir().join(format!("duned-transfers-missing-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join(BRIDGE_FILENAME);
         assert!(!path.exists());
@@ -651,7 +651,7 @@ mod tests {
     fn scratch_dir(tag: &str) -> PathBuf {
         static COUNTER: AtomicU64 = AtomicU64::new(0);
         let dir = std::env::temp_dir().join(format!(
-            "hermeyd-transfers-writer-{}-{}-{}",
+            "duned-transfers-writer-{}-{}-{}",
             std::process::id(),
             tag,
             COUNTER.fetch_add(1, Ordering::Relaxed)

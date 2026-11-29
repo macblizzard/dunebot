@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Attachment contract + abuse test for hermeyd.
+# Attachment contract + abuse test for duned.
 # Happy path AND the four things that must fail: no auth, cross-device read, path traversal in the
 # filename, oversized body. Byte integrity is proven by SHA-256, not by "it returned 200".
 set -uo pipefail
 
-BASE="http://127.0.0.1:${HERMEYD_PORT:-8788}"
+BASE="http://127.0.0.1:${DUNED_PORT:-8788}"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 fails=0
 
@@ -33,7 +33,7 @@ ACCESS_A="$ACCESS"   # owner of everything uploaded below; later pairings must n
 [ -n "${ACCESS:-}" ] && pass "device A paired + token" || { fail "pair A" "no token"; exit 1; }
 
 # --- upload a known payload ---
-printf 'hermey attachment payload — 0123456789\n' > "$TMP/payload.txt"
+printf 'dunebot attachment payload — 0123456789\n' > "$TMP/payload.txt"
 LOCAL_SHA=$(sha256sum "$TMP/payload.txt" | awk '{print $1}')
 s=$(http -X POST "$BASE/v1/attachments" \
       -H "Authorization: Bearer $ACCESS" \

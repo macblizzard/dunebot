@@ -1,9 +1,9 @@
 //! The service's own next version: `GET /v1/update` reports, `POST /v1/update` installs.
 //!
-//! `hermeyd` is the one process on a host that can rebuild itself without touching anything else:
+//! `duned` is the one process on a host that can rebuild itself without touching anything else:
 //! it is a single static binary whose previous build is two `rename` calls away. So this module
 //! does exactly that and nothing more — it never runs the installer, never touches the engine,
-//! never writes outside `/opt/hermey` and the state directory, and never downloads anything a
+//! never writes outside `/opt/dune` and the state directory, and never downloads anything a
 //! checksum does not vouch for.
 //!
 //! ## The two answers
@@ -11,7 +11,7 @@
 //! ```json
 //! GET  /v1/update
 //! {"current":"0.3.9","latest":"0.4.0","available":true,
-//!  "notes_url":"https://github.com/macblizzard/hermey/releases/tag/hermeyd-v0.4.0",
+//!  "notes_url":"https://github.com/macblizzard/hermey/releases/tag/duned-v0.4.0",
 //!  "checked_at":1795222533.13,"can_self_update":true,"arch":"linux-x86_64",
 //!  "last_update":{"target":"0.4.0","previous":"0.3.9","state":"healthy",
 //!                 "attempts":1,"started_at":1795222533.1}}
@@ -19,20 +19,20 @@
 //! POST /v1/update                                        → 202 {"target":"0.4.0"}
 //! ```
 //!
-//! `latest` is the newest published `hermeyd-v*` release of `macblizzard/hermey`, read from the
+//! `latest` is the newest published `duned-v*` release of `macblizzard/hermey`, read from the
 //! GitHub API and cached for [`CACHE_SECONDS`]. A host with no route to GitHub answers **unknown**
 //! (`latest: null`, an `error` string, `available: false`) — never a version it invented; an
 //! update check that guesses is worse than one that says it could not tell.
 //!
 //! ## The install, in order
 //!
-//! 1. download `<base>/<tag>/hermeyd-<platform>` and `<base>/<tag>/SHA256SUMS`;
+//! 1. download `<base>/<tag>/duned-<platform>` and `<base>/<tag>/SHA256SUMS`;
 //! 2. look the asset's digest up in `SHA256SUMS` (no entry = refuse) and compare it to the bytes;
 //!    a mismatch deletes the download and installs nothing;
 //! 3. write [`STATE_FILE`] as `pending` — before anything is swapped, because the record *is* the
 //!    rollback mechanism: a boot that runs the new build must find it, and a write that fails
 //!    refuses the swap rather than leaving the new binary on disk with nothing to roll back to;
-//! 4. copy the running binary to `hermeyd.prev` beside it;
+//! 4. copy the running binary to `duned.prev` beside it;
 //! 5. `rename` the verified download over the binary (atomic on one filesystem — which is why the
 //!    staged file is written next to the binary, not in the state dir);
 //! 6. audit, and `exit(0)`. `Restart=always` brings the new build up.
@@ -43,13 +43,13 @@
 //! is the whole of it:
 //!
 //! * a boot that finds `pending` **and** is running `target` increments `attempts`;
-//! * at [`MAX_ATTEMPTS`] the service copies `hermeyd.prev` over the binary, marks `rolled-back`,
+//! * at [`MAX_ATTEMPTS`] the service copies `duned.prev` over the binary, marks `rolled-back`,
 //!   audits, and exits so systemd starts the previous build again. Every step is `fs::copy` +
 //!   `rename`; a host with no outbound access rolls back exactly as well as one with it;
 //! * the first boot after the install is attempt 1 and serves normally. A build that crashes or
 //!   never binds comes back as attempt 2 and is replaced. That is "fails to start", tested;
 //! * once the service has served for [`HEALTHY_SECONDS`], `pending` flips to `healthy` and
-//!   `hermeyd.prev` is kept for the next update.
+//!   `duned.prev` is kept for the next update.
 //!
 //! A rollback is not retried until the owner presses again: `rolled-back` is terminal, and the
 //! old binary booting with a record that names *it* as `previous` does nothing at all.
@@ -70,7 +70,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 // ---- the release feed ----------------------------------------------------------------
 
-/// The newest `hermeyd-v*` release, cached. Six hours is a check per working day: a version that
+/// The newest `duned-v*` release, cached. Six hours is a check per working day: a version that
 /// shipped this morning is still news this afternoon, and a phone that relaunches five times in
 /// ten minutes must not ask GitHub five times.
 pub const CACHE_SECONDS: f64 = 6.0 * 60.0 * 60.0;
@@ -85,17 +85,17 @@ pub const FAILURE_SECONDS: f64 = 60.0;
 /// way for the same reason.
 pub const RELEASES_API: &str = "https://api.github.com/repos/macblizzard/hermey/releases?per_page=40";
 
-/// Where the assets live. Overridable (`HERMEYD_UPDATE_BASE`) so a mirror — or a test's own
+/// Where the assets live. Overridable (`DUNED_UPDATE_BASE`) so a mirror — or a test's own
 /// listener — can serve them; the default is what `setup/install.sh` downloads from.
 pub const DOWNLOAD_BASE: &str = "https://github.com/macblizzard/hermey/releases/download";
 
 /// The release tag series this service publishes under, and the one the installer reads.
-const TAG_PREFIX: &str = "hermeyd-v";
+const TAG_PREFIX: &str = "duned-v";
 
-/// The file names beside the binary. `hermeyd.new` is written only after a download verifies, and
+/// The file names beside the binary. `duned.new` is written only after a download verifies, and
 /// lives beside the binary so the final `rename` cannot cross a filesystem boundary.
-pub const PREV_FILE: &str = "hermeyd.prev";
-pub const STAGED_FILE: &str = "hermeyd.new";
+pub const PREV_FILE: &str = "duned.prev";
+pub const STAGED_FILE: &str = "duned.new";
 
 /// The state record, in the service state directory (beside `bridge.db`, `audit.jsonl`).
 pub const STATE_FILE: &str = "update-state.json";
@@ -119,7 +119,7 @@ pub const PENDING: &str = "pending";
 pub const HEALTHY: &str = "healthy";
 pub const ROLLED_BACK: &str = "rolled-back";
 
-/// A verified asset is ~15 MB; anything past this is not a hermeyd binary.
+/// A verified asset is ~15 MB; anything past this is not a duned binary.
 const MAX_ASSET_BYTES: usize = 64 * 1024 * 1024;
 
 /// One update at a time per process. Every request that arrives while a download is running gets a
@@ -184,8 +184,8 @@ fn http_client() -> reqwest::Client {
 /// The release asset for a platform, or `None` when this service publishes nothing for it.
 ///
 /// One place, mirroring `setup/install.sh:detect_target()` and the release workflow's matrix:
-/// `hermeyd-linux-x86_64`, `hermeyd-linux-aarch64`, `hermeyd-darwin-arm64`,
-/// `hermeyd-darwin-x86_64`. A second naming scheme is how a self-update 404s on exactly one arch.
+/// `duned-linux-x86_64`, `duned-linux-aarch64`, `duned-darwin-arm64`,
+/// `duned-darwin-x86_64`. A second naming scheme is how a self-update 404s on exactly one arch.
 pub fn asset_for(os: &str, arch: &str) -> Option<String> {
     let platform = match (os, arch) {
         ("linux", "x86_64") => "linux-x86_64",
@@ -194,14 +194,14 @@ pub fn asset_for(os: &str, arch: &str) -> Option<String> {
         ("macos", "x86_64") => "darwin-x86_64",
         _ => return None,
     };
-    Some(format!("hermeyd-{platform}"))
+    Some(format!("duned-{platform}"))
 }
 
 /// What `GET /v1/update` reports as `arch`: the asset without the binary's name (`linux-x86_64`),
 /// or `unknown` on a platform with no published build.
 fn arch_label(asset: &str) -> String {
     asset
-        .strip_prefix("hermeyd-")
+        .strip_prefix("duned-")
         .unwrap_or(asset)
         .to_string()
 }
@@ -213,7 +213,7 @@ fn writable_dir(dir: Option<&Path>) -> bool {
     if !dir.is_dir() {
         return false;
     }
-    let probe = dir.join(format!(".hermeyd-writable-{}", std::process::id()));
+    let probe = dir.join(format!(".duned-writable-{}", std::process::id()));
     match std::fs::OpenOptions::new().write(true).create_new(true).open(&probe) {
         Ok(_) => {
             let _ = std::fs::remove_file(&probe);
@@ -231,10 +231,10 @@ fn writable_dir(dir: Option<&Path>) -> bool {
 /// verification and the `rename` is how an update lands somewhere nobody expected.
 #[derive(Clone, Debug)]
 pub struct Config {
-    /// The binary to replace — the running one, unless `HERMEYD_UPDATE_BIN` says otherwise.
+    /// The binary to replace — the running one, unless `DUNED_UPDATE_BIN` says otherwise.
     pub bin: PathBuf,
     pub state_dir: PathBuf,
-    /// `hermeyd-linux-x86_64` and friends; empty on a platform with no published build.
+    /// `duned-linux-x86_64` and friends; empty on a platform with no published build.
     pub asset: String,
     pub api: String,
     pub base: String,
@@ -244,17 +244,17 @@ pub struct Config {
 impl Config {
     /// The service as it is running now.
     pub fn resolve(state_dir: &Path) -> Config {
-        let bin = std::env::var("HERMEYD_UPDATE_BIN")
+        let bin = std::env::var("DUNED_UPDATE_BIN")
             .ok()
             .filter(|v| !v.trim().is_empty())
             .map(PathBuf::from)
             .or_else(|| std::env::current_exe().ok())
-            .unwrap_or_else(|| PathBuf::from("/opt/hermey/bin/hermeyd"));
+            .unwrap_or_else(|| PathBuf::from("/opt/dune/bin/duned"));
         let asset = asset_for(std::env::consts::OS, std::env::consts::ARCH).unwrap_or_default();
         // An operator can turn this off for a host that is managed some other way (a package, a
         // fleet tool). Off means off: no download, no 202, and `can_self_update: false` so the
         // apps draw no row at all.
-        let enabled = std::env::var("HERMEYD_SELF_UPDATE")
+        let enabled = std::env::var("DUNED_SELF_UPDATE")
             .map(|v| {
                 !matches!(
                     v.trim().to_ascii_lowercase().as_str(),
@@ -266,8 +266,8 @@ impl Config {
             bin,
             state_dir: state_dir.to_path_buf(),
             asset,
-            api: std::env::var("HERMEYD_UPDATE_API").unwrap_or_else(|_| RELEASES_API.to_string()),
-            base: std::env::var("HERMEYD_UPDATE_BASE")
+            api: std::env::var("DUNED_UPDATE_API").unwrap_or_else(|_| RELEASES_API.to_string()),
+            base: std::env::var("DUNED_UPDATE_BASE")
                 .unwrap_or_else(|_| DOWNLOAD_BASE.to_string()),
             enabled,
         }
@@ -389,7 +389,7 @@ pub struct Release {
     pub notes_url: String,
 }
 
-/// The newest `hermeyd-v*` release in a GitHub releases listing.
+/// The newest `duned-v*` release in a GitHub releases listing.
 ///
 /// Drafts and prereleases are skipped: an automatic updater must not walk a fleet onto an rc.
 /// The newest is chosen by [`compare_versions`] rather than by the array's order, because the
@@ -437,14 +437,14 @@ pub fn parse_releases(text: &str) -> Result<Release, String> {
             best = Some(candidate);
         }
     }
-    best.ok_or_else(|| "no hermeyd release in the feed".to_string())
+    best.ok_or_else(|| "no duned release in the feed".to_string())
 }
 
 /// Ask the feed. Any failure is a string — the caller reports "unknown", never a version.
 pub async fn fetch_latest(client: &reqwest::Client, api: &str) -> Result<Release, String> {
     let response = client
         .get(api)
-        .header(reqwest::header::USER_AGENT, concat!("hermeyd/", env!("CARGO_PKG_VERSION")))
+        .header(reqwest::header::USER_AGENT, concat!("duned/", env!("CARGO_PKG_VERSION")))
         .header(reqwest::header::ACCEPT, "application/vnd.github+json")
         // The feed is small; fifteen seconds is slow, not busy.
         .timeout(Duration::from_secs(15))
@@ -600,7 +600,7 @@ fn set_mode(_path: &Path, _mode: u32) -> Result<(), String> {
 /// Never writes through the target: on Linux the kernel refuses to open a running executable for
 /// writing (`ETXTBSY`), and on both platforms a half-written binary is a host that does not boot.
 fn replace_file(new: &Path, bin: &Path) -> Result<(), String> {
-    let tmp = bin.with_file_name(format!("{}.incoming", bin.file_name().and_then(|n| n.to_str()).unwrap_or("hermeyd")));
+    let tmp = bin.with_file_name(format!("{}.incoming", bin.file_name().and_then(|n| n.to_str()).unwrap_or("duned")));
     std::fs::copy(new, &tmp).map_err(|e| format!("cannot stage {}: {e}", tmp.display()))?;
     set_mode(&tmp, 0o755)?;
     std::fs::rename(&tmp, bin).map_err(|e| {
@@ -663,7 +663,7 @@ pub fn restore_binary(bin: &Path) -> Result<(), String> {
 async fn fetch_bytes(client: &reqwest::Client, url: &str) -> Result<Vec<u8>, StepError> {
     let response = client
         .get(url)
-        .header(reqwest::header::USER_AGENT, concat!("hermeyd/", env!("CARGO_PKG_VERSION")))
+        .header(reqwest::header::USER_AGENT, concat!("duned/", env!("CARGO_PKG_VERSION")))
         .send()
         .await
         .map_err(|e| StepError::new("download_failed", format!("{url}: {e}")))?;
@@ -702,7 +702,7 @@ async fn stage_and_install(
     if bytes.len() > MAX_ASSET_BYTES {
         return Err(StepError::new(
             "too_large",
-            format!("{} bytes is not a hermeyd binary", bytes.len()),
+            format!("{} bytes is not a duned binary", bytes.len()),
         ));
     }
     let sums = fetch_bytes(client, &sums_url).await?;
@@ -856,7 +856,7 @@ pub fn on_boot(state_dir: &Path, bin: &Path, running: &str) -> Boot {
 /// `pending` → `healthy`, once this build has served for [`HEALTHY_SECONDS`].
 ///
 /// Idempotent and quiet: called once per boot by the timer in `main`, and a record that is not
-/// about this build (or is already settled) is left exactly as it is. `hermeyd.prev` is kept.
+/// about this build (or is already settled) is left exactly as it is. `duned.prev` is kept.
 pub fn mark_healthy(state_dir: &Path, running: &str, audit: &AuditLog) -> bool {
     let path = state_dir.join(STATE_FILE);
     let Some(mut record) = read_state(&path) else {
@@ -1024,7 +1024,7 @@ mod tests {
 
     // ---- a release server, on this machine ------------------------------------------
 
-    /// Serve a fixed set of `path → (status, body)` on a loopback port. `hermeyd` reaches releases
+    /// Serve a fixed set of `path → (status, body)` on a loopback port. `duned` reaches releases
     /// with `reqwest`, exactly as production does, so the fake answers over real HTTP rather than
     /// through a seam that could drift from the real call.
     struct FakeRelease {
@@ -1096,7 +1096,7 @@ mod tests {
 
     fn temp_dir(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "hermeyd-update-{tag}-{}-{}",
+            "duned-update-{tag}-{}-{}",
             std::process::id(),
             SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos()
         ));
@@ -1107,14 +1107,14 @@ mod tests {
     /// A host with a state dir, a "running binary" and a config pointed at a fake server.
     fn host(tag: &str, base: &str) -> (Config, PathBuf) {
         let dir = temp_dir(tag);
-        let bin = dir.join("hermeyd");
+        let bin = dir.join("duned");
         std::fs::write(&bin, b"OLD-BUILD").expect("write the running binary");
         let state_dir = dir.join("state");
         std::fs::create_dir_all(&state_dir).expect("state dir");
         let cfg = Config {
             bin,
             state_dir,
-            asset: "hermeyd-linux-x86_64".to_string(),
+            asset: "duned-linux-x86_64".to_string(),
             api: String::new(),
             base: base.to_string(),
             enabled: true,
@@ -1150,12 +1150,12 @@ mod tests {
 
     #[test]
     fn release_assets_follow_the_installers_platform_names() {
-        assert_eq!(asset_for("linux", "x86_64").as_deref(), Some("hermeyd-linux-x86_64"));
-        assert_eq!(asset_for("linux", "aarch64").as_deref(), Some("hermeyd-linux-aarch64"));
-        assert_eq!(asset_for("macos", "aarch64").as_deref(), Some("hermeyd-darwin-arm64"));
-        assert_eq!(asset_for("macos", "x86_64").as_deref(), Some("hermeyd-darwin-x86_64"));
+        assert_eq!(asset_for("linux", "x86_64").as_deref(), Some("duned-linux-x86_64"));
+        assert_eq!(asset_for("linux", "aarch64").as_deref(), Some("duned-linux-aarch64"));
+        assert_eq!(asset_for("macos", "aarch64").as_deref(), Some("duned-darwin-arm64"));
+        assert_eq!(asset_for("macos", "x86_64").as_deref(), Some("duned-darwin-x86_64"));
         assert_eq!(asset_for("freebsd", "x86_64"), None);
-        assert_eq!(arch_label("hermeyd-linux-x86_64"), "linux-x86_64");
+        assert_eq!(arch_label("duned-linux-x86_64"), "linux-x86_64");
     }
 
     // ---- checksums ------------------------------------------------------------------
@@ -1171,22 +1171,22 @@ mod tests {
     #[test]
     fn a_sums_file_is_read_by_name_including_the_binary_marker() {
         let sums = "\
-aaaa  hermeyd-darwin-arm64\n\
-bbbb *hermeyd-linux-x86_64\n\
+aaaa  duned-darwin-arm64\n\
+bbbb *duned-linux-x86_64\n\
 cccc  hermes-genui-plugin.tar.gz\n";
         // `bbbb` is not a digest: a line whose hash is not 64 hex characters is not trusted.
-        assert_eq!(checksum_for(sums, "hermeyd-linux-x86_64"), None);
+        assert_eq!(checksum_for(sums, "duned-linux-x86_64"), None);
         let real = format!(
-            "{}  hermeyd-linux-x86_64\n",
+            "{}  duned-linux-x86_64\n",
             sha256_hex(b"NEW-BUILD")
         );
         assert_eq!(
-            checksum_for(&real, "hermeyd-linux-x86_64").as_deref(),
+            checksum_for(&real, "duned-linux-x86_64").as_deref(),
             Some(sha256_hex(b"NEW-BUILD").as_str())
         );
-        let star = format!("{} *hermeyd-linux-x86_64\n", sha256_hex(b"NEW-BUILD"));
-        assert!(checksum_for(&star, "hermeyd-linux-x86_64").is_some());
-        assert_eq!(checksum_for(&real, "hermeyd-darwin-arm64"), None);
+        let star = format!("{} *duned-linux-x86_64\n", sha256_hex(b"NEW-BUILD"));
+        assert!(checksum_for(&star, "duned-linux-x86_64").is_some());
+        assert_eq!(checksum_for(&real, "duned-darwin-arm64"), None);
     }
 
     // ---- install --------------------------------------------------------------------
@@ -1196,15 +1196,15 @@ cccc  hermes-genui-plugin.tar.gz\n";
     #[test]
     fn a_verified_download_replaces_the_binary_and_keeps_the_previous_one() {
         let new_bytes = b"NEW-BUILD".to_vec();
-        let sums = format!("{}  hermeyd-linux-x86_64\n", sha256_hex(&new_bytes));
+        let sums = format!("{}  duned-linux-x86_64\n", sha256_hex(&new_bytes));
         let server = FakeRelease::start(vec![
-            ("/dl/hermeyd-v0.4.0/hermeyd-linux-x86_64", 200, new_bytes.clone()),
-            ("/dl/hermeyd-v0.4.0/SHA256SUMS", 200, sums.into_bytes()),
+            ("/dl/duned-v0.4.0/duned-linux-x86_64", 200, new_bytes.clone()),
+            ("/dl/duned-v0.4.0/SHA256SUMS", 200, sums.into_bytes()),
         ]);
         let (cfg, _dir) = host("verified", &format!("{}/dl", server.base));
         let release = Release {
             version: "0.4.0".to_string(),
-            tag: "hermeyd-v0.4.0".to_string(),
+            tag: "duned-v0.4.0".to_string(),
             notes_url: String::new(),
         };
         let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -1228,7 +1228,7 @@ cccc  hermes-genui-plugin.tar.gz\n";
         // and how many times a byte-identical GET was sent says nothing about correctness.
         let hits = server.requests();
         assert!(
-            hits.iter().any(|path| path.ends_with("/hermeyd-linux-x86_64")),
+            hits.iter().any(|path| path.ends_with("/duned-linux-x86_64")),
             "the asset was never fetched: {hits:?}"
         );
         assert!(
@@ -1240,17 +1240,17 @@ cccc  hermes-genui-plugin.tar.gz\n";
     #[test]
     fn a_checksum_mismatch_installs_nothing() {
         let sums = format!(
-            "{}  hermeyd-linux-x86_64\n",
+            "{}  duned-linux-x86_64\n",
             sha256_hex(b"SOMETHING-ELSE-ENTIRELY")
         );
         let server = FakeRelease::start(vec![
-            ("/dl/hermeyd-v0.4.0/hermeyd-linux-x86_64", 200, b"NEW-BUILD".to_vec()),
-            ("/dl/hermeyd-v0.4.0/SHA256SUMS", 200, sums.into_bytes()),
+            ("/dl/duned-v0.4.0/duned-linux-x86_64", 200, b"NEW-BUILD".to_vec()),
+            ("/dl/duned-v0.4.0/SHA256SUMS", 200, sums.into_bytes()),
         ]);
         let (cfg, _dir) = host("mismatch", &format!("{}/dl", server.base));
         let release = Release {
             version: "0.4.0".to_string(),
-            tag: "hermeyd-v0.4.0".to_string(),
+            tag: "duned-v0.4.0".to_string(),
             notes_url: String::new(),
         };
         let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -1266,15 +1266,15 @@ cccc  hermes-genui-plugin.tar.gz\n";
     #[test]
     fn a_sums_file_without_this_asset_installs_nothing() {
         let new_bytes = b"NEW-BUILD".to_vec();
-        let sums = format!("{}  hermeyd-darwin-arm64\n", sha256_hex(&new_bytes));
+        let sums = format!("{}  duned-darwin-arm64\n", sha256_hex(&new_bytes));
         let server = FakeRelease::start(vec![
-            ("/dl/hermeyd-v0.4.0/hermeyd-linux-x86_64", 200, new_bytes),
-            ("/dl/hermeyd-v0.4.0/SHA256SUMS", 200, sums.into_bytes()),
+            ("/dl/duned-v0.4.0/duned-linux-x86_64", 200, new_bytes),
+            ("/dl/duned-v0.4.0/SHA256SUMS", 200, sums.into_bytes()),
         ]);
         let (cfg, _dir) = host("nochecksum", &format!("{}/dl", server.base));
         let release = Release {
             version: "0.4.0".to_string(),
-            tag: "hermeyd-v0.4.0".to_string(),
+            tag: "duned-v0.4.0".to_string(),
             notes_url: String::new(),
         };
         let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -1292,17 +1292,17 @@ cccc  hermes-genui-plugin.tar.gz\n";
     #[test]
     fn a_state_write_failure_installs_nothing() {
         let new_bytes = b"NEW-BUILD".to_vec();
-        let sums = format!("{}  hermeyd-linux-x86_64\n", sha256_hex(&new_bytes));
+        let sums = format!("{}  duned-linux-x86_64\n", sha256_hex(&new_bytes));
         let server = FakeRelease::start(vec![
-            ("/dl/hermeyd-v0.4.0/hermeyd-linux-x86_64", 200, new_bytes),
-            ("/dl/hermeyd-v0.4.0/SHA256SUMS", 200, sums.into_bytes()),
+            ("/dl/duned-v0.4.0/duned-linux-x86_64", 200, new_bytes),
+            ("/dl/duned-v0.4.0/SHA256SUMS", 200, sums.into_bytes()),
         ]);
         let (cfg, _dir) = host("statefail", &format!("{}/dl", server.base));
         std::fs::create_dir_all(cfg.state_path().with_extension("json.tmp"))
             .expect("block the state write");
         let release = Release {
             version: "0.4.0".to_string(),
-            tag: "hermeyd-v0.4.0".to_string(),
+            tag: "duned-v0.4.0".to_string(),
             notes_url: String::new(),
         };
         let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -1399,7 +1399,7 @@ cccc  hermes-genui-plugin.tar.gz\n";
             started_at: 1.0,
         };
         write_state(&cfg.state_path(), &record).unwrap();
-        // No `hermeyd.prev`: the rollback cannot happen and the record stays pending, which is the
+        // No `duned.prev`: the rollback cannot happen and the record stays pending, which is the
         // honest state (nothing was restored).
         match on_boot(&cfg.state_dir, &cfg.bin, "0.4.0") {
             Boot::RollbackStuck(why) => assert!(why.contains("no previous build")),
@@ -1453,24 +1453,24 @@ cccc  hermes-genui-plugin.tar.gz\n";
         let feed = json!([
             {"tag_name": "v0.1.620", "draft": false, "prerelease": false,
              "html_url": "https://github.com/macblizzard/hermey/releases/tag/v0.1.620"},
-            {"tag_name": "hermeyd-v0.3.9", "draft": false, "prerelease": false,
-             "html_url": "https://github.com/macblizzard/hermey/releases/tag/hermeyd-v0.3.9"},
-            {"tag_name": "hermeyd-v0.4.0", "draft": false, "prerelease": false,
-             "html_url": "https://github.com/macblizzard/hermey/releases/tag/hermeyd-v0.4.0"},
-            {"tag_name": "hermeyd-v0.10.0", "draft": true, "prerelease": false, "html_url": "x"},
-            {"tag_name": "hermeyd-v0.5.0-rc1", "draft": false, "prerelease": true, "html_url": "x"}
+            {"tag_name": "duned-v0.3.9", "draft": false, "prerelease": false,
+             "html_url": "https://github.com/macblizzard/hermey/releases/tag/duned-v0.3.9"},
+            {"tag_name": "duned-v0.4.0", "draft": false, "prerelease": false,
+             "html_url": "https://github.com/macblizzard/hermey/releases/tag/duned-v0.4.0"},
+            {"tag_name": "duned-v0.10.0", "draft": true, "prerelease": false, "html_url": "x"},
+            {"tag_name": "duned-v0.5.0-rc1", "draft": false, "prerelease": true, "html_url": "x"}
         ])
         .to_string();
         let release = parse_releases(&feed).expect("a host release is in the feed");
         assert_eq!(release.version, "0.4.0", "drafts and prereleases are not candidates");
-        assert_eq!(release.tag, "hermeyd-v0.4.0");
+        assert_eq!(release.tag, "duned-v0.4.0");
         assert_eq!(
             release.notes_url,
-            "https://github.com/macblizzard/hermey/releases/tag/hermeyd-v0.4.0"
+            "https://github.com/macblizzard/hermey/releases/tag/duned-v0.4.0"
         );
         // 0.10.0 is numerically newer than 0.4.0; if it were published it would win over the
         // feed's own order. Dated above so this asserts the comparison, not a copy of the list.
-        let newer = json!([{"tag_name": "hermeyd-v0.10.0", "draft": false, "prerelease": false}])
+        let newer = json!([{"tag_name": "duned-v0.10.0", "draft": false, "prerelease": false}])
             .to_string();
         assert_eq!(parse_releases(&newer).unwrap().version, "0.10.0");
     }
@@ -1479,7 +1479,7 @@ cccc  hermes-genui-plugin.tar.gz\n";
     fn a_feed_that_cannot_answer_is_unknown_not_a_version() {
         assert!(parse_releases("not json at all").is_err());
         assert!(parse_releases("[]").is_err());
-        assert!(parse_releases("[]").unwrap_err().contains("no hermeyd release"));
+        assert!(parse_releases("[]").unwrap_err().contains("no duned release"));
     }
 
     #[test]
@@ -1488,7 +1488,7 @@ cccc  hermes-genui-plugin.tar.gz\n";
             "0.3.9",
             &Err("the release feed is unreachable".to_string()),
             true,
-            "hermeyd-linux-x86_64",
+            "duned-linux-x86_64",
             Value::Null,
             100.0,
             None,
@@ -1505,10 +1505,10 @@ cccc  hermes-genui-plugin.tar.gz\n";
     fn an_available_version_is_reported_with_its_notes() {
         let release = Release {
             version: "0.4.0".to_string(),
-            tag: "hermeyd-v0.4.0".to_string(),
+            tag: "duned-v0.4.0".to_string(),
             notes_url: "https://example.invalid/notes".to_string(),
         };
-        let body = status_body("0.3.9", &Ok(release), true, "hermeyd-linux-x86_64", Value::Null, 1.0, None);
+        let body = status_body("0.3.9", &Ok(release), true, "duned-linux-x86_64", Value::Null, 1.0, None);
         assert_eq!(body["latest"], json!("0.4.0"));
         assert_eq!(body["available"], json!(true));
         assert_eq!(body["notes_url"], json!("https://example.invalid/notes"));
@@ -1520,7 +1520,7 @@ cccc  hermes-genui-plugin.tar.gz\n";
     fn the_running_install_reports_its_stage() {
         let release = Release {
             version: "0.4.0".to_string(),
-            tag: "hermeyd-v0.4.0".to_string(),
+            tag: "duned-v0.4.0".to_string(),
             notes_url: String::new(),
         };
         for stage in [DOWNLOADING, VERIFYING, INSTALLING] {
@@ -1528,14 +1528,14 @@ cccc  hermes-genui-plugin.tar.gz\n";
                 "0.3.9",
                 &Ok(release.clone()),
                 true,
-                "hermeyd-linux-x86_64",
+                "duned-linux-x86_64",
                 Value::Null,
                 1.0,
                 Some(stage),
             );
             assert_eq!(body["progress"], json!(stage));
         }
-        let idle = status_body("0.3.9", &Ok(release), true, "hermeyd-linux-x86_64", Value::Null, 1.0, None);
+        let idle = status_body("0.3.9", &Ok(release), true, "duned-linux-x86_64", Value::Null, 1.0, None);
         assert_eq!(idle["progress"], Value::Null);
     }
 
@@ -1543,10 +1543,10 @@ cccc  hermes-genui-plugin.tar.gz\n";
     fn being_current_is_not_an_available_update() {
         let release = Release {
             version: "0.3.9".to_string(),
-            tag: "hermeyd-v0.3.9".to_string(),
+            tag: "duned-v0.3.9".to_string(),
             notes_url: String::new(),
         };
-        let body = status_body("0.3.9", &Ok(release), true, "hermeyd-linux-x86_64", Value::Null, 1.0, None);
+        let body = status_body("0.3.9", &Ok(release), true, "duned-linux-x86_64", Value::Null, 1.0, None);
         assert_eq!(body["available"], json!(false));
     }
 
@@ -1555,7 +1555,7 @@ cccc  hermes-genui-plugin.tar.gz\n";
         let cache = Cache::default();
         let release = Release {
             version: "0.4.0".to_string(),
-            tag: "hermeyd-v0.4.0".to_string(),
+            tag: "duned-v0.4.0".to_string(),
             notes_url: String::new(),
         };
         cache.put(Some(release.clone()), 1000.0);

@@ -2,7 +2,7 @@
 //!
 //! Port of `hermes_bridge/agent_skills.py`. A bot that cannot see how to reach the owner's Mac will
 //! try SSH and fail, so the capability only exists if the **instructions** are present too. The
-//! bridge used to be the only thing that wrote them; on a host where hermeyd is the only service
+//! bridge used to be the only thing that wrote them; on a host where duned is the only service
 //! left, every bot was blind to the Mac, to its own desktop screen, to sign-in cards and to the
 //! owner's connected accounts, with nothing in the log saying so.
 //!
@@ -24,7 +24,7 @@
 //!   kept beside it as `SKILL.md.previous` (a bot's hand edit is never silently destroyed);
 //! * identical content is left completely alone, which is what makes every boot a no-op.
 //!
-//! Everything is embedded (`include_str!`/`include_bytes!`): a deployed hermeyd must not depend on
+//! Everything is embedded (`include_str!`/`include_bytes!`): a deployed duned must not depend on
 //! a source checkout, and the bridge's own installer deletes its checkout.
 
 use std::path::{Path, PathBuf};
@@ -68,7 +68,7 @@ pub struct Script {
     pub bytes: &'static [u8],
 }
 
-/// Every skill hermeyd bundles, each a directory under `assets/agent-skills/`.
+/// Every skill duned bundles, each a directory under `assets/agent-skills/`.
 ///
 /// One instruction is not enough: the Mac skill teaches a bot how to drive the owner's laptop, and
 /// `bot-desktop` teaches it which X display is its own. A bot with only the first lands on whatever
@@ -375,8 +375,8 @@ pub fn version(template: &str) -> String {
 
 /// Where a bot's shell reaches this host, baked into every rendered skill.
 ///
-/// A hermeyd-only host has **two** listeners, and conflating them is what made the scripts useless:
-/// `/v1/browser/*` lives on the browser channel (8788's `HERMEYD_BROWSER_PORT`, 8790) and needs no
+/// A duned-only host has **two** listeners, and conflating them is what made the scripts useless:
+/// `/v1/browser/*` lives on the browser channel (8788's `DUNED_BROWSER_PORT`, 8790) and needs no
 /// device credential, while everything the scripts otherwise call — credentials, integrations,
 /// local computers — is on the main API and does. The scripts resolve these themselves (they are
 /// installed verbatim); the values here are what the skills' prose and `curl` examples use.
@@ -389,7 +389,7 @@ pub struct Endpoints {
 
 impl Endpoints {
     /// From the same environment the listeners read, so a moved port is not a stale instruction.
-    /// The browser channel always binds `127.0.0.1` (see `main.rs`), whatever `HERMEYD_BIND` says.
+    /// The browser channel always binds `127.0.0.1` (see `main.rs`), whatever `DUNED_BIND` says.
     pub fn from_env(bind: &str, api_port: u16, browser_port: u16, token_file: PathBuf) -> Self {
         Self {
             api: loopback_url(bind, api_port),
@@ -401,12 +401,12 @@ impl Endpoints {
     /// The same thing, read straight from this process's environment. Used by the reinstall route,
     /// which has no copy of the listener variables.
     pub fn from_process_env(state_home: &Path) -> Self {
-        let bind = std::env::var("HERMEYD_BIND").unwrap_or_else(|_| "127.0.0.1".to_string());
-        let port = std::env::var("HERMEYD_PORT")
+        let bind = std::env::var("DUNED_BIND").unwrap_or_else(|_| "127.0.0.1".to_string());
+        let port = std::env::var("DUNED_PORT")
             .ok()
             .and_then(|v| v.parse::<u16>().ok())
             .unwrap_or(8788);
-        let browser = std::env::var("HERMEYD_BROWSER_PORT")
+        let browser = std::env::var("DUNED_BROWSER_PORT")
             .ok()
             .and_then(|v| v.parse::<u16>().ok())
             .unwrap_or(8790);
@@ -969,7 +969,7 @@ mod tests {
             .map(|d| d.as_nanos())
             .unwrap_or(0);
         let dir = std::env::temp_dir().join(format!(
-            "hermeyd-skills-{tag}-{}-{nanos}",
+            "duned-skills-{tag}-{}-{nanos}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&dir);
@@ -977,7 +977,7 @@ mod tests {
         dir
     }
 
-    /// What a hermeyd-only host bakes into every skill: the API, the browser channel, the bearer.
+    /// What a duned-only host bakes into every skill: the API, the browser channel, the bearer.
     fn endpoints() -> Endpoints {
         Endpoints {
             api: "http://127.0.0.1:8788".to_string(),
@@ -1285,7 +1285,7 @@ mod tests {
     /// The scripts are installed verbatim, so their defaults are the only thing that decides which
     /// service a bot reaches. All four HTTP scripts must know both ports and the local bearer.
     #[test]
-    fn bundled_scripts_default_to_hermeyd_and_never_the_retired_bridge() {
+    fn bundled_scripts_default_to_duned_and_never_the_retired_bridge() {
         for script in BUNDLED_SCRIPTS {
             let text = std::str::from_utf8(script.bytes).expect("scripts are UTF-8");
             assert!(
@@ -1301,7 +1301,7 @@ mod tests {
             .unwrap();
             assert!(text.contains("8788"), "{name} does not know the main API port");
             assert!(text.contains("8790"), "{name} does not know the browser-channel port");
-            assert!(text.contains("HERMEYD_LOCAL_TOKEN"), "{name} cannot take a bearer from the env");
+            assert!(text.contains("DUNED_LOCAL_TOKEN"), "{name} cannot take a bearer from the env");
             assert!(text.contains("local.token"), "{name} has no token-file fallback");
         }
     }
@@ -1400,7 +1400,7 @@ print(json.dumps({
 "#;
 
     #[test]
-    fn the_scripts_resolve_hermeyd_defaults_and_env_beats_the_token_file() {
+    fn the_scripts_resolve_duned_defaults_and_env_beats_the_token_file() {
         let Some(_) = python3() else {
             eprintln!("skipping: python3 is not on PATH on this build host");
             return;
@@ -1412,7 +1412,7 @@ print(json.dumps({
         std::fs::write(&token_file, "file-token-0123456789abcdef0123456789abcdef\n").unwrap();
 
         let probe = |script: &str, extra: &[(&str, &str)]| -> serde_json::Value {
-            let mut envs = vec![("HERMEYD_LOCAL_TOKEN_FILE", token_file.to_str().unwrap())];
+            let mut envs = vec![("DUNED_LOCAL_TOKEN_FILE", token_file.to_str().unwrap())];
             envs.extend_from_slice(extra);
             let out = python_command(&envs)
                 .args(["-c", PROBE])
@@ -1431,7 +1431,7 @@ print(json.dumps({
             assert_eq!(value["token"], "file-token-0123456789abcdef0123456789abcdef", "{script}");
 
             // Env wins over the file: a caller with the value never needs the state dir.
-            let value = probe(script, &[("HERMEYD_LOCAL_TOKEN", "env-token")]);
+            let value = probe(script, &[("DUNED_LOCAL_TOKEN", "env-token")]);
             assert_eq!(value["token"], "env-token", "{script} ignored its env var");
 
             // An explicit bridge override still governs both channels, old-host style — whether it
@@ -1461,7 +1461,7 @@ print(json.dumps({
         let (cli, _) = install_scripts(&root).expect("scripts installed");
         let bin = cli.parent().unwrap().to_path_buf();
         let missing = root.join("no-such-local.token");
-        let envs = [("HERMEYD_LOCAL_TOKEN_FILE", missing.to_str().unwrap())];
+        let envs = [("DUNED_LOCAL_TOKEN_FILE", missing.to_str().unwrap())];
 
         for (script, args) in [
             ("hermey_integrations.py", vec!["list"]),

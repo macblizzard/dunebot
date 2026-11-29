@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""Run commands or take a screenshot on the paired Mac through Hermey's local-computer executor.
+"""Run commands or take a screenshot on the paired Mac through Dunebot's local-computer executor.
 
-Bots run on the hermes host, so they reach the host service over loopback. The service is **hermeyd**
+Bots run on the hermes host, so they reach the host service over loopback. The service is **duned**
 (127.0.0.1:8788 by default); it refuses an unauthenticated call, so this script sends the service's
-local bearer — `$HERMEYD_LOCAL_TOKEN`, else the file `$HERMEYD_LOCAL_TOKEN_FILE` names, else
-`local.token` in the service's state directory (`$HERMEY_HOME`, normally `~/.hermey`). A host that
+local bearer — `$DUNED_LOCAL_TOKEN`, else the file `$DUNED_LOCAL_TOKEN_FILE` names, else
+`local.token` in the service's state directory (`$DUNE_HOME`, normally `~/.dune`). A host that
 still runs the retired Python bridge works with one override: `HERMES_BRIDGE_URL` (or
-`HERMEYD_API_URL`), which also switches the bearer off-required. Examples:
+`DUNED_API_URL`), which also switches the bearer off-required. Examples:
 
     python3 Tools/local_computer.py -- sw_vers
-    python3 Tools/local_computer.py --cwd ~/hermey-build -- Tools/release/build_on_mac.sh 0.1.567 567
-    python3 Tools/local_computer.py --stream -- xcodebuild -project Hermey.xcodeproj -scheme Hermey
+    python3 Tools/local_computer.py --cwd ~/dune-build -- Tools/release/build_on_mac.sh 0.1.567 567
+    python3 Tools/local_computer.py --stream -- xcodebuild -project HermesApps.xcodeproj -scheme HermesMac
     python3 Tools/local_computer.py observe
     python3 Tools/local_computer.py observe --save /tmp/screen.jpg
     python3 Tools/local_computer.py ask cody "Should I keep going?"
@@ -32,24 +32,24 @@ import urllib.request
 
 # --- where this host is, and who we are to it -------------------------------------------------
 #
-# hermeyd serves the main API on 8788 and the browser channel on 8790 (the second listener carries
+# duned serves the main API on 8788 and the browser channel on 8790 (the second listener carries
 # only `/v1/browser/*` and needs no credential; this tool does not touch it, but it exports the pair
 # so every installed script answers the same question the same way). The retired Python bridge
 # answered the same routes on its own port with no credential at all, so an explicit URL is also the
 # signal that a credential is not required: the default endpoint demands one, because a bearer
-# hermeyd will not accept is indistinguishable from "there are no computers" once it comes back 401.
+# duned will not accept is indistinguishable from "there are no computers" once it comes back 401.
 DEFAULT_API = "http://127.0.0.1:8788"
 DEFAULT_BROWSER = "http://127.0.0.1:8790"
-API_ENV = "HERMEYD_API_URL"
+API_ENV = "DUNED_API_URL"
 #: What the same override was called when the bridge was the host. Still honoured, both ways.
 COMPAT_ENV = "HERMES_BRIDGE_URL"
 #: The browser channel, when a caller needs to name it separately from the main API.
-BROWSER_ENV = "HERMEYD_BROWSER_URL"
-#: The service's state directory (hermeyd's own `HERMEY_HOME`, else `~/.hermey`).
-STATE_ENV = "HERMEY_HOME"
+BROWSER_ENV = "DUNED_BROWSER_URL"
+#: The service's state directory (duned's own `DUNE_HOME`, else `~/.dune`).
+STATE_ENV = "DUNE_HOME"
 #: The token itself wins over the file, so a caller can pass one without a readable state dir.
-TOKEN_ENV = "HERMEYD_LOCAL_TOKEN"
-TOKEN_FILE_ENV = "HERMEYD_LOCAL_TOKEN_FILE"
+TOKEN_ENV = "DUNED_LOCAL_TOKEN"
+TOKEN_FILE_ENV = "DUNED_LOCAL_TOKEN_FILE"
 
 
 def endpoints(bridge: str | None = None, browser: str | None = None) -> tuple[str, str]:
@@ -95,7 +95,7 @@ def local_token() -> str:
             f"{COMPAT_ENV} to that bridge's URL instead."
         ) from None
     if not token:
-        raise AuthError(f"the local bearer file {path} is empty — restart hermeyd to mint a new one")
+        raise AuthError(f"the local bearer file {path} is empty — restart duned to mint a new one")
     return token
 
 
@@ -122,7 +122,7 @@ def request(path: str, payload: dict | None = None, method: str | None = None) -
     except urllib.error.HTTPError as exc:
         if exc.code == 401:
             raise AuthError(
-                f"{API} refused the local bearer (401) — restart hermeyd to mint a new one at "
+                f"{API} refused the local bearer (401) — restart duned to mint a new one at "
                 f"{token_file()}") from None
         raise
 
@@ -141,7 +141,7 @@ def request_stream(path: str, payload: dict | None = None, timeout: float = 1800
 
 
 def pick_computer(name: str | None = None) -> dict:
-    # hermeyd answers with the bare array; the Python bridge wrapped it in {"computers": [...]}.
+    # duned answers with the bare array; the Python bridge wrapped it in {"computers": [...]}.
     listed = request("/v1/local-computers")
     computers = listed.get("computers") if isinstance(listed, dict) else listed
     if not isinstance(computers, list):
@@ -164,7 +164,7 @@ def save_observation(observation: dict, save: str | None) -> dict:
         raise RuntimeError("the Mac returned no image")
     frame_id = observation.get("frameID") or observation.get("frame_id") or "screen"
     image = base64.b64decode(image_b64)
-    path = save or f"/tmp/hermey-observe-{frame_id}.jpg"
+    path = save or f"/tmp/dune-observe-{frame_id}.jpg"
     with open(path, "wb") as handle:
         handle.write(image)
     width = observation.get("width")
@@ -215,7 +215,7 @@ def do_files(computer_name: str | None, op: str, path: str, local: str | None,
     result = request(f"/v1/local-computers/{device['device_id']}/file", payload)
     if op == "read":
         data = base64.b64decode(result["content_base64"])
-        out = save or f"/tmp/hermey-file-{os.path.basename(path)}"
+        out = save or f"/tmp/dune-file-{os.path.basename(path)}"
         with open(out, "wb") as handle:
             handle.write(data)
         print(json.dumps({"path": out, "remote": path, "bytes": len(data)}))
@@ -297,7 +297,7 @@ def main() -> int:
     except urllib.error.URLError as exc:
         # A dead port is the one failure worth naming: on a migrated host it means the caller still
         # has the bridge's port written down somewhere.
-        print(f"local_computer: cannot reach {API} ({exc.reason}) — is hermeyd running, and is "
+        print(f"local_computer: cannot reach {API} ({exc.reason}) — is duned running, and is "
               f"{API_ENV} or {COMPAT_ENV} pointing at the right host?", file=sys.stderr)
         return 4
 
@@ -317,7 +317,7 @@ def dispatch() -> int:
             return 4
 
     if raw and raw[0] == "files":
-        files = argparse.ArgumentParser(description="Work in the Mac's shared Hermey workspace")
+        files = argparse.ArgumentParser(description="Work in the Mac's shared Dunebot workspace")
         files.add_argument("op", choices=("list", "read", "write", "mkdir"))
         files.add_argument("path", help="remote path inside the workspace")
         files.add_argument("local", nargs="?", help="local file for `write`")

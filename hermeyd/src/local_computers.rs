@@ -550,8 +550,8 @@ pub async fn skill_status(
 /// and reports `current`, a changed template is picked up, and a skill the owner wrote themselves is
 /// reported as `foreign` and left alone.
 ///
-/// The hermeyd this replaces answered 501 ("written by the bridge, not by hermeyd"), which was true
-/// while the bridge was the only writer and false — silently — on a hermeyd-only host, where no bot
+/// The duned this replaces answered 501 ("written by the bridge, not by duned"), which was true
+/// while the bridge was the only writer and false — silently — on a duned-only host, where no bot
 /// ever received the instructions.
 pub async fn skill_install(
     State(st): State<Arc<AppState>>,

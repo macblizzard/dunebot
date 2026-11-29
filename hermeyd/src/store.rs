@@ -1,4 +1,4 @@
-//! Device registry + durable state. SQLite (WAL) under `$HERMEY_HOME/bridge.db`.
+//! Device registry + durable state. SQLite (WAL) under `$DUNE_HOME/bridge.db`.
 //!
 //! Deliberately the *only* durable state this service owns: devices and their refresh tokens.
 //! Bots, sessions and transcripts belong to the engine, so an engine swap cannot touch pairing.

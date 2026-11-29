@@ -1,9 +1,9 @@
 //! What the binary does *before* it becomes a service.
 //!
-//! These run the real executable, because the bug they exist for lives in `main`: `hermeyd --help`
+//! These run the real executable, because the bug they exist for lives in `main`: `duned --help`
 //! used to fall through to boot — creating the state dir, minting a salt and a local token,
 //! installing skills, probing the engine and binding the port. A unit test of the parser would not
-//! have caught that; a child process with a temp `HERMEY_HOME` and a spare port does.
+//! have caught that; a child process with a temp `DUNE_HOME` and a spare port does.
 
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -19,7 +19,7 @@ fn scratch(tag: &str) -> PathBuf {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let dir = std::env::temp_dir().join(format!("hermeyd-cli-{tag}-{}-{nanos}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("duned-cli-{tag}-{}-{nanos}", std::process::id()));
     fs::create_dir_all(&dir).expect("scratch dir");
     dir
 }
@@ -31,26 +31,26 @@ fn free_port() -> u16 {
     port
 }
 
-/// The one place a child's environment is built: everything hermeyd reads is set or cleared here, so
-/// a developer's own `HERMEYD_*` exports cannot make a test pass or fail for the wrong reason.
+/// The one place a child's environment is built: everything duned reads is set or cleared here, so
+/// a developer's own `DUNED_*` exports cannot make a test pass or fail for the wrong reason.
 fn child(home: &Path, engine_home: &Path, port: u16, browser_port: u16, args: &[&str]) -> Command {
-    let mut command = Command::new(env!("CARGO_BIN_EXE_hermeyd"));
+    let mut command = Command::new(env!("CARGO_BIN_EXE_duned"));
     command
         .args(args)
         .env_clear()
         .env("HOME", home)
-        .env("HERMEY_HOME", home)
-        .env("HERMEYD_ENGINE_HOME", engine_home)
-        .env("HERMEYD_PORT", port.to_string())
-        .env("HERMEYD_BROWSER_PORT", browser_port.to_string())
+        .env("DUNE_HOME", home)
+        .env("DUNED_ENGINE_HOME", engine_home)
+        .env("DUNED_PORT", port.to_string())
+        .env("DUNED_BROWSER_PORT", browser_port.to_string())
         .env("PATH", std::env::var("PATH").unwrap_or_default());
     command
 }
 
-fn hermeyd(home: &Path, engine_home: &Path, port: u16, args: &[&str]) -> Output {
+fn duned(home: &Path, engine_home: &Path, port: u16, args: &[&str]) -> Output {
     child(home, engine_home, port, free_port(), args)
         .output()
-        .expect("run hermeyd")
+        .expect("run duned")
 }
 
 /// A loopback HTTP server that answers by path, with a fixed status and body. Status checks are
@@ -98,19 +98,19 @@ fn help_exits_zero_and_does_not_boot_the_daemon() {
     let engine = home.join("engine");
     let port = free_port();
 
-    let out = hermeyd(&home, &engine, port, &["--help"]);
+    let out = duned(&home, &engine, port, &["--help"]);
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
 
     assert_eq!(out.status.code(), Some(0), "stdout:\n{stdout}\nstderr:\n{stderr}");
     assert!(stdout.contains("USAGE"), "usage text missing:\n{stdout}");
-    for needle in ["hermeyd pair", "hermeyd status", "--version", "--gateway-check"] {
+    for needle in ["duned pair", "duned status", "--version", "--gateway-check"] {
         assert!(stdout.contains(needle), "usage does not mention {needle}:\n{stdout}");
     }
     // The old failure, stated as an assertion: a boot banner, a token line or a skills line on the
     // help path means the daemon started.
-    assert!(!stdout.contains("HERMEYD_READY"), "help booted the service:\n{stdout}");
-    assert!(!stdout.contains("HERMEYD_BROWSER_READY"), "help booted the service:\n{stdout}");
+    assert!(!stdout.contains("DUNED_READY"), "help booted the service:\n{stdout}");
+    assert!(!stdout.contains("DUNED_BROWSER_READY"), "help booted the service:\n{stdout}");
     assert!(!stderr.contains("local token"), "help minted a token:\n{stderr}");
     assert!(!stderr.contains("gateway-check:"), "help probed a gateway:\n{stderr}");
 
@@ -124,10 +124,10 @@ fn help_exits_zero_and_does_not_boot_the_daemon() {
 
 #[test]
 fn help_works_with_no_state_dir_at_all() {
-    // A fresh install: HERMEY_HOME points at a path that does not exist yet, and must stay that way.
+    // A fresh install: DUNE_HOME points at a path that does not exist yet, and must stay that way.
     let base = scratch("absent");
     let home = base.join("not-created");
-    let out = hermeyd(&home, &base.join("engine"), free_port(), &["-h"]);
+    let out = duned(&home, &base.join("engine"), free_port(), &["-h"]);
     assert_eq!(out.status.code(), Some(0));
     assert!(String::from_utf8_lossy(&out.stdout).contains("USAGE"));
     assert!(!home.exists(), "help created {:?}", home);
@@ -137,10 +137,10 @@ fn help_works_with_no_state_dir_at_all() {
 #[test]
 fn pair_against_nothing_says_the_service_is_not_running() {
     let home = scratch("pair-down");
-    let out = hermeyd(&home, &home.join("engine"), free_port(), &["pair"]);
+    let out = duned(&home, &home.join("engine"), free_port(), &["pair"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "stdout:\n{}", String::from_utf8_lossy(&out.stdout));
-    assert!(stderr.contains("hermeyd is not running"), "{stderr}");
+    assert!(stderr.contains("duned is not running"), "{stderr}");
     assert!(stderr.contains("Start it with"), "no remedy offered:\n{stderr}");
     assert!(!stderr.contains("curl"), "the shell must not explain itself in curl:\n{stderr}");
     fs::remove_dir_all(&home).ok();
@@ -150,7 +150,7 @@ fn pair_against_nothing_says_the_service_is_not_running() {
 fn an_unknown_command_is_a_usage_error_not_a_boot() {
     let home = scratch("unknown");
     let port = free_port();
-    let out = hermeyd(&home, &home.join("engine"), port, &["pari"]);
+    let out = duned(&home, &home.join("engine"), port, &["pari"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(2), "{stderr}");
     assert!(stderr.contains("unknown command `pari`"), "{stderr}");
@@ -162,10 +162,10 @@ fn an_unknown_command_is_a_usage_error_not_a_boot() {
 #[test]
 fn version_prints_one_line_and_touches_nothing() {
     let home = scratch("version");
-    let out = hermeyd(&home, &home.join("engine"), free_port(), &["--version"]);
+    let out = duned(&home, &home.join("engine"), free_port(), &["--version"]);
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert_eq!(out.status.code(), Some(0));
-    assert!(stdout.trim().starts_with("hermeyd "), "{stdout}");
+    assert!(stdout.trim().starts_with("duned "), "{stdout}");
     assert_eq!(stdout.lines().count(), 1, "{stdout}");
     assert!(listing(&home).is_empty(), "version wrote state: {:?}", listing(&home));
     fs::remove_dir_all(&home).ok();
@@ -173,7 +173,7 @@ fn version_prints_one_line_and_touches_nothing() {
 
 #[test]
 fn a_busy_port_refuses_before_creating_any_state() {
-    // The bug this is for: a bare `hermeyd` booted, created a state dir, minted a token and wrote a
+    // The bug this is for: a bare `duned` booted, created a state dir, minted a token and wrote a
     // database, and only the bind failed — leaving the wrong state behind in the operator's home.
     let base = scratch("busy");
     let home = base.join("state");
@@ -181,7 +181,7 @@ fn a_busy_port_refuses_before_creating_any_state() {
     let busy = TcpListener::bind("127.0.0.1:0").expect("occupy a port");
     let port = busy.local_addr().unwrap().port();
 
-    let out = hermeyd(&home, &base.join("engine"), port, &[]);
+    let out = duned(&home, &base.join("engine"), port, &[]);
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
     assert_eq!(
@@ -192,24 +192,24 @@ fn a_busy_port_refuses_before_creating_any_state() {
 
     for needle in [
         "already accepting connections",
-        "a hermeyd service appears to be running",
+        "a duned service appears to be running",
         "nothing was created or changed",
-        "hermeyd status",
-        "systemctl status hermeyd",
-        "HERMEYD_PORT",
-        "HERMEYD_BROWSER_PORT",
-        "HERMEYD_HOME",
+        "duned status",
+        "systemctl status duned",
+        "DUNED_PORT",
+        "DUNED_BROWSER_PORT",
+        "DUNED_HOME",
     ] {
         assert!(stderr.contains(needle), "refusal is missing {needle:?}:\n{stderr}");
     }
-    assert!(!stdout.contains("HERMEYD_READY"), "the refusal still booted:\n{stdout}");
+    assert!(!stdout.contains("DUNED_READY"), "the refusal still booted:\n{stdout}");
     assert!(!stderr.contains("local token:"), "the refusal minted a token:\n{stderr}");
     assert!(listing(&home).is_empty(), "the refusal wrote state: {:?}", listing(&home));
 
     // And a state directory that did not exist is not created either — that is the exact stranding
     // this pre-flight exists to prevent.
     let absent = base.join("absent");
-    let out = hermeyd(&absent, &base.join("engine"), port, &[]);
+    let out = duned(&absent, &base.join("engine"), port, &[]);
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
     assert_ne!(out.status.code(), Some(0), "{stderr}");
     assert!(!absent.exists(), "the refusal created {:?}", absent);
@@ -226,10 +226,10 @@ fn a_state_dir_that_looks_like_a_hermes_home_is_refused() {
     fs::create_dir_all(home.join("profiles").join("cody")).unwrap();
     fs::write(home.join("profiles").join("cody").join("SOUL.md"), "not ours").unwrap();
 
-    let out = hermeyd(&home, &base.join("engine"), free_port(), &[]);
+    let out = duned(&home, &base.join("engine"), free_port(), &[]);
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
     assert_eq!(out.status.code(), Some(1), "stderr:\n{stderr}");
-    for needle in ["refuses to use the state directory", "looks like a Hermes home", "profiles/", "HERMEYD_HOME"] {
+    for needle in ["refuses to use the state directory", "looks like a Hermes home", "profiles/", "DUNED_HOME"] {
         assert!(stderr.contains(needle), "refusal is missing {needle:?}:\n{stderr}");
     }
     // Nothing of this service's was written into the engine home.
@@ -269,7 +269,7 @@ fn status_with_a_rejected_token_says_so_and_is_not_ok() {
     assert!(stdout.contains("the service is running, but the token at"), "{stdout}");
     assert!(stdout.contains("was refused"), "{stdout}");
     assert!(stdout.contains("that is not the service's token"), "{stdout}");
-    assert!(stdout.contains("point HERMEYD_HOME at the running service's state"), "{stdout}");
+    assert!(stdout.contains("point DUNED_HOME at the running service's state"), "{stdout}");
     // The path that was sent is named, and it is this state dir's token — never the secret.
     assert!(stdout.contains(&token_path.display().to_string()), "{stdout}");
     assert!(!stdout.contains(&"x".repeat(43)), "the token itself was printed:\n{stdout}");
@@ -286,7 +286,7 @@ fn status_with_a_rejected_token_says_so_and_is_not_ok() {
         .find(|line| line.contains("state dir"))
         .unwrap_or_else(|| panic!("no state dir line:\n{stdout}"));
     assert!(state_line.contains(&home.display().to_string()), "{state_line}");
-    assert!(state_line.contains("HERMEY_HOME"), "the source is not stated:\n{state_line}");
+    assert!(state_line.contains("DUNE_HOME"), "the source is not stated:\n{state_line}");
 
     // The same facts in the object a script reads: `ok` is false, and why.
     let out = child(&home, &home.join("engine"), port, free_port(), &["status", "--json"])
@@ -298,12 +298,12 @@ fn status_with_a_rejected_token_says_so_and_is_not_ok() {
     assert_eq!(facts["authenticated"], serde_json::json!(false), "{stdout}");
     assert_eq!(facts["auth"]["authenticated"], serde_json::json!(false), "{stdout}");
     assert_eq!(facts["state_dir"]["path"], serde_json::json!(home.display().to_string()));
-    assert_eq!(facts["state_dir"]["source"], serde_json::json!(format!("HERMEY_HOME={}", home.display())));
+    assert_eq!(facts["state_dir"]["source"], serde_json::json!(format!("DUNE_HOME={}", home.display())));
     assert_eq!(
         facts["auth"]["detail"],
         serde_json::json!(format!(
             "the service is running, but the token at {} was refused — that is not the service's \
-             token; point HERMEYD_HOME at the running service's state",
+             token; point DUNED_HOME at the running service's state",
             token_path.display()
         )),
         "{stdout}"
@@ -315,7 +315,7 @@ fn status_with_a_rejected_token_says_so_and_is_not_ok() {
 #[test]
 fn status_names_the_state_dir_and_token_it_used_when_nothing_runs() {
     let home = scratch("status-inputs");
-    let out = hermeyd(&home, &home.join("engine"), free_port(), &["status"]);
+    let out = duned(&home, &home.join("engine"), free_port(), &["status"]);
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
     assert_eq!(out.status.code(), Some(1), "no service must be a failure:\n{stdout}");
 
@@ -324,18 +324,18 @@ fn status_names_the_state_dir_and_token_it_used_when_nothing_runs() {
         .find(|line| line.contains("state dir"))
         .unwrap_or_else(|| panic!("no state dir line:\n{stdout}"));
     assert!(state_line.contains(&home.display().to_string()), "{state_line}");
-    assert!(state_line.contains("HERMEY_HOME"), "the source is not stated:\n{state_line}");
+    assert!(state_line.contains("DUNE_HOME"), "the source is not stated:\n{state_line}");
     let token_line = stdout
         .lines()
         .find(|line| line.contains("local token"))
         .unwrap_or_else(|| panic!("no token line:\n{stdout}"));
     assert!(token_line.contains(&home.join("local.token").display().to_string()), "{token_line}");
 
-    let out = hermeyd(&home, &home.join("engine"), free_port(), &["status", "--json"]);
+    let out = duned(&home, &home.join("engine"), free_port(), &["status", "--json"]);
     let facts: serde_json::Value =
         serde_json::from_str(&String::from_utf8_lossy(&out.stdout)).expect("JSON");
     assert_eq!(facts["state_dir"]["path"], serde_json::json!(home.display().to_string()));
-    assert_eq!(facts["state_dir"]["source"], serde_json::json!(format!("HERMEY_HOME={}", home.display())));
+    assert_eq!(facts["state_dir"]["source"], serde_json::json!(format!("DUNE_HOME={}", home.display())));
     assert_eq!(facts["state_dir"]["token_path"], serde_json::json!(home.join("local.token").display().to_string()));
     assert_eq!(facts["ok"], serde_json::json!(false), "an unanswered service is not ok");
     fs::remove_dir_all(&home).ok();
@@ -353,7 +353,7 @@ fn a_normal_first_run_announces_the_directory_then_boots() {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("spawn hermeyd");
+        .expect("spawn duned");
 
     let stdout = spawned.stdout.take().expect("stdout");
     let stderr = spawned.stderr.take().expect("stderr");
@@ -379,7 +379,7 @@ fn a_normal_first_run_announces_the_directory_then_boots() {
     let deadline = std::time::Instant::now() + Duration::from_secs(30);
     while std::time::Instant::now() < deadline {
         match rx.recv_timeout(Duration::from_secs(5)) {
-            Ok(line) if line.contains("HERMEYD_READY") => {
+            Ok(line) if line.contains("DUNED_READY") => {
                 ready = true;
                 break;
             }
@@ -408,7 +408,7 @@ fn a_normal_first_run_announces_the_directory_then_boots() {
 // ---------------------------------------------------------------------------------------------
 
 /// The one place a child's environment is extended with engine settings: `child` clears everything,
-/// so a test that needs `HERMEYD_ENGINE_WS` added says so here instead of growing another builder.
+/// so a test that needs `DUNED_ENGINE_WS` added says so here instead of growing another builder.
 fn child_with_env(
     home: &Path,
     engine_home: &Path,
@@ -437,7 +437,7 @@ fn boot_and_collect(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .expect("spawn hermeyd");
+        .expect("spawn duned");
 
     let stdout = spawned.stdout.take().expect("stdout");
     let stderr = spawned.stderr.take().expect("stderr");
@@ -461,7 +461,7 @@ fn boot_and_collect(
     let deadline = std::time::Instant::now() + Duration::from_secs(30);
     while std::time::Instant::now() < deadline {
         match rx.recv_timeout(Duration::from_secs(5)) {
-            Ok(line) if line.contains("HERMEYD_READY") => {
+            Ok(line) if line.contains("DUNED_READY") => {
                 ready = true;
                 break;
             }
@@ -478,7 +478,7 @@ fn boot_and_collect(
 }
 
 /// A loopback server that answers as both halves at once: an engine (whose `/api/ws` either accepts
-/// a tokenless upgrade or refuses it, chosen by `wants_token`) and the hermeyd service `status`
+/// a tokenless upgrade or refuses it, chosen by `wants_token`) and the duned service `status`
 /// talks to. One port, no live install, and the decision under test is the one the binary actually
 /// reads — a real WebSocket handshake in one case, a real 403 in the other.
 ///
@@ -558,7 +558,7 @@ fn status_reports_that_the_engine_needs_no_token() {
         &home.join("engine"),
         port,
         free_port(),
-        &[("HERMEYD_ENGINE_WS", &format!("ws://127.0.0.1:{port}/api/ws"))],
+        &[("DUNED_ENGINE_WS", &format!("ws://127.0.0.1:{port}/api/ws"))],
         &["status"],
     )
     .output()
@@ -583,7 +583,7 @@ fn status_reports_that_the_engine_needs_no_token() {
         &home.join("engine"),
         port,
         free_port(),
-        &[("HERMEYD_ENGINE_WS", &format!("ws://127.0.0.1:{port}/api/ws"))],
+        &[("DUNED_ENGINE_WS", &format!("ws://127.0.0.1:{port}/api/ws"))],
         &["status", "--json"],
     )
     .output()
@@ -609,7 +609,7 @@ fn status_reports_that_the_engine_needs_the_token() {
         &home.join("engine"),
         port,
         free_port(),
-        &[("HERMEYD_ENGINE_WS", &format!("ws://127.0.0.1:{port}/api/ws"))],
+        &[("DUNED_ENGINE_WS", &format!("ws://127.0.0.1:{port}/api/ws"))],
         &["status"],
     )
     .output()
@@ -631,7 +631,7 @@ fn status_reports_that_the_engine_needs_the_token() {
                 &home.join("engine"),
                 port,
                 free_port(),
-                &[("HERMEYD_ENGINE_WS", &format!("ws://127.0.0.1:{port}/api/ws"))],
+                &[("DUNED_ENGINE_WS", &format!("ws://127.0.0.1:{port}/api/ws"))],
                 &["status", "--json"],
             )
             .output()
@@ -669,7 +669,7 @@ fn status_says_unknown_when_the_engine_cannot_be_probed() {
         &home.join("engine"),
         port,
         free_port(),
-        &[("HERMEYD_ENGINE_WS", &format!("ws://127.0.0.1:{dead}/api/ws"))],
+        &[("DUNED_ENGINE_WS", &format!("ws://127.0.0.1:{dead}/api/ws"))],
         &["status"],
     )
     .output()
@@ -698,7 +698,7 @@ fn boot_says_no_token_is_required_when_the_engine_asks_for_none() {
     let ws = format!("ws://127.0.0.1:{ws_port}/api/ws");
 
     let (ready, log) = boot_and_collect(&home, &engine, free_port(), free_port(), &[
-        ("HERMEYD_ENGINE_WS", &ws),
+        ("DUNED_ENGINE_WS", &ws),
     ]);
     assert!(ready, "the service never reported READY; stderr:\n{log}");
     assert!(
@@ -726,7 +726,7 @@ fn boot_states_that_an_unanswered_probe_keeps_requiring_the_token() {
     let ws = format!("ws://127.0.0.1:{dead}/api/ws");
 
     let (ready, log) = boot_and_collect(&home, &engine, free_port(), free_port(), &[
-        ("HERMEYD_ENGINE_WS", &ws),
+        ("DUNED_ENGINE_WS", &ws),
     ]);
     assert!(ready, "an unreachable engine must not stop boot; stderr:\n{log}");
     assert!(
@@ -751,7 +751,7 @@ fn gateway_check_keeps_its_exit_codes() {
     let engine = base.join("engine");
     fs::create_dir_all(&home).unwrap();
 
-    let out = hermeyd(&home, &engine, free_port(), &["--gateway-check"]);
+    let out = duned(&home, &engine, free_port(), &["--gateway-check"]);
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
     assert_eq!(out.status.code(), Some(0), "nothing ticks this home; stderr:\n{stderr}");
     assert!(stderr.contains("gateway-check: clear"), "{stderr}");

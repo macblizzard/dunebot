@@ -141,18 +141,26 @@ jobs:
         run: |
           # 0.1.575 shipped arm64-only because nothing pinned the architecture; an Intel Mac cannot
           # run that. Fail the job instead of publishing a half artifact.
-          ARCHS=$(lipo -archs build/dd/Build/Products/Release/Dunebot.app/Contents/MacOS/Dunebot)
+          APP=$(find build/dd/Build/Products/Release -maxdepth 1 -name '*.app' -print -quit)
+          BUILT=$(basename "$APP" .app)
+          ARCHS=$(lipo -archs "$APP/Contents/MacOS/$BUILT")
           echo "architectures: $ARCHS"
           case "$ARCHS" in
             *arm64*x86_64*|*x86_64*arm64*) ;;
-            *) echo "::error::Dunebot.app is $ARCHS, expected arm64 and x86_64"; exit 1 ;;
+            *) echo "::error::$BUILT.app is $ARCHS, expected arm64 and x86_64"; exit 1 ;;
           esac
       - name: Package the macOS app as a disk image
         run: |
           set -euo pipefail
           mkdir -p dist
-          APP="build/dd/Build/Products/Release/Dunebot.app"
+          # The release name comes from project.yml, like the app's own Dock label and the local
+          # build script: a workflow that typed it would ship the old name after the next rename.
+          PRODUCT=$(python3 Tools/release/product_name.py)
+          APP=$(find build/dd/Build/Products/Release -maxdepth 1 -name '*.app' -print -quit)
           test -d "$APP"
+          # The bundle's file name is renamed to the release name for the image; its executable keeps
+          # whatever `PRODUCT_NAME` built, so read that before the copy.
+          BUILT=$(basename "$APP" .app)
           # Ad-hoc sign before packaging. A universal binary with no signature at all is not merely
           # "untrusted" — on Apple silicon the kernel refuses to execute it and macOS reports the app
           # as damaged, which xattr cannot repair. `-s -` costs no certificate: it is a local signature,
@@ -163,20 +171,20 @@ jobs:
           # with the app beside a shortcut to /Applications, so installing is one drag. (The zip this
           # replaced was only ever a wrapper around the same .app.)
           mkdir -p dist/dmg-root
-          cp -R "$APP" dist/dmg-root/Dunebot.app
+          cp -R "$APP" "dist/dmg-root/$PRODUCT.app"
           ln -s /Applications dist/dmg-root/Applications
-          hdiutil create -volname "Dunebot" -srcfolder dist/dmg-root \
+          hdiutil create -volname "$PRODUCT" -srcfolder dist/dmg-root \
             -fs HFS+ -format UDZO -imagekey zlib-level=9 \
-            -ov dist/Dunebot-macOS-unsigned.dmg
+            -ov "dist/$PRODUCT-macOS-unsigned.dmg"
           rm -rf dist/dmg-root
-          hdiutil verify dist/Dunebot-macOS-unsigned.dmg
+          hdiutil verify "dist/$PRODUCT-macOS-unsigned.dmg"
           # And prove the artifact, not the build tree: mount what will be uploaded and check the
           # signature and the drag target from inside the mounted volume.
           MNT="$(mktemp -d)"
-          hdiutil attach dist/Dunebot-macOS-unsigned.dmg -nobrowse -readonly -mountpoint "$MNT" >/dev/null
-          codesign --verify --strict --verbose=2 "$MNT/Dunebot.app"
+          hdiutil attach "dist/$PRODUCT-macOS-unsigned.dmg" -nobrowse -readonly -mountpoint "$MNT" >/dev/null
+          codesign --verify --strict --verbose=2 "$MNT/$PRODUCT.app"
           test -L "$MNT/Applications" || { echo "the volume has no Applications shortcut to drag onto"; exit 1; }
-          test -x "$MNT/Dunebot.app/Contents/MacOS/Dunebot" || { echo "the app inside the image is not executable"; exit 1; }
+          test -x "$MNT/$PRODUCT.app/Contents/MacOS/$BUILT" || { echo "the app inside the image is not executable"; exit 1; }
           hdiutil detach "$MNT" >/dev/null
           rmdir "$MNT"
           ls -la dist
@@ -202,15 +210,18 @@ jobs:
       - name: Package Payload into .ipa
         run: |
           set -euo pipefail
+          PRODUCT=$(python3 Tools/release/product_name.py)
           APP=$(find build/HermesMobile.xcarchive/Products/Applications -maxdepth 1 -name '*.app' | head -n 1)
           echo "app: $APP"
           rm -rf Payload && mkdir -p Payload dist
           cp -R "$APP" Payload/
+          # The directory inside the IPA is what an installer shows, so it carries the product name.
+          mv "Payload/$(basename "$APP")" "Payload/$PRODUCT.app"
           # Ad-hoc signature so the binary is valid on arm64 even before FlareStore re-signs it.
-          codesign --force --deep --sign - Payload/"$(basename "$APP")" || echo "ad-hoc signing skipped"
-          zip -qry "dist/Dunebot-unsigned.ipa" Payload
-          unzip -l dist/Dunebot-unsigned.ipa | head -20
-          du -h dist/Dunebot-unsigned.ipa
+          codesign --force --deep --sign - "Payload/$PRODUCT.app" || echo "ad-hoc signing skipped"
+          zip -qry "dist/$PRODUCT-unsigned.ipa" Payload
+          unzip -l "dist/$PRODUCT-unsigned.ipa" | head -20
+          du -h "dist/$PRODUCT-unsigned.ipa"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         # Only a push (i.e. `main`) produces a publishable build. A pull request from a fork would
         # otherwise hand a maintainer an artifact shaped by the PR's own project.yml. A dispatch
@@ -235,8 +246,8 @@ jobs:
   # The host service used to be the Python bridge, tested with pytest in two jobs (the package and
   # a QA harness that drove it against a replay gateway). Both were deleted with `Bridge/` and
   # `Tools/qa`; the host service is the Rust crate in `hermeyd/` now, and this is its only job.
-  hermeyd:
-    name: hermeyd (Rust host service)
+  duned:
+    name: duned (Rust host service)
     runs-on: ubuntu-latest
     # No timeout is set on purpose: a cold cargo build of a bundled-SQLite crate is the slowest
     # thing here, and a 15-minute default would cancel it on a busy pool rather than report.
@@ -260,14 +271,14 @@ jobs:
       # of storage. See Tests/test_actions_storage.py, which refuses any cache that is not the
       # SwiftPM resolver's.
       - name: Refuse a source change without a version bump
-        # `hermeyd --version` is the only way to tell which build a host is running, and it lies the
+        # `duned --version` is the only way to tell which build a host is running, and it lies the
         # moment the version stops tracking the code. Cheap check, placed before the slow compile.
         # The base ref is event data (a pull request's base sha, or the sha a push came from), so it
         # reaches the script as a variable rather than as script text.
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          python3 Tools/check_hermeyd_version_bump.py \
+          python3 Tools/check_duned_version_bump.py \
             --base "$BASE_SHA" \
             --head HEAD
       - name: Test

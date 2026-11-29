@@ -1,12 +1,12 @@
 [package]
-name = "hermeyd"
-version = "0.8.28"
+name = "duned"
+version = "0.9.0"
 edition = "2021"
-description = "Hermey host service: pairing, devices, 30s tickets, WS relay front door"
+description = "Dunebot host service: pairing, devices, 30s tickets, WS relay front door"
 license = "MIT"
 
 [[bin]]
-name = "hermeyd"
+name = "duned"
 path = "src/main.rs"
 
 [dependencies]

@@ -1,4 +1,4 @@
-//! hermeyd — the Hermey host service.
+//! duned — the Dunebot host service.
 //!
 //! Owns pairing, the device registry, short-lived credentials and (later) the WS relay in front of
 //! the engine. It holds **no agent logic**: the engine is a separate process behind a token, and
@@ -8,7 +8,7 @@
 //!   * loopback only — plaintext, no TLS, no public listener (Tailscale Serve does exposure);
 //!   * port defaults to 8788, deliberately not the production bridge's 8787, so both can run on one
 //!     host without touching each other;
-//!   * the browser channel has its own loopback listener (8788's port 8790, `HERMEYD_BROWSER_PORT`).
+//!   * the browser channel has its own loopback listener (8788's port 8790, `DUNED_BROWSER_PORT`).
 //!     Those three routes carry no device credential, so they must never be reachable through
 //!     `tailscale serve`: the extension and the sign-in skill both run on this host.
 
@@ -76,13 +76,13 @@ const ACCESS_TTL_SECONDS: f64 = 300.0;
 
 /// The service's state directory — one resolution for boot, `pair` and `status`.
 ///
-/// `HERMEYD_HOME` is what this binary's own help documents and what an operator types at a shell;
-/// `HERMEY_HOME` is what the systemd unit and a full install set, and what the service has always
-/// read. Both are accepted, `HERMEYD_HOME` first. The bug this replaces: the CLI read only one of
+/// `DUNED_HOME` is what this binary's own help documents and what an operator types at a shell;
+/// `DUNE_HOME` is what the systemd unit and a full install set, and what the service has always
+/// read. Both are accepted, `DUNED_HOME` first. The bug this replaces: the CLI read only one of
 /// them, so `status` reported a token in a directory the service never wrote and the device count
 /// answered 401.
 pub fn state_home() -> PathBuf {
-    for key in ["HERMEYD_HOME", "HERMEY_HOME"] {
+    for key in ["DUNED_HOME", "DUNE_HOME"] {
         if let Ok(value) = std::env::var(key) {
             let value = value.trim();
             if !value.is_empty() {
@@ -91,14 +91,14 @@ pub fn state_home() -> PathBuf {
         }
     }
     let home = std::env::var("HOME").unwrap_or_else(|_| ".".to_string());
-    PathBuf::from(home).join(".hermey")
+    PathBuf::from(home).join(".dune")
 }
 
 /// How [`state_home`] decided, in the words `status` and the first-run line print. A path alone is
 /// not enough to debug the failure this exists for: two directories, one token, and no way to tell
 /// from the output which one was read.
 pub fn state_home_source() -> String {
-    for key in ["HERMEYD_HOME", "HERMEY_HOME"] {
+    for key in ["DUNED_HOME", "DUNE_HOME"] {
         if let Ok(value) = std::env::var(key) {
             let value = value.trim();
             if !value.is_empty() {
@@ -106,18 +106,18 @@ pub fn state_home_source() -> String {
             }
         }
     }
-    format!("no HERMEYD_HOME or HERMEY_HOME set, so $HOME/.hermey")
+    format!("no DUNED_HOME or DUNE_HOME set, so $HOME/.dune")
 }
 
 /// The engine's home (profiles, memories, skills): the directory Hermes itself uses.
 ///
 /// Resolution order, each candidate accepted only when it really holds `profiles/`:
-///   1. beside this service's state (`$HERMEY_HOME/engine`) — a dev checkout beside `var/hermeyd`;
+///   1. beside this service's state (`$DUNE_HOME/engine`) — a dev checkout beside `var/duned`;
 ///   2. the development sibling (`var/hermey/engine`);
 ///   3. `~/.hermes` — where a normal Hermes install lives.
 ///
 /// The old order returned the first *existing* directory without checking it was an engine home,
-/// so a user who never set `HERMEYD_ENGINE_HOME` could be served from an empty folder and only
+/// so a user who never set `DUNED_ENGINE_HOME` could be served from an empty folder and only
 /// notice when their bots had no history. Resolving to the wrong home is exactly how a host ends
 /// up with two fleets, so nothing is guessed: a candidate without `profiles/` is not a home.
 fn default_engine_home(home: &std::path::Path) -> PathBuf {
@@ -137,8 +137,8 @@ fn default_engine_home(home: &std::path::Path) -> PathBuf {
     // path (so `--gateway-check` and the status screen still answer), but the operator is told
     // what to do instead of silently getting bots with no profiles.
     eprintln!(
-        "hermeyd: no Hermes engine home found — looked for profiles/ in {}. \
-         Set HERMEYD_ENGINE_HOME to the directory Hermes uses (the one containing profiles/).",
+        "duned: no Hermes engine home found — looked for profiles/ in {}. \
+         Set DUNED_ENGINE_HOME to the directory Hermes uses (the one containing profiles/).",
         candidates
             .iter()
             .map(|p| p.display().to_string())
@@ -149,7 +149,7 @@ fn default_engine_home(home: &std::path::Path) -> PathBuf {
 }
 
 /// Where the engine writes its per-boot token. Prefers a token beside this service's state, then the
-/// sibling engine home used in development (`var/hermeyd` next to `var/hermey`).
+/// sibling engine home used in development (`var/duned` next to `var/hermey`).
 pub(crate) fn default_engine_token_file(home: &std::path::Path) -> PathBuf {
     let beside = home.join("engine.token");
     if beside.exists() {
@@ -179,7 +179,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let command = match cli::parse(&args) {
         Ok(command) => command,
         Err(message) => {
-            eprintln!("hermeyd: {message}\n");
+            eprintln!("duned: {message}\n");
             eprint!("{}", cli::usage());
             std::process::exit(2);
         }
@@ -191,7 +191,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Ok(());
         }
         cli::Command::Version => {
-            println!("hermeyd {VERSION}");
+            println!("duned {VERSION}");
             return Ok(());
         }
         // Both subcommands talk to the *running* service over loopback and never boot one. They
@@ -216,7 +216,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // `.env` it reads, whether a cron ticker is already running for it, and — further down — which
     // profiles' skills it installs. Resolve it once, first, so an early exit (`--gateway-check`)
     // answers about the same home a real boot would use. Resolution stats, it never creates.
-    let engine_home = std::env::var("HERMEYD_ENGINE_HOME")
+    let engine_home = std::env::var("DUNED_ENGINE_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|_| default_engine_home(&home));
 
@@ -232,23 +232,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::process::exit(if decision.refused() { 75 } else { 0 });
     }
 
-    let port: u16 = std::env::var("HERMEYD_PORT").ok().and_then(|v| v.parse().ok()).unwrap_or(8788);
+    let port: u16 = std::env::var("DUNED_PORT").ok().and_then(|v| v.parse().ok()).unwrap_or(8788);
     // The browser channel's own listener. Separate because the routes below carry no credential and
     // the main port is what `tailscale serve` publishes.
-    let browser_port: u16 = std::env::var("HERMEYD_BROWSER_PORT")
+    let browser_port: u16 = std::env::var("DUNED_BROWSER_PORT")
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(8790);
     if browser_port == port {
         eprintln!(
-            "hermeyd refuses HERMEYD_BROWSER_PORT={browser_port}: the browser channel must not share \
+            "duned refuses DUNED_BROWSER_PORT={browser_port}: the browser channel must not share \
              the published port. Pick another loopback port."
         );
         std::process::exit(1);
     }
-    let bind = std::env::var("HERMEYD_BIND").unwrap_or_else(|_| "127.0.0.1".to_string());
+    let bind = std::env::var("DUNED_BIND").unwrap_or_else(|_| "127.0.0.1".to_string());
     if bind != "127.0.0.1" && bind != "::1" && bind != "localhost" {
-        eprintln!("hermeyd refuses to bind {bind}: loopback only. Expose it with `tailscale serve`.");
+        eprintln!("duned refuses to bind {bind}: loopback only. Expose it with `tailscale serve`.");
         std::process::exit(1);
     }
 
@@ -265,8 +265,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Say what is about to happen, and where, before it happens: one line, not a prompt.
     if !home.is_dir() {
         eprintln!(
-            "hermeyd: first run — creating state directory {} ({home_source}); local.token, \
-             bridge.salt and bridge.db will live there. Set HERMEYD_HOME to use another directory.",
+            "duned: first run — creating state directory {} ({home_source}); local.token, \
+             bridge.salt and bridge.db will live there. Set DUNED_HOME to use another directory.",
             home.display()
         );
     }
@@ -315,9 +315,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // The engine's socket, the file a token would come from, and — the new question — whether the
     // engine wants one at all. Resolved once here: boot, the relay and the display hub must all
     // agree, and the probe should be asked once, not once per connection.
-    let engine_ws = std::env::var("HERMEYD_ENGINE_WS")
+    let engine_ws = std::env::var("DUNED_ENGINE_WS")
         .unwrap_or_else(|_| "ws://127.0.0.1:9121/api/ws".to_string());
-    let engine_token_file = std::env::var("HERMEYD_ENGINE_TOKEN_FILE")
+    let engine_token_file = std::env::var("DUNED_ENGINE_TOKEN_FILE")
         .map(PathBuf::from)
         .unwrap_or_else(|_| default_engine_token_file(&home));
     // Stock Hermes answers `auth_required: false` on `/api/health` while its loopback `/api/ws`
@@ -331,7 +331,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let salt = auth::load_or_create_salt(&home.join("bridge.salt"))?;
     // The bearer the bundled skill scripts send. Created here, once per boot: deleting the file and
     // restarting is the one way to invalidate it, and it is never printed. A deployment whose bots
-    // run as another account opts into group/user read access with `HERMEYD_LOCAL_TOKEN_GROUP` /
+    // run as another account opts into group/user read access with `DUNED_LOCAL_TOKEN_GROUP` /
     // `..._USER`; anything unset or malformed stays 0600 and is reported below.
     let local_token_path = local_token::token_path(&home);
     let local_token_access = local_token::AccessPlan::from_env();
@@ -347,7 +347,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         tickets: auth::Tickets::new(TICKET_TTL_SECONDS, ACCESS_TTL_SECONDS),
         limiter: auth::RateLimiter::new(30, 60.0),
         salt,
-        public_host: std::env::var("HERMEYD_PUBLIC_HOST").unwrap_or_else(|_| "localhost".to_string()),
+        public_host: std::env::var("DUNED_PUBLIC_HOST").unwrap_or_else(|_| "localhost".to_string()),
         engine_ws: engine_ws.clone(),
         engine_token_file: engine_token_file.clone(),
         engine_auth: engine_auth.clone(),
@@ -689,11 +689,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // silently missing looks healthy while every sign-in gets "connection refused".
     let browser_addr: SocketAddr = format!("127.0.0.1:{browser_port}").parse()?;
     let browser_listener = tokio::net::TcpListener::bind(browser_addr).await.map_err(|e| {
-        format!("cannot bind the browser channel on {browser_addr} (HERMEYD_BROWSER_PORT): {e}")
+        format!("cannot bind the browser channel on {browser_addr} (DUNED_BROWSER_PORT): {e}")
     })?;
     let listener = tokio::net::TcpListener::bind(addr).await?;
-    println!("HERMEYD_READY {addr} version={VERSION} home={} ticket_ttl={TICKET_TTL_SECONDS}s", home.display());
-    println!("HERMEYD_BROWSER_READY {browser_addr} (loopback only — never add this port to tailscale serve)");
+    println!("DUNED_READY {addr} version={VERSION} home={} ticket_ttl={TICKET_TTL_SECONDS}s", home.display());
+    println!("DUNED_BROWSER_READY {browser_addr} (loopback only — never add this port to tailscale serve)");
 
     tokio::spawn(async move {
         if let Err(e) = axum::serve(
@@ -738,7 +738,7 @@ pub(crate) mod test_support {
 
     pub(crate) fn scratch(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "hermeyd-{tag}-{}-{}",
+            "duned-{tag}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

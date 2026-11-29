@@ -145,7 +145,7 @@ class TheInstallIsVerifiedAndReversible(unittest.TestCase):
                         "the file is written only after the digest matches")
 
     def test_the_previous_build_is_kept_and_the_new_one_renamed_in(self) -> None:
-        self.assertIn('pub const PREV_FILE: &str = "hermeyd.prev";', UPDATE_RS)
+        self.assertIn('pub const PREV_FILE: &str = "duned.prev";', UPDATE_RS)
         self.assertIn("std::fs::copy(&cfg.bin, cfg.prev())", self.install,
                       "the previous bytes are kept before anything is replaced")
         self.assertLess(self.install.index("std::fs::copy(&cfg.bin, cfg.prev())"),
@@ -160,13 +160,13 @@ class TheInstallIsVerifiedAndReversible(unittest.TestCase):
         self.assertIn("std::fs::rename(cfg.staged(), &cfg.bin)", self.install,
                       "one atomic step, or a half-written binary is a host that does not boot")
         # Staged beside the binary, so the rename cannot cross a filesystem.
-        self.assertIn('pub const STAGED_FILE: &str = "hermeyd.new";', UPDATE_RS)
+        self.assertIn('pub const STAGED_FILE: &str = "duned.new";', UPDATE_RS)
         self.assertIn("self.bin.with_file_name(STAGED_FILE)", UPDATE_RS)
 
     def test_the_service_leaves_so_systemd_starts_the_new_build(self) -> None:
         self.assertIn("std::process::exit(0)", UPDATE_RS)
         self.assertIn("Restart=always",
-                      (ROOT / "deploy" / "hermeyd.service").read_text(encoding="utf-8"))
+                      (ROOT / "deploy" / "duned.service").read_text(encoding="utf-8"))
 
     def test_it_never_runs_anything_and_never_touches_the_engine(self) -> None:
         for forbidden in ("std::process::Command", "Command::new", "\"systemctl\"", "engine_home",
@@ -363,17 +363,17 @@ class TheNamesAgreeAcrossTheTwoLanguages(unittest.TestCase):
         self.assertTrue(script.is_file(), "the end-to-end smoke is gone")
         self.assertTrue(os.access(script, os.X_OK), "the smoke is not executable")
         body = script.read_text(encoding="utf-8")
-        for check in ("SELF-UPDATE SMOKE OK", "hermeyd.prev", "rolled-back", "SHA256SUMS",
+        for check in ("SELF-UPDATE SMOKE OK", "duned.prev", "rolled-back", "SHA256SUMS",
                       "/v1/update"):
             self.assertIn(check, body)
 
     def test_the_version_was_bumped_and_the_docs_say_so(self) -> None:
         # Every bump lands here, by design: the release tag and the version the About row reads
         # come from this number, and a stale pin is how the two drift apart.
-        self.assertIn('version = "0.8.28"', CARGO)
+        self.assertIn('version = "0.9.0"', CARGO)
         self.assertIn("## Self-update — `GET/POST /v1/update`", DOCS)
         for phrase in ("checksum", "rolled-back", "pending", "healthy",
-                       "HERMEYD_SELF_UPDATE", "SHA256SUMS"):
+                       "SHA256SUMS"):
             self.assertIn(phrase, DOCS)
 
 
@@ -381,8 +381,8 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class TheReleaseTagsHermeyd(unittest.TestCase):
-    """A hermeyd bump with no matching release makes the app's update check say "could not check".
+class TheReleaseTagsDuned(unittest.TestCase):
+    """A duned bump with no matching release makes the app's update check say "could not check".
 
     The host answers the About row from the repository's releases, so the tag has to exist for
     every version we ship. The release script is the one place every release goes through, so the
@@ -391,19 +391,19 @@ class TheReleaseTagsHermeyd(unittest.TestCase):
 
     PATH = Path(__file__).resolve().parents[1] / "Tools" / "release" / "publish_altstore.py"
 
-    def test_the_publish_script_tags_the_hermeyd_version(self) -> None:
+    def test_the_publish_script_tags_the_duned_version(self) -> None:
         source = self.PATH.read_text()
-        self.assertIn("def ensure_hermeyd_tag(", source)
-        self.assertIn("ensure_hermeyd_tag(args.repo)", source)
+        self.assertIn("def ensure_duned_tag(", source)
+        self.assertIn("ensure_duned_tag(args.repo)", source)
 
     def test_the_tag_comes_from_the_manifest_not_a_literal(self) -> None:
         source = self.PATH.read_text()
-        body = source.split("def ensure_hermeyd_tag(", 1)[1]
+        body = source.split("def ensure_duned_tag(", 1)[1]
         self.assertIn('"hermeyd" / "Cargo.toml"', body)
-        self.assertIn('tag = f"hermeyd-v{found.group(1)}"', body)
-        self.assertNotRegex(body, r'hermeyd-v\d+\.\d+\.\d+')
+        self.assertIn('tag = f"duned-v{found.group(1)}"', body)
+        self.assertNotRegex(body, r'duned-v\d+\.\d+\.\d+')
 
     def test_it_is_idempotent_and_cannot_fail_a_shipped_release(self) -> None:
-        body = self.PATH.read_text().split("def ensure_hermeyd_tag(", 1)[1].split("\n\n\nif __name__", 1)[0]
+        body = self.PATH.read_text().split("def ensure_duned_tag(", 1)[1].split("\n\n\nif __name__", 1)[0]
         self.assertIn('"ls-remote"', body)          # already published: a no-op
         self.assertNotIn("raise SystemExit", body)   # a push failure is reported, not fatal

@@ -199,7 +199,7 @@ pub const BACKUP_VERSION: i64 = 2;
 /// bridge does. A copy in the source that drifted from the format would be worse than no prompt.
 const IMPORT_PROMPT_TEMPLATE: &str = include_str!("import_prompt.txt");
 
-/// Where this host keeps one icon per bot. Beside the attachments, under HERMEY_HOME, which is what
+/// Where this host keeps one icon per bot. Beside the attachments, under DUNE_HOME, which is what
 /// the service may actually write — the production bridge's `/var/lib/hermey/push-icons` is the same
 /// place under its own home.
 pub(crate) fn icon_dir(st: &AppState) -> PathBuf {
@@ -368,7 +368,7 @@ const MAX_ZIP_ENTRY_BYTES: usize = 8 * 1024 * 1024;
 /// those carry the real sizes in the header. An archive written as a stream (bit 3 set, sizes in a
 /// data descriptor after the data) cannot be walked this way and is refused rather than half-read.
 /// Method 0 is stored, method 8 is deflated; anything else the archive carries is not something a
-/// Hermey backup contains, and is refused with the same "not a readable zip" answer.
+/// Dunebot backup contains, and is refused with the same "not a readable zip" answer.
 pub fn read_zip(data: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
     let mut entries: Vec<(String, Vec<u8>)> = Vec::new();
     let mut pos = 0usize;

@@ -46,7 +46,7 @@ fi
 # right here claiming it was part of the publish. It is not opt-in any more: the repo is named below,
 # the image is published from the same artifact as the release, and `DOWNLOADS_REPO=` is the explicit
 # way to skip it.
-DOWNLOADS_REPO=${DOWNLOADS_REPO-macblizzard/hermey-downloads}
+DOWNLOADS_REPO=${DOWNLOADS_REPO-macblizzard/dunebot-downloads}
 DOWNLOAD_ARGS=()
 if [ -n "$DOWNLOADS_REPO" ]; then
   DOWNLOAD_ARGS=(--downloads-repo "$DOWNLOADS_REPO")

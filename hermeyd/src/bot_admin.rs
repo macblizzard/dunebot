@@ -13,7 +13,7 @@
 //!   500  archive failed / profile remains    (refuse rather than delete what we could not copy)
 //! ```
 //!
-//! One deliberate difference from the bridge: there is no dashboard to ask here, because hermeyd
+//! One deliberate difference from the bridge: there is no dashboard to ask here, because duned
 //! owns the profile directories itself (the same way `backup.rs` writes into them), so the delete
 //! is `remove_dir_all` and the "did it really go" check is the same as the bridge's.
 

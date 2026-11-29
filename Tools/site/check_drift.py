@@ -144,7 +144,7 @@ def newest_tag() -> str | None:
     return out[0].lstrip("v") if out else None
 
 
-FEED_URL = "https://macblizzard.github.io/hermey-downloads/altstore.json"
+FEED_URL = "https://macblizzard.github.io/dunebot-downloads/altstore.json"
 
 
 def page_reads_the_feed() -> bool:
@@ -177,7 +177,7 @@ def asset_urls(text: str) -> list[str]:
     this captured `altstore.json',` straight out of the page's fetch call and reported a 404 for a
     URL no browser ever requests.
     """
-    found = re.findall(r"https://macblizzard\.github\.io/hermey-downloads/[^\s\"'<>,)]+", text)
+    found = re.findall(r"https://macblizzard\.github\.io/dunebot-downloads/[^\s\"'<>,)]+", text)
     return sorted({url.rstrip(".,;)]}") for url in found})
 
 
@@ -281,11 +281,11 @@ def main() -> int:
         # A feed that cannot be read is not "nothing to report": the page would fall back to its
         # static sentence and no visitor would see a version at all.
         drift.append({"check": "stamp", "what": f"the feed at {FEED_URL} could not be read",
-                      "where": "hermey-downloads altstore.json"})
+                      "where": "dunebot-downloads altstore.json"})
     if online and tag and served and tag != served:
         drift.append({"check": "stamp",
                       "what": f"the feed advertises {served}, newest tag is {tag}",
-                      "where": "hermey-downloads altstore.json / appcast.xml"})
+                      "where": "dunebot-downloads altstore.json / appcast.xml"})
 
     # sections — a page that gained a heading the site never got
     for rel, (slug, mode) in MIRRORED.items():

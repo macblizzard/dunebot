@@ -22,7 +22,7 @@ class ComputerObserve(unittest.TestCase):
         self.assertIn('/observe", {})', cli)
         self.assertIn('observation.get("image_base64") or observation.get("imageBase64")', cli)
         self.assertIn('"active_window": observation.get("activeWindow")', cli)
-        self.assertIn("hermey-observe-", cli)
+        self.assertIn("dune-observe-", cli)
 
     def test_mac_capture_is_scaled_and_permission_safe(self) -> None:
         observer = (ROOT / "Apps/HermesMac/LocalComputer/ComputerObserver.swift").read_text()

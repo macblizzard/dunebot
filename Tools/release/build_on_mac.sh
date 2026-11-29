@@ -15,6 +15,11 @@ cd "$(dirname "$0")/../.."
 VERSION="${1:?usage: build_on_mac.sh <version> <build>   e.g. 0.1.497 497}"
 BUILD="${2:?usage: build_on_mac.sh <version> <build>}"
 
+# The product name is the project's, not this script's: `project.yml` is the one place a rename is
+# applied, and the artifact names, the DMG's window title and the .app inside both follow it.
+PRODUCT="$(python3 Tools/release/product_name.py)"
+[ -n "$PRODUCT" ] || { echo "could not read the product name from project.yml"; exit 1; }
+
 command -v xcodegen >/dev/null || brew install xcodegen
 xcodegen generate
 
@@ -29,10 +34,14 @@ xcodebuild -skipPackagePluginValidation -project HermesApps.xcodeproj -scheme He
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
   MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD" build
 
-APP="build/dd/Build/Products/Release/Hermey.app"
-test -d "$APP" || { echo "no app at $APP"; exit 1; }
+# Discovered, not assumed: `PRODUCT_NAME` in project.yml decides the bundle's file name, and the
+# release name (`CFBundleDisplayName`) is what it is shipped as. Reading both keeps this script
+# working across the rename instead of failing at a path that no longer exists.
+APP="$(find build/dd/Build/Products/Release -maxdepth 1 -name '*.app' -print -quit)"
+test -n "$APP" && test -d "$APP" || { echo "no .app in build/dd/Build/Products/Release"; exit 1; }
+BUILT="$(basename "$APP" .app)"
 # A thin binary is a broken artifact, not a smaller download: say so here rather than in a bug report.
-ARCHS_FOUND=$(lipo -archs "$APP/Contents/MacOS/Hermey")
+ARCHS_FOUND=$(lipo -archs "$APP/Contents/MacOS/$BUILT")
 case "$ARCHS_FOUND" in
   *arm64*x86_64*|*x86_64*arm64*) : ;;
   *) echo "refusing to package: $APP is $ARCHS_FOUND, expected arm64 and x86_64"; exit 1 ;;
@@ -44,12 +53,14 @@ codesign --verify --strict "$APP"
 
 mkdir -p dist dist/dmg-root
 rm -rf dist/dmg-root/*
-cp -R "$APP" dist/dmg-root/Hermey.app
+# Shipped under the product name: the bundle's *file* name is what Finder shows when the disk image
+# opens, so a DMG holding the old app name would undo the rename at the last step.
+cp -R "$APP" "dist/dmg-root/$PRODUCT.app"
 ln -s /Applications dist/dmg-root/Applications
-hdiutil create -volname "Hermey" -srcfolder dist/dmg-root \
-  -fs HFS+ -format UDZO -imagekey zlib-level=9 -ov "dist/Hermey-macOS-$VERSION.dmg"
+hdiutil create -volname "$PRODUCT" -srcfolder dist/dmg-root \
+  -fs HFS+ -format UDZO -imagekey zlib-level=9 -ov "dist/$PRODUCT-macOS-$VERSION.dmg"
 rm -rf dist/dmg-root
-hdiutil verify "dist/Hermey-macOS-$VERSION.dmg"
+hdiutil verify "dist/$PRODUCT-macOS-$VERSION.dmg"
 
 echo "== iOS app =="
 xcodebuild -skipPackagePluginValidation -project HermesApps.xcodeproj -scheme HermesMobile -configuration Release \
@@ -63,24 +74,26 @@ IOS_APP=$(find build/HermesMobile.xcarchive/Products/Applications -maxdepth 1 -n
 test -n "$IOS_APP" || { echo "no .app in the archive"; exit 1; }
 rm -rf Payload && mkdir -p Payload
 cp -R "$IOS_APP" Payload/
-codesign --force --deep --sign - "Payload/$(basename "$IOS_APP")" || echo "ad-hoc signing skipped"
+# Same reason as the Mac: the directory inside the IPA is what an installer shows.
+mv "Payload/$(basename "$IOS_APP")" "Payload/$PRODUCT.app"
+codesign --force --deep --sign - "Payload/$PRODUCT.app" || echo "ad-hoc signing skipped"
 
 # Zip from the repository root, NOT from `dist` with `../Payload`. Zipping a path that climbs out of the
-# working directory stores every entry as `../Payload/Hermey.app/…`, so the archive has no
+# working directory stores every entry as `../Payload/<app>.app/…`, so the archive has no
 # `Payload/*.app/Info.plist` at its root: `sync_store.py --check` refuses it, and any strict extractor
 # would find nothing to install. Sideloaders happened to tolerate the `../`, which is exactly why this
 # shipped for ten builds without being noticed (found 2026-11-17 by the CI check on main).
-rm -f "dist/Hermey-$VERSION-b$BUILD.ipa"
-zip -qry "dist/Hermey-$VERSION-b$BUILD.ipa" Payload
+rm -f "dist/$PRODUCT-$VERSION-b$BUILD.ipa"
+zip -qry "dist/$PRODUCT-$VERSION-b$BUILD.ipa" Payload
 
 echo
 echo "artifacts:"
-ls -la "dist/Hermey-macOS-$VERSION.dmg" "dist/Hermey-$VERSION-b$BUILD.ipa"
+ls -la "dist/$PRODUCT-macOS-$VERSION.dmg" "dist/$PRODUCT-$VERSION-b$BUILD.ipa"
 echo
 echo "publish with:"
 # publish_github.sh takes a CI *run id* and downloads that run's artifacts; handed local paths
-# it treats them as a run id and dies on a 404 (api.github.com/.../runs/dist/Hermey-*.ipa/...).
+# it treats them as a run id and dies on a 404 (api.github.com/.../runs/dist/<product>-*.ipa/...).
 # Artifacts built here are published with the publisher itself, which takes paths. Printed as one
 # line on purpose: a backslash continuation in a hint is the kind of thing that breaks on paste.
-echo "  python3 Tools/release/publish_altstore.py --ipa dist/Hermey-$VERSION-b$BUILD.ipa --mac-dmg dist/Hermey-macOS-$VERSION.dmg --repo macblizzard/hermey --downloads-repo macblizzard/hermey-downloads"
+echo "  python3 Tools/release/publish_altstore.py --ipa dist/$PRODUCT-$VERSION-b$BUILD.ipa --mac-dmg dist/$PRODUCT-macOS-$VERSION.dmg --repo macblizzard/hermey --downloads-repo macblizzard/dunebot-downloads"
 echo "  (publish_github.sh is only for runner builds: it takes a run id, not paths)"

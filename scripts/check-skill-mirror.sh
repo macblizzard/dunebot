@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # check-skill-mirror.sh — the bundled copies are mirrors, not forks.
 #
-# The cards-first policy is written once, in the fleet's shared skills, and hermeyd ships the same
+# The cards-first policy is written once, in the fleet's shared skills, and duned ships the same
 # file so a fresh host has it with nobody copying anything. A host that installs a bundle which has
 # drifted from the canon is a host whose bot asks in prose. This is the check.
 #
@@ -11,7 +11,7 @@
 # Exit codes: 0 identical, 1 drift, 2 no canonical library on this machine (not a fleet host).
 #
 # Scope: only the untemplated skills can be byte-identical. `mac-local-computer` and `signin` carry
-# `@@BIN@@`/`@@TOKEN_FILE@@` placeholders that hermeyd renders at install, so they are not mirrored
+# `@@BIN@@`/`@@TOKEN_FILE@@` placeholders that duned renders at install, so they are not mirrored
 # here — their bundle text is the template and the shared copy is the host's rendering.
 set -euo pipefail
 

@@ -102,10 +102,10 @@ class VerifiedOverTheWire(unittest.TestCase):
 
 class VersionedDiskImage(unittest.TestCase):
     def test_the_dmg_filename_carries_the_version(self) -> None:
-        self.assertIn('dmg_name = f"Hermey-macOS-{version}.dmg"', DIST)
+        self.assertIn('dmg_name = f"{SOURCE_NAME}-macOS-{version}.dmg"', DIST)
 
     def test_the_stable_name_survives_as_an_alias_of_the_same_build(self) -> None:
-        self.assertIn('STABLE_DMG_ALIAS = "Hermey-macOS-unsigned.dmg"', DIST)
+        self.assertIn('STABLE_DMG_ALIAS = f"{SOURCE_NAME}-macOS-unsigned.dmg"', DIST)
         self.assertIn("stage(dmg, directory, STABLE_DMG_ALIAS)", DIST)
 
     def test_the_landing_page_lists_the_versioned_name_first(self) -> None:
@@ -161,7 +161,7 @@ class TheDocumentedMacLinkIsPublished(unittest.TestCase):
         self.assertIn('${DOWNLOAD_ARGS[@]+"${DOWNLOAD_ARGS[@]}"}', shell)
 
     def test_the_downloads_repo_gets_a_versioned_name_andthe_alias(self) -> None:
-        self.assertIn('versioned = f"Hermey-macOS-{safe_component(version)}.dmg"', ALTSTORE)
+        self.assertIn('versioned = f"{SOURCE_NAME}-macOS-{safe_component(version)}.dmg"', ALTSTORE)
         self.assertIn("shutil.copy2(dmg, work / publish_dist.STABLE_DMG_ALIAS)", ALTSTORE)
 
     def test_the_commit_is_verified_even_though_pages_lags(self) -> None:

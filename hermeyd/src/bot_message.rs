@@ -1365,7 +1365,7 @@ mod tests {
 
     fn scratch(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "hermeyd-bot-message-{tag}-{}-{}",
+            "duned-bot-message-{tag}-{}-{}",
             std::process::id(),
             unix_now()
         ));

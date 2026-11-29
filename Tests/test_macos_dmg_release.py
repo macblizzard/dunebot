@@ -2,7 +2,7 @@
 
 A .dmg needs no notarization to be made, published or opened — notarization is a Gatekeeper
 *ticket*, and an unsigned app inside a disk image argues with Gatekeeper exactly as much as the same
-app inside a .zip. What a disk image buys is the install gesture: the window opens with Dunebot beside
+app inside a .zip. What a disk image buys is the install gesture: the window opens with Hermey beside
 an Applications shortcut, and installing is one drag.
 """
 from __future__ import annotations
@@ -25,7 +25,7 @@ class TheJobBuildsIt(unittest.TestCase):
     def test_the_window_holds_the_install_shortcut(self) -> None:
         self.assertIn("ln -s /Applications dist/dmg-root/Applications", CI,
                       "without the shortcut there is nothing to drag the app onto")
-        self.assertIn("cp -R \"$APP\" dist/dmg-root/Dunebot.app", CI)
+        self.assertIn('cp -R "$APP" "dist/dmg-root/$PRODUCT.app"', CI)
 
     def test_the_app_is_ad_hoc_signed_before_packaging(self) -> None:
         # A universal binary with no signature is not "untrusted", it is not executable on Apple
@@ -35,14 +35,14 @@ class TheJobBuildsIt(unittest.TestCase):
                         "signing after packaging would sign nothing")
 
     def test_the_shipped_image_is_mounted_and_checked(self) -> None:
-        self.assertIn('hdiutil attach dist/Dunebot-macOS-unsigned.dmg', CI,
+        self.assertIn('hdiutil attach "dist/$PRODUCT-macOS-unsigned.dmg"', CI,
                       "verify the artifact, not the build tree")
-        self.assertIn('codesign --verify --strict --verbose=2 "$MNT/Dunebot.app"', CI)
+        self.assertIn('codesign --verify --strict --verbose=2 "$MNT/$PRODUCT.app"', CI)
         self.assertIn('test -L "$MNT/Applications"', CI,
                       "the drag target is the whole point of the image")
 
     def test_the_image_is_verified_before_it_is_published(self) -> None:
-        self.assertIn("hdiutil verify dist/Dunebot-macOS-unsigned.dmg", CI,
+        self.assertIn('hdiutil verify "dist/$PRODUCT-macOS-unsigned.dmg"', CI,
                       "a truncated image mounts as 'no mountable file systems' for the user, not for us")
 
     def test_only_the_image_is_published(self) -> None:
@@ -66,10 +66,10 @@ class TheDownloadDoesNotStall(unittest.TestCase):
     def test_the_docs_name_the_direct_url(self) -> None:
         # The page, not one hardcoded filename: the publish writes the versioned name beside the
         # stable alias, so the docs send people to the listing that always shows both.
-        self.assertIn("macblizzard.github.io/dunebot-downloads/", DOCS)
-        self.assertIn("Dunebot-macOS-<version>.dmg", DOCS,
+        self.assertIn("macblizzard.github.io/hermey-downloads/", DOCS)
+        self.assertIn("Hermey-macOS-<version>.dmg", DOCS,
                       "the filename tells the person which build they downloaded")
-        self.assertIn("Dunebot-macOS-unsigned.dmg", DOCS,
+        self.assertIn("Hermey-macOS-unsigned.dmg", DOCS,
                       "the stable alias is still explained, for links already in circulation")
 
 
@@ -87,24 +87,20 @@ class TheReleaseCarriesIt(unittest.TestCase):
         # build from hours earlier. The mirror is published by `publish_dist`, which writes the
         # versioned name and keeps the old stable name as a byte-identical alias for links already
         # in the wild.
-        #
-        # Matched by shape rather than by brand: `Tools/release` is the release tooling's own change,
-        # and the artifact's name is mid-migration there. What this guards is the *contract* — a
-        # versioned name, a stable alias, and the alias staged beside it.
         dist = (ROOT / "Tools" / "release" / "publish_dist.py").read_text()
-        self.assertRegex(dist, r'dmg_name = f"[A-Za-z]+-macOS-\{version\}\.dmg"')
-        self.assertRegex(dist, r'STABLE_DMG_ALIAS = "[A-Za-z]+-macOS-unsigned\.dmg"')
+        self.assertIn('dmg_name = f"{SOURCE_NAME}-macOS-{version}.dmg"', dist)
+        self.assertIn('STABLE_DMG_ALIAS = f"{SOURCE_NAME}-macOS-unsigned.dmg"', dist)
         self.assertIn("stage(dmg, directory, STABLE_DMG_ALIAS)", dist)
 
 
 class TheDocsSaySo(unittest.TestCase):
     def test_the_mac_instructions_lead_with_the_image(self) -> None:
-        self.assertIn("Dunebot-macOS-unsigned.dmg", DOCS)
+        self.assertIn("Hermey-macOS-unsigned.dmg", DOCS)
 
     def test_the_quarantine_command_is_written_out(self) -> None:
         # An unsigned app that will not open is the first thing a Mac user hits; the command that
         # fixes it is one line, and it belongs in the instructions rather than in a support thread.
-        self.assertIn("xattr -dr com.apple.quarantine /Applications/Dunebot.app", DOCS)
+        self.assertIn("xattr -dr com.apple.quarantine /Applications/Hermey.app", DOCS)
         self.assertIn("right-click", DOCS.lower(), "the GUI route is offered too, for people who prefer it")
 
 

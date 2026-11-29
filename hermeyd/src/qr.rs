@@ -1,10 +1,10 @@
-//! The pairing QR: the exact URL `hermeyd pair` prints, as half-block characters.
+//! The pairing QR: the exact URL `duned pair` prints, as half-block characters.
 //!
 //! A phone camera is pointed at a terminal, so polarity is not cosmetic — iOS's QR reader does not
 //! decode an inverted code. A dark terminal is the default, so the *light* modules are the ones
 //! drawn as blocks: the bright glyph is a light module and the terminal's own background is a dark
 //! one, which reproduces the dark-on-light image a camera expects. A light terminal (detected from
-//! `COLORFGBG`, which some terminals set) gets the inverse. `hermeyd pair` picks with
+//! `COLORFGBG`, which some terminals set) gets the inverse. `duned pair` picks with
 //! [`paint_light_modules`].
 //!
 //! Two module rows share one line of text (`▀`/`▄`/`█`), so the block stays square in a terminal
@@ -78,7 +78,7 @@ pub fn paint_light_modules() -> bool {
     !light_background()
 }
 
-/// The lines `hermeyd pair` prints, polarity already chosen for this terminal.
+/// The lines `duned pair` prints, polarity already chosen for this terminal.
 pub fn lines(text: &str) -> Result<Vec<String>, String> {
     lines_with(text, paint_light_modules())
 }

@@ -125,7 +125,7 @@ Use the newest message only, and only the code from this site. Never read other 
 filled
 signed in (https://www.doctolib.de/)
 stored api key as openai.main
-not stored — this host has no vault yet (update hermeyd); nothing was asked of the owner
+not stored — this host has no vault yet (update duned); nothing was asked of the owner
 not filled — no browser connected: waited 20s for the sign-in extension and http://127.0.0.1:8790 still
               lists no target (the worker is asleep and its socket is closed); nothing was filled
 not filled — a stored credential is filled through the sign-in extension, and none connected: waited 20s;
@@ -164,8 +164,8 @@ ask the owner to paste the password instead.
 - `--note` is one short line saying what you are doing. It is the only context the owner gets.
 - Never fill a login form yourself, by typing into the page or writing to a field. That is what the card
   is for, and it is how a value ends up somewhere you can read.
-- The script talks to the Hermey service itself: cards on @@API@@, page actions on @@BROWSER@@. It
-  sends the local bearer from `$HERMEYD_LOCAL_TOKEN`, or from @@TOKEN_FILE@@ when that is unset. If it
+- The script talks to the Dunebot service itself: cards on @@API@@, page actions on @@BROWSER@@. It
+  sends the local bearer from `$DUNED_LOCAL_TOKEN`, or from @@TOKEN_FILE@@ when that is unset. If it
   reports **no local bearer** or a 401, the token file is missing, stale or unreadable — say so and
   stop rather than trying another route.
 
