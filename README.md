@@ -192,6 +192,7 @@ Read [`SECURITY.md`](SECURITY.md) for the threat model and how to report a probl
 | [`docs/PETS.md`](docs/PETS.md) | Desktop pets: the per-bot switch, the balloon, the badge, and what to check when one is missing |
 | [`docs/DESKTOP-PETS.md`](docs/DESKTOP-PETS.md) | The design the pets were built from: window behaviour, decisions, risks |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | The protocol, the components, the state on disk |
+| [`docs/RUST-FIRST.md`](docs/RUST-FIRST.md) | The rule that keeps the container Rust, the inventory of what is not, and the order it gets ported |
 | [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) | Common failures and what each one means |
 | [`docs/SECURITY.md`](docs/SECURITY.md) | Threat model, device model, what `duned` will not do |
 | [`docs/CREDENTIALS.md`](docs/CREDENTIALS.md) | Login cards: a secret reaches the page without the bot ever seeing it |
