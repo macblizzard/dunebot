@@ -50,6 +50,8 @@ then install the app on a phone or Mac and pair it with a short code.
   window, the decisions worth stating, and the corrections the build forced.
 - [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md): symptom, cause, fix, with real log strings.
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how `duned` relays the engine's WebSocket; the protocol.
+- [docs/RUST-FIRST.md](docs/RUST-FIRST.md): the Rust-first rule for the container, every non-Rust
+  runtime dependency with a verdict, and the ordered migration backlog.
 - [SECURITY.md](SECURITY.md): threat model, what is and is not protected, reporting a vulnerability.
 - [docs/CREDENTIALS.md](docs/CREDENTIALS.md): login cards — a bot signs in without ever seeing the secret.
 - [docs/agent-cards.md](docs/agent-cards.md): agent cards — `::card` + `card.v1`, four kinds (approval, task, draft-email, infographic), and the rule that a question with options is always a card.
