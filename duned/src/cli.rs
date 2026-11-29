@@ -30,6 +30,10 @@ pub enum Command {
     GatewayCheck,
     Pair { json: bool, host: Option<String> },
     Status { json: bool },
+    /// One request to the loopback `/v1/health`, then exit 0 or 1. This exists for the container
+    /// image: a distroless runtime has no shell, so `wget`/`curl` cannot be its HEALTHCHECK, and the
+    /// daemon itself is the only program in there. It reads no state and needs no token.
+    Healthcheck,
     /// The harness gateway: run a coding-agent CLI as a supervised child. Additive — the engine path
     /// and every other subcommand are unchanged.
     Harness(HarnessCommand),
@@ -49,6 +53,7 @@ pub enum HarnessCommand {
 pub enum Topic {
     Pair,
     Status,
+    Healthcheck,
     Harness,
 }
 
@@ -57,11 +62,14 @@ pub fn usage() -> String {
         "duned {version} — the Dunebot host service (pairing, device registry, relay front door)
 
 USAGE
-  duned                            Run the service in the foreground. This is what systemd does.
+  duned [serve]                    Run the service in the foreground. This is what systemd — and the
+                                     container image's ENTRYPOINT — does.
   duned pair [--json] [--host H]
                                      Mint a pairing code and print the URL to open in the app.
   duned status [--json]            One screen: service, engine (and its auth), token, browser
                                      channel, gateway.
+  duned healthcheck                One GET to the loopback /v1/health; exit 0 when it answers 200.
+                                     This is the container image's HEALTHCHECK (no shell there).
   duned harness probe <driver>     Spawn a coding-agent CLI over ACP, print what it negotiates.
   duned harness run BOTID --prompt TEXT
                                      One turn for one bot; events as JSON lines on stdout.
@@ -83,7 +91,9 @@ ENVIRONMENT
   DUNED_HOME                       State directory: token, salt, database (default ~/.dune).
                                      DUNE_HOME is read too (the unit and a full install set it).
   DUNED_PORT                       Service port (default 8788); pair/status dial this port.
-  DUNED_BIND                       Bind address, loopback only (default 127.0.0.1).
+  DUNED_BIND                       Bind address (default 127.0.0.1). Loopback only on a host;
+                                     a container sets DUNED_ALLOW_NON_LOOPBACK=1 and publishes the
+                                     port, which is then the boundary.
   DUNED_BROWSER_PORT               Sign-in / browser channel port (default 8790).
   DUNED_PUBLIC_HOST                Host the pairing URL names (default localhost).
   DUNED_ENGINE_HOME                Engine home whose profiles, skills and cron store are used.
@@ -151,6 +161,25 @@ ENVIRONMENT
     )
 }
 
+/// `duned healthcheck` — the container image's liveness probe, spelled as a subcommand because the
+/// runtime image has no shell to run `wget` in.
+fn healthcheck_usage() -> String {
+    "duned healthcheck — is the service alive?
+
+USAGE
+  duned healthcheck
+
+One GET to `http://127.0.0.1:<DUNED_PORT>/v1/health`, then exit 0 when it answers 2xx and 1 when it
+does not. It prints one line: `ok protocol_version=N`, or `unhealthy: …` on stderr. Nothing is
+created, no token is read: health is unauthenticated by design, which is why this is safe to run as a
+container HEALTHCHECK every 30 seconds.
+
+ENVIRONMENT
+  DUNED_PORT               Port the service is listening on (default 8788).
+"
+    .to_string()
+}
+
 fn harness_usage() -> String {
     "duned harness — run a coding-agent CLI as a supervised child
 
@@ -193,6 +222,7 @@ pub fn usage_for(topic: Option<Topic>) -> String {
         None => usage(),
         Some(Topic::Pair) => pair_usage(),
         Some(Topic::Status) => status_usage(),
+        Some(Topic::Healthcheck) => healthcheck_usage(),
         Some(Topic::Harness) => harness_usage(),
     }
 }
@@ -265,6 +295,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             None | Some("help") => None,
             Some("pair") => Some(Topic::Pair),
             Some("status") => Some(Topic::Status),
+            Some("healthcheck") => Some(Topic::Healthcheck),
             Some("harness") => Some(Topic::Harness),
             Some(other) => {
                 return Err(format!("unknown command `{other}` (try `duned --help`)"));
@@ -329,6 +360,49 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
                 return Err("`--driver` belongs to `duned harness run`".to_string());
             }
             Ok(Command::Status { json })
+        }
+        // The same thing as no subcommand, spelled out: the container's ENTRYPOINT is `duned serve`,
+        // so `docker inspect` and `ps` say what is running, and a person typing it gets the daemon
+        // rather than a typo error. Flags it does not own are refused exactly as they are on the bare
+        // form, so the two spellings cannot diverge.
+        "serve" => {
+            if host.is_some() {
+                return Err("`--host` belongs to `duned pair`, not the service".to_string());
+            }
+            if json {
+                return Err("`--json` belongs to `duned pair` and `duned status`, not the service"
+                    .to_string());
+            }
+            if prompt.is_some() || driver_flag.is_some() {
+                return Err(
+                    "`--prompt` and `--driver` belong to `duned harness run`, not the service"
+                        .to_string(),
+                );
+            }
+            Ok(if gateway_check { Command::GatewayCheck } else { Command::Serve })
+        }
+        "healthcheck" => {
+            if extra > 0 {
+                return Err(format!(
+                    "`duned healthcheck` takes no arguments (got `{}`); see `duned healthcheck --help`",
+                    positional[1]
+                ));
+            }
+            for (flag, why) in [
+                (json, "`--json`"),
+                (host.is_some(), "`--host`"),
+                (gateway_check, "`--gateway-check`"),
+                (prompt.is_some(), "`--prompt`"),
+                (driver_flag.is_some(), "`--driver`"),
+            ] {
+                if flag {
+                    return Err(format!(
+                        "{why} does not belong to `duned healthcheck`: it answers one question, is the \
+                         service alive"
+                    ));
+                }
+            }
+            Ok(Command::Healthcheck)
         }
         "harness" => {
             if gateway_check {
@@ -745,6 +819,49 @@ fn engine_auth_line(
                 token_file.display()
             ),
         ),
+    }
+}
+
+/// `duned healthcheck` — one request, one exit code, no state.
+///
+/// This is what a container image can run as its HEALTHCHECK: `distroless/static` has no shell, so
+/// `CMD wget -qO- http://127.0.0.1:8788/v1/health` is not available, and `/v1/health` is deliberately
+/// unauthenticated (it says only that the service is alive — no device count, no fingerprint), so the
+/// probe needs neither the token nor the state directory. Exit 0 means the route answered 2xx;
+/// anything else exits 1 with the reason on stderr, which is what Docker records in
+/// `docker inspect --format '{{json .State.Health}}'`.
+pub async fn run_healthcheck() -> i32 {
+    let port: u16 = std::env::var("DUNED_PORT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(8788);
+    let url = format!("http://127.0.0.1:{port}/v1/health");
+    // Shorter than the image's own HEALTHCHECK timeout (5s), so a hung accept shows up as a failed
+    // probe rather than a probe still running when the next one starts.
+    let http = reqwest::Client::builder()
+        .timeout(Duration::from_secs(3))
+        .build()
+        .unwrap_or_else(|_| reqwest::Client::new());
+    match http.get(&url).send().await {
+        Ok(response) if response.status().is_success() => {
+            let body = response.text().await.unwrap_or_default();
+            let protocol = serde_json::from_str::<Value>(&body)
+                .ok()
+                .and_then(|v| v.get("protocol_version").and_then(Value::as_u64));
+            match protocol {
+                Some(version) => println!("ok protocol_version={version}"),
+                None => println!("ok"),
+            }
+            0
+        }
+        Ok(response) => {
+            eprintln!("unhealthy: {url} answered {}", response.status());
+            1
+        }
+        Err(e) => {
+            eprintln!("unhealthy: {url} not reachable: {e}");
+            1
+        }
     }
 }
 
@@ -1211,6 +1328,25 @@ mod tests {
     #[test]
     fn gateway_check_is_still_a_bare_flag() {
         assert_eq!(parse(&args("--gateway-check")).unwrap(), Command::GatewayCheck);
+    }
+
+    #[test]
+    fn serve_is_the_bare_command_spelled_out() {
+        assert_eq!(parse(&args("serve")).unwrap(), Command::Serve);
+        assert_eq!(parse(&args("serve --gateway-check")).unwrap(), Command::GatewayCheck);
+        assert!(parse(&args("serve --json")).is_err());
+        assert!(parse(&args("serve --host mac.ts.net")).is_err());
+    }
+
+    #[test]
+    fn healthcheck_is_a_word_of_its_own_and_takes_no_flags() {
+        assert_eq!(parse(&args("healthcheck")).unwrap(), Command::Healthcheck);
+        // The container calls it with no arguments, so anything else is a usage error rather than a
+        // silent extra probe shape the image and the docs would have to keep in step.
+        assert!(parse(&args("healthcheck --json")).is_err());
+        assert!(parse(&args("healthcheck --host mac.ts.net")).is_err());
+        assert!(parse(&args("healthcheck extra")).is_err());
+        assert!(healthcheck_usage().contains("/v1/health"));
     }
 
     #[test]

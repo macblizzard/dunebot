@@ -207,6 +207,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let target = cli::target(home, engine_home);
             std::process::exit(cli::run_status(&target, json).await);
         }
+        // One request, one exit code, no state, no token: this is the container HEALTHCHECK, and it
+        // must never boot (a probe that starts a second daemon would fight the first for the port).
+        cli::Command::Healthcheck => {
+            std::process::exit(cli::run_healthcheck().await);
+        }
         // The harness gateway runs in the foreground and exits: it binds an ephemeral loopback port for
         // its own MCP server and never the service's, so it cannot collide with a running `duned`.
         cli::Command::Harness(command) => {
@@ -218,6 +223,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let home = state_home();
     let home_source = state_home_source();
+
+    // Registered before anything binds or writes. `signal()` installs the handler when it is called,
+    // not when the returned stream is polled, so this closes the window between "the listener is up"
+    // and "the shutdown future was first polled" — in that window a SIGTERM used to take its default
+    // action. In the container image this binary is PID 1, where the default action for SIGTERM is to
+    // be *ignored*: `docker stop` would wait out its ten seconds and SIGKILL.
+    let stop = Stop::install();
 
     // The engine's home decides three things this process must get right before it serves: the
     // `.env` it reads, whether a cron ticker is already running for it, and — further down — which
@@ -254,9 +266,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::process::exit(1);
     }
     let bind = std::env::var("DUNED_BIND").unwrap_or_else(|_| "127.0.0.1".to_string());
-    if bind != "127.0.0.1" && bind != "::1" && bind != "localhost" {
+    // Loopback-only is the boundary on a host: exposure is `tailscale serve`'s job, never this
+    // listener's. A container cannot honour that literally — Docker publishes a port by forwarding to
+    // the container's own interface, so the listener has to be on 0.0.0.0 *inside the namespace* —
+    // so the exception is named, explicit and printed. The boundary then lives where the operator put
+    // it: the published port's bind address (`-p 127.0.0.1:8788:8788` keeps it on host loopback).
+    let loopback = matches!(bind.as_str(), "127.0.0.1" | "::1" | "localhost");
+    let container_bind = std::env::var("DUNED_ALLOW_NON_LOOPBACK")
+        .map(|value| matches!(value.trim(), "1" | "true" | "yes"))
+        .unwrap_or(false);
+    if !loopback && !container_bind {
         eprintln!("duned refuses to bind {bind}: loopback only. Expose it with `tailscale serve`.");
         std::process::exit(1);
+    }
+    if !loopback {
+        eprintln!(
+            "duned: binding {bind} because DUNED_ALLOW_NON_LOOPBACK is set — meant for a container, \
+             where the published port is the boundary. Do not set it on a host."
+        );
     }
 
     // Pre-flight, before the first byte is written: the bind that used to fail *after* creating a
@@ -724,11 +751,57 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
+        .with_graceful_shutdown(async move {
+            match stop {
+                Some(stop) => stop.wait().await,
+                None => {
+                    eprintln!("cannot watch SIGINT/SIGTERM; only a kill will stop the service");
+                    let _ = tokio::signal::ctrl_c().await;
+                }
+            }
         })
         .await?;
     Ok(())
+}
+
+/// The signals that stop the service, registered as early as they can be (see `Stop::install`).
+#[cfg(unix)]
+struct Stop {
+    interrupt: tokio::signal::unix::Signal,
+    terminate: tokio::signal::unix::Signal,
+}
+
+#[cfg(unix)]
+impl Stop {
+    fn install() -> Option<Self> {
+        use tokio::signal::unix::{signal, SignalKind};
+        Some(Self {
+            interrupt: signal(SignalKind::interrupt()).ok()?,
+            terminate: signal(SignalKind::terminate()).ok()?,
+        })
+    }
+
+    async fn wait(mut self) {
+        tokio::select! {
+            _ = self.interrupt.recv() => {}
+            _ = self.terminate.recv() => {}
+        }
+    }
+}
+
+/// Windows has no SIGTERM to forward; the break-key handler is the only stop signal there.
+#[cfg(not(unix))]
+struct Stop;
+
+#[cfg(not(unix))]
+impl Stop {
+    fn install() -> Option<Self> {
+        None
+    }
+
+    async fn wait(self) {
+        let _ = tokio::signal::ctrl_c().await;
+    }
 }
 
 /// A whole `AppState` on a throwaway directory, for the modules whose guards are worth testing

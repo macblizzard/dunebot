@@ -1,0 +1,138 @@
+# syntax=docker/dockerfile:1.7
+#
+# duned **plus the first harness** — one container that can actually run a bot, with nothing
+# installed on the host.
+#
+#   docker build -f deploy/docker/Dockerfile.full -t dunebot:full .
+#   docker run -d -p 127.0.0.1:8788:8788 -v duned-data:/data dunebot:full
+#
+# The build context is the repository root (the COPY paths are `duned/…`).
+#
+# What this file adds to `Dockerfile`, and what it costs
+# -----------------------------------------------------
+# * **`opencode`, pinned and checksum-verified.** The upstream artifact used is the *musl* build
+#   (`opencode-linux-…-musl.tar.gz`), because a glibc-linked binary cannot run in a musl/alpine
+#   image. It is the official single binary: it embeds its own runtime, and no `node` is installed in
+#   this image — `command -v node` finds nothing.
+# * **`bash`, `git`, `ca-certificates`.** A coding harness without a shell or a VCS cannot do the work
+#   it is spawned for; these are the smallest set that makes the bash tool and repo access real.
+# * **`tini` as PID 1.** With a harness child in the picture, reaping and signal forwarding are worth
+#   the ~30 KB: `docker stop` reaches `duned`, which closes the ACP child gracefully.
+# * The runtime base is `alpine` — it must match the musl harness binary and it provides the shell the
+#   slim image deliberately does not have. Measured sizes are in `deploy/docker/README.md`.
+#
+# Still absent, on purpose: Python, Node, npm, pip, a compiler, a package manager at runtime.
+
+ARG RUST_IMAGE=rust:1-alpine
+
+# --------------------------------------------------------------------------------------------------
+# duned — byte-for-byte the recipe in `Dockerfile`, so the two images run the same daemon.
+# --------------------------------------------------------------------------------------------------
+FROM ${RUST_IMAGE} AS build
+
+ARG TARGETARCH
+
+RUN apk add --no-cache musl-dev
+
+WORKDIR /src
+# The same flags as `Dockerfile`, for the same reasons — see the comment there.
+ENV CARGO_TERM_COLOR=never \
+    RUSTFLAGS="-C strip=symbols" \
+    CARGO_PROFILE_RELEASE_LTO=true \
+    CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
+    CARGO_PROFILE_RELEASE_OPT_LEVEL=z
+
+COPY duned/Cargo.toml duned/Cargo.lock ./
+COPY duned/src ./src
+COPY duned/assets ./assets
+
+RUN cargo rustc --release --locked --target-dir /build --bin duned -- -C relocation-model=static \
+ && install -D -m 0755 /build/release/duned /out/duned \
+ && mkdir -p /out/data
+
+# --------------------------------------------------------------------------------------------------
+# The harness: fetched, checksum-pinned, unpacked in a stage that keeps curl out of the runtime.
+# --------------------------------------------------------------------------------------------------
+FROM alpine:3.22 AS harness
+
+ARG TARGETARCH
+ARG OPENCODE_VERSION=1.19.6
+# sha256 of the upstream release assets, from the GitHub release's own asset digest:
+#   opencode-linux-x64-musl.tar.gz   (v1.19.6)
+#   opencode-linux-arm64-musl.tar.gz (v1.19.6)
+ARG OPENCODE_SHA256_X64=2a22da39d0b69681272f4daeb51316244eda5c3d606d9e507d61bbf5c1b868a2
+ARG OPENCODE_SHA256_ARM64=45407388777dfc1894591c9727c169f202ad92c75757038950630a0fbb12ca97
+
+# The musl build of opencode is dynamically linked, but only against musl's libc and libstdc++ —
+# `readelf -d` lists exactly those two. curl is for the download; libstdc++ is so the version check
+# below runs the very binary that gets copied into the runtime stage.
+RUN apk add --no-cache curl libstdc++
+
+# `TARGETARCH` is set by buildx. A plain `docker build` with the legacy builder sets nothing, and the
+# machine's own architecture is then the only sensible default.
+WORKDIR /harness
+RUN set -eu; \
+    target_arch="${TARGETARCH:-amd64}"; \
+    case "${target_arch}" in \
+      amd64) arch="x64";   sha="${OPENCODE_SHA256_X64}" ;; \
+      arm64) arch="arm64"; sha="${OPENCODE_SHA256_ARM64}" ;; \
+      *) echo "opencode publishes no ${target_arch} Linux build; use --platform linux/amd64 or linux/arm64" >&2; exit 1 ;; \
+    esac; \
+    url="https://github.com/anomalyco/opencode/releases/download/v${OPENCODE_VERSION}/opencode-linux-${arch}-musl.tar.gz"; \
+    echo "fetching ${url}"; \
+    curl -fsSL -o opencode.tar.gz "${url}"; \
+    echo "${sha}  opencode.tar.gz" | sha256sum -c -; \
+    tar -xzf opencode.tar.gz; \
+    install -D -m 0755 ./opencode /harness/bin/opencode; \
+    /harness/bin/opencode --version
+
+# --------------------------------------------------------------------------------------------------
+# Runtime: alpine (musl, like the harness), tini as PID 1, non-root, one volume.
+# --------------------------------------------------------------------------------------------------
+FROM alpine:3.22
+
+ARG TARGETARCH
+ARG DUNED_VERSION=0.9.1
+ARG OPENCODE_VERSION=1.19.6
+
+LABEL org.opencontainers.image.title="duned + opencode" \
+      org.opencontainers.image.description="Dunebot host service plus the opencode ACP harness: one container that can run a bot end to end. Rust daemon, single-binary harness, no Python, no Node." \
+      org.opencontainers.image.source="https://github.com/macblizzard/dunebot" \
+      org.opencontainers.image.url="https://github.com/macblizzard/dunebot" \
+      org.opencontainers.image.documentation="https://github.com/macblizzard/dunebot/blob/main/deploy/docker/README.md" \
+      org.opencontainers.image.licenses="MIT" \
+      org.opencontainers.image.version="${DUNED_VERSION}" \
+      org.opencontainers.image.base.name="docker.io/library/alpine:3.22" \
+      com.dunebot.arch="${TARGETARCH}" \
+      com.dunebot.harness.opencode="${OPENCODE_VERSION}"
+
+# libstdc++ is the harness's one shared dependency (see the harness stage); bash is what its shell
+# tool runs; git is what an agent asked about a repository needs; tini is PID 1.
+RUN apk add --no-cache tini bash git ca-certificates libstdc++ \
+ && addgroup -g 65532 -S duned \
+ && adduser -u 65532 -G duned -S -H -h /data duned
+
+COPY --from=build /out/duned /usr/local/bin/duned
+COPY --from=build --chown=65532:65532 /out/data /data
+COPY --from=harness /harness/bin/opencode /usr/local/bin/opencode
+
+ENV DUNE_HOME=/data \
+    DUNED_HOME=/data \
+    HOME=/data \
+    DUNED_PORT=8788 \
+    DUNED_BIND=0.0.0.0 \
+    DUNED_ALLOW_NON_LOOPBACK=1 \
+    DUNED_BROWSER_PORT=8790 \
+    OPENCODE_DISABLE_AUTOUPDATE=1 \
+    PATH="/usr/local/bin:/usr/local/sbin:/usr/bin:/sbin:/bin"
+
+WORKDIR /data
+USER 65532:65532
+
+EXPOSE 8788
+VOLUME ["/data"]
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+    CMD ["/usr/local/bin/duned", "healthcheck"]
+
+ENTRYPOINT ["/sbin/tini", "--", "/usr/local/bin/duned", "serve"]
