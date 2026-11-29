@@ -70,7 +70,7 @@ struct ConversationHeader: View {
             Button("Keep it", role: .cancel) {}
             .hermeyFocusQuiet()
         } message: {
-            Text("Hermey starts a fresh conversation with \(title). The current one stays on the host, but this app will not reopen it.")
+            Text("Dunebot starts a fresh conversation with \(title). The current one stays on the host, but this app will not reopen it.")
         }
     }
 

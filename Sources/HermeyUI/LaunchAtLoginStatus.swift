@@ -32,13 +32,13 @@ public enum LaunchAtLoginStatus: String, Equatable, Sendable, CaseIterable {
     public var detail: String {
         switch self {
         case .on:
-            return "Hermey starts when you log in, so computer use is reachable as soon as the Mac is awake. This does not wake a sleeping Mac."
+            return "Dunebot starts when you log in, so computer use is reachable as soon as the Mac is awake. This does not wake a sleeping Mac."
         case .off:
-            return "Hermey does not start by itself. After a restart, computer use stays unavailable until you open the app."
+            return "Dunebot does not start by itself. After a restart, computer use stays unavailable until you open the app."
         case .needsApproval:
-            return "Allowed here, but macOS is holding it: turn Hermey on under System Settings → General → Login Items."
+            return "Allowed here, but macOS is holding it: turn Dunebot on under System Settings → General → Login Items."
         case .unavailable:
-            return "macOS did not accept a login item for this build, so Hermey will not start by itself."
+            return "macOS did not accept a login item for this build, so Dunebot will not start by itself."
         }
     }
 }

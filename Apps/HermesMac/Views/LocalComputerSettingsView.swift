@@ -147,7 +147,7 @@ struct LocalComputerSettingsView: View {
             } header: {
                 Text("Permissions")
             } footer: {
-                Text("Hermey is ad-hoc signed, so macOS may ask again after an app update. Accessibility has a system prompt; the other three are switches in System Settings › Privacy & Security.")
+                Text("Dunebot is ad-hoc signed, so macOS may ask again after an app update. Accessibility has a system prompt; the other three are switches in System Settings › Privacy & Security.")
                     .font(TypeScale.font(TypeScale.caption))
                     .foregroundStyle(Tokens.textMuted)
             }
@@ -218,7 +218,7 @@ struct LocalComputerSettingsView: View {
             }
 
             Section {
-                Toggle("Open Hermey at login", isOn: Binding(
+                Toggle("Open Dunebot at login", isOn: Binding(
                     get: { launchAtLogin.status.toggleIsOn },
                     set: { launchAtLogin.set($0) }
                 ))

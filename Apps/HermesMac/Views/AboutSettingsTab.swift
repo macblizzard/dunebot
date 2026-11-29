@@ -25,10 +25,10 @@ enum AppVersion {
     /// the version it shows comes from the same bundle keys as the Settings tab.
     static func showStandardPanel() {
         NSApp.orderFrontStandardAboutPanel(options: [
-            .applicationName: "Hermey",
+            .applicationName: "Dunebot",
             .applicationVersion: marketing,
             .version: "build \(build)",
-            .credits: NSAttributedString(string: "Hermey — the Hermes native client for macOS and iPhone."),
+            .credits: NSAttributedString(string: "Dunebot — the Hermes native client for macOS and iPhone."),
         ])
         NSApp.activate(ignoringOtherApps: true)
     }
@@ -53,7 +53,7 @@ struct AboutSettingsTab: View {
 
     private var diagnostics: String {
         """
-        Hermey \(AppVersion.marketing) (build \(AppVersion.build))
+        Dunebot \(AppVersion.marketing) (build \(AppVersion.build))
         macOS \(ProcessInfo.processInfo.operatingSystemVersionString)
         host: \(store.isPaired ? store.model.hostName : "not paired")
         """
@@ -66,7 +66,7 @@ struct AboutSettingsTab: View {
                     .resizable()
                     .frame(width: 64, height: 64)
 
-                Text("Hermey")
+                Text("Dunebot")
                     .font(TypeScale.font(Tokens.textLG, weight: .semibold))
                     .foregroundStyle(Tokens.textPrimary)
 
@@ -290,7 +290,7 @@ struct AboutSettingsTab: View {
     /// the same lines.
     private var logHeader: String {
         let host = store.isPaired ? store.model.hostName : "not paired"
-        return "Hermey \(AppVersion.marketing) (build \(AppVersion.build))\nmacOS \(ProcessInfo.processInfo.operatingSystemVersionString) · host: \(host) · \(store.model.connection.label)"
+        return "Dunebot \(AppVersion.marketing) (build \(AppVersion.build))\nmacOS \(ProcessInfo.processInfo.operatingSystemVersionString) · host: \(host) · \(store.model.connection.label)"
     }
 
     private func row(_ name: String, _ value: String) -> some View {

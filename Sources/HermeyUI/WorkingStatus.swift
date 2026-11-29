@@ -115,6 +115,6 @@ public struct WorkingStatus: View {
                 index += 1
             }
         }
-        .accessibilityLabel("Hermey is working")
+        .accessibilityLabel("Dunebot is working")
     }
 }

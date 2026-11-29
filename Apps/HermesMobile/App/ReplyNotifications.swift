@@ -268,7 +268,7 @@ enum ReplyBackgroundRefresh {
             if ordered.count > bannersPerRefresh {
                 let extra = ordered.count - bannersPerRefresh
                 let summary = UNMutableNotificationContent()
-                summary.title = "Hermey"
+                summary.title = "Dunebot"
                 summary.body = extra == 1 ? "One more bot replied." : "\(extra) more bots replied."
                 summary.sound = .default
                 center.add(UNNotificationRequest(identifier: "summary-\(Int(Date().timeIntervalSince1970))",

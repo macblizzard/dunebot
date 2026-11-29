@@ -245,9 +245,25 @@ private struct ConversationEmptyState: View {
         VStack(spacing: 12) {
             Spacer(minLength: 0)
 
-            Image(systemName: icon)
-                .font(.system(size: 22, weight: .light))
-                .foregroundStyle(Tokens.textDim)
+            // A fresh install is the one state that shows the product rather than a symbol: this Mac
+            // has no host, so what is on screen is Dunebot itself and the single door to a host. The
+            // lockup is the brand's own artwork (`DunebotLockup`, copied into the shared catalog both
+            // apps compile) — mark, wordmark and tagline in one image, the same file the splash and
+            // the lockups elsewhere use. Every other state keeps its symbol.
+            if !store.isPaired {
+                Image("DunebotLockup")
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 260)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .accessibilityHidden(true)
+                    .padding(.bottom, 4)
+            } else {
+                Image(systemName: icon)
+                    .font(.system(size: 22, weight: .light))
+                    .foregroundStyle(Tokens.textDim)
+            }
 
             Text(title)
                 .font(TypeScale.font(Tokens.textLG, weight: .medium))

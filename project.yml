@@ -76,10 +76,10 @@ targets:
     info:
       path: Apps/HermesMac/Info.plist
       properties:
-        CFBundleDisplayName: Hermey
+        CFBundleDisplayName: Dunebot
         # The menu bar reads CFBundleName, not the display name: without it the app menu says
-        # "HermesMac" while the Dock says "Hermey".
-        CFBundleName: Hermey
+        # "HermesMac" while the Dock says "Dunebot".
+        CFBundleName: Dunebot
         # Variables, not literals: CI passes CURRENT_PROJECT_VERSION=<run number> so every
         # build is strictly newer than the last one, which is what makes a sideload source
         # show an *update* instead of re-installing the same version forever.
@@ -185,8 +185,8 @@ targets:
     info:
       path: Apps/HermesMobile/Info.plist
       properties:
-        CFBundleDisplayName: Hermey
-        CFBundleName: Hermey
+        CFBundleDisplayName: Dunebot
+        CFBundleName: Dunebot
         CFBundleShortVersionString: "$(MARKETING_VERSION)"
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         # The static launch screen iOS paints before any of our code runs. It cannot animate and it
@@ -292,7 +292,7 @@ targets:
     info:
       path: Apps/HermesLiveActivity/Info.plist
       properties:
-        CFBundleDisplayName: Hermey
+        CFBundleDisplayName: Dunebot
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
