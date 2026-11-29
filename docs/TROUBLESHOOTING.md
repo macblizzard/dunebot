@@ -3,38 +3,35 @@
 Start here:
 
 ```bash
-systemctl status hermeyd --no-pager        # macOS: launchctl print system/com.hermeyd
+systemctl status duned --no-pager        # macOS: launchctl print system/dev.dunebot.duned
 curl -fsS http://127.0.0.1:8788/v1/health
-sudo journalctl -u hermeyd -n 80 --no-pager
+sudo journalctl -u duned -n 80 --no-pager
 ```
 
 That is the unit state, liveness, and the log. `{"status":"ok", …}` on `8788` means the service is
 up; a `401` from any other `/v1` route means the caller sent no local bearer
-(`/var/lib/hermeyd/local.token`) rather than that the service is unwell.
+(`/var/lib/duned/local.token`) rather than that the service is unwell.
 
 ## The service will not start, or restarts in a loop
 
 | Log line | Meaning |
 |---|---|
-| `address already in use` | something else holds the port — `sudo ss -ltnp \| grep -E '8788\|8790'`; change `HERMEYD_PORT`/`HERMEYD_BROWSER_PORT` in `/etc/hermey/hermeyd.env` and restart |
-| `hermeyd refuses HERMEYD_BROWSER_PORT=…` | the browser channel was given the published port; they must differ |
-| `hermeyd refuses to bind …` | `HERMEYD_BIND` is not loopback. Only `127.0.0.1`, `::1` or `localhost` are accepted |
-| `"event":"upstream_error"`, `"reason":"connect_failed"` in the audit log | the engine is not answering on `ws://127.0.0.1:9121/api/ws`, or restarted with a different token. Start it with `hermes serve --isolated`; check `HERMEYD_ENGINE_WS` and `HERMEYD_ENGINE_TOKEN_FILE` |
-| `Permission denied` on a profile or skill file | hermeyd runs as a different UID from the engine's owner. It must share that UID — see [`INSTALL.md`](INSTALL.md) |
+| `address already in use` | something else holds the port — `sudo ss -ltnp \| grep -E '8788\|8790'`; change `DUNED_PORT`/`DUNED_BROWSER_PORT` in `/etc/dunebot/duned.env` and restart |
+| `duned refuses DUNED_BROWSER_PORT=…` | the browser channel was given the published port; they must differ |
+| `duned refuses to bind …` | `DUNED_BIND` is not loopback. Only `127.0.0.1`, `::1` or `localhost` are accepted |
+| `"event":"upstream_error"`, `"reason":"connect_failed"` in the audit log | the engine is not answering on `ws://127.0.0.1:9121/api/ws`, or restarted with a different token. Start it with `serve --isolated`; check `DUNED_ENGINE_WS` and `DUNED_ENGINE_TOKEN_FILE` |
+| `Permission denied` on a profile or skill file | duned runs as a different UID from the engine's owner. It must share that UID — see [`INSTALL.md`](INSTALL.md) |
 
-After editing `/etc/hermey/hermeyd.env`: `sudo systemctl restart hermeyd` (macOS:
-`sudo launchctl kickstart -k system/com.hermeyd`).
+After editing `/etc/dunebot/duned.env`: `sudo systemctl restart duned` (macOS:
+`sudo launchctl kickstart -k system/dev.dunebot.duned`).
 
-## `hermeyd --gateway-check` exits 75
+## `duned --gateway-check` exits 75
 
-A second Hermes gateway already serves this `HERMES_HOME`, so every routine would fire twice. Nothing
-was killed. Either stop that process, or run the engine isolated for this home:
+A second engine gateway already serves this engine home, so every routine would fire twice. Nothing
+was killed. Either stop that process, or run the engine isolated for this home — its `serve`
+subcommand takes `--isolated`, and one gateway per engine home is the rule.
 
-```bash
-hermes serve --isolated
-```
-
-The check is `sudo HERMEY_HOME=/var/lib/hermeyd HERMEYD_ENGINE_HOME=<engine> hermeyd --gateway-check`;
+The check is `sudo DUNEBOT_HOME=/var/lib/duned DUNED_ENGINE_HOME=<engine> duned --gateway-check`;
 exit `75` is the duplicate, anything else non-zero is a different failure the output names.
 
 ## `tailscale serve` refused
@@ -103,9 +100,9 @@ Two different things wear that message.
    (`SUPublicEDKey`), so a feed signed with a different key installs nothing. Check without guessing:
 
    ```bash
-   curl -s https://macblizzard.github.io/hermey-downloads/appcast.xml | head -30   # version + signature
+   curl -s https://macblizzard.github.io/dunebot-downloads/appcast.xml | head -30   # version + signature
    # the .dmg the feed points at, without hardcoding a version that ages out
-   curl -s https://macblizzard.github.io/hermey-downloads/appcast.xml \
+   curl -s https://macblizzard.github.io/dunebot-downloads/appcast.xml \
      | grep -o 'https://[^"]*\.dmg' | head -1 | xargs -I{} curl -sI {} | head -3
    ```
 
@@ -114,11 +111,11 @@ Two different things wear that message.
 
 ## Cards are blank, or `/v1/genui/plugin.js` answers 503
 
-The `hermes-genui` plugin is missing from the engine. It ships with this repository, not with
-upstream Hermes:
+The `dune-genui` plugin is missing from the engine. It ships with this repository, not with
+the upstream engine:
 
 ```bash
-ls <engine>/plugins/hermes-genui/desktop/plugin.js
+ls <engine>/plugins/dune-genui/desktop/plugin.js
 ```
 
 Re-run the installer to restore it. The React shell itself is embedded in the binary, so a 503 here
@@ -130,7 +127,7 @@ Check whether the host has that Mac revoked — this is what the trash button be
 does:
 
 ```bash
-cat /var/lib/hermeyd/revoked-local-computers.json     # {"revoked": ["<device id>"]}
+cat /var/lib/duned/revoked-local-computers.json     # {"revoked": ["<device id>"]}
 ```
 
 Turning **Let bots use this computer** off and on in the Mac app lifts it (the app calls
@@ -138,7 +135,7 @@ Turning **Let bots use this computer** off and on in the Mac app lifts it (the a
 than the screen:
 
 ```bash
-sudo journalctl -u hermeyd --since -10min | grep local_computer.rejected
+sudo journalctl -u duned --since -10min | grep local_computer.rejected
 ```
 
 Each line names the check that failed: `no ticket`, `ticket not redeemable`, `device not active`, or

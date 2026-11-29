@@ -1,22 +1,22 @@
-# Installing a Hermey host
+# Installing a Dunebot host
 
-The host is a machine that already runs Hermes. Hermey adds one loopback service to it — **hermeyd**,
+The host is a machine that already runs the engine. Dunebot adds one loopback service to it — **duned**,
 a single Rust binary that pairs devices, mints 30-second tickets, relays the engine's WebSocket and
 serves the apps' `/v1` API. Nothing is exposed beyond `127.0.0.1`; reachability is Tailscale's job.
 
 | | |
 |---|---|
-| Main API | `127.0.0.1:8788` (`HERMEYD_PORT`) |
-| Browser channel | `127.0.0.1:8790` (`HERMEYD_BROWSER_PORT`) — never publish this one |
-| State | `/var/lib/hermeyd` (0700) |
-| Local bearer | `/var/lib/hermeyd/local.token` (0600), minted on boot |
-| Config | `/etc/hermey/hermeyd.env` |
-| Unit | `/etc/systemd/system/hermeyd.service` |
+| Main API | `127.0.0.1:8788` (`DUNED_PORT`) |
+| Browser channel | `127.0.0.1:8790` (`DUNED_BROWSER_PORT`) — never publish this one |
+| State | `/var/lib/duned` (0700) |
+| Local bearer | `/var/lib/duned/local.token` (0600), minted on boot |
+| Config | `/etc/dunebot/duned.env` |
+| Unit | `/etc/systemd/system/duned.service` |
 
 ## Prerequisites
 
-- **A Hermes host.** Hermes installed and working, with an **engine home** — the directory that
-  contains `profiles/` (usually `~/.hermes` or `$HERMES_HOME`).
+- **An engine host.** The engine installed and working, with an **engine home** — the directory
+  that contains `profiles/`.
 - **Linux with systemd**, or **macOS** with launchd. The installer needs `sudo` either way because it
   writes to `/opt`, `/etc` and `/var/lib`.
 - **Tailscale is optional but recommended.** With it, the installer publishes the service on your
@@ -27,41 +27,41 @@ serves the apps' `/v1` API. Nothing is exposed beyond `127.0.0.1`; reachability 
 Three requirements are worth stating plainly, because each one fails in a way that does not look like
 a setup problem:
 
-1. **One gateway per `HERMES_HOME`.** Hermes allows a single dashboard/gateway per engine home. If a
-   second one is already running, `hermeyd --gateway-check` exits `75` and the installer warns; every
-   routine would otherwise fire twice. Run the engine for this home with `hermes serve --isolated`.
-2. **`hermeyd` and the engine must share a UID.** hermeyd reads the engine's profiles and writes a
+1. **One gateway per engine home.** The engine allows a single dashboard/gateway per engine home. If a
+   second one is already running, `duned --gateway-check` exits `75` and the installer warns; every
+   routine would otherwise fire twice. Run the engine for this home with `serve --isolated`.
+2. **`duned` and the engine must share a UID.** duned reads the engine's profiles and writes a
    bot's skill into them. A different account turns that into a permission error at runtime, not at
    install time.
-3. **The `hermes-genui` plugin ships with us.** Upstream Hermes does not have it. The installer puts
-   it in `<engine>/plugins/hermes-genui`; without it every generated-UI card answers `503`.
+3. **The `dune-genui` plugin ships with us.** Upstream the engine does not have it. The installer puts
+   it in `<engine>/plugins/dune-genui`; without it every generated-UI card answers `503`.
 
 ## The one command
 
 ```bash
-curl -fsSL https://github.com/macblizzard/hermey/releases/latest/download/install.sh | sudo sh
+curl -fsSL https://github.com/macblizzard/dunebot/releases/latest/download/install.sh | sudo sh
 ```
 
 What it does, in order:
 
 1. **Detects the platform** — Linux x86_64/aarch64 or macOS arm64/x86_64 — and refuses anything else
    with the supported list and the from-source alternative.
-2. **Downloads the matching binary** from the newest release of the host service — the `hermeyd-vX.Y.Z`
+2. **Downloads the matching binary** from the newest release of the host service — the `duned-vX.Y.Z`
    tag series, which is separate from the apps' `v0.1.N` tags — plus `SHA256SUMS`, and verifies the
    **SHA-256 before installing**. A missing or mismatched entry aborts with nothing installed: the
    checksum is the whole trust anchor for a prebuilt binary.
-3. **Installs** it to `/opt/hermey/bin/hermeyd`.
-4. **Creates state** at `/var/lib/hermeyd` (`0700`, owned by the service account).
-5. **Writes `/etc/hermey/hermeyd.env`** with the detected engine home, ports, public host and token
+3. **Installs** it to `/opt/dunebot/bin/duned`.
+4. **Creates state** at `/var/lib/duned` (`0700`, owned by the service account).
+5. **Writes `/etc/dunebot/duned.env`** with the detected engine home, ports, public host and token
    path. An existing file is kept on upgrade, so ports and a chosen host name are never reset.
 6. **Installs the systemd unit** from the installer's own template (Linux) or writes
-   `/etc/hermey/com.hermeyd.plist` and prints the two launchd commands (macOS). It does not bootstrap
+   `/etc/dunebot/dev.dunebot.duned.plist` and prints the two launchd commands (macOS). It does not bootstrap
    a daemon behind your back.
-7. **Installs the `hermes-genui` plugin** into `<engine>/plugins/hermes-genui`.
-8. **Runs `hermeyd --gateway-check`** and *warns* — does not fail — when another gateway already owns
+7. **Installs the `dune-genui` plugin** into `<engine>/plugins/dune-genui`.
+8. **Runs `duned --gateway-check`** and *warns* — does not fail — when another gateway already owns
    the engine home.
 9. **Publishes the service** with `tailscale serve --bg http://127.0.0.1:8788` — the serve root, so
-   pairing URLs carry no port — sets `HERMEYD_PUBLIC_HOST` to the node's MagicDNS name, and prints a
+   pairing URLs carry no port — sets `DUNED_PUBLIC_HOST` to the node's MagicDNS name, and prints a
    real pairing code and URL. It declines, naming the one command to run, only where it cannot act:
    no `tailscale`, the node is not logged in, or another service already owns the serve root. The
    last line of the install says which of those it is. `--no-serve` skips publishing.
@@ -69,10 +69,10 @@ What it does, in order:
 Re-running the same command is the **upgrade** path: same paths, same state, new binary, unit and
 plugin replaced, service restarted.
 
-**Versions.** `hermeyd` numbers itself (`0.2.x`) and moves only when `hermeyd/src/` or its bundled
+**Versions.** `duned` numbers itself (`0.2.x`) and moves only when `duned/src/` or its bundled
 skills change — a client release does not bump it, and CI refuses a source change that leaves the
-version alone (`Tools/check_hermeyd_version_bump.py`). The apps keep their own `0.1.<run>`. So
-`hermeyd --version` on the host and the build number in the Mac's About panel are two different
+version alone (`Tools/check_duned_version_bump.py`). The apps keep their own `0.1.<run>`. So
+`duned --version` on the host and the build number in the Mac's About panel are two different
 numbers, and neither is stale when they differ.
 
 ## Prebuilt or from source
@@ -81,13 +81,13 @@ Prebuilt is the default and needs no toolchain. Build from source when the platf
 when policy forbids running a downloaded binary, or when you are testing a change:
 
 ```bash
-git clone https://github.com/macblizzard/hermey
-cd hermey
+git clone https://github.com/macblizzard/dunebot
+cd dunebot
 sudo setup/install.sh --from-source
 ```
 
 `--from-source` needs `cargo` (<https://rustup.rs>) and a C compiler — `cargo build --release
---locked` compiles the bundled SQLite. The plugin is installed from `setup/plugins/hermes-genui` in
+--locked` compiles the bundled SQLite. The plugin is installed from `setup/plugins/dune-genui` in
 the same checkout, so a build is self-contained.
 
 ## Options
@@ -97,18 +97,18 @@ Flags mirror environment variables, which matters when the script is piped into 
 | Flag | Env | Default | Meaning |
 |---|---|---|---|
 | `--from-source` | — | off | build with cargo instead of downloading |
-| `--version TAG` | `HERMEY_VERSION` | `latest` | host release to install: `hermeyd-v0.2.0` (or `0.2.0`), or `latest` — which resolves the newest release of the host service, not the newest release of the apps |
-| `--prefix DIR` | `HERMEY_PREFIX` | `/opt/hermey` | where the binary goes |
-| `--state-dir DIR` | `HERMEY_STATE` | `/var/lib/hermeyd` | state directory (created `0700`) |
-| `--engine-home DIR` | `HERMEYD_ENGINE_HOME` | detect | Hermes engine home (contains `profiles/`) |
-| `--user NAME` | `HERMEY_USER` | engine owner | account hermeyd runs as |
-| `--no-serve` | `HERMEY_SERVE` | publish | do not publish with `tailscale serve` |
+| `--version TAG` | `DUNEBOT_VERSION` | `latest` | host release to install: `duned-v0.2.0` (or `0.2.0`), or `latest` — which resolves the newest release of the host service, not the newest release of the apps |
+| `--prefix DIR` | `DUNEBOT_PREFIX` | `/opt/dunebot` | where the binary goes |
+| `--state-dir DIR` | `DUNEBOT_STATE` | `/var/lib/duned` | state directory (created `0700`) |
+| `--engine-home DIR` | `DUNED_ENGINE_HOME` | detect | engine home (contains `profiles/`) |
+| `--user NAME` | `DUNEBOT_USER` | engine owner | account duned runs as |
+| `--no-serve` | `DUNEBOT_SERVE` | publish | do not publish with `tailscale serve` |
 | `--uninstall` | — | — | remove the service, binary, config and plugin; keep state |
 | `--purge` | — | — | with `--uninstall`: delete state too |
 
-`HERMES_HOME` is honoured when `--engine-home` is not given. `HERMEY_BASE_URL` points the download at
-a mirror or a local directory of release assets; `HERMEY_SRC` points `--from-source` at a checkout.
-`HERMEY_UNIT_DIR` overrides `/etc/systemd/system` (for tests and second instances).
+`DUNED_ENGINE_HOME` is honoured when `--engine-home` is not given. `DUNEBOT_BASE_URL` points the download at
+a mirror or a local directory of release assets; `DUNEBOT_SRC` points `--from-source` at a checkout.
+`DUNEBOT_UNIT_DIR` overrides `/etc/systemd/system` (for tests and second instances).
 
 Validation is deliberate: every path must be absolute and free of spaces and `..`, every port must
 be 1–65535, and the published and browser ports must differ. All of it is checked before anything is
@@ -118,26 +118,26 @@ written.
 
 | Path | What |
 |---|---|
-| `/opt/hermey/bin/hermeyd` | the service binary |
-| `/var/lib/hermeyd/bridge.db` | devices, tickets, collections (SQLite) |
-| `/var/lib/hermeyd/bridge.salt` | per-host salt for refresh hashing (`0600`) |
-| `/var/lib/hermeyd/local.token` | the local bearer every CLI reads (`0600`, reminted each boot) |
-| `/var/lib/hermeyd/attachments/` | uploaded files |
-| `/etc/hermey/hermeyd.env` | configuration, `0640`, read as an `EnvironmentFile` |
-| `/etc/systemd/system/hermeyd.service` | the unit (Linux) |
-| `/etc/hermey/com.hermeyd.plist` | the launchd job to load (macOS) |
-| `<engine>/plugins/hermes-genui/` | the card plugin, with its `desktop/plugin.js` bundle |
+| `/opt/dunebot/bin/duned` | the service binary |
+| `/var/lib/duned/bridge.db` | devices, tickets, collections (SQLite) |
+| `/var/lib/duned/bridge.salt` | per-host salt for refresh hashing (`0600`) |
+| `/var/lib/duned/local.token` | the local bearer every CLI reads (`0600`, reminted each boot) |
+| `/var/lib/duned/attachments/` | uploaded files |
+| `/etc/dunebot/duned.env` | configuration, `0640`, read as an `EnvironmentFile` |
+| `/etc/systemd/system/duned.service` | the unit (Linux) |
+| `/etc/dunebot/dev.dunebot.duned.plist` | the launchd job to load (macOS) |
+| `<engine>/plugins/dune-genui/` | the card plugin, with its `desktop/plugin.js` bundle |
 
-The config file is environment variables only — hermeyd has no config file of its own:
+The config file is environment variables only — duned has no config file of its own:
 
 ```sh
-HERMEY_HOME=/var/lib/hermeyd
-HERMEYD_PORT=8788
-HERMEYD_BROWSER_PORT=8790
-HERMEYD_ENGINE_HOME=/path/to/engine
-HERMEYD_ENGINE_WS=ws://127.0.0.1:9121/api/ws
-HERMEYD_ENGINE_TOKEN_FILE=/path/to/engine.token
-HERMEYD_PUBLIC_HOST=localhost
+DUNEBOT_HOME=/var/lib/duned
+DUNED_PORT=8788
+DUNED_BROWSER_PORT=8790
+DUNED_ENGINE_HOME=/path/to/engine
+DUNED_ENGINE_WS=ws://127.0.0.1:9121/api/ws
+DUNED_ENGINE_TOKEN_FILE=/path/to/engine.token
+DUNED_PUBLIC_HOST=localhost
 ```
 
 ## Verify
@@ -148,12 +148,12 @@ curl -fsS http://127.0.0.1:8788/v1/health
 # {"status":"ok","protocol_version":…,"ws":true}
 
 # 2. the local bearer exists and is private
-sudo ls -l /var/lib/hermeyd/local.token      # -rw-------  root
-TOKEN=$(sudo cat /var/lib/hermeyd/local.token)
+sudo ls -l /var/lib/duned/local.token      # -rw-------  root
+TOKEN=$(sudo cat /var/lib/duned/local.token)
 curl -fsS -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8788/v1/local-computers
 
 # 3. no duplicate gateway for this engine home (exit 0 good, 75 duplicate)
-sudo HERMEY_HOME=/var/lib/hermeyd hermeyd --gateway-check; echo $?
+sudo DUNEBOT_HOME=/var/lib/duned duned --gateway-check; echo $?
 
 # 4. no public listener
 ss -ltnp | grep -E '8788|8790'               # both on 127.0.0.1 only
@@ -162,10 +162,10 @@ ss -ltnp | grep -E '8788|8790'               # both on 127.0.0.1 only
 Then pair:
 
 ```bash
-hermeyd pair    # prints a 6-digit code, https://<host>/?code=… and a QR to scan
+duned pair    # prints a 6-digit code, https://<host>/?code=… and a QR to scan
 ```
 
-The installer already published the serve root and printed one code. `hermeyd pair` mints the next:
+The installer already published the serve root and printed one code. `duned pair` mints the next:
 it wraps `POST /v1/pair/start` over loopback. Enter the code in the app against the host's address,
 or scan the QR of the same URL that the command prints. A code is single-use and expires in ten
 minutes, so mint one while the phone is in your hand. Pair as many devices as you like; each is
@@ -176,22 +176,22 @@ a substitute for it.
 
 ## Without Tailscale
 
-hermeyd binds `127.0.0.1` and refuses any other bind — a design invariant, not a default. With no
+duned binds `127.0.0.1` and refuses any other bind — a design invariant, not a default. With no
 tailnet, install with `--no-serve` and put a TLS terminator with a real certificate (Caddy is least
 work) in front of `127.0.0.1:8788`. A self-signed certificate will not work: the apps follow App
-Transport Security and refuse it. Set `HERMEYD_PUBLIC_HOST` to the name the app dials, then restart
+Transport Security and refuse it. Set `DUNED_PUBLIC_HOST` to the name the app dials, then restart
 the service.
 
 ## Uninstall
 
 ```bash
-curl -fsSL https://github.com/macblizzard/hermey/releases/latest/download/install.sh | sudo sh -s -- --uninstall
+curl -fsSL https://github.com/macblizzard/dunebot/releases/latest/download/install.sh | sudo sh -s -- --uninstall
 ```
 
 Stops and removes the unit, the binary, the config and the plugin. It also removes the `tailscale serve`
 root mapping, but only when that root points at this install's port; a root another service owns is
 left in place, and the command says so. **State is kept**, so paired devices survive a reinstall. Add
-`--purge` to delete `/var/lib/hermeyd` as well:
+`--purge` to delete `/var/lib/duned` as well:
 
 ```bash
 sudo setup/install.sh --uninstall --purge
@@ -201,14 +201,14 @@ sudo setup/install.sh --uninstall --purge
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `could not download …/hermeyd-linux-aarch64` | the tag you pointed at carries no host binary — an app release (`v0.1.N`) never does; only `hermeyd-v*` releases do | install from a `hermeyd-v*` tag, or `--from-source` |
+| `could not download …/duned-linux-aarch64` | the tag you pointed at carries no host binary — an app release (`v0.1.N`) never does; only `duned-v*` releases do | install from a `duned-v*` tag, or `--from-source` |
 | `SHA256SUMS has no entry for …` | incomplete release | install a complete release, or build |
 | `checksum mismatch` | corrupt download or a replaced asset | re-run once; if it repeats, do not install that release |
-| `cannot find the Hermes engine home` | detection found no `profiles/` | `--engine-home /path/to/engine` |
+| `cannot find the engine home` | detection found no `profiles/` | `--engine-home /path/to/engine` |
 | `unsupported platform` | not one of the four targets | `--from-source` on that platform |
-| warning: gateway-check exited 75 | a second gateway for this `HERMES_HOME` | stop it, or `hermes serve --isolated` |
-| cards answer `503` | plugin missing from the engine | re-run the installer; check `<engine>/plugins/hermes-genui/desktop/plugin.js` |
-| service restarts in a loop | port taken, engine unreachable, or state unreadable | `journalctl -u hermeyd -n 80 --no-pager` |
+| warning: gateway-check exited 75 | a second gateway for this engine home | stop it, or `serve --isolated` |
+| cards answer `503` | plugin missing from the engine | re-run the installer; check `<engine>/plugins/dune-genui/desktop/plugin.js` |
+| service restarts in a loop | port taken, engine unreachable, or state unreadable | `journalctl -u duned -n 80 --no-pager` |
 
 The installer exits non-zero on any of these and never reports success for a host it did not finish
 setting up.

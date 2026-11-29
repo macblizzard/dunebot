@@ -30,7 +30,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MAIN = (ROOT / "hermeyd" / "src" / "main.rs").read_text(encoding="utf-8")
 ROUTE = (ROOT / "hermeyd" / "src" / "messages.rs").read_text(encoding="utf-8")
 CARGO = (ROOT / "hermeyd" / "Cargo.toml").read_text(encoding="utf-8")
-DOCS = (ROOT / "docs" / "HERMEYD.md").read_text(encoding="utf-8")
+DOCS = (ROOT / "docs" / "DUNED.md").read_text(encoding="utf-8")
 
 MENU = (ROOT / "Sources" / "HermeyUI" / "MessageMenuRow.swift").read_text(encoding="utf-8")
 WIRE = (ROOT / "Sources" / "HermesKit" / "MessageRetire.swift").read_text(encoding="utf-8")

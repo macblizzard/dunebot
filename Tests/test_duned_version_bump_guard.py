@@ -116,7 +116,7 @@ class TheGuardRefusesADrift(unittest.TestCase):
 
     def test_a_docs_only_change_needs_no_bump(self) -> None:
         self.repo.write("README.md", "readme, improved\n")
-        self.repo.write("docs/HERMEYD.md", "explanation\n")
+        self.repo.write("docs/DUNED.md", "explanation\n")
         self.repo.commit("docs only")
         result = self.guard(self.base)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

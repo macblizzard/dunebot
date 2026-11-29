@@ -4,7 +4,7 @@ Status: **parked by Mo on 2026-11-27**, not merged, not in any release.
 
 - Branch: `fix/glass-transmission` @ `52c072b` ("glass: refract the app's own page behind the body"),
   plus its ship-first parent `6c79e4b` (that half **is** shipped — it became 0.1.685/0.1.686).
-- Worktree on this host: `/root/jobs/hermey-glass8` (may be pruned; recreate from the branch).
+- Worktree on this host: `dunebot-glass8` (may be pruned; recreate from the branch).
 - Proof images: `/root/jobs/glass8-proof/final/cat-idle-200pt-page.png` (after) and
   `-page-studio.png` (before), also published at
   copied into the shared file drop as `2026-11-27-glass-backdrop-refracting-page.png` and

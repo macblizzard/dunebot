@@ -7,14 +7,14 @@ can only answer questions the agent asks — never give itself permission.**
 This document states the trust boundaries, the invariants that hold them up, the threats those
 invariants are for, and the evidence (a test, or an explicit gap) for each one.
 
-> **The Python bridge this document was first written about has been removed.** Its code lived in
-> `Bridge/hermes_bridge`, which is no longer in this repository. The host service now is `hermeyd/`
-> (Rust); its contract, its routes and its own tests are [`HERMEYD.md`](HERMEYD.md). §1's boundaries
+> **The Python bridge this document was first written about has been removed.** Its code lived in a
+> `Bridge/` directory that is no longer in this repository. The host service now is `duned/`
+> (Rust); its contract, its routes and its own tests are [`DUNED.md`](DUNED.md). §1's boundaries
 > and §3's threats are the ones that hold today. §2's table is kept as the bridge's own audit — the
 > reasoning behind the controls, with module and test names that are historical — and says so at its
 > head.
 
-Scope: `hermeyd`, the service that runs on the host today, the `wss://` path into it, and the
+Scope: `duned`, the service that runs on the host today, the `wss://` path into it, and the
 approval semantics the client relies on. The Swift apps' own storage (a this-device-only Keychain
 item, or a `0600` file on the unsigned Mac build) is described where it matters, but not audited
 here.
@@ -22,26 +22,29 @@ here.
 ## 1. Trust boundaries
 
 ```
-┌── iPhone / Mac ─────────────┐        ┌── hermes (100.64.0.1) ─────────────────────────────┐
-│ Ed25519 key in Keychain     │        │  tailscale serve (serve-root) ──TLS 1.3──► 8788     │
-│ refresh token in Keychain   │        │                                        │            │
-│  ── 30 s WS ticket ─────────┼── wss ─┼─► hermeyd (Rust, loopback only)                     │
-│                             │        │        │ allow-list, frame cap, audit              │
-└─────────────────────────────┘        │        ▼                                            │
-                                       │  127.0.0.1:9121/api/ws  (Hermes engine)             │
-                                       │  agent runtime · tools · approvals · vault          │
-                                       └─────────────────────────────────────────────────────┘
+┌── iPhone / Mac ─────────────┐
+│ Ed25519 key in Keychain     │
+│ refresh token in Keychain   │
+│  ── 30 s WS ticket ─────────┼── wss ──► tailscale serve (serve-root, TLS 1.3)
+└─────────────────────────────┘              │
+                                             ▼
+                                    127.0.0.1:8788  duned (Rust; loopback only, allow-list,
+                                                    frame cap, audit)
+                                             │
+                                             ▼
+                                    127.0.0.1:9121  the engine: agent runtime, tools,
+                                                    approvals, vault
 ```
 
 The Mac build ships unsigned and has no keychain entitlement, so it keeps those same items in a
-`0600` file under `~/Library/Application Support/Hermey/`, excluded from backups; the phone uses the
+`0600` file under `~/Library/Application Support/Dunebot/`, excluded from backups; the phone uses the
 Keychain alone.
 
 | Boundary | Crossing it requires | What is on the other side |
 |---|---|---|
 | Public internet → tailnet | Tailscale identity + ACL | nothing (no public ingress exists) |
-| Tailnet → hermeyd | TLS to `tailscale serve`, then a **single-use 30 s ticket** | pairing, tokens, `/v1/ws` |
-| hermeyd → gateway | loopback + the **gateway token** (never sent to a device) | full authority over the agent |
+| Tailnet → duned | TLS to `tailscale serve`, then a **single-use 30 s ticket** | pairing, tokens, `/v1/ws` |
+| duned → gateway | loopback + the **gateway token** (never sent to a device) | full authority over the agent |
 | Gateway → app | a server→client JSON-RPC request (approval, clarify, sudo, secret…) | a human decision |
 | App → gateway | the **client method allow-list** | sessions, prompts, discovery |
 
@@ -60,28 +63,28 @@ Three consequences worth stating plainly:
 
 **The table below is the audit of the retired Python bridge.** It is kept because it is the reasoning
 behind the controls and records what each row used to be pinned by — not as a description of
-`hermeyd`. The modules and `test_*` names in its last two columns went with `Bridge/hermes_bridge`;
+`duned`. The modules and `test_*` names in its last two columns went with `Bridge/the engine_bridge`;
 there is no `Tools/qa` to run any more.
 
 For the service that runs today the evidence is its own code and tests:
 
 ```bash
-cd hermeyd && cargo test                 # the unit and route tests, in hermeyd/src
-scripts/smoke-hermeyd.sh                 # end-to-end: real HTTP, real state, prints PASS per check
+cd duned && cargo test                 # the unit and route tests, in duned/src
+scripts/smoke-duned.sh                 # end-to-end: real HTTP, real state, prints PASS per check
 ```
 
-`scripts/smoke-hermeyd.sh` is the one that proves the properties a reader cares about most — health,
+`scripts/smoke-duned.sh` is the one that proves the properties a reader cares about most — health,
 a minted single-use code, a registered device, a rejection on replay, a bearer-less `401`, a refused
 revoke, and a refused non-loopback bind. Where a row below states a number, check it against
-`hermeyd/src` before quoting it: pairing codes are **6 digits** (not 8), the code TTL and device cap
-are the constants in `hermeyd/src/routes.rs` (`PAIRING_CODE_TTL_SECONDS`, `MAX_DEVICES`), and the
-attempt throttle lives in `hermeyd/src/pairing.rs`.
+`duned/src` before quoting it: pairing codes are **6 digits** (not 8), the code TTL and device cap
+are the constants in `duned/src/routes.rs` (`PAIRING_CODE_TTL_SECONDS`, `MAX_DEVICES`), and the
+attempt throttle lives in `duned/src/pairing.rs`.
 
 | # | Invariant | Where | Test |
 |---|---|---|---|
 | 1 | The bridge refuses to bind anything but loopback, and refuses a non-loopback gateway URL | `config.validate()`, `__main__` | `test_config.py` |
 | 2 | Pairing codes are minted **only for a direct host-local caller** — a request carrying `Forwarded`/`X-Forwarded-For`/`Tailscale-User-Login` is refused even though its peer address is loopback | `app._is_local_host_request` | `test_pairing_codes_cannot_be_minted_through_a_proxy` |
-| 3 | Pairing codes: 8 digits, **600 s** (`HERMES_BRIDGE_PAIRING_TTL`), **single use**, stored as SHA-256, max 64 outstanding | `tickets.PairingCodes` | `test_pairing_code_is_single_use`, `test_pairing_code_expires` |
+| 3 | Pairing codes: 8 digits, **600 s** (`DUNED_PAIRING_TTL`), **single use**, stored as SHA-256, max 64 outstanding | `tickets.PairingCodes` | `test_pairing_code_is_single_use`, `test_pairing_code_expires` |
 | 4 | Pairing claims are throttled per source (**10 / 60 s**, then `429` + `Retry-After`) | `tickets.AttemptThrottle` | `test_pairing_codes_are_rate_limited` |
 | 5 | A public key must be a real 32-byte Ed25519 key (base64/urlsafe, padding optional) — placeholders and private keys are refused | `pairing.normalize_public_key` | `test_a_placeholder_public_key_is_rejected` |
 | 6 | At most 32 active devices | `app.MAX_DEVICES` | `test_the_device_limit_is_enforced` |
@@ -98,7 +101,7 @@ attempt throttle lives in `hermeyd/src/pairing.rs`.
 | 17 | A server request blocks the agent until the app answers (or the bridge declines) — nothing auto-answers | `proxy` + `scenarios/turn-approval.ndjson` | `test_approval_round_trip_blocks_the_agent_until_answered`, `test_declining_an_approval_fails_the_tool` |
 | 18 | A server-request id that collides with an in-flight client id is remapped for the app and **restored** upstream | `proxy._handle_server_request` | `test_a_server_request_with_a_colliding_id_is_remapped_and_restored` |
 | 19 | A stale answer (unknown id, e.g. from a second device) is dropped, audited, and not forwarded | `proxy._handle_client_response` | `test_a_stale_answer_is_dropped_and_not_forwarded` |
-| 20 | Every frame is capped at **16 MiB** (`HERMES_BRIDGE_FRAME_CAP`, a 16 MiB hard ceiling) **in both directions** — low enough to bound memory, high enough for an 8 MiB attachment base64-encoded inside one JSON frame (~10.7 MiB); an oversize frame is never forwarded and closes with `1009` | `config.frame_cap`, `proxy.split_frames` | `test_oversized_client_frame_is_refused_and_never_forwarded`, `test_oversized_gateway_frame_is_not_relayed`, `test_oversized_binary_frame_cannot_bypass_the_cap` |
+| 20 | Every frame is capped at **16 MiB** (`DUNED_FRAME_CAP`, a 16 MiB hard ceiling) **in both directions** — low enough to bound memory, high enough for an 8 MiB attachment base64-encoded inside one JSON frame (~10.7 MiB); an oversize frame is never forwarded and closes with `1009` | `config.frame_cap`, `proxy.split_frames` | `test_oversized_client_frame_is_refused_and_never_forwarded`, `test_oversized_gateway_frame_is_not_relayed`, `test_oversized_binary_frame_cannot_bypass_the_cap` |
 | 21 | The **gateway token** is used only in the upstream dial URI (loopback) — never in a response, an error string, the audit log, or a frame sent to a device | `config.upstream_url`, `AuditLog` | `test_the_gateway_token_is_not_exposed_by_any_http_surface`, `test_the_gateway_token_travels_upstream_only` |
 | 22 | The audit log records **device, method, direction, duration, bytes** and nothing else — no params, no prompt text, no tool output, no tokens, no ids | `audit.AuditLog.emit` (no parameter for payload), closed key set | `test_the_audit_log_records_the_turn_but_none_of_its_text`, `test_audit_records_have_a_closed_key_set_and_scalar_values`, `test_the_audit_never_contains_a_token_or_ticket` |
 | 23 | A device cannot read another device's secrets from the API: `/v1/devices` returns no token, hash or public key | `app.devices` | `test_the_refresh_token_is_stored_hashed_and_never_on_disk` |
@@ -141,7 +144,7 @@ Accepted risks (by design, not bugs):
 
 Each is a real difference between the design and the implementation, with the impact and the fix.
 The `test_*` names below are the bridge's own suite and are historical; the gaps themselves are
-statements about the bridge's design, so re-check one against `hermeyd/src` before relying on it.
+statements about the bridge's design, so re-check one against `duned/src` before relying on it.
 
 **G1 — no proof-of-possession on the token exchange (medium).** `POST /v1/token` accepts
 `{device_id, refresh_token}`; the Ed25519 key registered at pairing is stored but never used to verify
@@ -163,16 +166,16 @@ Invariant 9 covers both the *new* token and the *open* socket now.
 (`JSONRPCCodec.encodeFrame`), and the gateway's WS transport does the same, so this is not a live path.
 *Fix if it ever matters:* accumulate a partial buffer with the same 16 MiB ceiling.
 
-**G4 — no per-request rate limit (low).** The socket caps are in place in `hermeyd/src/relay.rs`: a
+**G4 — no per-request rate limit (low).** The socket caps are in place in `duned/src/relay.rs`: a
 device may hold four sockets and a host 64, and at the cap the longest-idle socket is evicted with
 `4429` rather than the newcomer refused (a device's last socket is never taken). What is still
 missing is a limit on the *requests* one socket may send and on bandwidth, so a paired device can
 still generate load up to whatever the engine answers.
 
-*(Four sockets per device is the figure the Python bridge's `proxy.py` used; hermeyd implements it.)*
+*(Four sockets per device is the figure the Python bridge's `proxy.py` used; duned implements it.)*
 
 **G5 — gateway close codes are collapsed into `1011` (low, UX).** When the gateway closes with one of
-Hermes' own codes (`4009` session busy, `4004`, `4018` …), the app sees `1011 "gateway closed"` and
+the engine's own codes (`4009` session busy, `4004`, `4018` …), the app sees `1011 "gateway closed"` and
 cannot tell a busy session from a gateway restart. `test_gateway_close_reaches_the_client` accepts
 either code today. *Fix:* forward the upstream close code when it is in the app's known set, else
 `1011`. (The `4403` used by that scenario is illustrative; the recorded fixtures contain no close
@@ -191,14 +194,14 @@ tailnet is small and ACL'd; a global counter plus a per-device backoff would be 
 **Start** (systemd; the unit is written by `setup/install.sh`):
 
 ```bash
-sudo systemctl start hermeyd
+sudo systemctl start duned
 tailscale serve --bg http://127.0.0.1:8788        # serve-root, no port
 ```
 
-hermeyd refuses any bind but loopback, and refuses a published port equal to the browser channel's.
+duned refuses any bind but loopback, and refuses a published port equal to the browser channel's.
 
-**Rotate the engine token:** stop hermeyd, rotate the token on the engine side, update
-`HERMEYD_ENGINE_TOKEN_FILE` in `/etc/hermey/hermeyd.env`, start. Live sockets drop and the app
+**Rotate the engine token:** stop duned, rotate the token on the engine side, update
+`DUNED_ENGINE_TOKEN_FILE` in `/etc/dunebot/duned.env`, start. Live sockets drop and the app
 reconnects with a fresh ticket. No device has to re-pair.
 
 **Revoke a device:** `DELETE /v1/devices/{id}` (or the app's device list). Kills the refresh token, any
@@ -207,7 +210,7 @@ side rather than waiting for the phone to reconnect.
 
 **Read the audit log:** one JSON object per line, written beside `bridge.db` in the state directory.
 Fields: `ts, event, device, method, bytes, duration_ms, direction, outcome, reason, close_code`. Event
-names are a closed set (`hermeyd/src/audit.rs`), so a typo fails a test instead of shipping silently.
+names are a closed set (`duned/src/audit.rs`), so a typo fails a test instead of shipping silently.
 Look for `ticket_rejected`, `client_request_rejected`, `server_request_declined` and `frame_too_large`
 — those are the four signals that something is probing the host.
 
@@ -220,7 +223,7 @@ answered, never what the prompt said.
 
 No accounts, no telemetry, no cloud relay, no public ingress, no second copy of your data, no
 "danger-full-access" default, no auto-approve, no per-device passwords, and no way for the client to
-escalate its own permissions. hermeyd is a single Rust binary small enough to read in an afternoon,
+escalate its own permissions. duned is a single Rust binary small enough to read in an afternoon,
 which is the point.
 
 
@@ -232,7 +235,7 @@ the same reasoning written next to it.
 
 | Route | Why it is open | What it is bounded by |
 |---|---|---|
-| `GET /v1/health` | liveness for the installer and `hermeyd --gateway-check` | returns `{status, protocol_version, ws}` only — no device count, no version of anything else |
+| `GET /v1/health` | liveness for the installer and `duned --gateway-check` | returns `{status, protocol_version, ws}` only — no device count, no version of anything else |
 | `POST /v1/pair/start` | the host mints the code | **direct loopback only**: any `Forwarded` / `X-Forwarded-For` / `X-Real-IP` / `Tailscale-User-Login` header means it arrived through `tailscale serve` and is refused `403` |
 | `POST /v1/pair/claim` | the phone redeems the code it was shown (over `tailscale serve`, so it is *not* proxy-refused) | a live 6-digit code (single use, 600 s), 30 attempts/min/source — and a code only exists if the host minted one (`pair/start` is direct-loopback-only), so a proxied claim cannot manufacture a pairing |
 | `POST /v1/token` | trades a refresh token for a ticket | a SHA-256 match against `device_id` + token; refused for a revoked device |
@@ -276,8 +279,8 @@ Written down because each is a real gap that is *not* hidden by the allow-list:
 - **A pairing code is a shared secret on the host's screen** (A3). Its window is 600 s and clamped to
   30–3600 s by `app._pairing_ttl`, so a mistyped override cannot mint a year-long code.
 - **Two processes on the same state are not coordinated.** The store takes an in-process lock and
-  publishes with an atomic rename, which covers the one service a host runs. A second `hermeyd`
-  pointed at the same state directory (`/var/lib/hermeyd`) is unsupported.
+  publishes with an atomic rename, which covers the one service a host runs. A second `duned`
+  pointed at the same state directory (`/var/lib/duned`) is unsupported.
 
 ## Bot-to-bot messages
 
@@ -319,16 +322,16 @@ new verbs add is *authority over other bots*, not reach outside the host.
   characters in the allow-list: a SOUL.md is injected into every turn of that bot, so an accidental
   megabyte paste would be paid for on every message it ever answers.
 - **Disable** marks the bot disabled in the service's own documents store (`bots_disabled` in
-  `/var/lib/hermeyd/bridge.db`), and a disabled bot refuses `POST /v1/bots/{profile}/message`:
+  `/var/lib/duned/bridge.db`), and a disabled bot refuses `POST /v1/bots/{profile}/message`:
   otherwise another bot could make a disabled bot answer. It does **not** yet stop that bot's
   scheduled jobs — that is the next piece of the routines work, and until it lands a disabled bot's
   routines still fire.
-- **Delete** archives the profile to `/var/lib/hermeyd/deleted-bots` first, then removes the
+- **Delete** archives the profile to `/var/lib/duned/deleted-bots` first, then removes the
   directory itself and refuses to report success if the directory is still there. The archive is a
   mistake-catcher, not a backup contract.
-- `hermeyd` runs under `ProtectSystem=strict` with `/var/lib/hermeyd` as its only `ReadWritePaths`
+- `duned` runs under `ProtectSystem=strict` with `/var/lib/duned` as its only `ReadWritePaths`
   entry and `ProtectHome=no`, because the engine home is often under the service account's home
-  (`deploy/hermeyd.service`). A write into a profile — a restored SOUL.md, a bot's skill — lands in
+  (`deploy/duned.service`). A write into a profile — a restored SOUL.md, a bot's skill — lands in
   the engine's profiles as that same UID, which is why the two must share one.
 
 ## Bot computer (shared desktop)

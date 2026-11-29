@@ -21,7 +21,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 MESSAGE = (ROOT / "hermeyd" / "src" / "bot_message.rs").read_text(encoding="utf-8")
 STORE = (ROOT / "hermeyd" / "src" / "store.rs").read_text(encoding="utf-8")
-DOCS = (ROOT / "docs" / "HERMEYD.md").read_text(encoding="utf-8")
+DOCS = (ROOT / "docs" / "DUNED.md").read_text(encoding="utf-8")
 
 
 def body_of(name: str, source: str = MESSAGE) -> str:

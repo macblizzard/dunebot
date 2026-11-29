@@ -1,6 +1,6 @@
-# Native agent cards in Hermey
+# Native agent cards in Dunebot
 
-Status: draft spec · owner: Aria · target: Hermey 0.1.616+
+Status: draft spec · owner: Aria · target: Dunebot 0.1.616+
 
 ## Why
 
@@ -9,11 +9,11 @@ an **approval** before anything outward or irreversible, a **task** card for a j
 runs for minutes, and a **draft email** the owner edits and sends. It emits a small JSON
 file plus one marker line in the reply.
 
-Today only *Grokbot Override* draws those cards, and that is a Hermes Desktop plugin: a JS
-bundle the Electron (or browser-hosted) client loads. Hermey has no plugin host — 126 Swift
+Today only *Grokbot Override* draws those cards, and that is an engine Desktop plugin: a JS
+bundle the Electron (or browser-hosted) client loads. Dunebot has no plugin host — 126 Swift
 files, no `desktop-plugins` reference — so for us the marker degrades to plain text.
 
-Cards are the right shape for the one thing Hermey is still weak at: **letting the owner
+Cards are the right shape for the one thing Dunebot is still weak at: **letting the owner
 approve an action with the payload in front of them**. This spec renders `card.v1` natively,
 so any bot that uses the skill works on iPhone and Mac without Electron.
 
@@ -56,13 +56,13 @@ messages re-reads its file every **3 s for up to 30 min**, and stops when the fi
 (`resolved` set, or `status.state` is `done`/`error`). To update a card, the bot rewrites the
 same file.
 
-## Transport: how Hermey gets the JSON
+## Transport: how Dunebot gets the JSON
 
 The file lives on the host in the bot's working directory; the client only has the
 transcript. So the engine resolves it, not the client:
 
 ```
-GET /v1/cards/{id}?session=<session id>&message=<message id>   (hermeyd proxies to the engine)
+GET /v1/cards/{id}?session=<session id>&message=<message id>   (duned proxies to the engine)
 → 200 {"card": {...}, "mtime": "...", "final": false}
 → 404 {"error": "no_such_card"}              → the client draws "Card not available"
 ```
@@ -72,7 +72,7 @@ Why server-side resolution:
 - **Path safety** — the client never sends a path, only an id. The engine resolves
   `<session.cwd>/cards/<id>.json` and refuses anything outside that directory (no `..`,
   no absolute paths, no symlink escape; `id` must match `^[A-Za-z0-9_-]{1,40}$`).
-- **Remote engines** — Hermey talks to `hermeyd` over the tailnet; reading host files
+- **Remote engines** — Dunebot talks to `duned` over the tailnet; reading host files
   directly was never an option.
 - **Live updates** — a re-read is a re-fetch; nothing has to be pushed over the socket.
 
@@ -96,7 +96,7 @@ is **snapshotted**, and replay draws the snapshot:
 
 ## Client design
 
-New target **`HermesCards`** (Foundation + SwiftUI, depends on `HermesKit` only):
+New target **`DuneCards`** (Foundation + SwiftUI, depends on `DuneKit` only):
 
 | Piece | Responsibility |
 |---|---|
@@ -144,7 +144,7 @@ Tracked as an enhancement, not a blocker: the send strings are short by design.
 - A resolved card is a receipt: no fields, no buttons, just the facts and the note.
 - A body that is one line under 200 characters and has no line breaks reads as the question
   under the title.
-- Styling comes from `HermeyUI` tokens, never from the card: `primary` maps to the accent
+- Styling comes from `DuneUI` tokens, never from the card: `primary` maps to the accent
   fill, `danger` to the destructive tint. No model-chosen colours.
 - Data, not markup: no HTML and no markdown injection. One remote **picture** (http(s) only) and one
   remote **link** is the whole of an `infographic`'s reach, and a picture that fails to load shows
@@ -155,7 +155,7 @@ its `label`, not by `send`; the status chip reads its state in words.
 
 ## Rollout and rollback
 
-- Flag `cards.enabled` in Hermey, default **on** since 0.1.621. Off → `::card` lines render as text.
+- Flag `cards.enabled` in Dunebot, default **on** since 0.1.621. Off → `::card` lines render as text.
 - No change to genui (`::blocks`) or A2UI (`::a2ui`): three independent renderers, each
   preferred only when its own marker is present.
 - Server side is read-only: one new GET route. Nothing about the skill changes.

@@ -1,6 +1,6 @@
 # Login cards: how a bot logs in without ever seeing your password
 
-The three cards (choice, secret, confirm) are asked, answered, consumed and cancelled by `hermeyd`,
+The three cards (choice, secret, confirm) are asked, answered, consumed and cancelled by `duned`,
 drawn by both apps, and filled either through the sign-in extension's loopback socket or through the
 bot screen's DevTools port. The 1Password service-account backend behind the same interface is not
 built.
@@ -14,7 +14,7 @@ A bot asked to "log into my Doctolib account" today has two bad options: be hand
 ## The idea
 
 The bot **orchestrates** the login. The owner **supplies** the secret. The two are kept apart: the
-secret is typed into a card in the Hermey app and flows from the app, through `hermeyd`, into the
+secret is typed into a card in the Dunebot app and flows from the app, through `duned`, into the
 page. It never enters the conversation, the bot's context, or a log.
 
 Every secret-bearing interaction is a **card**. There are three kinds.
@@ -45,7 +45,7 @@ Shown after a choice, or whenever a value must be typed.
 
 Rules:
 
-- Values travel app → `hermeyd` → the fill target. **They are never returned to the bot**, never written
+- Values travel app → `duned` → the fill target. **They are never returned to the bot**, never written
   to the transcript, never logged, and never stored after the fill.
 - The app records that a login happened and when. Not what was typed.
 - One-time codes are single use and expire with the card.
@@ -57,7 +57,7 @@ the bot ever holding it. That is the same card with `store: true`.
 
 | | fill card (default) | stored card |
 | --- | --- | --- |
-| where the answer goes | the extension fills it into the page | `hermeyd`'s vault (`<state>/secrets.json`, `0600`) |
+| where the answer goes | the extension fills it into the page | `duned`'s vault (`<state>/secrets.json`, `0600`) |
 | what `consume` returns | `{values}` — once | `{ok: true, stored: [{field, name}]}` — never a value |
 | how the bot uses it later | it does not; the card is spent | `fill` with `{"name": "password", "secret": "<name>"}` |
 | the app's button | *Fill it in* | *Save to the vault* |
@@ -128,8 +128,8 @@ absent one means "leave it alone". There is no `{id}`-style path parameter and n
 path — both are held to the same `valid_name` pattern a card's `save_as` is, checked before any lookup.
 
 - **A value has nowhere to travel.** The item type the host serialises (`VaultItem` in
-  `hermeyd/src/vault.rs`) has no member a value could occupy, and the module never calls
-  `secrets::get`. The app's copy (`VaultItem` in `Sources/HermesKit/VaultItems.swift`) has no such field
+  `duned/src/vault.rs`) has no member a value could occupy, and the module never calls
+  `secrets::get`. The app's copy (`VaultItem` in `Sources/DuneKit/VaultItems.swift`) has no such field
   either, so there is no reveal control to build and nothing for one to reveal. The edit's answer is a
   name and two booleans — the type a reply is built from could not carry a value even by mistake.
 - **Adding has one door.** The pane does not post a value: "Add a secret" asks the host for a
@@ -158,7 +158,7 @@ path — both are held to the same `valid_name` pattern a card's `save_as` is, c
 
 | where the bot works | how the fill lands |
 | --- | --- |
-| the bot screen's browser | the **Dunebot Sign-in extension** (first choice): it holds a loopback socket to `hermeyd` and types the value into the field, replying only "ok" |
+| the bot screen's browser | the **Dunebot Sign-in extension** (first choice): it holds a loopback socket to `duned` and types the value into the field, replying only "ok" |
 | the bot screen's browser, launched by the dock | the DevTools port, as a fallback when no extension is connected |
 | the owner's Mac browser | the same extension, installed by hand; later, the Mac app may fill through its own browser surface |
 | native app windows | out of scope for this version; a bot must ask the owner to type |
@@ -183,6 +183,6 @@ and the connection is stored host-side, per owner, not per bot. A bot then only 
 use it. Revoking is a switch in the app.
 
 The same shape applies to a 1Password service account when the owner has a plan that offers one: the
-token is entered in the app, scoped to one vault, held by `hermeyd`, and never by a bot. A bot's only
+token is entered in the app, scoped to one vault, held by `duned`, and never by a bot. A bot's only
 door is the card.
 

@@ -12,12 +12,12 @@ Tapping a bot opens that bot's conversation. Leaving the conversation returns to
 ## 2. One endless conversation per bot
 
 There is **no session list** in the UI. Per bot there is exactly one session, and it is shared by
-every paired device *and by Hermes itself*.
+every paired device *and by the engine itself*.
 
-**The host owns the identity.** Hermes keeps exactly one canonical session per profile: the row
+**The host owns the identity.** The engine keeps exactly one canonical session per profile: the row
 titled exactly `Bot Chat`, born hidden, resolved by name on every open, and shared by Desktop, the
-TUI, `hermes -p <bot> chat -c "Bot Chat"`, cron `bot-chat` delivery, `message_agent` between bots and
-the official mobile app. Hermey opens **that** session, so the conversation here is the same
+TUI, the engine's own CLI (`-p <bot> chat -c "Bot Chat"`), cron `bot-chat` delivery, `message_agent` between bots and
+the official mobile app. Dunebot opens **that** session, so the conversation here is the same
 conversation everywhere — a routine's report or another bot's DM lands in the chat the user reads.
 
 On open (`CanonicalBotChat.plan`, carrying out by `AppModel.endlessSession(for:)`):
@@ -40,7 +40,7 @@ old to accept `title`/`hidden` falls back to a plain create.
 The session pointer (`GET`/`PUT /v1/bots/{profile}/session`, device-authenticated with a freshly
 minted single-use ticket, body `{"stored_session_id": …}`) is a **cache** now, not the authority: it
 still answers for the bot list's previews and for an older build or an unreadable host, and every
-open publishes to it. Local cache: `UserDefaults`, key `hermes.endlessSession.<botID>`, value = stored
+open publishes to it. Local cache: `UserDefaults`, key `dune.endlessSession.<botID>`, value = stored
 session id. Every identity read fails open: a read that cannot be made falls back to the cache
 without publishing (a value we could not see must not be clobbered), and a failed publish is logged,
 never shown as a conversation error. A bot Chat read that *cannot* be made is `.unavailable`, never
@@ -54,7 +54,7 @@ but stops the host treating it as this bot's chat, so the next open mints a succ
 the name. This is Desktop's retire semantics, not `/new` — a `/new` inside a Bot Chat is rerouted to
 `/compact` there, which is what this app's separate "compact now" affordance already does. Because
 the deployed `PUT` refuses a null (`422`, "never a delete"), the reset device also keeps a local
-tombstone (`hermes.endlessSessionReset.<botID>`) so the pointer's row cannot pull the forgotten
+tombstone (`dune.endlessSessionReset.<botID>`) so the pointer's row cannot pull the forgotten
 conversation straight back; the tombstone is retired as soon as a replacement is published, and a
 create that finds the tombstoned row holding the name retires it and mints (bounded once, so two
 devices resetting at each other cannot ping-pong).
@@ -69,7 +69,7 @@ So at a ceiling the conversation is **rolled over**, and nothing is deleted:
 
 - **The setting.** Settings → *Chat* → **"Start a new chat after"** — 1,000 / 2,000 / 5,000 /
   **Never**, default **2,000** (`BotChatArchive.defaultLimit`, the only 2,000 written down). Stored
-  per app in `UserDefaults` (`hermey.botChatCeiling`), not on the host: it is a preference about this
+  per app in `UserDefaults` (`dune.botChatCeiling`), not on the host: it is a preference about this
   app's behaviour. `AppModel.botChatCeiling` is read at the moment of each open, so a change applies
   on the next open with no restart. **Never** turns the roll off; the windowed resume is then the
   only protection.
@@ -85,13 +85,13 @@ So at a ceiling the conversation is **rolled over**, and nothing is deleted:
   the record).
 - **How**, in this order (`AppModel.rollBotChat`): `session.archive` the old row, then
   `session.set_hidden` (the host frees the unique title `Bot Chat` only for an archived **and
-  hidden** conflict — `hermes_state_titles._resolve_title_conflict`), then `session.create` with
+  hidden** conflict — the engine's own `_resolve_title_conflict`), then `session.create` with
   `title: "Bot Chat"` and a per-roll idempotency key (`bot-chat:<profile>:<archived id>`, so the
   gateway's 300 s dedupe cannot hand back the row just archived). Then one read confirms the archived
   chat is no longer the bot's chat. Only then is the old id recorded in **Previous conversations**,
   the local key written and the bridge pointer published. A failure anywhere before that confirmation
   un-archives the old row and leaves the bot exactly where it was; the archive is journalled first
-  (`hermes.rollJournal.<bot>`), so a crash between the host's commit and the list write is finished
+  (`dune.rollJournal.<bot>`), so a crash between the host's commit and the list write is finished
   by the next open instead of stranding an archived conversation.
 - **Where the identity lands.** The successor is a canonical `Bot Chat`, so tapping the bot opens it,
   as do Desktop, the TUI, cron delivery and `message_agent`. The host writes a new session's row only
@@ -106,10 +106,10 @@ So at a ceiling the conversation is **rolled over**, and nothing is deleted:
 
 ## 3. Compaction
 
-**The host owns it.** Hermes compacts at the *start* of a turn when the context crosses
+**The host owns it.** The engine compacts at the *start* of a turn when the context crosses
 `compression.threshold` (a fraction of the model's own window), so a conversation arrives here
 already summarised. The app does not second-guess that: there is no client-side threshold, no
-`hermes.autoCompactTokens` default, and no trigger after a turn. A second threshold was an opinion
+`dune.autoCompactTokens` default, and no trigger after a turn. A second threshold was an opinion
 nobody asked for, and it could compact a thread the host was about to.
 
 What the app still owns is the manual verb — "Compact now" — because a user who wants the context

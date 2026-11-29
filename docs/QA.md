@@ -11,20 +11,20 @@ have no check at all.
 # The Swift packages: protocol, app state, design system, cards
 swift build && swift test
 
-# The host service: unit and route tests, in hermeyd/src
-cd hermeyd && cargo test && cargo build --release
+# The host service: unit and route tests, in duned/src
+cd duned && cargo test && cargo build --release
 
 # The source guards and the installer tests (no toolchain needed)
 python3 -m unittest discover -s Tests -p 'test_*.py'
 
 # End to end, against a running host on this machine
-scripts/smoke-hermeyd.sh           # 11 checks: pairing, tickets, revoke, refused bind
+scripts/smoke-duned.sh           # 11 checks: pairing, tickets, revoke, refused bind
 scripts/smoke-app-routes.sh        # the app's connect sequence and its writes
 scripts/smoke-attachments.sh       # upload, download, delete
 scripts/smoke-relay.py             # a turn through the WS relay
 ```
 
-`scripts/smoke-hermeyd.sh` is the one to read first: it proves health, a minted single-use code, a
+`scripts/smoke-duned.sh` is the one to read first: it proves health, a minted single-use code, a
 registered device, a rejection on replay, a bearer-less `401`, a revoke, and a refused non-loopback
 bind, printing a `PASS` line per check. `scripts/smoke-app-routes.sh` replays what the app does on
 open — a fresh ticket per call, like the client — asserts the shapes the Swift decoders require, then
@@ -37,7 +37,7 @@ re-reads them to prove the writes persisted.
 | What changed | which suites a push has to run |
 | Swift packages | the packages build and their tests pass |
 | Apps | `xcodegen` + `xcodebuild` build both apps, the macOS `.dmg` and the unsigned `.ipa` |
-| hermeyd | `cargo test`, the release binary, and a source change that left `Cargo.toml`'s version alone is refused |
+| duned | `cargo test`, the release binary, and a source change that left `Cargo.toml`'s version alone is refused |
 | Secret and script hygiene | no credential shapes in the tree or its history, `shellcheck` on the installer, Python compiles, the source guards |
 | Published pages and README | the served build line matches the newest release |
 
@@ -64,7 +64,7 @@ Where a guard is the only evidence, its docstring says so rather than implying m
 Prefer the cheapest layer that can fail:
 
 1. a Swift test when the logic lives in a package;
-2. a `cargo test` in `hermeyd/src` when it lives in the service;
+2. a `cargo test` in `duned/src` when it lives in the service;
 3. a `Tests/test_*.py` source guard when the contract spans files no compiler here checks — and say
    in the docstring what it cannot prove;
 4. a `scripts/smoke-*.sh` check when it needs real HTTP and real state.

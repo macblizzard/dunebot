@@ -58,7 +58,7 @@ class RepoDocTests(unittest.TestCase):
                           "README.md has build markers again — the release tools would rewrite a "
                           "version that the badge already resolves on its own")
         self.assertNotRegex(readme, r"Latest published build")
-        self.assertIn("img.shields.io/github/v/release/macblizzard/hermey", readme)
+        self.assertIn("img.shields.io/github/v/release/macblizzard/dunebot", readme)
 
     def test_no_doc_pins_a_versioned_asset(self):
         # `releases/download/v0.1.66/...` 404s the moment the next build ships; every doc link must

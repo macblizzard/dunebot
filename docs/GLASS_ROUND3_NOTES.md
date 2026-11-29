@@ -23,7 +23,7 @@ So the vertical bands are not sampling noise and not the gradient maths: they co
 
 ## Proof state
 
-- Branch `fix/glass-critique` in `/root/jobs/hermey-glass6` holds whatever it committed; renders and
+- Branch `fix/glass-critique` in the `dunebot-glass6` worktree holds whatever it committed; renders and
   `mkshader.py` / `stripes.py` / `variants/` are under `/root/jobs/glass6-proof/`.
 - Measurements it took: `canvas col means sd: 0.1082`, `pattern col means sd: 0.1039` — a per-column noise
   metric, the right instrument for "are the stripes gone?". Use it again.

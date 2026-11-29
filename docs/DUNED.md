@@ -1,4 +1,4 @@
-# hermeyd — the host service (Rust)
+# duned — the host service (Rust)
 
 The layer between the apps and the engine: **pairing, devices, credentials and the WS relay**.
 It holds no agent logic — bots, sessions and transcripts belong to the engine, so an engine swap
@@ -6,7 +6,7 @@ cannot touch pairing.
 
 ## Why Rust, and why this layer
 
-| | Python bridge (retired, for comparison) | hermeyd (Rust) |
+| | Python bridge (retired, for comparison) | duned (Rust) |
 |---|---|---|
 | Artifact | venv + 117 packages | **one 4.3 MB binary** |
 | Runtime needed on host | Python 3.11–3.14 | none |
@@ -30,7 +30,7 @@ small, security-critical and distribution-facing — exactly the shape a single 
 
 ## Security properties, each one tested
 
-`scripts/smoke-hermeyd.sh` proves all 11 lines below on every run (real HTTP, real state):
+`scripts/smoke-duned.sh` proves all 11 lines below on every run (real HTTP, real state):
 
 ```
 PASS  health 200 · health status=ok
@@ -43,7 +43,7 @@ PASS  devices without bearer (401)
 PASS  devices with bearer → 1 device(s)
 PASS  revoke 200
 PASS  revoked device cannot mint (401)
-PASS  hermeyd refuses to bind 0.0.0.0 (exit 1)
+PASS  duned refuses to bind 0.0.0.0 (exit 1)
 ```
 
 - **Loopback only.** A non-loopback bind is refused at startup with a message naming the fix
@@ -59,35 +59,35 @@ PASS  hermeyd refuses to bind 0.0.0.0 (exit 1)
 
 ## Port 8788, not 8787
 
-hermeyd listens on **8788**, and it is the only port involved now. It was picked to sit beside the
+duned listens on **8788**, and it is the only port involved now. It was picked to sit beside the
 retired Python bridge's 8787 so both could run on one machine during the swap; the bridge is gone, and
 a host that still answers on 8787 is a leftover mount, not a service (see TROUBLESHOOTING).
 
 ## State
 
 ```
-$HERMEY_HOME/bridge.db      devices (device_id, name, platform, public_key, refresh_hash, …)
-$HERMEY_HOME/bridge.salt    per-host salt for refresh hashing (0600)
+$DUNEBOT_HOME/bridge.db      devices (device_id, name, platform, public_key, refresh_hash, …)
+$DUNEBOT_HOME/bridge.salt    per-host salt for refresh hashing (0600)
 ```
 
-`$HERMEY_HOME` defaults to `$HOME/.hermey`. Device records only — never sessions, never transcripts.
+`$DUNEBOT_HOME` defaults to `$HOME/.Dunebot`. Device records only — never sessions, never transcripts.
 
 ## Build & run
 
 ```sh
-cd hermeyd && cargo build --release        # 4.3 MB binary at target/release/hermeyd
-HERMEY_HOME=../var/hermeyd ./target/release/hermeyd
-../scripts/smoke-hermeyd.sh
+cd duned && cargo build --release        # 4.3 MB binary at target/release/duned
+DUNEBOT_HOME=../var/duned ./target/release/duned
+../scripts/smoke-duned.sh
 ```
 
 ## Version
 
-`hermeyd --version` is how a host answers "is the deployed binary the build I just made?", so the
-`version` in `Cargo.toml` moves whenever `hermeyd/src/` or its bundled skills change — and **only**
+`duned --version` is how a host answers "is the deployed binary the build I just made?", so the
+`version` in `Cargo.toml` moves whenever `duned/src/` or its bundled skills change — and **only**
 then. A client release does not bump it; a service number dragged along by app builds would say
-nothing about the service. `Tools/check_hermeyd_version_bump.py` runs in CI and refuses a source
-change that leaves the version alone. The service is released separately, as tag `hermeyd-vX.Y.Z`
-(`hermeyd-release.yml`), while the apps keep `v0.1.N`.
+nothing about the service. `Tools/check_duned_version_bump.py` runs in CI and refuses a source
+change that leaves the version alone. The service is released separately, as tag `duned-vX.Y.Z`
+(`duned-release.yml`), while the apps keep `v0.1.N`.
 
 ## WS relay (built)
 
@@ -99,8 +99,8 @@ GET /v1/ws?ws_ticket=<ticket>
 
 The engine's token never reaches a client, and the engine never listens on anything but loopback.
 Close codes a client must model: **4401** ticket missing/unknown/expired/spent, **1011** engine
-unreachable. Config: `HERMEYD_ENGINE_WS` (default `ws://127.0.0.1:9121/api/ws`) and
-`HERMEYD_ENGINE_TOKEN_FILE` (default: beside this service's state, else the sibling engine home).
+unreachable. Config: `DUNED_ENGINE_WS` (default `ws://127.0.0.1:9121/api/ws`) and
+`DUNED_ENGINE_TOKEN_FILE` (default: beside this service's state, else the sibling engine home).
 
 Proven end to end (`scripts/smoke-relay.py`, real HTTP + real sockets + a real model turn):
 
@@ -117,7 +117,7 @@ PASS  bogus ticket refused — InvalidStatus
 RELAY SMOKE OK — pair → ticket → socket → turn
 ```
 
-## Collections hermeyd owns (built)
+## Collections duned owns (built)
 
 These are UI state, not agent state: they live in our SQLite `documents` table and survive an engine
 swap. Shapes were taken from the Swift decoders, not invented.
@@ -243,14 +243,14 @@ while a turn is answering, and a message still streaming has no menu at all.
 
 One press updates the host service, and a host that will not start puts itself back. Nothing else
 is touched: the engine, the installer and every other file are off limits — this replaces
-`/opt/hermey/bin/hermeyd` and writes one record in the state directory.
+`/opt/dunebot/bin/duned` and writes one record in the state directory.
 
 ```text
 GET /v1/update[?refresh=1]                                    (bearer)
   -> {"current":"0.3.9",
       "latest":"0.4.0" | null,          # null = the feed could not be read: unknown, not current
       "available": true,
-      "notes_url":"https://github.com/macblizzard/hermey/releases/tag/hermeyd-v0.4.0",
+      "notes_url":"https://github.com/macblizzard/dunebot/releases/tag/duned-v0.4.0",
       "checked_at":1795222533.13,
       "can_self_update": true,
       "arch":"linux-x86_64",
@@ -266,7 +266,7 @@ POST /v1/update                                               (bearer)
   -> 503 the release feed could not be read
 ```
 
-`latest` is the numerically newest **published, non-draft, non-prerelease** `hermeyd-v*` tag, read
+`latest` is the numerically newest **published, non-draft, non-prerelease** `duned-v*` tag, read
 from the GitHub releases API and cached for six hours (`?refresh=1` asks again now); a failed check
 is remembered for one minute, so a host whose link just came back stops saying "unknown" promptly.
 An app release (`v0.1.N`) carries no host binary and is never a candidate — the same trap
@@ -274,12 +274,12 @@ An app release (`v0.1.N`) carries no host binary and is never a candidate — th
 
 The install, in the order it happens after the 202:
 
-1. download `<base>/<tag>/hermeyd-<platform>` and `<base>/<tag>/SHA256SUMS` (asset names are the
+1. download `<base>/<tag>/duned-<platform>` and `<base>/<tag>/SHA256SUMS` (asset names are the
    installer's: `linux-x86_64`, `linux-aarch64`, `darwin-arm64`, `darwin-x86_64`);
 2. look this asset's digest up **by name** in `SHA256SUMS` (no entry → refuse) and compare it to the
    bytes; a mismatch deletes the download and replaces nothing. That published checksum is the whole
    trust anchor for a prebuilt binary — the same rule `setup/install.sh` applies to a first install;
-3. copy the running binary to `hermeyd.prev` beside it (mode 0755);
+3. copy the running binary to `duned.prev` beside it (mode 0755);
 4. `rename` the verified download over the binary — one atomic step, which is why it is staged in
    the binary's own directory and not in the state directory;
 5. write `update-state.json` as `pending`, audit `update.installed`, and `exit(0)`.
@@ -299,20 +299,20 @@ switch on.
 | record | boot of | what happens |
 |---|---|---|
 | `pending`, `target` = running | 0.4.0, 1st time | `attempts` → 1, serve normally |
-| `pending`, `target` = running | 0.4.0, 2nd time | copy `hermeyd.prev` over the binary, `rolled-back`, audit, `exit(0)` → systemd starts 0.3.9 |
+| `pending`, `target` = running | 0.4.0, 2nd time | copy `duned.prev` over the binary, `rolled-back`, audit, `exit(0)` → systemd starts 0.3.9 |
 | `pending`, `previous` = running | 0.3.9 | `rolled-back`, audit — the previous build is back and stays |
 | `pending`, some third version | anything | left alone; nothing is guessed |
 | `rolled-back` / `healthy` | anything | nothing |
 
 Sixty seconds after both listeners are bound, a `pending` record about the running version becomes
-`healthy` and `hermeyd.prev` is kept for the next update. A build that crashes, or never binds,
+`healthy` and `duned.prev` is kept for the next update. A build that crashes, or never binds,
 comes back as attempt 2 and is replaced — that is the whole of "it failed to start". The rollback is
 `fs::copy` + `rename` only: an air-gapped host rolls back exactly as well as a connected one.
 
-Turning it off: `HERMEYD_SELF_UPDATE=off` (or `0`/`no`/`false`/`disabled`) makes
+Turning it off: `DUNED_SELF_UPDATE=off` (or `0`/`no`/`false`/`disabled`) makes
 `can_self_update: false` and `POST` a 403. A mirror or a test listener sets
-`HERMEYD_UPDATE_BASE` (default `https://github.com/macblizzard/hermey/releases/download`) and
-`HERMEYD_UPDATE_API`; `HERMEYD_UPDATE_BIN` points the updater at a binary other than the running one.
+`DUNED_UPDATE_BASE` (default `https://github.com/macblizzard/dunebot/releases/download`) and
+`DUNED_UPDATE_API`; `DUNED_UPDATE_BIN` points the updater at a binary other than the running one.
 
 Proven end to end on a real process — report, download, checksum, install, record, exit, two boots
 and the restore — against a release server on this machine: `scripts/smoke-self-update.sh`. The apps' side is drawn from the same record: the bell's first row, its four stages, and
@@ -336,11 +336,11 @@ bytes of the first frame (`ends_with_newline: False`).
 
 | Method | Path | Auth | Notes |
 |---|---|---|---|
-| POST | `/v1/attachments` | bearer | raw bytes + `x-hermey-filename`; 25 MiB ceiling |
-| GET | `/v1/attachments/{id}` | bearer | owner-scoped; `x-hermey-sha256` on the response |
+| POST | `/v1/attachments` | bearer | raw bytes + `x-Dunebot-filename`; 25 MiB ceiling |
+| GET | `/v1/attachments/{id}` | bearer | owner-scoped; `x-Dunebot-sha256` on the response |
 | DELETE | `/v1/attachments/{id}` | bearer | removes the row **and** the bytes |
 
-Metadata in SQLite, bytes on disk under `$HERMEY_HOME/attachments/`. Proven 10/10
+Metadata in SQLite, bytes on disk under `$DUNEBOT_HOME/attachments/`. Proven 10/10
 (`scripts/smoke-attachments.sh`) on Linux and macOS:
 
 ```
@@ -366,7 +366,7 @@ what the file already carries, bounded and labelled.
 
 ```text
 POST /v1/office/extract                        bearer, or loopback with no credential
-  x-hermey-filename: budget.xlsx
+  x-Dunebot-filename: budget.xlsx
   <raw bytes, ≤ 8 MiB>
 
   -> 200 {"name":"budget.xlsx","kind":"xlsx",
@@ -581,7 +581,7 @@ Rules the route enforces, so the app does not have to:
 So the smallest honest flow is: **bot writes a file, bot links it, app fetches it**. Nothing new
 travels with the message, and the link works for a file that did not exist when the turn started.
 
-Bots are taught this by the bundled `office-files` skill (`hermeyd/assets/agent-skills/office-files/`),
+Bots are taught this by the bundled `office-files` skill (`duned/assets/agent-skills/office-files/`),
 installed with the other bundled skills on upgrade.
 
 ## Platforms (measured)
@@ -595,7 +595,7 @@ Cross-build note: the Mac already had `cargo` via Homebrew (1.100.0); a cold bui
 
 ## Rooms (built)
 
-The engine hosts rooms (`groups.*` owns the log and routes to members); hermeyd is the translator,
+The engine hosts rooms (`groups.*` owns the log and routes to members); duned is the translator,
 which is all the retired bridge ever was here. A small server-side JSON-RPC client (`engine_client.rs`) dials
 the engine per call — low-frequency, idempotent, and no cached socket that a restart invalidates.
 
@@ -625,7 +625,7 @@ Two engine requirements that are easy to miss: every member needs **`member_id`*
 ## Skills, MCP and Library — where each actually comes from
 
 Correction worth recording: only **Library** is REST. Skills and MCP are WebSocket JSON-RPC and need
-no route in hermeyd at all — the relay already carries them to the engine.
+no route in duned at all — the relay already carries them to the engine.
 
 | Page | Transport | Call |
 |---|---|---|
@@ -705,7 +705,7 @@ POST /v1/client-logs                                             (bearer)
   -> 401 missing/expired/already-used token      (require_device)
   -> 409 a log from this device for this minute is already on disk; nothing was truncated
   -> 413 the text is over 2 MiB
-/var/log/hermey/client-<device>-<YYYYMMDDTHHMMZ>.log            0640 root:root
+/var/log/duned/client-<device>-<YYYYMMDDTHHMMZ>.log            0640 root:root
 ```
 
 Settings → View log's **Send log to host** is the only caller. It is a plain bearer POST — not the
@@ -713,7 +713,7 @@ WS relay — so a conversation streaming a large transcript cannot stand in fron
 upload cannot hold a relay slot while a chat is open. `text` is byte-for-byte what the sheet's Copy
 action writes (`ClientLog.text(of:header:)`); the envelope adds only the device name, app version and
 build, OS, the capture time, and which filters were on, and the host writes those as a `#` block above
-the log so a file found in `/var/log/hermey` explains itself.
+the log so a file found in `/var/log/duned` explains itself.
 
 Three properties worth keeping:
 
@@ -726,7 +726,7 @@ Three properties worth keeping:
    above both, so the 413 a client reads is that sentence rather than an empty rejection.
 3. **No new content.** The route has no field for a value and does not import `secrets`, `credentials`
    or `vault`: the log has never carried a card or a secret, and this is not the way one gets in.
-   `HERMEYD_LOG_DIR` moves the directory for a scratch host or a non-standard install.
+   `DUNED_LOG_DIR` moves the directory for a scratch host or a non-standard install.
 
 ## Fast pet asks — `POST /v1/bots/{profile}/ask` (shipped in 0.5.0)
 
@@ -736,14 +736,14 @@ so a one-word greeting paid for the whole transcript: measured at **12.55s / 15.
 always against session `20261103_160851_77da50` (tinker's endless conversation), and 147s the
 first time the model decided to go run a tool.
 
-`from: "desktop-pet"` is now a routing key (`hermeyd/src/bot_message.rs`, `PET_SENDER`) and
+`from: "desktop-pet"` is now a routing key (`duned/src/bot_message.rs`, `PET_SENDER`) and
 nothing else. What each of the four asks became:
 
 | Ask | Result |
 |---|---|
 | **Bounded per-bot session** | **Built.** A dedicated `pet_sessions` row per bot (its own table, never `bot_sessions`), minted on the first balloon with `session.create` and resumed on every ask after. Before each delivery the pet's transcript is counted in the bot's own `state.db`; at `PET_WINDOW` (60 rows) the pointer is dropped and a fresh session is minted. Rotation rather than compaction: the gateway's compaction threshold is *profile* config, and a config write would change the bot's normal conversation too. A deleted pet session (`session.resume` −32001) re-mints instead of failing every later question. |
 | **Fast model** | **Built.** `session.create` carries `model`/`provider` read out of that profile's own `config.yaml` by `pet_model` — `model.default` when it already names a fast model, else the first `fallback_providers` entry that does, else no pin at all. A name the config does not have is a provider 404 on the first turn, which is the failure the create-time model×provider gate refuses up front, so nothing is ever invented. |
-| **No tools** | **Not reachable on the wire.** `session.create` has no toolset parameter (`tui_gateway/contracts/sessions.py`, `SessionCreateParams`), `_make_agent` resolves toolsets from `HERMES_TUI_TOOLSETS` and profile config only (`tui_gateway/agent_factory.py`, `_load_enabled_toolsets`), and `tools.configure` writes the profile's `config.yaml` — which would change the bot's normal conversation too. The pet therefore runs with the profile's own toolset. |
+| **No tools** | **Not reachable on the wire.** `session.create` has no toolset parameter (`tui_gateway/contracts/sessions.py`, `SessionCreateParams`), `_make_agent` resolves toolsets from `the engine's own toolset variable` and profile config only (`tui_gateway/agent_factory.py`, `_load_enabled_toolsets`), and `tools.configure` writes the profile's `config.yaml` — which would change the bot's normal conversation too. The pet therefore runs with the profile's own toolset. |
 | **Short prompt** | **Not reachable on the wire.** The gateway builds the agent's system prompt from profile config and environment (`tui_gateway/agent_factory.py`, `_startup_system_prompt`); neither `session.create` nor `prompt.submit` carries a prompt parameter. Nothing is sent pretending otherwise. |
 
 **Where the answer lands now — the trade-off, resolved.** Before this change the pet's question
@@ -751,7 +751,7 @@ and the bot's reply were rows in the conversation the app opens, and that is exa
 reused it. They are now rows in the pet's own session instead: the balloon still shows the reply,
 but opening the bot in the app no longer shows the exchange. That is the chosen behaviour, and the
 alternative was rejected deliberately — keeping both would mean either a second model turn in the
-bot's conversation (the bot answering the same thing twice) or hermeyd writing rows directly into a
+bot's conversation (the bot answering the same thing twice) or duned writing rows directly into a
 `state.db` the engine owns and has open. So the pet's session is titled **`Desktop Pet`** and left
 visible in the profile's session list — never hidden — so the exchange stays readable exactly
 where it happened. Rotating at the cap leaves the old one in the list too, for the same reason.
@@ -766,12 +766,12 @@ A reply may carry one directive line, `::card{id="c-9b" kind="approval" file="ca
 naming a `card.v1` JSON file the bot wrote under its session's working directory. The host resolves
 the id and returns the file; the client sends only an id, never a path.
 
-- `hermeyd/src/cards.rs` validates the id before it builds a path, canonicalises the result, refuses
+- `duned/src/cards.rs` validates the id before it builds a path, canonicalises the result, refuses
   a symlink that leaves `<base>/cards/`, and snapshots the last good read per `(session, message)` so
   a card file rewritten or removed after the turn still serves the message that referenced it.
 - `final` and `mtime` are in the response for a polling phase that is not built.
-- The native renderer is `Sources/HermesCards`, behind `cards.enabled`
-  (`defaults write dev.hermey.app cards.enabled -bool NO` puts the marker line back to plain text).
+- The native renderer is `Sources/DuneCards`, behind `cards.enabled`
+  (`defaults write <bundle-id> cards.enabled -bool NO` puts the marker line back to plain text).
 
 No release carries it; both apps check `::card` after `::a2ui` and before `::blocks`, so a host
 without the route simply shows the prose. See [`a2ui-migration.md`](a2ui-migration.md).
@@ -785,24 +785,24 @@ two).
 single-use ticket per subresource), `GET /host` + `/assets/*` serve the React shell **embedded in the
 binary**, `GET /blocks/{id}` and `/blocks/{id}/state` read the plugin's boards, `GET /plugin.js` stays
 live from the engine home so a plugin update reaches the apps without a rebuild. The plugin bundle is
-shipped in this repo (`setup/plugins/hermes-genui/`) and installed into `<engine>/plugins/hermes-genui`
-by `setup/install.sh` (and by the release's `hermes-genui-plugin.tar.gz` asset) — without it every
+shipped in this repo (`setup/plugins/dune-genui/`) and installed into `<engine>/plugins/dune-genui`
+by `setup/install.sh` (and by the release's `dune-genui-plugin.tar.gz` asset) — without it every
 card answers 503.
 
 **integrations** — a Composio proxy (`/v1/integrations`, `/{slug}/connect|tools|alias|disconnect`,
-`/run`) with the project key in `$HERMEY_HOME/.env` (`HERMEY_COMPOSIO_API_KEY`). `connected` is derived
+`/run`) with the project key in `$DUNEBOT_HOME/.env` (`DUNEBOT_COMPOSIO_API_KEY`). `connected` is derived
 from the account list, and every active account is returned — showing only the first hid a second Gmail
 and made Disconnect revoke whichever it found.
 
-**The key that works is not the one in `/etc/hermes/.env`.** Measured 2026-11-20:
+**The key that works is not the one in `/etc/the engine/.env`.** Measured 2026-11-20:
 
 | Source | Prefix | Result |
 |---|---|---|
-| `/etc/hermes/.env` `COMPOSIO_API_KEY` | `ck_` (23 ch) | `401` on v3.1 and v3, `410` on v2 |
-| `/etc/hermey/composio.key` | `ak_` (23 ch) | **`200`** |
+| `/etc/the engine/.env` `COMPOSIO_API_KEY` | `ck_` (23 ch) | `401` on v3.1 and v3, `410` on v2 |
+| `/etc/dunebot/composio.key` | `ak_` (23 ch) | **`200`** |
 
 A host with a stale consumer key in the environment looks broken even though a working project key is
-right beside it. hermeyd reads only `$HERMEY_HOME/.env`; copying the `ak_` key in (0600) made everything work with **no code change**:
+right beside it. duned reads only `$DUNEBOT_HOME/.env`; copying the `ak_` key in (0600) made everything work with **no code change**:
 
 ```
 LIST    -> 200 | configured=True | gmail connected=True accounts=2
@@ -821,7 +821,7 @@ sign-in skill hold none. Mounted on the main port they would be reachable by any
 https://…:8445/v1/browser/targets` returned 200). They now live on their own listener:
 
 ```
-HERMEYD_BROWSER_PORT  default 8790, always 127.0.0.1 (HERMEYD_BIND does not apply)
+DUNED_BROWSER_PORT  default 8790, always 127.0.0.1 (DUNED_BIND does not apply)
 GET  http://127.0.0.1:8790/v1/browser/targets  -> {"browsers":[{"id","label"}]}
 POST http://127.0.0.1:8790/v1/browser/act      -> the browser's reply, or 409 "no browser connected"
 WS   ws://127.0.0.1:8790/v1/browser/ws         the extension's socket; hello first
@@ -829,7 +829,7 @@ WS   ws://127.0.0.1:8790/v1/browser/ws         the extension's socket; hello fir
 
 * **The main router no longer mounts them**, so `127.0.0.1:8788/v1/browser/*` and the tailnet's
   `https://host:8445/v1/browser/*` both answer **404**. Do not add them back "for convenience".
-* **8790 must never be added to `tailscale serve`.** Boot says so: `HERMEYD_BROWSER_READY
+* **8790 must never be added to `tailscale serve`.** Boot says so: `DUNED_BROWSER_READY
   127.0.0.1:8790 (loopback only — never add this port to tailscale serve)`.
 * **The extension dials `ws://127.0.0.1:8790/v1/browser/ws`.** The bundled sign-in script already
   points there (`DEFAULT_BROWSER`), and a test forbids `8787` anywhere in the bundled scripts; an
@@ -837,14 +837,14 @@ WS   ws://127.0.0.1:8790/v1/browser/ws         the extension's socket; hello fir
   a host running something other than the defaults passes.
 * **A browser listener that cannot bind is fatal at boot**, not a silent degradation: a service that
   looks healthy while every sign-in gets "connection refused" is worse than one that refuses to start.
-  `HERMEYD_BROWSER_PORT` may not equal `HERMEYD_PORT`.
+  `DUNED_BROWSER_PORT` may not equal `DUNED_PORT`.
 
 Measured 2026-11-20 on the running service:
 
 ```
 127.0.0.1:8788/v1/browser/targets        -> 404
 127.0.0.1:8790/v1/browser/targets        -> 200 {"browsers":[]}
-https://hermes…:8445/v1/browser/targets  -> 404
+https://the engine…:8445/v1/browser/targets  -> 404
 WS peer hello + POST act probe           -> 200 {"ok":true,…}
 ```
 
@@ -881,7 +881,7 @@ installed yet now answers 200 with `present:false`, and the row says *Not instal
 
 ## Providers and a bot's provider+model
 
-Sign-in is **not** a client feature: the owner adds keys on the host with `hermes auth add|refresh|status`.
+Sign-in is **not** a client feature: the owner adds keys on the host with the engine's `auth add|refresh|status` command.
 The app reads what that produced and may pin a bot to one of those providers.
 
 | Method | Path | Auth | Notes |
@@ -897,7 +897,7 @@ The app reads what that produced and may pin a bot to one of those providers.
 |---|---|---|
 | 404 | `unknown_bot` | the engine has no such profile (`4064` from `profiles.describe`) |
 | 422 | `unknown_provider` | not in the engine's catalogue; `known_providers[]` accompanies it |
-| 409 | `provider_not_authenticated` | known, but no credential on the host; `hint` names the `hermes auth add` command |
+| 409 | `provider_not_authenticated` | known, but no credential on the host; `hint` names the `auth add` command |
 | 409 | `provider_unavailable` | authenticated but the engine advertises no models |
 | 422 | `model_not_offered` | the provider's catalogue does not list that model; `suggestions[]`; `force: true` overrides |
 
@@ -910,9 +910,9 @@ opencode-zen 111, opencode-go 48, kimi-coding 10, openai-codex 6, minimax 5, min
 deepseek 2, freellmapi 1); `cody` moved opencode-go/`deepseek-v4.1-flash` → deepseek/`deepseek-v4-pro`
 and back, read back through the engine both times, with all 17 owner bots unchanged.
 
-## Running against a stock Hermes install
+## Running against a stock engine install
 
-hermeyd is supposed to work against the engine as shipped, not only our patched build. Three
+duned is supposed to work against the engine as shipped, not only our patched build. Three
 places assumed the patched one (each has tests that pin the behaviour):
 
 1. **`skills.manage` wire shape.** The Skills page sends `session_id` so the engine resolves the
@@ -924,16 +924,16 @@ places assumed the patched one (each has tests that pin the behaviour):
    A `5024` (or the `.describe()` message) on `search` becomes `{results: [], degraded: true}`
    instead of an error card, and later searches are answered locally. Our patched engine still
    receives `session_id` — a successful reply records `SessionScoped` and nothing changes.
-2. **`.env` location.** `host_env.rs` resolves `$HERMEY_HOME/.env` (when set), then
+2. **`.env` location.** `host_env.rs` resolves `$DUNEBOT_HOME/.env` (when set), then
    `<engine_home>/.env`, then `<engine_home>/../.env`, picks the first that exists, and logs which
-   one at boot (`env: using … (found via HERMEY_HOME)`). A missing file is "not configured", never
+   one at boot (`env: using … (found via DUNEBOT_HOME)`). A missing file is "not configured", never
    a failure. `integrations.rs` and `voice.rs` read through it; `transfers.rs` was checked and
    never read a `.env`.
-3. **One cron ticker per engine home.** `hermes gateway run --force` bypasses the full install's
-   host lock, so a host that also runs a full Hermes gateway for the same `HERMES_HOME` fires every
-   routine twice. `gateway_guard.rs` scans `/proc` for another `hermes gateway run` (both spellings,
-   `…/bin/hermes` and `python -m hermes_cli.main`) whose `HERMES_HOME`/cwd is this engine home, and
-   `hermeyd --gateway-check` exits **75** with the pid, cmdline, home and remedy. Nothing is
+3. **One cron ticker per engine home.** `gateway run --force` bypasses the full install's
+   host lock, so a host that also runs a full engine gateway for the same the engine home fires every
+   routine twice. `gateway_guard.rs` scans `/proc` for another `gateway run` (both spellings,
+   `…/bin/<engine>` and the engine's own Python entry point) whose engine home or working directory is this engine home, and
+   `duned --gateway-check` exits **75** with the pid, cmdline, home and remedy. Nothing is
    killed; the check reports the pid, cmdline, home and remedy and exits, so the thing that
    launches the engine can decide what to do with it.
 
