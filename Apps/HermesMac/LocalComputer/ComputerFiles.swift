@@ -10,7 +10,7 @@ enum ComputerFileError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .outside: return "Path escapes the Hermey workspace."
+        case .outside: return "Path escapes the Dunebot workspace."
         case .badPath: return "Path must be a relative path inside the workspace."
         case .tooLarge: return "File exceeds the 4 MB workspace limit."
         case .missing(let path): return "No such file: \(path)."
