@@ -17,11 +17,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-BOARD = (ROOT / "Sources" / "HermesKit" / "TodoBoard.swift").read_text(encoding="utf-8")
-VIEW = (ROOT / "Sources" / "HermeyUI" / "TaskChecklistView.swift").read_text(encoding="utf-8")
-MODEL = (ROOT / "Sources" / "HermesAppKit" / "AppModel.swift").read_text(encoding="utf-8")
-MOBILE = (ROOT / "Apps" / "HermesMobile" / "Views" / "ConversationScreen.swift").read_text(encoding="utf-8")
-MAC = (ROOT / "Apps" / "HermesMac" / "Conversation" / "MacComposerBar.swift").read_text(encoding="utf-8")
+BOARD = (ROOT / "Sources" / "DuneKit" / "TodoBoard.swift").read_text(encoding="utf-8")
+VIEW = (ROOT / "Sources" / "DuneUI" / "TaskChecklistView.swift").read_text(encoding="utf-8")
+MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
+MOBILE = (ROOT / "Apps" / "DuneMobile" / "Views" / "ConversationScreen.swift").read_text(encoding="utf-8")
+MAC = (ROOT / "Apps" / "DuneMac" / "Conversation" / "MacComposerBar.swift").read_text(encoding="utf-8")
 
 
 class TodoBoardParsing(unittest.TestCase):

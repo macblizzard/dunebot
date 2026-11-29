@@ -23,27 +23,28 @@ from __future__ import annotations
 import re
 import unittest
 from pathlib import Path
+from _daemon import DAEMON
 
 ROOT = Path(__file__).resolve().parents[1]
 
-KIT = ROOT / "Sources" / "HermesKit"
+KIT = ROOT / "Sources" / "DuneKit"
 ATTACHMENTS = KIT / "MessageAttachments.swift"
 REFS = KIT / "MessageRefs.swift"
 FILES = KIT / "AttachmentFiles.swift"
 SENT = KIT / "SentAttachment.swift"
 STORE = KIT / "AttachmentImageStore.swift"
 
-UI = ROOT / "Sources" / "HermeyUI" / "ReferenceAttachmentsView.swift"
-THUMBNAIL = ROOT / "Sources" / "HermeyUI" / "AttachmentPictureThumbnail.swift"
-ROW = ROOT / "Sources" / "HermeyUI" / "AttachmentFileRow.swift"
+UI = ROOT / "Sources" / "DuneUI" / "ReferenceAttachmentsView.swift"
+THUMBNAIL = ROOT / "Sources" / "DuneUI" / "AttachmentPictureThumbnail.swift"
+ROW = ROOT / "Sources" / "DuneUI" / "AttachmentFileRow.swift"
 
-MAC_ROW = ROOT / "Apps" / "HermesMac" / "Conversation" / "TranscriptRowView.swift"
-MAC_SCROLL = ROOT / "Apps" / "HermesMac" / "Conversation" / "TranscriptScroll.swift"
-MOBILE_ROW = ROOT / "Apps" / "HermesMobile" / "Views" / "MobileTranscript.swift"
+MAC_ROW = ROOT / "Apps" / "DuneMac" / "Conversation" / "TranscriptRowView.swift"
+MAC_SCROLL = ROOT / "Apps" / "DuneMac" / "Conversation" / "TranscriptScroll.swift"
+MOBILE_ROW = ROOT / "Apps" / "DuneMobile" / "Views" / "MobileTranscript.swift"
 
-HOST_ROUTE = ROOT / "hermeyd" / "src" / "attachment_refs.rs"
-HOST_MAIN = ROOT / "hermeyd" / "src" / "main.rs"
-HOST_CARGO = ROOT / "hermeyd" / "Cargo.toml"
+HOST_ROUTE = DAEMON / "src" / "attachment_refs.rs"
+HOST_MAIN = DAEMON / "src" / "main.rs"
+HOST_CARGO = DAEMON / "Cargo.toml"
 
 
 def read(path: Path) -> str:
@@ -171,7 +172,7 @@ class TheHostRouteIsScoped(unittest.TestCase):
 
 
 class TheRouteIsInTheVersionStream(unittest.TestCase):
-    def test_hermeyd_was_bumped_by_one_patch(self) -> None:
+    def test_dunebotd_was_bumped_by_one_patch(self) -> None:
         manifest = read(HOST_CARGO)
         version = re.search(r'^version = "(\d+)\.(\d+)\.(\d+)"', manifest, re.M)
         self.assertIsNotNone(version)
@@ -244,7 +245,7 @@ class TheCacheIsKeyedByTheReference(unittest.TestCase):
         # The send path writes under the receipt's own path (what the row will quote as
         # `@image:<path>`) inside the profile that was messaged — so a relaunched device renders
         # what it sent with no host round trip, and never with another profile's bytes.
-        source = code(read(ROOT / "Sources" / "HermesAppKit" / "AppModel.swift"))
+        source = code(read(ROOT / "Sources" / "DuneAppKit" / "AppModel.swift"))
         self.assertIn("AttachmentImageStore.save(attachment.data, as: cacheLocation.cacheKey)", source)
         self.assertIn("AttachmentLocation.reference(profile: sendProfile, path: $0)", source)
         self.assertIn("AttachmentLocation.uploaded(profile: sendProfile, name: attachment.name)", source)
@@ -349,12 +350,12 @@ class TheRestOfTheMessageIsUntouched(unittest.TestCase):
     def test_the_composer_still_sends_the_reference_it_always_did(self) -> None:
         # The send still appends the host's reference to the prompt; only the *cache write* changed
         # (pinned by `TheCacheIsKeyedByTheReference.test_the_send_writes_the_key_the_reader_looks_up`).
-        source = code(read(ROOT / "Sources" / "HermesAppKit" / "AppModel.swift"))
+        source = code(read(ROOT / "Sources" / "DuneAppKit" / "AppModel.swift"))
         self.assertIn("if let ref = receipt.refText { refs.append(ref) }", source)
 
     def test_the_upload_path_did_not_grow_a_second_parse(self) -> None:
         # The send path writes the reference; the reader is the only thing that reads it.
-        for path in (KIT / "GatewayClientActor.swift", ROOT / "Apps/HermesMobile" / "Networking" / "AttachmentPayload.swift"):
+        for path in (KIT / "GatewayClientActor.swift", ROOT / "Apps/DuneMobile" / "Networking" / "AttachmentPayload.swift"):
             self.assertNotIn("MessageRefs.attachments(in:", code(read(path)))
 
 

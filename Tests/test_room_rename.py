@@ -5,7 +5,7 @@ editor, `model.requestRename`, `GroupChatViews.consumeRenameSignal`, `AppModel.r
 updated the list optimistically) — but the client's protocol default for `renameRoom` was `{}`, an empty
 body. So the editor closed, the row kept its old name, and no RPC was ever sent.
 
-The host was never the problem: `hermeyd` has `POST /v1/rooms/{room_id}/rename` (rooms.rs) which validates
+The host was never the problem: `dunebotd` has `POST /v1/rooms/{room_id}/rename` (rooms.rs) which validates
 the name and calls the engine's `groups.rename`. This file keeps the last link honest.
 """
 
@@ -15,11 +15,11 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-ROOMS = (ROOT / "Sources" / "HermesKit" / "Rooms.swift").read_text(encoding="utf-8")
-APP_MODEL = (ROOT / "Sources" / "HermesAppKit" / "AppModel.swift").read_text(encoding="utf-8")
-SIDEBAR = (ROOT / "Apps" / "HermesMac" / "Sidebar" / "BotSidebarView.swift").read_text(encoding="utf-8")
-MOBILE_LIST = (ROOT / "Apps" / "HermesMobile" / "Views" / "BotListScreen.swift").read_text(encoding="utf-8")
-CLIENT = (ROOT / "Sources" / "HermesKit" / "GatewayClientActor.swift").read_text(encoding="utf-8")
+ROOMS = (ROOT / "Sources" / "DuneKit" / "Rooms.swift").read_text(encoding="utf-8")
+APP_MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
+SIDEBAR = (ROOT / "Apps" / "DuneMac" / "Sidebar" / "BotSidebarView.swift").read_text(encoding="utf-8")
+MOBILE_LIST = (ROOT / "Apps" / "DuneMobile" / "Views" / "BotListScreen.swift").read_text(encoding="utf-8")
+CLIENT = (ROOT / "Sources" / "DuneKit" / "GatewayClientActor.swift").read_text(encoding="utf-8")
 
 
 class TheClientSendsTheRename(unittest.TestCase):

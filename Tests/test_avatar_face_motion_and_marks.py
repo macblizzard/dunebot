@@ -30,7 +30,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-UI = ROOT / "Sources" / "HermeyUI"
+UI = ROOT / "Sources" / "DuneUI"
 AVATAR = UI / "OpenBotAvatar"
 
 VIEW = AVATAR / "OpenBotAvatarView.swift"
@@ -40,8 +40,8 @@ STATE = AVATAR / "OpenBotAvatarState.swift"
 STATE_DEFINITION = AVATAR / "OpenBotAvatarStateDefinition.swift"
 MARKS = AVATAR / "OpenBotAvatarMarks.swift"
 BOT_AVATAR_VIEW = UI / "BotAvatarView.swift"
-MAC_PET = ROOT / "Apps" / "HermesMac" / "Pets" / "PetView.swift"
-PET_CONTROLLER = ROOT / "Apps" / "HermesMac" / "Pets" / "DesktopPetController.swift"
+MAC_PET = ROOT / "Apps" / "DuneMac" / "Pets" / "PetView.swift"
+PET_CONTROLLER = ROOT / "Apps" / "DuneMac" / "Pets" / "DesktopPetController.swift"
 
 
 def read(path: Path) -> str:

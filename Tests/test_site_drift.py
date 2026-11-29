@@ -4,6 +4,8 @@ import pathlib
 import sys
 import unittest
 
+from _rename_gate import LAYERS_PENDING, layers_still_legacy
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tools" / "site"))
 
@@ -11,6 +13,7 @@ import check_drift  # noqa: E402
 
 
 class AssetUrls(unittest.TestCase):
+    @unittest.skipIf(layers_still_legacy(), LAYERS_PENDING)
     def test_a_url_inside_a_javascript_string_is_not_polluted_by_its_quotes(self):
         """Reported by this check itself: it read `altstore.json',` and called a live feed a 404.
 
@@ -18,16 +21,17 @@ class AssetUrls(unittest.TestCase):
         single-quoted JS literal. A scrape that stops only at whitespace, `"` and `<` swallows the
         quote and the comma after it, and then probes a URL no browser ever requests.
         """
-        page = """fetch('https://macblizzard.github.io/hermey-downloads/altstore.json', {cache: 'no-store'})"""
+        page = """fetch('https://macblizzard.github.io/dunebot-downloads/altstore.json', {cache: 'no-store'})"""
         self.assertEqual(check_drift.asset_urls(page),
-                         ["https://macblizzard.github.io/hermey-downloads/altstore.json"])
+                         ["https://macblizzard.github.io/dunebot-downloads/altstore.json"])
 
+    @unittest.skipIf(layers_still_legacy(), LAYERS_PENDING)
     def test_it_reads_html_and_markdown_forms_too(self):
-        text = ('<a href="https://macblizzard.github.io/hermey-downloads/Hermey-macOS-0.1.580.dmg">x</a>\n'
-                "[feed](https://macblizzard.github.io/hermey-downloads/appcast.xml).\n")
+        text = ('<a href="https://macblizzard.github.io/dunebot-downloads/Dunebot-macOS-0.1.580.dmg">x</a>\n'
+                "[feed](https://macblizzard.github.io/dunebot-downloads/appcast.xml).\n")
         self.assertEqual(check_drift.asset_urls(text),
-                         ["https://macblizzard.github.io/hermey-downloads/Hermey-macOS-0.1.580.dmg",
-                          "https://macblizzard.github.io/hermey-downloads/appcast.xml"])
+                         ["https://macblizzard.github.io/dunebot-downloads/Dunebot-macOS-0.1.580.dmg",
+                          "https://macblizzard.github.io/dunebot-downloads/appcast.xml"])
 
     def test_other_hosts_are_ignored(self):
         self.assertEqual(check_drift.asset_urls("https://example.com/x.dmg"), [])

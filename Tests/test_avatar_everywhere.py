@@ -34,16 +34,16 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 APPS = ROOT / "Apps"
-UI = ROOT / "Sources" / "HermeyUI"
+UI = ROOT / "Sources" / "DuneUI"
 
 LIBRARY = UI / "BotAvatarLibrary.swift"
 AVATAR = UI / "BotAvatarView.swift"
-MAC_ROOT = APPS / "HermesMac" / "Workspace" / "WorkspaceRoot.swift"
-MAC_SETTINGS = APPS / "HermesMac" / "Views" / "MacSettingsView.swift"
-MAC_SHEET = APPS / "HermesMac" / "Views" / "MacBotSettingsSheet.swift"
-IOS_APP = APPS / "HermesMobile" / "HermesMobileApp.swift"
-IOS_SETTINGS = APPS / "HermesMobile" / "Views" / "BotModelSettingsScreen.swift"
-IOS_DOOR = APPS / "HermesMobile" / "Views" / "BotSettingsDoor.swift"
+MAC_ROOT = APPS / "DuneMac" / "Workspace" / "WorkspaceRoot.swift"
+MAC_SETTINGS = APPS / "DuneMac" / "Views" / "MacSettingsView.swift"
+MAC_SHEET = APPS / "DuneMac" / "Views" / "MacBotSettingsSheet.swift"
+IOS_APP = APPS / "DuneMobile" / "DuneMobileApp.swift"
+IOS_SETTINGS = APPS / "DuneMobile" / "Views" / "BotModelSettingsScreen.swift"
+IOS_DOOR = APPS / "DuneMobile" / "Views" / "BotSettingsDoor.swift"
 
 
 def read(path: Path) -> str:
@@ -113,17 +113,17 @@ class TheFaceIsResolvedOnce(unittest.TestCase):
         # The places the report names, plus the still rows that pass `animates: false`: all of them
         # draw the shared view and none of them may carry a face of its own.
         surfaces = [
-            APPS / "HermesMac" / "Views" / "MacBotSettingsSheet.swift",
-            APPS / "HermesMac" / "Workspace" / "MacBotPanel.swift",
-            APPS / "HermesMac" / "Views" / "MacSettingsView.swift",
-            APPS / "HermesMac" / "Conversation" / "TranscriptRowView.swift",
-            APPS / "HermesMac" / "Conversation" / "ConversationHeader.swift",
-            APPS / "HermesMac" / "Sidebar" / "SidebarBotList.swift",
-            APPS / "HermesMobile" / "Views" / "ConversationDrawer.swift",
-            APPS / "HermesMobile" / "Views" / "ConversationScreen.swift",
-            APPS / "HermesMobile" / "Views" / "BotListScreen.swift",
-            APPS / "HermesMobile" / "Views" / "MobileTranscript.swift",
-            APPS / "HermesMobile" / "Views" / "BotModelSettingsScreen.swift",
+            APPS / "DuneMac" / "Views" / "MacBotSettingsSheet.swift",
+            APPS / "DuneMac" / "Workspace" / "MacBotPanel.swift",
+            APPS / "DuneMac" / "Views" / "MacSettingsView.swift",
+            APPS / "DuneMac" / "Conversation" / "TranscriptRowView.swift",
+            APPS / "DuneMac" / "Conversation" / "ConversationHeader.swift",
+            APPS / "DuneMac" / "Sidebar" / "SidebarBotList.swift",
+            APPS / "DuneMobile" / "Views" / "ConversationDrawer.swift",
+            APPS / "DuneMobile" / "Views" / "ConversationScreen.swift",
+            APPS / "DuneMobile" / "Views" / "BotListScreen.swift",
+            APPS / "DuneMobile" / "Views" / "MobileTranscript.swift",
+            APPS / "DuneMobile" / "Views" / "BotModelSettingsScreen.swift",
             UI / "WaitingBotsInbox.swift",
             UI / "WorkingStatus.swift",
         ]
@@ -173,9 +173,9 @@ class BothAppsInjectIt(unittest.TestCase):
     def test_the_map_injected_is_the_published_one(self) -> None:
         # Read off the store that publishes it, not a copy: that is what makes a save visible
         # without a relaunch (and a second cache is what would go stale).
-        for path, needle in ((ROOT / "Apps/HermesMac/Workspace/WorkspaceStore.swift",
+        for path, needle in ((ROOT / "Apps/DuneMac/Workspace/WorkspaceStore.swift",
                               "@Published private(set) var botAvatars: [String: BotAvatarDocument] = [:]"),
-                             (ROOT / "Apps/HermesMobile/App/AppEnvironment.swift",
+                             (ROOT / "Apps/DuneMobile/App/AppEnvironment.swift",
                               "@Published private(set) var botAvatars: [String: BotAvatarDocument] = [:]")):
             with self.subTest(store=path.name):
                 self.assertIn(needle, read(path))
@@ -183,8 +183,8 @@ class BothAppsInjectIt(unittest.TestCase):
     def test_a_save_reloads_that_map(self) -> None:
         # Both `saveBotAvatar`s refresh through the same loader the launch path uses; neither keeps
         # its own store of what it just wrote.
-        for path in (ROOT / "Apps/HermesMac/Workspace/WorkspaceStore.swift",
-                     ROOT / "Apps/HermesMobile/App/AppEnvironment.swift"):
+        for path in (ROOT / "Apps/DuneMac/Workspace/WorkspaceStore.swift",
+                     ROOT / "Apps/DuneMobile/App/AppEnvironment.swift"):
             with self.subTest(store=path.name):
                 text = read(path)
                 save = text.split("func saveBotAvatar(", 1)[1].split("func ", 1)[0]
@@ -221,8 +221,8 @@ class OnePlaceChoosesAFace(unittest.TestCase):
                 continue
             if re.search(r"saveBotFace\(botID:", text):
                 callers.add(str(path.relative_to(ROOT)))
-        self.assertEqual({"Apps/HermesMac/Sidebar/BotSidebarView.swift",
-                          "Apps/HermesMobile/Views/BotListScreen.swift"}, callers)
+        self.assertEqual({"Apps/DuneMac/Sidebar/BotSidebarView.swift",
+                          "Apps/DuneMobile/Views/BotListScreen.swift"}, callers)
         for path in (MAC_SHEET, IOS_SETTINGS):
             with self.subTest(surface=path.name):
                 self.assertNotIn("BotFacePicker(", read(path))
@@ -230,8 +230,8 @@ class OnePlaceChoosesAFace(unittest.TestCase):
     def test_the_picker_views_are_gone_but_their_services_stay(self) -> None:
         # The files stay because each also holds the HTTP service both shells write through; the
         # view that chose a face no longer exists in either.
-        ios_service = read(APPS / "HermesMobile" / "Views" / "BotIconPicker.swift")
-        mac_service = read(APPS / "HermesMac" / "Views" / "MacBotIconPicker.swift")
+        ios_service = read(APPS / "DuneMobile" / "Views" / "BotIconPicker.swift")
+        mac_service = read(APPS / "DuneMac" / "Views" / "MacBotIconPicker.swift")
         for text in (ios_service, mac_service):
             self.assertIn("func saveAvatar(botID: String", text)
         self.assertNotIn("struct BotIconPicker: View", ios_service)

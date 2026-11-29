@@ -18,9 +18,9 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MAC = ROOT / "Apps" / "HermesMac"
+MAC = ROOT / "Apps" / "DuneMac"
 
-APP = (MAC / "HermesMacApp.swift").read_text(encoding="utf-8")
+APP = (MAC / "DuneMacApp.swift").read_text(encoding="utf-8")
 SIDEBAR = (MAC / "Sidebar" / "BotSidebarView.swift").read_text(encoding="utf-8")
 STORE = (MAC / "Workspace" / "WorkspaceStore.swift").read_text(encoding="utf-8")
 ABOUT = (MAC / "Views" / "AboutSettingsTab.swift").read_text(encoding="utf-8")
@@ -105,10 +105,10 @@ class TheButtonIsOnlyThereWhenSomethingWaits(unittest.TestCase):
 
     def test_the_glyph_is_inside_the_conditional(self) -> None:
         guard = self.bar.index("if let version = store.updateAvailable {")
-        glyph = self.bar.index('HermeyIconButton("arrow.down.circle"')
+        glyph = self.bar.index('DuneIconButton("arrow.down.circle"')
         self.assertLess(guard, glyph, "the glyph must be behind the version, not beside it")
         # Nothing outside that `if` draws it: the block ends, and no second copy follows.
-        self.assertEqual(self.bar.count('HermeyIconButton("arrow.down.circle"'), 1)
+        self.assertEqual(self.bar.count('DuneIconButton("arrow.down.circle"'), 1)
 
     def test_the_label_names_the_version(self) -> None:
         self.assertIn('"Update to \\(version) available"', self.bar)
@@ -118,7 +118,7 @@ class TheButtonIsOnlyThereWhenSomethingWaits(unittest.TestCase):
     def test_hover_and_press_are_the_bars_own_treatment(self) -> None:
         # Same control as Settings, search and the toggle — not a bespoke button with its own look.
         # All four wear `.bar`, the 25%-larger bar size.
-        glyph = block(self.bar, 'HermeyIconButton("arrow.down.circle"', "            HermeyIconButton(\"magnifyingglass\"")
+        glyph = block(self.bar, 'DuneIconButton("arrow.down.circle"', "            DuneIconButton(\"magnifyingglass\"")
         self.assertIn("size: .bar", glyph)
         self.assertIn("isBusy: store.isInstallingUpdate", glyph)
         self.assertNotIn(".buttonStyle(", glyph)
@@ -131,9 +131,9 @@ class TheButtonSitsInTheRightHandGroupLeftOfSearch(unittest.TestCase):
     def test_settings_left_then_the_glyph_then_search_then_the_toggle(self) -> None:
         gear = self.bar.index("SettingsLink")
         spacer = self.bar.index("Spacer(minLength: 0)")
-        glyph = self.bar.index('HermeyIconButton("arrow.down.circle"')
-        search = self.bar.index('HermeyIconButton("magnifyingglass"')
-        toggle = self.bar.index('HermeyIconButton("sidebar.left"')
+        glyph = self.bar.index('DuneIconButton("arrow.down.circle"')
+        search = self.bar.index('DuneIconButton("magnifyingglass"')
+        toggle = self.bar.index('DuneIconButton("sidebar.left"')
         self.assertLess(gear, spacer, "Settings is still the left group")
         self.assertLess(spacer, glyph, "the update glyph is in the right group")
         self.assertLess(glyph, search, "the update glyph is immediately left of search")

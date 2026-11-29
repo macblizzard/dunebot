@@ -12,7 +12,7 @@
   `fixedSize`, so it keeps its room; the model name truncates at the tail; a `Spacer` between them
   means neither half can squeeze the other. The row is `Equatable` and one line — chrome below the
   text, never a character of it covered.
-* **The Lock Screen card's left edge.** Inside the Live Activity card, `HERMEY` and `Working · …` had
+* **The Lock Screen card's left edge.** Inside the Live Activity card, `DUNEBOT` and `Working · …` had
   two different left edges, because the status line led with its phase symbol. Both rows now start at
   the same point of the text column, nothing indents a line, the card's vertical padding is one
   symmetric number, and the block is centred against the mark and the timer in all three phases.
@@ -24,9 +24,9 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-UI = ROOT / "Sources" / "HermeyUI"
-MAC = ROOT / "Apps" / "HermesMac"
-PHONE = ROOT / "Apps" / "HermesMobile"
+UI = ROOT / "Sources" / "DuneUI"
+MAC = ROOT / "Apps" / "DuneMac"
+PHONE = ROOT / "Apps" / "DuneMobile"
 
 PILL = UI / "ComposerModelPill.swift"
 ROW = UI / "ComposerSessionRow.swift"
@@ -39,7 +39,7 @@ MAC_ROOT = MAC / "Workspace" / "WorkspaceRoot.swift"
 SIDEBAR = MAC / "Sidebar" / "SidebarBotList.swift"
 PHONE_LIST = PHONE / "Views" / "BotListScreen.swift"
 
-LIVE_ACTIVITY = ROOT / "Apps" / "HermesLiveActivity" / "HermeyTurnLiveActivity.swift"
+LIVE_ACTIVITY = ROOT / "Apps" / "DuneLiveActivity" / "DuneTurnLiveActivity.swift"
 
 
 def read(path: Path) -> str:
@@ -315,7 +315,7 @@ class TheComposerCarriesItsModelInTheRow(unittest.TestCase):
     def test_the_name_on_the_pill_is_the_host_s_number(self) -> None:
         # The pill reads the same two published values the header does, and the picker writes
         # through the same route, so a pick updates the label without a second source.
-        app_model = read(ROOT / "Sources" / "HermesAppKit" / "AppModel.swift")
+        app_model = read(ROOT / "Sources" / "DuneAppKit" / "AppModel.swift")
         self.assertIn("public private(set) var modelLabel: String?", app_model)
         self.assertIn("public private(set) var modelProvider: String?", app_model)
         self.assertIn("if case .applied = change, botID == selectedBotID {", app_model)
@@ -406,18 +406,18 @@ class TheBotRowHasNoOverflowButton(unittest.TestCase):
 
 
 class TheLockScreenCardHasOneLeftEdge(unittest.TestCase):
-    """`HERMEY` and `Working · …` start at the same point, and the block is centred in the card."""
+    """`DUNEBOT` and `Working · …` start at the same point, and the block is centred in the card."""
 
     SOURCE = read(LIVE_ACTIVITY)
 
     def card(self) -> str:
         return between(self.SOURCE,
-                       "private struct HermeyTurnLockScreen: View {",
+                       "private struct DuneTurnLockScreen: View {",
                        "    /// The snippet is read after the sentence rather than as a separate element")
 
     def status_line(self) -> str:
         return between(self.SOURCE,
-                       "private struct HermeyTurnStatusLine: View {",
+                       "private struct DuneTurnStatusLine: View {",
                        "    private var symbol: String {")
 
     def test_the_two_text_rows_share_one_leading_edge(self) -> None:
@@ -429,7 +429,7 @@ class TheLockScreenCardHasOneLeftEdge(unittest.TestCase):
         self.assertNotIn(".padding(.leading", card)
         # …and the status line no longer leads with its symbol, which is what pushed "Working" right.
         self.assertIn("showsSymbol: false", card)
-        self.assertNotIn("HermeyTurnStatusLine(state: state, botName: botName, isStale: isStale, tone: .card)",
+        self.assertNotIn("DuneTurnStatusLine(state: state, botName: botName, isStale: isStale, tone: .card)",
                          card)
 
     def test_the_symbol_is_gated_so_the_island_keeps_it(self) -> None:
@@ -438,7 +438,7 @@ class TheLockScreenCardHasOneLeftEdge(unittest.TestCase):
         self.assertIn("if showsSymbol {", status)
         # The expanded island passes neither flag, so its row is unchanged.
         island = between(self.SOURCE,
-                         "private struct HermeyTurnExpandedCenter: View {",
+                         "private struct DuneTurnExpandedCenter: View {",
                          "/// The state in words:")
         self.assertIn("leadsWithWord: false", island)
         self.assertNotIn("showsSymbol", island)
@@ -446,12 +446,12 @@ class TheLockScreenCardHasOneLeftEdge(unittest.TestCase):
     def test_the_vertical_padding_is_symmetric(self) -> None:
         card = self.card()
         # One number, used for both sides, and no per-edge padding anywhere in the card.
-        self.assertEqual(card.count(".padding(.vertical, HermeyTurnGlass.cardVertical)"), 1)
+        self.assertEqual(card.count(".padding(.vertical, DuneTurnGlass.cardVertical)"), 1)
         self.assertNotIn(".padding(.top", card)
         self.assertNotIn(".padding(.bottom", card)
         # `cardVertical` itself is one value, so the two sides cannot drift apart.
         glass = between(self.SOURCE,
-                        "private enum HermeyTurnGlass {",
+                        "private enum DuneTurnGlass {",
                         "    /// The island's leading/trailing regions")
         self.assertIn("static let cardVertical: CGFloat = 8", glass)
         self.assertNotIn("cardVerticalTop", glass)
@@ -465,8 +465,8 @@ class TheLockScreenCardHasOneLeftEdge(unittest.TestCase):
         self.assertIn("Spacer(minLength: 8)", card)
         # The left edge is the bot's face now (its own mark when it has no drawn avatar), and the
         # timer is still the last thing on the row.
-        self.assertLess(card.index("HermeyTurnAvatar(state: state, face: face, isStale: isStale)"),
-                        card.index("HermeyTurnElapsedLabel(state: state, tone: .card)"))
+        self.assertLess(card.index("DuneTurnAvatar(state: state, face: face, isStale: isStale)"),
+                        card.index("DuneTurnElapsedLabel(state: state, tone: .card)"))
 
     def test_every_phase_and_the_stale_card_are_aligned_the_same_way(self) -> None:
         card = self.card()

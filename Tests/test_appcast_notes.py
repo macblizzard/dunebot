@@ -1,6 +1,6 @@
 """Sparkle's update dialog says what changed, from the changelog, not "Build X (Y)".
 
-The failure this pins: `Mo updates Hermey and the notes area reads only "Build 0.1.60x (60x)."`
+The failure this pins: `Mo updates Dunebot and the notes area reads only "Build 0.1.60x (60x)."`
 The GitHub release page had the notes; the appcast did not, because `publish_altstore.py` built
 `<description>`, both `localizedDescription`s and `mac.json` from `args.notes`, which nothing ever
 passed. The changelog had the text the whole time.
@@ -34,7 +34,7 @@ import publish_dist  # noqa: E402
 KNOWN_VERSION = "0.1.13"
 KNOWN_LINE = "Unread counts"
 IPA_ENTRY = {"CFBundleShortVersionString": KNOWN_VERSION, "CFBundleVersion": "1313",
-             "CFBundleIdentifier": "dev.hermey.app", "MinimumOSVersion": "17.0"}
+             "CFBundleIdentifier": "dev.dunebot.app", "MinimumOSVersion": "17.0"}
 
 
 class TheNotesComeFromTheChangelog(unittest.TestCase):
@@ -115,7 +115,7 @@ class TheAppcastCarriesThem(unittest.TestCase):
             "version": KNOWN_VERSION, "buildVersion": "1313",
             "date": "2026-11-09T12:00:00Z",
             "localizedDescription": publish_altstore.changelog_notes(KNOWN_VERSION),
-            "downloadURL": "https://example.test/Hermey.ipa", "size": 1234,
+            "downloadURL": "https://example.test/Dunebot.ipa", "size": 1234,
             "minOSVersion": "17.0", "sha256": "0" * 64,
         }
         self.appcast = publish_dist.appcast_document(
@@ -123,7 +123,7 @@ class TheAppcastCarriesThem(unittest.TestCase):
             self.entry["localizedDescription"], "https://example.test/releases")
 
     def description(self) -> str:
-        # The channel description ("Hermey for macOS") is first; the item's is the second.
+        # The channel description ("Dunebot for macOS") is first; the item's is the second.
         return self.appcast.split("<description>")[2].split("</description>")[0]
 
     def test_the_description_is_the_changelog_and_not_the_placeholder(self) -> None:
@@ -158,7 +158,7 @@ class ThePublisherStillRuns(unittest.TestCase):
             captured["altstore"] = json.loads((work / "altstore.json").read_text(encoding="utf-8"))
 
         with tempfile.TemporaryDirectory() as scratch:
-            ipa = pathlib.Path(scratch) / "Hermey.ipa"
+            ipa = pathlib.Path(scratch) / "Dunebot.ipa"
             ipa.write_bytes(b"not a real ipa: the reader is stubbed")
             argv = ["publish_altstore.py", "--ipa", str(ipa), "--repo", "owner/name",
                     "--skip-release-verify"]

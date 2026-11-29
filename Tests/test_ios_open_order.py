@@ -37,15 +37,16 @@ from __future__ import annotations
 import re
 import unittest
 from pathlib import Path
+from _daemon import DAEMON
 
 ROOT = Path(__file__).resolve().parents[1]
-MODEL = (ROOT / "Sources" / "HermesAppKit" / "AppModel.swift").read_text(encoding="utf-8")
-CACHE = (ROOT / "Sources" / "HermesKit" / "CacheStore.swift").read_text(encoding="utf-8")
-VAULT = (ROOT / "Sources" / "HermesKit" / "SentAttachment.swift").read_text(encoding="utf-8")
-IOS_APP = (ROOT / "Apps" / "HermesMobile" / "HermesMobileApp.swift").read_text(encoding="utf-8")
-MAC_APP = (ROOT / "Apps" / "HermesMac" / "HermesMacApp.swift").read_text(encoding="utf-8")
-HISTORY = (ROOT / "hermeyd" / "src" / "history.rs").read_text(encoding="utf-8")
-RELAY = (ROOT / "hermeyd" / "src" / "relay.rs").read_text(encoding="utf-8")
+MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
+CACHE = (ROOT / "Sources" / "DuneKit" / "CacheStore.swift").read_text(encoding="utf-8")
+VAULT = (ROOT / "Sources" / "DuneKit" / "SentAttachment.swift").read_text(encoding="utf-8")
+IOS_APP = (ROOT / "Apps" / "DuneMobile" / "DuneMobileApp.swift").read_text(encoding="utf-8")
+MAC_APP = (ROOT / "Apps" / "DuneMac" / "DuneMacApp.swift").read_text(encoding="utf-8")
+HISTORY = (DAEMON / "src" / "history.rs").read_text(encoding="utf-8")
+RELAY = (DAEMON / "src" / "relay.rs").read_text(encoding="utf-8")
 
 
 def body(text: str, signature: str) -> str:

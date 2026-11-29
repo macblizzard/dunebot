@@ -20,8 +20,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MAC = ROOT / "Apps" / "HermesMac"
-MOBILE = ROOT / "Apps" / "HermesMobile"
+MAC = ROOT / "Apps" / "DuneMac"
+MOBILE = ROOT / "Apps" / "DuneMobile"
 
 HEADER = (MAC / "Conversation" / "ConversationHeader.swift").read_text(encoding="utf-8")
 PANE = (MAC / "Conversation" / "ConversationPane.swift").read_text(encoding="utf-8")
@@ -51,7 +51,7 @@ class TheHeaderNoLongerCarriesIt(unittest.TestCase):
                         ".frame(width: width, height: Geometry.chatHeaderPill + 2)")
         self.assertIn("HStack(spacing: 8) {", leading)
         self.assertIn("Spacer(minLength: 12)", leading)
-        for gone in ('"sidebar.leading"', "HermeyIconButton", "toggleSidebar", "isSidebarHidden"):
+        for gone in ('"sidebar.leading"', "DuneIconButton", "toggleSidebar", "isSidebarHidden"):
             self.assertNotIn(gone, leading,
                              f"{gone} in the header is the control jumping to the title bar again")
 
@@ -66,7 +66,7 @@ class ThereIsExactlyOneCopyWhileHidden(unittest.TestCase):
         # The palette's row also names the glyph, but a palette row is not a door on screen: the
         # button itself must be built in exactly one place.
         hits = [path.name for path in swift_files(MAC)
-                if 'HermeyIconButton("sidebar.leading"' in path.read_text(encoding="utf-8")]
+                if 'DuneIconButton("sidebar.leading"' in path.read_text(encoding="utf-8")]
         self.assertEqual(hits, ["SidebarFloorToggle.swift"],
                          "a second copy is a second door: one of them is in the wrong place")
 
@@ -101,9 +101,9 @@ class ItsCentreIsTheBarsOwnLine(unittest.TestCase):
         # `.bar` on macOS is `BarIconScale.of(24)`; the bar's own frame is `30 + barInset * 2` and
         # its controls are that same 30 pt box, which is what makes the two centres equal.
         self.assertIn("case .bar: return BarIconScale.of(24)",
-                      (ROOT / "Sources" / "HermeyUI" / "Controls.swift").read_text(encoding="utf-8"))
+                      (ROOT / "Sources" / "DuneUI" / "Controls.swift").read_text(encoding="utf-8"))
         self.assertIn("public static let factor: CGFloat = 1.25",
-                      (ROOT / "Sources" / "HermeyUI" / "Controls.swift").read_text(encoding="utf-8"))
+                      (ROOT / "Sources" / "DuneUI" / "Controls.swift").read_text(encoding="utf-8"))
         self.assertIn("private static let bottomBarHeight: CGFloat = 30 + barInset * 2", SIDEBAR)
 
     def test_the_arithmetic_is_written_down(self) -> None:
@@ -137,7 +137,7 @@ class ItComesBackAndStaysQuiet(unittest.TestCase):
 
     def test_its_label_and_help_say_what_it_does(self) -> None:
         self.assertIn('static let label = "Show the bot panel"', TOGGLE)
-        self.assertIn('HermeyIconButton("sidebar.leading", label: Self.label, size: .bar)', TOGGLE)
+        self.assertIn('DuneIconButton("sidebar.leading", label: Self.label, size: .bar)', TOGGLE)
         # The same sentence as the tooltip and the accessibility label, like the panel's own
         # "Hide the bot panel" — no shortcut is claimed, because the menu's (⌘S) and the palette's
         # (⌘⌥S) disagree and neither belongs on a floor control's tooltip.
@@ -145,7 +145,7 @@ class ItComesBackAndStaysQuiet(unittest.TestCase):
         self.assertIn('accessibilityIdentifier("sidebar.collapsedToggle")', TOGGLE)
 
     def test_it_does_not_wear_the_system_ring(self) -> None:
-        self.assertIn(".hermeyFocusQuiet()", TOGGLE)
+        self.assertIn(".duneFocusQuiet()", TOGGLE)
 
     def test_it_has_its_own_surface(self) -> None:
         # The bar's fill left with the panel; a bare glyph on the floor would read as part of
@@ -158,7 +158,7 @@ class TheShownStateBarIsUnchanged(unittest.TestCase):
         bar = block(SIDEBAR, "private var bottomBar: some View {", ".accessibilityIdentifier(\"sidebar.bottomBar\")")
         settings = bar.index("SettingsLink {")
         search = bar.index('"magnifyingglass"')
-        toggle = bar.index('HermeyIconButton("sidebar.left"')
+        toggle = bar.index('DuneIconButton("sidebar.left"')
         self.assertLess(settings, search)
         self.assertLess(search, toggle)
         self.assertIn("Spacer(minLength: 0)", bar)
@@ -188,7 +188,7 @@ class ThePhoneIsUntouched(unittest.TestCase):
         matters is the same one the test above makes, applied to what this change actually wrote.
         """
         try:
-            changed = subprocess.run(["git", "diff", "--", "Apps/HermesMobile"],
+            changed = subprocess.run(["git", "diff", "--", "Apps/DuneMobile"],
                                      cwd=ROOT, capture_output=True, text=True, timeout=20)
         except (OSError, subprocess.SubprocessError):  # pragma: no cover - no git in the sandbox
             self.skipTest("git is not available here")

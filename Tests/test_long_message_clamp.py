@@ -27,12 +27,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-CLAMP = (ROOT / "Sources/HermesKit/TranscriptClamp.swift").read_text(encoding="utf-8")
-LONG_BODY = (ROOT / "Sources/HermeyUI/LongMessageBody.swift").read_text(encoding="utf-8")
-STORE = (ROOT / "Sources/HermesKit/ExpandedLongRows.swift").read_text(encoding="utf-8")
-TOOL_CARD = (ROOT / "Sources/HermeyUI/ToolCard.swift").read_text(encoding="utf-8")
-MOBILE = (ROOT / "Apps/HermesMobile/Views/MobileTranscript.swift").read_text(encoding="utf-8")
-MAC = (ROOT / "Apps/HermesMac/Conversation/TranscriptRowView.swift").read_text(encoding="utf-8")
+CLAMP = (ROOT / "Sources/DuneKit/TranscriptClamp.swift").read_text(encoding="utf-8")
+LONG_BODY = (ROOT / "Sources/DuneUI/LongMessageBody.swift").read_text(encoding="utf-8")
+STORE = (ROOT / "Sources/DuneKit/ExpandedLongRows.swift").read_text(encoding="utf-8")
+TOOL_CARD = (ROOT / "Sources/DuneUI/ToolCard.swift").read_text(encoding="utf-8")
+MOBILE = (ROOT / "Apps/DuneMobile/Views/MobileTranscript.swift").read_text(encoding="utf-8")
+MAC = (ROOT / "Apps/DuneMac/Conversation/TranscriptRowView.swift").read_text(encoding="utf-8")
 PACKAGE = (ROOT / "Package.swift").read_text(encoding="utf-8")
 
 
@@ -142,9 +142,9 @@ class TheCollapsedPathDoesNoMarkdownWork(unittest.TestCase):
     """The preview is plain text, and the module boundary is the proof."""
 
     def test_the_clamp_module_cannot_reach_a_parser(self) -> None:
-        # `HermesKit` has no dependency on `HermesRender`: the collapsed path is not *asked* not to
+        # `DuneKit` has no dependency on `DuneRender`: the collapsed path is not *asked* not to
         # parse, it has nothing to parse with.
-        self.assertIn('.target(name: "HermesKit", path: "Sources/HermesKit")', PACKAGE)
+        self.assertIn('.target(name: "DuneKit", path: "Sources/DuneKit")', PACKAGE)
         for name, source in (("clamp", CLAMP), ("shared view", LONG_BODY)):
             for symbol in ("IncrementalMarkdown", "MarkdownTextView", "MarkdownParseStore",
                            "BlockText"):

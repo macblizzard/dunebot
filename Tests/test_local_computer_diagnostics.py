@@ -15,8 +15,8 @@ import pathlib
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-SERVICE = (ROOT / "Apps" / "HermesMac" / "LocalComputer" / "LocalComputerService.swift").read_text()
-APP = (ROOT / "Apps" / "HermesMac" / "HermesMacApp.swift").read_text()
+SERVICE = (ROOT / "Apps" / "DuneMac" / "LocalComputer" / "LocalComputerService.swift").read_text()
+APP = (ROOT / "Apps" / "DuneMac" / "DuneMacApp.swift").read_text()
 
 
 class TheErrorNamesTheFailure(unittest.TestCase):

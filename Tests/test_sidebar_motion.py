@@ -26,7 +26,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MAC = ROOT / "Apps" / "HermesMac"
+MAC = ROOT / "Apps" / "DuneMac"
 
 ROOT_VIEW = (MAC / "Workspace" / "WorkspaceRoot.swift").read_text(encoding="utf-8")
 STORE = (MAC / "Workspace" / "WorkspaceStore.swift").read_text(encoding="utf-8")

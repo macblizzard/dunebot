@@ -8,8 +8,8 @@ Everything here is Swift that cannot run on this machine (ActivityKit and Widget
 is its own process and has no simulator here), so the contract is pinned from source the way
 `test_live_activity.py` pins the rest of the feature:
 
-* **one renderer.** The extension compiles `Sources/HermeyUI/OpenBotAvatar` in (`project.yml`) — the
-  same files `HermeyUI` builds — and the card's view calls `OpenBotAvatarRenderer.draw` and
+* **one renderer.** The extension compiles `Sources/DuneUI/OpenBotAvatar` in (`project.yml`) — the
+  same files `DuneUI` builds — and the card's view calls `OpenBotAvatarRenderer.draw` and
   `OpenBotAvatarState.pose`. Nothing in the extension may contain an eye, a blink, a gaze, a squint
   or a `sin`: a second motion language is how the Lock Screen comes to blink on a different clock
   from the chat header;
@@ -38,18 +38,18 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-EXT = ROOT / "Apps" / "HermesLiveActivity"
-AVATAR = ROOT / "Sources" / "HermeyUI" / "OpenBotAvatar"
+EXT = ROOT / "Apps" / "DuneLiveActivity"
+AVATAR = ROOT / "Sources" / "DuneUI" / "OpenBotAvatar"
 
-FACE = (EXT / "HermeyTurnFace.swift").read_text(encoding="utf-8")
-WIDGET = (EXT / "HermeyTurnLiveActivity.swift").read_text(encoding="utf-8")
-ATTRIBUTES = (EXT / "HermeyTurnAttributes.swift").read_text(encoding="utf-8")
+FACE = (EXT / "DuneTurnFace.swift").read_text(encoding="utf-8")
+WIDGET = (EXT / "DuneTurnLiveActivity.swift").read_text(encoding="utf-8")
+ATTRIBUTES = (EXT / "DuneTurnAttributes.swift").read_text(encoding="utf-8")
 VIEW = (AVATAR / "OpenBotAvatarView.swift").read_text(encoding="utf-8")
 STATE = (AVATAR / "OpenBotAvatarState.swift").read_text(encoding="utf-8")
 RENDERER = (AVATAR / "OpenBotAvatarRenderer.swift").read_text(encoding="utf-8")
-COORDINATOR = (ROOT / "Apps" / "HermesMobile" / "Views" / "LiveActivityCoordinator.swift").read_text(encoding="utf-8")
-SHELL = (ROOT / "Apps" / "HermesMobile" / "HermesMobileApp.swift").read_text(encoding="utf-8")
-WORDS = (ROOT / "Sources" / "HermesKit" / "BotStateWord.swift").read_text(encoding="utf-8")
+COORDINATOR = (ROOT / "Apps" / "DuneMobile" / "Views" / "LiveActivityCoordinator.swift").read_text(encoding="utf-8")
+SHELL = (ROOT / "Apps" / "DuneMobile" / "DuneMobileApp.swift").read_text(encoding="utf-8")
+WORDS = (ROOT / "Sources" / "DuneKit" / "BotStateWord.swift").read_text(encoding="utf-8")
 PROJECT = (ROOT / "project.yml").read_text(encoding="utf-8")
 
 STATES = ["idle", "thinking", "reading", "working", "computer", "waiting", "blocked", "done"]
@@ -112,21 +112,21 @@ class TheWidgetDrawsWithTheAppsRenderer(unittest.TestCase):
 
     def test_the_extension_compiles_the_drawing_rather_than_linking_the_package(self) -> None:
         # The same rule as `BotStateWord.swift`: one file, two processes, no module in common.
-        self.assertIn("- path: Sources/HermeyUI/OpenBotAvatar", PROJECT)
+        self.assertIn("- path: Sources/DuneUI/OpenBotAvatar", PROJECT)
         self.assertIn('excludes:\n          - "OpenBotAvatarEditor.swift"', PROJECT)
         for required in ("BotAvatarIdentity.swift", "BotAvatarShape.swift",
                          "BotAvatarPalette.swift", "BotAvatarLibrary.swift"):
-            self.assertIn(f"- path: Sources/HermeyUI/{required}", PROJECT)
-        # …and no drawing file imports the app's stack outright: the one `HermesKit` import there is
+            self.assertIn(f"- path: Sources/DuneUI/{required}", PROJECT)
+        # …and no drawing file imports the app's stack outright: the one `DuneKit` import there is
         # is the activity bridge, behind `canImport`, and it is the only one.
         bridged = []
         for path in sorted(AVATAR.glob("*.swift")):
             source = path.read_text(encoding="utf-8")
-            if "import HermesKit" in source:
+            if "import DuneKit" in source:
                 bridged.append(path.name)
-                self.assertIn("#if canImport(HermesKit)\nimport HermesKit\n#endif", source,
-                              f"{path.name} imports HermesKit outside a guard")
-            self.assertNotIn("\nimport HermesAppKit\n", source, f"{path.name} links the app")
+                self.assertIn("#if canImport(DuneKit)\nimport DuneKit\n#endif", source,
+                              f"{path.name} imports DuneKit outside a guard")
+            self.assertNotIn("\nimport DuneAppKit\n", source, f"{path.name} links the app")
         self.assertEqual(bridged, ["OpenBotAvatarView.swift"])
 
 
@@ -140,7 +140,7 @@ class TheMotionComesFromOnePlace(unittest.TestCase):
         self.assertIn("public static let frameInterval = 0.1", VIEW)
         self.assertEqual(VIEW.count("static let frameInterval"), 1)
         # Every avatar surface asks for it by name; none restates the number.
-        for path in (EXT / "HermeyTurnFace.swift",):
+        for path in (EXT / "DuneTurnFace.swift",):
             source = code(path.read_text(encoding="utf-8"))
             self.assertNotIn("minimumInterval: 0.1", source, f"{path.name} restates the cadence")
 
@@ -176,7 +176,7 @@ class TheFaceIsResolvedNotSnapshotted(unittest.TestCase):
         self.assertIn("public var face: Face?", ATTRIBUTES)
         self.assertIn("public var definition: String?", ATTRIBUTES)
         # Static, not per update: a turn belongs to one bot, so the face is written at `request`.
-        self.assertIn("let attributes = HermeyTurnAttributes(botName: name, face: faceForSelectedBot())",
+        self.assertIn("let attributes = DuneTurnAttributes(botName: name, face: faceForSelectedBot())",
                       COORDINATOR)
         self.assertIn("document.definitionJSON()", COORDINATOR)
         self.assertIn("document.material.rawValue", COORDINATOR)
@@ -198,24 +198,24 @@ class TheFaceIsResolvedNotSnapshotted(unittest.TestCase):
             self.assertNotIn(forbidden, drawn, f"the card draws a picture: {forbidden}")
 
     def test_the_decode_happens_once_per_face_not_per_frame(self) -> None:
-        store = piece(FACE, "enum HermeyTurnFaceStore")
+        store = piece(FACE, "enum DuneTurnFaceStore")
         self.assertIn("if let hit = cache[key]", store)
         self.assertIn("cache[key] = prepared", store)
         # The cache is bounded, and it is cleared rather than grown.
         self.assertIn("private static let cacheLimit = 8", store)
         self.assertIn("if cache.count >= cacheLimit { cache.removeAll(keepingCapacity: true) }", store)
         # …and the *frame* path does no decoding at all: the model is what it was handed.
-        face = piece(FACE, "struct HermeyTurnFace: View")
+        face = piece(FACE, "struct DuneTurnFace: View")
         for forbidden in ("BotAvatarDocument(", "BotAvatarLibrary(", "JSONDecoder", "decode("):
             self.assertNotIn(forbidden, face, f"a frame decodes: {forbidden}")
 
     def test_a_bot_without_a_face_keeps_the_old_card(self) -> None:
         # No definition, or one this build refuses: the phase's own symbol, at the size the card has
         # always drawn it. Nothing invents a face.
-        avatar = piece(WIDGET, "private struct HermeyTurnAvatar: View")
-        self.assertIn("if let prepared = HermeyTurnFaceStore.prepare(face)", avatar)
-        self.assertIn("HermeyTurnMark(phase: state.phase, size: size * 0.65)", avatar)
-        self.assertIn("static func prepare(_ face: HermeyTurnAttributes.Face?) -> HermeyTurnPreparedFace?",
+        avatar = piece(WIDGET, "private struct DuneTurnAvatar: View")
+        self.assertIn("if let prepared = DuneTurnFaceStore.prepare(face)", avatar)
+        self.assertIn("DuneTurnMark(phase: state.phase, size: size * 0.65)", avatar)
+        self.assertIn("static func prepare(_ face: DuneTurnAttributes.Face?) -> DuneTurnPreparedFace?",
                       FACE)
         self.assertIn("guard let face, face.isDrawn, let definition = face.definition else { return nil }",
                       FACE)
@@ -239,7 +239,7 @@ class TheCardWearsTheBotsState(unittest.TestCase):
                   "Waiting for you", "Blocked", "Done"]
         for label in labels:
             self.assertNotIn(f'"{label}"', rendered, f"the extension spells {label!r} itself")
-        self.assertIn("- path: Sources/HermesKit/BotStateWord.swift", PROJECT)
+        self.assertIn("- path: Sources/DuneKit/BotStateWord.swift", PROJECT)
 
     def test_the_coordinator_sends_the_state_the_tracker_reports(self) -> None:
         helper = piece(COORDINATOR, "private func botStateLine()")
@@ -272,20 +272,20 @@ class TheCardsContentAndTheActivitySurvive(unittest.TestCase):
     """The face is added to the card; the words, the width and the lifetime are untouched."""
 
     def test_the_card_still_draws_the_words_it_had(self) -> None:
-        card = piece(WIDGET, "private struct HermeyTurnLockScreen: View")
-        self.assertIn("HermeyTurnAvatar(state: state, face: face, isStale: isStale)", card)
+        card = piece(WIDGET, "private struct DuneTurnLockScreen: View")
+        self.assertIn("DuneTurnAvatar(state: state, face: face, isStale: isStale)", card)
         self.assertIn("Text(botName)", card)
-        self.assertIn("HermeyTurnStatusLine(state: state,", card)
-        self.assertIn("HermeyTurnSnippet(state: state, tone: .card)", card)
-        self.assertIn("HermeyTurnElapsedLabel(state: state, tone: .card)", card)
+        self.assertIn("DuneTurnStatusLine(state: state,", card)
+        self.assertIn("DuneTurnSnippet(state: state, tone: .card)", card)
+        self.assertIn("DuneTurnElapsedLabel(state: state, tone: .card)", card)
 
     def test_the_compact_pill_is_unchanged(self) -> None:
         # A face at 13 pt is under `OpenBotAvatarView.animatingFrom` (24) and its width would widen
         # the island, so the pill keeps the mark it had and the card carries the avatar.
         for closure in ("compactLeading: {", "compactTrailing: {", "minimal: {"):
             content = braced(WIDGET, WIDGET.index(closure))
-            self.assertNotIn("HermeyTurnAvatar", content, f"{closure} grew a face")
-        self.assertIn("HermeyTurnMark(phase: context.state.phase, size: 15)", WIDGET)
+            self.assertNotIn("DuneTurnAvatar", content, f"{closure} grew a face")
+        self.assertIn("DuneTurnMark(phase: context.state.phase, size: 15)", WIDGET)
 
     def test_the_animation_still_cannot_be_ended_by_the_app(self) -> None:
         # The card lives until the owner removes it; a view that animates is not a view that ends.

@@ -10,13 +10,13 @@ import pathlib
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-SPLICE = (ROOT / "Sources/HermesKit/TranscriptSplice.swift").read_text()
-ROWS = (ROOT / "Sources/HermesKit/IncrementalTranscriptRows.swift").read_text()
-APP = (ROOT / "Sources/HermesAppKit/AppModel.swift").read_text()
-COMPOSER = (ROOT / "Sources/HermeyUI/Composer.swift").read_text()
-MAC_BAR = (ROOT / "Apps/HermesMac/Conversation/MacComposerBar.swift").read_text()
-MAC_SCROLL = (ROOT / "Apps/HermesMac/Conversation/TranscriptScroll.swift").read_text()
-PHONE = (ROOT / "Apps/HermesMobile/Views/ConversationScreen.swift").read_text()
+SPLICE = (ROOT / "Sources/DuneKit/TranscriptSplice.swift").read_text()
+ROWS = (ROOT / "Sources/DuneKit/IncrementalTranscriptRows.swift").read_text()
+APP = (ROOT / "Sources/DuneAppKit/AppModel.swift").read_text()
+COMPOSER = (ROOT / "Sources/DuneUI/Composer.swift").read_text()
+MAC_BAR = (ROOT / "Apps/DuneMac/Conversation/MacComposerBar.swift").read_text()
+MAC_SCROLL = (ROOT / "Apps/DuneMac/Conversation/TranscriptScroll.swift").read_text()
+PHONE = (ROOT / "Apps/DuneMobile/Views/ConversationScreen.swift").read_text()
 
 
 def body(source: str, start: str, end: str) -> str:

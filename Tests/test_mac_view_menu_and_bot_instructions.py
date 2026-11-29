@@ -17,10 +17,10 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-APP = ROOT / "Apps/HermesMac/HermesMacApp.swift"
-MENU = ROOT / "Apps/HermesMac/Support/WindowTabMenu.swift"
-VIEW = ROOT / "Apps/HermesMac/Views/LocalComputerSettingsView.swift"
-SERVICE = ROOT / "Apps/HermesMac/LocalComputer/LocalComputerService.swift"
+APP = ROOT / "Apps/DuneMac/DuneMacApp.swift"
+MENU = ROOT / "Apps/DuneMac/Support/WindowTabMenu.swift"
+VIEW = ROOT / "Apps/DuneMac/Views/LocalComputerSettingsView.swift"
+SERVICE = ROOT / "Apps/DuneMac/LocalComputer/LocalComputerService.swift"
 
 
 class TheViewMenuHasNoTabItems(unittest.TestCase):
@@ -65,7 +65,7 @@ class TheViewMenuHasNoTabItems(unittest.TestCase):
         # The combinations themselves are registry rows now (`text.bigger`, `text.smaller`,
         # `text.default`); the menu item is still the discoverable copy of each.
         for identifier in ("text.bigger", "text.smaller", "text.default"):
-            self.assertIn(f'.hermeyShortcut("{identifier}", using: shortcuts)', self.app)
+            self.assertIn(f'.duneShortcut("{identifier}", using: shortcuts)', self.app)
         # Full screen is AppKit's own item and nothing here replaces or removes it.
         self.assertNotIn("Enter Full Screen", self.app)
         self.assertNotIn(".fullScreen", self.app)

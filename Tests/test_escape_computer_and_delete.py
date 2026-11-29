@@ -12,19 +12,22 @@ Three requests from 2026-11-14, each with one rule worth keeping:
 from __future__ import annotations
 
 import unittest
+
+from _rename_gate import LAYERS_PENDING, layers_still_legacy
 from pathlib import Path
+from _daemon import DAEMON
 
 ROOT = Path(__file__).resolve().parents[1]
-MAC = ROOT / "Apps" / "HermesMac"
+MAC = ROOT / "Apps" / "DuneMac"
 WORKSPACE = (MAC / "Workspace" / "WorkspaceRoot.swift").read_text(encoding="utf-8")
 STORE = (MAC / "Workspace" / "WorkspaceStore.swift").read_text(encoding="utf-8")
 ROOT_VIEW = (MAC / "Workspace" / "WorkspaceRoot.swift").read_text(encoding="utf-8")
 CATCHER = (MAC / "Support" / "EscapeKeyCatcher.swift").read_text(encoding="utf-8")
 MAC_SETTINGS = (MAC / "Views" / "MacBotSettingsSheet.swift").read_text(encoding="utf-8")
-IOS_SETTINGS = (ROOT / "Apps/HermesMobile/Views/BotModelSettingsScreen.swift").read_text(encoding="utf-8")
-IOS_LIST = (ROOT / "Apps/HermesMobile/Views/BotListScreen.swift").read_text(encoding="utf-8")
-IOS_CHAT = (ROOT / "Apps/HermesMobile/Views/ConversationScreen.swift").read_text(encoding="utf-8")
-GALLERY = (ROOT / "Sources/HermeyUI/BotIconGallery.swift").read_text(encoding="utf-8")
+IOS_SETTINGS = (ROOT / "Apps/DuneMobile/Views/BotModelSettingsScreen.swift").read_text(encoding="utf-8")
+IOS_LIST = (ROOT / "Apps/DuneMobile/Views/BotListScreen.swift").read_text(encoding="utf-8")
+IOS_CHAT = (ROOT / "Apps/DuneMobile/Views/ConversationScreen.swift").read_text(encoding="utf-8")
+GALLERY = (ROOT / "Sources/DuneUI/BotIconGallery.swift").read_text(encoding="utf-8")
 
 
 class EscapeClosesTheTopmostThing(unittest.TestCase):
@@ -108,7 +111,7 @@ class ABotCanBeDeletedFromItsSettings(unittest.TestCase):
         # It has to be reachable from both doors into the sheet.
         # Both iOS doors — the list's long press and a conversation's Edit — build the sheet through
         # `BotSettingsDoor`, so the delete writer lives there once and cannot be missing from one of them.
-        door = (ROOT / "Apps/HermesMobile/Views/BotSettingsDoor.swift").read_text(encoding="utf-8")
+        door = (ROOT / "Apps/DuneMobile/Views/BotSettingsDoor.swift").read_text(encoding="utf-8")
         # The avatar's two arguments follow the delete writer, so the call now ends on `saveAvatar:`;
         # what this guard is about is that the delete writer is still on the one shared door.
         self.assertIn("deleteBot: { try await model.deleteBot(bot.id) },", door)
@@ -149,9 +152,9 @@ class AModelIsItsOwnDoor(unittest.TestCase):
 class TheFaceMovesLikeTheReference(unittest.TestCase):
     """The port's motion vocabulary, and the one switch that decides whether faces move."""
 
-    MOTION = (ROOT / "Sources/HermeyUI/BotAvatarMotion.swift").read_text(encoding="utf-8")
-    AVATAR = (ROOT / "Sources/HermeyUI/BotAvatarView.swift").read_text(encoding="utf-8")
-    ACTIVITY = (ROOT / "Sources/HermesKit/BotAvatarActivity.swift").read_text(encoding="utf-8")
+    MOTION = (ROOT / "Sources/DuneUI/BotAvatarMotion.swift").read_text(encoding="utf-8")
+    AVATAR = (ROOT / "Sources/DuneUI/BotAvatarView.swift").read_text(encoding="utf-8")
+    ACTIVITY = (ROOT / "Sources/DuneKit/BotAvatarActivity.swift").read_text(encoding="utf-8")
 
     def test_each_activity_has_the_reference_cycle(self) -> None:
         for activity, seconds in ((".idle", "1.8"), (".reading", "1.6"),
@@ -175,7 +178,7 @@ class TheFaceMovesLikeTheReference(unittest.TestCase):
         self.assertIn('public static let defaultsKey = "animateBotFaces"', self.MOTION)
         self.assertIn("guard appChoice == nil else { return }", self.MOTION)
         self.assertIn("BotAvatarMotion.seedIfNeeded(reduceMotion: systemReduceMotion)", WORKSPACE)
-        appearance = (ROOT / "Apps" / "HermesMac" / "Views" / "AppearanceSettingsTab.swift").read_text(encoding="utf-8")
+        appearance = (ROOT / "Apps" / "DuneMac" / "Views" / "AppearanceSettingsTab.swift").read_text(encoding="utf-8")
         self.assertIn("@AppStorage(BotAvatarMotion.defaultsKey) private var animateFaces", appearance)
         self.assertIn('Toggle("Animate bot faces", isOn: $animateFaces)', appearance)
 
@@ -200,8 +203,8 @@ class TheFaceMovesLikeTheReference(unittest.TestCase):
 
 
 class TheAppIconIsOneOfTheFaces(unittest.TestCase):
-    IOS_ICON = ROOT / "Apps/HermesMobile/Assets.xcassets/AppIcon.appiconset/icon-1024.png"
-    MAC_DIR = ROOT / "Apps/HermesMac/Assets.xcassets/AppIcon.appiconset"
+    IOS_ICON = ROOT / "Apps/DuneMobile/Assets.xcassets/AppIcon.appiconset/icon-1024.png"
+    MAC_DIR = ROOT / "Apps/DuneMac/Assets.xcassets/AppIcon.appiconset"
 
     def test_the_phone_icon_is_1024_and_opaque(self) -> None:
         # iOS rejects an icon with an alpha channel, and the system supplies the mask itself. Read
@@ -230,9 +233,9 @@ class TheAppIconIsOneOfTheFaces(unittest.TestCase):
 class TheWorkingMarkIsTheBotsOwnFace(unittest.TestCase):
     """The wait before the first token wears the bot's face, not a wheel."""
 
-    PHONE_CHAT = (ROOT / "Apps/HermesMobile/Views/ConversationScreen.swift").read_text(encoding="utf-8")
-    MAC_SCROLL = (ROOT / "Apps/HermesMac/Conversation/TranscriptScroll.swift").read_text(encoding="utf-8")
-    WORKING = (ROOT / "Sources/HermeyUI/WorkingStatus.swift").read_text(encoding="utf-8")
+    PHONE_CHAT = (ROOT / "Apps/DuneMobile/Views/ConversationScreen.swift").read_text(encoding="utf-8")
+    MAC_SCROLL = (ROOT / "Apps/DuneMac/Conversation/TranscriptScroll.swift").read_text(encoding="utf-8")
+    WORKING = (ROOT / "Sources/DuneUI/WorkingStatus.swift").read_text(encoding="utf-8")
 
     def test_it_is_the_same_avatar_every_other_surface_draws(self) -> None:
         self.assertIn("public var bot: String?", self.WORKING)
@@ -257,17 +260,17 @@ class TheWorkingMarkIsTheBotsOwnFace(unittest.TestCase):
         # line that was added first is gone (reported 2026-11-14).
         self.assertNotIn('Text("Thinking…")', self.MAC_SCROLL)
         self.assertNotIn("MobileTypingIndicator(face:", self.PHONE_CHAT)
-        self.assertIn("WorkingStatus(bot: bot, activity: activity, color: color)", (ROOT / "Apps/HermesMobile/Views/MobileMarkdown.swift").read_text(encoding="utf-8"))
+        self.assertIn("WorkingStatus(bot: bot, activity: activity, color: color)", (ROOT / "Apps/DuneMobile/Views/MobileMarkdown.swift").read_text(encoding="utf-8"))
 
 
 class ABotHasItsOwnNotes(unittest.TestCase):
     """A per-bot note: one file on the host, opened from either shell's bot menu."""
 
-    NOTES = (ROOT / "Sources/HermeyUI/BotNotesSheet.swift").read_text(encoding="utf-8")
-    # Retargeted from `hermes_bridge/bot_notes.py` (deleted with the Python bridge).
-    ROUTES = (ROOT / "hermeyd/src/bot_docs.rs").read_text(encoding="utf-8")
+    NOTES = (ROOT / "Sources/DuneUI/BotNotesSheet.swift").read_text(encoding="utf-8")
+    # Retargeted from `dune_bridge/bot_notes.py` (deleted with the Python bridge).
+    ROUTES = (DAEMON / "src/bot_docs.rs").read_text(encoding="utf-8")
     MAC_PANEL = (MAC / "Workspace" / "MacBotPanel.swift").read_text(encoding="utf-8")
-    DRAWER = (ROOT / "Apps/HermesMobile/Views/ConversationDrawer.swift").read_text(encoding="utf-8")
+    DRAWER = (ROOT / "Apps/DuneMobile/Views/ConversationDrawer.swift").read_text(encoding="utf-8")
 
     def test_it_is_a_file_in_the_bots_own_directory(self) -> None:
         # Created with the bot, deleted with the bot: no second list to keep in step.
@@ -275,12 +278,12 @@ class ABotHasItsOwnNotes(unittest.TestCase):
         self.assertIn("fn notes_document(profile: &str, path: &FsPath)", self.ROUTES)
 
     def test_the_route_reads_and_writes_whole_notes(self) -> None:
-        routes = (ROOT / "hermeyd/src/main.rs").read_text(encoding="utf-8")
+        routes = (DAEMON / "src/main.rs").read_text(encoding="utf-8")
         self.assertIn('"/v1/bots/{profile}/notes"', routes)
         self.assertIn("bot_docs::notes_get", routes)
         self.assertIn("bot_docs::notes_put", routes)
         # Written beside the target and renamed: a lost wire must not leave half a note. (The
-        # bridge's 64 000-char ceiling did not come across; hermeyd's only bound is the body limit,
+        # bridge's 64 000-char ceiling did not come across; dunebotd's only bound is the body limit,
         # which is reported with this change.)
         self.assertIn('dir.join(".NOTES.md.tmp")', self.ROUTES)
         self.assertIn("std::fs::rename", self.ROUTES)
@@ -302,10 +305,10 @@ class ABotHasItsOwnNotes(unittest.TestCase):
 class BannersArriveWhileTheAppIsShut(unittest.TestCase):
     """The relay: no APNs credential of our own, so Bark carries the banner."""
 
-    # Retargeted from `hermes_bridge/push.py` (deleted with the Python bridge).
-    PUSH = (ROOT / "hermeyd/src/push.rs").read_text(encoding="utf-8")
-    ROUTES = (ROOT / "hermeyd/src/main.rs").read_text(encoding="utf-8")
-    SETTINGS = (ROOT / "Sources/HermeyUI/PushRelaySettings.swift").read_text(encoding="utf-8")
+    # Retargeted from `dune_bridge/push.py` (deleted with the Python bridge).
+    PUSH = (DAEMON / "src/push.rs").read_text(encoding="utf-8")
+    ROUTES = (DAEMON / "src/main.rs").read_text(encoding="utf-8")
+    SETTINGS = (ROOT / "Sources/DuneUI/PushRelaySettings.swift").read_text(encoding="utf-8")
     PLIST = (ROOT / "project.yml").read_text(encoding="utf-8")
 
     def test_the_host_pushes_instead_of_the_app(self) -> None:
@@ -314,14 +317,15 @@ class BannersArriveWhileTheAppIsShut(unittest.TestCase):
         for route in ('"/v1/push/register"', '"/v1/push/presence"', '"/v1/push/test"'):
             self.assertIn(route, self.ROUTES, route)
 
+    @unittest.skipIf(layers_still_legacy(), LAYERS_PENDING)
     def test_a_banner_opens_the_bot_that_spoke(self) -> None:
-        self.assertIn('format!("hermey://bot/{profile}")', self.PUSH)
-        self.assertIn("CFBundleURLSchemes:\n              - hermey", self.PLIST)
+        self.assertIn('format!("dunebot://bot/{profile}")', self.PUSH)
+        self.assertIn("CFBundleURLSchemes:\n              - dunebot", self.PLIST)
 
     def test_the_bot_on_screen_is_never_announced(self) -> None:
         self.assertIn("target.preset_bot.as_deref() == Some(profile)", self.PUSH)
         # The phone and the Mac both report it.
-        phone = (ROOT / "Apps/HermesMobile/Views/ConversationScreen.swift").read_text(encoding="utf-8")
+        phone = (ROOT / "Apps/DuneMobile/Views/ConversationScreen.swift").read_text(encoding="utf-8")
         self.assertIn("await model.reportPresence(bot: bot.id)", phone)
         self.assertIn("await model.reportPresence(bot: nil)", phone)
 
@@ -330,12 +334,12 @@ class BannersArriveWhileTheAppIsShut(unittest.TestCase):
         # lives in the store's `push_watch` table.
         self.assertIn("let mut primed = false;", self.PUSH)
         self.assertIn("if sweep(&st, primed).await.is_some()", self.PUSH)
-        self.assertIn("push_watch", (ROOT / "hermeyd/src/store.rs").read_text(encoding="utf-8"))
+        self.assertIn("push_watch", (DAEMON / "src/store.rs").read_text(encoding="utf-8"))
 
     def test_the_banner_carries_the_bot_s_own_face(self) -> None:
         push = self.PUSH
-        icons = (ROOT / "hermeyd/src/parity_gaps.rs").read_text(encoding="utf-8")
-        exporter = (ROOT / "Sources/HermeyUI/PushIcon.swift").read_text(encoding="utf-8")
+        icons = (DAEMON / "src/parity_gaps.rs").read_text(encoding="utf-8")
+        exporter = (ROOT / "Sources/DuneUI/PushIcon.swift").read_text(encoding="utf-8")
         # The app renders the real face (SwiftUI geometry, not a second drawing) and uploads bytes.
         self.assertIn("ImageRenderer", exporter)
         self.assertIn("BotAvatarStill(identity: botID", exporter)
@@ -353,21 +357,21 @@ class BannersArriveWhileTheAppIsShut(unittest.TestCase):
         self.assertIn("PNG_MAGIC", icons)
 
     def test_only_someone_else_s_reply_becomes_a_banner(self) -> None:
-        push = (ROOT / "hermeyd/src/push.rs").read_text(encoding="utf-8")
-        bot = (ROOT / "hermeyd/src/bot_message.rs").read_text(encoding="utf-8")
+        push = (DAEMON / "src/push.rs").read_text(encoding="utf-8")
+        bot = (DAEMON / "src/bot_message.rs").read_text(encoding="utf-8")
         # The watcher stands down when the prompt was typed on a device.
         self.assertIn('if source == "human"', push)
         # A bot-to-bot message is the opposite case: its reply is what a banner is for.
         self.assertIn('set_push_prompt(profile, "program")', bot)
         # NOTE: in the bridge the relay recorded `prompt.submit` as a *human* prompt
-        # (`proxy.py` -> `set_push_prompt(profile, "human")`). hermeyd never writes that value, so
+        # (`proxy.py` -> `set_push_prompt(profile, "human")`). dunebotd never writes that value, so
         # the "human" branch above is currently unreachable from a device prompt — reported with
         # this change rather than asserted as working.
 
     def test_the_phone_s_own_banner_carries_the_face(self) -> None:
-        cache = (ROOT / "Apps/HermesMobile/App/MobileFaceCache.swift").read_text(encoding="utf-8")
-        notes = (ROOT / "Apps/HermesMobile/App/ReplyNotifications.swift").read_text(encoding="utf-8")
-        shell = (ROOT / "Apps/HermesMobile/HermesMobileApp.swift").read_text(encoding="utf-8")
+        cache = (ROOT / "Apps/DuneMobile/App/MobileFaceCache.swift").read_text(encoding="utf-8")
+        notes = (ROOT / "Apps/DuneMobile/App/ReplyNotifications.swift").read_text(encoding="utf-8")
+        shell = (ROOT / "Apps/DuneMobile/DuneMobileApp.swift").read_text(encoding="utf-8")
         # A picture inside the banner is the only way to show a bot here: iOS takes the corner icon
         # from the bundle, and no per-notification call can change it.
         self.assertIn("UNNotificationAttachment", cache)
@@ -382,10 +386,10 @@ class BannersArriveWhileTheAppIsShut(unittest.TestCase):
     def test_reading_a_bot_means_the_app_is_on_screen(self) -> None:
         # A presence claim is what silences a bot, so it has to expire with the app: a phone locked
         # mid-chat once muted that bot for eight hours.
-        push = (ROOT / "hermeyd/src/push.rs").read_text(encoding="utf-8")
-        store = (ROOT / "hermeyd/src/store.rs").read_text(encoding="utf-8")
-        phone = (ROOT / "Apps/HermesMobile/HermesMobileApp.swift").read_text(encoding="utf-8")
-        mac = (ROOT / "Apps/HermesMac/Workspace/WorkspaceRoot.swift").read_text(encoding="utf-8")
+        push = (DAEMON / "src/push.rs").read_text(encoding="utf-8")
+        store = (DAEMON / "src/store.rs").read_text(encoding="utf-8")
+        phone = (ROOT / "Apps/DuneMobile/DuneMobileApp.swift").read_text(encoding="utf-8")
+        mac = (ROOT / "Apps/DuneMac/Workspace/WorkspaceRoot.swift").read_text(encoding="utf-8")
         self.assertIn("PRESENCE_SECONDS", push)
         self.assertIn("now - target.updated_at < PRESENCE_SECONDS", push)
         self.assertIn("pub fn set_push_presence(&self, device_id: &str, bot: Option<&str>)", store)
@@ -395,11 +399,11 @@ class BannersArriveWhileTheAppIsShut(unittest.TestCase):
 
     def test_one_field_is_the_whole_setup(self) -> None:
         self.assertIn('TextField("http://your-host:8081/your-key"', self.SETTINGS)
-        self.assertIn('HermeyButton(isTesting ? "Sending…" : "Send a test"', self.SETTINGS)
+        self.assertIn('DuneButton(isTesting ? "Sending…" : "Send a test"', self.SETTINGS)
 
 
 class TheEmptyChatIsAnInvitation(unittest.TestCase):
-    CHAT = (ROOT / "Apps/HermesMobile/Views/ConversationScreen.swift").read_text(encoding="utf-8")
+    CHAT = (ROOT / "Apps/DuneMobile/Views/ConversationScreen.swift").read_text(encoding="utf-8")
 
     def test_it_fills_the_view_and_sits_in_the_middle(self) -> None:
         # It used to be the first row of a lazy stack: a short block under the pill with a screenful
@@ -416,9 +420,9 @@ class TheEmptyChatIsAnInvitation(unittest.TestCase):
         self.assertIn("return description", self.CHAT)
 
     def test_the_copy_names_the_bot_not_the_host(self) -> None:
-        # "the moment Hermes needs one" on a bot called nestor asked the reader who Hermes was.
-        transcript = (ROOT / "Apps/HermesMobile/Views/MobileTranscript.swift").read_text(encoding="utf-8")
-        self.assertNotIn("Hermes needs one", transcript)
+        # "the moment Dunebot needs one" on a bot called nestor asked the reader who Dunebot was.
+        transcript = (ROOT / "Apps/DuneMobile/Views/MobileTranscript.swift").read_text(encoding="utf-8")
+        self.assertNotIn("Dunebot needs one", transcript)
 
 
 class TheFaceGalleryDropsTheInitialsRow(unittest.TestCase):

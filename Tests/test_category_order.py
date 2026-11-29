@@ -15,23 +15,24 @@ The shape these pin is the one that survives two devices:
 
 import pathlib
 import unittest
+from _daemon import DAEMON
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-# The host service is the Rust crate in `hermeyd/` now.
-BRIDGE = (ROOT / "hermeyd" / "src" / "bridge_routes.rs").read_text()
-ROUTES = (ROOT / "hermeyd" / "src" / "main.rs").read_text()
-GROUPING = (ROOT / "Sources" / "HermesAppKit" / "BotGrouping.swift").read_text()
-MODEL = (ROOT / "Sources" / "HermesAppKit" / "AppModel.swift").read_text()
-STATE = (ROOT / "Sources" / "HermesKit" / "BotCategories.swift").read_text()
-CLIENT = (ROOT / "Sources" / "HermesKit" / "EndlessSessionPointer.swift").read_text()
-SIDEBAR = (ROOT / "Apps" / "HermesMac" / "Sidebar" / "SidebarBotList.swift").read_text()
-SESSION = (ROOT / "Sources" / "HermesKit" / "EndlessSessionPointer.swift").read_text()
-PROTOCOL = (ROOT / "Sources" / "HermesKit" / "GatewayClient.swift").read_text()
+# The host service is the Rust crate in `dunebotd/` now.
+BRIDGE = (DAEMON / "src" / "bridge_routes.rs").read_text()
+ROUTES = (DAEMON / "src" / "main.rs").read_text()
+GROUPING = (ROOT / "Sources" / "DuneAppKit" / "BotGrouping.swift").read_text()
+MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text()
+STATE = (ROOT / "Sources" / "DuneKit" / "BotCategories.swift").read_text()
+CLIENT = (ROOT / "Sources" / "DuneKit" / "EndlessSessionPointer.swift").read_text()
+SIDEBAR = (ROOT / "Apps" / "DuneMac" / "Sidebar" / "SidebarBotList.swift").read_text()
+SESSION = (ROOT / "Sources" / "DuneKit" / "EndlessSessionPointer.swift").read_text()
+PROTOCOL = (ROOT / "Sources" / "DuneKit" / "GatewayClient.swift").read_text()
 
 
 class TheHostKeepsTheArrangement(unittest.TestCase):
     def test_there_is_a_route_for_it(self) -> None:
-        # Retargeted from `hermes_bridge/bot_categories.py` (deleted with the Python bridge).
+        # Retargeted from `dune_bridge/bot_categories.py` (deleted with the Python bridge).
         self.assertIn('"/v1/bot-categories/order"', ROUTES)
         self.assertIn("put_category_order", ROUTES)
         self.assertIn("pub async fn put_category_order(", BRIDGE)
@@ -39,7 +40,7 @@ class TheHostKeepsTheArrangement(unittest.TestCase):
     # Removed with the Python bridge: `test_it_rejects_ids_it_does_not_know` and
     # `test_the_document_comes_back_already_arranged` guarded `bot_categories.py` filtering the
     # posted ids against the categories it knew and re-sorting the answer by `_ordered_ids`.
-    # hermeyd stores `order` as posted and hands the document back as stored, so both assertions
+    # dunebotd stores `order` as posted and hands the document back as stored, so both assertions
     # have no subject here — the drift is reported rather than papered over.
 
     def test_deleting_a_category_drops_it_from_the_arrangement(self) -> None:

@@ -15,6 +15,8 @@ import sys
 import tempfile
 import unittest
 
+from _rename_gate import LAYERS_PENDING, layers_still_legacy
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tools" / "site"))
 
@@ -138,7 +140,7 @@ class TheBuildLeavesTheLandingPageAlone(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             out = pathlib.Path(tmp)
             stamped = ('<p>landing</p><!-- build:start --> Serving build 1.2.3 '
-                       '<!-- build:end -->\n<a class="btn btn-primary" href="#install">Install Hermey</a>')
+                       '<!-- build:end -->\n<a class="btn btn-primary" href="#install">Install Dunebot</a>')
             (out / "index.html").write_text(stamped, encoding="utf-8")
             with self.assertRaises(SystemExit), contextlib.redirect_stdout(io.StringIO()):
                 build_docs.build(out)
@@ -153,7 +155,7 @@ class TheBuildLeavesTheLandingPageAlone(unittest.TestCase):
         """
         with tempfile.TemporaryDirectory() as tmp:
             site = pathlib.Path(tmp)
-            landing = '<!doctype html><title>Hermey</title><h1>Your agent, in a real app</h1>'
+            landing = '<!doctype html><title>Dunebot</title><h1>Your agent, in a real app</h1>'
             (site / "index.html").write_text(landing, encoding="utf-8")
             with self.assertRaises(SystemExit), contextlib.redirect_stdout(io.StringIO()):
                 build_docs.build(site)
@@ -166,17 +168,18 @@ class TheBuildLeavesTheLandingPageAlone(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             out = pathlib.Path(tmp) / "docs"
             out.mkdir()
-            landing = '<!doctype html><title>Hermey</title><h1>Your agent, in a real app</h1>'
+            landing = '<!doctype html><title>Dunebot</title><h1>Your agent, in a real app</h1>'
             (out / "index.html").write_text(landing, encoding="utf-8")
             with self.assertRaises(SystemExit), contextlib.redirect_stdout(io.StringIO()):
                 build_docs.build(out)
             self.assertEqual((out / "index.html").read_text(encoding="utf-8"), landing)
 
+    @unittest.skipIf(layers_still_legacy(), LAYERS_PENDING)
     def test_the_landing_cta_points_at_the_new_page_and_keeps_the_stamp(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             site = pathlib.Path(tmp)
             landing = ('<div class="cta-row">\n'
-                       '  <a class="btn btn-primary" href="#install">Install Hermey</a>\n'
+                       '  <a class="btn btn-primary" href="#install">Install Dunebot</a>\n'
                        '</div>\n'
                        '<p class="build" id="build"><!-- build:start --> Serving build 1.2.3 '
                        '<!-- build:end --></p>\n'

@@ -20,15 +20,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-REGISTRY = ROOT / "Sources" / "HermesKit" / "ShortcutRegistry.swift"
-DOCUMENT = ROOT / "Sources" / "HermesKit" / "ShortcutDocument.swift"
-CENTER = ROOT / "Apps" / "HermesMac" / "Shortcuts" / "ShortcutCenter.swift"
-SYNC = ROOT / "Apps" / "HermesMac" / "Shortcuts" / "ShortcutMenuSync.swift"
-RECORDER = ROOT / "Apps" / "HermesMac" / "Shortcuts" / "ShortcutRecorderField.swift"
-PANE = ROOT / "Apps" / "HermesMac" / "Views" / "ShortcutsSettingsTab.swift"
-SETTINGS = ROOT / "Apps" / "HermesMac" / "Views" / "MacSettingsView.swift"
-APP = ROOT / "Apps" / "HermesMac" / "HermesMacApp.swift"
-STORE = ROOT / "Apps" / "HermesMac" / "Workspace" / "WorkspaceStore.swift"
+REGISTRY = ROOT / "Sources" / "DuneKit" / "ShortcutRegistry.swift"
+DOCUMENT = ROOT / "Sources" / "DuneKit" / "ShortcutDocument.swift"
+CENTER = ROOT / "Apps" / "DuneMac" / "Shortcuts" / "ShortcutCenter.swift"
+SYNC = ROOT / "Apps" / "DuneMac" / "Shortcuts" / "ShortcutMenuSync.swift"
+RECORDER = ROOT / "Apps" / "DuneMac" / "Shortcuts" / "ShortcutRecorderField.swift"
+PANE = ROOT / "Apps" / "DuneMac" / "Views" / "ShortcutsSettingsTab.swift"
+SETTINGS = ROOT / "Apps" / "DuneMac" / "Views" / "MacSettingsView.swift"
+APP = ROOT / "Apps" / "DuneMac" / "DuneMacApp.swift"
+STORE = ROOT / "Apps" / "DuneMac" / "Workspace" / "WorkspaceStore.swift"
 
 
 def read(path: Path) -> str:
@@ -198,11 +198,11 @@ class OneMenu(unittest.TestCase):
         app = read(APP)
         self.assertNotIn(".keyboardShortcut(", app,
                          "the app's menus must read the registry, not spell keys")
-        self.assertIn(".hermeyShortcut(", app)
+        self.assertIn(".duneShortcut(", app)
 
     def test_every_menu_action_is_wired_through_the_registry(self) -> None:
         app = read(APP)
-        wired = set(re.findall(r'\.hermeyShortcut\("([^"]+)"', app))
+        wired = set(re.findall(r'\.duneShortcut\("([^"]+)"', app))
         for row in registry_rows():
             if not row["menu_titles"]:
                 continue  # a view-level row: the bell lives in the sidebar, not the menu bar
@@ -214,8 +214,8 @@ class OneMenu(unittest.TestCase):
     def test_every_identifier_the_app_binds_exists_in_the_registry(self) -> None:
         ids = {row["id"] for row in registry_rows()}
         used = set()
-        for path in (APP, ROOT / "Apps" / "HermesMac" / "Sidebar" / "BotSidebarView.swift"):
-            used |= set(re.findall(r'\.hermeyShortcut\("([^"]+)"', read(path)))
+        for path in (APP, ROOT / "Apps" / "DuneMac" / "Sidebar" / "BotSidebarView.swift"):
+            used |= set(re.findall(r'\.duneShortcut\("([^"]+)"', read(path)))
         unknown = used - ids
         self.assertEqual(unknown, set(), f"bound ids with no registry row: {sorted(unknown)}")
 
@@ -246,7 +246,7 @@ class OneDocument(unittest.TestCase):
 
     def test_the_store_is_one_key_of_overrides(self) -> None:
         document = read(DOCUMENT)
-        self.assertIn('public static let defaultsKey = "hermey.shortcuts"', document)
+        self.assertIn('public static let defaultsKey = "dunebot.shortcuts"', document)
         self.assertIn("public static let version = 1", document)
         # Overrides only: an action with no stored row is at its default, so adding one is not a
         # migration.
@@ -270,14 +270,14 @@ class OneDocument(unittest.TestCase):
 
 class Compiles(unittest.TestCase):
     def test_every_file_that_draws_a_token_imports_the_design_system(self) -> None:
-        # `Tokens` and `TypeScale` are HermeyUI's, not SwiftUI's. A new file that uses either
-        # without `import HermeyUI` fails the Mac build with "cannot find 'Tokens' in scope" —
+        # `Tokens` and `TypeScale` are DuneUI's, not SwiftUI's. A new file that uses either
+        # without `import DuneUI` fails the Mac build with "cannot find 'Tokens' in scope" —
         # which is exactly how the recorder's chip first compiled on Linux-only review.
         files = [CENTER, SYNC, RECORDER, PANE, SETTINGS, APP, STORE]
         for path in files:
             text = read(path)
             if "Tokens." in text or "TypeScale." in text:
-                self.assertIn("import HermeyUI", text, f"{path.name} draws tokens without HermeyUI")
+                self.assertIn("import DuneUI", text, f"{path.name} draws tokens without DuneUI")
 
 
 class MessageVerbs(unittest.TestCase):

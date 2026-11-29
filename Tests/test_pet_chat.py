@@ -6,7 +6,7 @@ short, and one conversation caps at twenty messages with a `New` button.
 
 These are source guards, in the style of `test_desktop_pets.py` and `test_pets_polish.py`: CI is the
 only Swift compiler and the only cargo the host gets, so the assertions are about what the code says.
-The behaviour itself is covered by XCTest in `Tests/HermesKitTests` (the conversation value) and by
+The behaviour itself is covered by XCTest in `Tests/DuneKitTests` (the conversation value) and by
 `cargo test` beside the ask route (the brevity line). What is pinned here is the part no compiler can
 check: that the right rule lives in the right place, and that the old single-exchange behaviour is
 really gone rather than sitting beside the new one.
@@ -17,16 +17,17 @@ from __future__ import annotations
 import re
 import unittest
 from pathlib import Path
+from _daemon import DAEMON
 
 ROOT = Path(__file__).resolve().parents[1]
-PETS = ROOT / "Apps" / "HermesMac" / "Pets"
+PETS = ROOT / "Apps" / "DuneMac" / "Pets"
 
 BALLOON = (PETS / "PetBalloonView.swift").read_text(encoding="utf-8")
 CONTROLLER = (PETS / "DesktopPetController.swift").read_text(encoding="utf-8")
 PLACEMENT_SOURCE = (PETS / "PetCalloutPlacement.swift").read_text(encoding="utf-8")
-CHAT = (ROOT / "Sources" / "HermesKit" / "PetChat.swift").read_text(encoding="utf-8")
-STORE = (ROOT / "Sources" / "HermesKit" / "PetConversationStore.swift").read_text(encoding="utf-8")
-MESSAGE = (ROOT / "hermeyd" / "src" / "bot_message.rs").read_text(encoding="utf-8")
+CHAT = (ROOT / "Sources" / "DuneKit" / "PetChat.swift").read_text(encoding="utf-8")
+STORE = (ROOT / "Sources" / "DuneKit" / "PetConversationStore.swift").read_text(encoding="utf-8")
+MESSAGE = (DAEMON / "src" / "bot_message.rs").read_text(encoding="utf-8")
 
 
 def body_of(name: str, source: str) -> str:

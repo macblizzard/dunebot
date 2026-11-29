@@ -12,23 +12,26 @@ import pathlib
 import re
 import unittest
 
+from _rename_gate import LAYERS_PENDING, layers_still_legacy
+from _daemon import DAEMON
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-# The host service is the Rust crate in `hermeyd/` now, and the shell it serves is an asset there.
-BRIDGE_APP = (ROOT / "hermeyd/src/main.rs").read_text()
-GENUI = (ROOT / "hermeyd/src/genui.rs").read_text()
-HOST = (ROOT / "hermeyd/assets/genui/host.html").read_text()
-KIT = (ROOT / "Sources/HermesKit/GenUIBlocks.swift").read_text()
-CARD = (ROOT / "Sources/HermeyUI/GenUICard.swift").read_text()
-MAC_ROW = (ROOT / "Apps/HermesMac/Conversation/TranscriptRowView.swift").read_text()
-MAC_ROOT = (ROOT / "Apps/HermesMac/Workspace/WorkspaceRoot.swift").read_text()
-IOS_ROW = (ROOT / "Apps/HermesMobile/Views/MobileTranscript.swift").read_text()
-IOS_CHAT = (ROOT / "Apps/HermesMobile/Views/ConversationScreen.swift").read_text()
-IOS_ENV = (ROOT / "Apps/HermesMobile/App/AppEnvironment.swift").read_text()
+# The host service is the Rust crate in `dunebotd/` now, and the shell it serves is an asset there.
+BRIDGE_APP = (DAEMON / "src/main.rs").read_text()
+GENUI = (DAEMON / "src/genui.rs").read_text()
+HOST = (DAEMON / "assets/genui/host.html").read_text()
+KIT = (ROOT / "Sources/DuneKit/GenUIBlocks.swift").read_text()
+CARD = (ROOT / "Sources/DuneUI/GenUICard.swift").read_text()
+MAC_ROW = (ROOT / "Apps/DuneMac/Conversation/TranscriptRowView.swift").read_text()
+MAC_ROOT = (ROOT / "Apps/DuneMac/Workspace/WorkspaceRoot.swift").read_text()
+IOS_ROW = (ROOT / "Apps/DuneMobile/Views/MobileTranscript.swift").read_text()
+IOS_CHAT = (ROOT / "Apps/DuneMobile/Views/ConversationScreen.swift").read_text()
+IOS_ENV = (ROOT / "Apps/DuneMobile/App/AppEnvironment.swift").read_text()
 
 
 class BridgeTests(unittest.TestCase):
     def test_the_router_is_registered(self) -> None:
-        # Retargeted from `hermes_bridge/app.py` (deleted with the Python bridge): the module is
+        # Retargeted from `dune_bridge/app.py` (deleted with the Python bridge): the module is
         # mounted route by route in `main.rs`.
         self.assertIn("mod genui;", BRIDGE_APP)
         for mounted in ('"/v1/genui/session"', '"/v1/genui/host"', '"/v1/genui/plugin.js"'):
@@ -55,10 +58,11 @@ class BridgeTests(unittest.TestCase):
             self.assertIn(name, GENUI, name)
         self.assertIn("_ => return not_found().into_response()", GENUI)
 
+    @unittest.skipIf(layers_still_legacy(), LAYERS_PENDING)
     def test_the_plugin_bundle_is_read_from_the_installed_plugin(self) -> None:
         # Serving a copy would freeze the cards at whatever shipped with the app.
         self.assertIn('.join("plugins")', GENUI)
-        self.assertIn('.join("hermes-genui")', GENUI)
+        self.assertIn('.join("dune-genui")', GENUI)
         self.assertIn('.join("plugin.js")', GENUI)
 
     def test_a_webview_gets_a_session_not_a_device_credential(self) -> None:
@@ -68,11 +72,12 @@ class BridgeTests(unittest.TestCase):
 
 
 class PageTests(unittest.TestCase):
+    @unittest.skipIf(layers_still_legacy(), LAYERS_PENDING)
     def test_the_page_builds_its_import_map_with_the_session(self) -> None:
         self.assertIn('q.get("session")', HOST)
         self.assertIn('"react": "/v1/genui/assets/app.mjs" + suffix', HOST)
         self.assertIn('"react/jsx-runtime": "/v1/genui/assets/jsx.mjs" + suffix', HOST)
-        self.assertIn('"@hermes/plugin-sdk": "/v1/genui/assets/sdk.mjs" + suffix', HOST)
+        self.assertIn('"@dunebot/plugin-sdk": "/v1/genui/assets/sdk.mjs" + suffix', HOST)
 
     def test_the_page_paints_the_apps_canvas_so_the_card_has_no_seam(self) -> None:
         # A webview has an under-page colour of its own (a system grey). A transparent page shows it

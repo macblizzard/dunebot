@@ -14,7 +14,7 @@ its `onChange(of: model.transcript.count)` only called `follow()`, which is a no
 
 Two techniques, one per platform, both pinned here:
 
-* **Mac** — `TranscriptAnchorKeeper` (`Apps/HermesMac/Conversation/`). The transcript arms a hold
+* **Mac** — `TranscriptAnchorKeeper` (`Apps/DuneMac/Conversation/`). The transcript arms a hold
   from `onChange` (*before* the layout), and the AppKit half moves the clip view down by the growth
   the prepend added above it. The clip view is used because the alternative — `scrollPosition(id:)`
   with `scrollTargetLayout` — would be a fourth owner of a position this pane already gives to
@@ -52,10 +52,10 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MAC = ROOT / "Apps" / "HermesMac"
+MAC = ROOT / "Apps" / "DuneMac"
 SCROLL = (MAC / "Conversation" / "TranscriptScroll.swift").read_text(encoding="utf-8")
 KEEPER = (MAC / "Conversation" / "TranscriptAnchorKeeper.swift").read_text(encoding="utf-8")
-IOS_SCREEN = (ROOT / "Apps" / "HermesMobile" / "Views" / "ConversationScreen.swift").read_text(encoding="utf-8")
+IOS_SCREEN = (ROOT / "Apps" / "DuneMobile" / "Views" / "ConversationScreen.swift").read_text(encoding="utf-8")
 
 # The arming door's signature. Named once so the block extractions below survive the `reason:` label
 # a log line needed.
@@ -257,7 +257,7 @@ class ThePhoneAlreadyAnchors(unittest.TestCase):
         # `earlierAnchor` is set by `loadEarlierHistory` to the transcript's first row *before* the
         # insert, which is what fixes the merge in place. Pinned as a contract on the model side of
         # a file this test does not own: if that changes, the phone's anchor is silently wrong.
-        model = (ROOT / "Sources" / "HermesAppKit" / "AppModel.swift").read_text(encoding="utf-8")
+        model = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
         self.assertIn("let fold = transcript.first?.id", model)
         self.assertIn("earlierAnchor = fold", model)
 

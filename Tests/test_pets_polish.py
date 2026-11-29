@@ -46,15 +46,15 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PETS = ROOT / "Apps" / "HermesMac" / "Pets"
+PETS = ROOT / "Apps" / "DuneMac" / "Pets"
 
 PANEL = (PETS / "DesktopPetPanel.swift").read_text(encoding="utf-8")
 VIEW = (PETS / "PetView.swift").read_text(encoding="utf-8")
 BALLOON = (PETS / "PetBalloonView.swift").read_text(encoding="utf-8")
 CONTROLLER = (PETS / "DesktopPetController.swift").read_text(encoding="utf-8")
 PLACEMENT = (PETS / "PetCalloutPlacement.swift").read_text(encoding="utf-8")
-CHAT = (ROOT / "Sources" / "HermesKit" / "PetChat.swift").read_text(encoding="utf-8")
-STORE = (ROOT / "Sources" / "HermesKit" / "PetConversationStore.swift").read_text(encoding="utf-8")
+CHAT = (ROOT / "Sources" / "DuneKit" / "PetChat.swift").read_text(encoding="utf-8")
+STORE = (ROOT / "Sources" / "DuneKit" / "PetConversationStore.swift").read_text(encoding="utf-8")
 
 
 def _tap_branch() -> str:

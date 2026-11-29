@@ -13,7 +13,7 @@ from __future__ import annotations
 import pathlib
 import re
 
-VIEWS = pathlib.Path(__file__).resolve().parent.parent / "Apps" / "HermesMac" / "Views"
+VIEWS = pathlib.Path(__file__).resolve().parent.parent / "Apps" / "DuneMac" / "Views"
 
 
 def _swift_files() -> list[pathlib.Path]:
@@ -54,7 +54,7 @@ def test_integrations_tab_scrolls_the_grid_not_the_whole_screen() -> None:
 
 
 def test_the_phone_integrations_screen_also_scrolls() -> None:
-    phone = pathlib.Path(__file__).resolve().parent.parent / "Apps" / "HermesMobile" / "Views" / "IntegrationsScreen.swift"
+    phone = pathlib.Path(__file__).resolve().parent.parent / "Apps" / "DuneMobile" / "Views" / "IntegrationsScreen.swift"
     text = _code(phone.read_text(encoding="utf-8"))
     assert "ScrollView" in text and text.index("ScrollView") < text.index("LazyVGrid")
 

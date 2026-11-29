@@ -1,6 +1,6 @@
 """The card wiring, pinned at the source.
 
-`Sources/HermesCards` and its Swift tests are covered by `test_cards_client.py`; this file is the
+`Sources/DuneCards` and its Swift tests are covered by `test_cards_client.py`; this file is the
 *join* between them and the rest of the app, which no compiler on this box can check:
 
 * the gateway read call exists, with the route the engine actually serves — including the message
@@ -19,18 +19,18 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
-CLIENT = (ROOT / "Sources/HermesKit/GatewayClient.swift").read_text()
-ACTOR = (ROOT / "Sources/HermesKit/GatewayClientActor.swift").read_text()
-BRIDGE = (ROOT / "Sources/HermesKit/EndlessSessionPointer.swift").read_text()
-FETCH = (ROOT / "Sources/HermesKit/CardFetch.swift").read_text()
-APP_MODEL = (ROOT / "Sources/HermesAppKit/AppModel.swift").read_text()
-LOADER = (ROOT / "Sources/HermesCards/CardLoader.swift").read_text()
-LOADER_TESTS = (ROOT / "Tests/HermesCardsTests/CardLoaderTests.swift").read_text()
-ROUTE_TESTS = (ROOT / "Tests/HermesKitTests/CardRouteTests.swift").read_text()
+CLIENT = (ROOT / "Sources/DuneKit/GatewayClient.swift").read_text()
+ACTOR = (ROOT / "Sources/DuneKit/GatewayClientActor.swift").read_text()
+BRIDGE = (ROOT / "Sources/DuneKit/EndlessSessionPointer.swift").read_text()
+FETCH = (ROOT / "Sources/DuneKit/CardFetch.swift").read_text()
+APP_MODEL = (ROOT / "Sources/DuneAppKit/AppModel.swift").read_text()
+LOADER = (ROOT / "Sources/DuneCards/CardLoader.swift").read_text()
+LOADER_TESTS = (ROOT / "Tests/DuneCardsTests/CardLoaderTests.swift").read_text()
+ROUTE_TESTS = (ROOT / "Tests/DuneKitTests/CardRouteTests.swift").read_text()
 
-MAC = (ROOT / "Apps/HermesMac/Conversation/TranscriptRowView.swift").read_text()
-MAC_SCROLL = (ROOT / "Apps/HermesMac/Conversation/TranscriptScroll.swift").read_text()
-IOS = (ROOT / "Apps/HermesMobile/Views/MobileTranscript.swift").read_text()
+MAC = (ROOT / "Apps/DuneMac/Conversation/TranscriptRowView.swift").read_text()
+MAC_SCROLL = (ROOT / "Apps/DuneMac/Conversation/TranscriptScroll.swift").read_text()
+IOS = (ROOT / "Apps/DuneMobile/Views/MobileTranscript.swift").read_text()
 
 SIGNATURE = "func card(id: String, session: SessionID, message: String) async throws -> CardFetch"
 
@@ -194,7 +194,7 @@ class HookTests(unittest.TestCase):
         self.assertIn("CardsSettings.isEnabled", source, name)
         self.assertIn("private var cardsActive", source, name)
 
-        # The app's own palette is mapped in, because HermesCards may not import HermeyUI.
+        # The app's own palette is mapped in, because DuneCards may not import DuneUI.
         self.assertIn("CardTheme(canvas: Tokens.canvas", source, name)
         self.assertIn("accent: Tokens.accent", source, name)
         self.assertIn("surface: Tokens.surface", source, name)
@@ -259,7 +259,7 @@ class DraftEditPathTests(unittest.TestCase):
     action through the loader. Discard never reaches the host at all.
     """
 
-    VIEW = (ROOT / "Sources/HermesCards/CardView.swift").read_text()
+    VIEW = (ROOT / "Sources/DuneCards/CardView.swift").read_text()
 
     def test_the_composed_turn_is_a_card_action_like_any_other(self) -> None:
         self.assertIn('onAction?(Card.Action(label: "Send",', self.VIEW)

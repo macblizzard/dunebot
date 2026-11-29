@@ -21,11 +21,11 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-UI = ROOT / "Sources" / "HermeyUI"
+UI = ROOT / "Sources" / "DuneUI"
 COMPOSER = (UI / "Composer.swift").read_text(encoding="utf-8")
 PREFERENCES = (UI / "ComposerPreferences.swift").read_text(encoding="utf-8")
-MAC_BAR = (ROOT / "Apps" / "HermesMac" / "Conversation" / "MacComposerBar.swift").read_text(encoding="utf-8")
-PHONE = (ROOT / "Apps" / "HermesMobile" / "Views" / "ConversationScreen.swift").read_text(encoding="utf-8")
+MAC_BAR = (ROOT / "Apps" / "DuneMac" / "Conversation" / "MacComposerBar.swift").read_text(encoding="utf-8")
+PHONE = (ROOT / "Apps" / "DuneMobile" / "Views" / "ConversationScreen.swift").read_text(encoding="utf-8")
 
 SHELLS = (("Mac", MAC_BAR, "loop"), ("iPhone", PHONE, "voiceLoop"))
 
@@ -91,8 +91,8 @@ class OneControlInTheRow(unittest.TestCase):
         for shell, _ in ((MAC_BAR, "voice"), (PHONE, "voice")):
             hold = swift_body(shell, "private func voiceControlHold()")
             self.assertIn("voice.startRecording()", hold)
-        self.assertTrue((ROOT / "Apps" / "HermesMac" / "Conversation" / "MacVoiceController.swift").exists())
-        self.assertTrue((ROOT / "Apps" / "HermesMobile" / "Views" / "VoiceController.swift").exists())
+        self.assertTrue((ROOT / "Apps" / "DuneMac" / "Conversation" / "MacVoiceController.swift").exists())
+        self.assertTrue((ROOT / "Apps" / "DuneMobile" / "Views" / "VoiceController.swift").exists())
 
 
 class TwoGestures(unittest.TestCase):
@@ -165,7 +165,7 @@ class TheOneTimeHint(unittest.TestCase):
     def test_the_hint_is_remembered_per_device(self) -> None:
         # `@AppStorage` over a `UserDefaults` key: per device by construction, written once, read
         # on every composer after that.
-        self.assertIn('voiceHintSeenKey = "hermey.composer.voiceHintSeen"', PREFERENCES)
+        self.assertIn('voiceHintSeenKey = "dunebot.composer.voiceHintSeen"', PREFERENCES)
         self.assertIn("@AppStorage(ComposerPreferences.voiceHintSeenKey)", COMPOSER)
         self.assertIn("private var voiceHintSeen = false", COMPOSER)
 

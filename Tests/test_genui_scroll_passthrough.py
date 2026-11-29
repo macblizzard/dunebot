@@ -16,7 +16,7 @@ import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-CARD = REPO_ROOT / "Sources" / "HermeyUI" / "GenUICard.swift"
+CARD = REPO_ROOT / "Sources" / "DuneUI" / "GenUICard.swift"
 
 
 def source() -> str:

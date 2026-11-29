@@ -17,9 +17,9 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-VIEWER = (ROOT / "Sources" / "HermeyUI" / "ImageViewer.swift").read_text(encoding="utf-8")
-MAC_ROW = (ROOT / "Apps" / "HermesMac" / "Conversation" / "TranscriptRowView.swift").read_text(encoding="utf-8")
-IOS_ROW = (ROOT / "Apps" / "HermesMobile" / "Views" / "MobileTranscript.swift").read_text(encoding="utf-8")
+VIEWER = (ROOT / "Sources" / "DuneUI" / "ImageViewer.swift").read_text(encoding="utf-8")
+MAC_ROW = (ROOT / "Apps" / "DuneMac" / "Conversation" / "TranscriptRowView.swift").read_text(encoding="utf-8")
+IOS_ROW = (ROOT / "Apps" / "DuneMobile" / "Views" / "MobileTranscript.swift").read_text(encoding="utf-8")
 
 
 def section(text: str, opener: str, closer: str) -> str:
@@ -172,7 +172,7 @@ class NothingElseMoved(unittest.TestCase):
         self.assertNotIn("dismissSwipe", MAC_ROW)
 
     def test_no_sheet_refuses_the_system_drag(self) -> None:
-        # The house rule (`test_approvals_and_sheets`): nothing in HermeyUI refuses the drag. The
+        # The house rule (`test_approvals_and_sheets`): nothing in DuneUI refuses the drag. The
         # phone presents this viewer in a `fullScreenCover`, which has no drag to fight, so the
         # gesture needs no such opt-out — and because it is simultaneous rather than high-priority,
         # a presentation that does have one keeps it.

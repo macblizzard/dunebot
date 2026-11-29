@@ -3,7 +3,7 @@
 Asked for 2026-11-15: "an option to set the default bot soul instructions" and "a custom backup
 which saves all bot infos like bot name, description, memory, soul, routines as json files".
 
-The host behaviour lives in `hermeyd/src/bridge_routes.rs` (defaults) and `hermeyd/src/backup.rs`
+The host behaviour lives in `dunebotd/src/bridge_routes.rs` (defaults) and `dunebotd/src/backup.rs`
 (export/restore), with its own Rust tests; this pins what the apps do with it.
 """
 
@@ -11,41 +11,42 @@ from __future__ import annotations
 
 import unittest
 from pathlib import Path
+from _daemon import DAEMON
 
 ROOT = Path(__file__).resolve().parents[1]
-# The host service is the Rust crate in `hermeyd/` now.
-DEFAULTS = (ROOT / "hermeyd" / "src" / "bridge_routes.rs").read_text(encoding="utf-8")
-BACKUP = (ROOT / "hermeyd" / "src" / "backup.rs").read_text(encoding="utf-8")
-APP_PY = (ROOT / "hermeyd" / "src" / "main.rs").read_text(encoding="utf-8")
+# The host service is the Rust crate in `dunebotd/` now.
+DEFAULTS = (DAEMON / "src" / "bridge_routes.rs").read_text(encoding="utf-8")
+BACKUP = (DAEMON / "src" / "backup.rs").read_text(encoding="utf-8")
+APP_PY = (DAEMON / "src" / "main.rs").read_text(encoding="utf-8")
 
-KIT = (ROOT / "Sources" / "HermesKit" / "BotDefaults.swift").read_text(encoding="utf-8")
-POINTER = (ROOT / "Sources" / "HermesKit" / "EndlessSessionPointer.swift").read_text(encoding="utf-8")
-CLIENT = (ROOT / "Sources" / "HermesKit" / "GatewayClient.swift").read_text(encoding="utf-8")
-MODEL = (ROOT / "Sources" / "HermesAppKit" / "AppModel.swift").read_text(encoding="utf-8")
-PANES = (ROOT / "Sources" / "HermeyUI" / "BotSettingsPanes.swift").read_text(encoding="utf-8")
-IOS = (ROOT / "Apps" / "HermesMobile" / "Views" / "SettingsScreen.swift").read_text(encoding="utf-8")
-MAC = (ROOT / "Apps" / "HermesMac" / "Views" / "MacSettingsView.swift").read_text(encoding="utf-8")
+KIT = (ROOT / "Sources" / "DuneKit" / "BotDefaults.swift").read_text(encoding="utf-8")
+POINTER = (ROOT / "Sources" / "DuneKit" / "EndlessSessionPointer.swift").read_text(encoding="utf-8")
+CLIENT = (ROOT / "Sources" / "DuneKit" / "GatewayClient.swift").read_text(encoding="utf-8")
+MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
+PANES = (ROOT / "Sources" / "DuneUI" / "BotSettingsPanes.swift").read_text(encoding="utf-8")
+IOS = (ROOT / "Apps" / "DuneMobile" / "Views" / "SettingsScreen.swift").read_text(encoding="utf-8")
+MAC = (ROOT / "Apps" / "DuneMac" / "Views" / "MacSettingsView.swift").read_text(encoding="utf-8")
 
 
 class TheDefaultSoulLivesOnTheHost(unittest.TestCase):
     def test_both_verbs_exist_and_are_mounted(self) -> None:
-        # Retargeted from `hermes_bridge/bot_defaults.py` (deleted with the Python bridge).
+        # Retargeted from `dune_bridge/bot_defaults.py` (deleted with the Python bridge).
         self.assertIn("pub async fn get_defaults(", DEFAULTS)
         self.assertIn("pub async fn put_defaults_soul(", DEFAULTS)
         self.assertIn('"/v1/bot-defaults"', APP_PY)
         self.assertIn('"/v1/bot-defaults/soul"', APP_PY)
 
     def test_an_empty_text_is_the_reset(self) -> None:
-        # The bridge unlinked the file; hermeyd keeps the document and marks it absent, which the
+        # The bridge unlinked the file; dunebotd keeps the document and marks it absent, which the
         # app reads as "no default soul" just the same.
         self.assertIn('"present": !text.trim().is_empty()', DEFAULTS)
 
-    def test_it_does_not_guess_hermess_wording(self) -> None:
+    def test_it_does_not_guess_dunes_wording(self) -> None:
         """The built-in default is read from the install, not copied into this repo."""
         self.assertIn('"built_in": null', DEFAULTS)
 
     # Removed with the Python bridge: `test_a_soul_has_a_ceiling` guarded
-    # `bot_defaults.py::MAX_SOUL_CHARS = 64_000`. hermeyd's defaults document has no length ceiling
+    # `bot_defaults.py::MAX_SOUL_CHARS = 64_000`. dunebotd's defaults document has no length ceiling
     # (the engine's own profiles.configure is the only writer), so there is no constant to assert;
     # the missing cap is reported with this change.
 
@@ -74,7 +75,7 @@ class TheBackupIsConfigOnly(unittest.TestCase):
         self.assertIn('matches!(mode, "merge" | "overwrite" | "copy")', BACKUP)
 
     def test_restoring_twice_does_not_double_a_schedule(self) -> None:
-        # The engine mints its own job ids, so hermeyd compares name + schedule against what the
+        # The engine mints its own job ids, so dunebotd compares name + schedule against what the
         # bot already has instead of the backup's own id.
         self.assertIn("if known.contains(&(name.to_string(), schedule.to_string()))", BACKUP)
 
@@ -95,7 +96,7 @@ class BothAppsEditTheSameThing(unittest.TestCase):
                       "func restoreBackup"):
             self.assertIn(token, POINTER)
             self.assertIn(token, CLIENT)
-            self.assertIn(token, (ROOT / "Sources" / "HermesKit" / "GatewayClientActor.swift")
+            self.assertIn(token, (ROOT / "Sources" / "DuneKit" / "GatewayClientActor.swift")
                           .read_text(encoding="utf-8"))
 
     def test_the_hosts_answers_are_typed(self) -> None:

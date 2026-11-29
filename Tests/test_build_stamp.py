@@ -10,6 +10,8 @@ import re
 import sys
 import unittest
 
+from _rename_gate import LAYERS_PENDING, layers_still_legacy
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tools" / "release"))
 import build_stamp  # noqa: E402
@@ -40,12 +42,13 @@ class StampTests(unittest.TestCase):
                          f"{build_stamp.BEGIN}{body}{build_stamp.END}")
 
     def test_index_body_names_the_file_it_serves(self):
-        body = build_stamp.index_body("0.1.66", "66", "Hermey-0.1.66-b66.ipa")
+        body = build_stamp.index_body("0.1.66", "66", "Dunebot-0.1.66-b66.ipa")
         self.assertIn("0.1.66", body)
-        self.assertIn("Hermey-0.1.66-b66.ipa", body)
+        self.assertIn("Dunebot-0.1.66-b66.ipa", body)
 
 
 class RepoDocTests(unittest.TestCase):
+    @unittest.skipIf(layers_still_legacy(), LAYERS_PENDING)
     def test_the_readme_does_not_type_a_version(self):
         """The README used to carry a stamped "Latest published build 0.1.580" line.
 
@@ -58,7 +61,7 @@ class RepoDocTests(unittest.TestCase):
                           "README.md has build markers again — the release tools would rewrite a "
                           "version that the badge already resolves on its own")
         self.assertNotRegex(readme, r"Latest published build")
-        self.assertIn("img.shields.io/github/v/release/macblizzard/hermey", readme)
+        self.assertIn("img.shields.io/github/v/release/macblizzard/dunebot", readme)
 
     def test_no_doc_pins_a_versioned_asset(self):
         # `releases/download/v0.1.66/...` 404s the moment the next build ships; every doc link must

@@ -14,12 +14,12 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PAGES = [ROOT / "Apps" / "HermesMac" / "Resources" / "botcomputer.html",
-         ROOT / "Apps" / "HermesMobile" / "Resources" / "botcomputer.html"]
-PANE = ROOT / "Sources" / "HermeyUI" / "BotComputerPane.swift"
-WINDOW = ROOT / "Apps" / "HermesMac" / "Support" / "WindowFullScreen.swift"
-SHELL = ROOT / "Apps" / "HermesMac" / "Workspace" / "WorkspaceRoot.swift"
-PHONE = ROOT / "Apps" / "HermesMobile" / "Views" / "ConversationScreen.swift"
+PAGES = [ROOT / "Apps" / "DuneMac" / "Resources" / "botcomputer.html",
+         ROOT / "Apps" / "DuneMobile" / "Resources" / "botcomputer.html"]
+PANE = ROOT / "Sources" / "DuneUI" / "BotComputerPane.swift"
+WINDOW = ROOT / "Apps" / "DuneMac" / "Support" / "WindowFullScreen.swift"
+SHELL = ROOT / "Apps" / "DuneMac" / "Workspace" / "WorkspaceRoot.swift"
+PHONE = ROOT / "Apps" / "DuneMobile" / "Views" / "ConversationScreen.swift"
 
 
 class BotComputerFullScreen(unittest.TestCase):
@@ -45,7 +45,7 @@ class BotComputerFullScreen(unittest.TestCase):
             self.assertIn("const MIN_SCALE = 1;", text)
             self.assertIn("const MAX_SCALE = 5;", text)
             self.assertNotIn("MAX_SCALE = 4", text)
-            controls = (ROOT / "Sources" / "HermeyUI" / "BotComputerWebView.swift").read_text(encoding="utf-8")
+            controls = (ROOT / "Sources" / "DuneUI" / "BotComputerWebView.swift").read_text(encoding="utf-8")
             self.assertIn("public static let maxScale: Double = 5", controls)
             self.assertIn("public static let minScale: Double = 1", controls)
 

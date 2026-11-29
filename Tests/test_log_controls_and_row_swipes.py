@@ -16,10 +16,10 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-LOG = (ROOT / "Sources" / "HermeyUI" / "ClientLogView.swift").read_text(encoding="utf-8")
-MODEL_LOG = (ROOT / "Sources" / "HermesKit" / "ClientLog.swift").read_text(encoding="utf-8")
-IOS_LIST = (ROOT / "Apps" / "HermesMobile" / "Views" / "BotListScreen.swift").read_text(encoding="utf-8")
-MODEL = (ROOT / "Sources" / "HermesAppKit" / "AppModel.swift").read_text(encoding="utf-8")
+LOG = (ROOT / "Sources" / "DuneUI" / "ClientLogView.swift").read_text(encoding="utf-8")
+MODEL_LOG = (ROOT / "Sources" / "DuneKit" / "ClientLog.swift").read_text(encoding="utf-8")
+IOS_LIST = (ROOT / "Apps" / "DuneMobile" / "Views" / "BotListScreen.swift").read_text(encoding="utf-8")
+MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
 
 
 class TheLogCanBeReReadAndReversed(unittest.TestCase):
@@ -75,8 +75,8 @@ class TheLogCanBeReReadAndReversed(unittest.TestCase):
     def test_both_apps_present_the_same_view(self) -> None:
         # The parity fix: one presentation, reached from two places. A second, Mac-only log list is
         # what let the two drift apart in the first place.
-        for host in (ROOT / "Apps" / "HermesMobile" / "Views" / "SettingsScreen.swift",
-                     ROOT / "Apps" / "HermesMac" / "Views" / "AboutSettingsTab.swift"):
+        for host in (ROOT / "Apps" / "DuneMobile" / "Views" / "SettingsScreen.swift",
+                     ROOT / "Apps" / "DuneMac" / "Views" / "AboutSettingsTab.swift"):
             self.assertIn('ClientLogView(title: "Log"', host.read_text(encoding="utf-8"))
         viewers = [path for path in (ROOT / "Apps").rglob("*.swift")
                    if "ClientLogEntry" in path.read_text(encoding="utf-8")]

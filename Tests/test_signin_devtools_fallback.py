@@ -20,15 +20,18 @@ import time
 import types
 import unittest
 from unittest import mock
+from _daemon import DAEMON
+from _rename_gate import require_layers_renamed
+require_layers_renamed()
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-CLI = ROOT / "hermeyd" / "assets" / "agent-skills" / "bin" / "hermey_signin.py"
+CLI = DAEMON / "assets" / "agent-skills" / "bin" / "dune_signin.py"
 
 PAGE_URL = "https://www.doctolib.de/authn/patient/realms/doctolib-patient/protocol/openid-connect/auth"
 
 
 def load():
-    spec = importlib.util.spec_from_file_location("hermey_signin_under_test", CLI)
+    spec = importlib.util.spec_from_file_location("dune_signin_under_test", CLI)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     module.time = types.SimpleNamespace(time=time.time, sleep=lambda _seconds: None, monotonic=time.time)
@@ -79,9 +82,9 @@ class ThePortIsProvenNotAssumed(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = pathlib.Path(tmp) / "DevToolsActivePort"
             path.write_text("1\n/devtools/browser/dead-beef\n", encoding="utf-8")
-            with mock.patch.dict(os.environ, {"HERMEY_CDP_FILE": str(path)}, clear=False):
+            with mock.patch.dict(os.environ, {"DUNE_CDP_FILE": str(path)}, clear=False):
                 self.hs._cdp_port_files = lambda: []
-                os.environ.pop("HERMEY_CDP_PORT", None)
+                os.environ.pop("DUNE_CDP_PORT", None)
                 self.assertIsNone(self.hs._cdp_base())
 
     def test_a_missing_file_is_not_an_error(self):
@@ -89,10 +92,10 @@ class ThePortIsProvenNotAssumed(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             with mock.patch.dict(
-                os.environ, {"HERMEY_CDP_FILE": str(pathlib.Path(tmp) / "absent")}, clear=False
+                os.environ, {"DUNE_CDP_FILE": str(pathlib.Path(tmp) / "absent")}, clear=False
             ):
                 self.hs._cdp_port_files = lambda: []
-                os.environ.pop("HERMEY_CDP_PORT", None)
+                os.environ.pop("DUNE_CDP_PORT", None)
                 self.assertIsNone(self.hs._cdp_base())
 
     def test_a_live_endpoint_is_used(self):
@@ -103,9 +106,9 @@ class ThePortIsProvenNotAssumed(unittest.TestCase):
             with tempfile.TemporaryDirectory() as tmp:
                 path = pathlib.Path(tmp) / "DevToolsActivePort"
                 path.write_text(f"{port}\n/devtools/browser/x\n", encoding="utf-8")
-                with mock.patch.dict(os.environ, {"HERMEY_CDP_FILE": str(path)}, clear=False):
+                with mock.patch.dict(os.environ, {"DUNE_CDP_FILE": str(path)}, clear=False):
                     self.hs._cdp_port_files = lambda: []
-                    os.environ.pop("HERMEY_CDP_PORT", None)
+                    os.environ.pop("DUNE_CDP_PORT", None)
                     self.assertEqual(self.hs._cdp_base(), f"http://127.0.0.1:{port}")
         finally:
             server.shutdown()

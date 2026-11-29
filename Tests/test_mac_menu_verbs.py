@@ -6,8 +6,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-HEADER = (ROOT / "Apps" / "HermesMac" / "Conversation" / "ConversationHeader.swift").read_text(encoding="utf-8")
-PANEL = (ROOT / "Apps" / "HermesMac" / "Workspace" / "MacBotPanel.swift").read_text(encoding="utf-8")
+HEADER = (ROOT / "Apps" / "DuneMac" / "Conversation" / "ConversationHeader.swift").read_text(encoding="utf-8")
+PANEL = (ROOT / "Apps" / "DuneMac" / "Workspace" / "MacBotPanel.swift").read_text(encoding="utf-8")
 
 
 class NoDuplicateVerbs(unittest.TestCase):
@@ -17,7 +17,7 @@ class NoDuplicateVerbs(unittest.TestCase):
         self.assertIn('row("Computer", icon: "display"', PANEL)
         self.assertIn("store.toggleComputerPanel()", PANEL)
         self.assertEqual(PANEL.count("toggleComputerPanel()"), 1)
-        self.assertNotIn('HermeyIconButton("display"', HEADER)
+        self.assertNotIn('DuneIconButton("display"', HEADER)
         self.assertNotIn("Bot computer…", PANEL)
 
 

@@ -16,11 +16,11 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MOBILE = ROOT / "Apps" / "HermesMobile" / "Views"
+MOBILE = ROOT / "Apps" / "DuneMobile" / "Views"
 SCREEN = (MOBILE / "ConversationScreen.swift").read_text(encoding="utf-8")
 DRAWER = (MOBILE / "ConversationDrawer.swift").read_text(encoding="utf-8")
 LIST = (MOBILE / "BotListScreen.swift").read_text(encoding="utf-8")
-MODEL = (ROOT / "Sources" / "HermesAppKit" / "AppModel.swift").read_text(encoding="utf-8")
+MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
 
 
 class TheChatHasOneDoor(unittest.TestCase):
@@ -72,7 +72,7 @@ class TheChatHasOneDoor(unittest.TestCase):
         # so it read as part of the conversation instead of a control over it (reported
         # 2026-11-14). It wears the same glass as the bot pill above it.
         bar = SCREEN.split("private var searchBar: some View", 1)[1].split("private func moveSearch", 1)[0]
-        self.assertIn(".hermeyGlass(Capsule(), interactive: true)", bar)
+        self.assertIn(".duneGlass(Capsule(), interactive: true)", bar)
         self.assertNotIn("Tokens.surface", bar, "a flat fill is not the glass the rest of the chrome uses")
 
     def test_the_page_does_not_explain_how_to_leave_it(self) -> None:
@@ -87,7 +87,7 @@ class TheChatHasOneDoor(unittest.TestCase):
         # so the dismiss drag must be simultaneous and only fire from the top of the content.
         self.assertIn(".simultaneousGesture(", DRAWER)
         self.assertIn("scrollOffset >= -2", DRAWER)
-        self.assertIn(".coordinateSpace(name: \"hermey-drawer-scroll\")", DRAWER)
+        self.assertIn(".coordinateSpace(name: \"dunebot-drawer-scroll\")", DRAWER)
         self.assertIn("DrawerScrollOffsetKey", DRAWER)
 
 

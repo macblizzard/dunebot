@@ -33,9 +33,9 @@ import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-APPMODEL = REPO_ROOT / "Sources" / "HermesAppKit" / "AppModel.swift"
-SCROLL = REPO_ROOT / "Apps" / "HermesMac" / "Conversation" / "TranscriptScroll.swift"
-IOS_SCREEN = REPO_ROOT / "Apps" / "HermesMobile" / "Views" / "ConversationScreen.swift"
+APPMODEL = REPO_ROOT / "Sources" / "DuneAppKit" / "AppModel.swift"
+SCROLL = REPO_ROOT / "Apps" / "DuneMac" / "Conversation" / "TranscriptScroll.swift"
+IOS_SCREEN = REPO_ROOT / "Apps" / "DuneMobile" / "Views" / "ConversationScreen.swift"
 
 
 def member(text: str, signature: str) -> str:

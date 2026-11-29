@@ -13,7 +13,7 @@ copy can silently get wrong:
 * **`blocked`.** Derived from a host error for that bot, cleared by the first event of the next
   turn, and ranked above a pending request.
 
-The behavioural half lives in `Tests/HermesKitTests/BotActivityTrackerTests.swift` (it drives the
+The behavioural half lives in `Tests/DuneKitTests/BotActivityTrackerTests.swift` (it drives the
 events and asserts the face); this file is the contract that the same behaviour stays wired.
 """
 from __future__ import annotations
@@ -23,20 +23,20 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-KIT = ROOT / "Sources" / "HermesKit"
-UI = ROOT / "Sources" / "HermeyUI"
+KIT = ROOT / "Sources" / "DuneKit"
+UI = ROOT / "Sources" / "DuneUI"
 ACTIVITY = (KIT / "BotAvatarActivity.swift").read_text(encoding="utf-8")
 WORDS = (KIT / "BotStateWord.swift").read_text(encoding="utf-8")
 TRACKER = (KIT / "BotActivityTracker.swift").read_text(encoding="utf-8")
-APP_MODEL = (ROOT / "Sources" / "HermesAppKit" / "AppModel.swift").read_text(encoding="utf-8")
+APP_MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
 BADGE = (UI / "BotStateBadge.swift").read_text(encoding="utf-8")
-COORDINATOR = (ROOT / "Apps" / "HermesMobile" / "Views" / "LiveActivityCoordinator.swift").read_text(encoding="utf-8")
-ATTRIBUTES = (ROOT / "Apps" / "HermesLiveActivity" / "HermeyTurnAttributes.swift").read_text(encoding="utf-8")
-WIDGET = (ROOT / "Apps" / "HermesLiveActivity" / "HermeyTurnLiveActivity.swift").read_text(encoding="utf-8")
-SIDEBAR = (ROOT / "Apps" / "HermesMac" / "Sidebar" / "SidebarBotList.swift").read_text(encoding="utf-8")
-LIST = (ROOT / "Apps" / "HermesMobile" / "Views" / "BotListScreen.swift").read_text(encoding="utf-8")
-PET = (ROOT / "Apps" / "HermesMac" / "Pets" / "PetView.swift").read_text(encoding="utf-8")
-SWIFT_TESTS = (ROOT / "Tests" / "HermesKitTests" / "BotActivityTrackerTests.swift").read_text(encoding="utf-8")
+COORDINATOR = (ROOT / "Apps" / "DuneMobile" / "Views" / "LiveActivityCoordinator.swift").read_text(encoding="utf-8")
+ATTRIBUTES = (ROOT / "Apps" / "DuneLiveActivity" / "DuneTurnAttributes.swift").read_text(encoding="utf-8")
+WIDGET = (ROOT / "Apps" / "DuneLiveActivity" / "DuneTurnLiveActivity.swift").read_text(encoding="utf-8")
+SIDEBAR = (ROOT / "Apps" / "DuneMac" / "Sidebar" / "SidebarBotList.swift").read_text(encoding="utf-8")
+LIST = (ROOT / "Apps" / "DuneMobile" / "Views" / "BotListScreen.swift").read_text(encoding="utf-8")
+PET = (ROOT / "Apps" / "DuneMac" / "Pets" / "PetView.swift").read_text(encoding="utf-8")
+SWIFT_TESTS = (ROOT / "Tests" / "DuneKitTests" / "BotActivityTrackerTests.swift").read_text(encoding="utf-8")
 
 STATES = ["idle", "thinking", "reading", "working", "computer", "waiting", "blocked", "done"]
 LABELS = {
@@ -154,7 +154,7 @@ class TheWordsLiveInOneFunction(unittest.TestCase):
         self.assertIn("BotStateBadge(activity: pet.activity", PET)
         # The pet takes the tracker's answer rather than deriving one of its own.
         self.assertIn("pet.model.setActivity(store.activity(for: botID))",
-                      (ROOT / "Apps" / "HermesMac" / "Pets" / "DesktopPetController.swift").read_text(encoding="utf-8"))
+                      (ROOT / "Apps" / "DuneMac" / "Pets" / "DesktopPetController.swift").read_text(encoding="utf-8"))
 
 
 class DoneIsHeldThenFallsToIdle(unittest.TestCase):

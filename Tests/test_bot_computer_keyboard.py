@@ -13,8 +13,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PAGES = [ROOT / "Apps" / "HermesMac" / "Resources" / "botcomputer.html",
-         ROOT / "Apps" / "HermesMobile" / "Resources" / "botcomputer.html"]
+PAGES = [ROOT / "Apps" / "DuneMac" / "Resources" / "botcomputer.html",
+         ROOT / "Apps" / "DuneMobile" / "Resources" / "botcomputer.html"]
 
 
 class BotComputerKeyboard(unittest.TestCase):

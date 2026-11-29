@@ -32,14 +32,14 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MAC = ROOT / "Apps" / "HermesMac"
-PHONE = ROOT / "Apps" / "HermesMobile"
-UI = ROOT / "Sources" / "HermeyUI"
+MAC = ROOT / "Apps" / "DuneMac"
+PHONE = ROOT / "Apps" / "DuneMobile"
+UI = ROOT / "Sources" / "DuneUI"
 
 ROW = MAC / "Conversation" / "TranscriptRowView.swift"
 MENU = MAC / "Conversation" / "MessageContextMenu.swift"
 SCROLL = MAC / "Conversation" / "TranscriptScroll.swift"
-APP = MAC / "HermesMacApp.swift"
+APP = MAC / "DuneMacApp.swift"
 PHONE_TRANSCRIPT = PHONE / "Views" / "MobileTranscript.swift"
 MENU_ITEMS = UI / "MessageMenuRow.swift"
 GROUP = UI / "GroupChatViews.swift"
@@ -126,8 +126,8 @@ class TheKeyboardKeepsEveryVerb(unittest.TestCase):
         self.assertIn('Button("Message Actions…")', app)
         self.assertIn("MessageMenuDirectory.requestActions()", app)
         # The key comes from the one registry Settings → Shortcuts edits, not spelled here.
-        self.assertIn('.hermeyShortcut("message.actions", using: shortcuts)', app)
-        registry = read(ROOT / "Sources" / "HermesKit" / "ShortcutRegistry.swift")
+        self.assertIn('.duneShortcut("message.actions", using: shortcuts)', app)
+        registry = read(ROOT / "Sources" / "DuneKit" / "ShortcutRegistry.swift")
         self.assertIn('id: "message.actions"', registry)
         self.assertIn('defaultCombo: ShortcutCombo("m", .command, .shift)', registry)
         # In the Conversation menu, next to the other keys a reader would look for.
@@ -135,11 +135,11 @@ class TheKeyboardKeepsEveryVerb(unittest.TestCase):
         self.assertIn('Button("Message Actions…")', menu)
         self.assertIn('Button("Find in Conversation…")', menu)
         # Never `.disabled`: a disabled menu item swallows its key equivalent for the rest of the run.
-        self.assertNotIn('.hermeyShortcut("message.actions", using: shortcuts)\n            .disabled',
+        self.assertNotIn('.duneShortcut("message.actions", using: shortcuts)\n            .disabled',
                          menu)
 
     def test_the_command_and_the_transcript_agree_on_one_notification(self) -> None:
-        self.assertIn("Notification.Name(\"hermey.message.actions\")", self.MENU)
+        self.assertIn("Notification.Name(\"dunebot.message.actions\")", self.MENU)
         self.assertIn("static let messageActionsRequested = Notification.Name(", self.MENU)
         self.assertIn("NotificationCenter.default.post(name: .messageActionsRequested, object: nil)",
                       self.MENU)
@@ -159,7 +159,7 @@ class TheKeyboardKeepsEveryVerb(unittest.TestCase):
             self.CODE)
         # Focus is drawn, because the app turns the system ring off: a keyboard stop you cannot see
         # is a keyboard stop nobody finds.
-        self.assertIn(".hermeyFocusQuiet()", self.CODE)
+        self.assertIn(".duneFocusQuiet()", self.CODE)
         self.assertIn("focusedRow == entry.id ? Tokens.borderStrong : .clear", self.CODE)
         self.assertIn(".allowsHitTesting(false)", self.CODE)
 

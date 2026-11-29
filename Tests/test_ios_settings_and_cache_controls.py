@@ -14,11 +14,11 @@ from pathlib import Path
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-MOBILE = ROOT / "Apps" / "HermesMobile" / "Views"
+MOBILE = ROOT / "Apps" / "DuneMobile" / "Views"
 SETTINGS = (MOBILE / "SettingsScreen.swift").read_text(encoding="utf-8")
 LIST = (MOBILE / "BotListScreen.swift").read_text(encoding="utf-8")
 CACHING = (MOBILE / "CachingSettingsScreen.swift").read_text(encoding="utf-8")
-MODEL = (ROOT / "Sources" / "HermesAppKit" / "AppModel.swift").read_text(encoding="utf-8")
+MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
 
 
 def block(source: str, start: str, end: str) -> str:

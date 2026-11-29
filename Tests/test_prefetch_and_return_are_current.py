@@ -23,7 +23,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MODEL = (ROOT / "Sources" / "HermesAppKit" / "AppModel.swift").read_text(encoding="utf-8")
+MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
 
 
 def block(start: str, end: str) -> str:
@@ -113,14 +113,14 @@ class TheRuntimeSessionIsReleased(unittest.TestCase):
         self.assertNotIn("sessionID: resumed.id", self.warm)
 
     def test_the_client_exposes_a_warm_that_does_not_take_the_socket(self) -> None:
-        protocol = (ROOT / "Sources" / "HermesKit" / "GatewayClient.swift").read_text(encoding="utf-8")
+        protocol = (ROOT / "Sources" / "DuneKit" / "GatewayClient.swift").read_text(encoding="utf-8")
         self.assertIn("func warmResume(_ id: SessionID, profile: String) async throws -> SessionResume",
                       protocol)
         self.assertIn("func liveSessionIDs() async throws -> Set<SessionID>", protocol)
         self.assertIn("func closeSession(_ id: SessionID) async throws", protocol)
 
     def test_the_real_client_warms_without_attaching(self) -> None:
-        actor = (ROOT / "Sources" / "HermesKit" / "GatewayClientActor.swift").read_text(encoding="utf-8")
+        actor = (ROOT / "Sources" / "DuneKit" / "GatewayClientActor.swift").read_text(encoding="utf-8")
         warm = actor.split("public func warmResume(", 1)[1].split("public func liveSessionIDs(", 1)[0]
         # Through the shared resume flight (`resumeOnce`) since the open path learned to join it;
         # the invariant this test owns is the same: a warm does not adopt the pane's runtime id.
@@ -270,7 +270,7 @@ class TheSnapshotRemembersHowItWasTaken(unittest.TestCase):
 
 class TheSwiftTestsExist(unittest.TestCase):
     def test_the_promises_are_held_by_real_tests(self) -> None:
-        prefetch = (ROOT / "Tests" / "HermesAppKitTests" / "ConversationPrefetchTests.swift"
+        prefetch = (ROOT / "Tests" / "DuneAppKitTests" / "ConversationPrefetchTests.swift"
                     ).read_text(encoding="utf-8")
         for name in ("testThePrefetchResumesScopedToTheBotAndNeverReadsHistory",
                      "testAStalePrefetchIDIsResolvedAgainInsteadOfReported",
@@ -278,7 +278,7 @@ class TheSwiftTestsExist(unittest.TestCase):
                      "testASessionThatWasAlreadyLiveIsNotClosed"):
             self.assertIn(name, prefetch)
 
-        cache = (ROOT / "Tests" / "HermesAppKitTests" / "ConversationCacheTests.swift"
+        cache = (ROOT / "Tests" / "DuneAppKitTests" / "ConversationCacheTests.swift"
                  ).read_text(encoding="utf-8")
         for name in ("testReturningResumesWhenTheHostsNewestMessageIsUnknown",
                      "testReturningResumesWhenTheHostReportedANewerMessage",
@@ -287,7 +287,7 @@ class TheSwiftTestsExist(unittest.TestCase):
             self.assertIn(name, cache)
 
     def test_the_scripted_host_can_warm_and_release(self) -> None:
-        host = (ROOT / "Tests" / "HermesAppKitTests" / "ScriptedHost.swift").read_text(encoding="utf-8")
+        host = (ROOT / "Tests" / "DuneAppKitTests" / "ScriptedHost.swift").read_text(encoding="utf-8")
         self.assertIn("private(set) var warmed: [(id: SessionID, profile: String)]", host,
                       "a test must be able to prove which bot each warm named")
         self.assertIn("var liveSessions: Set<SessionID>", host,

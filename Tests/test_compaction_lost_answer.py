@@ -4,7 +4,7 @@ Reported from a phone, 2026-11-12 16:20: Compact was tapped and the app said
 
     could not compact — The operation couldn't be completed. Software caused connection abort
 
-What the bridge actually logged (`hermes_bridge.audit`):
+What the bridge actually logged (`dune_bridge.audit`):
 
     16:19:51.491  client_request   session.compress   (device o4pPfKTB7WHRI17S)
     16:19:51.677  ws_close         reason client_closed, code 1001
@@ -23,7 +23,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MODEL = (ROOT / "Sources" / "HermesAppKit" / "AppModel.swift").read_text(encoding="utf-8")
+MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
 
 
 def _function(name: str, source: str = MODEL) -> str:

@@ -12,9 +12,9 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MOTION = (ROOT / "Apps" / "HermesMac" / "Workspace" / "WorkspaceMotion.swift").read_text(encoding="utf-8")
-ROOT_VIEW = (ROOT / "Apps" / "HermesMac" / "Workspace" / "WorkspaceRoot.swift").read_text(encoding="utf-8")
-STORE = (ROOT / "Apps" / "HermesMac" / "Workspace" / "WorkspaceStore.swift").read_text(encoding="utf-8")
+MOTION = (ROOT / "Apps" / "DuneMac" / "Workspace" / "WorkspaceMotion.swift").read_text(encoding="utf-8")
+ROOT_VIEW = (ROOT / "Apps" / "DuneMac" / "Workspace" / "WorkspaceRoot.swift").read_text(encoding="utf-8")
+STORE = (ROOT / "Apps" / "DuneMac" / "Workspace" / "WorkspaceStore.swift").read_text(encoding="utf-8")
 
 
 class OneMotionLanguage(unittest.TestCase):

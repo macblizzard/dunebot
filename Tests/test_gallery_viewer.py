@@ -17,9 +17,9 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-VIEWER = (ROOT / "Sources" / "HermeyUI" / "ImageViewer.swift").read_text(encoding="utf-8")
-MAC_ROW = (ROOT / "Apps" / "HermesMac" / "Conversation" / "TranscriptRowView.swift").read_text(encoding="utf-8")
-IOS_ROW = (ROOT / "Apps" / "HermesMobile" / "Views" / "MobileTranscript.swift").read_text(encoding="utf-8")
+VIEWER = (ROOT / "Sources" / "DuneUI" / "ImageViewer.swift").read_text(encoding="utf-8")
+MAC_ROW = (ROOT / "Apps" / "DuneMac" / "Conversation" / "TranscriptRowView.swift").read_text(encoding="utf-8")
+IOS_ROW = (ROOT / "Apps" / "DuneMobile" / "Views" / "MobileTranscript.swift").read_text(encoding="utf-8")
 
 
 def section(text: str, opener: str, closer: str) -> str:
@@ -151,7 +151,7 @@ class Transcripts(unittest.TestCase):
 
     def test_both_transcripts_keep_their_dismissal_and_export(self) -> None:
         for name, text in (("TranscriptRowView", MAC_ROW), ("MobileTranscript", IOS_ROW)):
-            viewer_call = section(text, "ImageViewer(items: gallery.items", "hermesSheetChrome")
+            viewer_call = section(text, "ImageViewer(items: gallery.items", "duneSheetChrome")
             self.assertIn("canExport: false", viewer_call, f"{name} shows a picture the person already owns")
             self.assertIn("{ viewingImage = nil }", viewer_call, f"{name} still closes the viewer on Done")
 

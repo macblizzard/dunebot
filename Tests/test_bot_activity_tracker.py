@@ -10,7 +10,7 @@ source review cannot keep straight on its own:
   pose of a call that is already done;
 * **the wiring.** One tracker, fed where events are already reduced, and one accessor per platform.
 
-The behavioural half of the same contract is `Tests/HermesKitTests/BotActivityTrackerTests.swift`,
+The behavioural half of the same contract is `Tests/DuneKitTests/BotActivityTrackerTests.swift`,
 which drives the events and asserts the face after each one.
 """
 from __future__ import annotations
@@ -20,12 +20,12 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-KIT = ROOT / "Sources" / "HermesKit"
+KIT = ROOT / "Sources" / "DuneKit"
 TRACKER = (KIT / "BotActivityTracker.swift").read_text(encoding="utf-8")
 ACTIVITY = (KIT / "BotAvatarActivity.swift").read_text(encoding="utf-8")
-APP_MODEL = (ROOT / "Sources" / "HermesAppKit" / "AppModel.swift").read_text(encoding="utf-8")
-WORKSPACE = (ROOT / "Apps" / "HermesMac" / "Workspace" / "WorkspaceStore.swift").read_text(encoding="utf-8")
-SWIFT_TESTS = (ROOT / "Tests" / "HermesKitTests" / "BotActivityTrackerTests.swift").read_text(encoding="utf-8")
+APP_MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
+WORKSPACE = (ROOT / "Apps" / "DuneMac" / "Workspace" / "WorkspaceStore.swift").read_text(encoding="utf-8")
+SWIFT_TESTS = (ROOT / "Tests" / "DuneKitTests" / "BotActivityTrackerTests.swift").read_text(encoding="utf-8")
 
 
 def body(symbol: str, source: str = TRACKER) -> str:
@@ -44,18 +44,18 @@ def body(symbol: str, source: str = TRACKER) -> str:
 
 
 class TheTrackerLivesOnTheWireSide(unittest.TestCase):
-    def test_it_is_in_hermeskit_and_declares_a_bot_id(self) -> None:
-        # The wire layer reduces, the design system draws. The tracker cannot live in `HermeyUI`
-        # (that target depends on `HermesKit`) and it cannot be generic over an activity, because a
+    def test_it_is_in_dunekit_and_declares_a_bot_id(self) -> None:
+        # The wire layer reduces, the design system draws. The tracker cannot live in `DuneUI`
+        # (that target depends on `DuneKit`) and it cannot be generic over an activity, because a
         # UI-side translation table is a second copy of the rules.
         self.assertTrue((KIT / "BotActivityTracker.swift").exists())
-        self.assertFalse((ROOT / "Sources" / "HermeyUI" / "BotActivityTracker.swift").exists())
+        self.assertFalse((ROOT / "Sources" / "DuneUI" / "BotActivityTracker.swift").exists())
         self.assertIn("public typealias BotID = String", TRACKER)
         self.assertIn("public func activity(for botID: BotID) -> BotAvatarActivity", TRACKER)
 
     def test_the_activity_vocabulary_is_shared_not_forked(self) -> None:
         self.assertTrue((KIT / "BotAvatarActivity.swift").exists())
-        self.assertFalse((ROOT / "Sources" / "HermeyUI" / "BotAvatarActivity.swift").exists())
+        self.assertFalse((ROOT / "Sources" / "DuneUI" / "BotAvatarActivity.swift").exists())
         self.assertIn("public enum BotAvatarActivity", ACTIVITY)
 
     def test_it_is_pure(self) -> None:
