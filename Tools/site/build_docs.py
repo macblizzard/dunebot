@@ -32,7 +32,7 @@ import sys
 
 from markdown_it import MarkdownIt
 
-BRAND = "Dune"
+BRAND = "Dunebot"
 REPO = "https://github.com/macblizzard/dunebot"
 SITE = "../"  # docs/ lives one level under the landing page
 DOCS = pathlib.Path(__file__).resolve().parents[2] / "docs"
@@ -40,7 +40,7 @@ DOCS = pathlib.Path(__file__).resolve().parents[2] / "docs"
 # The independence statement. It is the same sentence in the page footer, on the landing page and in the
 # README, because a project that names someone else's trademark owes that in every place it is introduced.
 DISCLAIMER = ("Dunebot is an independent project — not affiliated with, endorsed by, or supported by the "
-              "Dune project or its maintainers. “Dune” is named only to say what Dune connects to.")
+              "maintainers of the agent engine it connects to, and not an official client of theirs.")
 
 
 def code_block(body: str, label: str = "", button: bool = True) -> str:
@@ -280,11 +280,11 @@ PAGES.append(dict(
     nav="Overview",
     group="Getting started",
     title="Dunebot documentation",
-    lede="A native iOS and macOS client for a Dune agent you run yourself — and the one command "
+    lede="A native iOS and macOS client for the agents you run yourself — and the one command "
          "that installs the host it talks to.",
     body=f"""
 <p>Dunebot is two pieces that meet at a tailnet address. <strong>duned</strong>, one Rust binary, runs
-on the machine that already runs Dune. The <strong>apps</strong> on your phone and Mac talk to it over
+on the machine that already runs the agent engine. The <strong>apps</strong> on your phone and Mac talk to it over
 HTTPS with a real certificate, and nothing else is in the path — no account, no relay, no service of
 ours.</p>
 
@@ -328,7 +328,7 @@ ours.</p>
 <h2 id="requirements">Requirements</h2>
 {table(["Piece", "Needs"], [
   ["Host", "Linux with systemd or macOS with launchd, <code>sudo</code> (it writes under <code>/opt</code>, "
-           "<code>/etc</code> and <code>/var/lib</code>), and a working <code>dune</code> install with an "
+           "<code>/etc</code> and <code>/var/lib</code>), and a working engine install with an "
            "engine home. Tailscale is optional but recommended — without it the service is reachable only "
            "from the host itself"],
   ["iPhone / iPad", "iOS 17 or later, plus AltStore, SideStore or another signer"],
