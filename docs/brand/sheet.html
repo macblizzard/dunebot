@@ -1,0 +1,44 @@
+<!doctype html><meta charset=utf-8><title>Dunebot — brand sheet v0.1</title>
+<style>
+ :root{--ink:#0B1020;--sand:#E3B77F;--cream:#F5EFE6;--ember:#E07A3F;--dusk:#1B2440;--mute:#8C7A63}
+ body{margin:0;background:#080B14;color:var(--cream);font:16px/1.5 Inter,Helvetica Neue,Arial,sans-serif}
+ .wrap{max-width:1080px;margin:0 auto;padding:56px 28px 96px}
+ h1{font-size:40px;letter-spacing:-1.2px;margin:0 0 6px}
+ h2{font-size:13px;letter-spacing:3px;color:var(--mute);text-transform:uppercase;margin:56px 0 16px}
+ .row{display:flex;gap:20px;flex-wrap:wrap}
+ .card{background:#0E1426;border:1px solid #1B2440;border-radius:18px;padding:20px;flex:1 1 240px}
+ .sw{height:72px;border-radius:12px;margin-bottom:10px}
+ code{color:var(--sand)}
+ img{max-width:100%;border-radius:18px;display:block}
+ .muted{color:var(--mute)}
+</style>
+<div class=wrap>
+ <h1>dunebot<span style="color:var(--ember)">.</span></h1>
+ <div class=muted>Brand sheet v0.1 — direction: “the dune is a face”. Calm horizon, one warm light, one ink dot for an eye.</div>
+ <h2>Mark</h2>
+ <div class=row>
+  <div class=card style="flex:1 1 320px"><img src="icon.svg" alt="app icon"></div>
+  <div class=card style="flex:1 1 320px"><img src="lockup.svg" alt="lockup"></div>
+ </div>
+ <h2>Palette</h2>
+ <div class=row>
+  <div class=card><div class=sw style="background:#0B1020"></div>Night <code>#0B1020</code></div>
+  <div class=card><div class=sw style="background:#1B2440"></div>Dusk <code>#1B2440</code></div>
+  <div class=card><div class=sw style="background:#E3B77F"></div>Sand <code>#E3B77F</code></div>
+  <div class=card><div class=sw style="background:#E07A3F"></div>Ember <code>#E07A3F</code></div>
+  <div class=card><div class=sw style="background:#F5EFE6"></div>Cream <code>#F5EFE6</code></div>
+  <div class=card><div class=sw style="background:#8C7A63"></div>Mute <code>#8C7A63</code></div>
+ </div>
+ <h2>Type</h2>
+ <div class=card>
+  <div style="font-size:34px;letter-spacing:-1px;font-weight:600">Inter Display — headings, tight tracking</div>
+  <div style="font-size:17px;margin-top:10px">Inter — UI and body. Numerals tabular. No italics in product.</div>
+  <div class=muted style="margin-top:10px">Optional display pairing: Söhne or GT Alpina for marketing only.</div>
+ </div>
+ <h2>Voice</h2>
+ <div class=card>Short declaratives. No exclamation marks. Warm, never cute. A bot states what it did and what it
+ needs; it never narrates its feelings. Errors name the thing that failed and the one thing to try next.</div>
+ <h2>Motion</h2>
+ <div class=card>One ease, 0.18 s, everything: panes, cards, the state face. Idle motion is a slow breath (≤2 % of
+ size, 4 s). Nothing bounces. Under Reduce Motion, motion stops rather than shortening.</div>
+</div>

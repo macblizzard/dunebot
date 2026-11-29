@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#101528"/><stop offset="0.55" stop-color="#0B1020"/><stop offset="1" stop-color="#080B14"/>
+    </linearGradient>
+    <linearGradient id="sand" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#F2D9AE"/><stop offset="0.5" stop-color="#E3B77F"/><stop offset="1" stop-color="#C98B52"/>
+    </linearGradient>
+    <linearGradient id="glow" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#E07A3F" stop-opacity="0.55"/><stop offset="1" stop-color="#E07A3F" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="sun" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#FFE3B8"/><stop offset="0.6" stop-color="#F0B06A"/><stop offset="1" stop-color="#E07A3F" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1024" height="1024" rx="232" fill="url(#sky)"/>
+  <!-- sun -->
+  <circle cx="742" cy="330" r="150" fill="url(#sun)" opacity="0.9"/>
+  <!-- far dune -->
+  <path d="M -20 700 C 180 560 360 560 520 640 C 660 710 820 690 1044 600 L 1044 1044 L -20 1044 Z" fill="#1B2440" opacity="0.9"/>
+  <!-- near dune: the bot's face line -->
+  <path d="M -20 780 C 150 690 300 730 430 780 C 560 830 700 830 1044 720 L 1044 1044 L -20 1044 Z" fill="url(#sand)"/>
+  <!-- horizon glow -->
+  <path d="M -20 760 C 150 672 300 712 430 762 C 560 812 700 812 1044 702" fill="none" stroke="url(#glow)" stroke-width="18"/>
+  <!-- eye: a single calm dot of ink on the sand -->
+  <circle cx="470" cy="812" r="34" fill="#0B1020"/>
+  <circle cx="479" cy="803" r="9" fill="#F5EFE6" opacity="0.85"/>
+</svg>

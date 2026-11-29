@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 480" width="1600" height="480">
+  <rect width="1600" height="480" fill="#0B1020"/>
+  <g transform="translate(120 120) scale(0.235)">
+    <circle cx="742" cy="330" r="150" fill="#F0B06A" opacity="0.55"/>
+    <path d="M -20 700 C 180 560 360 560 520 640 C 660 710 820 690 1044 600 L 1044 1044 L -20 1044 Z" fill="#1B2440"/>
+    <path d="M -20 780 C 150 690 300 730 430 780 C 560 830 700 830 1044 720 L 1044 1044 L -20 1044 Z" fill="#E3B77F"/>
+    <circle cx="470" cy="812" r="34" fill="#0B1020"/>
+    <circle cx="479" cy="803" r="9" fill="#F5EFE6" opacity="0.85"/>
+  </g>
+  <text x="400" y="300" font-family="Inter Display, Inter, Helvetica Neue, Arial, sans-serif" font-size="196"
+        font-weight="600" letter-spacing="-6" fill="#F5EFE6">dunebot<tspan fill="#E07A3F">.</tspan></text>
+  <text x="404" y="366" font-family="Inter, Helvetica Neue, Arial, sans-serif" font-size="34"
+        letter-spacing="7" fill="#8C7A63">AGENTS ON THE HORIZON</text>
+</svg>
