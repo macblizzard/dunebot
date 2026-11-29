@@ -511,7 +511,7 @@ private struct HermeyTurnLockScreen: View {
                     // Text-only modifiers first, then the View ones: `tracking`/`kerning` exist on
                     // `Text` and not on the `some View` that `textCase` hands back. No kerning: it
                     // is the brand word that has to start on the column's edge.
-                    Text("Hermey")
+                    Text("Dunebot")
                         .font(.caption2)
                         .fontWeight(.semibold)
                         .textCase(.uppercase)
@@ -554,16 +554,16 @@ private struct HermeyTurnLockScreen: View {
     private var accessibilityLine: String {
         let snippet = state.replySnippet
         let said = snippet.isEmpty ? "" : " \(snippet)"
-        if isStale { return "Hermey. Still waiting on \(botName)." }
+        if isStale { return "Dunebot. Still waiting on \(botName)." }
         let word = HermeyTurnAttributes.ContentState.word(state.phase)
         switch state.phase {
         case .done:
-            return "Hermey. \(word). \(botName): \(state.step).\(said)"
+            return "Dunebot. \(word). \(botName): \(state.step).\(said)"
         // The word is its own sentence because it is the reason he is looking at the phone; the
         // step follows it. `needsYou` and `working` read the same, and stay explicit so a fourth
         // phase cannot be added without this line being considered.
         case .needsYou, .working:
-            return "Hermey. \(word). \(botName): \(state.step)."
+            return "Dunebot. \(word). \(botName): \(state.step)."
         }
     }
 }

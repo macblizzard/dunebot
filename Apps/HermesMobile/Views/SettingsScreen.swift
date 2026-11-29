@@ -661,7 +661,7 @@ struct SettingsScreen: View {
         let version = bundleValue("CFBundleShortVersionString")
         let build = bundleValue("CFBundleVersion")
         let system = UIDevice.current.systemName + " " + UIDevice.current.systemVersion
-        return "Hermey \(version) (build \(build))\n\(system) · host: \(app.hostLabel) · \(app.visibleConnection.label)"
+        return "Dunebot \(version) (build \(build))\n\(system) · host: \(app.hostLabel) · \(app.visibleConnection.label)"
     }
 
     // MARK: About

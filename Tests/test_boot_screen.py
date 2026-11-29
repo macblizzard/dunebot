@@ -67,7 +67,7 @@ class BootScreenExistsInBothShells(unittest.TestCase):
         # The splash has to cover the shell, not sit beside it: the gate is what the WindowGroup
         # returns, and `WorkspaceRoot` is inside it.
         source = read(MAC_APP)
-        window = source.split('WindowGroup("Hermey") {', 1)[1]
+        window = source.split('WindowGroup("Dunebot") {', 1)[1]
         self.assertLess(window.index("LaunchGateView("), window.index("WorkspaceRoot(store: store)"))
 
     def test_both_apps_pass_the_one_fade_constant(self) -> None:

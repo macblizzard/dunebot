@@ -108,7 +108,7 @@ struct HermesMacApp: App {
     }
 
     var body: some Scene {
-        WindowGroup("Hermey") {
+        WindowGroup("Dunebot") {
             // The window root, with the launch screen over it until the app is usable. The gate is
             // `LaunchGateView` (the readiness decision) and the picture is `BootScreen`; the shell
             // underneath is built from the first frame, so the fade uncovers the workspace rather

@@ -144,7 +144,7 @@ final class ComputerPermissions: ObservableObject {
         }
         states[.screenRecording] = ComputerPermissionState(
             granted: granted,
-            note: granted ? nil : "Hermey is not in the list; add it and relaunch the app.")
+            note: granted ? nil : "Dunebot is not in the list; add it and relaunch the app.")
     }
 
     /// A listen-only event tap is the closest thing to a public Input Monitoring probe. If macOS
