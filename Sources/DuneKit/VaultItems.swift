@@ -1,6 +1,6 @@
 import Foundation
 
-/// One saved secret, as both apps see it (`GET /v1/vault`, see `dunebotd/src/vault.rs`).
+/// One saved secret, as both apps see it (`GET /v1/vault`, see `duned/src/vault.rs`).
 ///
 /// This type has **no field for a value**, and that is the whole safety argument: the vault's only
 /// promise is that a value never leaves the host, so the app's copy of a row could not hold one even
@@ -76,7 +76,7 @@ public enum VaultReadError: Error, LocalizedError {
     }
 }
 
-/// The vault's name rule, mirroring `dunebotd/src/secrets.rs` `valid_name`.
+/// The vault's name rule, mirroring `duned/src/secrets.rs` `valid_name`.
 ///
 /// Both the host and the pane check the same pattern, and for different reasons: the host so a name can
 /// never be a path, the pane so a form does not invite a name that will be refused after the value has
@@ -119,7 +119,7 @@ public enum VaultFailure {
             return "The host could not be reached, so the vault is not shown. This is not an empty vault."
         }
         if error is BotAdminUnavailable {
-            return "This host's bridge does not serve the vault yet. Update dunebotd on the host."
+            return "This host's bridge does not serve the vault yet. Update duned on the host."
         }
         if let failure = error as? BridgeBotSessionPointer.Failure {
             switch failure {
@@ -147,7 +147,7 @@ public enum VaultFailure {
         }
         if error is BotAdminUnavailable {
             return "This host's bridge does not serve the vault yet, so nothing was changed. "
-                + "Update dunebotd on the host."
+                + "Update duned on the host."
         }
         if let failure = error as? BridgeBotSessionPointer.Failure {
             switch failure {

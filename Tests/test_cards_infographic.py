@@ -12,7 +12,7 @@ on this box, so this file is the guard for the parts a later tidy-up could quiet
 * a card with no picture still lays out;
 * the bot-facing docs and the repo spec both name the kind.
 
-The behaviour itself is pinned by the Rust cases in `dunebotd/src/cards.rs` and the XCTest cases in
+The behaviour itself is pinned by the Rust cases in `duned/src/cards.rs` and the XCTest cases in
 `Tests/DuneCardsTests/CardKindsTests.swift`, which this file also checks for the load-bearing
 scenarios so they cannot be dropped.
 """

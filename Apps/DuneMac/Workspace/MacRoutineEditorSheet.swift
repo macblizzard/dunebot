@@ -215,7 +215,7 @@ struct MacRoutineEditorSheet: View {
                         }
                 }
                 field("Script path on the host") {
-                    TextField("~/.dunebot/profiles/<bot>/scripts/audit.sh", text: $draft.script)
+                    TextField("~/.dune/profiles/<bot>/scripts/audit.sh", text: $draft.script)
                         .textFieldStyle(.roundedBorder)
                 }
             }

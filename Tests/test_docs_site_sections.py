@@ -15,7 +15,6 @@ import sys
 import tempfile
 import unittest
 
-from _rename_gate import LAYERS_PENDING, layers_still_legacy
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tools" / "site"))
@@ -174,7 +173,6 @@ class TheBuildLeavesTheLandingPageAlone(unittest.TestCase):
                 build_docs.build(out)
             self.assertEqual((out / "index.html").read_text(encoding="utf-8"), landing)
 
-    @unittest.skipIf(layers_still_legacy(), LAYERS_PENDING)
     def test_the_landing_cta_points_at_the_new_page_and_keeps_the_stamp(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             site = pathlib.Path(tmp)

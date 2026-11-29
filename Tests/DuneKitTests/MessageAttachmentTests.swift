@@ -14,7 +14,7 @@ final class MessageAttachmentTests: XCTestCase {
 
     /// A photo uploaded from the phone.
     private let photoMessage = """
-    why does the dunebotd update not work and rolled back?
+    why does the duned update not work and rolled back?
     @image:/root/.dunebot/profiles/cody/images/upload_1v5jm9lm.jpg
     """
 
@@ -43,7 +43,7 @@ final class MessageAttachmentTests: XCTestCase {
         XCTAssertEqual(photo?.kind, .image)
         XCTAssertEqual(photo?.name, "upload_1v5jm9lm.jpg")
         XCTAssertEqual(photo?.path, "/root/.dunebot/profiles/cody/images/upload_1v5jm9lm.jpg")
-        XCTAssertEqual(scan.body, "why does the dunebotd update not work and rolled back?")
+        XCTAssertEqual(scan.body, "why does the duned update not work and rolled back?")
     }
 
     func testAWorkbookFromTheMacIsAFileAttachmentWithItsTypeAndSize() {

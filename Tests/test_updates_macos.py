@@ -36,7 +36,7 @@ PROJECT_TEXT = PROJECT_YML.read_text(encoding="utf-8")
 
 FEED_URL = "https://macblizzard.github.io/dunebot-downloads/appcast.xml"
 # The public half of the one EdDSA keypair. The private half lives outside the tree (CI secret /
-# /etc/dunebot), and rotating this value breaks update trust for every older build.
+# /etc/dune), and rotating this value breaks update trust for every older build.
 PUBLIC_KEY = "ezxgxj3MqbAIuclhB15SoXkIuZzYTkUtKlSB9SeCEGk="
 
 SKIP_DIRS = {".git", ".build", ".venv", "build", "dist", "__pycache__", ".pytest_cache", "node_modules"}

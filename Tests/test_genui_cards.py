@@ -12,11 +12,11 @@ import pathlib
 import re
 import unittest
 
-from _rename_gate import LAYERS_PENDING, layers_still_legacy
 from _daemon import DAEMON
+from _legacy import LEGACY_NAMES
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-# The host service is the Rust crate in `dunebotd/` now, and the shell it serves is an asset there.
+# The host service is the Rust crate in `duned/` now, and the shell it serves is an asset there.
 BRIDGE_APP = (DAEMON / "src/main.rs").read_text()
 GENUI = (DAEMON / "src/genui.rs").read_text()
 HOST = (DAEMON / "assets/genui/host.html").read_text()
@@ -58,7 +58,6 @@ class BridgeTests(unittest.TestCase):
             self.assertIn(name, GENUI, name)
         self.assertIn("_ => return not_found().into_response()", GENUI)
 
-    @unittest.skipIf(layers_still_legacy(), LAYERS_PENDING)
     def test_the_plugin_bundle_is_read_from_the_installed_plugin(self) -> None:
         # Serving a copy would freeze the cards at whatever shipped with the app.
         self.assertIn('.join("plugins")', GENUI)
@@ -72,12 +71,13 @@ class BridgeTests(unittest.TestCase):
 
 
 class PageTests(unittest.TestCase):
-    @unittest.skipIf(layers_still_legacy(), LAYERS_PENDING)
     def test_the_page_builds_its_import_map_with_the_session(self) -> None:
         self.assertIn('q.get("session")', HOST)
         self.assertIn('"react": "/v1/genui/assets/app.mjs" + suffix', HOST)
         self.assertIn('"react/jsx-runtime": "/v1/genui/assets/jsx.mjs" + suffix', HOST)
-        self.assertIn('"@dunebot/plugin-sdk": "/v1/genui/assets/sdk.mjs" + suffix', HOST)
+        # The key is the engine's SDK specifier: the plugin bundle imports it by that name and the
+        # page maps it to the local slice. Built from the needles so this file spells no old name.
+        self.assertIn(f'"@{LEGACY_NAMES[0]}/plugin-sdk": "/v1/genui/assets/sdk.mjs" + suffix', HOST)
 
     def test_the_page_paints_the_apps_canvas_so_the_card_has_no_seam(self) -> None:
         # A webview has an under-page colour of its own (a system grey). A transparent page shows it

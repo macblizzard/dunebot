@@ -2,11 +2,11 @@
 
 The Python bridge used to own this: `Bridge/dune_bridge/agent_skills.py` rendered the template,
 wrote it into every profile and exposed `status()`/`install()` over `/v1/local-computers/skill`.
-That package was removed. The same install now lives in `dunebotd/src/skills.rs` — the templates and
-scripts are `include_str!`/`include_bytes!` from `dunebotd/assets/agent-skills/` — and its behaviour
+That package was removed. The same install now lives in `duned/src/skills.rs` — the templates and
+scripts are `include_str!`/`include_bytes!` from `duned/assets/agent-skills/` — and its behaviour
 (idempotent re-install, a bot's edit kept beside the file as `SKILL.md.previous`, an owner's own
 skill left as `foreign`, the CLI failure holding back only the Mac skill) is covered by that module's
-Rust tests: `cargo test` in `dunebotd/`.
+Rust tests: `cargo test` in `duned/`.
 
 What is left here is what only this repository can check: the CLI the template points at, the audit
 event the install emits, and the app's Computer tab, which still asks for it over the wire.
@@ -27,10 +27,10 @@ class TheSkillIsRenderedForThisHost(unittest.TestCase):
     # Removed with the Python bridge: `test_the_bundled_cli_has_not_drifted_from_the_repo_copy`
     # asserted `Tools/local_computer.py` and the bundled copy were byte-identical (the bridge-era
     # workflow was "edit Tools/, copy it into the package"). They are now two different programs —
-    # the repo copy resolves dunebotd's local bearer and the 8788 default, the bundled one still
-    # defines DEFAULT_BROWSER and the bridge's 8787 — and `dunebotd/src/skills.rs` asserts the bundled
+    # the repo copy resolves duned's local bearer and the 8788 default, the bundled one still
+    # defines DEFAULT_BROWSER and the bridge's 8787 — and `duned/src/skills.rs` asserts the bundled
     # one's shape, so the two cannot be merged here. The drift is reported with this change: a bot
-    # installed by this dunebotd gets the older CLI until the two are reconciled.
+    # installed by this duned gets the older CLI until the two are reconciled.
 
     def test_the_template_carries_the_placeholder_the_renderer_fills(self) -> None:
         # `skills.rs` substitutes this with the host's own CLI path on every install; a template

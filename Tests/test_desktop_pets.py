@@ -498,7 +498,7 @@ class AReplyWhileHeIsAwayHopsAndWaits(unittest.TestCase):
 class NothingElseWasTouched(unittest.TestCase):
     """macOS only: no iOS app, no cards — and the host only where the `ask` route must route it.
 
-    The pet used to be invisible to `dunebotd/` entirely. Fast pet asks changed that by one
+    The pet used to be invisible to `duned/` entirely. Fast pet asks changed that by one
     constant: the balloon's sender is now a routing key in `bot_message.rs`, and the test below
     pins that to being the whole of it.
     """
@@ -563,7 +563,7 @@ class NothingElseWasTouched(unittest.TestCase):
         pet that reads a phone-only type or a host module is the leak this test exists for.
         """
         pets = ROOT / "Apps" / "DuneMac" / "Pets"
-        forbidden = ("Apps/DuneMobile", "DuneMobile", "dunebotd::")
+        forbidden = ("Apps/DuneMobile", "DuneMobile", "duned::")
         offenders = []
         for path in sorted(pets.rglob("*.swift")):
             text = path.read_text(encoding="utf-8", errors="ignore")

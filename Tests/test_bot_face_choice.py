@@ -23,7 +23,7 @@ GALLERY = (UI / "BotIconGallery.swift").read_text(encoding="utf-8")
 IDENTITY = (UI / "BotAvatarIdentity.swift").read_text(encoding="utf-8")
 SHAPES = (UI / "BotAvatarShape.swift").read_text(encoding="utf-8")
 PALETTE = (UI / "BotAvatarPalette.swift").read_text(encoding="utf-8")
-# The host service is the Rust crate in `dunebotd/` now; faces are stored by `bridge_routes.rs`.
+# The host service is the Rust crate in `duned/` now; faces are stored by `bridge_routes.rs`.
 BRIDGE = (DAEMON / "src" / "bridge_routes.rs").read_text(encoding="utf-8")
 HOST_ROUTES = (DAEMON / "src" / "main.rs").read_text(encoding="utf-8")
 IOS_SERVICE = (ROOT / "Apps" / "DuneMobile" / "Views" / "BotIconPicker.swift").read_text(encoding="utf-8")
@@ -111,7 +111,7 @@ class TheGrammarAgreesOnBothSides(unittest.TestCase):
 
     # Removed with the Python bridge: `test_the_bridge_accepts_exactly_the_strings_the_picker_writes`
     # and `test_the_bridge_stores_a_body_and_a_colour_for_an_old_reader` guarded `bot_icons.py`'s
-    # `AVATAR` regex and `split_avatar`. dunebotd stores whatever `avatar` string arrives, without
+    # `AVATAR` regex and `split_avatar`. duned stores whatever `avatar` string arrives, without
     # validating its grammar or splitting it into colour/body for an older reader — a real difference
     # (reported, not hidden), so there is no symbol here to assert against.
 

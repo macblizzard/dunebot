@@ -331,7 +331,7 @@ class TheRoll(unittest.TestCase):
         self.assertIn("await publishSharedSession(created, for: botID)", adopt)
 
     def test_the_bridge_delivers_to_the_pointer_the_roll_publishes(self):
-        """`dunebotd`'s bot-to-bot route aims at `bot_sessions`, so the roll must publish there."""
+        """`duned`'s bot-to-bot route aims at `bot_sessions`, so the roll must publish there."""
         bridge = read(BRIDGE)
         self.assertIn("st.store.get_bot_session(profile)", bridge,
                       "the bridge reads its own stored pointer for a bot")

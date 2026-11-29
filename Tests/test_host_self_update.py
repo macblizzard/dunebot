@@ -10,7 +10,7 @@ Three things have to be true at once and none of them is checkable from either s
   `downloading` / `verifying` / `installing`.
 
 The Swift and Rust sources are read as text. The behaviour itself is tested where it runs: the Rust
-suite (`hermeyd/src/update.rs`, including a fake release server on a loopback port) covers the state
+suite (`duned/src/update.rs`, including a fake release server on a loopback port) covers the state
 machine, the checksum and the install; these assertions cover the wiring between the two languages,
 which neither suite can see.
 """
@@ -23,20 +23,20 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-UPDATE_RS = (ROOT / "hermeyd" / "src" / "update.rs").read_text(encoding="utf-8")
-MAIN_RS = (ROOT / "hermeyd" / "src" / "main.rs").read_text(encoding="utf-8")
-AUDIT_RS = (ROOT / "hermeyd" / "src" / "audit.rs").read_text(encoding="utf-8")
-CARGO = (ROOT / "hermeyd" / "Cargo.toml").read_text(encoding="utf-8")
+UPDATE_RS = (ROOT / "duned" / "src" / "update.rs").read_text(encoding="utf-8")
+MAIN_RS = (ROOT / "duned" / "src" / "main.rs").read_text(encoding="utf-8")
+AUDIT_RS = (ROOT / "duned" / "src" / "audit.rs").read_text(encoding="utf-8")
+CARGO = (ROOT / "duned" / "Cargo.toml").read_text(encoding="utf-8")
 DOCS = (ROOT / "docs" / "DUNED.md").read_text(encoding="utf-8")
 
-KIT = (ROOT / "Sources" / "HermesKit" / "HostUpdate.swift").read_text(encoding="utf-8")
-STATE = (ROOT / "Sources" / "HermesAppKit" / "HostUpdate.swift").read_text(encoding="utf-8")
-MODEL = (ROOT / "Sources" / "HermesAppKit" / "AppModel.swift").read_text(encoding="utf-8")
-ROW = (ROOT / "Sources" / "HermeyUI" / "HostUpdateRow.swift").read_text(encoding="utf-8")
-INBOX = (ROOT / "Sources" / "HermeyUI" / "WaitingBotsInbox.swift").read_text(encoding="utf-8")
-MAC_SIDEBAR = (ROOT / "Apps" / "HermesMac" / "Sidebar" / "BotSidebarView.swift").read_text(encoding="utf-8")
-MAC_ABOUT = (ROOT / "Apps" / "HermesMac" / "Views" / "AboutSettingsTab.swift").read_text(encoding="utf-8")
-IOS_LIST = (ROOT / "Apps" / "HermesMobile" / "Views" / "BotListScreen.swift").read_text(encoding="utf-8")
+KIT = (ROOT / "Sources" / "DuneKit" / "HostUpdate.swift").read_text(encoding="utf-8")
+STATE = (ROOT / "Sources" / "DuneAppKit" / "HostUpdate.swift").read_text(encoding="utf-8")
+MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
+ROW = (ROOT / "Sources" / "DuneUI" / "HostUpdateRow.swift").read_text(encoding="utf-8")
+INBOX = (ROOT / "Sources" / "DuneUI" / "WaitingBotsInbox.swift").read_text(encoding="utf-8")
+MAC_SIDEBAR = (ROOT / "Apps" / "DuneMac" / "Sidebar" / "BotSidebarView.swift").read_text(encoding="utf-8")
+MAC_ABOUT = (ROOT / "Apps" / "DuneMac" / "Views" / "AboutSettingsTab.swift").read_text(encoding="utf-8")
+IOS_LIST = (ROOT / "Apps" / "DuneMobile" / "Views" / "BotListScreen.swift").read_text(encoding="utf-8")
 
 
 def block(source: str, opening: str, closing: str) -> str:
@@ -170,7 +170,7 @@ class TheInstallIsVerifiedAndReversible(unittest.TestCase):
 
     def test_it_never_runs_anything_and_never_touches_the_engine(self) -> None:
         for forbidden in ("std::process::Command", "Command::new", "\"systemctl\"", "engine_home",
-                          "hermes gateway"):
+                          " gateway run"):
             self.assertFalse(forbidden in UPDATE_RS, f"the updater must not reach {forbidden}")
         # The only two places it writes: the binary's own directory and the state dir.
         self.assertIn("self.state_dir.join(STATE_FILE)", UPDATE_RS)
@@ -399,7 +399,7 @@ class TheReleaseTagsDuned(unittest.TestCase):
     def test_the_tag_comes_from_the_manifest_not_a_literal(self) -> None:
         source = self.PATH.read_text()
         body = source.split("def ensure_duned_tag(", 1)[1]
-        self.assertIn('"hermeyd" / "Cargo.toml"', body)
+        self.assertIn('"duned" / "Cargo.toml"', body)
         self.assertIn('tag = f"duned-v{found.group(1)}"', body)
         self.assertNotRegex(body, r'duned-v\d+\.\d+\.\d+')
 

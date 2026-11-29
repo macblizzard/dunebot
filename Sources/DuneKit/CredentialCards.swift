@@ -44,7 +44,7 @@ public struct CredentialCard: Identifiable, Codable, Hashable, Sendable {
     }
 
     /// Field names that are ordinary, visible text. The same list the host masks by
-    /// (`dunebotd/src/secrets.rs`), repeated so an older host still hides an API key rather than
+    /// (`duned/src/secrets.rs`), repeated so an older host still hides an API key rather than
     /// drawing it in the clear.
     public static let plainFields: Set<String> = ["username", "user", "email", "site", "host", "account", "login"]
 

@@ -5,16 +5,16 @@ Reactions used to live in each app's own `@AppStorage`, and the Mac's menu said 
 this file pins the four things that make that true, at the source, because the Swift compiler is
 not on this box:
 
-  * **the route surface** — `/v1/reactions` is mounted on dunebotd's router, behind the same bearer
+  * **the route surface** — `/v1/reactions` is mounted on duned's router, behind the same bearer
     layer as every other `/v1` route, and answers GET (one conversation) and PUT (set or clear);
-  * **the store** — one JSON document in dunebotd's state directory, written atomically and capped,
+  * **the store** — one JSON document in duned's state directory, written atomically and capped,
     so it cannot grow without bound, plus the live frame that reaches the other device;
   * **the key rule** — one shared Swift type, `ReactionKey`, and neither app building the composite
     itself any more (two copies of a key is how they drifted apart in the first place);
   * **the offline fallback** — the unpaired app still writes the device-local document, the paired
     app never does, and neither transcript row reaches for `@AppStorage`.
 
-The behaviour is pinned by the Rust tests in `dunebotd/src/reactions.rs` and `relay.rs`
+The behaviour is pinned by the Rust tests in `duned/src/reactions.rs` and `relay.rs`
 (`cargo test`), and by `Tests/DuneKitTests/ReactionKeyTests.swift` on CI. The names of the Rust
 tests are asserted here so a tidy-up cannot quietly delete them.
 """
@@ -26,16 +26,16 @@ import unittest
 from _daemon import DAEMON
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-DUNEBOTD = DAEMON / "src"
+DUNED = DAEMON / "src"
 KIT = ROOT / "Sources" / "DuneKit"
 APPKIT = ROOT / "Sources" / "DuneAppKit"
 MAC = ROOT / "Apps" / "DuneMac"
 PHONE = ROOT / "Apps" / "DuneMobile"
 
-REACTIONS = (DUNEBOTD / "reactions.rs").read_text()
-MAIN = (DUNEBOTD / "main.rs").read_text()
-RELAY = (DUNEBOTD / "relay.rs").read_text()
-ROUTES = (DUNEBOTD / "routes.rs").read_text()
+REACTIONS = (DUNED / "reactions.rs").read_text()
+MAIN = (DUNED / "main.rs").read_text()
+RELAY = (DUNED / "relay.rs").read_text()
+ROUTES = (DUNED / "routes.rs").read_text()
 
 KEY = (KIT / "Reactions.swift").read_text()
 CLIENT = (KIT / "GatewayClient.swift").read_text()
@@ -64,7 +64,7 @@ def rust_handler(name: str) -> str:
 
 class RouteSurfaceTests(unittest.TestCase):
     def test_the_module_exists_and_is_mounted(self) -> None:
-        self.assertTrue((DUNEBOTD / "reactions.rs").is_file())
+        self.assertTrue((DUNED / "reactions.rs").is_file())
         self.assertIn("mod reactions;", MAIN)
         # One route, two verbs: a read for the conversation and a write for one message.
         self.assertIn('"/v1/reactions"', MAIN)

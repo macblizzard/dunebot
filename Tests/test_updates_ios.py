@@ -52,7 +52,7 @@ class TheCheckerIsSharedAndReadsTheFeed(unittest.TestCase):
     def test_it_reads_the_altstore_source_and_its_fallback(self):
         # The Pages document is the app feed and always current (every publish rewrites it); the
         # release asset cannot be relied on: `/releases/latest` is whichever release GitHub marks
-        # latest, and a `dunebotd-v*` release carries no `altstore.json` asset at all — a 404 that
+        # latest, and a `duned-v*` release carries no `altstore.json` asset at all — a 404 that
         # used to be the primary source, with the real feed never tried.
         self.assertIn("https://macblizzard.github.io/dunebot-downloads/altstore.json", self.source)
         self.assertIn("https://github.com/macblizzard/dunebot/releases/latest/download/altstore.json", self.source)

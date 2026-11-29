@@ -1,4 +1,4 @@
-name: HermesApps
+name: DuneApps
 options:
   bundleIdPrefix: dev.dunebot.app
   createIntermediateGroups: true
@@ -8,7 +8,7 @@ options:
   groupSortPosition: top
 
 packages:
-  HermesApps:
+  DuneApps:
     path: .
   # In-app updates. Sparkle downloads the DMG named by the Pages appcast, verifies its EdDSA
   # signature and swaps the bundle — the app only has to own a controller and offer the verb.
@@ -33,52 +33,52 @@ settings:
     CURRENT_PROJECT_VERSION: "1"
 
 targets:
-  HermesMac:
+  DuneMac:
     type: application
     platform: macOS
     sources:
-      - path: Apps/HermesMac
+      - path: Apps/DuneMac
         excludes:
           - "Resources/novnc/**"
       - path: Apps/Shared/BrandAssets.xcassets
         buildPhase: resources
       # No shader source here. The glass material's MSL is a Swift string in
-      # `Sources/HermeyUI/OpenBotAvatar/Glass` and the process compiles it with Metal itself, because
+      # `Sources/DuneUI/OpenBotAvatar/Glass` and the process compiles it with Metal itself, because
       # a `.metal` file needs Xcode's Metal toolchain component (`xcodebuild -downloadComponent
       # MetalToolchain`) — a 1–2 GB download this machine and CI do not have, and the build failed at
       # that step for it. Nothing in this target builds a `default.metallib`.
       # A folder reference, not a group: noVNC's ES modules import each other by relative path, so
       # the tree must land in the bundle with its shape intact.
-      - path: Apps/HermesMac/Resources/novnc
+      - path: Apps/DuneMac/Resources/novnc
         type: folder
     dependencies:
-      - package: HermesApps
-        product: HermesKit
-      - package: HermesApps
-        product: HermeyUI
-      - package: HermesApps
-        product: HermesRender
-      - package: HermesApps
-        product: HermesAppKit
-      - package: HermesApps
-        product: HermesA2UI
+      - package: DuneApps
+        product: DuneKit
+      - package: DuneApps
+        product: DuneUI
+      - package: DuneApps
+        product: DuneRender
+      - package: DuneApps
+        product: DuneAppKit
+      - package: DuneApps
+        product: DuneA2UI
       # Native agent cards (`card.v1`): the third renderer, after A2UI and before genui.
-      - package: HermesApps
-        product: HermesCards
+      - package: DuneApps
+        product: DuneCards
       # Hands-free voice conversation: the same loop on both platforms (mic capture, VAD,
       # endpointing, TTS playback, teardown), so the shells only wire it to their composer.
-      - package: HermesApps
-        product: HermesVoice
+      - package: DuneApps
+        product: DuneVoice
       # macOS only: iOS cannot replace its own bundle, so the phone's notifier opens a URL instead
-      # (HermesAppKit/Updates). Nothing here reaches the HermesMobile target.
+      # (DuneAppKit/Updates). Nothing here reaches the DuneMobile target.
       - package: Sparkle
         product: Sparkle
     info:
-      path: Apps/HermesMac/Info.plist
+      path: Apps/DuneMac/Info.plist
       properties:
         CFBundleDisplayName: Dunebot
         # The menu bar reads CFBundleName, not the display name: without it the app menu says
-        # "HermesMac" while the Dock says "Dunebot". The target keeps its name — only the words
+        # "DuneMac" while the Dock says "Dunebot". The target keeps its name — only the words
         # a person reads are the brand's.
         CFBundleName: Dunebot
         # Variables, not literals: CI passes CURRENT_PROJECT_VERSION=<run number> so every
@@ -112,12 +112,12 @@ targets:
         # The composer's Photos button opens the system photo picker. The picker runs out of
         # process and reads nothing itself, but the string is the key macOS looks up before it
         # hands a library item over, and its absence is a termination rather than a prompt.
-        # A banner arrives from the relay app (Bark), which can only open a URL. `hermey://bot/<id>`
+        # A banner arrives from the relay app (Bark), which can only open a URL. `dunebot://bot/<id>`
         # is how tapping it lands on the bot that spoke instead of on the list.
         CFBundleURLTypes:
           - CFBundleURLName: dev.dunebot.app.mobile
             CFBundleURLSchemes:
-              - hermey
+              - dunebot
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.dunebot.app.mac
@@ -129,24 +129,24 @@ targets:
         COMBINE_HIDPI_IMAGES: "YES"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
 
-  HermesMacUITests:
+  DuneMacUITests:
     type: bundle.ui-testing
     platform: macOS
     sources:
-      - path: Tests/HermesMacUITests
+      - path: Tests/DuneMacUITests
     dependencies:
-      - target: HermesMac
+      - target: DuneMac
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.dunebot.app.mac.uitests
         GENERATE_INFOPLIST_FILE: YES
-        TEST_TARGET_NAME: HermesMac
+        TEST_TARGET_NAME: DuneMac
 
-  HermesMobile:
+  DuneMobile:
     type: application
     platform: iOS
     sources:
-      - path: Apps/HermesMobile
+      - path: Apps/DuneMobile
         excludes:
           - "Resources/novnc/**"
       # One catalog for both apps: the marks are the same pictures, and a copy per target is how the phone
@@ -156,35 +156,35 @@ targets:
       # No shader source here either (see the Mac target): the MSL ships as a string and is compiled
       # at run time, so neither app builds a metallib.
       # Same reason as the Mac: a folder reference keeps noVNC's relative module imports working.
-      - path: Apps/HermesMobile/Resources/novnc
+      - path: Apps/DuneMobile/Resources/novnc
         type: folder
       # The Live Activity's attributes, compiled into the app as well as the widget so both sides
       # agree on the payload the system is handed.
-      - path: Apps/HermesLiveActivity/HermeyTurnAttributes.swift
+      - path: Apps/DuneLiveActivity/DuneTurnAttributes.swift
     dependencies:
-      - package: HermesApps
-        product: HermesKit
-      - package: HermesApps
-        product: HermeyUI
-      - package: HermesApps
-        product: HermesRender
-      - package: HermesApps
-        product: HermesAppKit
-      - package: HermesApps
-        product: HermesA2UI
+      - package: DuneApps
+        product: DuneKit
+      - package: DuneApps
+        product: DuneUI
+      - package: DuneApps
+        product: DuneRender
+      - package: DuneApps
+        product: DuneAppKit
+      - package: DuneApps
+        product: DuneA2UI
       # Native agent cards (`card.v1`): the third renderer, after A2UI and before genui.
-      - package: HermesApps
-        product: HermesCards
+      - package: DuneApps
+        product: DuneCards
       # Hands-free voice conversation: the same loop on both platforms (mic capture, VAD,
       # endpointing, TTS playback, teardown), so the shells only wire it to their composer.
-      - package: HermesApps
-        product: HermesVoice
+      - package: DuneApps
+        product: DuneVoice
       # Embedded, not just linked: an App Extension that is not copied into the app bundle makes
       # `Activity.request` fail at runtime while the build stays perfectly green.
-      - target: HermesLiveActivity
+      - target: DuneLiveActivity
         embed: true
     info:
-      path: Apps/HermesMobile/Info.plist
+      path: Apps/DuneMobile/Info.plist
       properties:
         CFBundleDisplayName: Dunebot
         CFBundleName: Dunebot
@@ -211,12 +211,12 @@ targets:
         # Both the microphone button (one message, transcribed) and the hands-free conversation
         # read the input device, so the sentence names both.
         NSMicrophoneUsageDescription: "Listen while you talk, so Dunebot can answer out loud and keep listening. Audio is transcribed by your own host and not stored on this device."
-        # A banner arrives from the relay app (Bark), which can only open a URL. `hermey://bot/<id>`
+        # A banner arrives from the relay app (Bark), which can only open a URL. `dunebot://bot/<id>`
         # is how tapping it lands on the bot that spoke instead of on the list.
         CFBundleURLTypes:
           - CFBundleURLName: dev.dunebot.app.mobile
             CFBundleURLSchemes:
-              - hermey
+              - dunebot
         # `canOpenURL("altstore://install?url=…")` answers false for a scheme the app has not
         # declared — that is iOS's rule for "is this app installed" — which would hide the AltStore
         # button on every phone, including the ones that have it. Only the query needs the entry;
@@ -249,49 +249,49 @@ targets:
 
 
   # The widget extension that draws the bot-is-working card and the Dynamic Island.
-  HermesLiveActivity:
+  DuneLiveActivity:
     type: app-extension
     platform: iOS
     sources:
-      - path: Apps/HermesLiveActivity
+      - path: Apps/DuneLiveActivity
         excludes:
           - "Info.plist"
-      # The one table of state words, compiled into the extension as well as into HermesKit. The
-      # extension must not link HermesKit (a widget process has no business loading the networking
+      # The one table of state words, compiled into the extension as well as into DuneKit. The
+      # extension must not link DuneKit (a widget process has no business loading the networking
       # stack), and a second copy of the eight strings is exactly how the pill came to say "Finished"
       # while the list said "Done". One file, both processes.
-      - path: Sources/HermesKit/BotStateWord.swift
-      # The eight activity words the renderer poses — one file of plain enums in HermesKit, the same
+      - path: Sources/DuneKit/BotStateWord.swift
+      # The eight activity words the renderer poses — one file of plain enums in DuneKit, the same
       # one-implementation argument as the state vocabulary above: the face cannot be posed without it.
-      - path: Sources/HermesKit/BotAvatarActivity.swift
-      # The bot's *drawing*, compiled into the extension as well as into `HermeyUI` — the same
+      - path: Sources/DuneKit/BotAvatarActivity.swift
+      # The bot's *drawing*, compiled into the extension as well as into `DuneUI` — the same
       # argument as `BotStateWord.swift` one line up, for the same reason. The card now draws the
       # bot's own face, and a second renderer inside the extension is exactly how the eyes on the
       # Lock Screen come to blink on a different clock from the eyes in the chat header. These are
       # the renderer's own files, unchanged: one implementation, two processes. What is *not* here
       # is the editor (`OpenBotAvatarEditor`), which is inert in a widget and drags the shape
       # picker's catalogue in with it.
-      - path: Sources/HermeyUI/OpenBotAvatar
+      - path: Sources/DuneUI/OpenBotAvatar
         excludes:
           - "OpenBotAvatarEditor.swift"
       # What the drawing needs and the extension would otherwise link the package for: the avatar
       # hash and colour definitions, the eight shipped bodies, the palette they are drawn from, and
       # the library a stored face is resolved through. All Foundation-only — no networking, no
-      # `HermesKit`, no design-system tokens.
-      - path: Sources/HermeyUI/BotAvatarIdentity.swift
-      - path: Sources/HermeyUI/BotAvatarShape.swift
+      # `DuneKit`, no design-system tokens.
+      - path: Sources/DuneUI/BotAvatarIdentity.swift
+      - path: Sources/DuneUI/BotAvatarShape.swift
       # The shape's own vocabulary: path commands and the parser that reads them, the rect and eye
       # pose types, and the motion constants the eight states are paced by. Split across four files in
-      # HermeyUI; the extension needs all four or the renderer compiles against names it cannot see.
-      - path: Sources/HermeyUI/BotAvatarPathParser.swift
-      - path: Sources/HermeyUI/BotAvatarGeometry.swift
-      - path: Sources/HermeyUI/BotAvatarMotion.swift
-      - path: Sources/HermeyUI/BotAvatarPalette.swift
-      - path: Sources/HermeyUI/BotAvatarLibrary.swift
+      # DuneUI; the extension needs all four or the renderer compiles against names it cannot see.
+      - path: Sources/DuneUI/BotAvatarPathParser.swift
+      - path: Sources/DuneUI/BotAvatarGeometry.swift
+      - path: Sources/DuneUI/BotAvatarMotion.swift
+      - path: Sources/DuneUI/BotAvatarPalette.swift
+      - path: Sources/DuneUI/BotAvatarLibrary.swift
       # No BrandAssets: the island is black in both appearances and an asset catalog here would be a
       # second palette to keep in sync for no visible gain.
     info:
-      path: Apps/HermesLiveActivity/Info.plist
+      path: Apps/DuneLiveActivity/Info.plist
       properties:
         CFBundleDisplayName: Dunebot
         NSExtension:
@@ -306,29 +306,29 @@ targets:
         APPLICATION_EXTENSION_API_ONLY: "YES"
         SKIP_INSTALL: "YES"
         # The one condition that keeps the glass shader out of this process. The extension compiles
-        # `Sources/HermeyUI/OpenBotAvatar` — the drawing, so the Lock Screen face blinks on the same
+        # `Sources/DuneUI/OpenBotAvatar` — the drawing, so the Lock Screen face blinks on the same
         # clock as the chat header's — and that folder now holds the shader's source. Under this
-        # condition `HermeyGlassSource.msl` and `HermeyGlassEngine` are not built at all: the widget
+        # condition `DuneGlassSource.msl` and `DuneGlassEngine` are not built at all: the widget
         # carries no MSL text and never compiles a library, and `BotAvatarGlassShader.isAvailable` is
         # false, so every surface in it takes the painted material. Only this target sets it; both
         # apps, the package and CI never see it.
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS: HERMEY_LIVE_ACTIVITY
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: DUNE_LIVE_ACTIVITY
 
 schemes:
-  HermesMac:
+  DuneMac:
     build:
       targets:
-        HermesMac: all
-        HermesMacUITests: [test]
+        DuneMac: all
+        DuneMacUITests: [test]
     run:
       config: Debug
     test:
       config: Debug
       targets:
-        - HermesMacUITests
-  HermesMobile:
+        - DuneMacUITests
+  DuneMobile:
     build:
       targets:
-        HermesMobile: all
+        DuneMobile: all
     run:
       config: Debug

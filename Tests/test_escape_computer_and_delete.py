@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import unittest
 
-from _rename_gate import LAYERS_PENDING, layers_still_legacy
 from pathlib import Path
 from _daemon import DAEMON
 
@@ -287,7 +286,7 @@ class ABotHasItsOwnNotes(unittest.TestCase):
         self.assertIn("bot_docs::notes_get", routes)
         self.assertIn("bot_docs::notes_put", routes)
         # Written beside the target and renamed: a lost wire must not leave half a note. (The
-        # bridge's 64 000-char ceiling did not come across; dunebotd's only bound is the body limit,
+        # bridge's 64 000-char ceiling did not come across; duned's only bound is the body limit,
         # which is reported with this change.)
         self.assertIn('dir.join(".NOTES.md.tmp")', self.ROUTES)
         self.assertIn("std::fs::rename", self.ROUTES)
@@ -321,7 +320,6 @@ class BannersArriveWhileTheAppIsShut(unittest.TestCase):
         for route in ('"/v1/push/register"', '"/v1/push/presence"', '"/v1/push/test"'):
             self.assertIn(route, self.ROUTES, route)
 
-    @unittest.skipIf(layers_still_legacy(), LAYERS_PENDING)
     def test_a_banner_opens_the_bot_that_spoke(self) -> None:
         self.assertIn('format!("dunebot://bot/{profile}")', self.PUSH)
         self.assertIn("CFBundleURLSchemes:\n              - dunebot", self.PLIST)
@@ -368,7 +366,7 @@ class BannersArriveWhileTheAppIsShut(unittest.TestCase):
         # A bot-to-bot message is the opposite case: its reply is what a banner is for.
         self.assertIn('set_push_prompt(profile, "program")', bot)
         # NOTE: in the bridge the relay recorded `prompt.submit` as a *human* prompt
-        # (`proxy.py` -> `set_push_prompt(profile, "human")`). dunebotd never writes that value, so
+        # (`proxy.py` -> `set_push_prompt(profile, "human")`). duned never writes that value, so
         # the "human" branch above is currently unreachable from a device prompt — reported with
         # this change rather than asserted as working.
 

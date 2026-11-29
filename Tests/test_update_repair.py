@@ -4,17 +4,17 @@ The audit of 2026-11-27 (`docs/SECURITY_TASKS.md`, updates machinery) found four
 compile or unit test caught, because each lives in the *order* of two steps that are both individually
 correct:
 
-1. the iOS feed was read from `releases/latest/download/altstore.json` first, and a `dunebotd-v*`
+1. the iOS feed was read from `releases/latest/download/altstore.json` first, and a `duned-v*`
    release being `latest` made that a 404 whose only fallback named a `.dmg` — so the phone said
    "not installable here" while the correct Pages document was never tried;
 2. the host update row's "Try again" was dead code: `refused`/`timedOut` settle the row, so the
    retry POSTed (and the host did install), then discarded the ack and kept saying "Update failed";
 3. a manual "Check now" landing on an in-flight launch check was folded into it with the launch
    check's own presentation, so the card it offered was queued behind the Settings sheet;
-4. `dunebotd`'s install swapped the binary and *then* wrote `update-state.json`, so a failed state
+4. `duned`'s install swapped the binary and *then* wrote `update-state.json`, so a failed state
    write left a new binary on disk with no rollback record.
 
-Swift does not build on this host; the Rust side has its own suite (`dunebotd`), which carries the
+Swift does not build on this host; the Rust side has its own suite (`duned`), which carries the
 behavioural proof of #4. These checks pin the source of both.
 """
 
@@ -46,7 +46,7 @@ def block(source: str, start: str, end: str) -> str:
 
 class TheFeedOrderPutsThePagesDocumentFirst(unittest.TestCase):
     """`/releases/latest` is whichever release GitHub marks latest, and every publish also cuts a
-    `dunebotd-v*` release — one with no `altstore.json` asset at all. So the release URL that used to
+    `duned-v*` release — one with no `altstore.json` asset at all. So the release URL that used to
     be the primary source was a 404 more often than not, and the only fallback (`mac.json`) names a
     `.dmg` the iOS check refuses: the phone concluded "not installable here" without ever reading
     the Pages document that is always the app feed."""

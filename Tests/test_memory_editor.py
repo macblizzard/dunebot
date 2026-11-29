@@ -19,7 +19,7 @@ pane now writes, and these guards pin the five ways that can go wrong:
 
 Static checks over the Rust and the Swift, in the style `test_vault_pane.py` and `test_vault_edit.py`
 established: they fail at the moment the mistake is written. The behavioural side is Rust tests in
-`dunebotd/src/bot_docs.rs` (the refusal codes, the inode that moves, the mode that does not, the file
+`duned/src/bot_docs.rs` (the refusal codes, the inode that moves, the mode that does not, the file
 that is never created for a name off the list); these pin the shape that makes it possible.
 """
 
@@ -31,11 +31,11 @@ import unittest
 from test_vault_pane import ROOT, block, code, module_code
 from _daemon import DAEMON
 
-DUNEBOTD = DAEMON / "src"
-BOT_DOCS_RAW = (DUNEBOTD / "bot_docs.rs").read_text(encoding="utf-8")
+DUNED = DAEMON / "src"
+BOT_DOCS_RAW = (DUNED / "bot_docs.rs").read_text(encoding="utf-8")
 BOT_DOCS = code(BOT_DOCS_RAW)
 BOT_DOCS_SHIPPED = module_code(BOT_DOCS_RAW)
-MAIN_RS = code((DUNEBOTD / "main.rs").read_text(encoding="utf-8"))
+MAIN_RS = code((DUNED / "main.rs").read_text(encoding="utf-8"))
 
 KIT = ROOT / "Sources" / "DuneKit"
 MEMORY_KIT = code((KIT / "BotMemory.swift").read_text(encoding="utf-8"))

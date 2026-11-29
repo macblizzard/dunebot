@@ -5,7 +5,7 @@ editor, `model.requestRename`, `GroupChatViews.consumeRenameSignal`, `AppModel.r
 updated the list optimistically) — but the client's protocol default for `renameRoom` was `{}`, an empty
 body. So the editor closed, the row kept its old name, and no RPC was ever sent.
 
-The host was never the problem: `dunebotd` has `POST /v1/rooms/{room_id}/rename` (rooms.rs) which validates
+The host was never the problem: `duned` has `POST /v1/rooms/{room_id}/rename` (rooms.rs) which validates
 the name and calls the engine's `groups.rename`. This file keeps the last link honest.
 """
 

@@ -19,7 +19,7 @@ final class TranscriptClampTests: XCTestCase {
         var index = 0
         while index < spans {
             text += "The `display_order` of `live_message_count` in `messages` is raised by "
-            text += "`cargo test --bin dunebotd` and read by `test_the_per_chat_cap_is_raised` at "
+            text += "`cargo test --bin duned` and read by `test_the_per_chat_cap_is_raised` at "
             text += "`Sources/DuneKit/GatewayClient.swift:\(index)`, as before.\n"
             index += 4
         }

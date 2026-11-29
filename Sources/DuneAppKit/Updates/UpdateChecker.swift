@@ -112,13 +112,13 @@ public final class UpdateChecker: ObservableObject {
     ///
     /// This is the app feed and it is always current: every publish rewrites this one file, from one
     /// measurement. It is tried first because the release asset it once pointed at cannot be: GitHub
-    /// marks *whichever* release is newest as `latest`, every publish also cuts a `dunebotd-v*`
+    /// marks *whichever* release is newest as `latest`, every publish also cuts a `duned-v*`
     /// release for the host, and that release carries no `altstore.json` asset at all — so `latest`
     /// frequently answered 404 and the real feed was never tried.
     public static let sourceURL = URL(string: "https://macblizzard.github.io/dunebot-downloads/altstore.json")
 
     /// The release asset, kept as a fallback. It is the same document when the newest release *is*
-    /// an app release; when a `dunebotd-v*` release is `latest` it answers 404 and the check moves on.
+    /// an app release; when a `duned-v*` release is `latest` it answers 404 and the check moves on.
     public static let releaseSourceURL = URL(string: "https://github.com/macblizzard/dunebot/releases/latest/download/altstore.json")
 
     /// The notifier feed, last. Both documents are written by one publish from one measurement, so

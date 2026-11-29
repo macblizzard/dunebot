@@ -31,7 +31,7 @@ public struct BotMemoryDocument: Hashable, Sendable, Identifiable {
 
     /// The two documents a bot's memory can be: an allow-list, never a path.
     ///
-    /// The host refuses any other name with a 422 naming these two (`DOCUMENTS` in dunebotd's
+    /// The host refuses any other name with a 422 naming these two (`DOCUMENTS` in duned's
     /// `bot_docs.rs`). The app keeps the same list so it cannot build a request it already knows the
     /// host will refuse, and so a name that arrived from somewhere else is never joined into a path.
     public static let allowedNames = ["MEMORY.md", "USER.md"]
@@ -147,7 +147,7 @@ public enum MemoryBudget {
     /// The separator the runtime joins entries with (`ENTRY_DELIMITER`).
     public static let entryDelimiter = "\n§\n"
 
-    /// The largest document the host will accept, in bytes (`MAX_DOCUMENT_BYTES` in dunebotd).
+    /// The largest document the host will accept, in bytes (`MAX_DOCUMENT_BYTES` in duned).
     public static let maxBytes = 256 * 1024
 
     /// The characters the runtime would count in `text`: each entry trimmed, empties dropped, rejoined.
@@ -187,7 +187,7 @@ public enum MemoryFailure {
         }
         if error is BotAdminUnavailable {
             return "This host's bridge does not edit memory yet, so nothing was changed. "
-                + "Update dunebotd on the host."
+                + "Update duned on the host."
         }
         if let failure = error as? BridgeBotSessionPointer.Failure {
             switch failure {

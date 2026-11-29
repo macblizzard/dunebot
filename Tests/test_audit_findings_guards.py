@@ -69,7 +69,7 @@ class PlaintextSockets(unittest.TestCase):
     """`ws` only ever to this machine; anything else is upgraded, and the rewrite is one way."""
 
     def setUp(self) -> None:
-        self.pairing = read("Apps", "HermesMac", "Pairing", "PairingAddress.swift")
+        self.pairing = read("Apps", "DuneMac", "Pairing", "PairingAddress.swift")
 
     def test_parse_upgrades_a_remote_plaintext_url(self) -> None:
         body = self.pairing.split("static func parse(", 1)[1]
@@ -87,14 +87,14 @@ class PlaintextSockets(unittest.TestCase):
         self.assertNotIn("?? text", self.pairing)
 
     def test_the_predicate_has_one_definition(self) -> None:
-        self.assertTrue((ROOT / "Sources" / "HermesKit" / "LoopbackHost.swift").is_file())
+        self.assertTrue((ROOT / "Sources" / "DuneKit" / "LoopbackHost.swift").is_file())
         # The list it replaced, which got `[::1]` wrong because URLComponents returns `::1`.
         self.assertNotIn('["127.0.0.1", "localhost", "[::1]"]', self.pairing)
         self.assertIn("LoopbackHost.isLoopback(host)", self.pairing)
 
     def test_the_apps_do_not_derive_a_plaintext_socket_for_a_remote_host(self) -> None:
-        bridge = read("Apps", "HermesMobile", "Networking", "BridgeService.swift")
-        display = read("Sources", "HermesKit", "BotComputer.swift")
+        bridge = read("Apps", "DuneMobile", "Networking", "BridgeService.swift")
+        display = read("Sources", "DuneKit", "BotComputer.swift")
         for source, name in ((bridge, "BridgeService"), (display, "BotComputer")):
             self.assertIn("LoopbackHost.isLoopback(components.host)", source, name)
             self.assertIn('plaintext ? "ws" : "wss"', source, name)
@@ -183,7 +183,7 @@ class Allowlists(unittest.TestCase):
         # one goes untriaged.
         self.assertIn("SUPublicEDKey: ezxgxj3MqbAIuclhB15SoXkIuZzYTkUtKlSB9SeCEGk=", read("project.yml"))
         self.assertIn('disabledKey = "a2ui.surfaces.disabled"',
-                      read("Sources", "HermesA2UI", "A2UISurfaceSettings.swift"))
+                      read("Sources", "DuneA2UI", "A2UISurfaceSettings.swift"))
 
     def test_osv_ignores_the_unmaintained_advisory_with_a_reason_and_a_date(self) -> None:
         config = read("osv-scanner.toml")
@@ -197,7 +197,7 @@ class Allowlists(unittest.TestCase):
         self.assertIn("[bandit]", config)
         self.assertIn("exclude = ", config)
         self.assertIn("*/Tests/*", config)
-        self.assertIn("*/hermeyd/assets/agent-skills/*", config)
+        self.assertIn("*/duned/assets/agent-skills/*", config)
         # `skips` would switch a check off for every file, which is what the path list avoids.
         self.assertNotIn("skips", config)
         self.assertNotIn("exclude_dirs", config)  # the ini key is `exclude`; the other is ignored

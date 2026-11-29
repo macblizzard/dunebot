@@ -6,8 +6,8 @@ bot draws on — the instruction ships **inside the host service** and is render
 a fresh install has it without anybody copying files.
 
 The Python bridge used to own this. Since the bridge was removed, the templates live in
-`dunebotd/assets/agent-skills/` and are embedded into the binary by `dunebotd/src/skills.rs`; the
-installer half is covered by that module's own Rust tests (`cargo test` in `dunebotd/`).
+`duned/assets/agent-skills/` and are embedded into the binary by `duned/src/skills.rs`; the
+installer half is covered by that module's own Rust tests (`cargo test` in `duned/`).
 
 This file pins the mechanism rather than one skill's wording:
 
@@ -18,9 +18,9 @@ This file pins the mechanism rather than one skill's wording:
 """
 
 import pathlib
+import re
 import unittest
 
-from _rename_gate import LAYERS_PENDING, layers_still_legacy
 from _daemon import DAEMON
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -67,12 +67,15 @@ class EveryTemplateIsLoadable(unittest.TestCase):
                 description = line.split(":", 1)[1].strip().strip('"')
                 self.assertLessEqual(len(description), 60, description)
 
-    @unittest.skipIf(layers_still_legacy(), LAYERS_PENDING)
     def test_ours_to_update(self) -> None:
         """Without the marker an update is refused as `foreign` and users keep old instructions."""
+        # Read from the daemon, not repeated here: the marker the host writes and the marker the
+        # skills carry have to be one string, and a second copy is how they drift.
+        marker = re.search(r'MANAGED_MARKER: &str = "([^"]+)"', SKILLS_RS)
+        self.assertIsNotNone(marker, "skills.rs no longer defines MANAGED_MARKER")
         for skill in sorted(BUNDLE.glob("*/SKILL.md")):
             with self.subTest(skill=skill.parent.name):
-                self.assertIn("managed_by: dunebot-bridge", skill.read_text(encoding="utf-8"))
+                self.assertIn(marker.group(1), skill.read_text(encoding="utf-8"))
 
 
 class TheDesktopSkillSaysTheThingsThatWentWrong(unittest.TestCase):
@@ -109,7 +112,7 @@ class TheyAreSeparateCapabilities(unittest.TestCase):
     and a desktop instruction is useless where a bot needs to run `xcodebuild`.
 
     The installer half ("a CLI failure still installs the desktop skill", `needs_cli`) moved to
-    `dunebotd/src/skills.rs`, which has its own tests — `without_the_cli_only_the_skill_that_needs_it`
+    `duned/src/skills.rs`, which has its own tests — `without_the_cli_only_the_skill_that_needs_it`
     `_is_held_back` and `scripts_land_executable_beside_the_cli_and_render_their_path`.
     """
 
@@ -123,7 +126,7 @@ SHARED = pathlib.Path("/root/.dunebot/shared/skills")
 
 
 class TheCardsPolicyIsOneText(unittest.TestCase):
-    """Owner, 2026-11-25: "all bots always use cards wherever possible… make sure that our dunebotd
+    """Owner, 2026-11-25: "all bots always use cards wherever possible… make sure that our duned
     installation should cover all of these by default."
 
     The policy is written once, in the fleet's shared skills, and mirrored into the bundle so a fresh

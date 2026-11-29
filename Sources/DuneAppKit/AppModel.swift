@@ -4435,7 +4435,7 @@ public final class AppModel: ObservableObject {
                        + "Previous conversations, \(created) is the bot's chat now",
                        level: .info, category: "session")
         // The pane moves to the fresh conversation, and the two pointers this device owns are
-        // written with it: the local key and the bridge's row (`dunebotd` delivers bot-to-bot
+        // written with it: the local key and the bridge's row (`duned` delivers bot-to-bot
         // messages to `bot_sessions.stored_session_id`, so a stale row there would keep aiming
         // them at the archived conversation). `adoptCreated` does all three — store the key, mark
         // the draft, select it, publish — exactly as a brand-new Bot Chat is opened. Until the

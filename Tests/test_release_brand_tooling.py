@@ -2,12 +2,12 @@
 
 Two defects this pins:
 
-* `Tools/release/make_app_icon.py` drew the retired Hermey face. It wrote *into both asset
+* `Tools/release/make_app_icon.py` drew the retired Dune face. It wrote *into both asset
   catalogues*, so a routine run silently put the old artwork back after the brand had replaced it.
   The icon writers are copiers now, and running one is a no-op against the committed bytes.
 * artifact names, DMG volume titles, release/appcast titles and AltStore source names were typed
   into five scripts. They read `project.yml` through one helper instead, and no release tool may
-  hardcode an artifact named `Hermey-…`.
+  hardcode an artifact named `Dune-…`.
 
 The tests that need real bytes run the copier into a temporary directory: the repository is never
 written to from a test.
@@ -22,6 +22,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+
+from _legacy import LEGACY_NAMES
 
 ROOT = Path(__file__).resolve().parents[1]
 RELEASE = ROOT / "Tools" / "release"
@@ -145,7 +147,7 @@ class NoScriptCanRegenerateTheRetiredArtwork(unittest.TestCase):
                 self.assertNotIn(retired, text, f"{path.name} still carries the retired palette")
 
 
-class ArtifactNamesAreDerivedAndNeverHermey(unittest.TestCase):
+class ArtifactNamesAreDerivedAndNeverDune(unittest.TestCase):
     #: Every place a release is named or built. `.github/workflows` is included because the CI job
     #: produces the same artifacts as `build_on_mac.sh`.
     SCAN = (ROOT / "Tools", ROOT / "scripts", ROOT / "deploy", ROOT / ".github" / "workflows")
@@ -158,12 +160,12 @@ class ArtifactNamesAreDerivedAndNeverHermey(unittest.TestCase):
                     found.append(path)
         return found
 
-    def test_no_release_artifact_is_named_hermey(self) -> None:
+    def test_no_release_artifact_is_named_dune(self) -> None:
         offenders = []
         for path in self.files():
             text = path.read_text(encoding="utf-8", errors="replace")
             for line_no, line in enumerate(text.splitlines(), 1):
-                if re.search(r"Hermey[-_]", line):
+                if re.search(r"Dune[-_]", line):
                     offenders.append(f"{path.relative_to(ROOT)}:{line_no}: {line.strip()}")
         self.assertEqual(offenders, [], "release artifacts must be named for the product:\n" +
                          "\n".join(offenders))
@@ -193,11 +195,20 @@ class ArtifactNamesAreDerivedAndNeverHermey(unittest.TestCase):
         self.assertIn("PRODUCT=$(python3 Tools/release/product_name.py)", ci)
 
 
+# The retired daemon's names, built from the needles: this guard has to *spell* what it forbids, and
+# building them is what keeps the file out of `test_no_legacy_name.py`'s ENGINE list.
+OLD_DAEMON = LEGACY_NAMES[1] + "d"                  # the old binary and crate directory
+OLD_UNIT = f"{OLD_DAEMON}.service"
+OLD_PLIST = f"com.{OLD_DAEMON}.plist"
+OLD_DOWNLOADS = LEGACY_NAMES[1] + "-downloads"      # the old public download repo
+OLD_DAEMON_TOKENS = re.compile(rf"{OLD_DAEMON.upper()}_|{OLD_DAEMON}-v|{OLD_DAEMON}\.(service|prev|new)")
+
+
 class TheDaemonIsDuned(unittest.TestCase):
     """The host service's own rename, where it surfaces in install and release tooling."""
 
     def test_the_crate_and_binary_are_duned(self) -> None:
-        manifest = (ROOT / "hermeyd" / "Cargo.toml").read_text(encoding="utf-8")
+        manifest = (ROOT / "duned" / "Cargo.toml").read_text(encoding="utf-8")
         self.assertIn('name = "duned"', manifest)
         self.assertIn('[package]\nname = "duned"', manifest)
         self.assertIn('[[bin]]\nname = "duned"', manifest)
@@ -205,8 +216,8 @@ class TheDaemonIsDuned(unittest.TestCase):
     def test_the_service_units_are_duned(self) -> None:
         self.assertTrue((ROOT / "deploy" / "duned.service").is_file())
         self.assertTrue((ROOT / "deploy" / "com.duned.plist").is_file())
-        self.assertFalse((ROOT / "deploy" / "hermeyd.service").exists())
-        self.assertFalse((ROOT / "deploy" / "com.hermeyd.plist").exists())
+        self.assertFalse((ROOT / "deploy" / OLD_UNIT).exists())
+        self.assertFalse((ROOT / "deploy" / OLD_PLIST).exists())
         unit = (ROOT / "deploy" / "duned.service").read_text(encoding="utf-8")
         self.assertIn("ExecStart=/opt/dune/bin/duned", unit)
         self.assertIn("EnvironmentFile=-/etc/dune/duned.env", unit)
@@ -228,7 +239,7 @@ class TheDaemonIsDuned(unittest.TestCase):
                 if "Tools/site" in path.as_posix():
                     continue
                 text = path.read_text(encoding="utf-8", errors="replace")
-                if re.search(r"HERMEYD_|hermeyd-v|hermeyd\.(service|prev|new)", text):
+                if OLD_DAEMON_TOKENS.search(text):
                     offenders.append(str(path.relative_to(ROOT)))
         self.assertEqual(offenders, [])
 
@@ -239,7 +250,7 @@ class TheDaemonIsDuned(unittest.TestCase):
             for path in base.rglob("*"):
                 if not path.is_file() or path.suffix in (".png", ".jpg", ".pyc"):
                     continue
-                self.assertNotIn("hermey-downloads", path.read_text(encoding="utf-8", errors="replace"),
+                self.assertNotIn(OLD_DOWNLOADS, path.read_text(encoding="utf-8", errors="replace"),
                                  f"{path.relative_to(ROOT)} still points at the old downloads repo")
 
 

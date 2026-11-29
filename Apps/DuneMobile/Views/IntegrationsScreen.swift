@@ -38,7 +38,7 @@ struct IntegrationsScreen: View {
 
                 if let state {
                     if !state.configured {
-                        Text("No Composio key on this host yet. Add one in /etc/dunebot/composio.key, then pull to refresh.")
+                        Text("No Composio key on this host yet. Add one in /etc/dune/composio.key, then pull to refresh.")
                             .font(.caption)
                             .foregroundStyle(.orange)
                             .frame(maxWidth: .infinity, alignment: .leading)

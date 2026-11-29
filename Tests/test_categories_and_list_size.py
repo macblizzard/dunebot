@@ -16,7 +16,7 @@ from pathlib import Path
 from _daemon import DAEMON
 
 ROOT = Path(__file__).resolve().parents[1]
-# The host service is the Rust crate in `dunebotd/` now; categories are a document there.
+# The host service is the Rust crate in `duned/` now; categories are a document there.
 BRIDGE = DAEMON / "src" / "bridge_routes.rs"
 APP_PY = (DAEMON / "src" / "main.rs").read_text(encoding="utf-8")
 GROUPING = (ROOT / "Sources" / "DuneAppKit" / "BotGrouping.swift").read_text(encoding="utf-8")
@@ -34,7 +34,7 @@ MAC_STORE = (ROOT / "Apps" / "DuneMac" / "Workspace" / "WorkspaceStore.swift").r
 class TheHostOwnsTheGroups(unittest.TestCase):
     def test_the_routes_exist_and_are_mounted(self) -> None:
         # Retargeted from `dune_bridge/bot_categories.py` (deleted with the Python bridge):
-        # dunebotd mounts each verb explicitly on one path.
+        # duned mounts each verb explicitly on one path.
         source = BRIDGE.read_text(encoding="utf-8")
         for handler in ("get_categories", "post_categories", "patch_category",
                         "delete_category", "put_bot_category", "put_category_order"):
@@ -45,7 +45,7 @@ class TheHostOwnsTheGroups(unittest.TestCase):
 
     # Removed with the Python bridge: `test_every_mutation_is_one_locked_read_modify_write`
     # guarded `bot_categories.py`'s file lock (`_lock_for(path)` / `mutate(runtime, change)`) and
-    # `test_last_write_wins_is_the_documented_rule` guarded its docstring. dunebotd has no file to
+    # `test_last_write_wins_is_the_documented_rule` guarded its docstring. duned has no file to
     # lock: the document is a row in the service's SQLite store, read and written under one
     # connection, so the race those tests existed for cannot take that shape. Nothing in this
     # repository can assert it without inventing a symbol.
@@ -79,7 +79,7 @@ class TheHostOwnsTheGroups(unittest.TestCase):
         self.assertNotIn("remove_dir_all", body)
 
     # Removed with the Python bridge: `test_the_file_lives_beside_the_bridge_database` pinned
-    # `bot-categories.json` next to the bridge's SQLite file. dunebotd keeps the same document in its
+    # `bot-categories.json` next to the bridge's SQLite file. duned keeps the same document in its
     # own `documents` table (`DOC_CATEGORIES`), so there is no second file to point at.
 
     def test_the_client_speaks_all_five_verbs(self) -> None:

@@ -1,13 +1,13 @@
 """The Vault pane: names on screen, values nowhere.
 
-The host learned to keep secrets in 0.8.2/0.8.3 (`dunebotd/src/secrets.rs`), and the owner asked to see
+The host learned to keep secrets in 0.8.2/0.8.3 (`duned/src/secrets.rs`), and the owner asked to see
 them — add, list, delete — from the Mac's and the phone's Settings. The whole point of a vault is that a
 value goes in once and never comes out, so the pane is the easiest place in the app to break that
 promise: one `value` in a response, one "reveal" button, one local decoder that "just needs the text".
 
 These are static checks over the Rust and Swift sources. They are cheap, and each one fails at the moment
 the mistake is made rather than after an app build and a manual look at a pane nobody screenshots. The
-Rust tests in `dunebotd/src/vault.rs` prove the routes behave; these prove the shape that makes the
+Rust tests in `duned/src/vault.rs` prove the routes behave; these prove the shape that makes the
 behaviour possible.
 
 Comment stripping matters here more than usual: this feature is *about* not showing values, so a file is
@@ -22,11 +22,11 @@ import unittest
 from _daemon import DAEMON
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-DUNEBOTD = DAEMON / "src"
-VAULT_RS = (DUNEBOTD / "vault.rs").read_text(encoding="utf-8")
-SECRETS_RS = (DUNEBOTD / "secrets.rs").read_text(encoding="utf-8")
-CREDENTIALS_RS = (DUNEBOTD / "credentials.rs").read_text(encoding="utf-8")
-MAIN_RS = (DUNEBOTD / "main.rs").read_text(encoding="utf-8")
+DUNED = DAEMON / "src"
+VAULT_RS = (DUNED / "vault.rs").read_text(encoding="utf-8")
+SECRETS_RS = (DUNED / "secrets.rs").read_text(encoding="utf-8")
+CREDENTIALS_RS = (DUNED / "credentials.rs").read_text(encoding="utf-8")
+MAIN_RS = (DUNED / "main.rs").read_text(encoding="utf-8")
 SHARED = (ROOT / "Sources" / "DuneKit" / "VaultItems.swift").read_text(encoding="utf-8")
 POINTER = (ROOT / "Sources" / "DuneKit" / "EndlessSessionPointer.swift").read_text(encoding="utf-8")
 APP_MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")

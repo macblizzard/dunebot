@@ -1,7 +1,7 @@
 """The reaction round trip over the real routes, on a real service, with two devices.
 
 `test_reaction_sync.py` reads the Rust and Swift sources; this file starts the built service
-(`dunebotd/target/debug/dunebotd`, `cargo build --bin dunebotd`) in a throwaway home and drives it the
+(`duned/target/debug/duned`, `cargo build --bin duned`) in a throwaway home and drives it the
 way the two apps do — pair, open the app socket, `PUT /v1/reactions`, `GET /v1/reactions` — so the
 claim "a reaction made on one device appears on the other" is checked against a running host rather
 than against a source file.
@@ -24,7 +24,7 @@ import unittest
 from _daemon import DAEMON
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-BINARY = DAEMON / "target" / "debug" / "dunebotd"
+BINARY = DAEMON / "target" / "debug" / "duned"
 
 BOT = "cody"
 SESSION = "20261125_101500_ab12cd"
@@ -56,14 +56,14 @@ def wait_for(url: str, timeout: float = 20.0) -> None:
     raise AssertionError(f"{url} never answered")
 
 
-@unittest.skipUnless(BINARY.is_file(), "dunebotd is not built (cargo build --bin dunebotd)")
+@unittest.skipUnless(BINARY.is_file(), "duned is not built (cargo build --bin duned)")
 @unittest.skipUnless(HAVE_WEBSOCKETS, "the websockets package is needed for the two app sockets")
 class ReactionRouteLiveTests(unittest.TestCase):
     """One service, two paired devices, one message."""
 
     def setUp(self) -> None:
         import tempfile
-        self.home = tempfile.mkdtemp(prefix="dunebotd-reactions-live-")
+        self.home = tempfile.mkdtemp(prefix="duned-reactions-live-")
         self.port = free_port()
         self.engine_port = free_port()
         self.base = f"http://127.0.0.1:{self.port}"
@@ -71,9 +71,9 @@ class ReactionRouteLiveTests(unittest.TestCase):
             [sys.executable, str(pathlib.Path(__file__).with_name("_stub_engine.py")),
              str(self.engine_port)],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        env = {"DUNEBOTD_HOME": self.home, "DUNEBOTD_PORT": str(self.port),
-               "DUNEBOTD_BIND": "127.0.0.1", "DUNEBOTD_BROWSER_PORT": str(free_port()),
-               "DUNEBOTD_ENGINE_WS": f"ws://127.0.0.1:{self.engine_port}/api/ws",
+        env = {"DUNED_HOME": self.home, "DUNED_PORT": str(self.port),
+               "DUNED_BIND": "127.0.0.1", "DUNED_BROWSER_PORT": str(free_port()),
+               "DUNED_ENGINE_WS": f"ws://127.0.0.1:{self.engine_port}/api/ws",
                "PATH": "/usr/bin:/bin"}
         self.service = subprocess.Popen([str(BINARY)], env=env,
                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

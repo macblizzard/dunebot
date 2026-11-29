@@ -55,7 +55,7 @@ class AuditHardening(unittest.TestCase):
 
     def test_host_registration_is_per_device_and_revoke_is_socket_scoped(self) -> None:
         # Retargeted from `dune_bridge/local_computers.py` (deleted with the Python bridge):
-        # dunebotd's Registry keys one live Mac per device id and drops its sender on revoke, which
+        # duned's Registry keys one live Mac per device id and drops its sender on revoke, which
         # is what closes the socket (4403) instead of leaving a half-removed entry behind.
         module = (DAEMON / "src" / "local_computers.rs").read_text()
         self.assertIn("computers: Mutex<HashMap<String, Computer>>", module)
@@ -79,7 +79,7 @@ class AuditHardening(unittest.TestCase):
 
     def test_bot_admin_archives_before_it_deletes_and_caps_the_archives(self) -> None:
         # Retargeted from `dune_bridge/bot_admin.py`: the Python state lock and its `partial`
-        # outcome have no equivalent here (dunebotd never holds a shared file lock — the archive is
+        # outcome have no equivalent here (duned never holds a shared file lock — the archive is
         # built in a temp file and renamed), but the property the test was for — an archive that
         # did not land refuses the delete, and archives cannot pile up — is kept.
         module = (DAEMON / "src" / "bot_admin.rs").read_text()

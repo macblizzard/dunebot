@@ -116,16 +116,16 @@ class VersionedDiskImage(unittest.TestCase):
 
 class OneDirectory(unittest.TestCase):
     def test_the_server_default_is_the_served_directory(self) -> None:
-        # `/srv/hermey-dist` was a second copy nobody served; it is not referenced anywhere now.
-        self.assertIn('default="/srv/hermes-apps-dist"', SERVE)
-        self.assertNotIn("/srv/hermey-dist", SERVE)
+        # `/srv/dune-dist` was a second copy nobody served; it is not referenced anywhere now.
+        self.assertIn('default="/srv/dune-apps-dist"', SERVE)
+        self.assertNotIn("/srv/dune-dist", SERVE)
 
     def test_the_release_tools_name_only_the_served_directory(self) -> None:
         for path in RELEASE.glob("*.py"):
-            self.assertNotIn("/srv/hermey-dist", path.read_text(encoding="utf-8"),
+            self.assertNotIn("/srv/dune-dist", path.read_text(encoding="utf-8"),
                              f"{path.name} still names the retired directory")
         shell = (RELEASE / "publish_github.sh").read_text(encoding="utf-8")
-        self.assertNotIn("/srv/hermey-dist", shell)
+        self.assertNotIn("/srv/dune-dist", shell)
 
 
 if __name__ == "__main__":
@@ -219,7 +219,7 @@ class TheSideloadSourceDescribesThePhoneNotTheMac(unittest.TestCase):
 
 
 class TheSourceNamesTheAppBundleNotANestedOne(unittest.TestCase):
-    """The published source advertised `hermey.HermeyUI.resources` — a nested resource bundle.
+    """The published source advertised `dune.DuneUI.resources` — a nested resource bundle.
 
     A sideloading app matches an update to the installed app by bundle identifier, so the wrong one
     is not cosmetic: "update" installs a stranger. The first `Info.plist` in the zip was the nested
@@ -229,23 +229,23 @@ class TheSourceNamesTheAppBundleNotANestedOne(unittest.TestCase):
     def _fake_ipa(self) -> pathlib.Path:
         import tempfile, zipfile
         directory = pathlib.Path(tempfile.mkdtemp())
-        ipa = directory / "Hermey-test.ipa"
+        ipa = directory / "Dune-test.ipa"
         nested = {
-            "CFBundleIdentifier": "hermey.HermeyUI.resources",
+            "CFBundleIdentifier": "dune.DuneUI.resources",
             "CFBundleShortVersionString": "1.0",
             "CFBundleVersion": "1",
             "CFBundlePackageType": "BNDL",
         }
         app = {
-            "CFBundleIdentifier": "dev.hermey.app.mobile",
+            "CFBundleIdentifier": "dev.dunebot.app.mobile",
             "CFBundleShortVersionString": "0.1.516",
             "CFBundleVersion": "516",
             "CFBundlePackageType": "APPL",
         }
         with zipfile.ZipFile(ipa, "w") as archive:
             # The nested bundle first, in the order a real archive carries it.
-            archive.writestr("Payload/Hermey.app/HermesApps_HermeyUI.bundle/Info.plist", _plist(nested))
-            archive.writestr("Payload/Hermey.app/Info.plist", _plist(app))
+            archive.writestr("Payload/Dune.app/DuneApps_DuneUI.bundle/Info.plist", _plist(nested))
+            archive.writestr("Payload/Dune.app/Info.plist", _plist(app))
         return ipa
 
     def test_the_app_plist_wins(self) -> None:
@@ -253,7 +253,7 @@ class TheSourceNamesTheAppBundleNotANestedOne(unittest.TestCase):
         sys.path.insert(0, str(RELEASE))
         import publish_source
         info = publish_source.read_ipa(self._fake_ipa())
-        self.assertEqual(info["CFBundleIdentifier"], "dev.hermey.app.mobile")
+        self.assertEqual(info["CFBundleIdentifier"], "dev.dunebot.app.mobile")
         self.assertEqual(info["CFBundleVersion"], "516")
 
     def test_the_app_plist_is_identified_by_package_type(self) -> None:

@@ -129,7 +129,7 @@ public enum ClientLogUploadError: Error, Equatable, LocalizedError {
 public struct ClientLogUploadClient: Sendable {
     public typealias Endpoint = @Sendable () async throws -> (baseURL: URL, ticket: String)
 
-    /// The host's own ceiling (`MAX_LOG_BYTES` in `dunebotd/src/client_logs.rs`). Both ends apply it:
+    /// The host's own ceiling (`MAX_LOG_BYTES` in `duned/src/client_logs.rs`). Both ends apply it:
     /// this one so an oversized log is refused without uploading it, the host's so the ceiling does
     /// not depend on a client behaving.
     public static let maximumBytes = 2 * 1024 * 1024
@@ -198,7 +198,7 @@ public struct ClientLogUploadClient: Sendable {
     }
 
     /// The bytes this upload puts on the wire. Public because the shape is a contract with
-    /// `dunebotd/src/client_logs.rs` and worth pinning in a test that never opens a socket.
+    /// `duned/src/client_logs.rs` and worth pinning in a test that never opens a socket.
     public static func encodedBody(of payload: ClientLogUploadPayload) throws -> Data {
         let wire = Wire(device: payload.device,
                         appVersion: payload.appVersion,

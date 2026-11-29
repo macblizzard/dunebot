@@ -43,7 +43,7 @@ public enum TranscriptClamp {
 
     /// ...or this many inline-code spans. This is the number from the screenshots: a reply that names
     /// `display_order`, `live_message_count`, `test_the_per_chat_cap_is_raised` and
-    /// `cargo test --bin dunebotd` in every sentence is under 1,500 characters and under 50 lines, and
+    /// `cargo test --bin duned` in every sentence is under 1,500 characters and under 50 lines, and
     /// used to be parsed and styled as one run per identifier.
     ///
     /// Forty is not a false positive for ordinary writing. A normal answer bolds a phrase and

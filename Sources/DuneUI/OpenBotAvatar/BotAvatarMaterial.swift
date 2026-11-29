@@ -44,7 +44,7 @@ import AppKit
 ///
 /// Absent or null means `solid`, so nothing already saved changes and nothing needs migrating; the
 /// `open-bot-avatar` definition itself is untouched. The host refuses any other value with a 400
-/// (`dunebotd/src/bot_avatar.rs`, `parse_material`), and this enum's own validator accepts exactly
+/// (`duned/src/bot_avatar.rs`, `parse_material`), and this enum's own validator accepts exactly
 /// the same four strings with the same sentence — one rule, two readers.
 public enum BotAvatarMaterial: String, CaseIterable, Hashable, Sendable, Codable {
     /// The 0.1.648 face: the volume's cross-sections filled flat, with nothing over them.

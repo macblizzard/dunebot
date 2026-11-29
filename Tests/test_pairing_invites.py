@@ -28,7 +28,7 @@ ROOT_VIEW = (ROOT / "Apps" / "DuneMac" / "Workspace" / "WorkspaceRoot.swift").re
 class TheClientAsksForAnInvite(unittest.TestCase):
     # Removed with the Python bridge: `testLocalStillMintsWithoutCredentials` and
     # `testTheInviteIsAuditedAgainstTheMinter` guarded `app.py`'s rule that a *paired device* may
-    # mint a pairing code, and its `pair.invite` audit record. dunebotd's `pair_start` mints on the
+    # mint a pairing code, and its `pair.invite` audit record. duned's `pair_start` mints on the
     # loopback host only and emits no `pair.invite` event, so both assertions lost their subject —
     # the gap is reported with this change rather than papered over.
 

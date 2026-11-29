@@ -10,7 +10,7 @@ Two kinds of assertion here, both house style:
   0 so the script takes its root paths inside a temporary directory, and `systemctl`/`curl` are stubs
   so nothing on the test machine is touched.
 
-The retired Python bridge's installer tests (`test_hermey_cli.py`, `test_installer_bot_desktop.py`)
+The retired Python bridge's installer tests (`test_dune_cli.py`, `test_installer_bot_desktop.py`)
 went with the code they exercised.
 """
 from __future__ import annotations
@@ -139,7 +139,7 @@ class InstallerCase(unittest.TestCase):
             "DUNE_TAILSCALE": str(self.tailscale),
         }
 
-    def set_tailscale(self, logged_in: bool = True, dns: str = "hermes.example.ts.net.",
+    def set_tailscale(self, logged_in: bool = True, dns: str = "dune.example.ts.net.",
                       serve: str = "{}", serve_exit: int = 0, off_exit: int = 0) -> None:
         status = (
             f'{{"BackendState":"Running","Self":{{"DNSName":"{dns}"}}}}'
@@ -173,16 +173,16 @@ class InstallerCase(unittest.TestCase):
         binary.write_text(fake_binary(), encoding="utf-8")
         binary.chmod(0o755)
 
-        plugin_dir = self.root / "pkg" / "hermes-genui" / "desktop"
+        plugin_dir = self.root / "pkg" / "dune-genui" / "desktop"
         plugin_dir.mkdir(parents=True)
         (plugin_dir / "plugin.js").write_text("console.log('plugin')\n", encoding="utf-8")
-        tarball = release / "hermes-genui-plugin.tar.gz"
+        tarball = release / "dune-genui-plugin.tar.gz"
         with tarfile.open(tarball, "w:gz") as archive:
-            archive.add(self.root / "pkg" / "hermes-genui", arcname="hermes-genui")
+            archive.add(self.root / "pkg" / "dune-genui", arcname="dune-genui")
 
         (release / "SHA256SUMS").write_text(
             f"{sha256(binary)}  duned-linux-x86_64\n"
-            f"{sha256(tarball)}  hermes-genui-plugin.tar.gz\n",
+            f"{sha256(tarball)}  dune-genui-plugin.tar.gz\n",
             encoding="utf-8",
         )
         return release
@@ -232,7 +232,7 @@ class TheInstallerShips2Paths(unittest.TestCase):
     def test_the_source_path_builds_the_same_binary(self) -> None:
         self.assertIn("--from-source", INSTALL)
         self.assertIn("cargo build --release --locked", INSTALL)
-        self.assertIn('SOURCE_BIN="$SRC/hermeyd/target/release/$BIN_NAME"', INSTALL)
+        self.assertIn('SOURCE_BIN="$SRC/duned/target/release/$BIN_NAME"', INSTALL)
 
     def test_every_option_the_docs_promise_exists(self) -> None:
         for flag in ("--from-source", "--prefix", "--state-dir", "--engine-home", "--uninstall"):
@@ -259,12 +259,12 @@ class ItVerifiesWhatItDownloads(InstallerCase):
         )
         self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
         self.assertIn("checksum ok: duned-linux-x86_64", done.stdout)
-        self.assertIn("checksum ok: hermes-genui-plugin.tar.gz", done.stdout)
+        self.assertIn("checksum ok: dune-genui-plugin.tar.gz", done.stdout)
 
         binary = self.root / "run" / "opt" / "bin" / "duned"
         self.assertTrue(binary.is_file())
         self.assertTrue(os.access(binary, os.X_OK))
-        self.assertTrue((engine / "plugins" / "hermes-genui" / "desktop" / "plugin.js").is_file())
+        self.assertTrue((engine / "plugins" / "dune-genui" / "desktop" / "plugin.js").is_file())
 
         env_file = (self.root / "conf" / "duned.env").read_text(encoding="utf-8")
         self.assertIn(f"DUNE_HOME={self.root / 'run' / 'state'}", env_file)
@@ -295,12 +295,12 @@ class ItVerifiesWhatItDownloads(InstallerCase):
         evil = self.root / "pkg" / "escape"
         evil.mkdir()
         (evil / "payload").write_text("x", encoding="utf-8")
-        tarball = self.release / "hermes-genui-plugin.tar.gz"
+        tarball = self.release / "dune-genui-plugin.tar.gz"
         with tarfile.open(tarball, "w:gz") as archive:
-            archive.add(evil / "payload", arcname="../hermes-genui/payload")
+            archive.add(evil / "payload", arcname="../dune-genui/payload")
         (self.release / "SHA256SUMS").write_text(
             f"{sha256(self.release / 'duned-linux-x86_64')}  duned-linux-x86_64\n"
-            f"{sha256(tarball)}  hermes-genui-plugin.tar.gz\n",
+            f"{sha256(tarball)}  dune-genui-plugin.tar.gz\n",
             encoding="utf-8",
         )
         done = self.run_installer(
@@ -334,7 +334,6 @@ class ItRefusesWhatItCannotRun(InstallerCase):
             "--prefix", str(self.root / "x" / "opt"),
             "--state-dir", str(self.root / "x" / "state"),
             "--engine-home", str(empty),
-            HERMES_HOME="",
         )
         self.assertEqual(done.returncode, 1)
         self.assertIn("does not exist", done.stderr) if False else None
@@ -349,12 +348,12 @@ class UninstallRemovesWhatWasInstalled(InstallerCase):
         self.prefix, self.state, self.engine = base / "opt", base / "state", base / "engine"
         self.conf = self.root / "conf"
         for path in (
-            self.prefix / "bin", self.state, self.engine / "plugins" / "hermes-genui" / "desktop",
+            self.prefix / "bin", self.state, self.engine / "plugins" / "dune-genui" / "desktop",
         ):
             path.mkdir(parents=True)
         (self.prefix / "bin" / "duned").write_text(fake_binary(), encoding="utf-8")
         (self.state / "bridge.db").write_text("devices", encoding="utf-8")
-        (self.engine / "plugins" / "hermes-genui" / "desktop" / "plugin.js").write_text("x")
+        (self.engine / "plugins" / "dune-genui" / "desktop" / "plugin.js").write_text("x")
         (self.conf).mkdir(exist_ok=True)
         (self.conf / "duned.env").write_text(
             f"DUNE_HOME={self.state}\nDUNED_ENGINE_HOME={self.engine}\n", encoding="utf-8"
@@ -376,7 +375,7 @@ class UninstallRemovesWhatWasInstalled(InstallerCase):
         self.assertFalse((self.prefix / "bin" / "duned").exists())
         self.assertFalse((Path(self.env["DUNE_UNIT_DIR"]) / "duned.service").exists())
         self.assertFalse((self.conf / "duned.env").exists())
-        self.assertFalse((self.engine / "plugins" / "hermes-genui").exists())
+        self.assertFalse((self.engine / "plugins" / "dune-genui").exists())
 
     def test_it_keeps_state_by_default_and_deletes_it_with_purge(self) -> None:
         self.uninstall()
@@ -433,17 +432,17 @@ class ItPublishesTheService(InstallerCase):
         )
 
     def test_it_publishes_the_root_and_prints_the_url_that_works(self) -> None:
-        self.set_tailscale(logged_in=True, dns="hermes.example.ts.net.")
+        self.set_tailscale(logged_in=True, dns="dune.example.ts.net.")
         done = self.install()
         self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
         self.assertIn("serve --bg http://127.0.0.1:8788", self.serve_calls())
-        self.assertIn("https://hermes.example.ts.net/?code=250240", done.stdout)
+        self.assertIn("https://dune.example.ts.net/?code=250240", done.stdout)
         self.assertIn("code  250240", done.stdout)
         self.assertEqual(done.stdout.strip().splitlines()[-1],
-                         "Reachable at https://hermes.example.ts.net/ from your tailnet.")
+                         "Reachable at https://dune.example.ts.net/ from your tailnet.")
 
         env_file = (self.root / "conf" / "duned.env").read_text(encoding="utf-8")
-        self.assertIn("DUNED_PUBLIC_HOST=hermes.example.ts.net", env_file,
+        self.assertIn("DUNED_PUBLIC_HOST=dune.example.ts.net", env_file,
                       "a pairing URL naming localhost cannot be opened on a phone")
 
     def test_it_pairs_through_the_installed_binary_with_the_right_home(self) -> None:
@@ -469,7 +468,7 @@ class ItPublishesTheService(InstallerCase):
     def test_an_already_published_root_is_left_alone_and_says_so(self) -> None:
         self.set_tailscale(
             logged_in=True,
-            serve='{"TCP":{"443":{"HTTPS":true}},"Web":{"hermes.example.ts.net:443":'
+            serve='{"TCP":{"443":{"HTTPS":true}},"Web":{"dune.example.ts.net:443":'
                   '{"Handlers":{"/":{"Proxy":"http://127.0.0.1:8788"}}}}}',
         )
         done = self.install()
@@ -481,7 +480,7 @@ class ItPublishesTheService(InstallerCase):
     def test_a_foreign_root_is_named_and_not_clobbered(self) -> None:
         self.set_tailscale(
             logged_in=True,
-            serve='{"TCP":{"443":{"HTTPS":true}},"Web":{"hermes.example.ts.net:443":'
+            serve='{"TCP":{"443":{"HTTPS":true}},"Web":{"dune.example.ts.net:443":'
                   '{"Handlers":{"/":{"Proxy":"http://127.0.0.1:3000"}}}}}',
         )
         done = self.install()
@@ -592,7 +591,7 @@ class NoLiveDocPointsAtTheOldBridge(unittest.TestCase):
     ]
 
     def test_no_install_instructions_name_the_retired_service(self) -> None:
-        banned = ["hermey-bridge", "/opt/dune/venv", "hermey pair", "hermey doctor", "hermey logs"]
+        banned = ["dune-bridge", "/opt/dune/venv", "dune pair", "dune doctor", "dune logs"]
         offenders = []
         for name in self.DOCS:
             text = (ROOT / name).read_text(encoding="utf-8")
@@ -639,7 +638,7 @@ class TheReleaseWorkflowPublishesThoseAssets(unittest.TestCase):
         self.assertIn("SHA256SUMS", WORKFLOW)
         self.assertIn("sha256sum duned-*", WORKFLOW)
         self.assertIn("install -m 0644 setup/install.sh dist/install.sh", WORKFLOW)
-        self.assertIn("hermes-genui-plugin.tar.gz", WORKFLOW)
+        self.assertIn("dune-genui-plugin.tar.gz", WORKFLOW)
 
     def test_the_publish_job_may_write_a_release(self) -> None:
         self.assertIn("contents: write", WORKFLOW)
@@ -675,7 +674,7 @@ class TheDeployUnitsMatchWhatIsInstalled(unittest.TestCase):
         self.assertIn("/var/lib/duned", plist)
 
     def test_the_plugin_bundle_is_vendored(self) -> None:
-        bundle = ROOT / "setup" / "plugins" / "hermes-genui" / "desktop" / "plugin.js"
+        bundle = ROOT / "setup" / "plugins" / "dune-genui" / "desktop" / "plugin.js"
         self.assertTrue(bundle.is_file(), "the installer has nothing to put in the engine")
         self.assertGreater(bundle.stat().st_size, 1024)
 

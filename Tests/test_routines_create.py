@@ -10,7 +10,7 @@ import unittest
 from _daemon import DAEMON
 
 ROOT = Path(__file__).resolve().parents[1]
-# The host service is the Rust crate in `dunebotd/` now; schedules are a translator over `cron.manage`.
+# The host service is the Rust crate in `duned/` now; schedules are a translator over `cron.manage`.
 BRIDGE = DAEMON / "src"
 ADMIN = (BRIDGE / "routines.rs").read_text(encoding="utf-8")
 AUDIT = (BRIDGE / "audit.rs").read_text(encoding="utf-8")
@@ -47,7 +47,7 @@ class TheHostCreatesARoutine(unittest.TestCase):
                       "an unaudited write is a write nobody can prove happened")
 
     def test_a_routine_with_nothing_to_do_is_refused(self) -> None:
-        # The bridge refused with the form's own sentence. dunebotd can schedule a prompt only, so
+        # The bridge refused with the form's own sentence. duned can schedule a prompt only, so
         # its refusal names that rule instead; both sides still refuse rather than creating a job
         # that fires and does nothing.
         self.assertIn("this host can only schedule a prompt", self.route)
@@ -61,7 +61,7 @@ class TheHostCreatesARoutine(unittest.TestCase):
     # Removed with the Python bridge: `test_a_script_with_no_prompt_runs_without_an_agent`,
     # `test_the_dashboard_is_posted_json_not_queried`, `test_the_new_row_comes_back_in_the_lists_shape`
     # and `test_a_bad_schedule_is_a_422_not_a_502` guarded `bot_admin.py`'s HTTP call to the Dunebot
-    # dashboard (`_dashboard`, `no_agent`, `status_code=422`). dunebotd has no dashboard client: it
+    # dashboard (`_dashboard`, `no_agent`, `status_code=422`). duned has no dashboard client: it
     # speaks JSON-RPC `cron.manage` to the engine (`routines.rs`), where a bad schedule is the
     # engine's own error, and the answer is built by `routines.rs` rather than proxied.
 

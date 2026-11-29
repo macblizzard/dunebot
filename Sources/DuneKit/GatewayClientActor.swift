@@ -71,7 +71,7 @@ public actor GatewayClient: GatewayClientProtocol {
     /// and 15 m 15 s — two devices, three sockets, one ~15-minute ceiling — and the relay recorded
     /// every one as an abnormal termination (`client read error: … Connection reset without closing
     /// handshake`), not as a close either endpoint asked for. Fifteen minutes is the classic idle
-    /// cutoff of a proxy or a NAT, and the hop in front of `dunebotd` (`tailscale serve`) is not ours
+    /// cutoff of a proxy or a NAT, and the hop in front of `duned` (`tailscale serve`) is not ours
     /// to configure; a question every four minutes is. `ping` is the gateway's cheapest method — it
     /// answers `{"pong": true}` without touching the session database — so a keepalive costs four
     /// bytes a minute and removes the idle window entirely.

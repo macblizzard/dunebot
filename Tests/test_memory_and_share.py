@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MOBILE = ROOT / "Apps" / "DuneMobile"
 MAC = ROOT / "Apps" / "DuneMac"
 KIT = ROOT / "Sources" / "DuneKit"
-# The host service now lives in this repository as the Rust crate in `dunebotd/src`.
+# The host service now lives in this repository as the Rust crate in `duned/src`.
 BRIDGE = DAEMON / "src"
 
 DRAWER = MOBILE / "Views" / "ConversationDrawer.swift"
@@ -92,7 +92,7 @@ class TheBotKnowsItself(unittest.TestCase):
 class TheHostServesMemory(unittest.TestCase):
     def test_the_route_reads_the_two_documents_by_name(self) -> None:
         # Retargeted from `dune_bridge/bot_memory.py` (deleted with the Python bridge):
-        # dunebotd serves the same two files from `bot_docs.rs`.
+        # duned serves the same two files from `bot_docs.rs`.
         source = read(BRIDGE / "bot_docs.rs")
         self.assertIn('"MEMORY.md"', source)
         self.assertIn('"USER.md"', source)

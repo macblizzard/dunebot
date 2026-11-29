@@ -11,7 +11,6 @@ from __future__ import annotations
 import re
 import unittest
 
-from _rename_gate import LAYERS_PENDING, layers_still_legacy
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -90,7 +89,6 @@ class EverySheetUsesIt(unittest.TestCase):
 
 
 class TheAuditTableMatchesTheCode(unittest.TestCase):
-    @unittest.skipIf(layers_still_legacy(), LAYERS_PENDING)
     def test_the_doc_lists_every_app_that_presents_a_sheet(self) -> None:
         for app in ("DuneMac", "DuneMobile"):
             self.assertIn(f"| {app} |", DOC)
@@ -99,7 +97,6 @@ class TheAuditTableMatchesTheCode(unittest.TestCase):
         self.assertNotIn("**no**", DOC)
         self.assertIn("with the house chrome", DOC)
 
-    @unittest.skipIf(layers_still_legacy(), LAYERS_PENDING)
     def test_the_doc_names_the_modifier_and_the_rule(self) -> None:
         self.assertIn("`.duneSheetChrome()`", DOC)
         self.assertIn("SheetLanguage.swift", DOC)

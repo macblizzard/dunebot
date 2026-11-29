@@ -21,8 +21,6 @@ import types
 import unittest
 from unittest import mock
 from _daemon import DAEMON
-from _rename_gate import require_layers_renamed
-require_layers_renamed()
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CLI = DAEMON / "assets" / "agent-skills" / "bin" / "dune_signin.py"

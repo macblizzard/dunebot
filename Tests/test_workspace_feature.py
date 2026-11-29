@@ -1,6 +1,6 @@
 """The bot's workspace, as a place to read: the list, the viewer, and how the app asks for them.
 
-The host is dunebotd (`dunebotd/src/workspace.rs`), which is part of this repository now; its own Rust
+The host is duned (`duned/src/workspace.rs`), which is part of this repository now; its own Rust
 tests run beside the handlers. This file guards the three things a source scan can catch and a
 screenshot cannot: that the ⋯ menu offers the workspace, that the app asks the route the host actually
 serves, and that the viewer does not pretend to render formats it cannot.

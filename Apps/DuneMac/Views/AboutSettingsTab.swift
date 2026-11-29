@@ -28,7 +28,7 @@ enum AppVersion {
             .applicationName: "Dunebot",
             .applicationVersion: marketing,
             .version: "build \(build)",
-            .credits: NSAttributedString(string: "Dunebot — the Dunebot native client for macOS and iPhone."),
+            .credits: NSAttributedString(string: "Dunebot — the native client for your own bot host, on macOS and iPhone."),
         ])
         NSApp.activate(ignoringOtherApps: true)
     }

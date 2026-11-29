@@ -17,7 +17,7 @@ What was actually happening, measured on the host (`Tools/bench_resume.py`):
     turn, and the projection holds the interpreter for all of it;
   * the app asks more than once while it waits (a deadline Retry, a banner, a reconnect). Each retry
     was a fresh full render queued behind the last, so a 6 s answer became a 120 s timeout;
-  * `dunebotd` already pages the *reply* to its newest page, and the app already pages older rows
+  * `duned` already pages the *reply* to its newest page, and the app already pages older rows
     back over `session.history`. What was missing was (a) not paying for N renders and (b) saying
     what the wait is.
 

@@ -5,7 +5,7 @@ This is Swift that cannot run here — ActivityKit only exists on an iOS device,
 second process — so the contract is pinned from source, the way the rest of the cross-platform
 shells are:
 
-* **one type in two processes.** `HermeyTurnAttributes` is compiled into the app *and* the
+* **one type in two processes.** `DuneTurnAttributes` is compiled into the app *and* the
   extension. Two declarations of it would be a runtime failure, not a compile error, so the file
   exists once and neither side imports the other's module;
 * **every presentation has a view.** The Dynamic Island picks a region, not us: a missing
@@ -46,7 +46,7 @@ that vanished seconds after it appeared, and a blank gold panel while the turn r
   it proposed and `.fixedSize(horizontal:)` pins a size the text does not have. In the compact
   trailing slot that widened the island to ~82% of the screen — the mark and the name hugged at the
   leading edge of a mostly empty pill — and on the Lock Screen the same view took the row's width and
-  squeezed the name and the step line to nothing, which is the blank panel. `HermeyTurnElapsed`
+  squeezed the name and the step line to nothing, which is the blank panel. `DuneTurnElapsed`
   formats the number; a formatted string's width is its digits;
 * **the card stays until the owner removes it.** `end(_:dismissalPolicy:)` is the only call that can
   take a card away, and even `.default` clears the Dynamic Island and keeps only the Lock Screen copy.
@@ -84,19 +84,19 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-EXT = ROOT / "Apps" / "HermesLiveActivity"
-ATTRIBUTES = (EXT / "HermeyTurnAttributes.swift").read_text(encoding="utf-8")
-WIDGET = (EXT / "HermeyTurnLiveActivity.swift").read_text(encoding="utf-8")
+EXT = ROOT / "Apps" / "DuneLiveActivity"
+ATTRIBUTES = (EXT / "DuneTurnAttributes.swift").read_text(encoding="utf-8")
+WIDGET = (EXT / "DuneTurnLiveActivity.swift").read_text(encoding="utf-8")
 PLIST_PATH = EXT / "Info.plist"
 # XcodeGen writes the extension's Info.plist from project.yml on every generate, and .gitignore keeps
 # it out of the tree — so it is absent in a fresh worktree and in CI. The assertions that need it fall
 # back to project.yml, which is the source it is generated from.
 PLIST = PLIST_PATH.read_text(encoding="utf-8") if PLIST_PATH.exists() else ""
 PROJECT = (ROOT / "project.yml").read_text(encoding="utf-8")
-COORDINATOR = (ROOT / "Apps" / "HermesMobile" / "Views" / "LiveActivityCoordinator.swift").read_text(encoding="utf-8")
-APP_MODEL = (ROOT / "Sources" / "HermesAppKit" / "AppModel.swift").read_text(encoding="utf-8")
+COORDINATOR = (ROOT / "Apps" / "DuneMobile" / "Views" / "LiveActivityCoordinator.swift").read_text(encoding="utf-8")
+APP_MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
 # The shell that owns the coordinator. Read only to prove it does nothing else with it.
-SHELL = (ROOT / "Apps" / "HermesMobile" / "HermesMobileApp.swift").read_text(encoding="utf-8")
+SHELL = (ROOT / "Apps" / "DuneMobile" / "DuneMobileApp.swift").read_text(encoding="utf-8")
 
 
 def braced(source: str, start: int) -> str:
@@ -159,9 +159,9 @@ class TheCardIsOneTypeInTwoProcesses(unittest.TestCase):
         # The app asks for an activity and the extension draws it, so both must compile the *same*
         # `ActivityAttributes` conformance. A copy in each target type-checks and then hands the
         # extension a type it has never heard of, and the card silently never appears.
-        self.assertTrue((EXT / "HermeyTurnAttributes.swift").exists())
-        self.assertFalse((ROOT / "Apps" / "HermesMobile" / "Views" / "HermeyTurnAttributes.swift").exists())
-        self.assertIn("public struct HermeyTurnAttributes: ActivityAttributes", ATTRIBUTES)
+        self.assertTrue((EXT / "DuneTurnAttributes.swift").exists())
+        self.assertFalse((ROOT / "Apps" / "DuneMobile" / "Views" / "DuneTurnAttributes.swift").exists())
+        self.assertIn("public struct DuneTurnAttributes: ActivityAttributes", ATTRIBUTES)
         self.assertIn("public struct ContentState: Codable, Hashable, Sendable", ATTRIBUTES)
 
     def test_the_three_phases_are_working_needs_you_and_done(self) -> None:
@@ -178,8 +178,8 @@ class TheCardIsOneTypeInTwoProcesses(unittest.TestCase):
         # A stored duration freezes at whatever the app last sent, so the state carries the date the
         # turn began and the view formats the difference.
         self.assertIn("public var startedAt: Date", ATTRIBUTES)
-        label = piece("private struct HermeyTurnElapsedLabel: View")
-        self.assertIn("HermeyTurnElapsed.short(from: state.startedAt", label)
+        label = piece("private struct DuneTurnElapsedLabel: View")
+        self.assertIn("DuneTurnElapsed.short(from: state.startedAt", label)
         # …and not with `Text(_, style: .timer)`, which is the width bug: a live timer is offered
         # the proposal and reports it back, pinning nothing.
         self.assertNotIn(".timer", code(WIDGET))
@@ -187,27 +187,27 @@ class TheCardIsOneTypeInTwoProcesses(unittest.TestCase):
     def test_the_bot_name_travels_in_the_attributes(self) -> None:
         # One turn belongs to one bot from start to finish, so the name is fixed at request time.
         self.assertIn("public var botName: String", ATTRIBUTES)
-        self.assertIn("HermeyTurnAttributes(botName: name", COORDINATOR)
+        self.assertIn("DuneTurnAttributes(botName: name", COORDINATOR)
 
     def test_the_extension_does_not_link_the_app(self) -> None:
         # A widget extension loads in its own process; importing the app's module or package stack
         # drags the socket client and every view in with it. The one exception is the state-word
         # table: `BotStateWord.swift` is compiled straight into the extension, and the app's copy of
-        # this file imports `HermesKit` only where the module exists (the app target links it).
+        # this file imports `DuneKit` only where the module exists (the app target links it).
         for name, source in (("attributes", ATTRIBUTES), ("widget", WIDGET)):
-            for forbidden in ("import HermesAppKit", "import HermeyUI",
+            for forbidden in ("import DuneAppKit", "import DuneUI",
                               "import UIKit", "import AppModel"):
                 self.assertNotIn(forbidden, source, f"{name} links the app: {forbidden}")
-        self.assertNotIn("\nimport HermesKit\n", WIDGET)
-        self.assertIn("#if canImport(HermesKit)\nimport HermesKit\n#endif", ATTRIBUTES)
+        self.assertNotIn("\nimport DuneKit\n", WIDGET)
+        self.assertIn("#if canImport(DuneKit)\nimport DuneKit\n#endif", ATTRIBUTES)
         # …and the extension gets the words by compiling that one file, not by linking the package.
         project = (ROOT / "project.yml").read_text(encoding="utf-8")
-        self.assertIn("- path: Sources/HermesKit/BotStateWord.swift", project)
+        self.assertIn("- path: Sources/DuneKit/BotStateWord.swift", project)
 
 
 class EveryPresentationHasAView(unittest.TestCase):
     def test_one_activity_configuration_for_the_shared_type(self) -> None:
-        self.assertIn("ActivityConfiguration(for: HermeyTurnAttributes.self)", WIDGET)
+        self.assertIn("ActivityConfiguration(for: DuneTurnAttributes.self)", WIDGET)
         self.assertIn("@main", WIDGET)
         self.assertIn(": Widget {", WIDGET)
 
@@ -229,13 +229,13 @@ class EveryPresentationHasAView(unittest.TestCase):
 
     def test_the_lock_screen_card_is_the_content_builder(self) -> None:
         content = WIDGET[WIDGET.index("ActivityConfiguration(for:"):WIDGET.index("} dynamicIsland:")]
-        self.assertIn("HermeyTurnLockScreen(", content)
+        self.assertIn("DuneTurnLockScreen(", content)
         # No fill of ours: the gold panel was a pinned canvas. What is allowed now is a whisper of
         # white over the system's material — the owner asked for glass he can see the wallpaper
         # through, and the tint is the only lever a Live Activity has for that.
         self.assertNotIn("activityBackgroundTint(canvas)", code(WIDGET))
-        self.assertIn("activityBackgroundTint(Color.white.opacity(HermeyTurnGlass.lift))", code(WIDGET))
-        self.assertIn(".activitySystemActionForegroundColor(HermeyTurnAccent.amber)", content)
+        self.assertIn("activityBackgroundTint(Color.white.opacity(DuneTurnGlass.lift))", code(WIDGET))
+        self.assertIn(".activitySystemActionForegroundColor(DuneTurnAccent.amber)", content)
 
     def test_the_state_picks_the_glyph_and_the_sentence(self) -> None:
         # One glyph per phase, from one function: an in-progress bubble while it works, a question
@@ -244,11 +244,11 @@ class EveryPresentationHasAView(unittest.TestCase):
         self.assertIn('"ellipsis.bubble"', WIDGET)
         self.assertIn('"questionmark.bubble"', WIDGET)
         self.assertIn('"checkmark.circle"', WIDGET)
-        mark = piece("private struct HermeyTurnMark: View")
+        mark = piece("private struct DuneTurnMark: View")
         self.assertIn("static func symbol(", mark)
         self.assertIn("Image(systemName: Self.symbol(phase))", mark)
-        status = piece("private struct HermeyTurnStatusLine: View")
-        self.assertIn("HermeyTurnAttributes.ContentState.word(state.phase)", status)
+        status = piece("private struct DuneTurnStatusLine: View")
+        self.assertIn("DuneTurnAttributes.ContentState.word(state.phase)", status)
 
     def test_a_stale_card_stops_claiming_to_work(self) -> None:
         # `staleDate` fires when the app could not update the card (killed mid-turn). The sentence
@@ -259,7 +259,7 @@ class EveryPresentationHasAView(unittest.TestCase):
 
 class ThePaletteIsTheAccentAndTheSystemsInk(unittest.TestCase):
     def test_the_only_literal_colour_is_the_theme_s_accent(self) -> None:
-        # `Theme.carbon`: accent #CC6543. The extension cannot import `HermeyUI` (see above), so the
+        # `Theme.carbon`: accent #CC6543. The extension cannot import `DuneUI` (see above), so the
         # value is restated — one value, and it is an *accent*: the glyph, the keyline, the system
         # action tint. Nothing in this feature paints a background any more.
         self.assertIn("0xCC6543", WIDGET)
@@ -272,7 +272,7 @@ class ThePaletteIsTheAccentAndTheSystemsInk(unittest.TestCase):
         # system's glass — and the near-black-on-paper ink that only made sense on top of it. Both
         # are gone: the card is glass, and its words are the system's own ink.
         body = code(WIDGET)
-        for gone in ("HermeyTurnInk", "0xFAF9F5", ".background(Color", ".fill(Color.black"):
+        for gone in ("DuneTurnInk", "0xFAF9F5", ".background(Color", ".fill(Color.black"):
             self.assertNotIn(gone, body, f"the card still paints {gone}")
         # A tint is allowed; a slab is not. The lift must stay a whisper of white over the material.
         lift = float(WIDGET.split("static let lift: Double = ", 1)[1].split("\n", 1)[0])
@@ -280,7 +280,7 @@ class ThePaletteIsTheAccentAndTheSystemsInk(unittest.TestCase):
         self.assertLessEqual(lift, 0.15, "more than a whisper stops being glass and becomes a panel")
 
     def test_every_word_on_the_glass_is_the_systems_own_ink(self) -> None:
-        tone = piece("private enum HermeyTurnTone")
+        tone = piece("private enum DuneTurnTone")
         self.assertIn("case .card: return .primary", tone)
         self.assertIn("case .card: return .secondary", tone)
         # …while the island, black in both appearances, is pinned white: `primary`/`secondary` on it
@@ -294,7 +294,7 @@ class ThePaletteIsTheAccentAndTheSystemsInk(unittest.TestCase):
         # take an ink of their own; the centre's status line and the compact word are asserted in
         # `TheIslandSaysOneWord`, where what they *say* is the subject.
         self.assertEqual(island.count("tone: .island"), 2)
-        self.assertIn("HermeyTurnElapsedLabel(state: context.state, tone: .island)", island)
+        self.assertIn("DuneTurnElapsedLabel(state: context.state, tone: .island)", island)
 
     def test_no_asset_catalogue_or_remote_image_is_involved(self) -> None:
         # Live Activity snapshots get a small memory budget and no async image loading worth the
@@ -334,7 +334,7 @@ class TheCoordinatorRidesTheModelsExistingState(unittest.TestCase):
         # After a relaunch the handle is gone but the card may still be on screen; adopting it is the
         # difference between one island and two.
         begin = body("private func begin()")
-        self.assertIn("Activity<HermeyTurnAttributes>.activities.first", begin)
+        self.assertIn("Activity<DuneTurnAttributes>.activities.first", begin)
         self.assertIn("$0.attributes.botName == name", begin)
         self.assertIn("push(content, to: lingering)", begin)
 
@@ -355,7 +355,7 @@ class TheCoordinatorRidesTheModelsExistingState(unittest.TestCase):
         # *updates* it to a finished state — it never ends one, so a launch cannot take a card the
         # owner is looking at off his Lock Screen.
         sweep = body("func retireLeftovers()")
-        self.assertIn("Activity<HermeyTurnAttributes>.activities", sweep)
+        self.assertIn("Activity<DuneTurnAttributes>.activities", sweep)
         self.assertIn("await leftover.update(content)", sweep)
         self.assertIn("phase: .done", sweep)
         self.assertNotIn(".end(", sweep)
@@ -419,7 +419,7 @@ class ItDegradesInsteadOfCrashing(unittest.TestCase):
         # Three distinct reasons, each one line, each written through `ClientLog` so it lands in
         # Settings → View log *and* in `log stream`.
         self.assertIn("Live Activities need iOS 16.2 or later", COORDINATOR)
-        self.assertIn("Live Activities are turned off for Hermey in Settings", COORDINATOR)
+        self.assertIn("Live Activities are turned off for Dunebot in Settings", COORDINATOR)
         self.assertIn("the system refused the request", COORDINATOR)
         self.assertIn("ClientLog.shared.record(", COORDINATOR)
         self.assertIn('category: "live-activity"', COORDINATOR)
@@ -441,7 +441,7 @@ class TheExtensionIsItsOwnBundle(unittest.TestCase):
     # file is gitignored, so a fresh worktree (and CI) has no plist to read.
     def test_it_declares_the_widgetkit_extension_point(self) -> None:
         self.assertIn("com.apple.widgetkit-extension", PROJECT)
-        self.assertIn("HermesLiveActivity:", PROJECT)
+        self.assertIn("DuneLiveActivity:", PROJECT)
         self.assertIn("type: app-extension", PROJECT)
         if PLIST:
             self.assertIn("com.apple.widgetkit-extension", PLIST)
@@ -481,11 +481,11 @@ class TheIslandStaysSmall(unittest.TestCase):
         # island (and the Lock Screen row) obey. `.fixedSize(horizontal:)` does not help a view that
         # has no fixed size to pin. The elapsed number is a formatted string here instead.
         self.assertNotIn(".timer", code(WIDGET))
-        self.assertIn("HermeyTurnElapsed.short(from: state.startedAt", WIDGET)
+        self.assertIn("DuneTurnElapsed.short(from: state.startedAt", WIDGET)
         # …and the formatter is the same one the finished card freezes with.
-        elapsed = piece("private enum HermeyTurnElapsed")
+        elapsed = piece("private enum DuneTurnElapsed")
         self.assertIn("String(format:", elapsed)
-        self.assertIn("finishedAt ?? Date()", piece("private struct HermeyTurnElapsedLabel: View"))
+        self.assertIn("finishedAt ?? Date()", piece("private struct DuneTurnElapsedLabel: View"))
 
     def test_every_compact_view_pins_its_intrinsic_size(self) -> None:
         # `.fixedSize()` is the modifier that stops a `Text` filling the island's proposal — and it
@@ -494,24 +494,24 @@ class TheIslandStaysSmall(unittest.TestCase):
         self.assertIn(".fixedSize()", compact("minimal"))
         self.assertIn(".fixedSize()", compact("compactTrailing"))
         self.assertIn(".fixedSize()", compact("compactLeading"))
-        lead = piece("private struct HermeyTurnCompactLead: View")
+        lead = piece("private struct DuneTurnCompactLead: View")
         self.assertIn(".fixedSize()", lead)
         self.assertNotIn("Spacer", lead)
-        label = piece("private struct HermeyTurnElapsedLabel: View")
+        label = piece("private struct DuneTurnElapsedLabel: View")
         self.assertIn(".fixedSize(horizontal: true, vertical: false)", label)
         self.assertIn(".monospacedDigit()", label)
 
     def test_compact_leading_names_the_bot(self) -> None:
         # A glance has to answer "which bot"; the screenshot answered nothing.
-        self.assertIn("HermeyTurnCompactLead(", compact("compactLeading"))
+        self.assertIn("DuneTurnCompactLead(", compact("compactLeading"))
         self.assertIn("botName", compact("compactLeading"))
-        lead = piece("private struct HermeyTurnCompactLead: View")
-        self.assertIn("HermeyTurnNames.compact(botName)", lead)
+        lead = piece("private struct DuneTurnCompactLead: View")
+        self.assertIn("DuneTurnNames.compact(botName)", lead)
 
     def test_the_name_is_short_before_it_is_drawn(self) -> None:
         # Truncating in code, not with `lineLimit`: a `Text` still reports the whole string's width
         # to the layout before it truncates what it draws, which is how the pill got wide.
-        names = piece("private enum HermeyTurnNames")
+        names = piece("private enum DuneTurnNames")
         self.assertIn("static let compactLimit = 8", names)
         self.assertIn("prefix(compactLimit)", names)
         self.assertIn('"\u2026"', names)
@@ -522,7 +522,7 @@ class TheIslandStaysSmall(unittest.TestCase):
         # that could take the proposal — and no number, because the word is what he asked to read
         # without expanding the pill.
         content = compact("compactTrailing")
-        self.assertIn("HermeyTurnWord(phase: context.state.phase)", content)
+        self.assertIn("DuneTurnWord(phase: context.state.phase)", content)
         self.assertNotIn("botName", content)
         self.assertNotIn("replySnippet", content)
         self.assertNotIn("HStack", content)
@@ -539,8 +539,8 @@ class TheIslandStaysSmall(unittest.TestCase):
         # Left: the mark. Centre: the bot and the step. Trailing: the elapsed number. Bottom: the
         # reply, once there is one. Three pieces of content, one at each edge, and nothing that
         # asks the island to be wider than the three of them.
-        self.assertIn("HermeyTurnExpandedCenter(state: context.state", region("center"))
-        self.assertIn("HermeyTurnElapsedLabel(state: context.state, tone: .island)", region("trailing"))
+        self.assertIn("DuneTurnExpandedCenter(state: context.state", region("center"))
+        self.assertIn("DuneTurnElapsedLabel(state: context.state, tone: .island)", region("trailing"))
         for name in ("leading", "center", "trailing"):
             self.assertNotIn("Spacer", region(name))
             self.assertNotIn("maxWidth", region(name))
@@ -570,7 +570,7 @@ class TheReplyHasItsOwnField(unittest.TestCase):
         self.assertIn("decodeIfPresent(String.self, forKey: .replySnippet)", ATTRIBUTES)
 
     def test_the_card_draws_it_only_when_there_is_one(self) -> None:
-        snippet = piece("private struct HermeyTurnSnippet: View")
+        snippet = piece("private struct DuneTurnSnippet: View")
         self.assertIn("state.replySnippet", snippet)
         self.assertIn("phase == .done", snippet)
         self.assertIn("lineLimit(2)", snippet)
@@ -579,10 +579,10 @@ class TheReplyHasItsOwnField(unittest.TestCase):
         self.assertNotIn("Working", snippet)
 
     def test_both_surfaces_show_it(self) -> None:
-        self.assertIn("HermeyTurnSnippet(state: context.state, tone: .island)",
+        self.assertIn("DuneTurnSnippet(state: context.state, tone: .island)",
                       region("bottom"))
-        self.assertIn("HermeyTurnSnippet(state: state, tone: .card)",
-                      piece("private struct HermeyTurnLockScreen: View"))
+        self.assertIn("DuneTurnSnippet(state: state, tone: .card)",
+                      piece("private struct DuneTurnLockScreen: View"))
 
 
 class TheCoordinatorHandsTheReplyOver(unittest.TestCase):
@@ -611,7 +611,7 @@ class TheCoordinatorHandsTheReplyOver(unittest.TestCase):
 
     def test_the_name_is_short_before_it_is_drawn_here_too(self) -> None:
         # The island's own shortening is a display rule; the coordinator still sends the real name.
-        self.assertIn("HermeyTurnAttributes(botName: name", COORDINATOR)
+        self.assertIn("DuneTurnAttributes(botName: name", COORDINATOR)
 
 
 class TheCardIsGlassWithWordsOnIt(unittest.TestCase):
@@ -619,17 +619,17 @@ class TheCardIsGlassWithWordsOnIt(unittest.TestCase):
 
     Two things made it blank, and both are pinned here. The card painted
     `activityBackgroundTint(canvas)` — a pinned light paper — and its ink was pinned to match
-    (`HermeyTurnInk`, near-black on cream), so the panel was the palette rather than the system's
+    (`DuneTurnInk`, near-black on cream), so the panel was the palette rather than the system's
     glass. And the row's trailing number was a live `Text(_, style: .timer)`, the one view that takes
     the width it is offered: it took the row, and the name and the step line were squeezed out of it
     until the turn ended and a formatted string replaced it.
     """
 
     def test_the_working_card_draws_the_step_line(self) -> None:
-        card = piece("private struct HermeyTurnLockScreen: View")
+        card = piece("private struct DuneTurnLockScreen: View")
         self.assertRegex(
             card,
-            r"HermeyTurnStatusLine\(state: state,\s+botName: botName,\s+isStale: isStale,"
+            r"DuneTurnStatusLine\(state: state,\s+botName: botName,\s+isStale: isStale,"
             r"\s+tone: \.card")
         # Unconditionally: nothing in the card's body branches on the phase, so the sentence saying
         # what the bot is doing is drawn from the first second of the turn, not only at `Done`.
@@ -637,27 +637,27 @@ class TheCardIsGlassWithWordsOnIt(unittest.TestCase):
         self.assertNotIn("if state.", card)
 
     def test_the_step_line_keeps_its_height_and_its_width(self) -> None:
-        status = piece("private struct HermeyTurnStatusLine: View")
+        status = piece("private struct DuneTurnStatusLine: View")
         # Vertical fixed size: the row can never be compressed to a height of nothing.
         self.assertIn(".fixedSize(horizontal: false, vertical: true)", status)
-        card = piece("private struct HermeyTurnLockScreen: View")
+        card = piece("private struct DuneTurnLockScreen: View")
         # …and the column of words outranks the trailing number for width.
         self.assertIn(".layoutPriority(1)", card)
         self.assertLess(card.index(".layoutPriority(1)"), card.index("Spacer(minLength: 8)"))
 
     def test_no_light_paper_ink(self) -> None:
         body = code(WIDGET)
-        for gone in ("HermeyTurnInk", "0xFAF9F5"):
+        for gone in ("DuneTurnInk", "0xFAF9F5"):
             self.assertNotIn(gone, body, f"the card still paints {gone}")
         # A whisper of white over the material is allowed — the owner asked to see the wallpaper
         # through the card — but nothing opaque may be painted under the words.
         self.assertNotIn("activityBackgroundTint(canvas)", body)
         # Amber survives only where it is an accent: the mark and the status symbol.
-        self.assertIn("foregroundStyle(HermeyTurnAccent.amber)", WIDGET)
+        self.assertIn("foregroundStyle(DuneTurnAccent.amber)", WIDGET)
 
     def test_the_expanded_island_says_what_the_bot_is_doing_too(self) -> None:
-        center = piece("private struct HermeyTurnExpandedCenter: View")
-        self.assertIn("HermeyTurnStatusLine(state: state,", center)
+        center = piece("private struct DuneTurnExpandedCenter: View")
+        self.assertIn("DuneTurnStatusLine(state: state,", center)
         self.assertIn("leadsWithWord: false", center)
 
 
@@ -711,7 +711,7 @@ class ItStaysUntilTheOwnerRemovesIt(unittest.TestCase):
 
     def test_a_turn_that_never_started_never_creates_one(self) -> None:
         self.assertIn("guard ActivityAuthorizationInfo().areActivitiesEnabled else", COORDINATOR)
-        self.assertIn("note(\"no card: Live Activities are turned off for Hermey in Settings\")", COORDINATOR)
+        self.assertIn("note(\"no card: Live Activities are turned off for Dunebot in Settings\")", COORDINATOR)
         self.assertEqual(COORDINATOR.count("Activity.request("), 1)
 
 
@@ -778,12 +778,12 @@ class TheCardAlwaysSaysWhatItIsDoing(unittest.TestCase):
     def test_the_lock_screen_prints_the_step(self) -> None:
         # The complaint was the lock screen, so the layout that failed is the one pinned: the card
         # draws the named status line, and the line is the state's step when there is one.
-        card = piece("private struct HermeyTurnLockScreen: View")
+        card = piece("private struct DuneTurnLockScreen: View")
         self.assertRegex(card,
-                         r"HermeyTurnStatusLine\(state: state,\s+botName: botName,\s+isStale: isStale,"
+                         r"DuneTurnStatusLine\(state: state,\s+botName: botName,\s+isStale: isStale,"
                          r"\s+tone: \.card")
-        self.assertIn("Text(line)", piece("private struct HermeyTurnStatusLine: View"))
-        status = piece("private struct HermeyTurnStatusLine: View")
+        self.assertIn("Text(line)", piece("private struct DuneTurnStatusLine: View"))
+        status = piece("private struct DuneTurnStatusLine: View")
         self.assertIn("let step = state.step", status)
         # The word leads the line on the card, the step follows it: "Needs you · Running read_file".
         self.assertIn('"\(word) · \(doing)"', status)
@@ -797,7 +797,7 @@ class TheCardAlwaysSaysWhatItIsDoing(unittest.TestCase):
         self.assertIn("replySnippet: replySnippet(),", finish)
         # One spelling of the word: the coordinator asks the state for it rather than keeping a
         # literal that could drift from the pill's.
-        self.assertIn("static var doneWords: String { HermeyTurnAttributes.ContentState.word(.done) }",
+        self.assertIn("static var doneWords: String { DuneTurnAttributes.ContentState.word(.done) }",
                       COORDINATOR)
         self.assertNotIn('doneWords = "', COORDINATOR)
 
@@ -839,10 +839,10 @@ class TheCardAlwaysSaysWhatItIsDoing(unittest.TestCase):
             path for path in sorted(ROOT.glob("Apps/**/*.swift")) + sorted(ROOT.glob("Sources/**/*.swift"))
             if ": ActivityAttributes" in path.read_text(encoding="utf-8")
         ]
-        self.assertEqual([path.name for path in conformances], ["HermeyTurnAttributes.swift"])
-        self.assertIn("ActivityConfiguration(for: HermeyTurnAttributes.self)", WIDGET)
-        self.assertEqual(set(re.findall(r"Activity<(\w+)>", COORDINATOR)), {"HermeyTurnAttributes"})
-        self.assertIn("HermeyTurnAttributes(botName: name", COORDINATOR)
+        self.assertEqual([path.name for path in conformances], ["DuneTurnAttributes.swift"])
+        self.assertIn("ActivityConfiguration(for: DuneTurnAttributes.self)", WIDGET)
+        self.assertEqual(set(re.findall(r"Activity<(\w+)>", COORDINATOR)), {"DuneTurnAttributes"})
+        self.assertIn("DuneTurnAttributes(botName: name", COORDINATOR)
 
 
 if __name__ == "__main__":
@@ -854,16 +854,16 @@ class TheExpandedIslandReadsAsOneLine(unittest.TestCase):
     hung off the name's left edge and read as misalignment rather than as a subtitle."""
 
     def test_name_and_status_share_a_line(self) -> None:
-        center = piece("private struct HermeyTurnExpandedCenter: View")
+        center = piece("private struct DuneTurnExpandedCenter: View")
         body = center[center.index("var body"):]
         self.assertIn("HStack(alignment: .firstTextBaseline, spacing: 6)", body)
         self.assertNotIn("VStack(alignment: .leading, spacing: 1)", body,
                          "stacking the two lines is what looked misaligned")
-        self.assertLess(body.index("Text(botName)"), body.index("HermeyTurnStatusLine("),
+        self.assertLess(body.index("Text(botName)"), body.index("DuneTurnStatusLine("),
                         "the name reads first, then what the bot is doing")
 
     def test_the_line_cannot_be_compressed_away(self) -> None:
-        center = piece("private struct HermeyTurnExpandedCenter: View")
+        center = piece("private struct DuneTurnExpandedCenter: View")
         self.assertIn(".fixedSize(horizontal: false, vertical: true)", center)
         self.assertIn(".layoutPriority(1)", center)
 
@@ -898,31 +898,31 @@ class TheIslandSaysOneWord(unittest.TestCase):
         for phrase in ("Working", "Needs you", "Finished"):
             self.assertNotIn(f'"{phrase}"', rendered, f"the widget spells {phrase} itself")
         # …and every presentation asks for it by phase.
-        self.assertGreaterEqual(rendered.count("HermeyTurnAttributes.ContentState.word("), 3)
-        self.assertIn("HermeyTurnWord(phase: context.state.phase)", compact("compactTrailing"))
-        self.assertIn("HermeyTurnWord(phase: state.phase)",
-                      piece("private struct HermeyTurnExpandedCenter: View"))
-        self.assertIn("HermeyTurnAttributes.ContentState.word(state.phase)",
-                      piece("private struct HermeyTurnStatusLine: View"))
+        self.assertGreaterEqual(rendered.count("DuneTurnAttributes.ContentState.word("), 3)
+        self.assertIn("DuneTurnWord(phase: context.state.phase)", compact("compactTrailing"))
+        self.assertIn("DuneTurnWord(phase: state.phase)",
+                      piece("private struct DuneTurnExpandedCenter: View"))
+        self.assertIn("DuneTurnAttributes.ContentState.word(state.phase)",
+                      piece("private struct DuneTurnStatusLine: View"))
 
     def test_the_compact_pill_says_the_word_instead_of_the_clock(self) -> None:
         # The important one: the word has to be readable without expanding the pill, so it takes the
         # compact *trailing* slot and the number moves to the expanded trailing.
         trailing = compact("compactTrailing")
-        self.assertIn("HermeyTurnWord(phase: context.state.phase)", trailing)
+        self.assertIn("DuneTurnWord(phase: context.state.phase)", trailing)
         self.assertNotIn("Elapsed", trailing, "the timer still owns the compact slot")
         self.assertIn(".fixedSize()", trailing)
         # The leading slot keeps the mark and the bot's name.
-        self.assertIn("HermeyTurnCompactLead(", compact("compactLeading"))
+        self.assertIn("DuneTurnCompactLead(", compact("compactLeading"))
 
     def test_the_timer_moved_rather_than_disappearing(self) -> None:
         # The elpased number is still drawn — in the expanded trailing, where the digits have room
         # to grow every minute without widening the pill.
-        self.assertIn("HermeyTurnElapsedLabel(state: context.state, tone: .island)",
+        self.assertIn("DuneTurnElapsedLabel(state: context.state, tone: .island)",
                       region("trailing"))
-        self.assertIn("HermeyTurnElapsedLabel(state: state, tone: .card)",
-                      piece("private struct HermeyTurnLockScreen: View"))
-        self.assertIn("HermeyTurnElapsed.short(from: state.startedAt", WIDGET)
+        self.assertIn("DuneTurnElapsedLabel(state: state, tone: .card)",
+                      piece("private struct DuneTurnLockScreen: View"))
+        self.assertIn("DuneTurnElapsed.short(from: state.startedAt", WIDGET)
         # …and it is still not a live timer, which is what the compact slot could not pin.
         self.assertNotIn(".timer", code(WIDGET))
 
@@ -935,18 +935,18 @@ class TheIslandSaysOneWord(unittest.TestCase):
         # One word, one line, pinned: nothing that can take the island's proposal. The pill's width
         # is now two intrinsic texts and the margins — the timer that widened it to 82% of the
         # screen was the *live* one, and a live timer is nowhere in this feature.
-        word = piece("private struct HermeyTurnWord: View")
+        word = piece("private struct DuneTurnWord: View")
         self.assertIn(".font(.caption2)", word)
         self.assertIn(".lineLimit(1)", word)
         self.assertIn(".fixedSize()", word)
 
     def test_the_expanded_centre_reads_name_then_word_then_step(self) -> None:
-        center = piece("private struct HermeyTurnExpandedCenter: View")
+        center = piece("private struct DuneTurnExpandedCenter: View")
         text = center[center.index("var body"):]
         self.assertIn("HStack(alignment: .firstTextBaseline, spacing: 6)", text)
-        self.assertLess(text.index("Text(botName)"), text.index("HermeyTurnWord("),
+        self.assertLess(text.index("Text(botName)"), text.index("DuneTurnWord("),
                         "the name reads first")
-        self.assertLess(text.index("HermeyTurnWord("), text.index("HermeyTurnStatusLine("),
+        self.assertLess(text.index("DuneTurnWord("), text.index("DuneTurnStatusLine("),
                         "then the word, then what it is doing")
         # The word is drawn beside the name, so the status line is asked for the step alone: one
         # row cannot say "Needs you" twice.
@@ -960,16 +960,16 @@ class TheIslandSaysOneWord(unittest.TestCase):
         self.assertIn(".fixedSize(horizontal: false, vertical: true)", center)
 
     def test_the_lock_screen_line_leads_with_the_word(self) -> None:
-        status = piece("private struct HermeyTurnStatusLine: View")
+        status = piece("private struct DuneTurnStatusLine: View")
         self.assertIn("var leadsWithWord: Bool = true", status)
         self.assertIn('"\\(word) · \\(doing)"', status)
         # …and the step still follows it, so the card says "Needs you · Running read_file".
         self.assertIn("let doing = (step.isEmpty || step == word) ? \"\" : step", status)
         # Drawn for every phase: nothing in the card branches on it.
-        card = piece("private struct HermeyTurnLockScreen: View")
+        card = piece("private struct DuneTurnLockScreen: View")
         self.assertNotIn("phase ==", card)
         self.assertRegex(card,
-                         r"HermeyTurnStatusLine\(state: state,\s+botName: botName,\s+isStale: isStale,"
+                         r"DuneTurnStatusLine\(state: state,\s+botName: botName,\s+isStale: isStale,"
                          r"\s+tone: \.card")
 
     def test_the_new_phase_travels_in_both_directions(self) -> None:
@@ -1034,15 +1034,15 @@ class TheIslandSaysOneWord(unittest.TestCase):
                         step.index("model.hasPendingRequests"))
 
     def test_each_phase_has_its_own_glyph_and_none_is_an_error(self) -> None:
-        mark = piece("private struct HermeyTurnMark: View")
+        mark = piece("private struct DuneTurnMark: View")
         symbols = dict(re.findall(r"case \.(\w+): return \"([^\"]+)\"", mark))
         self.assertEqual(symbols, {"working": "ellipsis.bubble",
                                    "needsYou": "questionmark.bubble",
                                    "done": "checkmark.circle"})
         # `needsYou` must read as attention, not failure: amber, and no red anywhere.
-        self.assertIn(".foregroundStyle(HermeyTurnAccent.amber)", mark)
+        self.assertIn(".foregroundStyle(DuneTurnAccent.amber)", mark)
         self.assertNotIn("Color.red", code(WIDGET))
         self.assertNotIn(".foregroundStyle(.red)", code(WIDGET))
         # The status line's symbol agrees with the mark.
-        status = piece("private struct HermeyTurnStatusLine: View")
+        status = piece("private struct DuneTurnStatusLine: View")
         self.assertIn('case .needsYou: return "questionmark.circle.fill"', status)

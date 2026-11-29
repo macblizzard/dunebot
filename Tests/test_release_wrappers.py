@@ -8,14 +8,12 @@ wrapper publishes to, and the one argument a mirrored publish cannot safely be g
 from pathlib import Path
 import unittest
 
-from _rename_gate import LAYERS_PENDING, layers_still_legacy
 
 ROOT = Path(__file__).resolve().parents[1]
 WRAPPER = ROOT / "Tools" / "release" / "publish_github.sh"
 
 
 class PublishWrapperTests(unittest.TestCase):
-    @unittest.skipIf(layers_still_legacy(), LAYERS_PENDING)
     def test_publishes_to_the_repo_this_tree_is(self):
         # `macblizzard/dunebot-altstore` was the private predecessor's side-load repo and no longer
         # exists; a wrapper defaulting to it fails at the first API call, long after the build.

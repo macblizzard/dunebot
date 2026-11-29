@@ -6,8 +6,8 @@ import FoundationNetworking
 /// The host's own next version: what `GET /v1/update` says, and the press that installs it.
 ///
 /// This is deliberately *not* the app's updater. Sparkle replaces the .app bundle; this replaces
-/// `/opt/dunebot/bin/dunebotd` on the machine the app is paired to — a different program, a different
-/// release series (`dunebotd-v*`) and a different failure mode (a host that does not come back).
+/// `/opt/dune/bin/duned` on the machine the app is paired to — a different program, a different
+/// release series (`duned-v*`) and a different failure mode (a host that does not come back).
 /// Both apps read it, so one contract is written here and drawn twice.
 ///
 /// The host answers in snake_case with a nullable `latest`: `null` means the release feed could not
@@ -70,7 +70,7 @@ public struct HostUpdateStatus: Equatable, Sendable {
     }
 }
 
-/// Comparing two `dunebotd` versions, for the one question the row asks: is the published one newer
+/// Comparing two `duned` versions, for the one question the row asks: is the published one newer
 /// than the running one?
 ///
 /// Dotted integers, compared segment by segment, with a missing segment read as 0 so `0.8` and

@@ -27,7 +27,7 @@ HEADER = source("Apps", "DuneMac", "Conversation", "ConversationHeader.swift")
 SIDEBAR = source("Apps", "DuneMac", "Sidebar", "BotSidebarView.swift")
 ROOTVIEW = source("Apps", "DuneMac", "Workspace", "WorkspaceRoot.swift")
 PANEL = source("Apps", "DuneMac", "Workspace", "MacBotPanel.swift")
-# The host service is the Rust crate in `dunebotd/` now; faces are stored by `bridge_routes.rs`.
+# The host service is the Rust crate in `duned/` now; faces are stored by `bridge_routes.rs`.
 BRIDGE = (DAEMON / "src" / "bridge_routes.rs").read_text(encoding="utf-8")
 
 
@@ -55,7 +55,7 @@ class TheFaceIsAShippedBody(unittest.TestCase):
 
     def test_the_host_stores_a_face_the_apps_draw(self) -> None:
         # Retargeted from `dune_bridge/bot_icons.py` (deleted with the Python bridge): one string,
-        # `#RRGGBB::shape_N`, kept per bot in the host's own document. NOTE: dunebotd stores the
+        # `#RRGGBB::shape_N`, kept per bot in the host's own document. NOTE: duned stores the
         # string as sent — it does not re-validate the grammar the way the bridge's `AVATAR` regex
         # did; that difference is reported with this change.
         self.assertIn('const DOC_ICONS: &str = "bot_icons"', BRIDGE)

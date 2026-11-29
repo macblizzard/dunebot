@@ -157,7 +157,7 @@ class ApprovalsDefaultAndLayout(unittest.TestCase):
 
     def test_host_refuses_to_purge_the_installs_own_profile(self) -> None:
         # Retargeted from `dune_bridge/bot_admin.py` (deleted with the Python bridge). The bridge
-        # reserved six names; dunebotd protects only the install's own profile, `default` — the wider
+        # reserved six names; duned protects only the install's own profile, `default` — the wider
         # list did not come across, and that difference is reported with this change.
         admin = (DAEMON / "src/bot_admin.rs").read_text(encoding="utf-8")
         self.assertIn('const PROTECTED: [&str; 1] = ["default"]', admin)

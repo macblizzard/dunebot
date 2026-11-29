@@ -3,7 +3,7 @@ import Foundation
 // MARK: - What the host answers
 //
 // Two verbs the engine has never had, owned by the host because it is the only place two devices
-// meet (`dunebotd/src/messages.rs`):
+// meet (`duned/src/messages.rs`):
 //
 //     POST /v1/messages/delete    {"bot", "session", "message_ids": [41, 42]}
 //     POST /v1/messages/truncate  {"bot", "session", "from_message_id": 41}
@@ -64,7 +64,7 @@ public enum MessageRetireError: Error, Sendable, Equatable, LocalizedError {
     public var errorDescription: String? {
         switch self {
         case .noBridge:
-            return "This host cannot change messages. Update dunebotd on the host."
+            return "This host cannot change messages. Update duned on the host."
         case .refused(let status, let detail):
             if let detail, !detail.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 return detail

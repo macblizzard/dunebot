@@ -47,7 +47,7 @@ class BuildB(unittest.TestCase):
 
     def test_secret_redaction_is_wired(self) -> None:
         # Retargeted from `dune_bridge/local_computers.py` (deleted with the Python bridge).
-        # dunebotd redacts with `scrub` + `redact` over every result it returns. NOTE: its marker
+        # duned redacts with `scrub` + `redact` over every result it returns. NOTE: its marker
         # list is narrower than the bridge's — `sk-`, bearer/authorization/token/password and the
         # api-key spellings, but not the AWS `AKIA` or GitHub `ghp_`/`gho_` prefixes; that gap is
         # reported rather than asserted here.

@@ -47,7 +47,7 @@ final class HostUpdateClientTests: XCTestCase {
     private var liveHostBody: [String: Any] {
         ["current": "0.8.14", "latest": "0.4.0", "available": false,
          "can_self_update": true, "arch": "linux-x86_64", "checked_at": 1_795_705_672.5,
-         "notes_url": "https://github.com/macblizzard/dunebot/releases/tag/dunebotd-v0.4.0",
+         "notes_url": "https://github.com/macblizzard/dunebot/releases/tag/duned-v0.4.0",
          "error": NSNull(), "progress": NSNull(), "last_update": NSNull()]
     }
 
@@ -106,7 +106,7 @@ final class HostUpdateClientTests: XCTestCase {
         XCTAssertFalse(status.available)
         XCTAssertTrue(status.canSelfUpdate)
         XCTAssertEqual(status.arch, "linux-x86_64")
-        XCTAssertEqual(status.notesURL?.lastPathComponent, "dunebotd-v0.4.0")
+        XCTAssertEqual(status.notesURL?.lastPathComponent, "duned-v0.4.0")
     }
 
     func testAFeedBehindTheRunningBuildIsNotAnUpdate() async throws {

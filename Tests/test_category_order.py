@@ -18,7 +18,7 @@ import unittest
 from _daemon import DAEMON
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-# The host service is the Rust crate in `dunebotd/` now.
+# The host service is the Rust crate in `duned/` now.
 BRIDGE = (DAEMON / "src" / "bridge_routes.rs").read_text()
 ROUTES = (DAEMON / "src" / "main.rs").read_text()
 GROUPING = (ROOT / "Sources" / "DuneAppKit" / "BotGrouping.swift").read_text()
@@ -40,7 +40,7 @@ class TheHostKeepsTheArrangement(unittest.TestCase):
     # Removed with the Python bridge: `test_it_rejects_ids_it_does_not_know` and
     # `test_the_document_comes_back_already_arranged` guarded `bot_categories.py` filtering the
     # posted ids against the categories it knew and re-sorting the answer by `_ordered_ids`.
-    # dunebotd stores `order` as posted and hands the document back as stored, so both assertions
+    # duned stores `order` as posted and hands the document back as stored, so both assertions
     # have no subject here — the drift is reported rather than papered over.
 
     def test_deleting_a_category_drops_it_from_the_arrangement(self) -> None:

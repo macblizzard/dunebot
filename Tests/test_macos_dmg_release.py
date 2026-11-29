@@ -2,7 +2,7 @@
 
 A .dmg needs no notarization to be made, published or opened — notarization is a Gatekeeper
 *ticket*, and an unsigned app inside a disk image argues with Gatekeeper exactly as much as the same
-app inside a .zip. What a disk image buys is the install gesture: the window opens with Hermey beside
+app inside a .zip. What a disk image buys is the install gesture: the window opens with Dune beside
 an Applications shortcut, and installing is one drag.
 """
 from __future__ import annotations

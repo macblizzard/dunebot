@@ -5,7 +5,7 @@ and list the findings rather than just bot names", and a bot-to-bot exchange sho
 `Messaged <face> Aria` / `Message from <face> Cody` rather than a bare text prefix.
 
 These are source-shape tests. The host behaviour itself is covered by the Rust tests beside it in
-`dunebotd/src/search.rs` and `dunebotd/src/transfers.rs` (`cargo test` in `dunebotd/`).
+`duned/src/search.rs` and `duned/src/transfers.rs` (`cargo test` in `duned/`).
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PAIR = (ROOT / "Sources" / "DuneUI" / "BotPairSheet.swift").read_text(encoding="utf-8")
 IOS_SCREEN = (ROOT / "Apps" / "DuneMobile" / "Views" / "ConversationScreen.swift").read_text(encoding="utf-8")
 MAC_SCROLL = (ROOT / "Apps" / "DuneMac" / "Conversation" / "TranscriptScroll.swift").read_text(encoding="utf-8")
-# The host service is the Rust crate in `dunebotd/` now.
+# The host service is the Rust crate in `duned/` now.
 BRIDGE = DAEMON / "src"
 SEARCH = (BRIDGE / "search.rs").read_text(encoding="utf-8")
 TRANSFERS = (BRIDGE / "transfers.rs").read_text(encoding="utf-8")

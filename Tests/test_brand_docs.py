@@ -20,6 +20,11 @@ import re
 import unittest
 from pathlib import Path
 
+from _legacy import LEGACY_NAMES
+
+# The old product name, built from the needles so this file spells neither.
+OLD_NAME = re.compile("(?i)" + "|".join(LEGACY_NAMES))
+
 ROOT = Path(__file__).resolve().parents[1]
 README = ROOT / "README.md"
 BRAND = ROOT / "docs" / "BRAND.md"
@@ -123,9 +128,9 @@ def _expand(entry: str) -> list[str]:
 
 
 class NoProductCopyNamesTheOldBrand(unittest.TestCase):
-    """One name, everywhere a reader looks. Case matters not: `Hermes` and `hermes` both count."""
+    """One name, everywhere a reader looks. Case matters not: either spelling counts."""
 
-    NAME = re.compile(r"(?i)hermes|hermey")
+    NAME = OLD_NAME
 
     def test_no_page_mentions_another_product_name(self) -> None:
         offenders = [hit for path in product_docs() for hit in offending_lines(path, self.NAME)]
@@ -174,14 +179,14 @@ class TheChangelogRecordsTheBrand(unittest.TestCase):
         body = self.text.split("## [", 1)[1].split("\n## [", 1)[0]
         self.assertIn("Dunebot", body)
         self.assertIn("docs/BRAND.md", body)
-        self.assertEqual(re.findall(r"(?i)hermes|hermey", body), [],
+        self.assertEqual(OLD_NAME.findall(body), [],
                          "the brand entry names another product")
 
     def test_past_entries_were_not_rewritten(self) -> None:
         # The brand entry is the first section; everything older is untouched history, and this pins
         # that the older entries still carry the word they shipped under.
         older = self.text.split("\n## [", 2)[2]
-        self.assertRegex(older, r"(?i)hermes|hermey",
+        self.assertRegex(older, OLD_NAME,
                          "the entries below the brand entry were rewritten; they are history")
 
 

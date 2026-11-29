@@ -172,7 +172,7 @@ class TheHostRouteIsScoped(unittest.TestCase):
 
 
 class TheRouteIsInTheVersionStream(unittest.TestCase):
-    def test_dunebotd_was_bumped_by_one_patch(self) -> None:
+    def test_duned_was_bumped_by_one_patch(self) -> None:
         manifest = read(HOST_CARGO)
         version = re.search(r'^version = "(\d+)\.(\d+)\.(\d+)"', manifest, re.M)
         self.assertIsNotNone(version)
