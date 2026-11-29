@@ -16,8 +16,8 @@ xcuserdata/
 .swiftpm/
 Package.resolved
 
-# Rust (hermeyd)
-hermeyd/target/
+# Rust (duned)
+duned/target/
 
 # Python
 __pycache__/

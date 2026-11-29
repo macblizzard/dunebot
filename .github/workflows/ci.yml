@@ -16,7 +16,7 @@ permissions:
 # Four rules now:
 #   * jobs that need no other job's result start together (nothing waits on anything but `changes`);
 #   * **one** macOS job builds every artifact. The .ipa used to be its own job, which generated the
-#     project and compiled HermesMobile a second time on a second macOS runner — and macOS runners
+#     project and compiled DuneMobile a second time on a second macOS runner — and macOS runners
 #     are the scarce resource: a starved pool cancels them, and a cancellation costs a re-run worth
 #     more wall clock than the build ever did;
 #   * a pull request whose diff touches no Swift skips the macOS jobs entirely. `main` always builds
@@ -85,7 +85,7 @@ jobs:
 
   packages:
     name: Swift packages (build + test)
-    # `macos-26` is required, not preferred: `Sources/HermeyUI/LiquidGlass.swift` uses
+    # `macos-26` is required, not preferred: `Sources/DuneUI/LiquidGlass.swift` uses
     # `glassEffect`, which exists only in the macOS 26 SDK — on `macos-15` the module will not
     # compile at all. The cost is a thin queue; the answer to that is retrying, not downgrading.
     runs-on: macos-26
@@ -132,7 +132,7 @@ jobs:
       - name: Build macOS app
         run: |
           set -o pipefail
-          xcodebuild -skipPackagePluginValidation -project HermesApps.xcodeproj -scheme HermesMac -configuration Release \
+          xcodebuild -skipPackagePluginValidation -project DuneApps.xcodeproj -scheme DuneMac -configuration Release \
             -destination 'platform=macOS' -derivedDataPath build/dd \
             ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
@@ -193,16 +193,16 @@ jobs:
       - name: Build iOS app (simulator, Debug)
         run: |
           set -o pipefail
-          xcodebuild -skipPackagePluginValidation -project HermesApps.xcodeproj -scheme HermesMobile -configuration Debug \
+          xcodebuild -skipPackagePluginValidation -project DuneApps.xcodeproj -scheme DuneMobile -configuration Debug \
             -destination 'generic/platform=iOS Simulator' -derivedDataPath build/dd-ios \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
       # The archive rides along: same tree, same generated project, and one macOS runner instead of
-      # two. A second job generated the project again and compiled HermesMobile again for this.
+      # two. A second job generated the project again and compiled DuneMobile again for this.
       - name: Archive (no signing)
         run: |
           set -o pipefail
-          xcodebuild -skipPackagePluginValidation -project HermesApps.xcodeproj -scheme HermesMobile -configuration Release \
-            -destination 'generic/platform=iOS' -archivePath build/HermesMobile.xcarchive \
+          xcodebuild -skipPackagePluginValidation -project DuneApps.xcodeproj -scheme DuneMobile -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath build/DuneMobile.xcarchive \
             -derivedDataPath build/ipa-dd \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
             CODE_SIGN_ENTITLEMENTS="" PROVISIONING_PROFILE_SPECIFIER="" \
@@ -211,7 +211,7 @@ jobs:
         run: |
           set -euo pipefail
           PRODUCT=$(python3 Tools/release/product_name.py)
-          APP=$(find build/HermesMobile.xcarchive/Products/Applications -maxdepth 1 -name '*.app' | head -n 1)
+          APP=$(find build/DuneMobile.xcarchive/Products/Applications -maxdepth 1 -name '*.app' | head -n 1)
           echo "app: $APP"
           rm -rf Payload && mkdir -p Payload dist
           cp -R "$APP" Payload/
@@ -245,7 +245,7 @@ jobs:
 
   # The host service used to be the Python bridge, tested with pytest in two jobs (the package and
   # a QA harness that drove it against a replay gateway). Both were deleted with `Bridge/` and
-  # `Tools/qa`; the host service is the Rust crate in `hermeyd/` now, and this is its only job.
+  # `Tools/qa`; the host service is the Rust crate in `duned/` now, and this is its only job.
   duned:
     name: duned (Rust host service)
     runs-on: ubuntu-latest
@@ -265,7 +265,7 @@ jobs:
           rustup toolchain install stable --profile minimal
           rustup default stable
           cargo --version
-      # No cache step on purpose, and not an oversight: `hermeyd/target` is a build tree, and this
+      # No cache step on purpose, and not an oversight: `duned/target` is a build tree, and this
       # account's 500 MB of Actions storage is shared with the artifacts `apps` publishes. A cold
       # `cargo build` here is ~6 minutes of runner time; a cached `target` is hundreds of megabytes
       # of storage. See Tests/test_actions_storage.py, which refuses any cache that is not the
@@ -283,12 +283,12 @@ jobs:
             --head HEAD
       - name: Test
         run: cargo test
-        working-directory: hermeyd
+        working-directory: duned
       - name: Build the release binary
         # A test build and a release build are not the same program: this is the artifact an
         # operator installs, so it is compiled here rather than discovered broken by `install`.
         run: cargo build --release
-        working-directory: hermeyd
+        working-directory: duned
 
   hygiene:
     name: Secret and script hygiene
@@ -317,7 +317,7 @@ jobs:
         run: python3 -m compileall -q Tools/release
       # Source-text guards that need no simulator: the bot-list bar, the reaction picker, and the
       # two files that advertise a build (README markers, no versioned download URLs). They read
-      # `hermeyd/src` as well as `Sources/`, so no bridge install is needed any more.
+      # `duned/src` as well as `Sources/`, so no bridge install is needed any more.
       - name: Source guards
         run: python3 -m unittest discover -s Tests -p 'test_*.py'
 

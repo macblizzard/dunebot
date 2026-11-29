@@ -276,8 +276,8 @@ chrome.runtime.onInstalled.addListener(connect);
 // One minute is Chrome's minimum for a repeating alarm. Half a minute is silently refused, which left the
   // worker with no way back after MV3 suspended it — the socket then dropped and stayed dropped until some
   // other event happened to wake it.
-  chrome.alarms?.create?.("hermey-keepalive", { periodInMinutes: 1 });
+  chrome.alarms?.create?.("dune-keepalive", { periodInMinutes: 1 });
 chrome.alarms?.onAlarm?.addListener((alarm) => {
-  if (alarm.name === "hermey-keepalive") connect();
+  if (alarm.name === "dune-keepalive") connect();
 });
 connect();

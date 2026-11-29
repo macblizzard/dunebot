@@ -1,5 +1,5 @@
 /**
- * Guards the local patch to noVNC's `clientToElement()`, documented in HERMEY-PATCHES.md inside
+ * Guards the local patch to noVNC's `clientToElement()`, documented in DUNE-PATCHES.md inside
  * each app's Resources/novnc directory.
  *
  * Run: node Tools/verify/novnc_client_to_element.mjs
@@ -8,7 +8,7 @@
  * CSS pixels inside the *rendered* rect, which Display.absX() then divided by noVNC's own scale —
  * so a transform was applied twice and every click while zoomed landed at the wrong place.
  */
-import { clientToElement } from '../../Apps/HermesMobile/Resources/novnc/core/util/element.js';
+import { clientToElement } from '../../Apps/DuneMobile/Resources/novnc/core/util/element.js';
 
 let failures = 0;
 function expect(name, actual, wanted) {

@@ -11,9 +11,9 @@
  */
 import fs from 'node:fs';
 import vm from 'node:vm';
-import { clientToElement } from '../../Apps/HermesMobile/Resources/novnc/core/util/element.js';
+import { clientToElement } from '../../Apps/DuneMobile/Resources/novnc/core/util/element.js';
 
-const PAGE = new URL('../../Apps/HermesMac/Resources/botcomputer.html', import.meta.url);
+const PAGE = new URL('../../Apps/DuneMac/Resources/botcomputer.html', import.meta.url);
 const html = fs.readFileSync(PAGE, 'utf8');
 const module = /<script type="module">([\s\S]*?)<\/script>/.exec(html);
 if (!module) {

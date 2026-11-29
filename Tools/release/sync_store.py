@@ -169,17 +169,17 @@ def desired_manifest(current: dict | None, repo: str, ipa: dict, ipa_bytes: byte
     else:
         manifest = {
             "name": SOURCE_NAME,
-            "identifier": "dev.hermey.app.source",
-            "subtitle": "Your Hermes bots, on your phone",
-            "description": "Native client for a self-hosted Hermes Agent.",
+            "identifier": "dev.dunebot.app.source",
+            "subtitle": "Your bots, on your phone",
+            "description": "Dunebot: the native client for your own bot host.",
             "iconURL": f"{base}/icon-512.png",
             "tintColor": "#9A9AA0",
             "apps": [{
                 "name": SOURCE_NAME,
                 "bundleIdentifier": bundle,
                 "developerName": SOURCE_NAME,
-                "subtitle": "Your Hermes bots, on your phone",
-                "localizedDescription": "Chats with every Hermes bot, streaming replies and pairing.",
+                "subtitle": "Your bots, on your phone",
+                "localizedDescription": "Chats with every Dune bot, streaming replies and pairing.",
                 "iconURL": f"{base}/icon-512.png",
                 "tintColor": "#9A9AA0",
                 "category": "utilities",
@@ -380,14 +380,14 @@ def dead_pages_files(github: "GitHub", repo: str, branch: str) -> list[tuple[str
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Sync the AltStore source with the latest release.")
-    parser.add_argument("--repo", default="macblizzard/hermey")
+    parser.add_argument("--repo", default="macblizzard/dunebot")
     parser.add_argument("--at", default=None, help="release tag (default: the latest release)")
     parser.add_argument("--check", action="store_true", help="report drift, change nothing, exit 1 on drift")
     parser.add_argument("--pages-branch", default="gh-pages")
     parser.add_argument("--readme-branch", default="main",
                         help="branch whose README carries the visible build line")
     parser.add_argument("--token", default=None)
-    parser.add_argument("--notes", default="Native iOS and macOS client for your own Hermes agent.")
+    parser.add_argument("--notes", default="Native iOS and macOS client for your own Dune agent.")
     args = parser.parse_args()
 
     github = GitHub(resolve_token(args.token))

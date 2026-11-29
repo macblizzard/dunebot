@@ -1,4 +1,4 @@
-"""The glass body's numbers without a GPU: a mirror of `HermeyGlassSource.msl`'s fragment, evaluated.
+"""The glass body's numbers without a GPU: a mirror of `DuneGlassSource.msl`'s fragment, evaluated.
 
 Why: the glass is a Metal pass, and the PNG proof (`Tools/glass-proof/main.swift`) needs a Mac. This
 script answers the same question with arithmetic — what colour, what alpha, what gradient — at the
@@ -500,7 +500,7 @@ def to_screen(n, yaw: float, pitch: float):
 
 
 def shade(surface_numbers, point, page_rgb=None):
-    """One pixel of `hermeyGlassBody`, with the mask's distance field computed here.
+    """One pixel of `duneGlassBody`, with the mask's distance field computed here.
 
     `page_rgb` is the surface behind the body — the theme's own `#232323` or `#F0EEE6`, or None where
     the surface cannot name one (the desktop pet). It is the shader's `page` uniform, and it is what the

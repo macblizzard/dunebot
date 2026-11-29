@@ -6,7 +6,7 @@ answer that if the version moves whenever the code does. On 2026-11-22 the servi
 rescued fixes and kept saying 0.2.0, so the host and the repo could not be compared at all — the
 owner spotted it before the version drifted far enough to be unfixable.
 
-The rule: if anything under `hermeyd/src/` or `hermeyd/assets/` changes, `hermeyd/Cargo.toml` must
+The rule: if anything under `duned/src/` or `duned/assets/` changes, `duned/Cargo.toml` must
 carry a different `version` between the base and the head. Docs, tests and CI edits do not need a
 bump; only the program does.
 
@@ -25,8 +25,8 @@ import re
 import subprocess
 import sys
 
-SOURCE_PREFIXES = ("hermeyd/src/", "hermeyd/assets/")
-MANIFEST = "hermeyd/Cargo.toml"
+SOURCE_PREFIXES = ("duned/src/", "duned/assets/")
+MANIFEST = "duned/Cargo.toml"
 VERSION_RE = re.compile(r'^version\s*=\s*"([^"]+)"', re.MULTILINE)
 
 
@@ -41,7 +41,7 @@ def git(*args: str) -> str:
 
 
 def version_at(ref: str) -> str | None:
-    """The `version` in hermeyd/Cargo.toml at `ref`, or None when it cannot be read."""
+    """The `version` in duned/Cargo.toml at `ref`, or None when it cannot be read."""
     found = VERSION_RE.search(git("show", f"{ref}:{MANIFEST}"))
     return found.group(1) if found else None
 
@@ -84,7 +84,7 @@ def evaluate(base: str, head: str) -> tuple[bool, str]:
         f"{listing}{more}\n\n"
         f"`duned --version` answers 'is the deployed binary the build I just made?', and it can only "
         f"do that if the version moves when the program does. Bump `version` in {MANIFEST} "
-        f"(and `duned` in hermeyd/Cargo.lock — `cargo update -p duned` does it), then re-run."
+        f"(and `duned` in duned/Cargo.lock — `cargo update -p duned` does it), then re-run."
     )
 
 

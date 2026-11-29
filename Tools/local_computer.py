@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """Run commands or take a screenshot on the paired Mac through Dunebot's local-computer executor.
 
-Bots run on the hermes host, so they reach the host service over loopback. The service is **duned**
+Bots run on the dune host, so they reach the host service over loopback. The service is **duned**
 (127.0.0.1:8788 by default); it refuses an unauthenticated call, so this script sends the service's
 local bearer — `$DUNED_LOCAL_TOKEN`, else the file `$DUNED_LOCAL_TOKEN_FILE` names, else
 `local.token` in the service's state directory (`$DUNE_HOME`, normally `~/.dune`). A host that
-still runs the retired Python bridge works with one override: `HERMES_BRIDGE_URL` (or
+still runs the retired Python bridge works with one override: `DUNE_BRIDGE_URL` (or
 `DUNED_API_URL`), which also switches the bearer off-required. Examples:
 
     python3 Tools/local_computer.py -- sw_vers
     python3 Tools/local_computer.py --cwd ~/dune-build -- Tools/release/build_on_mac.sh 0.1.567 567
-    python3 Tools/local_computer.py --stream -- xcodebuild -project HermesApps.xcodeproj -scheme HermesMac
+    python3 Tools/local_computer.py --stream -- xcodebuild -project DuneApps.xcodeproj -scheme DuneMac
     python3 Tools/local_computer.py observe
     python3 Tools/local_computer.py observe --save /tmp/screen.jpg
     python3 Tools/local_computer.py ask cody "Should I keep going?"
@@ -42,7 +42,7 @@ DEFAULT_API = "http://127.0.0.1:8788"
 DEFAULT_BROWSER = "http://127.0.0.1:8790"
 API_ENV = "DUNED_API_URL"
 #: What the same override was called when the bridge was the host. Still honoured, both ways.
-COMPAT_ENV = "HERMES_BRIDGE_URL"
+COMPAT_ENV = "DUNE_BRIDGE_URL"
 #: The browser channel, when a caller needs to name it separately from the main API.
 BROWSER_ENV = "DUNED_BROWSER_URL"
 #: The service's state directory (duned's own `DUNE_HOME`, else `~/.dune`).
@@ -73,7 +73,7 @@ class AuthError(Exception):
 
 
 def state_dir() -> str:
-    return os.environ.get(STATE_ENV) or os.path.join(os.path.expanduser("~"), ".hermey")
+    return os.environ.get(STATE_ENV) or os.path.join(os.path.expanduser("~"), ".dune")
 
 
 def token_file() -> str:

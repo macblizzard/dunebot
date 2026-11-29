@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Record the Hermes TUI gateway's stdio protocol into an ndjson transcript.
+"""Record the engine's TUI gateway stdio protocol into an ndjson transcript.
 
 The gateway (``python -m tui_gateway.entry``) reads newline-delimited JSON-RPC
 from stdin and writes newline-delimited JSON-RPC to stdout. This script spawns
 one in a throwaway ``HERMES_HOME``, plays a small script of requests, and appends
 every frame in both directions to a file as it happens.
 
-Why a recorder instead of docs: Hermes' protocol drifts between releases, and the
+Why a recorder instead of docs: Dune' protocol drifts between releases, and the
 fixtures are what the client tests are pinned to. Where the docs and the recorded
 bytes disagree, the bytes win (see ``fixtures/NOTES.md``).
 
@@ -14,7 +14,7 @@ Usage::
 
     python Tools/record_fixtures.py --out fixtures/m0-handshake.ndjson
     python Tools/record_fixtures.py --script Tools/scripts/approval.json \\
-        --gateway-python /path/to/hermes/venv/bin/python --keep-home
+        --gateway-python /path/to/engine/venv/bin/python --keep-home
 
 Output, one record per line::
 
@@ -101,8 +101,8 @@ class Recorder:
         env["PYTHONUNBUFFERED"] = "1"
         # A recording must not be held open by the sidecar publisher or by a
         # slow shutdown grace.
-        env.pop("HERMES_TUI_SIDECAR_URL", None)
-        env["HERMES_TUI_GATEWAY_SHUTDOWN_GRACE_S"] = "0.5"
+        env.pop("DUNE_TUI_SIDECAR_URL", None)
+        env["DUNE_TUI_GATEWAY_SHUTDOWN_GRACE_S"] = "0.5"
         env.update(self.env_overrides)
         return env
 
@@ -331,8 +331,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--script", type=Path, help="ndjson (or JSON array) of frames to send")
     parser.add_argument(
         "--gateway-python",
-        default=os.environ.get("HERMES_GATEWAY_PYTHON") or sys.executable,
-        help="interpreter that can import tui_gateway (default: $HERMES_GATEWAY_PYTHON)",
+        default=os.environ.get("DUNE_GATEWAY_PYTHON") or sys.executable,
+        help="interpreter that can import tui_gateway (default: $DUNE_GATEWAY_PYTHON)",
     )
     parser.add_argument("--cwd", type=Path, default=Path.cwd(), help="gateway working directory")
     parser.add_argument("--home", type=Path, help="HERMES_HOME to use instead of a temp dir")
@@ -364,14 +364,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if not gateway_python_works(args.gateway_python, args.cwd):
         print(
             "record_fixtures: that interpreter cannot import tui_gateway.entry; "
-            "pass --gateway-python /path/to/hermes/venv/bin/python "
-            "(or set HERMES_GATEWAY_PYTHON)",
+            "pass --gateway-python /path/to/engine/venv/bin/python "
+            "(or set DUNE_GATEWAY_PYTHON)",
             file=sys.stderr,
         )
         return 2
 
     temporary_home = args.home is None
-    home = args.home or Path(tempfile.mkdtemp(prefix="hermes-fixture-home-"))
+    home = args.home or Path(tempfile.mkdtemp(prefix="dune-fixture-home-"))
     home.mkdir(parents=True, exist_ok=True)
 
     recorder = Recorder(

@@ -8,7 +8,7 @@ in here for the mirror half, and this module's CLI does the same publish on its 
 rebuild from artifacts already on disk:
 
     python3 Tools/release/publish_dist.py --ipa build/Dunebot-0.1.484-b484.ipa \\
-        --dmg build/Dunebot-macOS-unsigned.dmg --directory /srv/hermes-apps-dist \\
+        --dmg build/Dunebot-macOS-unsigned.dmg --directory /srv/dune-apps-dist \\
         --base-url https://your-host.example.ts.net:8444 --notes "..."
 
 Why it is built this way, each rule paid for by a real failure:
@@ -57,9 +57,9 @@ TINT = "#007CF7"
 #: colour mid-history for no reason. Everything else about the two documents is shared.
 TINT_GITHUB = "#9A9AA0"
 #: Read from `project.yml`, never typed here: an artifact named after a hardcoded string is how a
-#: rename ships a Dunebot app under a Hermey filename.
+#: rename ships a Dunebot app under a Dune filename.
 SOURCE_NAME = product_name()
-SOURCE_ID = "dev.hermey.app.source"
+SOURCE_ID = "dev.dunebot.app.source"
 #: Links already in a message thread, a bookmark or an old release note. Written every publish, so it
 #: can never be a different build from the versioned name beside it.
 STABLE_DMG_ALIAS = f"{SOURCE_NAME}-macOS-unsigned.dmg"
@@ -388,9 +388,9 @@ def source_document(info: dict, entry: dict, destination: Destination, notes: st
     document = {
         "name": SOURCE_NAME,
         "identifier": SOURCE_ID,
-        "subtitle": "Your Hermes bots, on your phone",
+        "subtitle": "Your bots, on your phone",
         "description": (
-            "Native client for a self-hosted Hermes Agent. Every bot (Hermes profile) is reachable "
+            "Dunebot is the native client for your own bot host. Every bot (every profile) is reachable "
             "through one gateway; approvals, streaming replies and tool output appear in the "
             "conversation. Builds are unsigned and must be re-signed by your sideloading app."
         ),
@@ -402,9 +402,9 @@ def source_document(info: dict, entry: dict, destination: Destination, notes: st
             "name": SOURCE_NAME,
             "bundleIdentifier": bundle,
             "developerName": SOURCE_NAME,
-            "subtitle": "Your Hermes bots, on your phone",
+            "subtitle": "Your bots, on your phone",
             "localizedDescription": (
-                "Chats with every Hermes bot, streaming replies, tool cards, inline approvals and "
+                "Chats with every Dune bot, streaming replies, tool cards, inline approvals and "
                 "per-device pairing."
             ),
             "iconURL": destination.icon_url or f"{base}/icon-512.png",
@@ -415,13 +415,13 @@ def source_document(info: dict, entry: dict, destination: Destination, notes: st
             # would advertise sha256s for bytes that are no longer on disk.
             "versions": [entry],
             "appPermissions": {"entitlements": [], "privacy": {
-                "NSCameraUsageDescription": "Scan the pairing code shown by your Hermes host to connect this device.",
-                "NSLocalNetworkUsageDescription": "Hermes connects to your own Hermes host over your private network.",
+                "NSCameraUsageDescription": "Scan the pairing code shown by your Dunebot host to connect this device.",
+                "NSLocalNetworkUsageDescription": "Dunebot connects to your own bot host over your private network.",
             }},
         }],
         "news": [{
-            "title": f"Hermes {version} ({build})",
-            "identifier": f"hermes-{version}-{build}",
+            "title": f"Dunebot {version} ({build})",
+            "identifier": f"dunebot-{version}-{build}",
             "caption": notes or f"Build {build}",
             "date": entry["date"],
             "tintColor": destination.tint,
@@ -533,7 +533,7 @@ def main() -> int:
     parser.add_argument("--dmg", type=Path)
     parser.add_argument("--from-disk", action="store_true",
                         help="publish the newest artifacts already in --directory (a manifest repair)")
-    parser.add_argument("--directory", type=Path, default=Path("/srv/hermes-apps-dist"))
+    parser.add_argument("--directory", type=Path, default=Path("/srv/dune-apps-dist"))
     # No default host: this tree is public, and a tailnet name baked into a released tool is both a
     # credential-shaped string for the secret scan and a URL that means nothing on anyone else's
     # machine. The publish that knows its host passes it; the CLI demands one.
@@ -551,7 +551,7 @@ def main() -> int:
         _warn_insecure_once()
 
     if not args.base_url:
-        parser.error("--base-url is required (or set HERMEY_MIRROR_BASE_URL)")
+        parser.error("--base-url is required (or set DUNE_MIRROR_BASE_URL)")
 
     if args.from_disk:
         ipa, dmg = latest_artifacts(args.directory)

@@ -27,7 +27,7 @@ fix=0
 drift=0
 for name in "${MIRRORED[@]}"; do
   canon="$SHARED/$name/SKILL.md"
-  bundle="$ROOT/hermeyd/assets/agent-skills/$name/SKILL.md"
+  bundle="$ROOT/duned/assets/agent-skills/$name/SKILL.md"
   if [ ! -f "$canon" ]; then
     echo "skip: $name is not in $SHARED"
     continue
@@ -41,7 +41,7 @@ for name in "${MIRRORED[@]}"; do
     cp "$canon" "$bundle"
   fi
   if ! diff -q "$canon" "$bundle" >/dev/null; then
-    echo "DRIFT: hermeyd/assets/agent-skills/$name/SKILL.md != $canon"
+    echo "DRIFT: duned/assets/agent-skills/$name/SKILL.md != $canon"
     diff -u "$bundle" "$canon" | sed -n '3,40p'
     drift=1
   else
@@ -56,11 +56,11 @@ if [ "$drift" = 1 ]; then
 fi
 
 # The policy itself must be present, not just identical files: a mirror of an empty rule is drift too.
-if ! grep -q "## Cards first — the standing rule" "$ROOT/hermeyd/assets/agent-skills/agent-cards/SKILL.md"; then
+if ! grep -q "## Cards first — the standing rule" "$ROOT/duned/assets/agent-skills/agent-cards/SKILL.md"; then
   echo "DRIFT: the bundled agent-cards skill has no cards-first rule"
   exit 1
 fi
-if ! grep -q "SECURE-ENTRY" "$ROOT/hermeyd/assets/agent-skills/agent-cards/SKILL.md"; then
+if ! grep -q "SECURE-ENTRY" "$ROOT/duned/assets/agent-skills/agent-cards/SKILL.md"; then
   echo "DRIFT: the bundled agent-cards skill has no SECURE-ENTRY requirement"
   exit 1
 fi

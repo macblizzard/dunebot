@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the Hermey documentation site.
+"""Build the Dunebot documentation site.
 
 The docs are static HTML with one shared shell: a sidebar, a content column and an on-this-page list.
 Rather than hand-maintain a dozen near-identical pages, this script owns the shell, the navigation, the
@@ -19,7 +19,7 @@ section of those documents is typed into this file, so a section added to a doc 
 the site. `Tools/site/check_drift.py` compares the two and `Tests/test_docs_site_sections.py` pins it.
 
 Pages with no document behind them — the overview, local computer use, the reference — are written in
-this file, and the reference's route table is generated from `hermeyd/src/main.rs` for the same reason.
+this file, and the reference's route table is generated from `duned/src/main.rs` for the same reason.
 """
 from __future__ import annotations
 
@@ -32,15 +32,15 @@ import sys
 
 from markdown_it import MarkdownIt
 
-BRAND = "Hermey"
-REPO = "https://github.com/macblizzard/hermey"
+BRAND = "Dune"
+REPO = "https://github.com/macblizzard/dunebot"
 SITE = "../"  # docs/ lives one level under the landing page
 DOCS = pathlib.Path(__file__).resolve().parents[2] / "docs"
 
 # The independence statement. It is the same sentence in the page footer, on the landing page and in the
 # README, because a project that names someone else's trademark owes that in every place it is introduced.
-DISCLAIMER = ("Hermey is an independent project — not affiliated with, endorsed by, or supported by the "
-              "Hermes project or its maintainers. “Hermes” is named only to say what Hermey connects to.")
+DISCLAIMER = ("Dunebot is an independent project — not affiliated with, endorsed by, or supported by the "
+              "Dune project or its maintainers. “Dune” is named only to say what Dune connects to.")
 
 
 def code_block(body: str, label: str = "", button: bool = True) -> str:
@@ -100,7 +100,7 @@ DOC_PAGE = {
 MD = MarkdownIt("commonmark", {"html": True})
 MD.enable("table").enable("strikethrough")
 
-HERMEYD_ROUTER = pathlib.Path(__file__).resolve().parents[2] / "hermeyd" / "src" / "main.rs"
+DUNED_ROUTER = pathlib.Path(__file__).resolve().parents[2] / "duned" / "src" / "main.rs"
 
 
 def doc_text(source: str) -> str:
@@ -243,12 +243,12 @@ def markdown_page(slug: str, nav: str, group: str, lede: str, source: str) -> di
 
 
 def mounted_routes() -> list[tuple[str, str]]:
-    """(path, methods) for every route hermeyd mounts, read from its router at build time.
+    """(path, methods) for every route duned mounts, read from its router at build time.
 
     The reference page has to list what the service actually serves. Typing 96 paths by hand is the same
     mistake as typing a doc section, and it is the one `check_drift.py` found 89 times on the old page.
     """
-    text = HERMEYD_ROUTER.read_text(encoding="utf-8") if HERMEYD_ROUTER.exists() else ""
+    text = DUNED_ROUTER.read_text(encoding="utf-8") if DUNED_ROUTER.exists() else ""
     routes: dict[str, set[str]] = {}
     for match in re.finditer(r'\.route\(\s*"(/v1/[^"]+)"', text):
         after = text[match.end():match.end() + 240]
@@ -270,7 +270,7 @@ PAGES: list[dict] = []
 # Built here, appended after the overview: the sidebar reads PAGES in order.
 _PREREQUISITES = markdown_page(
     slug="prerequisites",
-    nav="Getting Hermey running",
+    nav="Getting Dunebot running",
     group="Getting started",
     lede="",
     source="PREREQUISITES.md")
@@ -279,28 +279,28 @@ PAGES.append(dict(
     slug="index",
     nav="Overview",
     group="Getting started",
-    title="Hermey documentation",
-    lede="A native iOS and macOS client for a Hermes agent you run yourself — and the one command "
+    title="Dunebot documentation",
+    lede="A native iOS and macOS client for a Dune agent you run yourself — and the one command "
          "that installs the host it talks to.",
     body=f"""
-<p>Hermey is two pieces that meet at a tailnet address. <strong>hermeyd</strong>, one Rust binary, runs
-on the machine that already runs Hermes. The <strong>apps</strong> on your phone and Mac talk to it over
+<p>Dunebot is two pieces that meet at a tailnet address. <strong>duned</strong>, one Rust binary, runs
+on the machine that already runs Dune. The <strong>apps</strong> on your phone and Mac talk to it over
 HTTPS with a real certificate, and nothing else is in the path — no account, no relay, no service of
 ours.</p>
 
 <div class="start">
   <a class="start-btn" href="prerequisites.html">Get started</a>
-  <span>From nothing to a paired app — four steps, about five minutes after Hermes is up.</span>
+  <span>From nothing to a paired app — four steps, about five minutes after Dunebot is up.</span>
 </div>
 
 <h2 id="quick-start">Quick start</h2>
-<p>Three steps. The first needs root on the Hermes host; the others happen on the device.</p>
+<p>Three steps. The first needs root on the Dunebot host; the others happen on the device.</p>
 <ol class="steps-list">
   <li><strong>Install the host.</strong> One command, safe to re-run as an upgrade.
     {code(doc_block("INSTALL.md", "The one command"), "the host install command")}
   </li>
   <li><strong>Pair a device</strong> on that host, with the phone in your hand — codes expire.
-    {code("sudo hermeyd pair", "the pairing command")}
+    {code("sudo duned pair", "the pairing command")}
     It prints a six-digit code, a <code>https://&lt;host&gt;/?code=…</code> URL and a QR the app can scan.
   </li>
   <li><strong>Install the app and paste the code.</strong> iOS through AltStore or SideStore, macOS
@@ -310,7 +310,7 @@ ours.</p>
 <h2 id="start-here">Start here</h2>
 <div class="cards">
   <a class="card" href="prerequisites.html"><span class="card-kicker">Start</span><strong>Getting started</strong>
-    <span>What Hermes has to be doing first, then install, reach it, pair.</span></a>
+    <span>What Dune has to be doing first, then install, reach it, pair.</span></a>
   <a class="card" href="install.html"><span class="card-kicker">Host</span><strong>Install the host</strong>
     <span>The command, what it writes, the flags, and how to undo it.</span></a>
   <a class="card" href="apps.html"><span class="card-kicker">Devices</span><strong>The apps</strong>
@@ -328,7 +328,7 @@ ours.</p>
 <h2 id="requirements">Requirements</h2>
 {table(["Piece", "Needs"], [
   ["Host", "Linux with systemd or macOS with launchd, <code>sudo</code> (it writes under <code>/opt</code>, "
-           "<code>/etc</code> and <code>/var/lib</code>), and a working <code>hermes</code> install with an "
+           "<code>/etc</code> and <code>/var/lib</code>), and a working <code>dune</code> install with an "
            "engine home. Tailscale is optional but recommended — without it the service is reachable only "
            "from the host itself"],
   ["iPhone / iPad", "iOS 17 or later, plus AltStore, SideStore or another signer"],
@@ -337,19 +337,19 @@ ours.</p>
 
 <h2 id="two-halves">The two halves</h2>
 {table(["", "Where it runs", "What it is"], [
-  ["<strong>Host service</strong>", "<code>hermeyd</code> on <code>127.0.0.1:8788</code>, with the browser channel on <code>8790</code>",
-   "Rust service that adapts the Hermes engine to the apps' protocol. It holds the device registry, "
+  ["<strong>Host service</strong>", "<code>duned</code> on <code>127.0.0.1:8788</code>, with the browser channel on <code>8790</code>",
+   "Rust service that adapts the engine to the apps' protocol. It holds the device registry, "
    "mints single-use 30-second tickets, relays the engine's WebSocket, and issues the local bearer at "
-   "<code>/var/lib/hermeyd/local.token</code> that host-side scripts send."],
+   "<code>/var/lib/duned/local.token</code> that host-side scripts send."],
   ["<strong>Apps</strong>", "iPhone, iPad, Mac",
    "SwiftUI clients. They hold a device key, never a host secret, and can only answer the questions "
    "the agent asks."],
   ["<strong>Front door</strong>", "<code>tailscale serve --bg http://127.0.0.1:8788</code>",
    "Terminates TLS with a real certificate at serve-root, so pairing URLs carry no port. It is the only "
-   "front door: hermeyd refuses any bind but loopback, and the apps refuse a self-signed certificate."],
+   "front door: duned refuses any bind but loopback, and the apps refuse a self-signed certificate."],
 ])}
 
-<p class="next-hint">New to this? Start with <a href="prerequisites.html">Getting Hermey running</a>,
+<p class="next-hint">New to this? Start with <a href="prerequisites.html">Getting Dunebot running</a>,
 then read <a href="install.html">Install the host</a>.</p>
 """,
 ))
@@ -444,7 +444,7 @@ by opening Settings — the probes run only when you press a button.</p>
 
 <h2 id="workspace">The workspace</h2>
 <p>File tools are confined to one shared folder under
-<code>~/Library/Application Support/Hermey/Computer/Workspace/</code>. Every bot sees the same folder;
+<code>~/Library/Application Support/Dune/Computer/Workspace/</code>. Every bot sees the same folder;
 paths that climb out of it are refused and audited.</p>
 
 <h2 id="from-a-bot">How a bot reaches it</h2>
@@ -470,38 +470,38 @@ PAGES.append(dict(
     lede="The facts a script, an agent or a tired human needs: commands, ports, paths and URLs.",
     body=f"""
 <h2 id="cli">Commands</h2>
-<p>A Hermey host installs a service, not a CLI of its own — the <code>hermey</code> wrapper belonged to the
+<p>A Dunebot host installs a service, not a CLI of its own — the <code>dunebot</code> wrapper belonged to the
 retired Python bridge. These are the commands a host actually runs; each one is also in
 <a href="install.html">Install the host</a>.</p>
 {table(["Command", "What it does"], [
-  ["<code>…install.sh | sudo sh</code>", "install or upgrade <code>hermeyd</code>; the same command both times"],
+  ["<code>…install.sh | sudo sh</code>", "install or upgrade <code>duned</code>; the same command both times"],
   ["<code>sudo setup/install.sh --from-source</code>", "build it in a checkout instead of downloading a binary"],
   ["<code>…install.sh | sudo sh -s -- --uninstall</code>", "remove the service, binary, config and plugin; state is kept (<code>--purge</code> deletes it)"],
-  ["<code>hermeyd --gateway-check</code>", "exits <code>75</code> when another gateway owns this <code>HERMES_HOME</code>; it never kills anything"],
-  ["<code>hermeyd --version</code>", "the build installed at <code>/opt/hermey/bin/hermeyd</code>"],
-  ["<code>systemctl status hermeyd</code>", "unit state (macOS: <code>launchctl print system/com.hermeyd</code>)"],
+  ["<code>duned --gateway-check</code>", "exits <code>75</code> when another gateway owns this <code>DUNE_HOME</code>; it never kills anything"],
+  ["<code>duned --version</code>", "the build installed at <code>/opt/dune/bin/duned</code>"],
+  ["<code>systemctl status duned</code>", "unit state (macOS: <code>launchctl print system/com.duned</code>)"],
   ["<code>curl -fsS http://127.0.0.1:8788/v1/health</code>", "liveness — the one route that answers without the bearer"],
   ["<code>tailscale serve --bg http://127.0.0.1:8788</code>", "publish at serve-root with a real certificate"],
 ])}
 
 <h2 id="ports">Ports and units</h2>
 {table(["", ""], [
-  ["Host service", "<code>hermeyd</code> on <code>127.0.0.1:8788</code> (<code>HERMEYD_PORT</code>) — loopback only, by design"],
-  ["Browser channel", "<code>127.0.0.1:8790</code> (<code>HERMEYD_BROWSER_PORT</code>) — carries no credential; never published"],
-  ["Bearer", "<code>/var/lib/hermeyd/local.token</code> (<code>0600</code>, reminted every boot) — what a host-side script sends on <code>8788</code>"],
+  ["Host service", "<code>duned</code> on <code>127.0.0.1:8788</code> (<code>DUNED_PORT</code>) — loopback only, by design"],
+  ["Browser channel", "<code>127.0.0.1:8790</code> (<code>DUNED_BROWSER_PORT</code>) — carries no credential; never published"],
+  ["Bearer", "<code>/var/lib/duned/local.token</code> (<code>0600</code>, reminted every boot) — what a host-side script sends on <code>8788</code>"],
   ["Tailnet", "serve-root via <code>tailscale serve</code>, real certificate — pairing URLs carry no port"],
-  ["Units", "<code>hermeyd.service</code> on Linux; <code>com.hermeyd</code> in launchd on macOS"],
-  ["Never", "a unit named <code>hermes-gateway.service</code> — that is Hermes' messaging gateway"],
+  ["Units", "<code>duned.service</code> on Linux; <code>com.duned</code> in launchd on macOS"],
+  ["Never", "a unit named <code>dune-gateway.service</code> — that is Dune' messaging gateway"],
 ])}
 
 <h2 id="paths">Paths</h2>
 {table(["Path", "What"], [
-  ["<code>/opt/hermey/bin/hermeyd</code>", "the service binary"],
-  ["<code>/var/lib/hermeyd</code>", "state (<code>0700</code>): <code>bridge.db</code>, <code>bridge.salt</code>, <code>local.token</code>, <code>attachments/</code>"],
-  ["<code>/etc/hermey/hermeyd.env</code>", "configuration, <code>0640</code>, read as an <code>EnvironmentFile</code>"],
-  ["<code>/etc/systemd/system/hermeyd.service</code>", "the unit (macOS: <code>/etc/hermey/com.hermeyd.plist</code>)"],
-  ["<code>&lt;engine&gt;/plugins/hermes-genui/</code>", "the card plugin, with its <code>desktop/plugin.js</code> bundle"],
-  ["<code>~/Library/Application Support/Hermey/Computer/Workspace/</code>", "the Mac's shared workspace for computer use"],
+  ["<code>/opt/dune/bin/duned</code>", "the service binary"],
+  ["<code>/var/lib/duned</code>", "state (<code>0700</code>): <code>bridge.db</code>, <code>bridge.salt</code>, <code>local.token</code>, <code>attachments/</code>"],
+  ["<code>/etc/dune/duned.env</code>", "configuration, <code>0640</code>, read as an <code>EnvironmentFile</code>"],
+  ["<code>/etc/systemd/system/duned.service</code>", "the unit (macOS: <code>/etc/dune/com.duned.plist</code>)"],
+  ["<code>&lt;engine&gt;/plugins/dune-genui/</code>", "the card plugin, with its <code>desktop/plugin.js</code> bundle"],
+  ["<code>~/Library/Application Support/Dune/Computer/Workspace/</code>", "the Mac's shared workspace for computer use"],
 ])}
 
 <h2 id="health">Endpoints</h2>
@@ -517,8 +517,8 @@ retired Python bridge. These are the commands a host actually runs; each one is 
 ])}
 
 <h2 id="every-route">Every route</h2>
-<p>Each path <code>hermeyd</code> mounts, read from the <code>.route(…)</code> table in
-<code>hermeyd/src/main.rs</code> when this page is built — {len(mounted_routes())} of them, so this list
+<p>Each path <code>duned</code> mounts, read from the <code>.route(…)</code> table in
+<code>duned/src/main.rs</code> when this page is built — {len(mounted_routes())} of them, so this list
 cannot fall behind the service. <code>/v1/health</code> and <code>/v1/pair/start</code> answer without the
 local bearer; everything else answers <code>401</code> without it.</p>
 {route_table()}
@@ -527,16 +527,16 @@ local bearer; everything else answers <code>401</code> without it.</p>
 <p>Two numbers, moving for different reasons.</p>
 {table(["", "Number"], [
   ["Apps", "<code>0.1.&lt;run&gt;</code> — the marketing version defaults to the CI run number; a release tag is <code>v0.1.N</code>. The Mac's About panel and Settings show it as <em>version · build</em>"],
-  ["Host service", "<code>hermeyd</code> carries its own <code>version</code> in <code>hermeyd/Cargo.toml</code>, released separately as tag <code>hermeyd-vX.Y.Z</code>"],
-  ["When it moves", "<code>hermeyd</code>'s version moves only when <code>hermeyd/src/</code> or its bundled skills change. A client release does not bump it, and a CI job (<code>Tools/check_hermeyd_version_bump.py</code>) refuses a source change that leaves it alone"],
-  ["Which build is running", "<code>hermeyd --version</code> on the host; the landing page reads its build line from the published feed"],
+  ["Host service", "<code>duned</code> carries its own <code>version</code> in <code>duned/Cargo.toml</code>, released separately as tag <code>duned-vX.Y.Z</code>"],
+  ["When it moves", "<code>duned</code>'s version moves only when <code>duned/src/</code> or its bundled skills change. A client release does not bump it, and a CI job (<code>Tools/check_duned_version_bump.py</code>) refuses a source change that leaves it alone"],
+  ["Which build is running", "<code>duned --version</code> on the host; the landing page reads its build line from the published feed"],
 ])}
 
 <h2 id="downloads">Download URLs</h2>
 {table(["", "URL"], [
-  ["iOS source", "<code>https://github.com/macblizzard/hermey/releases/latest/download/altstore.json</code>"],
+  ["iOS source", "<code>https://github.com/macblizzard/dunebot/releases/latest/download/altstore.json</code>"],
   ["macOS download", "<code>https://macblizzard.github.io/dunebot-downloads/</code>"],
-  ["Latest release", "<code>https://github.com/macblizzard/hermey/releases/latest</code>"],
+  ["Latest release", "<code>https://github.com/macblizzard/dunebot/releases/latest</code>"],
 ])}
 
 <h2 id="updates">How updates arrive</h2>
@@ -988,7 +988,7 @@ def page_html(index: int, version: str = "") -> str:
                   f'<strong>{next_page["nav"]}</strong></a>')
     pager += "</nav>"
 
-    title = page["title"] if slug == "index" else f'{page["title"]} · Hermey docs'
+    title = page["title"] if slug == "index" else f'{page["title"]} · Dune docs'
 
     return f"""<!doctype html>
 <html lang="en">
@@ -998,7 +998,7 @@ def page_html(index: int, version: str = "") -> str:
 <title>{html.escape(title)}</title>
 <meta name="description" content="{html.escape(plain(page["lede"]))}">
 <meta name="theme-color" content="#faf9f5">
-<link rel="canonical" href="https://macblizzard.github.io/hermey/docs/{'' if slug == 'index' else slug + '.html'}">
+<link rel="canonical" href="https://macblizzard.github.io/dune/docs/{'' if slug == 'index' else slug + '.html'}">
 <meta property="og:type" content="article">
 <meta property="og:title" content="{html.escape(title)}">
 <meta property="og:description" content="{html.escape(plain(page["lede"]))}">
@@ -1009,7 +1009,7 @@ def page_html(index: int, version: str = "") -> str:
 <a class="skip" href="#content">Skip to content</a>
 
 <header class="top">
-  <a class="brand" href="{SITE}">Hermey<span class="dot">.</span></a>
+  <a class="brand" href="{SITE}">Dune<span class="dot">.</span></a>
   <span class="top-sep" aria-hidden="true">/</span>
   <a class="top-link" href="index.html">Docs</a>
   <div class="search">
@@ -1043,8 +1043,8 @@ def page_html(index: int, version: str = "") -> str:
 
 <footer class="docfoot">
   <div class="wrap">
-    <p class="disclaimer">{DISCLAIMER} <a href="prerequisites.html">Getting Hermey running</a></p>
-    <p>MIT licensed · the source docs in <a href="{REPO}/tree/main/docs">github.com/macblizzard/hermey/docs</a>
+    <p class="disclaimer">{DISCLAIMER} <a href="prerequisites.html">Getting Dunebot running</a></p>
+    <p>MIT licensed · the source docs in <a href="{REPO}/tree/main/docs">github.com/macblizzard/dunebot/docs</a>
       are the authority for this site. Found a mistake? <a href="{REPO}/issues">Open an issue</a>.</p>
   </div>
 </footer>
@@ -1057,7 +1057,7 @@ def page_html(index: int, version: str = "") -> str:
 
 STAMP_BEGIN = "<!-- build:start -->"
 STAMP_END = "<!-- build:end -->"
-CTA = ('<a class="btn btn-primary" href="#install">Install Hermey</a>',
+CTA = ('<a class="btn btn-primary" href="#install">Install Dunebot</a>',
        '<a class="btn btn-primary" href="docs/prerequisites.html">Get started</a>')
 
 
@@ -1087,7 +1087,7 @@ def update_landing(site_root: pathlib.Path) -> None:
             indent = colophon.group(1)
             updated = (updated[:colophon.start()]
                        + f'{indent}<p class="colophon disclaimer">{DISCLAIMER} '
-                         f'<a href="docs/prerequisites.html">Getting Hermey running</a></p>\n'
+                         f'<a href="docs/prerequisites.html">Getting Dunebot running</a></p>\n'
                        + updated[colophon.start():])
 
     if updated == text:
@@ -1114,7 +1114,7 @@ def build(out: pathlib.Path) -> None:
         raise SystemExit(f"{out} is not a site docs/ directory. The pages are written to <site>/docs, "
                          f"beside the landing page — building into the site root would replace "
                          f"index.html with the overview page.\n"
-                         f"       e.g. build_docs.py ../hermey-pages/docs")
+                         f"       e.g. build_docs.py ../dune-pages/docs")
 
     landing = out / "index.html"
     if landing.exists():
@@ -1161,7 +1161,7 @@ def main() -> int:
         # The old default wrote into `docs/` beside the markdown it mirrors, which is the source tree, not
         # the site. Refuse rather than litter the repository.
         raise SystemExit("usage: python3 Tools/site/build_docs.py <site-docs-dir>\n"
-                         "       e.g. build_docs.py ../hermey-pages/docs")
+                         "       e.g. build_docs.py ../dune-pages/docs")
     build(pathlib.Path(sys.argv[1]))
     return 0
 

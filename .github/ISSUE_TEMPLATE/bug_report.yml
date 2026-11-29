@@ -17,7 +17,7 @@ body:
     id: version
     attributes:
       label: Version
-      description: Release tag or build number (`hermey doctor` prints the host side).
+      description: Release tag or build number (`dune doctor` prints the host side).
       placeholder: v0.1.201 (b201)
     validations: {required: true}
   - type: textarea
@@ -31,7 +31,7 @@ body:
     attributes:
       label: Logs
       description: |
-        Host side: `hermey doctor` and `hermey logs 50` (this never prints tokens, but skim it anyway).
+        Host side: `dune doctor` and `dune logs 50` (this never prints tokens, but skim it anyway).
         App side: Xcode console output around the failure.
       render: shell
   - type: checkboxes

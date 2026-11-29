@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Local typecheck without a Mac.
 #
-# The macOS-only parts of HermesKit (URLSessionWebSocketTask) are behind
+# The macOS-only parts of DuneKit (URLSessionWebSocketTask) are behind
 # `#if canImport(Darwin)`, so the pure-Foundation targets build on Linux. SwiftUI
 # targets cannot — they are only compiled by CI on macOS runners.
 #
 #   ./Tools/dev/typecheck.sh            # build + test every target that can build on Linux
-#   ./Tools/dev/typecheck.sh HermesRender  # one target
+#   ./Tools/dev/typecheck.sh DuneRender  # one target
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."

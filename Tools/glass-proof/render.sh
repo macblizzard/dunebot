@@ -15,21 +15,21 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-OUT="${1:-/tmp/hermey-glass-proof}"
+OUT="${1:-/tmp/dune-glass-proof}"
 mkdir -p "$OUT"
 
-AVATAR="Sources/HermeyUI/OpenBotAvatar"
+AVATAR="Sources/DuneUI/OpenBotAvatar"
 SOURCES=(
-  Sources/HermesKit/BotAvatarActivity.swift
-  Sources/HermesKit/BotStateWord.swift
-  Sources/HermeyUI/BotAvatarIdentity.swift
+  Sources/DuneKit/BotAvatarActivity.swift
+  Sources/DuneKit/BotStateWord.swift
+  Sources/DuneUI/BotAvatarIdentity.swift
   "$AVATAR/BotAvatarDefinition.swift"
   "$AVATAR/OpenBotAvatarGeometry.swift"
-  Sources/HermeyUI/BotAvatarGeometry.swift
-  Sources/HermeyUI/BotAvatarPalette.swift
-  Sources/HermeyUI/BotAvatarShape.swift
-  Sources/HermeyUI/BotAvatarMotion.swift
-  Sources/HermeyUI/BotAvatarPathParser.swift
+  Sources/DuneUI/BotAvatarGeometry.swift
+  Sources/DuneUI/BotAvatarPalette.swift
+  Sources/DuneUI/BotAvatarShape.swift
+  Sources/DuneUI/BotAvatarMotion.swift
+  Sources/DuneUI/BotAvatarPathParser.swift
   "$AVATAR/BotAvatarMaterial.swift"
   "$AVATAR/OpenBotAvatarMaterialPaint.swift"
   "$AVATAR/OpenBotAvatarEyes.swift"
@@ -44,7 +44,7 @@ SOURCES=(
   "$AVATAR/OpenBotAvatarPresets.swift"
   "$AVATAR/OpenBotAvatarRandom.swift"
   "$AVATAR/OpenBotAvatarGlassRoute.swift"
-  "$AVATAR/Glass/HermeyGlassSource.swift"
+  "$AVATAR/Glass/DuneGlassSource.swift"
   "$AVATAR/Glass/BotAvatarGlassLayer.swift"
   Tools/glass-proof/main.swift
 )

@@ -15,7 +15,7 @@ Dunebot is the native iOS/macOS client for an engine. The apps talk to **duned**
 host: one loopback HTTP/WS service, a single Rust binary, that relays the engine's WebSocket. This
 skill installs it, pairs a device, and diagnoses it. Repo: `github.com/macblizzard/dunebot`.
 
-Contract and environment: [`docs/DUNEBOTD.md`](../docs/DUNEBOTD.md). Install reference and every flag:
+Contract and environment: [`docs/DUNED.md`](../docs/DUNED.md). Install reference and every flag:
 [`docs/INSTALL.md`](../docs/INSTALL.md).
 
 ## Install (one command, as root)
@@ -30,8 +30,8 @@ What it does — and what it deliberately does not:
    list plus the from-source alternative.
 2. Downloads the matching `duned` binary **plus `SHA256SUMS`, and verifies the SHA-256 before
    installing**. A missing or mismatched entry aborts with nothing installed.
-3. Installs `/opt/dunebot/bin/duned`, state at `/var/lib/duned` (`0700`), and
-   `/etc/dunebot/duned.env` (ports, engine home, token path, public host).
+3. Installs `/opt/dune/bin/duned`, state at `/var/lib/duned` (`0700`), and
+   `/etc/dune/duned.env` (ports, engine home, token path, public host).
 4. Installs the systemd unit (Linux) or writes the launchd plist and prints the two load commands
    (macOS). The service runs as the engine's owner: it must share that UID, because it writes skills
    into the engine's profiles.
@@ -73,7 +73,7 @@ curl -fsS http://127.0.0.1:8788/v1/health                         # unauthentica
 TOKEN=$(sudo cat /var/lib/duned/local.token)                   # 0600, minted on boot
 curl -fsS -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8788/v1/local-computers
 curl -fsS "https://$(tailscale status --json | python3 -c 'import json,sys; print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))')/v1/health"
-sudo DUNEBOT_HOME=/var/lib/duned duned --gateway-check; echo $?   # 0 good, 75 duplicate
+sudo DUNED_HOME=/var/lib/duned duned --gateway-check; echo $?   # 0 good, 75 duplicate
 ```
 
 A working install answers `{"status":"ok", …}` on both the loopback and the tailnet URL.

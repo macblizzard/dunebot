@@ -8,11 +8,11 @@ Neither is part of the app's build: no target in `project.yml` compiles this fol
 ## `render.sh` — the pictures (needs a Mac)
 
 ```sh
-Tools/glass-proof/render.sh /tmp/hermey-glass-proof
+Tools/glass-proof/render.sh /tmp/dune-glass-proof
 ```
 
 Compiles the avatar sources the pass needs together with `main.swift` into one module, so the preview
-goes through the **app's own** types: `HermeyGlassEngine.shared` (the run-time shader compile),
+goes through the **app's own** types: `DuneGlassEngine.shared` (the run-time shader compile),
 `BotAvatarGlassSurface.make` (the uniforms), `BotAvatarGlassDrawer.makeMask` (the silhouette and its
 distance field). It renders the `cat` preset offscreen at **24, 48 and 200 pt** in **idle** and
 **working**, over the app's own two passes — the Metal body, then the `Canvas`

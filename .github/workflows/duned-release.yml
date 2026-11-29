@@ -7,9 +7,9 @@ name: duned release
 # Asset names are the contract between this file and the installer's `detect_target()`:
 #
 #   duned-linux-x86_64   duned-linux-aarch64   duned-darwin-arm64   duned-darwin-x86_64
-#   SHA256SUMS             hermes-genui-plugin.tar.gz                    install.sh
+#   SHA256SUMS             dune-genui-plugin.tar.gz                    install.sh
 #
-# There is no cache step, for the same reason `ci.yml` has none: `hermeyd/target` is a build tree,
+# There is no cache step, for the same reason `ci.yml` has none: `duned/target` is a build tree,
 # and this account's 500 MB of Actions storage is shared with the artifacts the apps publish.
 
 on:
@@ -87,12 +87,12 @@ jobs:
           CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: ${{ matrix.cross_cc }}
           CC_aarch64_unknown_linux_gnu: ${{ matrix.cross_cc }}
         run: cargo build --release --locked --target "${{ matrix.target }}"
-        working-directory: hermeyd
+        working-directory: duned
       # The binary is published under the installer's own name, so the download is one file with no
       # archive step and no extraction on the host.
       - name: Name the asset
         run: |
-          install -m 0755 "hermeyd/target/${{ matrix.target }}/release/duned" "duned-${{ matrix.asset }}"
+          install -m 0755 "duned/target/${{ matrix.target }}/release/duned" "duned-${{ matrix.asset }}"
           file "duned-${{ matrix.asset }}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -136,10 +136,10 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      # The plugin the apps need for generated-UI cards. Upstream Hermes does not ship it, and
+      # The plugin the apps need for generated-UI cards. Upstream Dune does not ship it, and
       # `duned` answers 503 for every card until it is in the engine's plugin directory.
       - name: Package the genui plugin
-        run: tar -czf dist/hermes-genui-plugin.tar.gz -C setup/plugins hermes-genui
+        run: tar -czf dist/dune-genui-plugin.tar.gz -C setup/plugins dune-genui
       - name: The installer
         run: |
           sh -n setup/install.sh
@@ -147,13 +147,13 @@ jobs:
       - name: Checksums
         run: |
           cd dist
-          sha256sum duned-* hermes-genui-plugin.tar.gz > SHA256SUMS
+          sha256sum duned-* dune-genui-plugin.tar.gz > SHA256SUMS
           cat SHA256SUMS
           # Every asset the installer will ask for must be present, or the release is incomplete and
           # a first install fails at the download. Counted, not assumed.
           for asset in duned-linux-x86_64 duned-linux-aarch64 \
                        duned-darwin-arm64 duned-darwin-x86_64 \
-                       hermes-genui-plugin.tar.gz; do
+                       dune-genui-plugin.tar.gz; do
             grep -q " $asset\$" SHA256SUMS || { echo "::error::missing $asset"; exit 1; }
           done
       - name: Create or update the release
@@ -167,7 +167,7 @@ jobs:
             gh release create "$TAG" --title "duned $TAG" \
               --notes "duned $TAG. Install with:
           \`\`\`
-          curl -fsSL https://github.com/macblizzard/hermey/releases/latest/download/install.sh | sudo sh
+          curl -fsSL https://github.com/macblizzard/dunebot/releases/latest/download/install.sh | sudo sh
           \`\`\`
           Binaries are listed in SHA256SUMS; setup/install.sh verifies it before installing."
           fi

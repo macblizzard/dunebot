@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Static server for the Hermes app source, with caching turned off.
+"""Static server for the Dunebot app source, with caching turned off.
 
 `python3 -m http.server` answers `If-Modified-Since` with `304 Not Modified` and sends no
 `Cache-Control`, so a sideloading front end is free to keep showing the source it fetched once —
@@ -37,7 +37,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--port", type=int, default=9000)
     parser.add_argument("--bind", default="127.0.0.1")
-    parser.add_argument("--directory", default="/srv/hermes-apps-dist")
+    parser.add_argument("--directory", default="/srv/dune-apps-dist")
     args = parser.parse_args()
 
     handler = partial(NoCacheHandler, directory=args.directory)
