@@ -27,17 +27,17 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-UI = ROOT / "Sources" / "HermeyUI"
+UI = ROOT / "Sources" / "DuneUI"
 
 STACK = UI / "StackedBotFaces.swift"
 GROUP = UI / "GroupChatViews.swift"
 MENU_ROW = UI / "MessageMenuRow.swift"
 SESSION_LINE = UI / "ComposerModelPill.swift"
-MAC_ROW = ROOT / "Apps" / "HermesMac" / "Conversation" / "TranscriptRowView.swift"
-MAC_BAR = ROOT / "Apps" / "HermesMac" / "Conversation" / "MacComposerBar.swift"
-PHONE = ROOT / "Apps" / "HermesMobile" / "Views" / "ConversationScreen.swift"
-MOBILE_TRANSCRIPT = ROOT / "Apps" / "HermesMobile" / "Views" / "MobileTranscript.swift"
-APP_MODEL = ROOT / "Sources" / "HermesAppKit" / "AppModel.swift"
+MAC_ROW = ROOT / "Apps" / "DuneMac" / "Conversation" / "TranscriptRowView.swift"
+MAC_BAR = ROOT / "Apps" / "DuneMac" / "Conversation" / "MacComposerBar.swift"
+PHONE = ROOT / "Apps" / "DuneMobile" / "Views" / "ConversationScreen.swift"
+MOBILE_TRANSCRIPT = ROOT / "Apps" / "DuneMobile" / "Views" / "MobileTranscript.swift"
+APP_MODEL = ROOT / "Sources" / "DuneAppKit" / "AppModel.swift"
 
 
 def read(path: Path) -> str:

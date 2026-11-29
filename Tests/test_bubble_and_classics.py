@@ -2,9 +2,9 @@
 
 Reported by Mohammad, 2026-11-25, in two sentences:
 
-> previously we had the accent color of our chat bubble to be based on the bot avatar color, now that
-> have a different bot style, the chat bubble colors doesn't match that. if that cannot be done, then
-> maybe better to add another option inside avatar section for default avatars ...
+ previously we had the accent color of our chat bubble to be based on the bot avatar color, now that
+ have a different bot style, the chat bubble colors doesn't match that. if that cannot be done, then
+ maybe better to add another option inside avatar section for default avatars ...
 
 Both halves are one mistake seen twice: a bot's *colour* was derived at each surface from `bots.color`
 alone, so a bot whose drawn avatar was green kept the blue bubble its old shape face had picked; and
@@ -33,9 +33,10 @@ from __future__ import annotations
 import re
 import unittest
 from pathlib import Path
+from _daemon import DAEMON
 
 ROOT = Path(__file__).resolve().parents[1]
-UI = ROOT / "Sources" / "HermeyUI"
+UI = ROOT / "Sources" / "DuneUI"
 APPS = ROOT / "Apps"
 TESTED_AT = ROOT / "Tests"
 
@@ -48,17 +49,17 @@ ROOMS = UI / "GroupChatViews.swift"
 EDITOR = UI / "OpenBotAvatar" / "OpenBotAvatarEditor.swift"
 TOKENS = UI / "Tokens.swift"
 
-MAC_TRANSCRIPT = APPS / "HermesMac" / "Conversation" / "TranscriptRowView.swift"
-MAC_PANE = APPS / "HermesMac" / "Conversation" / "ConversationPane.swift"
-MAC_SHEET = APPS / "HermesMac" / "Views" / "MacBotSettingsSheet.swift"
-MAC_SERVICE = APPS / "HermesMac" / "Views" / "MacBotIconPicker.swift"
-MAC_STORE = APPS / "HermesMac" / "Workspace" / "WorkspaceStore.swift"
-IOS_TRANSCRIPT = APPS / "HermesMobile" / "Views" / "MobileTranscript.swift"
-IOS_SCREEN = APPS / "HermesMobile" / "Views" / "ConversationScreen.swift"
-IOS_SETTINGS = APPS / "HermesMobile" / "Views" / "BotModelSettingsScreen.swift"
-IOS_SERVICE = APPS / "HermesMobile" / "Views" / "BotIconPicker.swift"
-IOS_STORE = APPS / "HermesMobile" / "App" / "AppEnvironment.swift"
-RUST_ROUTES = ROOT / "hermeyd" / "src" / "bridge_routes.rs"
+MAC_TRANSCRIPT = APPS / "DuneMac" / "Conversation" / "TranscriptRowView.swift"
+MAC_PANE = APPS / "DuneMac" / "Conversation" / "ConversationPane.swift"
+MAC_SHEET = APPS / "DuneMac" / "Views" / "MacBotSettingsSheet.swift"
+MAC_SERVICE = APPS / "DuneMac" / "Views" / "MacBotIconPicker.swift"
+MAC_STORE = APPS / "DuneMac" / "Workspace" / "WorkspaceStore.swift"
+IOS_TRANSCRIPT = APPS / "DuneMobile" / "Views" / "MobileTranscript.swift"
+IOS_SCREEN = APPS / "DuneMobile" / "Views" / "ConversationScreen.swift"
+IOS_SETTINGS = APPS / "DuneMobile" / "Views" / "BotModelSettingsScreen.swift"
+IOS_SERVICE = APPS / "DuneMobile" / "Views" / "BotIconPicker.swift"
+IOS_STORE = APPS / "DuneMobile" / "App" / "AppEnvironment.swift"
+RUST_ROUTES = DAEMON / "src" / "bridge_routes.rs"
 NOTICES = ROOT / "THIRD-PARTY-NOTICES.md"
 
 #: The two pages the bubble has to read on, by the hexes their palettes are built from.
@@ -311,7 +312,7 @@ class TheBotsOwnBubblesTakeItsColour(unittest.TestCase):
         # `faces` is threaded from the transcript (which already had it) rather than looked up: a row
         # inside a lazy stack must not reach for a store.
         self.assertIn("var faces: [String: BotFaceChoice] = [:]", read(MAC_TRANSCRIPT))
-        scroll = read(APPS / "HermesMac" / "Conversation" / "TranscriptScroll.swift")
+        scroll = read(APPS / "DuneMac" / "Conversation" / "TranscriptScroll.swift")
         # One builder, so every row gets the map: `messageRow` is the only place a row is made, and
         # it hands it the faces, the tint, the session and the keyboard's focus in one place.
         self.assertEqual(scroll.count("TranscriptRowView(entry: entry"), 1,

@@ -7,18 +7,19 @@ is spelled out — the form and the server — which must agree word for word.
 """
 from pathlib import Path
 import unittest
+from _daemon import DAEMON
 
 ROOT = Path(__file__).resolve().parents[1]
-# The host service is the Rust crate in `hermeyd/` now; schedules are a translator over `cron.manage`.
-BRIDGE = ROOT / "hermeyd" / "src"
+# The host service is the Rust crate in `duned/` now; schedules are a translator over `cron.manage`.
+BRIDGE = DAEMON / "src"
 ADMIN = (BRIDGE / "routines.rs").read_text(encoding="utf-8")
 AUDIT = (BRIDGE / "audit.rs").read_text(encoding="utf-8")
 ROUTES = (BRIDGE / "main.rs").read_text(encoding="utf-8")
-POINTER = (ROOT / "Sources" / "HermesKit" / "EndlessSessionPointer.swift").read_text(encoding="utf-8")
-ROUTINES = (ROOT / "Sources" / "HermesKit" / "Routines.swift").read_text(encoding="utf-8")
-MODEL = (ROOT / "Sources" / "HermesAppKit" / "AppModel.swift").read_text(encoding="utf-8")
-SHEET = (ROOT / "Sources" / "HermeyUI" / "BotRoutinesSheet.swift").read_text(encoding="utf-8")
-EDITOR = (ROOT / "Sources" / "HermeyUI" / "RoutineEditorSheet.swift").read_text(encoding="utf-8")
+POINTER = (ROOT / "Sources" / "DuneKit" / "EndlessSessionPointer.swift").read_text(encoding="utf-8")
+ROUTINES = (ROOT / "Sources" / "DuneKit" / "Routines.swift").read_text(encoding="utf-8")
+MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
+SHEET = (ROOT / "Sources" / "DuneUI" / "BotRoutinesSheet.swift").read_text(encoding="utf-8")
+EDITOR = (ROOT / "Sources" / "DuneUI" / "RoutineEditorSheet.swift").read_text(encoding="utf-8")
 
 NEEDS_CONTENT = "This routine needs a prompt, a skill, or a script."
 
@@ -33,7 +34,7 @@ def block(source: str, start: str, end: str) -> str:
 
 
 class TheHostCreatesARoutine(unittest.TestCase):
-    """Retargeted from `hermes_bridge/bot_admin.py` (deleted with the Python bridge)."""
+    """Retargeted from `dune_bridge/bot_admin.py` (deleted with the Python bridge)."""
 
     def setUp(self) -> None:
         self.route = block(ADMIN, "pub async fn create_routine(", "pub async fn set_routine_state(")
@@ -46,7 +47,7 @@ class TheHostCreatesARoutine(unittest.TestCase):
                       "an unaudited write is a write nobody can prove happened")
 
     def test_a_routine_with_nothing_to_do_is_refused(self) -> None:
-        # The bridge refused with the form's own sentence. hermeyd can schedule a prompt only, so
+        # The bridge refused with the form's own sentence. duned can schedule a prompt only, so
         # its refusal names that rule instead; both sides still refuse rather than creating a job
         # that fires and does nothing.
         self.assertIn("this host can only schedule a prompt", self.route)
@@ -59,8 +60,8 @@ class TheHostCreatesARoutine(unittest.TestCase):
 
     # Removed with the Python bridge: `test_a_script_with_no_prompt_runs_without_an_agent`,
     # `test_the_dashboard_is_posted_json_not_queried`, `test_the_new_row_comes_back_in_the_lists_shape`
-    # and `test_a_bad_schedule_is_a_422_not_a_502` guarded `bot_admin.py`'s HTTP call to the Hermes
-    # dashboard (`_dashboard`, `no_agent`, `status_code=422`). hermeyd has no dashboard client: it
+    # and `test_a_bad_schedule_is_a_422_not_a_502` guarded `bot_admin.py`'s HTTP call to the Dunebot
+    # dashboard (`_dashboard`, `no_agent`, `status_code=422`). duned has no dashboard client: it
     # speaks JSON-RPC `cron.manage` to the engine (`routines.rs`), where a bad schedule is the
     # engine's own error, and the answer is built by `routines.rs` rather than proxied.
 
@@ -73,8 +74,8 @@ class TheClientCanCreateOne(unittest.TestCase):
                       MODEL)
 
     def test_both_shells_offer_it(self) -> None:
-        for rel in (("Apps", "HermesMobile", "Views", "ConversationScreen.swift"),
-                    ("Apps", "HermesMac", "Workspace", "WorkspaceRoot.swift")):
+        for rel in (("Apps", "DuneMobile", "Views", "ConversationScreen.swift"),
+                    ("Apps", "DuneMac", "Workspace", "WorkspaceRoot.swift")):
             source = (ROOT.joinpath(*rel)).read_text(encoding="utf-8")
             self.assertIn("create: { draft in", source, f"{rel[-1]} cannot create a routine")
 
@@ -93,8 +94,8 @@ class TheSheetHasAPlus(unittest.TestCase):
         self.assertIn("ForEach(deliveries)", EDITOR)
         self.assertIn("static func options(bots: [(profile: String, name: String)])", ROUTINES)
         self.assertIn('"bot-chat:\\(profile)"', ROUTINES)
-        for rel in (("Apps", "HermesMobile", "Views", "ConversationScreen.swift"),
-                    ("Apps", "HermesMac", "Workspace", "WorkspaceRoot.swift")):
+        for rel in (("Apps", "DuneMobile", "Views", "ConversationScreen.swift"),
+                    ("Apps", "DuneMac", "Workspace", "WorkspaceRoot.swift")):
             source = ROOT.joinpath(*rel).read_text(encoding="utf-8")
             self.assertIn("RoutineDelivery.options(", source, f"{rel[-1]} does not pass the roster")
 
@@ -136,9 +137,9 @@ class DoneAlwaysHasADoor(unittest.TestCase):
                       "without a floor a List in a Mac sheet collapses to its title bar")
 
     def test_the_mac_launch_check_is_observable(self) -> None:
-        mac_app = (ROOT / "Apps" / "HermesMac" / "HermesMacApp.swift").read_text(encoding="utf-8")
+        mac_app = (ROOT / "Apps" / "DuneMac" / "DuneMacApp.swift").read_text(encoding="utf-8")
         self.assertIn("checkForUpdatesInBackground()", mac_app)
-        self.assertIn('Logger(subsystem: "dev.hermey.app.mac", category: "updates")', mac_app,
+        self.assertIn('Logger(subsystem: "dev.dunebot.app.mac", category: "updates")', mac_app,
                       "SULastCheckTime says a check happened; this says the launch path asked for one")
 
 
@@ -151,9 +152,9 @@ class TheMacPanelMatchesTheOtherMacPanels(unittest.TestCase):
     """
 
     def setUp(self) -> None:
-        self.sheet = (ROOT / "Apps" / "HermesMac" / "Workspace" / "MacBotRoutinesSheet.swift").read_text(encoding="utf-8")
-        self.editor = (ROOT / "Apps" / "HermesMac" / "Workspace" / "MacRoutineEditorSheet.swift").read_text(encoding="utf-8")
-        self.tools = (ROOT / "Apps" / "HermesMac" / "Workspace" / "MacBotToolsSheet.swift").read_text(encoding="utf-8")
+        self.sheet = (ROOT / "Apps" / "DuneMac" / "Workspace" / "MacBotRoutinesSheet.swift").read_text(encoding="utf-8")
+        self.editor = (ROOT / "Apps" / "DuneMac" / "Workspace" / "MacRoutineEditorSheet.swift").read_text(encoding="utf-8")
+        self.tools = (ROOT / "Apps" / "DuneMac" / "Workspace" / "MacBotToolsSheet.swift").read_text(encoding="utf-8")
 
     def test_it_uses_the_same_window_shape_as_skills_and_mcp(self) -> None:
         for side in (self.sheet, self.tools):
@@ -180,7 +181,7 @@ class TheMacPanelMatchesTheOtherMacPanels(unittest.TestCase):
         self.assertIn(".disabled(!draft.isCreatable)", self.editor)
 
     def test_the_mac_routes_to_the_panel_not_the_phone_sheet(self) -> None:
-        root = (ROOT / "Apps" / "HermesMac" / "Workspace" / "WorkspaceRoot.swift").read_text(encoding="utf-8")
+        root = (ROOT / "Apps" / "DuneMac" / "Workspace" / "WorkspaceRoot.swift").read_text(encoding="utf-8")
         self.assertIn("MacBotRoutinesSheet(", root)
         # `MacBotRoutinesSheet(` contains the phone sheet's name as a substring, so the check is a
         # regex with a negative lookbehind rather than a substring test.
@@ -227,7 +228,7 @@ class TheFormMatchesTheReference(unittest.TestCase):
 
 
 # Removed with the Python bridge: `TheBridgeStillCompiles` ast-parsed every `.py` file in
-# `Bridge/hermes_bridge/` and refused a `***` that had replaced `str | None`. There are no Python
+# `Bridge/dune_bridge/` and refused a `***` that had replaced `str | None`. There are no Python
 # modules left; the compiler is the equivalent guard for the Rust crate, and `cargo test` in CI runs
 # it on every change.
 

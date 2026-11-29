@@ -17,7 +17,7 @@ What was actually happening, measured on the host (`Tools/bench_resume.py`):
     turn, and the projection holds the interpreter for all of it;
   * the app asks more than once while it waits (a deadline Retry, a banner, a reconnect). Each retry
     was a fresh full render queued behind the last, so a 6 s answer became a 120 s timeout;
-  * `hermeyd` already pages the *reply* to its newest page, and the app already pages older rows
+  * `duned` already pages the *reply* to its newest page, and the app already pages older rows
     back over `session.history`. What was missing was (a) not paying for N renders and (b) saying
     what the wait is.
 
@@ -41,13 +41,14 @@ from __future__ import annotations
 import re
 import unittest
 from pathlib import Path
+from _daemon import DAEMON
 
 ROOT = Path(__file__).resolve().parents[1]
-HISTORY = (ROOT / "hermeyd" / "src" / "history.rs").read_text(encoding="utf-8")
-RELAY = (ROOT / "hermeyd" / "src" / "relay.rs").read_text(encoding="utf-8")
-ACTOR = (ROOT / "Sources" / "HermesKit" / "GatewayClientActor.swift").read_text(encoding="utf-8")
-MODEL = (ROOT / "Sources" / "HermesAppKit" / "AppModel.swift").read_text(encoding="utf-8")
-SCREEN = (ROOT / "Apps" / "HermesMobile" / "Views" / "ConversationScreen.swift").read_text(
+HISTORY = (DAEMON / "src" / "history.rs").read_text(encoding="utf-8")
+RELAY = (DAEMON / "src" / "relay.rs").read_text(encoding="utf-8")
+ACTOR = (ROOT / "Sources" / "DuneKit" / "GatewayClientActor.swift").read_text(encoding="utf-8")
+MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
+SCREEN = (ROOT / "Apps" / "DuneMobile" / "Views" / "ConversationScreen.swift").read_text(
     encoding="utf-8")
 
 #: The conversation this was reported on. Only used to make "a page is smaller than the history"

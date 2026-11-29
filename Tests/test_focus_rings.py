@@ -5,15 +5,15 @@ app showing the blue border around the buttons. could u find all of them and fix
 
 macOS draws that border — the focus effect, in the accent blue — around any focusable control
 that holds keyboard focus, and puts it on the first focusable control in a window before the
-pointer has moved. `Sources/HermeyUI/FocusQuiet.swift` names the decision
-(`.hermeyFocusQuiet()`), and these tests hold the sweep to it. They read the Swift sources as
+pointer has moved. `Sources/DuneUI/FocusQuiet.swift` names the decision
+(`.duneFocusQuiet()`), and these tests hold the sweep to it. They read the Swift sources as
 text: what is being checked is an arrangement, which a Linux test cannot compile.
 
 Four rules:
 
 * the modifier is defined once, in one file, and is the only spelling of it in the tree;
 * every `Button`/`Toggle`/`Picker`/`Menu`/`Link`/`ShareLink`/`Stepper`/`Slider` construction in
-  `Apps` and `Sources/HermeyUI` carries it — except the system menus (a `Menu`'s items,
+  `Apps` and `Sources/DuneUI` carries it — except the system menus (a `Menu`'s items,
   `.contextMenu`, and `Commands`), which never wore the ring;
 * the two places where keyboard focus *is* the affordance — the sidebar's bot rows and the
   composer's model pill — still take focus and draw the app's own fill, not the ring;
@@ -27,10 +27,10 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SWEEP = [ROOT / "Apps", ROOT / "Sources" / "HermeyUI"]
+SWEEP = [ROOT / "Apps", ROOT / "Sources" / "DuneUI"]
 
-CONVENTION = ROOT / "Sources" / "HermeyUI" / "FocusQuiet.swift"
-MODIFIER = ".hermeyFocusQuiet()"
+CONVENTION = ROOT / "Sources" / "DuneUI" / "FocusQuiet.swift"
+MODIFIER = ".duneFocusQuiet()"
 
 CONSTRUCTORS = ("Button", "Picker", "ColorPicker", "Toggle", "Menu", "Link",
                 "NavigationLink", "ShareLink", "Stepper", "Slider")
@@ -214,17 +214,17 @@ def is_system_menu(contexts: tuple[str, ...]) -> bool:
 # ------------------------------------------------------------------ the rules
 
 class TheConventionExistsOnce(unittest.TestCase):
-    """One spelling, one file: `.hermeyFocusQuiet()`."""
+    """One spelling, one file: `.duneFocusQuiet()`."""
 
     def test_the_modifier_is_defined_in_one_file(self) -> None:
         definitions = [p for p in swift_files()
-                       if re.search(r"func\s+hermeyFocusQuiet\s*\(", p.read_text(encoding="utf-8"))]
+                       if re.search(r"func\s+duneFocusQuiet\s*\(", p.read_text(encoding="utf-8"))]
         self.assertEqual([p.relative_to(ROOT).as_posix() for p in definitions],
-                         ["Sources/HermeyUI/FocusQuiet.swift"])
+                         ["Sources/DuneUI/FocusQuiet.swift"])
 
     def test_it_is_exactly_the_system_modifier(self) -> None:
         body = CONVENTION.read_text(encoding="utf-8")
-        self.assertIn("func hermeyFocusQuiet() -> some View {", body)
+        self.assertIn("func duneFocusQuiet() -> some View {", body)
         self.assertIn("focusEffectDisabled()", body)
 
     def test_nothing_else_spells_the_system_modifier(self) -> None:
@@ -268,9 +268,9 @@ class EveryControlWearsIt(unittest.TestCase):
     def test_the_whole_tree_is_scanned(self) -> None:
         files = swift_files()
         self.assertGreater(len(files), 150)
-        self.assertTrue(any("HermesMobile" in p.as_posix() for p in files))
-        self.assertTrue(any("HermesMac" in p.as_posix() for p in files))
-        self.assertTrue(any("Sources/HermeyUI" in p.as_posix() for p in files))
+        self.assertTrue(any("DuneMobile" in p.as_posix() for p in files))
+        self.assertTrue(any("DuneMac" in p.as_posix() for p in files))
+        self.assertTrue(any("Sources/DuneUI" in p.as_posix() for p in files))
 
     def test_each_control_kind_appears(self) -> None:
         # If the scanner stopped recognising a kind, the coverage test would pass by finding
@@ -311,8 +311,8 @@ class KeyboardStopsKeepTheirOwnAffordance(unittest.TestCase):
     """Hiding the ring must not mean "cannot tab"."""
 
     def setUp(self) -> None:
-        self.rows = (ROOT / "Apps" / "HermesMac" / "Sidebar" / "SidebarBotList.swift").read_text(encoding="utf-8")
-        self.pill = (ROOT / "Sources" / "HermeyUI" / "ComposerModelPill.swift").read_text(encoding="utf-8")
+        self.rows = (ROOT / "Apps" / "DuneMac" / "Sidebar" / "SidebarBotList.swift").read_text(encoding="utf-8")
+        self.pill = (ROOT / "Sources" / "DuneUI" / "ComposerModelPill.swift").read_text(encoding="utf-8")
 
     def test_the_bot_row_still_takes_focus(self) -> None:
         self.assertIn(".focused($focusedRow, equals: bot.id)", self.rows)

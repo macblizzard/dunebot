@@ -18,9 +18,9 @@ import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-GROUPING = REPO_ROOT / "Sources" / "HermesAppKit" / "BotGrouping.swift"
-MAC_LIST = REPO_ROOT / "Apps" / "HermesMac" / "Sidebar" / "SidebarBotList.swift"
-IOS_LIST = REPO_ROOT / "Apps" / "HermesMobile" / "Views" / "BotListScreen.swift"
+GROUPING = REPO_ROOT / "Sources" / "DuneAppKit" / "BotGrouping.swift"
+MAC_LIST = REPO_ROOT / "Apps" / "DuneMac" / "Sidebar" / "SidebarBotList.swift"
+IOS_LIST = REPO_ROOT / "Apps" / "DuneMobile" / "Views" / "BotListScreen.swift"
 
 
 def member(text: str, signature: str) -> str:
@@ -89,7 +89,7 @@ class TheMacHeadsThemToo(unittest.TestCase):
         # One writer for both kinds of heading, so a second mechanism cannot appear beside it.
         self.assertIn("private func toggleCollapsed(_ group: BotGroup) { setCollapsed(group.id) }", self.text)
         self.assertIn("private func toggleRoomsCollapsed() { setCollapsed(BotGrouping.roomsID) }", self.text)
-        self.assertIn('@AppStorage("hermey.collapsedBotGroups.mac")', self.text)
+        self.assertIn('@AppStorage("dunebot.collapsedBotGroups.mac")', self.text)
 
     def test_the_block_sizes_for_the_heading_and_for_the_fold(self) -> None:
         # The panel's height is computed, not measured: a heading that is drawn but not counted

@@ -24,10 +24,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-ABOUT = (ROOT / "Apps" / "HermesMac" / "Views" / "AboutSettingsTab.swift").read_text(encoding="utf-8")
-MODEL = (ROOT / "Sources" / "HermesAppKit" / "AppModel.swift").read_text(encoding="utf-8")
-KIT = (ROOT / "Sources" / "HermesKit" / "HostUpdate.swift").read_text(encoding="utf-8")
-IOS_SETTINGS = (ROOT / "Apps" / "HermesMobile" / "Views" / "SettingsScreen.swift").read_text(
+ABOUT = (ROOT / "Apps" / "DuneMac" / "Views" / "AboutSettingsTab.swift").read_text(encoding="utf-8")
+MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
+KIT = (ROOT / "Sources" / "DuneKit" / "HostUpdate.swift").read_text(encoding="utf-8")
+IOS_SETTINGS = (ROOT / "Apps" / "DuneMobile" / "Views" / "SettingsScreen.swift").read_text(
     encoding="utf-8")
 
 

@@ -2,7 +2,7 @@
 
 The app ships unsigned, so a data-protection Keychain item — the only storage the old
 `PairingStore` used — is refused with `errSecMissingEntitlement` (-34018) and every relaunch asked
-for a new code from `hermey pair`. These guards keep the three-tier store honest: Keychain first,
+for a new code from `dunebot pair`. These guards keep the three-tier store honest: Keychain first,
 then the login Keychain, then a `0600` file that an unsigned build can always write.
 """
 
@@ -12,7 +12,7 @@ import re
 import unittest
 from pathlib import Path
 
-MAC = Path(__file__).resolve().parents[1] / "Apps" / "HermesMac"
+MAC = Path(__file__).resolve().parents[1] / "Apps" / "DuneMac"
 
 
 class PairingPersistenceGuards(unittest.TestCase):

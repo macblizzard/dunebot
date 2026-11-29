@@ -2,13 +2,13 @@
 
 Reported by Mohammad, 2026-11-26, with two screenshots:
 
-> on bot settings panel, the bot avatar does not show up beside the bot name on top left. and also
-> on bot settings avatar panel, changing between the 12 avatar shapes keeps the same avatar shape
-> only changes the eyes, but clicking on random properly sets a random face and color and material.
+ on bot settings panel, the bot avatar does not show up beside the bot name on top left. and also
+ on bot settings avatar panel, changing between the 12 avatar shapes keeps the same avatar shape
+ only changes the eyes, but clicking on random properly sets a random face and color and material.
 
 and, on the second shot (Hourglass chosen, the big preview correctly an hourglass):
 
-> even though the hourglass is selected but still it shows the cat face
+ even though the hourglass is selected but still it shows the cat face
 
 What that pair of screenshots establishes, and what this file pins:
 
@@ -34,7 +34,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-UI = ROOT / "Sources" / "HermeyUI"
+UI = ROOT / "Sources" / "DuneUI"
 AVATAR = UI / "OpenBotAvatar"
 
 BOT_AVATAR_VIEW = UI / "BotAvatarView.swift"
@@ -42,8 +42,8 @@ EDITOR = AVATAR / "OpenBotAvatarEditor.swift"
 PRESETS = AVATAR / "OpenBotAvatarPresets.swift"
 RANDOM = AVATAR / "OpenBotAvatarRandom.swift"
 
-MAC_SHEET = ROOT / "Apps" / "HermesMac" / "Views" / "MacBotSettingsSheet.swift"
-PHONE_SCREEN = ROOT / "Apps" / "HermesMobile" / "Views" / "BotModelSettingsScreen.swift"
+MAC_SHEET = ROOT / "Apps" / "DuneMac" / "Views" / "MacBotSettingsSheet.swift"
+PHONE_SCREEN = ROOT / "Apps" / "DuneMobile" / "Views" / "BotModelSettingsScreen.swift"
 
 
 def read(path: Path) -> str:

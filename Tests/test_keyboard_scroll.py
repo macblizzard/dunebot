@@ -10,9 +10,9 @@ import re
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-SUPPORT = (ROOT / "Apps" / "HermesMac" / "Support" / "KeyboardScroll.swift").read_text()
-TRANSCRIPT = (ROOT / "Apps" / "HermesMac" / "Conversation" / "TranscriptScroll.swift").read_text()
-SIDEBAR = (ROOT / "Apps" / "HermesMac" / "Sidebar" / "SidebarBotList.swift").read_text()
+SUPPORT = (ROOT / "Apps" / "DuneMac" / "Support" / "KeyboardScroll.swift").read_text()
+TRANSCRIPT = (ROOT / "Apps" / "DuneMac" / "Conversation" / "TranscriptScroll.swift").read_text()
+SIDEBAR = (ROOT / "Apps" / "DuneMac" / "Sidebar" / "SidebarBotList.swift").read_text()
 
 
 class TheHandle(unittest.TestCase):

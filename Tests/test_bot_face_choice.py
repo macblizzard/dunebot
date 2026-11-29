@@ -6,7 +6,7 @@ pins the parts a compiler cannot: that the value keeps its field, that both read
 `BotFaceChoice` and the Python bridge) agree on its grammar, and that a choice made by the *previous*
 build migrates instead of vanishing.
 
-The behavioural half is `Tests/HermeyUITests/BotFaceChoiceTests.swift` (encode/decode, migration,
+The behavioural half is `Tests/DuneUITests/BotFaceChoiceTests.swift` (encode/decode, migration,
 normalisation).
 """
 from __future__ import annotations
@@ -15,20 +15,21 @@ import re
 import sys
 import unittest
 from pathlib import Path
+from _daemon import DAEMON
 
 ROOT = Path(__file__).resolve().parents[1]
-UI = ROOT / "Sources" / "HermeyUI"
+UI = ROOT / "Sources" / "DuneUI"
 GALLERY = (UI / "BotIconGallery.swift").read_text(encoding="utf-8")
 IDENTITY = (UI / "BotAvatarIdentity.swift").read_text(encoding="utf-8")
 SHAPES = (UI / "BotAvatarShape.swift").read_text(encoding="utf-8")
 PALETTE = (UI / "BotAvatarPalette.swift").read_text(encoding="utf-8")
-# The host service is the Rust crate in `hermeyd/` now; faces are stored by `bridge_routes.rs`.
-BRIDGE = (ROOT / "hermeyd" / "src" / "bridge_routes.rs").read_text(encoding="utf-8")
-HOST_ROUTES = (ROOT / "hermeyd" / "src" / "main.rs").read_text(encoding="utf-8")
-IOS_SERVICE = (ROOT / "Apps" / "HermesMobile" / "Views" / "BotIconPicker.swift").read_text(encoding="utf-8")
-MAC_SERVICE = (ROOT / "Apps" / "HermesMac" / "Views" / "MacBotIconPicker.swift").read_text(encoding="utf-8")
-APP_ENV = (ROOT / "Apps" / "HermesMobile" / "App" / "AppEnvironment.swift").read_text(encoding="utf-8")
-SWIFT_TESTS = (ROOT / "Tests" / "HermeyUITests" / "BotFaceChoiceTests.swift").read_text(encoding="utf-8")
+# The host service is the Rust crate in `duned/` now; faces are stored by `bridge_routes.rs`.
+BRIDGE = (DAEMON / "src" / "bridge_routes.rs").read_text(encoding="utf-8")
+HOST_ROUTES = (DAEMON / "src" / "main.rs").read_text(encoding="utf-8")
+IOS_SERVICE = (ROOT / "Apps" / "DuneMobile" / "Views" / "BotIconPicker.swift").read_text(encoding="utf-8")
+MAC_SERVICE = (ROOT / "Apps" / "DuneMac" / "Views" / "MacBotIconPicker.swift").read_text(encoding="utf-8")
+APP_ENV = (ROOT / "Apps" / "DuneMobile" / "App" / "AppEnvironment.swift").read_text(encoding="utf-8")
+SWIFT_TESTS = (ROOT / "Tests" / "DuneUITests" / "BotFaceChoiceTests.swift").read_text(encoding="utf-8")
 
 SHAPE_ORDER = ["hex", "wedge", "squircle", "tablet", "pebble", "blob", "teardrop", "cloud"]
 
@@ -65,7 +66,7 @@ class TheFieldIsUnchanged(unittest.TestCase):
         self.assertIn("-> [String: BotFaceChoice] {", MAC_SERVICE)
         self.assertIn("-> [String: BotFaceChoice] {", IOS_SERVICE)
         self.assertIn("private static func botFaceCacheKey", APP_ENV)
-        self.assertIn("hermey.botFaces.\\(", APP_ENV)
+        self.assertIn("dunebot.botFaces.\\(", APP_ENV)
         self.assertIn('"/v1/bot-icons"', HOST_ROUTES)
         self.assertIn('"/v1/bot-icons/{bot}"', HOST_ROUTES)
 
@@ -110,7 +111,7 @@ class TheGrammarAgreesOnBothSides(unittest.TestCase):
 
     # Removed with the Python bridge: `test_the_bridge_accepts_exactly_the_strings_the_picker_writes`
     # and `test_the_bridge_stores_a_body_and_a_colour_for_an_old_reader` guarded `bot_icons.py`'s
-    # `AVATAR` regex and `split_avatar`. hermeyd stores whatever `avatar` string arrives, without
+    # `AVATAR` regex and `split_avatar`. duned stores whatever `avatar` string arrives, without
     # validating its grammar or splitting it into colour/body for an older reader — a real difference
     # (reported, not hidden), so there is no symbol here to assert against.
 

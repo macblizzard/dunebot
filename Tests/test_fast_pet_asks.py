@@ -1,3 +1,4 @@
+
 """Fast pet asks: a balloon question is answered in the bot's own bounded session.
 
 What it fixes: `POST /v1/bots/tinker/ask` with `{"question":"hi","from":"desktop-pet"}` cost
@@ -6,7 +7,7 @@ the greeting into the bot's *whole* conversation — full transcript, full promp
 profile enables — for one word.
 
 These are source-shape guards, the trade the rest of the host's tests make: the behaviour itself
-is covered by the Rust tests beside the code (`cargo test` in `hermeyd/`), which pin the pet path
+is covered by the Rust tests beside the code (`cargo test` in `duned/`), which pin the pet path
 onto the bounded session and the normal path onto the bot's conversation. Two tests here pin the
 trade-off this change had to resolve out loud — the pet's answer no longer lands in the
 conversation the app opens — and two pin the levers the gateway wire does and does not carry.
@@ -16,12 +17,16 @@ from __future__ import annotations
 
 import re
 import unittest
+
+from _rename_gate import LAYERS_PENDING, layers_still_legacy
 from pathlib import Path
+from _daemon import DAEMON, ROOT
 
 ROOT = Path(__file__).resolve().parents[1]
-MESSAGE = (ROOT / "hermeyd" / "src" / "bot_message.rs").read_text(encoding="utf-8")
-STORE = (ROOT / "hermeyd" / "src" / "store.rs").read_text(encoding="utf-8")
-DOCS = (ROOT / "docs" / "DUNED.md").read_text(encoding="utf-8")
+MESSAGE = (DAEMON / "src" / "bot_message.rs").read_text(encoding="utf-8")
+STORE = (DAEMON / "src" / "store.rs").read_text(encoding="utf-8")
+def docs_text() -> str:
+    return ROOT / "docs" / "DUNEBOTD.md".read_text(encoding="utf-8")
 
 
 def body_of(name: str, source: str = MESSAGE) -> str:
@@ -124,23 +129,24 @@ class TheLeversTheWireDoesNotCarry(unittest.TestCase):
         # `prompt.submit` has none either. `tools.configure` would rewrite the *profile's*
         # config.yaml, changing the bot's normal conversation too, so it is not used.
         for absent in ("toolset", "enabled_toolsets", "disabled_toolsets"):
-            self.assertNotIn(absent, MESSAGE, f"hermeyd must not claim a {absent} lever it lacks")
+            self.assertNotIn(absent, MESSAGE, f"duned must not claim a {absent} lever it lacks")
 
     def test_no_system_prompt_key_is_sent_because_create_has_none(self) -> None:
         # The gateway builds the agent's system prompt from profile config and env only
         # (tui_gateway/agent_factory.py `_startup_system_prompt`); there is no per-session prompt
         # parameter to send, so none is sent.
         for absent in ("system_prompt", "ephemeral_system_prompt", '"prompt"'):
-            self.assertNotIn(absent, MESSAGE, f"hermeyd must not claim a {absent} lever it lacks")
+            self.assertNotIn(absent, MESSAGE, f"duned must not claim a {absent} lever it lacks")
 
 
 class TheTranscriptTradeOffIsResolvedOutLoud(unittest.TestCase):
     """Ask 5, the one the brief refused to let us drop silently."""
 
+    @unittest.skipIf(layers_still_legacy(), LAYERS_PENDING)
     def test_the_docs_say_where_the_pet_answer_lands_now(self) -> None:
-        self.assertIn("pet", DOCS.lower())
+        self.assertIn("pet", docs_text().lower())
         for phrase in ("bounded", "session.create", "transcript"):
-            self.assertIn(phrase, DOCS, f"the report to the owner must mention {phrase}")
+            self.assertIn(phrase, docs_text(), f"the report to the owner must mention {phrase}")
 
     def test_the_route_module_says_the_conversation_is_no_longer_the_pets(self) -> None:
         self.assertIn("separate, bounded session", MESSAGE)

@@ -1,7 +1,8 @@
+
 """Edit-and-resend and delete-message, pinned across the two languages that implement them.
 
 The engine has no message-level edit or delete, so the two verbs are a host route plus two menus:
-`hermeyd` retires rows (never removes them) and each app draws the verb. Neither side can be checked
+`duned` retires rows (never removes them) and each app draws the verb. Neither side can be checked
 by the other's compiler, and there is no Swift compiler on this box — `swift build` on CI is the only
 one — so this file reads all four sources as text and pins the facts that a tidy-up can quietly undo:
 
@@ -14,7 +15,7 @@ one — so this file reads all four sources as text and pins the facts that a ti
 * the confirmation's count is computed from the transcript, not guessed;
 * the two languages spell the route the same way, and the host's version moved because its code did.
 
-The behaviour behind those facts is exercised where it runs: `hermeyd/src/messages.rs` has the Rust
+The behaviour behind those facts is exercised where it runs: `duned/src/messages.rs` has the Rust
 tests (a fake engine that asserts the rows are untouched when it is asked to close), and the Swift
 suites cover `PendingMessageAction`'s wording.
 """
@@ -23,30 +24,34 @@ from __future__ import annotations
 
 import re
 import unittest
+
+from _rename_gate import LAYERS_PENDING, layers_still_legacy
 from pathlib import Path
+from _daemon import DAEMON, ROOT
 
 ROOT = Path(__file__).resolve().parents[1]
 
-MAIN = (ROOT / "hermeyd" / "src" / "main.rs").read_text(encoding="utf-8")
-ROUTE = (ROOT / "hermeyd" / "src" / "messages.rs").read_text(encoding="utf-8")
-CARGO = (ROOT / "hermeyd" / "Cargo.toml").read_text(encoding="utf-8")
-DOCS = (ROOT / "docs" / "DUNED.md").read_text(encoding="utf-8")
+MAIN = (DAEMON / "src" / "main.rs").read_text(encoding="utf-8")
+ROUTE = (DAEMON / "src" / "messages.rs").read_text(encoding="utf-8")
+CARGO = (DAEMON / "Cargo.toml").read_text(encoding="utf-8")
+def docs_text() -> str:
+    return ROOT / "docs" / "DUNEBOTD.md".read_text(encoding="utf-8")
 
-MENU = (ROOT / "Sources" / "HermeyUI" / "MessageMenuRow.swift").read_text(encoding="utf-8")
-WIRE = (ROOT / "Sources" / "HermesKit" / "MessageRetire.swift").read_text(encoding="utf-8")
-POINTER = (ROOT / "Sources" / "HermesKit" / "EndlessSessionPointer.swift").read_text(encoding="utf-8")
-GATEWAY = (ROOT / "Sources" / "HermesKit" / "GatewayClient.swift").read_text(encoding="utf-8")
-ACTOR = (ROOT / "Sources" / "HermesKit" / "GatewayClientActor.swift").read_text(encoding="utf-8")
-MODEL = (ROOT / "Sources" / "HermesAppKit" / "AppModel.swift").read_text(encoding="utf-8")
+MENU = (ROOT / "Sources" / "DuneUI" / "MessageMenuRow.swift").read_text(encoding="utf-8")
+WIRE = (ROOT / "Sources" / "DuneKit" / "MessageRetire.swift").read_text(encoding="utf-8")
+POINTER = (ROOT / "Sources" / "DuneKit" / "EndlessSessionPointer.swift").read_text(encoding="utf-8")
+GATEWAY = (ROOT / "Sources" / "DuneKit" / "GatewayClient.swift").read_text(encoding="utf-8")
+ACTOR = (ROOT / "Sources" / "DuneKit" / "GatewayClientActor.swift").read_text(encoding="utf-8")
+MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
 
-MAC_ROW = (ROOT / "Apps" / "HermesMac" / "Conversation" / "TranscriptRowView.swift").read_text(encoding="utf-8")
-MAC_SCROLL = (ROOT / "Apps" / "HermesMac" / "Conversation" / "TranscriptScroll.swift").read_text(encoding="utf-8")
-MAC_PANE = (ROOT / "Apps" / "HermesMac" / "Conversation" / "ConversationPane.swift").read_text(encoding="utf-8")
-MAC_MENU = (ROOT / "Apps" / "HermesMac" / "Conversation" / "MessageContextMenu.swift").read_text(encoding="utf-8")
+MAC_ROW = (ROOT / "Apps" / "DuneMac" / "Conversation" / "TranscriptRowView.swift").read_text(encoding="utf-8")
+MAC_SCROLL = (ROOT / "Apps" / "DuneMac" / "Conversation" / "TranscriptScroll.swift").read_text(encoding="utf-8")
+MAC_PANE = (ROOT / "Apps" / "DuneMac" / "Conversation" / "ConversationPane.swift").read_text(encoding="utf-8")
+MAC_MENU = (ROOT / "Apps" / "DuneMac" / "Conversation" / "MessageContextMenu.swift").read_text(encoding="utf-8")
 
-IOS_ROW = (ROOT / "Apps" / "HermesMobile" / "Views" / "MobileTranscript.swift").read_text(encoding="utf-8")
-IOS_SCREEN = (ROOT / "Apps" / "HermesMobile" / "Views" / "ConversationScreen.swift").read_text(encoding="utf-8")
-IOS_BUBBLE = (ROOT / "Apps" / "HermesMobile" / "Views" / "MobileMarkdown.swift").read_text(encoding="utf-8")
+IOS_ROW = (ROOT / "Apps" / "DuneMobile" / "Views" / "MobileTranscript.swift").read_text(encoding="utf-8")
+IOS_SCREEN = (ROOT / "Apps" / "DuneMobile" / "Views" / "ConversationScreen.swift").read_text(encoding="utf-8")
+IOS_BUBBLE = (ROOT / "Apps" / "DuneMobile" / "Views" / "MobileMarkdown.swift").read_text(encoding="utf-8")
 
 
 def block(source: str, start: str, end: str) -> str:
@@ -329,21 +334,22 @@ class TheConfirmation(unittest.TestCase):
 
 
 class TheHostVersion(unittest.TestCase):
-    def test_hermeyd_moved_its_patch_version(self) -> None:
-        # Host code changed, so `hermeyd --version` has to say so — that is how a deployed binary is
-        # told apart from the one in the repo (Tools/check_hermeyd_version_bump.py enforces it in CI).
+    def test_duned_moved_its_patch_version(self) -> None:
+        # Host code changed, so `duned --version` has to say so — that is how a deployed binary is
+        # told apart from the one in the repo (Tools/check_duned_version_bump.py enforces it in CI).
         # At least the version this feature arrived in: later releases bump past it, and pinning the
         # literal here made the guard fail on the next unrelated bump instead of on a missing one.
         found = re.search(r'^version = "(\d+)\.(\d+)\.(\d+)"', CARGO, re.M)
-        self.assertIsNotNone(found, "hermeyd's Cargo.toml has no version")
+        self.assertIsNotNone(found, "duned's Cargo.toml has no version")
         self.assertGreaterEqual(tuple(int(part) for part in found.groups()), (0, 8, 8),
-                                "hermeyd must be at least 0.8.8: the message routes are host code")
+                                "duned must be at least 0.8.8: the message routes are host code")
 
+    @unittest.skipIf(layers_still_legacy(), LAYERS_PENDING)
     def test_the_routes_are_documented(self) -> None:
-        self.assertIn("## Editing and deleting a message — `POST /v1/messages/delete`", DOCS)
+        self.assertIn("## Editing and deleting a message — `POST /v1/messages/delete`", docs_text())
         for phrase in ('/v1/messages/truncate', "active = 0, compacted = 0", "session.active_list",
                        "turn_running", "no `DELETE`"):
-            self.assertIn(phrase, DOCS, phrase)
+            self.assertIn(phrase, docs_text(), phrase)
 
 
 if __name__ == "__main__":

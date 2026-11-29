@@ -1,6 +1,6 @@
 """The bot's workspace, as a place to read: the list, the viewer, and how the app asks for them.
 
-The host is hermeyd (`hermeyd/src/workspace.rs`), which is part of this repository now; its own Rust
+The host is duned (`duned/src/workspace.rs`), which is part of this repository now; its own Rust
 tests run beside the handlers. This file guards the three things a source scan can catch and a
 screenshot cannot: that the ⋯ menu offers the workspace, that the app asks the route the host actually
 serves, and that the viewer does not pretend to render formats it cannot.
@@ -9,15 +9,16 @@ from __future__ import annotations
 
 import unittest
 from pathlib import Path
+from _daemon import DAEMON
 
 ROOT = Path(__file__).resolve().parents[1]
 
-KIT = ROOT / "Sources" / "HermesKit" / "WorkspaceBrowser.swift"
-SHEET = ROOT / "Apps" / "HermesMobile" / "Views" / "WorkspaceSheet.swift"
-SCREEN = ROOT / "Apps" / "HermesMobile" / "Views" / "ConversationScreen.swift"
-DRAWER = ROOT / "Apps" / "HermesMobile" / "Views" / "ConversationDrawer.swift"
-ENV = ROOT / "Apps" / "HermesMobile" / "App" / "AppEnvironment.swift"
-HOST = ROOT / "hermeyd" / "src"
+KIT = ROOT / "Sources" / "DuneKit" / "WorkspaceBrowser.swift"
+SHEET = ROOT / "Apps" / "DuneMobile" / "Views" / "WorkspaceSheet.swift"
+SCREEN = ROOT / "Apps" / "DuneMobile" / "Views" / "ConversationScreen.swift"
+DRAWER = ROOT / "Apps" / "DuneMobile" / "Views" / "ConversationDrawer.swift"
+ENV = ROOT / "Apps" / "DuneMobile" / "App" / "AppEnvironment.swift"
+HOST = DAEMON / "src"
 BRIDGE = HOST / "workspace.rs"
 ROUTES = HOST / "main.rs"
 
@@ -54,7 +55,7 @@ class ItSpeaksTheRouteTheBridgeServes(unittest.TestCase):
         self.assertIn("queryItems = [URLQueryItem(name: \"path\"", kit)
 
     def test_the_host_serves_exactly_those(self) -> None:
-        # Retargeted from `hermes_bridge/workspace.py` (deleted with the Python bridge).
+        # Retargeted from `dune_bridge/workspace.py` (deleted with the Python bridge).
         routes = read(ROUTES)
         self.assertIn('"/v1/workspace/{profile}"', routes)
         self.assertIn('"/v1/workspace/{profile}/file"', routes)
@@ -89,7 +90,7 @@ class TheWorkspaceCannotBeUsedAsAFileManager(unittest.TestCase):
             self.assertNotIn(verb, kit, f"a viewer must not {verb}")
 
     def test_the_host_follows_no_links(self) -> None:
-        # Retargeted from `hermes_bridge/workspace.py` — same two guards, Rust spelling: a symlink
+        # Retargeted from `dune_bridge/workspace.py` — same two guards, Rust spelling: a symlink
         # entry is skipped on the way out, and the resolved path must still start with the root.
         bridge = read(BRIDGE)
         self.assertIn("meta.file_type().is_symlink()", bridge)

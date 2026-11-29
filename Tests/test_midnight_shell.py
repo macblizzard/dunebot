@@ -13,13 +13,13 @@ import re
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-TOKENS = (ROOT / "Sources/HermeyUI/Tokens.swift").read_text()
-THEME = (ROOT / "Sources/HermeyUI/Theme.swift").read_text()
-WINDOW = (ROOT / "Sources/HermesAppKit/WindowLayout.swift").read_text()
-ROSTER = (ROOT / "Apps/HermesMac/Sidebar/SidebarBotList.swift").read_text()
-HEADER = (ROOT / "Apps/HermesMac/Conversation/ConversationHeader.swift").read_text()
-SHELL = (ROOT / "Apps/HermesMac/Workspace/WorkspaceRoot.swift").read_text()
-PANE = (ROOT / "Apps/HermesMac/Conversation/ConversationPane.swift").read_text()
+TOKENS = (ROOT / "Sources/DuneUI/Tokens.swift").read_text()
+THEME = (ROOT / "Sources/DuneUI/Theme.swift").read_text()
+WINDOW = (ROOT / "Sources/DuneAppKit/WindowLayout.swift").read_text()
+ROSTER = (ROOT / "Apps/DuneMac/Sidebar/SidebarBotList.swift").read_text()
+HEADER = (ROOT / "Apps/DuneMac/Conversation/ConversationHeader.swift").read_text()
+SHELL = (ROOT / "Apps/DuneMac/Workspace/WorkspaceRoot.swift").read_text()
+PANE = (ROOT / "Apps/DuneMac/Conversation/ConversationPane.swift").read_text()
 
 
 def value(source: str, name: str) -> str:
@@ -46,7 +46,7 @@ class MidnightTokensTests(unittest.TestCase):
     def test_a_previous_install_moves_once_and_only_from_the_old_default(self) -> None:
         # Wearing "graphite" because it was the default is not a choice; picking it is.
         self.assertIn('stored == nil || stored == "graphite"', THEME)
-        self.assertIn("hermey.theme.migrated.midnight", THEME)
+        self.assertIn("dunebot.theme.migrated.midnight", THEME)
 
 
 class MidnightGeometryTests(unittest.TestCase):
@@ -116,14 +116,14 @@ class MidnightGeometryTests(unittest.TestCase):
         self.assertIn("size: metrics.avatar", ROSTER)
         self.assertIn(".frame(height: metrics.rowHeight)", ROSTER)
         self.assertIn("spacing: metrics.gap", ROSTER)
-        self.assertIn("public var avatar", (ROOT / "Sources" / "HermeyUI" / "BotListMetrics.swift").read_text())
-        self.assertIn("Geometry.rosterAvatar", (ROOT / "Sources" / "HermeyUI" / "BotListMetrics.swift").read_text())
+        self.assertIn("public var avatar", (ROOT / "Sources" / "DuneUI" / "BotListMetrics.swift").read_text())
+        self.assertIn("Geometry.rosterAvatar", (ROOT / "Sources" / "DuneUI" / "BotListMetrics.swift").read_text())
 
 
-IOS_ROSTER = (ROOT / "Apps/HermesMobile/Views/BotListScreen.swift").read_text()
-IOS_TRANSCRIPT = (ROOT / "Apps/HermesMobile/Views/MobileTranscript.swift").read_text()
-IOS_CHAT = (ROOT / "Apps/HermesMobile/Views/ConversationScreen.swift").read_text()
-ROOM_ROW = (ROOT / "Sources/HermeyUI/GroupChatViews.swift").read_text()
+IOS_ROSTER = (ROOT / "Apps/DuneMobile/Views/BotListScreen.swift").read_text()
+IOS_TRANSCRIPT = (ROOT / "Apps/DuneMobile/Views/MobileTranscript.swift").read_text()
+IOS_CHAT = (ROOT / "Apps/DuneMobile/Views/ConversationScreen.swift").read_text()
+ROOM_ROW = (ROOT / "Sources/DuneUI/GroupChatViews.swift").read_text()
 
 
 class MidnightIOSShellTests(unittest.TestCase):

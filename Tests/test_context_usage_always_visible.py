@@ -36,15 +36,15 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MODEL = (ROOT / "Sources" / "HermesAppKit" / "AppModel.swift").read_text(encoding="utf-8")
+MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
 
-MAC_BAR = (ROOT / "Apps" / "HermesMac" / "Conversation" / "MacComposerBar.swift").read_text(encoding="utf-8")
-PHONE_SCREEN = (ROOT / "Apps" / "HermesMobile" / "Views" / "ConversationScreen.swift").read_text(encoding="utf-8")
-MAC_STORE = (ROOT / "Apps" / "HermesMac" / "Workspace" / "WorkspaceStore.swift").read_text(encoding="utf-8")
-PHONE_APP = (ROOT / "Apps" / "HermesMobile" / "HermesMobileApp.swift").read_text(encoding="utf-8")
-ROW = (ROOT / "Sources" / "HermeyUI" / "ComposerSessionRow.swift").read_text(encoding="utf-8")
-DECODER = (ROOT / "Sources" / "HermesKit" / "GatewayEventDecoder.swift").read_text(encoding="utf-8")
-CLIENT = (ROOT / "Sources" / "HermesKit" / "GatewayClient.swift").read_text(encoding="utf-8")
+MAC_BAR = (ROOT / "Apps" / "DuneMac" / "Conversation" / "MacComposerBar.swift").read_text(encoding="utf-8")
+PHONE_SCREEN = (ROOT / "Apps" / "DuneMobile" / "Views" / "ConversationScreen.swift").read_text(encoding="utf-8")
+MAC_STORE = (ROOT / "Apps" / "DuneMac" / "Workspace" / "WorkspaceStore.swift").read_text(encoding="utf-8")
+PHONE_APP = (ROOT / "Apps" / "DuneMobile" / "DuneMobileApp.swift").read_text(encoding="utf-8")
+ROW = (ROOT / "Sources" / "DuneUI" / "ComposerSessionRow.swift").read_text(encoding="utf-8")
+DECODER = (ROOT / "Sources" / "DuneKit" / "GatewayEventDecoder.swift").read_text(encoding="utf-8")
+CLIENT = (ROOT / "Sources" / "DuneKit" / "GatewayClient.swift").read_text(encoding="utf-8")
 
 
 def member(text: str, signature: str) -> str:
@@ -109,7 +109,7 @@ class TheNumberIsKeptPerBot(unittest.TestCase):
         save = member(MODEL, "private func saveContextUsage() {")
         self.assertIn("Self.defaults.data(forKey: contextUsageKey)", load)
         self.assertIn("Self.defaults.set(data, forKey: contextUsageKey)", save)
-        self.assertIn('private var contextUsageKey: String { "hermes.contextUsage.\\(hostName)" }', MODEL,
+        self.assertIn('private var contextUsageKey: String { "dunebot.contextUsage.\\(hostName)" }', MODEL,
                       "two paired hosts must not share one bot's numbers")
         self.assertIn("loadContextUsage()", member(MODEL, "public init(client: GatewayClientProtocol,"),
                       "a record nobody reads on launch is a file, not a feature")

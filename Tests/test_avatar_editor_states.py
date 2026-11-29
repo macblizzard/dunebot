@@ -34,7 +34,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-UI = ROOT / "Sources" / "HermeyUI"
+UI = ROOT / "Sources" / "DuneUI"
 AVATAR = UI / "OpenBotAvatar"
 
 EDITOR = AVATAR / "OpenBotAvatarEditor.swift"
@@ -146,7 +146,7 @@ class TheExampleIsARealDefinition(unittest.TestCase):
         self.assertIn("case .defined(let definition)", code(read(STATE_DEFINITION)))
 
     def test_the_example_is_not_compiled_into_the_widget(self):
-        # The Live Activity compiles `Sources/HermeyUI/OpenBotAvatar` and excludes one file. A new
+        # The Live Activity compiles `Sources/DuneUI/OpenBotAvatar` and excludes one file. A new
         # file holding the example would ship a state the card can never show.
         carriers = [path.name for path in AVATAR.glob("*.swift")
                     if "OpenBotAvatarExampleState" in read(path)]

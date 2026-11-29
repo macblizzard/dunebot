@@ -19,7 +19,7 @@ from pathlib import Path
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-CHECKER_PATH = ROOT / "Sources" / "HermesAppKit" / "Updates" / "UpdateChecker.swift"
+CHECKER_PATH = ROOT / "Sources" / "DuneAppKit" / "Updates" / "UpdateChecker.swift"
 
 
 def read(path: Path) -> str:

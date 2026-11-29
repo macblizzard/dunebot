@@ -1,12 +1,12 @@
-"""The HermesCards client target, pinned at the source.
+"""The DuneCards client target, pinned at the source.
 
 The target has no Swift compiler on this box: `swift build --build-tests` on CI is the only
 compiler, so the Python suite guards the parts a tidy-up can silently break — the marker's
 alone-on-line and fence rules, the degradation contract, the three layouts (approval, task,
 draft-email), the body blocks, the status chip, a resolved card, a live draft's editable fields
 and its two controls, the composed turn Send posts, the injected theme (the target must not import
-`HermeyUI`) and the `cards.enabled` default. The behaviour itself is pinned by the XCTest cases in
-`Tests/HermesCardsTests/`, which this file also checks for the load-bearing scenarios so they
+`DuneUI`) and the `cards.enabled` default. The behaviour itself is pinned by the XCTest cases in
+`Tests/DuneCardsTests/`, which this file also checks for the load-bearing scenarios so they
 cannot be dropped.
 """
 from __future__ import annotations
@@ -16,8 +16,8 @@ import re
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-TARGET = ROOT / "Sources/HermesCards"
-TESTS = ROOT / "Tests/HermesCardsTests"
+TARGET = ROOT / "Sources/DuneCards"
+TESTS = ROOT / "Tests/DuneCardsTests"
 
 MARKER = (TARGET / "CardMarker.swift").read_text()
 MODEL = (TARGET / "CardModel.swift").read_text()
@@ -46,14 +46,14 @@ class TargetTests(unittest.TestCase):
         imported: set[str] = set()
         for path in TARGET.glob("*.swift"):
             imported |= imports(path.read_text())
-        # `HermesKit` is the client (and `CardFetch`); nothing else. A design system, a transport of
+        # `DuneKit` is the client (and `CardFetch`); nothing else. A design system, a transport of
         # its own or an app module here would make the target untestable without one.
         #
         # The one addition is the platform's own image framework, which `CardImageLoader` needs to
         # decode an infographic's hero picture (`NSImage`/`UIImage`). It is allowed only inside a
         # `canImport` branch, so the target still builds on any Apple platform, and the design
         # system is still never imported.
-        self.assertEqual(imported - {"AppKit", "UIKit"}, {"Foundation", "SwiftUI", "HermesKit"})
+        self.assertEqual(imported - {"AppKit", "UIKit"}, {"Foundation", "SwiftUI", "DuneKit"})
         # …and only under a guard. An unconditional `import AppKit` is how a target stops building
         # for the phone, so each platform import must sit inside a `canImport` block (a `#else` a few
         # lines below the `#if` counts: UIKit is preferred where both exist).
@@ -66,12 +66,12 @@ class TargetTests(unittest.TestCase):
                                     f"{path.name}:{index + 1}: platform import outside a canImport branch")
 
     def test_the_design_system_is_not_imported(self) -> None:
-        # HermesCards depends on HermesKit only. Colours arrive through CardTheme, never through
-        # a HermeyUI import — otherwise the target cannot be built or tested without the app.
+        # DuneCards depends on DuneKit only. Colours arrive through CardTheme, never through
+        # a DuneUI import — otherwise the target cannot be built or tested without the app.
         for path in [*TARGET.glob("*.swift"), *TESTS.glob("*.swift")]:
             source = path.read_text()
-            self.assertNotIn("import HermeyUI", source, path.name)
-            self.assertNotIn("HermeyUI.", source, path.name)
+            self.assertNotIn("import DuneUI", source, path.name)
+            self.assertNotIn("DuneUI.", source, path.name)
 
     def test_the_swift_tests_exist_where_ci_will_run_them(self) -> None:
         for name in ("CardMarkerTests", "CardModelTests", "CardsSettingsTests", "CardKindsTests",
@@ -286,12 +286,12 @@ class ThemeAndViewTests(unittest.TestCase):
         for hex_value in ("0xFAF9F5", "0xF0EEE6", "0x141413", "0xCC6543", "0xB3392B", "0xE3DACC"):
             self.assertIn(hex_value, THEME, hex_value)
         self.assertIn("public struct CardTheme", THEME)
-        self.assertIn("public static let hermey = CardTheme()", THEME)
+        self.assertIn("public static let dunebot = CardTheme()", THEME)
         self.assertIn("radiusCard: CGFloat = 16", THEME)
         self.assertIn("radiusControl: CGFloat = 10", THEME)
 
     def test_the_view_takes_its_theme_by_injection(self) -> None:
-        self.assertIn("theme: CardTheme = .hermey", VIEW)
+        self.assertIn("theme: CardTheme = .dunebot", VIEW)
         self.assertIn("private let theme: CardTheme", VIEW)
 
     def test_each_kind_has_its_own_layout(self) -> None:

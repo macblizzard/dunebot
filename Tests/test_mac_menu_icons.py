@@ -23,9 +23,9 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-UI = ROOT / "Sources" / "HermeyUI"
-MAC = ROOT / "Apps" / "HermesMac"
-PHONE = ROOT / "Apps" / "HermesMobile"
+UI = ROOT / "Sources" / "DuneUI"
+MAC = ROOT / "Apps" / "DuneMac"
+PHONE = ROOT / "Apps" / "DuneMobile"
 
 SPEC = UI / "MessageMenuRow.swift"
 PRESENTER = MAC / "Conversation" / "MessageContextMenu.swift"
@@ -192,7 +192,7 @@ class TheRowsComeFromTheSharedSpec(unittest.TestCase):
 
 
 class ThePhoneStillHasExactlyItsOwnRows(unittest.TestCase):
-    """`Apps/HermesMobile` is not part of this change; its menu must be byte-for-byte its own."""
+    """`Apps/DuneMobile` is not part of this change; its menu must be byte-for-byte its own."""
 
     MOBILE = read(MOBILE)
 
@@ -249,7 +249,7 @@ class TheKeyboardCanReachTheMenu(unittest.TestCase):
     ROW = read(MAC_ROW)
     PRESENTER = read(PRESENTER)
     SCROLL = read(MAC / "Conversation" / "TranscriptScroll.swift")
-    APP = read(MAC / "HermesMacApp.swift")
+    APP = read(MAC / "DuneMacApp.swift")
 
     def test_the_command_replaces_the_glyph(self) -> None:
         actions = between(self.ROW, "private var messageActions: some View {",
@@ -262,8 +262,8 @@ class TheKeyboardCanReachTheMenu(unittest.TestCase):
         # The keyboard's door, in the menu bar, with the key the row's own comment promised.
         self.assertIn('Button("Message Actions…")', self.APP)
         # The key lives in the registry (Settings → Shortcuts edits it), not in the menu source.
-        self.assertIn('.hermeyShortcut("message.actions", using: shortcuts)', self.APP)
-        registry = read(ROOT / "Sources" / "HermesKit" / "ShortcutRegistry.swift")
+        self.assertIn('.duneShortcut("message.actions", using: shortcuts)', self.APP)
+        registry = read(ROOT / "Sources" / "DuneKit" / "ShortcutRegistry.swift")
         self.assertIn('id: "message.actions"', registry)
         self.assertIn("MessageMenuDirectory.requestActions()", self.APP)
         # And the transcript answers it for the row the keyboard is on.
@@ -300,7 +300,7 @@ class TheGlyphsAreVisible(unittest.TestCase):
     images, and a screenshot showed every glyph tinted into the dark menu — reported as "no icons".
     """
 
-    SRC = (ROOT / "Apps" / "HermesMac" / "Conversation" / "MessageContextMenu.swift").read_text(encoding="utf-8")
+    SRC = (ROOT / "Apps" / "DuneMac" / "Conversation" / "MessageContextMenu.swift").read_text(encoding="utf-8")
 
     def test_the_glyph_is_coloured_for_the_dark_menu(self):
         self.assertIn("paletteColors", self.SRC,

@@ -5,17 +5,17 @@ Reactions used to live in each app's own `@AppStorage`, and the Mac's menu said 
 this file pins the four things that make that true, at the source, because the Swift compiler is
 not on this box:
 
-  * **the route surface** — `/v1/reactions` is mounted on hermeyd's router, behind the same bearer
+  * **the route surface** — `/v1/reactions` is mounted on duned's router, behind the same bearer
     layer as every other `/v1` route, and answers GET (one conversation) and PUT (set or clear);
-  * **the store** — one JSON document in hermeyd's state directory, written atomically and capped,
+  * **the store** — one JSON document in duned's state directory, written atomically and capped,
     so it cannot grow without bound, plus the live frame that reaches the other device;
   * **the key rule** — one shared Swift type, `ReactionKey`, and neither app building the composite
     itself any more (two copies of a key is how they drifted apart in the first place);
   * **the offline fallback** — the unpaired app still writes the device-local document, the paired
     app never does, and neither transcript row reaches for `@AppStorage`.
 
-The behaviour is pinned by the Rust tests in `hermeyd/src/reactions.rs` and `relay.rs`
-(`cargo test`), and by `Tests/HermesKitTests/ReactionKeyTests.swift` on CI. The names of the Rust
+The behaviour is pinned by the Rust tests in `duned/src/reactions.rs` and `relay.rs`
+(`cargo test`), and by `Tests/DuneKitTests/ReactionKeyTests.swift` on CI. The names of the Rust
 tests are asserted here so a tidy-up cannot quietly delete them.
 """
 from __future__ import annotations
@@ -23,18 +23,19 @@ from __future__ import annotations
 import pathlib
 import re
 import unittest
+from _daemon import DAEMON
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-HERMEYD = ROOT / "hermeyd" / "src"
-KIT = ROOT / "Sources" / "HermesKit"
-APPKIT = ROOT / "Sources" / "HermesAppKit"
-MAC = ROOT / "Apps" / "HermesMac"
-PHONE = ROOT / "Apps" / "HermesMobile"
+DUNEBOTD = DAEMON / "src"
+KIT = ROOT / "Sources" / "DuneKit"
+APPKIT = ROOT / "Sources" / "DuneAppKit"
+MAC = ROOT / "Apps" / "DuneMac"
+PHONE = ROOT / "Apps" / "DuneMobile"
 
-REACTIONS = (HERMEYD / "reactions.rs").read_text()
-MAIN = (HERMEYD / "main.rs").read_text()
-RELAY = (HERMEYD / "relay.rs").read_text()
-ROUTES = (HERMEYD / "routes.rs").read_text()
+REACTIONS = (DUNEBOTD / "reactions.rs").read_text()
+MAIN = (DUNEBOTD / "main.rs").read_text()
+RELAY = (DUNEBOTD / "relay.rs").read_text()
+ROUTES = (DUNEBOTD / "routes.rs").read_text()
 
 KEY = (KIT / "Reactions.swift").read_text()
 CLIENT = (KIT / "GatewayClient.swift").read_text()
@@ -48,9 +49,9 @@ MAC_ROW = (MAC / "Conversation" / "TranscriptRowView.swift").read_text()
 MAC_SCROLL = (MAC / "Conversation" / "TranscriptScroll.swift").read_text()
 PHONE_ROW = (PHONE / "Views" / "MobileTranscript.swift").read_text()
 PHONE_SCREEN = (PHONE / "Views" / "ConversationScreen.swift").read_text()
-PHONE_APP = (PHONE / "HermesMobileApp.swift").read_text()
+PHONE_APP = (PHONE / "DuneMobileApp.swift").read_text()
 
-ROOT_TEST_FILE = ROOT / "Tests" / "HermesKitTests" / "ReactionKeyTests.swift"
+ROOT_TEST_FILE = ROOT / "Tests" / "DuneKitTests" / "ReactionKeyTests.swift"
 
 
 def rust_handler(name: str) -> str:
@@ -63,7 +64,7 @@ def rust_handler(name: str) -> str:
 
 class RouteSurfaceTests(unittest.TestCase):
     def test_the_module_exists_and_is_mounted(self) -> None:
-        self.assertTrue((HERMEYD / "reactions.rs").is_file())
+        self.assertTrue((DUNEBOTD / "reactions.rs").is_file())
         self.assertIn("mod reactions;", MAIN)
         # One route, two verbs: a read for the conversation and a write for one message.
         self.assertIn('"/v1/reactions"', MAIN)
@@ -509,7 +510,7 @@ class ContractAgreementTests(unittest.TestCase):
 class NoNewDependencyTests(unittest.TestCase):
     def test_the_store_uses_only_crates_the_service_already_had(self) -> None:
         # Nothing was added to `Cargo.toml` for this: the store is `std::fs` plus `serde`.
-        cargo = (ROOT / "hermeyd" / "Cargo.toml").read_text()
+        cargo = (DAEMON / "Cargo.toml").read_text()
         for imported in re.findall(r"^use (?:crate|std|axum|serde|serde_json|tokio)::", REACTIONS,
                                    re.MULTILINE):
             self.assertTrue(imported)

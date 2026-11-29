@@ -283,19 +283,19 @@ PAGES.append(dict(
     lede="A native iOS and macOS client for a Hermes agent you run yourself — and the one command "
          "that installs the host it talks to.",
     body=f"""
-<p>Hermey is two pieces that meet at a tailnet address. <strong>hermeyd</strong>, one Rust binary, runs
+p>Hermey is two pieces that meet at a tailnet address. <strong>hermeyd</strong>, one Rust binary, runs
 on the machine that already runs Hermes. The <strong>apps</strong> on your phone and Mac talk to it over
 HTTPS with a real certificate, and nothing else is in the path — no account, no relay, no service of
 ours.</p>
 
-<div class="start">
+div class="start">
   <a class="start-btn" href="prerequisites.html">Get started</a>
   <span>From nothing to a paired app — four steps, about five minutes after Hermes is up.</span>
 </div>
 
-<h2 id="quick-start">Quick start</h2>
-<p>Three steps. The first needs root on the Hermes host; the others happen on the device.</p>
-<ol class="steps-list">
+h2 id="quick-start">Quick start</h2>
+p>Three steps. The first needs root on the Hermes host; the others happen on the device.</p>
+ol class="steps-list">
   <li><strong>Install the host.</strong> One command, safe to re-run as an upgrade.
     {code(doc_block("INSTALL.md", "The one command"), "the host install command")}
   </li>
@@ -307,8 +307,8 @@ ours.</p>
     from the disk image. <a href="apps.html">Both are unsigned</a> — that is the stated trade-off.</li>
 </ol>
 
-<h2 id="start-here">Start here</h2>
-<div class="cards">
+h2 id="start-here">Start here</h2>
+div class="cards">
   <a class="card" href="prerequisites.html"><span class="card-kicker">Start</span><strong>Getting started</strong>
     <span>What Hermes has to be doing first, then install, reach it, pair.</span></a>
   <a class="card" href="install.html"><span class="card-kicker">Host</span><strong>Install the host</strong>
@@ -325,7 +325,7 @@ ours.</p>
     <span>Trust boundaries, invariants, and what is deliberately absent.</span></a>
 </div>
 
-<h2 id="requirements">Requirements</h2>
+h2 id="requirements">Requirements</h2>
 {table(["Piece", "Needs"], [
   ["Host", "Linux with systemd or macOS with launchd, <code>sudo</code> (it writes under <code>/opt</code>, "
            "<code>/etc</code> and <code>/var/lib</code>), and a working <code>hermes</code> install with an "
@@ -335,7 +335,7 @@ ours.</p>
   ["Mac", "macOS 14 or later"],
 ])}
 
-<h2 id="two-halves">The two halves</h2>
+h2 id="two-halves">The two halves</h2>
 {table(["", "Where it runs", "What it is"], [
   ["<strong>Host service</strong>", "<code>hermeyd</code> on <code>127.0.0.1:8788</code>, with the browser channel on <code>8790</code>",
    "Rust service that adapts the Hermes engine to the apps' protocol. It holds the device registry, "
@@ -349,7 +349,7 @@ ours.</p>
    "front door: hermeyd refuses any bind but loopback, and the apps refuse a self-signed certificate."],
 ])}
 
-<p class="next-hint">New to this? Start with <a href="prerequisites.html">Getting Hermey running</a>,
+p class="next-hint">New to this? Start with <a href="prerequisites.html">Getting Hermey running</a>,
 then read <a href="install.html">Install the host</a>.</p>
 """,
 ))
@@ -401,17 +401,17 @@ PAGES.append(dict(
     lede="Let bots use the Mac you are sitting at — screen, mouse, keyboard, files — over the app's own "
          "outbound link. No SSH, no Remote Login, no inbound port.",
     body=f"""
-<h2 id="how-it-works">How it works</h2>
-<p>The Mac app is the <strong>executor</strong>. Your host sends a command; the app performs it under
+h2 id="how-it-works">How it works</h2>
+p>The Mac app is the <strong>executor</strong>. Your host sends a command; the app performs it under
 your account and returns the result. The Mac dials out and keeps the socket open, so nothing listens on
 it and Remote Login stays off.</p>
-<p>With the switch on, that socket comes up when the app launches and redials itself after a drop.
+p>With the switch on, that socket comes up when the app launches and redials itself after a drop.
 Opening Settings is never what switches it on.</p>
 {note("tip", "It starts switched off.", "Nothing is queried until you turn on "
       "<strong>Settings → Computer → Let bots use this computer</strong>.")}
 
-<h2 id="capabilities">What bots can do</h2>
-<ul>
+h2 id="capabilities">What bots can do</h2>
+ul>
   <li>Run one-shot commands — including local builds — with a working directory you choose.</li>
   <li>Capture the screen with active-window metadata, then click, type, use keys, scroll or focus an
     app.</li>
@@ -420,8 +420,8 @@ Opening Settings is never what switches it on.</p>
   <li>Open URLs and inspect a page snapshot without leaving the conversation.</li>
 </ul>
 
-<h2 id="permissions">macOS permissions</h2>
-<p>Each grant has its own status row and its own link into System Settings. Nothing is requested just
+h2 id="permissions">macOS permissions</h2>
+p>Each grant has its own status row and its own link into System Settings. Nothing is requested just
 by opening Settings — the probes run only when you press a button.</p>
 {table(["Grant", "What it is for"], [
   ["Accessibility", "clicks and keystrokes"],
@@ -430,8 +430,8 @@ by opening Settings — the probes run only when you press a button.</p>
   ["Automation", "driving an app through AppleScript"],
 ])}
 
-<h2 id="containment">How it stays contained</h2>
-<ul>
+h2 id="containment">How it stays contained</h2>
+ul>
   <li>Computer use starts switched off, and revoking the Mac closes its link immediately.</li>
   <li>One sorted queue drives the desktop, so two bots cannot interleave actions — and every action is
     attributed to the bot that asked.</li>
@@ -442,14 +442,14 @@ by opening Settings — the probes run only when you press a button.</p>
     absent instead of hanging a caller.</li>
 </ul>
 
-<h2 id="workspace">The workspace</h2>
-<p>File tools are confined to one shared folder under
-<code>~/Library/Application Support/Hermey/Computer/Workspace/</code>. Every bot sees the same folder;
+h2 id="workspace">The workspace</h2>
+p>File tools are confined to one shared folder under
+code>~/Library/Application Support/Hermey/Computer/Workspace/</code>. Every bot sees the same folder;
 paths that climb out of it are refused and audited.</p>
 
-<h2 id="from-a-bot">How a bot reaches it</h2>
-<p>There is no shell command to learn. The host exposes the paired Mac to the agent as the
-<code>computer</code> tools — observe, act, files, browser — over the same authenticated socket, and the
+h2 id="from-a-bot">How a bot reaches it</h2>
+p>There is no shell command to learn. The host exposes the paired Mac to the agent as the
+code>computer</code> tools — observe, act, files, browser — over the same authenticated socket, and the
 shared <code>mac-local-computer</code> skill teaches a bot the call shape. Nothing is reachable until the
 Mac has paired and the switch is on.</p>
 """,
@@ -469,10 +469,10 @@ PAGES.append(dict(
     title="Reference",
     lede="The facts a script, an agent or a tired human needs: commands, ports, paths and URLs.",
     body=f"""
-<h2 id="cli">Commands</h2>
-<p>A Hermey host installs a service, not a CLI of its own — the <code>hermey</code> wrapper belonged to the
+h2 id="cli">Commands</h2>
+p>A Hermey host installs a service, not a CLI of its own — the <code>hermey</code> wrapper belonged to the
 retired Python bridge. These are the commands a host actually runs; each one is also in
-<a href="install.html">Install the host</a>.</p>
+a href="install.html">Install the host</a>.</p>
 {table(["Command", "What it does"], [
   ["<code>…install.sh | sudo sh</code>", "install or upgrade <code>hermeyd</code>; the same command both times"],
   ["<code>sudo setup/install.sh --from-source</code>", "build it in a checkout instead of downloading a binary"],
@@ -484,7 +484,7 @@ retired Python bridge. These are the commands a host actually runs; each one is 
   ["<code>tailscale serve --bg http://127.0.0.1:8788</code>", "publish at serve-root with a real certificate"],
 ])}
 
-<h2 id="ports">Ports and units</h2>
+h2 id="ports">Ports and units</h2>
 {table(["", ""], [
   ["Host service", "<code>hermeyd</code> on <code>127.0.0.1:8788</code> (<code>HERMEYD_PORT</code>) — loopback only, by design"],
   ["Browser channel", "<code>127.0.0.1:8790</code> (<code>HERMEYD_BROWSER_PORT</code>) — carries no credential; never published"],
@@ -494,7 +494,7 @@ retired Python bridge. These are the commands a host actually runs; each one is 
   ["Never", "a unit named <code>hermes-gateway.service</code> — that is Hermes' messaging gateway"],
 ])}
 
-<h2 id="paths">Paths</h2>
+h2 id="paths">Paths</h2>
 {table(["Path", "What"], [
   ["<code>/opt/hermey/bin/hermeyd</code>", "the service binary"],
   ["<code>/var/lib/hermeyd</code>", "state (<code>0700</code>): <code>bridge.db</code>, <code>bridge.salt</code>, <code>local.token</code>, <code>attachments/</code>"],
@@ -504,8 +504,8 @@ retired Python bridge. These are the commands a host actually runs; each one is 
   ["<code>~/Library/Application Support/Hermey/Computer/Workspace/</code>", "the Mac's shared workspace for computer use"],
 ])}
 
-<h2 id="health">Endpoints</h2>
-<p>The routes worth knowing by name. The rest are below, generated rather than listed by hand.</p>
+h2 id="health">Endpoints</h2>
+p>The routes worth knowing by name. The rest are below, generated rather than listed by hand.</p>
 {table(["URL", "Answers"], [
   ["<code>GET /v1/health</code>", '<code>{"status":"ok","protocol_version":…,"ws":true}</code> on loopback or through the tailnet front door'],
   ["<code>/v1/pair/start</code>", "mints a short single-use code; loopback only"],
@@ -516,15 +516,15 @@ retired Python bridge. These are the commands a host actually runs; each one is 
   ["<code>GET /v1/cards/{card_id}</code>", "an agent card (<code>card.v1</code>) a bot wrote, resolved from its id and snapshotted per message. <strong>In progress</strong> — the route is here, the native renderer ships in the next client, and no release carries it yet"],
 ])}
 
-<h2 id="every-route">Every route</h2>
-<p>Each path <code>hermeyd</code> mounts, read from the <code>.route(…)</code> table in
-<code>hermeyd/src/main.rs</code> when this page is built — {len(mounted_routes())} of them, so this list
+h2 id="every-route">Every route</h2>
+p>Each path <code>hermeyd</code> mounts, read from the <code>.route(…)</code> table in
+code>hermeyd/src/main.rs</code> when this page is built — {len(mounted_routes())} of them, so this list
 cannot fall behind the service. <code>/v1/health</code> and <code>/v1/pair/start</code> answer without the
 local bearer; everything else answers <code>401</code> without it.</p>
 {route_table()}
 
-<h2 id="versions">Versions</h2>
-<p>Two numbers, moving for different reasons.</p>
+h2 id="versions">Versions</h2>
+p>Two numbers, moving for different reasons.</p>
 {table(["", "Number"], [
   ["Apps", "<code>0.1.&lt;run&gt;</code> — the marketing version defaults to the CI run number; a release tag is <code>v0.1.N</code>. The Mac's About panel and Settings show it as <em>version · build</em>"],
   ["Host service", "<code>hermeyd</code> carries its own <code>version</code> in <code>hermeyd/Cargo.toml</code>, released separately as tag <code>hermeyd-vX.Y.Z</code>"],
@@ -532,15 +532,15 @@ local bearer; everything else answers <code>401</code> without it.</p>
   ["Which build is running", "<code>hermeyd --version</code> on the host; the landing page reads its build line from the published feed"],
 ])}
 
-<h2 id="downloads">Download URLs</h2>
+h2 id="downloads">Download URLs</h2>
 {table(["", "URL"], [
   ["iOS source", "<code>https://github.com/macblizzard/hermey/releases/latest/download/altstore.json</code>"],
   ["macOS download", "<code>https://macblizzard.github.io/dunebot-downloads/</code>"],
   ["Latest release", "<code>https://github.com/macblizzard/hermey/releases/latest</code>"],
 ])}
 
-<h2 id="updates">How updates arrive</h2>
-<ul>
+h2 id="updates">How updates arrive</h2>
+ul>
   <li><strong>Host:</strong> re-run the install command; it is an upgrade and keeps state.</li>
   <li><strong>macOS:</strong> Sparkle reads an appcast and offers the new build in the app.</li>
   <li><strong>iOS:</strong> the sideloading app refreshes from the AltStore source.</li>
@@ -991,24 +991,24 @@ def page_html(index: int, version: str = "") -> str:
     title = page["title"] if slug == "index" else f'{page["title"]} · Hermey docs'
 
     return f"""<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{html.escape(title)}</title>
-<meta name="description" content="{html.escape(plain(page["lede"]))}">
-<meta name="theme-color" content="#faf9f5">
-<link rel="canonical" href="https://macblizzard.github.io/hermey/docs/{'' if slug == 'index' else slug + '.html'}">
-<meta property="og:type" content="article">
-<meta property="og:title" content="{html.escape(title)}">
-<meta property="og:description" content="{html.escape(plain(page["lede"]))}">
-<link rel="icon" href="../icon-512.png">
-<link rel="stylesheet" href="assets/docs.css?v={version}">
+html lang="en">
+head>
+meta charset="utf-8">
+meta name="viewport" content="width=device-width,initial-scale=1">
+title>{html.escape(title)}</title>
+meta name="description" content="{html.escape(plain(page["lede"]))}">
+meta name="theme-color" content="#faf9f5">
+link rel="canonical" href="https://macblizzard.github.io/hermey/docs/{'' if slug == 'index' else slug + '.html'}">
+meta property="og:type" content="article">
+meta property="og:title" content="{html.escape(title)}">
+meta property="og:description" content="{html.escape(plain(page["lede"]))}">
+link rel="icon" href="../icon-512.png">
+link rel="stylesheet" href="assets/docs.css?v={version}">
 </head>
-<body>
-<a class="skip" href="#content">Skip to content</a>
+body>
+a class="skip" href="#content">Skip to content</a>
 
-<header class="top">
+header class="top">
   <a class="brand" href="{SITE}">Hermey<span class="dot">.</span></a>
   <span class="top-sep" aria-hidden="true">/</span>
   <a class="top-link" href="index.html">Docs</a>
@@ -1019,7 +1019,7 @@ def page_html(index: int, version: str = "") -> str:
   <a class="top-link gh" href="{REPO}">GitHub</a>
 </header>
 
-<div class="shell">
+div class="shell">
   <details class="side">
     <summary>Documentation</summary>
     <div class="side-inner">
@@ -1041,7 +1041,7 @@ def page_html(index: int, version: str = "") -> str:
   </nav>
 </div>
 
-<footer class="docfoot">
+footer class="docfoot">
   <div class="wrap">
     <p class="disclaimer">{DISCLAIMER} <a href="prerequisites.html">Getting Hermey running</a></p>
     <p>MIT licensed · the source docs in <a href="{REPO}/tree/main/docs">github.com/macblizzard/hermey/docs</a>
@@ -1049,7 +1049,7 @@ def page_html(index: int, version: str = "") -> str:
   </div>
 </footer>
 
-<script src="assets/docs.js?v={version}"></script>
+script src="assets/docs.js?v={version}"></script>
 </body>
 </html>
 """

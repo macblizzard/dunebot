@@ -4,8 +4,8 @@ import pathlib
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-PUSH = (ROOT / "Sources" / "HermeyUI" / "PushIcon.swift").read_text()
-STILL = (ROOT / "Sources" / "HermeyUI" / "BotAvatarStill.swift").read_text()
+PUSH = (ROOT / "Sources" / "DuneUI" / "PushIcon.swift").read_text()
+STILL = (ROOT / "Sources" / "DuneUI" / "BotAvatarStill.swift").read_text()
 
 
 class PushIconIsStatic(unittest.TestCase):
@@ -21,7 +21,7 @@ class PushIconIsStatic(unittest.TestCase):
         self.assertIn("BotAvatarPalette.eyeTone", STILL)
 
     def test_a_missing_face_skips_the_upload_rather_than_sending_blank(self) -> None:
-        model = (ROOT / "Sources" / "HermesAppKit" / "AppModel.swift").read_text()
+        model = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text()
         self.assertIn("guard let data = render(bot.id) else { continue }", model)
 
 

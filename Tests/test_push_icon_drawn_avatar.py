@@ -20,18 +20,19 @@ from __future__ import annotations
 import re
 import unittest
 from pathlib import Path
+from _daemon import DAEMON
 
 ROOT = Path(__file__).resolve().parents[1]
-UI = ROOT / "Sources" / "HermeyUI"
+UI = ROOT / "Sources" / "DuneUI"
 ICON = UI / "BotAvatarIcon.swift"
 PUSH = UI / "PushIcon.swift"
-MAC_CACHE = ROOT / "Apps" / "HermesMac" / "Support" / "MacFaceCache.swift"
-MAC_NOTIFIER = ROOT / "Apps" / "HermesMac" / "Support" / "ReplyNotifier.swift"
-MAC_STORE = ROOT / "Apps" / "HermesMac" / "Workspace" / "WorkspaceStore.swift"
-MAC_ROOT = ROOT / "Apps" / "HermesMac" / "Workspace" / "WorkspaceRoot.swift"
-PHONE_CACHE = ROOT / "Apps" / "HermesMobile" / "App" / "MobileFaceCache.swift"
-PHONE_ENV = ROOT / "Apps" / "HermesMobile" / "App" / "AppEnvironment.swift"
-PHONE_SHELL = ROOT / "Apps" / "HermesMobile" / "HermesMobileApp.swift"
+MAC_CACHE = ROOT / "Apps" / "DuneMac" / "Support" / "MacFaceCache.swift"
+MAC_NOTIFIER = ROOT / "Apps" / "DuneMac" / "Support" / "ReplyNotifier.swift"
+MAC_STORE = ROOT / "Apps" / "DuneMac" / "Workspace" / "WorkspaceStore.swift"
+MAC_ROOT = ROOT / "Apps" / "DuneMac" / "Workspace" / "WorkspaceRoot.swift"
+PHONE_CACHE = ROOT / "Apps" / "DuneMobile" / "App" / "MobileFaceCache.swift"
+PHONE_ENV = ROOT / "Apps" / "DuneMobile" / "App" / "AppEnvironment.swift"
+PHONE_SHELL = ROOT / "Apps" / "DuneMobile" / "DuneMobileApp.swift"
 
 
 def read(path: Path) -> str:
@@ -229,7 +230,7 @@ class TheHostServesWhatTheAppRendered(unittest.TestCase):
     """The relay path: the host only stores the bytes the app uploaded, so the fix is app-side."""
 
     def test_the_get_handler_serves_a_stored_file(self) -> None:
-        icons = read(ROOT / "hermeyd" / "src" / "parity_gaps.rs")
+        icons = read(DAEMON / "src" / "parity_gaps.rs")
         handler = function_body(icons, "pub async fn push_icon_get(")
         self.assertIn("read_icon(&st, name)", handler)
         for forbidden in ("avatar", "render", "OpenBot"):
@@ -237,7 +238,7 @@ class TheHostServesWhatTheAppRendered(unittest.TestCase):
                 self.assertNotIn(forbidden, handler)
 
     def test_the_relay_icon_url_points_at_the_uploaded_png(self) -> None:
-        push = read(ROOT / "hermeyd" / "src" / "push.rs")
+        push = read(DAEMON / "src" / "push.rs")
         self.assertIn("/v1/push/icon", push)
         self.assertIn("path.is_file()", push)
 

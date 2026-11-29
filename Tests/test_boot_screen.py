@@ -18,18 +18,18 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-MOBILE_APP = ROOT / "Apps/HermesMobile/HermesMobileApp.swift"
-MAC_APP = ROOT / "Apps/HermesMac/HermesMacApp.swift"
-BOOT_SCREEN = ROOT / "Sources/HermeyUI/BootScreen.swift"
-GATE = ROOT / "Sources/HermesAppKit/LaunchGateView.swift"
-READINESS = ROOT / "Sources/HermesKit/LaunchReadiness.swift"
-APP_MODEL = ROOT / "Sources/HermesAppKit/AppModel.swift"
-MOBILE_LIST = ROOT / "Apps/HermesMobile/Views/BotListScreen.swift"
-MAC_SIDEBAR = ROOT / "Apps/HermesMac/Sidebar/BotSidebarView.swift"
-MAC_ROSTER = ROOT / "Apps/HermesMac/Sidebar/SidebarBotList.swift"
+MOBILE_APP = ROOT / "Apps/DuneMobile/DuneMobileApp.swift"
+MAC_APP = ROOT / "Apps/DuneMac/DuneMacApp.swift"
+BOOT_SCREEN = ROOT / "Sources/DuneUI/BootScreen.swift"
+GATE = ROOT / "Sources/DuneAppKit/LaunchGateView.swift"
+READINESS = ROOT / "Sources/DuneKit/LaunchReadiness.swift"
+APP_MODEL = ROOT / "Sources/DuneAppKit/AppModel.swift"
+MOBILE_LIST = ROOT / "Apps/DuneMobile/Views/BotListScreen.swift"
+MAC_SIDEBAR = ROOT / "Apps/DuneMac/Sidebar/BotSidebarView.swift"
+MAC_ROSTER = ROOT / "Apps/DuneMac/Sidebar/SidebarBotList.swift"
 PROJECT = ROOT / "project.yml"
-LAUNCH_COLOUR = ROOT / "Apps/HermesMobile/Assets.xcassets/LaunchBackground.colorset/Contents.json"
-THEME = ROOT / "Sources/HermeyUI/Theme.swift"
+LAUNCH_COLOUR = ROOT / "Apps/DuneMobile/Assets.xcassets/LaunchBackground.colorset/Contents.json"
+THEME = ROOT / "Sources/DuneUI/Theme.swift"
 
 
 def read(path: Path) -> str:
@@ -81,7 +81,7 @@ class BootScreenExistsInBothShells(unittest.TestCase):
         uses = [path for path in sorted((ROOT / "Apps").rglob("*.swift"))
                 if "LaunchGateView(" in read(path)]
         self.assertEqual(sorted(path.name for path in uses),
-                         ["HermesMacApp.swift", "HermesMobileApp.swift"])
+                         ["DuneMacApp.swift", "DuneMobileApp.swift"])
 
 
 class ReadinessIsTheOnlyDecider(unittest.TestCase):

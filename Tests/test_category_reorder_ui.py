@@ -18,9 +18,9 @@ import pathlib
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-MODEL = (ROOT / "Sources" / "HermesAppKit" / "AppModel.swift").read_text()
-MAC = (ROOT / "Apps" / "HermesMac" / "Sidebar" / "SidebarBotList.swift").read_text()
-IOS = (ROOT / "Apps" / "HermesMobile" / "Views" / "BotListScreen.swift").read_text()
+MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text()
+MAC = (ROOT / "Apps" / "DuneMac" / "Sidebar" / "SidebarBotList.swift").read_text()
+IOS = (ROOT / "Apps" / "DuneMobile" / "Views" / "BotListScreen.swift").read_text()
 
 
 class BothTargetsHaveTheControl(unittest.TestCase):

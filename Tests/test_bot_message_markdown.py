@@ -9,8 +9,8 @@ import pathlib
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-MOBILE = (ROOT / "Apps" / "HermesMobile" / "Views" / "MobileTranscript.swift").read_text()
-MAC = (ROOT / "Apps" / "HermesMac" / "Conversation" / "TranscriptRowView.swift").read_text()
+MOBILE = (ROOT / "Apps" / "DuneMobile" / "Views" / "MobileTranscript.swift").read_text()
+MAC = (ROOT / "Apps" / "DuneMac" / "Conversation" / "TranscriptRowView.swift").read_text()
 
 
 class BothShellsRenderBotMessages(unittest.TestCase):

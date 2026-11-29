@@ -10,15 +10,15 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MAC = ROOT / "Apps" / "HermesMac"
+MAC = ROOT / "Apps" / "DuneMac"
 
 PANE = (MAC / "Conversation" / "ConversationPane.swift").read_text(encoding="utf-8")
 HEADER = (MAC / "Conversation" / "ConversationHeader.swift").read_text(encoding="utf-8")
 TRANSCRIPT = (MAC / "Conversation" / "TranscriptScroll.swift").read_text(encoding="utf-8")
 SIDEBAR = (MAC / "Sidebar" / "BotSidebarView.swift").read_text(encoding="utf-8")
 COMPOSER_BAR = (MAC / "Conversation" / "MacComposerBar.swift").read_text(encoding="utf-8")
-COMPOSER = (ROOT / "Sources" / "HermeyUI" / "Composer.swift").read_text(encoding="utf-8")
-ROOMS = (ROOT / "Sources" / "HermeyUI" / "GroupChatViews.swift").read_text(encoding="utf-8")
+COMPOSER = (ROOT / "Sources" / "DuneUI" / "Composer.swift").read_text(encoding="utf-8")
+ROOMS = (ROOT / "Sources" / "DuneUI" / "GroupChatViews.swift").read_text(encoding="utf-8")
 
 
 class ThePillFloats(unittest.TestCase):
@@ -45,7 +45,7 @@ class ThePillFloats(unittest.TestCase):
 class TheSidebarRowIsIcons(unittest.TestCase):
     def test_search_is_a_button_not_a_box(self) -> None:
         self.assertIn("private var isSearching", SIDEBAR)
-        self.assertIn('HermeyIconButton("magnifyingglass"', SIDEBAR)
+        self.assertIn('DuneIconButton("magnifyingglass"', SIDEBAR)
         # The field is its own row, above the floor bar, and the top row never grows one: opened in
         # place it took the traffic lights' line and blended into the window's chrome (reported
         # 2026-11-14). The magnifier that opens it lives on the bar below, and stays there while the
@@ -56,12 +56,12 @@ class TheSidebarRowIsIcons(unittest.TestCase):
             "// MARK: Waiting", 1)[0]
         self.assertNotIn("MacSidebarSearchField", header)
         self.assertIn("MacSidebarSearchField", SIDEBAR)
-        self.assertIn('HermeyIconButton("magnifyingglass"', bar,
+        self.assertIn('DuneIconButton("magnifyingglass"', bar,
                       "the button that opens search stays in the bar while search is open")
         self.assertIn("sidebar.searchRow", SIDEBAR)
 
     def test_the_panels_toggle_lives_in_the_panel(self) -> None:
-        self.assertIn('HermeyIconButton("sidebar.left"', SIDEBAR)
+        self.assertIn('DuneIconButton("sidebar.left"', SIDEBAR)
         self.assertIn("store.toggleSidebar()", SIDEBAR)
         # The header's copy is gone: while the panel is hidden the door is drawn on the window's
         # floor, on the panel's own bar line (`SidebarFloorToggle`), because the header copy was
@@ -195,7 +195,7 @@ class TheMacAsksAtLaunch(unittest.TestCase):
     """
 
     def setUp(self) -> None:
-        self.source = (MAC / "HermesMacApp.swift").read_text(encoding="utf-8")
+        self.source = (MAC / "DuneMacApp.swift").read_text(encoding="utf-8")
 
     def test_the_app_asks_the_feed_at_every_launch(self) -> None:
         self.assertIn("updater.updater.checkForUpdatesInBackground()", self.source)

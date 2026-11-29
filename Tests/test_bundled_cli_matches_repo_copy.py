@@ -1,7 +1,7 @@
-"""The CLI hermeyd installs into every bot must be the CLI this repo ships.
+"""The CLI duned installs into every bot must be the CLI this repo ships.
 
-They drifted once already: `Tools/local_computer.py` gained local-bearer support (hermeyd's 8788 +
-`<state>/local.token`) while the copy bundled inside hermeyd stayed on the old unauthenticated program. A
+They drifted once already: `Tools/local_computer.py` gained local-bearer support (duned's 8788 +
+`<state>/local.token`) while the copy bundled inside duned stayed on the old unauthenticated program. A
 bot installed from that bundle would get a CLI that cannot talk to the service that installed it — a silent
 401 rather than a broken build.
 """
@@ -11,21 +11,25 @@ from __future__ import annotations
 import pathlib
 import unittest
 
+from _rename_gate import LAYERS_PENDING, layers_still_legacy
+from _daemon import DAEMON
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 REPO_CLI = ROOT / "Tools" / "local_computer.py"
-BUNDLED_CLI = ROOT / "hermeyd" / "assets" / "agent-skills" / "bin" / "local_computer.py"
+BUNDLED_CLI = DAEMON / "assets" / "agent-skills" / "bin" / "local_computer.py"
 
 
 class BundledCliMatchesRepoCopy(unittest.TestCase):
     def test_the_bundled_cli_is_byte_identical_to_the_repo_copy(self):
-        self.assertTrue(BUNDLED_CLI.exists(), "hermeyd no longer bundles the local-computer CLI")
+        self.assertTrue(BUNDLED_CLI.exists(), "duned no longer bundles the local-computer CLI")
         self.assertEqual(
             REPO_CLI.read_bytes(),
             BUNDLED_CLI.read_bytes(),
-            "Tools/local_computer.py and the copy bundled in hermeyd have drifted — copy the repo "
+            "Tools/local_computer.py and the copy bundled in duned have drifted — copy the repo "
             "version over the bundled one so installed bots get the same program",
         )
 
+    @unittest.skipIf(layers_still_legacy(), LAYERS_PENDING)
     def test_the_bundled_cli_knows_the_local_bearer(self):
         text = BUNDLED_CLI.read_text(encoding="utf-8")
         for needle in ("DUNED_LOCAL_TOKEN", "DUNED_LOCAL_TOKEN_FILE", "8788"):

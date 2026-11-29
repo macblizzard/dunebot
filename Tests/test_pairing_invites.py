@@ -12,23 +12,23 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-KIT = (ROOT / "Sources" / "HermesKit" / "BotModelSettings.swift").read_text(encoding="utf-8")
-CLIENT = (ROOT / "Sources" / "HermesKit" / "EndlessSessionPointer.swift").read_text(encoding="utf-8")
-ACTOR = (ROOT / "Sources" / "HermesKit" / "GatewayClientActor.swift").read_text(encoding="utf-8")
-MODEL = (ROOT / "Sources" / "HermesAppKit" / "AppModel.swift").read_text(encoding="utf-8")
-QR = (ROOT / "Sources" / "HermeyUI" / "QRCodeView.swift").read_text(encoding="utf-8")
-IOS_SHEET = (ROOT / "Apps" / "HermesMobile" / "Views" / "PairAnotherDeviceSheet.swift").read_text(encoding="utf-8")
-IOS_DEVICES = (ROOT / "Apps" / "HermesMobile" / "Views" / "SettingsScreen.swift").read_text(encoding="utf-8")
-IOS_APP = (ROOT / "Apps" / "HermesMobile" / "HermesMobileApp.swift").read_text(encoding="utf-8")
-MAC_SHEET = (ROOT / "Apps" / "HermesMac" / "Pairing" / "MacPairAnotherSheet.swift").read_text(encoding="utf-8")
-STORE = (ROOT / "Apps" / "HermesMac" / "Workspace" / "WorkspaceStore.swift").read_text(encoding="utf-8")
-ROOT_VIEW = (ROOT / "Apps" / "HermesMac" / "Workspace" / "WorkspaceRoot.swift").read_text(encoding="utf-8")
+KIT = (ROOT / "Sources" / "DuneKit" / "BotModelSettings.swift").read_text(encoding="utf-8")
+CLIENT = (ROOT / "Sources" / "DuneKit" / "EndlessSessionPointer.swift").read_text(encoding="utf-8")
+ACTOR = (ROOT / "Sources" / "DuneKit" / "GatewayClientActor.swift").read_text(encoding="utf-8")
+MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
+QR = (ROOT / "Sources" / "DuneUI" / "QRCodeView.swift").read_text(encoding="utf-8")
+IOS_SHEET = (ROOT / "Apps" / "DuneMobile" / "Views" / "PairAnotherDeviceSheet.swift").read_text(encoding="utf-8")
+IOS_DEVICES = (ROOT / "Apps" / "DuneMobile" / "Views" / "SettingsScreen.swift").read_text(encoding="utf-8")
+IOS_APP = (ROOT / "Apps" / "DuneMobile" / "DuneMobileApp.swift").read_text(encoding="utf-8")
+MAC_SHEET = (ROOT / "Apps" / "DuneMac" / "Pairing" / "MacPairAnotherSheet.swift").read_text(encoding="utf-8")
+STORE = (ROOT / "Apps" / "DuneMac" / "Workspace" / "WorkspaceStore.swift").read_text(encoding="utf-8")
+ROOT_VIEW = (ROOT / "Apps" / "DuneMac" / "Workspace" / "WorkspaceRoot.swift").read_text(encoding="utf-8")
 
 
 class TheClientAsksForAnInvite(unittest.TestCase):
     # Removed with the Python bridge: `testLocalStillMintsWithoutCredentials` and
     # `testTheInviteIsAuditedAgainstTheMinter` guarded `app.py`'s rule that a *paired device* may
-    # mint a pairing code, and its `pair.invite` audit record. hermeyd's `pair_start` mints on the
+    # mint a pairing code, and its `pair.invite` audit record. duned's `pair_start` mints on the
     # loopback host only and emits no `pair.invite` event, so both assertions lost their subject —
     # the gap is reported with this change rather than papered over.
 
@@ -42,8 +42,8 @@ class TheClientAsksForAnInvite(unittest.TestCase):
 class TheInviteIsAShareableLink(unittest.TestCase):
     def testTheUrlIsTheShapeEverySurfaceAlreadyParses(self) -> None:
         # Both apps' pairing parsers accept any scheme with `host` + `code` in the query — the same
-        # shape `hermey pair` prints. Inventing a new one would mean teaching every parser.
-        self.assertIn('URLComponents(string: "hermes://pair")', KIT)
+        # shape `dunebot pair` prints. Inventing a new one would mean teaching every parser.
+        self.assertIn('URLComponents(string: "dunebot://pair")', KIT)
         self.assertIn('URLQueryItem(name: "host", value: host)', KIT)
         self.assertIn('URLQueryItem(name: "code", value: code)', KIT)
 
@@ -78,7 +78,7 @@ class TheAppsShowIt(unittest.TestCase):
         self.assertIn('url.host == "pair"', IOS_APP)
         self.assertIn("pendingPairingLink = url.absoluteString", IOS_APP)
         self.assertIn("guard let link = app.pendingPairingLink else { return }",
-                      (ROOT / "Apps/HermesMobile/Views/PairingSheet.swift").read_text(encoding="utf-8"))
+                      (ROOT / "Apps/DuneMobile/Views/PairingSheet.swift").read_text(encoding="utf-8"))
 
 
 class TheQRIsSystemDrawn(unittest.TestCase):

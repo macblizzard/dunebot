@@ -13,13 +13,14 @@ from __future__ import annotations
 
 from pathlib import Path
 import unittest
+from _daemon import DAEMON
 
 ROOT = Path(__file__).resolve().parents[1]
-MOBILE = ROOT / "Apps" / "HermesMobile"
-MAC = ROOT / "Apps" / "HermesMac"
-KIT = ROOT / "Sources" / "HermesKit"
-# The host service now lives in this repository as the Rust crate in `hermeyd/src`.
-BRIDGE = ROOT / "hermeyd" / "src"
+MOBILE = ROOT / "Apps" / "DuneMobile"
+MAC = ROOT / "Apps" / "DuneMac"
+KIT = ROOT / "Sources" / "DuneKit"
+# The host service now lives in this repository as the Rust crate in `duned/src`.
+BRIDGE = DAEMON / "src"
 
 DRAWER = MOBILE / "Views" / "ConversationDrawer.swift"
 SCREEN = MOBILE / "Views" / "ConversationScreen.swift"
@@ -74,7 +75,7 @@ class TheBotKnowsItself(unittest.TestCase):
         listing = read(LIST)
         # The memory writer and the avatar moved into the shared door when the list's copy became
         # one; the list still has to reach that door rather than build its own sheet.
-        door = (ROOT / "Apps/HermesMobile/Views/BotSettingsDoor.swift").read_text(encoding="utf-8")
+        door = (ROOT / "Apps/DuneMobile/Views/BotSettingsDoor.swift").read_text(encoding="utf-8")
         self.assertIn("memory: BotMemoryAccess(", door)
         self.assertIn("load: { try await model.memory(for: bot.id) },", door)
         self.assertIn("read: { name in try await model.memoryDocument(named: name, for: bot.id) },", door)
@@ -90,8 +91,8 @@ class TheBotKnowsItself(unittest.TestCase):
 
 class TheHostServesMemory(unittest.TestCase):
     def test_the_route_reads_the_two_documents_by_name(self) -> None:
-        # Retargeted from `hermes_bridge/bot_memory.py` (deleted with the Python bridge):
-        # hermeyd serves the same two files from `bot_docs.rs`.
+        # Retargeted from `dune_bridge/bot_memory.py` (deleted with the Python bridge):
+        # duned serves the same two files from `bot_docs.rs`.
         source = read(BRIDGE / "bot_docs.rs")
         self.assertIn('"MEMORY.md"', source)
         self.assertIn('"USER.md"', source)
@@ -109,7 +110,7 @@ class TheHostServesMemory(unittest.TestCase):
         self.assertIn("public struct BotMemoryDocument", kit)
 
     def test_the_sheet_is_shared_by_both_shells(self) -> None:
-        self.assertTrue((ROOT / "Sources" / "HermeyUI" / "BotMemorySheet.swift").is_file())
+        self.assertTrue((ROOT / "Sources" / "DuneUI" / "BotMemorySheet.swift").is_file())
         self.assertIn("BotMemorySheet(", read(MAC_SETTINGS))
 
 

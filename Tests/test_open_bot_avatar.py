@@ -25,9 +25,10 @@ import math
 import re
 import unittest
 from pathlib import Path
+from _daemon import DAEMON
 
 ROOT = Path(__file__).resolve().parents[1]
-UI = ROOT / "Sources" / "HermeyUI"
+UI = ROOT / "Sources" / "DuneUI"
 AVATAR = UI / "OpenBotAvatar"
 DEFINITION = AVATAR / "BotAvatarDefinition.swift"
 GEOMETRY = AVATAR / "OpenBotAvatarGeometry.swift"
@@ -43,18 +44,18 @@ RIBBONS = AVATAR / "OpenBotAvatarRibbons.swift"
 DEFINITIONS = AVATAR / "OpenBotAvatarStateDefinition.swift"
 BOT_AVATAR_VIEW = UI / "BotAvatarView.swift"
 
-MAC_SETTINGS = ROOT / "Apps" / "HermesMac" / "Views" / "MacBotSettingsSheet.swift"
-IOS_SETTINGS = ROOT / "Apps" / "HermesMobile" / "Views" / "BotModelSettingsScreen.swift"
-MAC_ROW = ROOT / "Apps" / "HermesMac" / "Sidebar" / "SidebarBotList.swift"
-MAC_HEADER = ROOT / "Apps" / "HermesMac" / "Conversation" / "ConversationHeader.swift"
-IOS_ROW = ROOT / "Apps" / "HermesMobile" / "Views" / "BotListScreen.swift"
-IOS_HEADER = ROOT / "Apps" / "HermesMobile" / "Views" / "ConversationScreen.swift"
-MAC_PET = ROOT / "Apps" / "HermesMac" / "Pets" / "PetView.swift"
-MAC_STORE = ROOT / "Apps" / "HermesMac" / "Workspace" / "WorkspaceStore.swift"
-IOS_ENV = ROOT / "Apps" / "HermesMobile" / "App" / "AppEnvironment.swift"
+MAC_SETTINGS = ROOT / "Apps" / "DuneMac" / "Views" / "MacBotSettingsSheet.swift"
+IOS_SETTINGS = ROOT / "Apps" / "DuneMobile" / "Views" / "BotModelSettingsScreen.swift"
+MAC_ROW = ROOT / "Apps" / "DuneMac" / "Sidebar" / "SidebarBotList.swift"
+MAC_HEADER = ROOT / "Apps" / "DuneMac" / "Conversation" / "ConversationHeader.swift"
+IOS_ROW = ROOT / "Apps" / "DuneMobile" / "Views" / "BotListScreen.swift"
+IOS_HEADER = ROOT / "Apps" / "DuneMobile" / "Views" / "ConversationScreen.swift"
+MAC_PET = ROOT / "Apps" / "DuneMac" / "Pets" / "PetView.swift"
+MAC_STORE = ROOT / "Apps" / "DuneMac" / "Workspace" / "WorkspaceStore.swift"
+IOS_ENV = ROOT / "Apps" / "DuneMobile" / "App" / "AppEnvironment.swift"
 
-RUST_AVATAR = ROOT / "hermeyd" / "src" / "bot_avatar.rs"
-RUST_ROUTES = ROOT / "hermeyd" / "src" / "bridge_routes.rs"
+RUST_AVATAR = DAEMON / "src" / "bot_avatar.rs"
+RUST_ROUTES = DAEMON / "src" / "bridge_routes.rs"
 
 TOP_KEYS = ["version", "id", "name", "body", "eyes"]
 EYE_KEYS = ["x", "y", "spacing", "scale"]

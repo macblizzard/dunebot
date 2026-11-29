@@ -1,18 +1,16 @@
-"""The product name is Dunebot, and no user reads "Hermey" in the UI.
+"""The product word a person reads is Dunebot; `Dune` is the code's own prefix, never copy.
 
-The fork renamed the product but not the code. Every Swift type, module, file, key, path and log
-subsystem still says `Hermey` — `HermeyUI`, `HermeyTurnAttributes`, `hermey.notifications.enabled` —
-and those must keep saying it: renaming them would break the wire, the stores and every install.
-What must not survive is the *word the user reads*: a menu title, a button, an alert, a notification,
-an About line.
+The rename moved every module, type and file onto the `Dune` prefix — `DuneKit`, `DuneMac`,
+`DuneTurnAttributes` — and that prefix is deliberately short: it is what a reviewer reads in a diff,
+not what anyone reads in the app. The product is **Dunebot**. A string literal that says `Dune` on
+its own has leaked the prefix into a label: a window title, an alert, a menu item, a log header.
 
 So this guard reads string literals only, with a real Swift lexer, and asks one narrow question: does
-a literal hold the name standing alone? `"Hermey"` yes; `"HermeyUI"`, `"HermeyMark"`,
-`"Sources/HermeyUI/ToolCard.swift"` no — those are identifiers and are not this guard's business.
+a literal hold the bare prefix? `"Dune"` yes; `"DuneKit"`, `"DuneMac"`, `"DuneTurnAttributes"`,
+`"Sources/DuneUI/ToolCard.swift"` no — those are identifiers and are not this guard's business.
 
-The allowlist is the technical exceptions: literals where the product name *is* data the program
-hands to the filesystem, the log or the Metal debugger, rather than copy. Each entry names one file
-and the exact literal, so a new string in an allowlisted file still fails.
+Comments are skipped on purpose: a comment may name a type, and a guard that read comments would flag
+every explanation of the module layout.
 """
 
 from __future__ import annotations
@@ -23,34 +21,11 @@ import re
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCAN_ROOTS = [ROOT / "Sources", ROOT / "Apps"]
 
-# The name as a word: not part of an identifier, so `HermeyUI` and `HermeyGlassBody` never match.
-NAME = re.compile(r"(?<![A-Za-z0-9_])Hermey(?![A-Za-z0-9_])")
+# The bare prefix: not part of an identifier, so `DuneUI` and `DuneGlassBody` never match.
+NAME = re.compile(r"(?<![A-Za-z0-9_])Dune(?![A-Za-z0-9_])")
 
-# (file, literal) -> why the user never reads this as the product's name. Only literals the scan
-# would otherwise flag belong here: identifiers, asset names and repo paths never reach it.
-TECHNICAL = {
-    ("Sources/HermesKit/CacheStore.swift", "Hermey"):
-        "Application Support directory name; renaming it orphans every existing install's cache",
-    ("Sources/HermesKit/ClientLog.swift", "Hermey"):
-        "log directory on disk, beside `/var/log/hermey` on the host",
-    ("Sources/HermesKit/PetConversationStore.swift", "Hermey"):
-        "Application Support directory name for stored conversations",
-    ("Apps/HermesMac/Pairing/PairingStore.swift", "Hermey"):
-        "Application Support directory name for the pairing record",
-    ("Apps/HermesMac/LocalComputer/ComputerFiles.swift", "Hermey"):
-        "the workspace directory itself, created and read by path",
-    ("Apps/HermesMac/LocalComputer/ComputerFiles.swift",
-     "Library/Application Support/Hermey/Computer/Workspace"):
-        "fallback path used when Application Support cannot be resolved",
-    ("Sources/HermeyUI/ClientLogView.swift",
-     "Hermey 0.1.442 (build 442)\\niOS 18.2 · host: casa · direct"):
-        "DEBUG-only #Preview fixture standing in for a real log header",
-    ("Apps/HermesMac/Support/LaunchAtLogin.swift", "Hermey: login item %@ failed: %@"):
-        "NSLog line in the system log",
-    ("Apps/HermesMobile/Views/LiveActivityCoordinator.swift",
-     "no card: Live Activities are turned off for Hermey in Settings"):
-        "ClientLog diagnostic line (category `live-activity`), not UI",
-}
+# No allowlist. The prefix is never copy, so there is no literal that legitimately says it alone.
+TECHNICAL: dict[tuple[str, str], str] = {}
 
 
 def literals(path: pathlib.Path) -> list[tuple[int, str]]:
@@ -151,11 +126,11 @@ def offenders() -> list[str]:
     return found
 
 
-def test_no_user_facing_literal_says_hermey() -> None:
+def test_no_literal_says_the_bare_prefix() -> None:
     bad = offenders()
     assert not bad, (
-        "these string literals still name the product Hermey — change the word to Dunebot, or add "
-        "the literal to TECHNICAL with the reason a user never reads it:\n  " + "\n  ".join(bad)
+        "these literals say `Dune` where the person reading them needs `Dunebot`: the prefix is for "
+        "identifiers, not for copy:\n  " + "\n  ".join(bad)
     )
 
 
@@ -164,9 +139,9 @@ def test_the_scan_actually_reaches_both_apps() -> None:
     paths = {p.relative_to(ROOT).as_posix() for p in swift_sources()}
     assert len(paths) > 350, f"expected the whole Swift tree, walked {len(paths)} files"
     for required in (
-        "Sources/HermeyUI/SheetLanguage.swift",
-        "Apps/HermesMac/HermesMacApp.swift",
-        "Apps/HermesMobile/Views/SettingsScreen.swift",
+        "Sources/DuneUI/SheetLanguage.swift",
+        "Apps/DuneMac/DuneMacApp.swift",
+        "Apps/DuneMobile/Views/SettingsScreen.swift",
     ):
         assert required in paths, f"{required} was not reached; the sweep is pointed at the wrong root"
 

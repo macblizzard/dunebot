@@ -14,16 +14,16 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-CATALOGUE = (ROOT / "Sources/HermeyUI/HermesCommandCatalogue.swift").read_text(encoding="utf-8")
-COMMAND = (ROOT / "Sources/HermeyUI/HermesCommand.swift").read_text(encoding="utf-8")
-COMPOSER = (ROOT / "Sources/HermeyUI/Composer.swift").read_text(encoding="utf-8")
-HELP = (ROOT / "Sources/HermeyUI/HermesCommandsHelpSheet.swift").read_text(encoding="utf-8")
-IOS = (ROOT / "Apps/HermesMobile/Views/ConversationScreen.swift").read_text(encoding="utf-8")
-MAC = (ROOT / "Apps/HermesMac/Conversation/MacComposerBar.swift").read_text(encoding="utf-8")
+CATALOGUE = (ROOT / "Sources/DuneUI/DuneCommandCatalogue.swift").read_text(encoding="utf-8")
+COMMAND = (ROOT / "Sources/DuneUI/DuneCommand.swift").read_text(encoding="utf-8")
+COMPOSER = (ROOT / "Sources/DuneUI/Composer.swift").read_text(encoding="utf-8")
+HELP = (ROOT / "Sources/DuneUI/DuneCommandsHelpSheet.swift").read_text(encoding="utf-8")
+IOS = (ROOT / "Apps/DuneMobile/Views/ConversationScreen.swift").read_text(encoding="utf-8")
+MAC = (ROOT / "Apps/DuneMac/Conversation/MacComposerBar.swift").read_text(encoding="utf-8")
 # An optional cross-check against a host's own command inventory, supplied by whoever runs the
 # suite. It used to point at one developer's scratch file, which made the check silently skip for
 # everyone else and published that machine's home path in a public repo.
-_inventory = os.environ.get("HERMES_COMMAND_INVENTORY")
+_inventory = os.environ.get("DUNE_COMMAND_INVENTORY")
 HOST = json.loads(Path(_inventory).read_text()) \
     if _inventory and Path(_inventory).is_file() else []
 
@@ -32,7 +32,7 @@ class TheCatalogueIsTheHosts(unittest.TestCase):
     def test_every_host_handler_is_offered(self) -> None:
         if not HOST:
             self.skipTest("host command inventory unavailable")
-        names = set(re.findall(r'HermesCommand\(name: "([a-z0-9_-]+)"', CATALOGUE))
+        names = set(re.findall(r'DuneCommand\(name: "([a-z0-9_-]+)"', CATALOGUE))
         missing = {row["name"] for row in HOST} - names
         self.assertEqual(missing, set())
         # The client's own alias for /compress is an addition, not a replacement.
@@ -45,20 +45,20 @@ class TheCatalogueIsTheHosts(unittest.TestCase):
                              ("status", "status")):
             with self.subTest(name=name):
                 self.assertRegex(CATALOGUE,
-                                 rf'HermesCommand\(name: "{name}",[^\n]*\n\s+systemImage: [^\n]*\.{action}')
+                                 rf'DuneCommand\(name: "{name}",[^\n]*\n\s+systemImage: [^\n]*\.{action}')
 
     def test_host_only_verbs_are_labelled(self) -> None:
         for name in ("update", "restart", "stop", "approve", "yolo"):
             with self.subTest(name=name):
                 self.assertRegex(CATALOGUE,
-                                 rf'HermesCommand\(name: "{name}",[\s\S]{{0,240}}?isHostCommand: true\)')
+                                 rf'DuneCommand\(name: "{name}",[\s\S]{{0,240}}?isHostCommand: true\)')
 
 
 class TypingSlashShowsTheList(unittest.TestCase):
     def test_only_a_single_leading_word_opens_the_popup(self) -> None:
         self.assertIn('text.hasPrefix("/")', COMPOSER)
         self.assertIn('!text.contains(" ")', COMPOSER)
-        self.assertIn('HermesCommandCatalogue.all.matching(query)', COMPOSER)
+        self.assertIn('DuneCommandCatalogue.all.matching(query)', COMPOSER)
         self.assertIn('ScrollView(.vertical, showsIndicators: true)', COMPOSER)
         self.assertIn('min(CGFloat(commandMatches.count) * 44, 332)', COMPOSER)
         self.assertIn('.frame(height: commandRowHeight)', COMPOSER)
@@ -83,8 +83,8 @@ class TypingSlashShowsTheList(unittest.TestCase):
     def test_both_apps_pass_a_handler(self) -> None:
         self.assertIn("onCommand: runCommand", IOS)
         self.assertIn("onCommand: runCommand", MAC)
-        self.assertIn("HermesCommandsHelpSheet", IOS)
-        self.assertIn("HermesCommandsHelpSheet", MAC)
+        self.assertIn("DuneCommandsHelpSheet", IOS)
+        self.assertIn("DuneCommandsHelpSheet", MAC)
 
     def test_native_actions_run_real_app_methods(self) -> None:
         for source in (IOS, MAC):
@@ -98,5 +98,5 @@ class TypingSlashShowsTheList(unittest.TestCase):
 
     def test_help_is_searchable_and_marks_host_commands(self) -> None:
         self.assertIn(".searchable(text: $query", HELP)
-        self.assertIn("HermesCommandCatalogue.all.matching(query)", HELP)
+        self.assertIn("DuneCommandCatalogue.all.matching(query)", HELP)
         self.assertIn("command.isHostCommand", HELP)

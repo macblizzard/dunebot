@@ -1,4 +1,4 @@
-"""A stand-in for the Hermes engine's `/api/ws`, for `test_reaction_route_live.py`.
+"""A stand-in for the Dunebot engine's `/api/ws`, for `test_reaction_route_live.py`.
 
 The host service's app-facing socket relays the engine, so a scratch service needs *something* to
 attach to before it will hold two devices' sockets open. This says `gateway.ready` once and then

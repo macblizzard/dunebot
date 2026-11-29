@@ -11,12 +11,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-HEADER = ROOT / "Apps" / "HermesMac" / "Conversation" / "ConversationHeader.swift"
-PANEL = ROOT / "Apps" / "HermesMac" / "Workspace" / "MacBotPanel.swift"
-ROOTVIEW = ROOT / "Apps" / "HermesMac" / "Workspace" / "WorkspaceRoot.swift"
-STORE = ROOT / "Apps" / "HermesMac" / "Workspace" / "WorkspaceStore.swift"
-WORKSPACE = ROOT / "Apps" / "HermesMac" / "Workspace" / "MacWorkspaceSheet.swift"
-TOOLS = ROOT / "Apps" / "HermesMac" / "Workspace" / "MacBotToolsSheet.swift"
+HEADER = ROOT / "Apps" / "DuneMac" / "Conversation" / "ConversationHeader.swift"
+PANEL = ROOT / "Apps" / "DuneMac" / "Workspace" / "MacBotPanel.swift"
+ROOTVIEW = ROOT / "Apps" / "DuneMac" / "Workspace" / "WorkspaceRoot.swift"
+STORE = ROOT / "Apps" / "DuneMac" / "Workspace" / "WorkspaceStore.swift"
+WORKSPACE = ROOT / "Apps" / "DuneMac" / "Workspace" / "MacWorkspaceSheet.swift"
+TOOLS = ROOT / "Apps" / "DuneMac" / "Workspace" / "MacBotToolsSheet.swift"
 
 
 def read(path: Path) -> str:

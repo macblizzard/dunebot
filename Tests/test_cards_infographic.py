@@ -6,14 +6,14 @@ on this box, so this file is the guard for the parts a later tidy-up could quiet
 
 * the host validates the kind and refuses a bad field *by name*, before the read is snapshotted;
 * a picture is http(s) or nothing — never `file:`, `data:`, `javascript:`;
-* one shared layout in `HermesCards` draws it for both apps, with no per-app copy and no second
+* one shared layout in `DuneCards` draws it for both apps, with no per-app copy and no second
   image pipeline;
 * a picture that fails to load leaves the caption alone: no broken-image glyph, no placeholder;
 * a card with no picture still lays out;
 * the bot-facing docs and the repo spec both name the kind.
 
-The behaviour itself is pinned by the Rust cases in `hermeyd/src/cards.rs` and the XCTest cases in
-`Tests/HermesCardsTests/CardKindsTests.swift`, which this file also checks for the load-bearing
+The behaviour itself is pinned by the Rust cases in `duned/src/cards.rs` and the XCTest cases in
+`Tests/DuneCardsTests/CardKindsTests.swift`, which this file also checks for the load-bearing
 scenarios so they cannot be dropped.
 """
 from __future__ import annotations
@@ -21,25 +21,26 @@ from __future__ import annotations
 import pathlib
 import re
 import unittest
+from _daemon import DAEMON
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-TARGET = ROOT / "Sources/HermesCards"
+TARGET = ROOT / "Sources/DuneCards"
 
-RUST = (ROOT / "hermeyd/src/cards.rs").read_text()
+RUST = (DAEMON / "src/cards.rs").read_text()
 MODEL = (TARGET / "CardModel.swift").read_text()
 VIEW = (TARGET / "CardView.swift").read_text()
 LAYOUT = (TARGET / "InfographicCard.swift").read_text()
 LOADER = (TARGET / "CardImageLoader.swift").read_text()
 
-MAC = (ROOT / "Apps/HermesMac/Conversation/TranscriptRowView.swift").read_text()
-IOS = (ROOT / "Apps/HermesMobile/Views/MobileTranscript.swift").read_text()
+MAC = (ROOT / "Apps/DuneMac/Conversation/TranscriptRowView.swift").read_text()
+IOS = (ROOT / "Apps/DuneMobile/Views/MobileTranscript.swift").read_text()
 
-SKILL = (ROOT / "hermeyd/assets/agent-skills/agent-cards/SKILL.md").read_text()
+SKILL = (DAEMON / "assets/agent-skills/agent-cards/SKILL.md").read_text()
 SPEC = (ROOT / "docs/agent-cards.md").read_text()
 LLMS = (ROOT / "llms.txt").read_text()
 ARCHITECTURE = (ROOT / "docs/ARCHITECTURE.md").read_text()
 
-KINDS_TESTS = (ROOT / "Tests/HermesCardsTests/CardKindsTests.swift").read_text()
+KINDS_TESTS = (ROOT / "Tests/DuneCardsTests/CardKindsTests.swift").read_text()
 
 
 def slice_between(source: str, start: str, end: str) -> str:

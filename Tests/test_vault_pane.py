@@ -1,13 +1,13 @@
 """The Vault pane: names on screen, values nowhere.
 
-The host learned to keep secrets in 0.8.2/0.8.3 (`hermeyd/src/secrets.rs`), and the owner asked to see
+The host learned to keep secrets in 0.8.2/0.8.3 (`duned/src/secrets.rs`), and the owner asked to see
 them — add, list, delete — from the Mac's and the phone's Settings. The whole point of a vault is that a
 value goes in once and never comes out, so the pane is the easiest place in the app to break that
 promise: one `value` in a response, one "reveal" button, one local decoder that "just needs the text".
 
 These are static checks over the Rust and Swift sources. They are cheap, and each one fails at the moment
 the mistake is made rather than after an app build and a manual look at a pane nobody screenshots. The
-Rust tests in `hermeyd/src/vault.rs` prove the routes behave; these prove the shape that makes the
+Rust tests in `duned/src/vault.rs` prove the routes behave; these prove the shape that makes the
 behaviour possible.
 
 Comment stripping matters here more than usual: this feature is *about* not showing values, so a file is
@@ -19,22 +19,23 @@ from __future__ import annotations
 import pathlib
 import re
 import unittest
+from _daemon import DAEMON
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-HERMEYD = ROOT / "hermeyd" / "src"
-VAULT_RS = (HERMEYD / "vault.rs").read_text(encoding="utf-8")
-SECRETS_RS = (HERMEYD / "secrets.rs").read_text(encoding="utf-8")
-CREDENTIALS_RS = (HERMEYD / "credentials.rs").read_text(encoding="utf-8")
-MAIN_RS = (HERMEYD / "main.rs").read_text(encoding="utf-8")
-SHARED = (ROOT / "Sources" / "HermesKit" / "VaultItems.swift").read_text(encoding="utf-8")
-POINTER = (ROOT / "Sources" / "HermesKit" / "EndlessSessionPointer.swift").read_text(encoding="utf-8")
-APP_MODEL = (ROOT / "Sources" / "HermesAppKit" / "AppModel.swift").read_text(encoding="utf-8")
-MAC_PANE = (ROOT / "Apps" / "HermesMac" / "Credentials" / "VaultPane.swift").read_text(encoding="utf-8")
-MAC_SETTINGS = (ROOT / "Apps" / "HermesMac" / "Views" / "MacSettingsView.swift").read_text(encoding="utf-8")
-MAC_SHEET = (ROOT / "Apps" / "HermesMac" / "Credentials" / "CredentialCards.swift").read_text(encoding="utf-8")
-PHONE_PANE = (ROOT / "Apps" / "HermesMobile" / "Views" / "VaultScreen.swift").read_text(encoding="utf-8")
-PHONE_SETTINGS = (ROOT / "Apps" / "HermesMobile" / "Views" / "SettingsScreen.swift").read_text(encoding="utf-8")
-PHONE_SHEET = (ROOT / "Apps" / "HermesMobile" / "Views" / "MobileCredentialCard.swift").read_text(encoding="utf-8")
+DUNEBOTD = DAEMON / "src"
+VAULT_RS = (DUNEBOTD / "vault.rs").read_text(encoding="utf-8")
+SECRETS_RS = (DUNEBOTD / "secrets.rs").read_text(encoding="utf-8")
+CREDENTIALS_RS = (DUNEBOTD / "credentials.rs").read_text(encoding="utf-8")
+MAIN_RS = (DUNEBOTD / "main.rs").read_text(encoding="utf-8")
+SHARED = (ROOT / "Sources" / "DuneKit" / "VaultItems.swift").read_text(encoding="utf-8")
+POINTER = (ROOT / "Sources" / "DuneKit" / "EndlessSessionPointer.swift").read_text(encoding="utf-8")
+APP_MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
+MAC_PANE = (ROOT / "Apps" / "DuneMac" / "Credentials" / "VaultPane.swift").read_text(encoding="utf-8")
+MAC_SETTINGS = (ROOT / "Apps" / "DuneMac" / "Views" / "MacSettingsView.swift").read_text(encoding="utf-8")
+MAC_SHEET = (ROOT / "Apps" / "DuneMac" / "Credentials" / "CredentialCards.swift").read_text(encoding="utf-8")
+PHONE_PANE = (ROOT / "Apps" / "DuneMobile" / "Views" / "VaultScreen.swift").read_text(encoding="utf-8")
+PHONE_SETTINGS = (ROOT / "Apps" / "DuneMobile" / "Views" / "SettingsScreen.swift").read_text(encoding="utf-8")
+PHONE_SHEET = (ROOT / "Apps" / "DuneMobile" / "Views" / "MobileCredentialCard.swift").read_text(encoding="utf-8")
 
 # What a stored value might be called if somebody added it to a response. The item the host serves is
 # built from a type that has none of these members, which is the check below.
@@ -212,7 +213,7 @@ class ThePanesShowNamesOnly(unittest.TestCase):
             self.assertNotRegex(
                 text,
                 r"struct\s+VaultItem\b",
-                f"{path.name} declares its own VaultItem — the shared one is in Sources/HermesKit",
+                f"{path.name} declares its own VaultItem — the shared one is in Sources/DuneKit",
             )
         self.assertIn("public struct VaultItem", SHARED)
         for name, source in (("Mac VaultPane", MAC_PANE), ("phone VaultScreen", PHONE_PANE)):

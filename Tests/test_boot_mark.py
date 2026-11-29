@@ -1,10 +1,10 @@
 """The launch art is the product's own — and both apps ship it in the catalog they compile.
 
-The splash used to be a face assembled in code from `HermeyMark.png`. The product is Dunebot now, and
+The splash used to be a face assembled in code from `DuneMark.png`. The product is Dunebot now, and
 the brand ships two pictures under `docs/brand/`: a portrait splash and a horizontal lockup. Both are
 copied into `Apps/Shared/BrandAssets.xcassets` — the one catalog both apps compile — because
-`Image(_:)` resolves through the *app's* catalog: `0.1.482` drew `Image("HermeyMark", bundle: .module)`,
-the PNG was in the IPA inside `HermesApps_HermeyUI.bundle`, and the splash drew no mark at all, which
+`Image(_:)` resolves through the *app's* catalog: `0.1.482` drew `Image("DuneMark", bundle: .module)`,
+the PNG was in the IPA inside `DuneApps_DuneUI.bundle`, and the splash drew no mark at all, which
 reads as "the boot screen does not show up".
 
 Static checks, because the alternative is a ten-minute build per platform followed by a human noticing
@@ -16,7 +16,7 @@ import pathlib
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-BOOT = (ROOT / "Sources" / "HermeyUI" / "BootScreen.swift").read_text(encoding="utf-8")
+BOOT = (ROOT / "Sources" / "DuneUI" / "BootScreen.swift").read_text(encoding="utf-8")
 SHARED = ROOT / "Apps" / "Shared" / "BrandAssets.xcassets"
 PROJECT = (ROOT / "project.yml").read_text(encoding="utf-8")
 

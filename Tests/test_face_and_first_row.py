@@ -10,6 +10,8 @@ from __future__ import annotations
 import re
 import unittest
 from pathlib import Path
+from _daemon import DAEMON, ROOT, require
+require(DAEMON / "src/bridge_routes.rs")
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -18,15 +20,15 @@ def source(*parts: str) -> str:
     return (ROOT.joinpath(*parts)).read_text()
 
 
-GALLERY = source("Sources", "HermeyUI", "BotIconGallery.swift")
-SHAPES = source("Sources", "HermeyUI", "BotAvatarShape.swift")
-AVATAR = source("Sources", "HermeyUI", "BotAvatarView.swift")
-HEADER = source("Apps", "HermesMac", "Conversation", "ConversationHeader.swift")
-SIDEBAR = source("Apps", "HermesMac", "Sidebar", "BotSidebarView.swift")
-ROOTVIEW = source("Apps", "HermesMac", "Workspace", "WorkspaceRoot.swift")
-PANEL = source("Apps", "HermesMac", "Workspace", "MacBotPanel.swift")
-# The host service is the Rust crate in `hermeyd/` now; faces are stored by `bridge_routes.rs`.
-BRIDGE = source("hermeyd", "src", "bridge_routes.rs")
+GALLERY = source("Sources", "DuneUI", "BotIconGallery.swift")
+SHAPES = source("Sources", "DuneUI", "BotAvatarShape.swift")
+AVATAR = source("Sources", "DuneUI", "BotAvatarView.swift")
+HEADER = source("Apps", "DuneMac", "Conversation", "ConversationHeader.swift")
+SIDEBAR = source("Apps", "DuneMac", "Sidebar", "BotSidebarView.swift")
+ROOTVIEW = source("Apps", "DuneMac", "Workspace", "WorkspaceRoot.swift")
+PANEL = source("Apps", "DuneMac", "Workspace", "MacBotPanel.swift")
+# The host service is the Rust crate in `duned/` now; faces are stored by `bridge_routes.rs`.
+BRIDGE = (DAEMON / "src" / "bridge_routes.rs").read_text(encoding="utf-8")
 
 
 class TheFaceIsAShippedBody(unittest.TestCase):
@@ -52,8 +54,8 @@ class TheFaceIsAShippedBody(unittest.TestCase):
             self.assertIn(kind, SHAPES, f"{kind} has no path")
 
     def test_the_host_stores_a_face_the_apps_draw(self) -> None:
-        # Retargeted from `hermes_bridge/bot_icons.py` (deleted with the Python bridge): one string,
-        # `#RRGGBB::shape_N`, kept per bot in the host's own document. NOTE: hermeyd stores the
+        # Retargeted from `dune_bridge/bot_icons.py` (deleted with the Python bridge): one string,
+        # `#RRGGBB::shape_N`, kept per bot in the host's own document. NOTE: duned stores the
         # string as sent — it does not re-validate the grammar the way the bridge's `AVATAR` regex
         # did; that difference is reported with this change.
         self.assertIn('const DOC_ICONS: &str = "bot_icons"', BRIDGE)
@@ -94,7 +96,7 @@ class TheFirstRowIsOnTheLightsLine(unittest.TestCase):
         self.assertIn("static let dragStrip: CGFloat = 6", ROOTVIEW)
         self.assertIn(".frame(height: WorkspaceShell.dragStrip)", ROOTVIEW)
         self.assertIn("isMovableByWindowBackground = true",
-                      source("Apps", "HermesMac", "Support", "TitlebarDragArea.swift"))
+                      source("Apps", "DuneMac", "Support", "TitlebarDragArea.swift"))
 
 
 class ThePanelStaysAboutTheBot(unittest.TestCase):
@@ -115,8 +117,8 @@ if __name__ == "__main__":
 class TheLaunchIsAConversation(unittest.TestCase):
     """A paired host is dialled at launch, and the last conversation is what comes back."""
 
-    STORE = source("Apps", "HermesMac", "Workspace", "WorkspaceStore.swift")
-    APP = source("Apps", "HermesMac", "HermesMacApp.swift")
+    STORE = source("Apps", "DuneMac", "Workspace", "WorkspaceStore.swift")
+    APP = source("Apps", "DuneMac", "DuneMacApp.swift")
 
     def test_the_window_dials_a_paired_host_without_being_asked(self) -> None:
         self.assertIn("await store.connectOnLaunchIfPaired()", self.APP)
@@ -130,7 +132,7 @@ class TheLaunchIsAConversation(unittest.TestCase):
         self.assertIn("didDisconnectThisRun = false", self.STORE)
 
     def test_the_last_bot_comes_back(self) -> None:
-        self.assertIn('"hermey.lastBot.', self.STORE)
+        self.assertIn('"dunebot.lastBot.', self.STORE)
         self.assertIn("func restoreLastBot()", self.STORE)
         self.assertIn("rememberGraphite()", self.STORE)
         # Restored before the "nothing on screen yet" open, so the two do not both open a bot.
@@ -139,12 +141,12 @@ class TheLaunchIsAConversation(unittest.TestCase):
         self.assertLess(restore, needed)
 
     def test_connecting_is_not_not_connected(self) -> None:
-        sidebar = source("Apps", "HermesMac", "Sidebar", "BotSidebarView.swift")
+        sidebar = source("Apps", "DuneMac", "Sidebar", "BotSidebarView.swift")
         self.assertIn('model.connection == .connecting ? "CONNECTING" : "NOT CONNECTED"', sidebar)
 
 
 class ThePanelIsOnlyVerbs(unittest.TestCase):
-    PANEL = source("Apps", "HermesMac", "Workspace", "MacBotPanel.swift")
+    PANEL = source("Apps", "DuneMac", "Workspace", "MacBotPanel.swift")
 
     def test_the_header_is_the_phones_header(self) -> None:
         # It used to be a lone ✕ on the argument that the pill already says the name. True — and the
@@ -162,14 +164,14 @@ class ThePanelIsOnlyVerbs(unittest.TestCase):
         self.assertNotIn('"Pair host…"', self.PANEL)
 
     def test_the_close_button_stays(self) -> None:
-        self.assertIn('HermeyIconButton("xmark", label: "Close the bot panel"', self.PANEL)
+        self.assertIn('DuneIconButton("xmark", label: "Close the bot panel"', self.PANEL)
 
 
 class ThePhoneFloatsLikeTheWindow(unittest.TestCase):
     """The phone's chat is the desktop's arrangement: chrome over the transcript, not around it."""
 
-    CHAT = source("Apps", "HermesMobile", "Views", "ConversationScreen.swift")
-    MAC_SCROLL = source("Apps", "HermesMac", "Conversation", "TranscriptScroll.swift")
+    CHAT = source("Apps", "DuneMobile", "Views", "ConversationScreen.swift")
+    MAC_SCROLL = source("Apps", "DuneMac", "Conversation", "TranscriptScroll.swift")
 
     def test_no_navigation_bar_and_no_three_dots(self) -> None:
         self.assertIn(".toolbar(.hidden, for: .navigationBar)", self.CHAT)
@@ -209,9 +211,9 @@ class ThePhoneFloatsLikeTheWindow(unittest.TestCase):
 class ThePhoneKeepsItsWayBack(unittest.TestCase):
     """Hiding the bar must not take the swipe with it, and the chrome is a thumb's target."""
 
-    CHAT = source("Apps", "HermesMobile", "Views", "ConversationScreen.swift")
-    DRAWER = source("Apps", "HermesMobile", "Views", "ConversationDrawer.swift")
-    ENabler = source("Apps", "HermesMobile", "Views", "PopGestureEnabler.swift")
+    CHAT = source("Apps", "DuneMobile", "Views", "ConversationScreen.swift")
+    DRAWER = source("Apps", "DuneMobile", "Views", "ConversationDrawer.swift")
+    ENabler = source("Apps", "DuneMobile", "Views", "PopGestureEnabler.swift")
 
     def test_the_swipe_back_is_restored(self) -> None:
         # UIKit refuses the interactive pop while the bar is hidden; the enabler uncorks it.
@@ -248,9 +250,9 @@ class ThePhoneKeepsItsWayBack(unittest.TestCase):
 class TheChromeIsGlass(unittest.TestCase):
     """Liquid Glass where the OS has it, the theme's surface where it does not — one shape either way."""
 
-    CHAT = source("Apps", "HermesMobile", "Views", "ConversationScreen.swift")
-    GLASS = source("Sources", "HermeyUI", "LiquidGlass.swift")
-    COMPOSER = source("Sources", "HermeyUI", "Composer.swift")
+    CHAT = source("Apps", "DuneMobile", "Views", "ConversationScreen.swift")
+    GLASS = source("Sources", "DuneUI", "LiquidGlass.swift")
+    COMPOSER = source("Sources", "DuneUI", "Composer.swift")
 
     def test_the_helper_is_the_platform_s_glass(self) -> None:
         # The hand-built wash-and-rim recipe is gone. It existed because an opaque canvas band sat
@@ -265,11 +267,11 @@ class TheChromeIsGlass(unittest.TestCase):
         self.assertNotIn("Tokens.surface", self.GLASS)
 
     def test_every_floating_pill_uses_it(self) -> None:
-        self.assertIn(".hermeyGlass(Circle(), interactive: true)", self.CHAT)   # back pill
-        self.assertIn(".hermeyGlass(Capsule(), interactive: true)", self.CHAT)  # bot pill
+        self.assertIn(".duneGlass(Circle(), interactive: true)", self.CHAT)   # back pill
+        self.assertIn(".duneGlass(Capsule(), interactive: true)", self.CHAT)  # bot pill
         # Four: the two above, the way to the newest message, and the search field — which used to
         # be drawn bare onto the transcript and read as part of the conversation.
-        self.assertEqual(self.CHAT.count("hermeyGlass"), 4)
+        self.assertEqual(self.CHAT.count("duneGlass"), 4)
 
     def test_the_floating_shape_has_one_radius(self) -> None:
         # The mismatched shapes left the canvas showing in every corner: a pill inside a rounded
@@ -284,7 +286,7 @@ class TheChromeIsGlass(unittest.TestCase):
     def test_the_composer_is_glass_only_when_it_floats(self) -> None:
         # The composer wears the same glass as every other floating shape — the platform's, in its
         # own radius — with nothing painted over it.
-        self.assertIn("Color.clear.hermeyGlass(Self.floatingShape, interactive: true)", self.COMPOSER)
+        self.assertIn("Color.clear.duneGlass(Self.floatingShape, interactive: true)", self.COMPOSER)
         self.assertNotIn(".fill(Tokens.surface.opacity(0.97))", self.COMPOSER)
         self.assertNotIn("GlassSurface", self.COMPOSER, "no wash or rim drawn on the glass")
         # No drop shadow and no uniform border on it: the rim is the edge. A bar keeps its rule.
@@ -301,11 +303,11 @@ class TheChromeIsGlass(unittest.TestCase):
 class NoTabBarAndTwoFades(unittest.TestCase):
     """The bot list is the app, and the transcript leaves the screen instead of being cut by it."""
 
-    APP = source("Apps", "HermesMobile", "HermesMobileApp.swift")
-    LIST = source("Apps", "HermesMobile", "Views", "BotListScreen.swift")
-    CHAT = source("Apps", "HermesMobile", "Views", "ConversationScreen.swift")
-    MENU = source("Apps", "HermesMobile", "Views", "AttachmentMenu.swift")
-    PICKER = source("Apps", "HermesMobile", "Views", "AttachmentPicker.swift")
+    APP = source("Apps", "DuneMobile", "DuneMobileApp.swift")
+    LIST = source("Apps", "DuneMobile", "Views", "BotListScreen.swift")
+    CHAT = source("Apps", "DuneMobile", "Views", "ConversationScreen.swift")
+    MENU = source("Apps", "DuneMobile", "Views", "AttachmentMenu.swift")
+    PICKER = source("Apps", "DuneMobile", "Views", "AttachmentPicker.swift")
 
     def test_the_bottom_pill_is_gone(self) -> None:
         self.assertNotIn("TabView(selection:", self.APP)

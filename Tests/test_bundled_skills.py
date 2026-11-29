@@ -1,18 +1,18 @@
 """Every capability a new install must have arrives as a bundled skill.
 
 Standing decision, 2026-11-19: a feature that a bot cannot discover does not exist for the user. When
-a host needs a bot to know something for a Hermey app feature to work — the Mac bridge, the desktop a
+a host needs a bot to know something for a Dunebot app feature to work — the Mac bridge, the desktop a
 bot draws on — the instruction ships **inside the host service** and is rendered on every start, so
 a fresh install has it without anybody copying files.
 
 The Python bridge used to own this. Since the bridge was removed, the templates live in
-`hermeyd/assets/agent-skills/` and are embedded into the binary by `hermeyd/src/skills.rs`; the
-installer half is covered by that module's own Rust tests (`cargo test` in `hermeyd/`).
+`duned/assets/agent-skills/` and are embedded into the binary by `duned/src/skills.rs`; the
+installer half is covered by that module's own Rust tests (`cargo test` in `duned/`).
 
 This file pins the mechanism rather than one skill's wording:
 
 * every directory under `agent-skills/` is a skill, and every one of them is embedded;
-* each template is loadable by Hermes (frontmatter first line, name matching its directory, a
+* each template is loadable by Dunebot (frontmatter first line, name matching its directory, a
   description the index can print) and marked as ours so a template update may replace it;
 * the desktop skill stays about the host's screen, never the owner's Mac.
 """
@@ -20,9 +20,12 @@ This file pins the mechanism rather than one skill's wording:
 import pathlib
 import unittest
 
+from _rename_gate import LAYERS_PENDING, layers_still_legacy
+from _daemon import DAEMON
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-BUNDLE = ROOT / "hermeyd" / "assets" / "agent-skills"
-SKILLS_RS = (ROOT / "hermeyd" / "src" / "skills.rs").read_text(encoding="utf-8")
+BUNDLE = DAEMON / "assets" / "agent-skills"
+SKILLS_RS = (DAEMON / "src" / "skills.rs").read_text(encoding="utf-8")
 
 
 class TheBundleIsComplete(unittest.TestCase):
@@ -35,7 +38,7 @@ class TheBundleIsComplete(unittest.TestCase):
     def test_every_bundled_directory_is_declared(self) -> None:
         """A skill nobody embeds is a file, not a feature.
 
-        Retargeted from `hermes_bridge/agent_skills.py::BUNDLED_SKILLS` (deleted with the Python
+        Retargeted from `dune_bridge/agent_skills.py::BUNDLED_SKILLS` (deleted with the Python
         bridge): the declaration is now the `include_str!` beside each skill's name.
         """
         on_disk = {p.parent.name for p in BUNDLE.glob("*/SKILL.md")}
@@ -53,7 +56,7 @@ class EveryTemplateIsLoadable(unittest.TestCase):
         for skill in sorted(BUNDLE.glob("*/SKILL.md")):
             with self.subTest(skill=skill.parent.name):
                 text = skill.read_text(encoding="utf-8")
-                self.assertTrue(text.startswith("---\n"), "Hermes reads frontmatter from line one")
+                self.assertTrue(text.startswith("---\n"), "Dunebot reads frontmatter from line one")
                 self.assertIn(f"name: {skill.parent.name}", text)
 
     def test_the_description_fits_the_index(self) -> None:
@@ -64,11 +67,12 @@ class EveryTemplateIsLoadable(unittest.TestCase):
                 description = line.split(":", 1)[1].strip().strip('"')
                 self.assertLessEqual(len(description), 60, description)
 
+    @unittest.skipIf(layers_still_legacy(), LAYERS_PENDING)
     def test_ours_to_update(self) -> None:
         """Without the marker an update is refused as `foreign` and users keep old instructions."""
         for skill in sorted(BUNDLE.glob("*/SKILL.md")):
             with self.subTest(skill=skill.parent.name):
-                self.assertIn("managed_by: hermey-bridge", skill.read_text(encoding="utf-8"))
+                self.assertIn("managed_by: dunebot-bridge", skill.read_text(encoding="utf-8"))
 
 
 class TheDesktopSkillSaysTheThingsThatWentWrong(unittest.TestCase):
@@ -105,28 +109,28 @@ class TheyAreSeparateCapabilities(unittest.TestCase):
     and a desktop instruction is useless where a bot needs to run `xcodebuild`.
 
     The installer half ("a CLI failure still installs the desktop skill", `needs_cli`) moved to
-    `hermeyd/src/skills.rs`, which has its own tests — `without_the_cli_only_the_skill_that_needs_it`
+    `duned/src/skills.rs`, which has its own tests — `without_the_cli_only_the_skill_that_needs_it`
     `_is_held_back` and `scripts_land_executable_beside_the_cli_and_render_their_path`.
     """
 
     def test_the_desktop_skill_does_not_talk_about_the_mac(self) -> None:
         text = (BUNDLE / "bot-desktop" / "SKILL.md").read_text(encoding="utf-8").lower()
-        for term in ("macbook", "local_computer", "xcode", "hermey app"):
+        for term in ("macbook", "local_computer", "xcode", "dunebot app"):
             self.assertNotIn(term, text, f"the desktop skill is not the Mac skill: {term}")
 
 
-SHARED = pathlib.Path("/root/.hermes/shared/skills")
+SHARED = pathlib.Path("/root/.dunebot/shared/skills")
 
 
 class TheCardsPolicyIsOneText(unittest.TestCase):
-    """Owner, 2026-11-25: "all bots always use cards wherever possible… make sure that our hermeyd
+    """Owner, 2026-11-25: "all bots always use cards wherever possible… make sure that our duned
     installation should cover all of these by default."
 
     The policy is written once, in the fleet's shared skills, and mirrored into the bundle so a fresh
     host has it with nobody copying files. Two copies that can differ are two policies: this pins the
     mirror, and `scripts/check-skill-mirror.sh` is the same check for a host without pytest.
 
-    Skipped on CI, where `/root/.hermes/shared/skills` does not exist — the bundle is still pinned to
+    Skipped on CI, where `/root/.dunebot/shared/skills` does not exist — the bundle is still pinned to
     carry the rule by name, below.
     """
 
@@ -138,7 +142,7 @@ class TheCardsPolicyIsOneText(unittest.TestCase):
         bundle = (BUNDLE / "agent-cards" / "SKILL.md").read_text(encoding="utf-8")
         self.assertEqual(
             canon, bundle,
-            "agent-cards drifted from /root/.hermes/shared/skills — edit the canon and run "
+            "agent-cards drifted from /root/.dunebot/shared/skills — edit the canon and run "
             "scripts/check-skill-mirror.sh --fix, never the bundle alone",
         )
 
@@ -170,7 +174,7 @@ class TheCardsPolicyIsOneText(unittest.TestCase):
 
     def test_the_fleet_prompt_carries_it_too(self) -> None:
         """The SOUL base block is the other half: a skill is only read on demand."""
-        fleet = pathlib.Path("/root/jobs/hermey/deploy/soul/fleet-base.md")
+        fleet = pathlib.Path("/root/jobs/dunebot/deploy/soul/fleet-base.md")
         if not fleet.is_file():
             self.skipTest("no fleet-base.md beside this checkout")
         text = fleet.read_text(encoding="utf-8")

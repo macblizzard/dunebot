@@ -164,19 +164,19 @@ def release_has(repo: str, tag: str, asset: str) -> bool:
 
 
 DOWNLOADS_PAGE = """<!doctype html><meta charset="utf-8"><title>{name_title} downloads</title>
-<style>body{{font:16px/1.6 -apple-system,system-ui,sans-serif;max-width:44rem;margin:4rem auto;
+style>body{{font:16px/1.6 -apple-system,system-ui,sans-serif;max-width:44rem;margin:4rem auto;
 padding:0 1.5rem;color:#111}}a{{color:#0b6bcb}}code{{background:#f2f2f2;padding:.15em .35em;border-radius:4px}}</style>
-<h1>{name_title} downloads</h1>
-<p>This repo exists so the app has a download URL that does not go through GitHub's release CDN,
+h1>{name_title} downloads</h1>
+p>This repo exists so the app has a download URL that does not go through GitHub's release CDN,
 which stalls mid-transfer on some networks. The site links these files directly.</p>
-<ul>
+ul>
   <li><a href="{name}">{name_title} for macOS, {version}</a> &mdash; disk image, unsigned</li>
   <li><a href="{alias}">{alias}</a> &mdash; the same build under the name older links use</li>
 </ul>
-<p>iPhone builds live with each release:
-<a href="https://github.com/{repo}/releases">github.com/{repo}/releases</a>.</p>
-<p>First launch on macOS: right-click &rarr; <strong>Open</strong>, or run
-<code>xattr -dr com.apple.quarantine /Applications/{app}.app</code>.</p>
+p>iPhone builds live with each release:
+a href="https://github.com/{repo}/releases">github.com/{repo}/releases</a>.</p>
+p>First launch on macOS: right-click &rarr; <strong>Open</strong>, or run
+code>xattr -dr com.apple.quarantine /Applications/{app}.app</code>.</p>
 """
 
 

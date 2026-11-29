@@ -11,36 +11,36 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class AuditHardening(unittest.TestCase):
     def test_history_limit_travels_to_the_host(self) -> None:
-        actor = (ROOT / "Sources" / "HermesKit" / "GatewayClientActor.swift").read_text()
+        actor = (ROOT / "Sources" / "DuneKit" / "GatewayClientActor.swift").read_text()
         self.assertIn('"limit": .int(Int64(limit)),', actor)
 
     def test_recent_transcripts_are_bounded_and_byte_free(self) -> None:
-        app = (ROOT / "Sources" / "HermesAppKit" / "AppModel.swift").read_text()
+        app = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text()
         self.assertIn("private var recentTranscriptOrder: [SessionID] = []", app)
         self.assertIn("recentTranscriptOrder.count > 8", app)
         self.assertIn("imageData: nil", app)
 
     def test_local_computer_service_is_app_scoped_and_cancel_closed_sockets(self) -> None:
-        service = (ROOT / "Apps" / "HermesMac" / "LocalComputer" / "LocalComputerService.swift").read_text()
+        service = (ROOT / "Apps" / "DuneMac" / "LocalComputer" / "LocalComputerService.swift").read_text()
         self.assertIn("static let shared = LocalComputerService()", service)
         self.assertIn("LocalComputerCloseError", service)
         self.assertIn("task.closeCode.rawValue", service)
         self.assertIn("task.cancel(with: .goingAway, reason: nil)", service)
-        view = (ROOT / "Apps" / "HermesMac" / "Views" / "LocalComputerSettingsView.swift").read_text()
+        view = (ROOT / "Apps" / "DuneMac" / "Views" / "LocalComputerSettingsView.swift").read_text()
         self.assertIn("@ObservedObject private var service = LocalComputerService.shared", view)
 
     def test_gui_scroll_cannot_trap_the_app(self) -> None:
-        actions = (ROOT / "Apps" / "HermesMac" / "LocalComputer" / "ComputerActions.swift").read_text()
+        actions = (ROOT / "Apps" / "DuneMac" / "LocalComputer" / "ComputerActions.swift").read_text()
         self.assertIn("let delta = min(max(action.amount ?? 3, -10_000), 10_000)", actions)
         self.assertIn('let dy = action.direction == "up" ? -delta : (action.direction == "down" ? delta : 0)', actions)
 
     def test_workspace_file_tool_resolves_symlinks_before_trusting_a_path(self) -> None:
-        files = (ROOT / "Apps" / "HermesMac" / "LocalComputer" / "ComputerFiles.swift").read_text()
+        files = (ROOT / "Apps" / "DuneMac" / "LocalComputer" / "ComputerFiles.swift").read_text()
         self.assertIn("url.resolvingSymlinksInPath()", files)
         self.assertIn("attributesOfItem(atPath: url.path)", files)
 
     def test_browser_downloads_sanitise_server_names(self) -> None:
-        browser = (ROOT / "Apps" / "HermesMac" / "LocalComputer" / "ComputerBrowser.swift").read_text()
+        browser = (ROOT / "Apps" / "DuneMac" / "LocalComputer" / "ComputerBrowser.swift").read_text()
         self.assertIn("URL(fileURLWithPath: suggestedFilename).lastPathComponent", browser)
         self.assertIn("while FileManager.default.fileExists(atPath: target.path)", browser)
 
@@ -49,15 +49,15 @@ class AuditHardening(unittest.TestCase):
         # *upgraded* rather than refused, and the predicate lives in `LoopbackHost` (which knows
         # that URLComponents returns `::1`, not `[::1]`). The property this test has always meant is
         # the same one: a device token never travels in cleartext off this box.
-        pairing = (ROOT / "Apps" / "HermesMac" / "Pairing" / "PairingAddress.swift").read_text()
+        pairing = (ROOT / "Apps" / "DuneMac" / "Pairing" / "PairingAddress.swift").read_text()
         self.assertIn('if scheme == "ws", !LoopbackHost.isLoopback(host) {', pairing)
         self.assertIn('components.scheme = "wss"', pairing)
 
     def test_host_registration_is_per_device_and_revoke_is_socket_scoped(self) -> None:
-        # Retargeted from `hermes_bridge/local_computers.py` (deleted with the Python bridge):
-        # hermeyd's Registry keys one live Mac per device id and drops its sender on revoke, which
+        # Retargeted from `dune_bridge/local_computers.py` (deleted with the Python bridge):
+        # duned's Registry keys one live Mac per device id and drops its sender on revoke, which
         # is what closes the socket (4403) instead of leaving a half-removed entry behind.
-        module = (ROOT / "hermeyd" / "src" / "local_computers.rs").read_text()
+        module = (DAEMON / "src" / "local_computers.rs").read_text()
         self.assertIn("computers: Mutex<HashMap<String, Computer>>", module)
         self.assertIn("self.computers.lock().unwrap().remove(device_id).is_some()", module)
         self.assertIn('close_with(&mut socket, CLOSE_REVOKED, "this computer was revoked")', module)
@@ -78,11 +78,11 @@ class AuditHardening(unittest.TestCase):
         self.assertIn("python3 -m compileall -q Tools/release", ci)
 
     def test_bot_admin_archives_before_it_deletes_and_caps_the_archives(self) -> None:
-        # Retargeted from `hermes_bridge/bot_admin.py`: the Python state lock and its `partial`
-        # outcome have no equivalent here (hermeyd never holds a shared file lock — the archive is
+        # Retargeted from `dune_bridge/bot_admin.py`: the Python state lock and its `partial`
+        # outcome have no equivalent here (duned never holds a shared file lock — the archive is
         # built in a temp file and renamed), but the property the test was for — an archive that
         # did not land refuses the delete, and archives cannot pile up — is kept.
-        module = (ROOT / "hermeyd" / "src" / "bot_admin.rs").read_text()
+        module = (DAEMON / "src" / "bot_admin.rs").read_text()
         self.assertIn("const ARCHIVE_KEEP: usize = 20", module)
         self.assertIn("fn prune_archives(archive_dir: &std::path::Path)", module)
         before_remove = module.split("remove_dir_all", 1)[0]
@@ -93,13 +93,13 @@ class AuditHardening(unittest.TestCase):
                         purge.index("remove_dir_all"))
 
     def test_file_links_reject_path_traversal(self) -> None:
-        links = (ROOT / "Sources" / "HermeyUI" / "HermesFileLinkCard.swift").read_text()
+        links = (ROOT / "Sources" / "DuneUI" / "DuneFileLinkCard.swift").read_text()
         self.assertIn("Self.isSafeFilename(raw)", links)
         self.assertIn("guard !name.isEmpty, name != \".\", name != \"..\" else { return false }", links)
         self.assertIn("!name.contains(\"/\")", links)
 
     def test_compaction_guard_is_set_before_the_first_await(self) -> None:
-        app = (ROOT / "Sources" / "HermesAppKit" / "AppModel.swift").read_text()
+        app = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text()
         start = app.index("public func compressNow() async")
         end = app.index("private func finishCompaction()", start)
         body = app[start:end]
@@ -110,7 +110,7 @@ class AuditHardening(unittest.TestCase):
                         body.index("_ = await endlessSession(for: bot, select: true)"))
 
     def test_approval_answers_report_send_failures(self) -> None:
-        app = (ROOT / "Sources" / "HermesAppKit" / "AppModel.swift").read_text()
+        app = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text()
         self.assertIn('lastSendError = "could not send the answer:', app)
         self.assertIn('lastSendError = "could not send the answers:', app)
         self.assertIn('lastSendError = "could not withdraw the request:', app)
@@ -123,21 +123,21 @@ class AuditHardening(unittest.TestCase):
         # one place, `transcriptDidChange`. The three things this test has always meant are still
         # asserted: there is a cache, every transcript change goes through it, and the visibility
         # flags are part of its key.
-        app = (ROOT / "Sources" / "HermesAppKit" / "AppModel.swift").read_text()
+        app = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text()
         self.assertIn("private var visibleTranscriptCache = TranscriptVisibilityCache()", app)
         self.assertIn("didSet { transcriptDidChange(from: oldValue) }", app)
-        rows = (ROOT / "Sources" / "HermesKit" / "IncrementalTranscriptRows.swift").read_text()
+        rows = (ROOT / "Sources" / "DuneKit" / "IncrementalTranscriptRows.swift").read_text()
         self.assertIn("showToolCalls != self.showToolCalls", rows)
         self.assertIn("showReasoning != self.showReasoning", rows)
 
     def test_act_validates_against_every_online_display(self) -> None:
-        actions = (ROOT / "Apps" / "HermesMac" / "LocalComputer" / "ComputerActions.swift").read_text()
+        actions = (ROOT / "Apps" / "DuneMac" / "LocalComputer" / "ComputerActions.swift").read_text()
         self.assertIn("private static func activeDisplayUnion() -> CGRect", actions)
         self.assertIn("CGGetOnlineDisplayList", actions)
         self.assertIn("bounds.contains(CGPoint(x: x, y: y))", actions)
 
     def test_every_local_frame_passes_through_one_serial_gate(self) -> None:
-        service = (ROOT / "Apps" / "HermesMac" / "LocalComputer" / "LocalComputerService.swift").read_text()
+        service = (ROOT / "Apps" / "DuneMac" / "LocalComputer" / "LocalComputerService.swift").read_text()
         self.assertIn("private actor CommandGate", service)
         self.assertIn("private let commandGate = CommandGate()", service)
         self.assertIn("await self.commandGate.run", service)
@@ -147,3 +147,4 @@ class AuditHardening(unittest.TestCase):
         self.assertIn('width = observation.get("width")', cli)
         self.assertIn('height = observation.get("height")', cli)
         self.assertIn('json.JSONDecodeError, KeyError) as exc:', cli)
+from _daemon import DAEMON

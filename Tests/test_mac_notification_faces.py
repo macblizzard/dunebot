@@ -4,9 +4,9 @@ import pathlib
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-NOTIFIER = (ROOT / "Apps" / "HermesMac" / "Support" / "ReplyNotifier.swift").read_text()
-CACHE = (ROOT / "Apps" / "HermesMac" / "Support" / "MacFaceCache.swift").read_text()
-ICONS = ROOT / "Apps" / "HermesMac" / "Assets.xcassets" / "AppIcon.appiconset"
+NOTIFIER = (ROOT / "Apps" / "DuneMac" / "Support" / "ReplyNotifier.swift").read_text()
+CACHE = (ROOT / "Apps" / "DuneMac" / "Support" / "MacFaceCache.swift").read_text()
+ICONS = ROOT / "Apps" / "DuneMac" / "Assets.xcassets" / "AppIcon.appiconset"
 
 
 def png_side(path: pathlib.Path) -> tuple[int, int]:
@@ -33,7 +33,7 @@ class TheBannerWearsTheBot(unittest.TestCase):
         # branch of the same function renders `BotAvatarIcon`.
         self.assertIn("PushIcon.png(for: botID,", CACHE)
         self.assertIn("avatar: avatars[botID],", CACHE)
-        self.assertIn("BotAvatarStill", (ROOT / "Sources" / "HermeyUI" / "PushIcon.swift").read_text())
+        self.assertIn("BotAvatarStill", (ROOT / "Sources" / "DuneUI" / "PushIcon.swift").read_text())
         self.assertIn("stem(botID)", CACHE)
 
 

@@ -3,14 +3,14 @@
 The owner's 0.1.698 log: `socket reconnecting (attempt 1)` about every fifteen minutes, and one
 `event replay failed: transportClosed("Software caused connection abort")`.
 
-What the host's own relay log says (hermeyd, 27–28 Nov, two devices, thirty hours): sockets that
+What the host's own relay log says (duned, 27–28 Nov, two devices, thirty hours): sockets that
 nobody typed into died at 14 m 32 s, 14 m 42 s and 15 m 15 s, and every close arrived as
 `client read error: WebSocket protocol error: Connection reset without closing handshake` — an
-abnormal termination, not a close either endpoint asked for. `hermeyd` has no idle timer on the
+abnormal termination, not a close either endpoint asked for. `duned` has no idle timer on the
 app-facing socket and no ping on it (unlike `local_computers.rs`, which pings); this client had no
 keepalive either — `ping` was only ever sent once, for the latency chip at connect. So a socket
 that carried `client.capabilities` and then nothing sat inside a ~15-minute idle window that
-belongs to the hop in front of `hermeyd` (`tailscale serve`), which is not ours to configure. The
+belongs to the hop in front of `duned` (`tailscale serve`), which is not ours to configure. The
 answer is to keep the socket warm from this side; the replay failure is the consequence, and it
 gets one retry because the replay is the first call on the freshly dialled socket.
 
@@ -22,7 +22,7 @@ from pathlib import Path
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-ACTOR = (ROOT / "Sources" / "HermesKit" / "GatewayClientActor.swift").read_text(encoding="utf-8")
+ACTOR = (ROOT / "Sources" / "DuneKit" / "GatewayClientActor.swift").read_text(encoding="utf-8")
 
 
 def block(source: str, start: str, end: str) -> str:

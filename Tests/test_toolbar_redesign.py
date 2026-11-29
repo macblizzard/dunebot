@@ -19,10 +19,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-MAC = (ROOT / "Apps" / "HermesMac" / "Sidebar" / "BotSidebarView.swift").read_text(encoding="utf-8")
-IOS_LIST = (ROOT / "Apps" / "HermesMobile" / "Views" / "BotListScreen.swift").read_text(encoding="utf-8")
-SHARED = (ROOT / "Sources" / "HermeyUI" / "WaitingBotsInbox.swift").read_text(encoding="utf-8")
-MODEL = (ROOT / "Sources" / "HermesAppKit" / "AppModel.swift").read_text(encoding="utf-8")
+MAC = (ROOT / "Apps" / "DuneMac" / "Sidebar" / "BotSidebarView.swift").read_text(encoding="utf-8")
+IOS_LIST = (ROOT / "Apps" / "DuneMobile" / "Views" / "BotListScreen.swift").read_text(encoding="utf-8")
+SHARED = (ROOT / "Sources" / "DuneUI" / "WaitingBotsInbox.swift").read_text(encoding="utf-8")
+MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
 
 
 def block(source: str, opening: str, closing: str) -> str:
@@ -209,7 +209,7 @@ class ThePhoneBellSitsLeftOfSettings(unittest.TestCase):
 
     def test_the_sheet_is_a_house_sheet(self) -> None:
         sheet = block(IOS_LIST, ".sheet(isPresented: $showWaiting)", ".sheet(isPresented: $showStartGroupChat)")
-        self.assertIn(".hermesSheetChrome()", sheet)
+        self.assertIn(".duneSheetChrome()", sheet)
 
 
 class TheMacBellIsRightAlignedAndHasAPopover(unittest.TestCase):
@@ -225,7 +225,7 @@ class TheMacBellIsRightAlignedAndHasAPopover(unittest.TestCase):
         # nobody has pressed yet. Both apps must say it with the same condition.
         self.assertIn(".waitingDot(!waitingBots.isEmpty || ", self.bell)
         self.assertIn("hostUpdate?.wantsAttention == true", self.bell)
-        phone = (ROOT / "Apps" / "HermesMobile" / "Views" / "BotListScreen.swift").read_text(encoding="utf-8")
+        phone = (ROOT / "Apps" / "DuneMobile" / "Views" / "BotListScreen.swift").read_text(encoding="utf-8")
         self.assertIn("hostUpdate?.wantsAttention == true", phone)
         self.assertIn("public struct WaitingDot: ViewModifier", SHARED)
 
@@ -234,9 +234,9 @@ class TheMacBellIsRightAlignedAndHasAPopover(unittest.TestCase):
         # ⇧⌘P (pair), ⇧⌘R (reconnect), ⌘S (panel), ⌘E (bot panel) all stay where they were.
         # The key is the registry's `bell.waiting` row (⇧⌘N by default), read through the same
         # modifier the menu bar uses, so a rebind reaches this button too.
-        self.assertIn('.hermeyShortcut("bell.waiting", using: store.shortcuts)', self.bell)
-        app = (ROOT / "Apps" / "HermesMac" / "HermesMacApp.swift").read_text(encoding="utf-8")
-        store_src = (ROOT / "Apps" / "HermesMac" / "Workspace" / "WorkspaceStore.swift").read_text(
+        self.assertIn('.duneShortcut("bell.waiting", using: store.shortcuts)', self.bell)
+        app = (ROOT / "Apps" / "DuneMac" / "DuneMacApp.swift").read_text(encoding="utf-8")
+        store_src = (ROOT / "Apps" / "DuneMac" / "Workspace" / "WorkspaceStore.swift").read_text(
             encoding="utf-8")
         self.assertNotIn('keyboardShortcut("n"', app)
         self.assertNotIn('"⇧⌘N"', store_src)

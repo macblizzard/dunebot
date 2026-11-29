@@ -6,18 +6,18 @@ both survive a relaunch, a card that cannot gate the app, and no version or feed
 source. Every assertion below fails if the corresponding behaviour is removed, which is the only
 reason a structural test is worth having.
 
-The rules being pinned are `hermes-updater-spec-20261116.md` §6, §7.1, §8 and §9.
+The rules being pinned are `dunebot-updater-spec-20261116.md` §6, §7.1, §8 and §9.
 """
 import re
 from pathlib import Path
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-MOBILE = ROOT / "Apps" / "HermesMobile"
-CHECKER_PATH = ROOT / "Sources" / "HermesAppKit" / "Updates" / "UpdateChecker.swift"
+MOBILE = ROOT / "Apps" / "DuneMobile"
+CHECKER_PATH = ROOT / "Sources" / "DuneAppKit" / "Updates" / "UpdateChecker.swift"
 PROMPT_PATH = MOBILE / "Views" / "UpdatePrompt.swift"
 SETTINGS_PATH = MOBILE / "Views" / "SettingsScreen.swift"
-APP_PATH = MOBILE / "HermesMobileApp.swift"
+APP_PATH = MOBILE / "DuneMobileApp.swift"
 ENVIRONMENT_PATH = MOBILE / "App" / "AppEnvironment.swift"
 
 
@@ -52,11 +52,11 @@ class TheCheckerIsSharedAndReadsTheFeed(unittest.TestCase):
     def test_it_reads_the_altstore_source_and_its_fallback(self):
         # The Pages document is the app feed and always current (every publish rewrites it); the
         # release asset cannot be relied on: `/releases/latest` is whichever release GitHub marks
-        # latest, and a `hermeyd-v*` release carries no `altstore.json` asset at all — a 404 that
+        # latest, and a `duned-v*` release carries no `altstore.json` asset at all — a 404 that
         # used to be the primary source, with the real feed never tried.
-        self.assertIn("https://macblizzard.github.io/hermey-downloads/altstore.json", self.source)
-        self.assertIn("https://github.com/macblizzard/hermey/releases/latest/download/altstore.json", self.source)
-        self.assertIn("https://macblizzard.github.io/hermey-downloads/mac.json", self.source)
+        self.assertIn("https://macblizzard.github.io/dunebot-downloads/altstore.json", self.source)
+        self.assertIn("https://github.com/macblizzard/dunebot/releases/latest/download/altstore.json", self.source)
+        self.assertIn("https://macblizzard.github.io/dunebot-downloads/mac.json", self.source)
         # The ordered list is what the read walks, and it starts with the Pages document.
         feeds = self.source.split("static var feedURLs: [URL] {", 1)[1].split("}", 1)[0]
         order = [feeds.index(name) for name in
@@ -98,9 +98,9 @@ class ComparisonsAndRememberedDecisions(unittest.TestCase):
                             "/// Move a visible card")
 
     def test_the_keys_are_stable_and_declared_once(self):
-        self.assertEqual(self.source.count('"hermey.updates.skippedBuild"'), 1,
+        self.assertEqual(self.source.count('"dunebot.updates.skippedBuild"'), 1,
                          "one declaration site, or a rename silently forgets every dismissal")
-        self.assertEqual(self.source.count('"hermey.updates.lastCheck"'), 1)
+        self.assertEqual(self.source.count('"dunebot.updates.lastCheck"'), 1)
         self.assertIn("UserDefaults", self.source)
 
     def test_no_clock_refuses_a_launch_or_a_return_to_the_front(self):
@@ -295,7 +295,7 @@ class TheEntryPointsAsk(unittest.TestCase):
         # A check that answers during boot must not present over the launch screen: the gate reports
         # when the fade is done, and the presenter refuses until then.
         self.assertIn("onContentRevealed: { app.updates.shellDidReveal() }", self.source)
-        gate = read(ROOT / "Sources" / "HermesAppKit" / "LaunchGateView.swift")
+        gate = read(ROOT / "Sources" / "DuneAppKit" / "LaunchGateView.swift")
         self.assertIn("onContentRevealed?()", gate)
         self.assertIn("private let onContentRevealed: (() -> Void)?", gate)
         self.assertIn("fadeOut * 1_000_000_000", gate,

@@ -11,8 +11,8 @@ import re
 import unittest
 
 ROOT = Path(__file__).resolve().parent.parent
-MODEL = (ROOT / "Sources/HermesAppKit/AppModel.swift").read_text()
-LIST = (ROOT / "Apps/HermesMobile/Views/BotListScreen.swift").read_text()
+MODEL = (ROOT / "Sources/DuneAppKit/AppModel.swift").read_text()
+LIST = (ROOT / "Apps/DuneMobile/Views/BotListScreen.swift").read_text()
 
 
 class TheModelRecordsAPickAndHonoursItOnce(unittest.TestCase):

@@ -15,8 +15,8 @@ import re
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-MAC = (ROOT / "Apps" / "HermesMac" / "Conversation" / "MarkdownTextView.swift").read_text()
-IOS = (ROOT / "Apps" / "HermesMobile" / "Views" / "MobileMarkdown.swift").read_text()
+MAC = (ROOT / "Apps" / "DuneMac" / "Conversation" / "MarkdownTextView.swift").read_text()
+IOS = (ROOT / "Apps" / "DuneMobile" / "Views" / "MobileMarkdown.swift").read_text()
 
 
 def _block(source: str, header: str) -> str:
@@ -42,7 +42,7 @@ class TheMacRow(unittest.TestCase):
             "cleanText writes @State and body reads it — that is the state-during-update defect")
 
     def test_the_links_getter_does_not_write_either(self):
-        getter = _block(MAC, "private var fileLinks: [HermesFileLink] {")
+        getter = _block(MAC, "private var fileLinks: [DuneFileLink] {")
         self.assertNotRegex(getter, r"\bcached(Source|Clean|Links)\s*=(?!=)")
 
     def test_the_cache_is_seeded_when_the_value_is_created(self):
@@ -58,7 +58,7 @@ class TheMacRow(unittest.TestCase):
 
 class ThePhoneRow(unittest.TestCase):
     def test_the_links_getter_does_not_write_its_cache(self):
-        getter = _block(IOS, "private var fileLinks: [HermesFileLink] {")
+        getter = _block(IOS, "private var fileLinks: [DuneFileLink] {")
         self.assertNotRegex(getter, r"\bcached(LinkSource|Links)\s*=(?!=)")
 
     def test_the_cache_is_seeded_when_the_value_is_created(self):
@@ -72,7 +72,7 @@ class TheIdleTranscriptDoesNotSearch(unittest.TestCase):
         With the bar closed nothing is highlighted, so the walk must not happen at all — it is
         O(conversation) per pass otherwise.
         """
-        source = (ROOT / "Apps" / "HermesMac" / "Conversation" / "TranscriptScroll.swift").read_text()
+        source = (ROOT / "Apps" / "DuneMac" / "Conversation" / "TranscriptScroll.swift").read_text()
         rows = _block(source, "private var rows: some View {")
         self.assertIn("let searching = search.isOpen", rows)
         self.assertIn("searching ? matches : []", rows)

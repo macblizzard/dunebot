@@ -22,7 +22,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SCREEN = ROOT / "Apps" / "HermesMobile" / "Views" / "ConversationScreen.swift"
+SCREEN = ROOT / "Apps" / "DuneMobile" / "Views" / "ConversationScreen.swift"
 
 
 def source() -> str:

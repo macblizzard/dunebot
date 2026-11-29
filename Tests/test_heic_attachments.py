@@ -1,6 +1,6 @@
 """An iPhone photo must be attachable.
 
-The host's `image.attach_bytes` sniffs the extension and refuses anything outside Hermes's own
+The host's `image.attach_bytes` sniffs the extension and refuses anything outside Dunebot's own
 `_IMAGE_EXTENSIONS` (png, jpg, jpeg, gif, webp, bmp — its fallback list names exactly those). A camera
 roll is HEIC by default, so every photo taken on the phone came back as
 
@@ -17,8 +17,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-TRANSCODING = (ROOT / "Sources" / "HermesKit" / "ImageTranscoding.swift").read_text(encoding="utf-8")
-APP_MODEL = (ROOT / "Sources" / "HermesAppKit" / "AppModel.swift").read_text(encoding="utf-8")
+TRANSCODING = (ROOT / "Sources" / "DuneKit" / "ImageTranscoding.swift").read_text(encoding="utf-8")
+APP_MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
 
 HOST_REFUSED = ["heic", "heif"]
 

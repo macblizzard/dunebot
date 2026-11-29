@@ -27,23 +27,24 @@ import pathlib
 import re
 import sqlite3
 import unittest
+from _daemon import DAEMON
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-ARCHIVE = ROOT / "Sources" / "HermesKit" / "BotChatArchive.swift"
-APP = ROOT / "Sources" / "HermesAppKit" / "AppModel.swift"
-CLIENT = ROOT / "Sources" / "HermesKit" / "GatewayClient.swift"
-ACTOR = ROOT / "Sources" / "HermesKit" / "GatewayClientActor.swift"
-DECODER = ROOT / "Sources" / "HermesKit" / "GatewayEventDecoder.swift"
-MAC_SETTINGS = ROOT / "Apps" / "HermesMac" / "Views" / "MacSettingsView.swift"
-PHONE_SETTINGS = ROOT / "Apps" / "HermesMobile" / "Views" / "SettingsScreen.swift"
-MAC_MENU = ROOT / "Apps" / "HermesMac" / "Sidebar" / "BotRowMenu.swift"
-PHONE_LIST = ROOT / "Apps" / "HermesMobile" / "Views" / "BotListScreen.swift"
-BRIDGE = ROOT / "hermeyd" / "src" / "bot_message.rs"
-BRIDGE_STORE = ROOT / "hermeyd" / "src" / "store.rs"
+ARCHIVE = ROOT / "Sources" / "DuneKit" / "BotChatArchive.swift"
+APP = ROOT / "Sources" / "DuneAppKit" / "AppModel.swift"
+CLIENT = ROOT / "Sources" / "DuneKit" / "GatewayClient.swift"
+ACTOR = ROOT / "Sources" / "DuneKit" / "GatewayClientActor.swift"
+DECODER = ROOT / "Sources" / "DuneKit" / "GatewayEventDecoder.swift"
+MAC_SETTINGS = ROOT / "Apps" / "DuneMac" / "Views" / "MacSettingsView.swift"
+PHONE_SETTINGS = ROOT / "Apps" / "DuneMobile" / "Views" / "SettingsScreen.swift"
+MAC_MENU = ROOT / "Apps" / "DuneMac" / "Sidebar" / "BotRowMenu.swift"
+PHONE_LIST = ROOT / "Apps" / "DuneMobile" / "Views" / "BotListScreen.swift"
+BRIDGE = DAEMON / "src" / "bot_message.rs"
+BRIDGE_STORE = DAEMON / "src" / "store.rs"
 
 # The conversation named in the brief, in this host's own state database.
 OVERSIZED = (
-    pathlib.Path("/root/.hermes/profiles/cody/state.db"),
+    pathlib.Path("/root/.dunebot/profiles/cody/state.db"),
     "local-9b01b0c8861210fbf1bd65d0061ba8aab5a5493b275eb904ec7cb63331e2a8a9",
 )
 
@@ -163,7 +164,7 @@ class TheSetting(unittest.TestCase):
                 for number, line in enumerate(read(path).splitlines(), 1):
                     if literal.search(line):
                         hits.append(f"{path.relative_to(ROOT)}:{number}")
-        self.assertEqual(hits, ["Sources/HermesKit/BotChatArchive.swift:28"],
+        self.assertEqual(hits, ["Sources/DuneKit/BotChatArchive.swift:28"],
                          "the ceiling's default value must exist exactly once")
         archive = read(ARCHIVE)
         self.assertIn("public static let defaultLimit = 2000", archive)
@@ -187,7 +188,7 @@ class TheSetting(unittest.TestCase):
 
     def test_the_setting_is_the_apps_own_defaults_not_the_hosts(self):
         archive = strip_comments(read(ARCHIVE))
-        self.assertIn('public static let key = "hermey.botChatCeiling"', archive)
+        self.assertIn('public static let key = "dunebot.botChatCeiling"', archive)
         app = strip_comments(read(APP))
         self.assertIn("static let botChatCeiling = BotChatCeiling.key", app)
         self.assertIn("Self.defaults.set(settled, forKey: Keys.botChatCeiling)", app)
@@ -330,7 +331,7 @@ class TheRoll(unittest.TestCase):
         self.assertIn("await publishSharedSession(created, for: botID)", adopt)
 
     def test_the_bridge_delivers_to_the_pointer_the_roll_publishes(self):
-        """`hermeyd`'s bot-to-bot route aims at `bot_sessions`, so the roll must publish there."""
+        """`duned`'s bot-to-bot route aims at `bot_sessions`, so the roll must publish there."""
         bridge = read(BRIDGE)
         self.assertIn("st.store.get_bot_session(profile)", bridge,
                       "the bridge reads its own stored pointer for a bot")
@@ -400,7 +401,7 @@ class ThePreviousList(unittest.TestCase):
                           "the label must be honest about what sending there does")
 
     def test_the_menu_builds_the_list_from_the_model(self):
-        sidebar = read(ROOT / "Apps" / "HermesMac" / "Sidebar" / "SidebarBotList.swift")
+        sidebar = read(ROOT / "Apps" / "DuneMac" / "Sidebar" / "SidebarBotList.swift")
         self.assertIn("previous: model.previousConversations(for: bot.id)", sidebar)
         self.assertIn("openPrevious: { row in openPrevious(row, for: bot) }", sidebar)
         app = strip_comments(read(APP))
@@ -470,7 +471,7 @@ class TheFailure(unittest.TestCase):
         self.assertLess(open_body.index("settleRollJournal("),
                         open_body.index("BotChatArchive.shouldRoll("),
                         "the interrupted roll is settled before a new one is even considered")
-        self.assertIn('static let rollJournalPrefix = "hermes.rollJournal."', app)
+        self.assertIn('static let rollJournalPrefix = "dunebot.rollJournal."', app)
 
 
 class TheDecisionMatrix(unittest.TestCase):

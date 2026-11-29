@@ -26,7 +26,7 @@ What must stay true:
   4. the bytes are keyed by profile + reference, never by the bare name.
 
 A guard cannot see a compile; this file reads source. The behaviour it describes is compiled by
-CI's macOS job and proved in `Tests/HermesKitTests/BotReplyAttachmentTests.swift`.
+CI's macOS job and proved in `Tests/DuneKitTests/BotReplyAttachmentTests.swift`.
 """
 
 from __future__ import annotations
@@ -37,15 +37,15 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-KIT = ROOT / "Sources" / "HermesKit"
+KIT = ROOT / "Sources" / "DuneKit"
 ATTACHMENTS = KIT / "MessageAttachments.swift"
 FILES = KIT / "AttachmentFiles.swift"
 
-UI = ROOT / "Sources" / "HermeyUI" / "ReferenceAttachmentsView.swift"
-THUMBNAIL = ROOT / "Sources" / "HermeyUI" / "AttachmentPictureThumbnail.swift"
+UI = ROOT / "Sources" / "DuneUI" / "ReferenceAttachmentsView.swift"
+THUMBNAIL = ROOT / "Sources" / "DuneUI" / "AttachmentPictureThumbnail.swift"
 
-MAC_ROW = ROOT / "Apps" / "HermesMac" / "Conversation" / "TranscriptRowView.swift"
-MOBILE_ROW = ROOT / "Apps" / "HermesMobile" / "Views" / "MobileTranscript.swift"
+MAC_ROW = ROOT / "Apps" / "DuneMac" / "Conversation" / "TranscriptRowView.swift"
+MOBILE_ROW = ROOT / "Apps" / "DuneMobile" / "Views" / "MobileTranscript.swift"
 
 
 def read(path: Path) -> str:

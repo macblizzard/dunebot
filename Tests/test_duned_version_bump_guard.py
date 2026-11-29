@@ -14,17 +14,19 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from _daemon import DAEMON
+from _rename_gate import require_layers_renamed
+require_layers_renamed()
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = REPO_ROOT / "Tools" / "check_duned_version_bump.py"
-
 
 def run(cmd: list[str], cwd: Path) -> subprocess.CompletedProcess:
     return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
 
 
 class Repo:
-    """A throwaway git repository with a hermeyd-shaped tree."""
+    """A throwaway git repository with a duned-shaped tree."""
 
     def __init__(self, root: Path) -> None:
         self.root = root
@@ -44,11 +46,11 @@ class Repo:
 
     def manifest(self, version: str) -> None:
         self.write(
-            "hermeyd/Cargo.toml",
+            "duned/Cargo.toml",
             textwrap.dedent(
                 f"""\
                 [package]
-                name = "hermeyd"
+                name = "duned"
                 version = "{version}"
                 edition = "2021"
                 """
@@ -61,7 +63,7 @@ class TheGuardRefusesADrift(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.repo = Repo(Path(self._tmp.name))
         self.repo.manifest("0.2.0")
-        self.repo.write("hermeyd/src/main.rs", "fn main() {}\n")
+        self.repo.write("duned/src/main.rs", "fn main() {}\n")
         self.repo.write("README.md", "readme\n")
         self.repo.write("CHANGELOG.md", "## [0.1.615] — 2026-11-22\n\n- something\n")
         self.base = self.repo.commit("initial")
@@ -73,12 +75,12 @@ class TheGuardRefusesADrift(unittest.TestCase):
         return run([sys.executable, str(SCRIPT), "--base", base, "--head", head], self.repo.root)
 
     def test_a_source_change_without_a_bump_fails(self) -> None:
-        self.repo.write("hermeyd/src/main.rs", "fn main() { println!(\"x\"); }\n")
+        self.repo.write("duned/src/main.rs", "fn main() { println!(\"x\"); }\n")
         self.repo.commit("change the program")
         result = self.guard(self.base)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("duned source changed", result.stdout)
-        self.assertIn("hermeyd/src/main.rs", result.stdout)
+        self.assertIn("duned/src/main.rs", result.stdout)
         self.assertIn("Cargo.toml", result.stdout)
 
     def test_a_release_alone_does_not_need_a_bump(self) -> None:
@@ -90,24 +92,23 @@ class TheGuardRefusesADrift(unittest.TestCase):
         result = self.guard(self.base)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("no duned source change", result.stdout)
-
     def test_a_release_together_with_a_source_change_still_needs_a_bump(self) -> None:
         # The exemption is for releases that touch nothing in the service — a release that also ships
         # service code is a source change like any other.
         self.repo.write("CHANGELOG.md", "## [0.1.617] — 2026-11-23\n\n- a fix\n\n## [0.1.615] — 2026-11-22\n\n- something\n")
-        self.repo.write("hermeyd/src/main.rs", "fn main() { println!(\"z\"); }\n")
+        self.repo.write("duned/src/main.rs", "fn main() { println!(\"z\"); }\n")
         self.repo.commit("release carrying service code")
         self.assertEqual(self.guard(self.base).returncode, 1)
 
     def test_a_bundled_asset_change_also_needs_a_bump(self) -> None:
         # The bundled agent skills are part of the deployed program: a host can run new behaviour
         # from an asset change alone, so it must move the version too.
-        self.repo.write("hermeyd/assets/agent-skills/signin/SKILL.md", "fill through devtools\n")
+        self.repo.write("duned/assets/agent-skills/signin/SKILL.md", "fill through devtools\n")
         self.repo.commit("change a bundled skill")
         self.assertEqual(self.guard(self.base).returncode, 1)
 
     def test_a_source_change_with_a_bump_passes(self) -> None:
-        self.repo.write("hermeyd/src/main.rs", "fn main() { println!(\"y\"); }\n")
+        self.repo.write("duned/src/main.rs", "fn main() { println!(\"y\"); }\n")
         self.repo.manifest("0.2.1")
         self.repo.commit("change the program and the version")
         result = self.guard(self.base)
@@ -116,14 +117,13 @@ class TheGuardRefusesADrift(unittest.TestCase):
 
     def test_a_docs_only_change_needs_no_bump(self) -> None:
         self.repo.write("README.md", "readme, improved\n")
-        self.repo.write("docs/DUNED.md", "explanation\n")
+        self.repo.write("docs/DUNEBOTD.md", "explanation\n")
         self.repo.commit("docs only")
         result = self.guard(self.base)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("no duned source change", result.stdout)
-
     def test_a_test_only_change_needs_no_bump(self) -> None:
-        self.repo.write("hermeyd/tests/cli.rs", "#[test] fn t() {}\n")
+        self.repo.write("duned/tests/cli.rs", "#[test] fn t() {}\n")
         self.repo.commit("tests only")
         self.assertEqual(self.guard(self.base).returncode, 0)
 
@@ -147,7 +147,7 @@ class TheRealRepositoryIsWiredToIt(unittest.TestCase):
         self.assertIn("fetch-depth: 0", workflow)
 
     def test_the_manifest_carries_a_version(self) -> None:
-        manifest = (REPO_ROOT / "hermeyd" / "Cargo.toml").read_text()
+        manifest = (DAEMON / "Cargo.toml").read_text()
         self.assertIn('version = "', manifest)
 
 

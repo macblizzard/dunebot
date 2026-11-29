@@ -14,9 +14,12 @@ import pathlib
 import time
 import types
 import unittest
+from _daemon import DAEMON
+from _rename_gate import require_layers_renamed
+require_layers_renamed()
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-CLI = ROOT / "hermeyd" / "assets" / "agent-skills" / "bin" / "hermey_signin.py"
+CLI = DAEMON / "assets" / "agent-skills" / "bin" / "dune_signin.py"
 
 PAGE = {
     "url": "https://www.doctolib.de/authn/patient/realms/doctolib-patient/protocol/openid-connect/auth",
@@ -30,7 +33,7 @@ PAGE = {
 
 
 def load():
-    spec = importlib.util.spec_from_file_location("hermey_signin_under_test", CLI)
+    spec = importlib.util.spec_from_file_location("dune_signin_under_test", CLI)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     # No real sleeping: the wait loop is what is under test, not the clock.
