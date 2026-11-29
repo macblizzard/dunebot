@@ -80,6 +80,26 @@ DUNED_HOME=../var/duned ./target/release/duned
 ../scripts/smoke-duned.sh
 ```
 
+## Container
+
+`deploy/docker/` ships the same daemon as one plain container: `slim` (a static musl binary on
+`distroless/static`, no shell, no Python, no Node) and `full` (the same daemon plus the pinned
+`opencode` harness, so one container can run a bot). Install, state, backups and sizes:
+[`deploy/docker/README.md`](../deploy/docker/README.md).
+
+Two things in the binary exist for that image, and both are harmless on a host:
+
+* **`duned healthcheck`** — one GET to the loopback `/v1/health`, exit 0 or 1. A distroless image has
+  no shell, so `wget` cannot be its HEALTHCHECK; this is the probe instead.
+* **`DUNED_ALLOW_NON_LOOPBACK=1`** — the one way past the loopback-only bind rule. A published port
+  needs a listener on the container's own interface, so a container sets this and the *port mapping*
+  becomes the boundary (`-p 127.0.0.1:8788:8788`). On a host the rule is unchanged: any bind but
+  loopback is still refused, and `smoke-duned.sh` still proves it.
+
+`duned serve` is accepted as an explicit spelling of the bare command (it is the image's
+`ENTRYPOINT`), and SIGTERM now drains the listener before exit — as PID 1 in a container, an unhandled
+SIGTERM would have been ignored until `docker stop`'s ten seconds ran out.
+
 ## Version
 
 `duned --version` is how a host answers "is the deployed binary the build I just made?", so the

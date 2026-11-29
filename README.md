@@ -56,6 +56,16 @@ That is the whole setup. `duned` listens on `127.0.0.1:8788` only, and `tailscal
 real certificate reachable only from your tailnet. The engine it relays to must be started with
 `serve --isolated`: one gateway per engine home.
 
+**Prefer a container?** There is one plain Docker image for **amd64** and **arm64** (Linux, macOS,
+Windows), in a `slim` flavour (the daemon alone: 19 MB on disk, 4.8 MB to pull, no shell, no Python, no Node) and a `full` one
+that also carries the `opencode` harness so a bot runs with nothing on the host:
+
+```sh
+cd deploy/docker && docker compose up -d && docker exec duned duned pair
+```
+
+Install notes, where state lives, backups and the size table: [`deploy/docker/README.md`](deploy/docker/README.md).
+
 ### Rather hand it to your agent?
 
 Paste this into whatever agent has a root shell on your host:

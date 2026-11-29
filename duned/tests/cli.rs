@@ -757,3 +757,174 @@ fn gateway_check_keeps_its_exit_codes() {
     assert!(stderr.contains("gateway-check: clear"), "{stderr}");
     fs::remove_dir_all(&base).ok();
 }
+
+// ---------------------------------------------------------------------------------------------
+// The container path: a health probe with no shell, a bind that a published port requires, and a
+// SIGTERM that actually stops the process (this binary is PID 1 in the image).
+// ---------------------------------------------------------------------------------------------
+
+/// Boot the service on `extra`'s environment and hand back the child once it printed `DUNED_READY`.
+///
+/// Both pipes are drained by detached threads for as long as the child lives — never dropped when
+/// READY arrives: `println!` panics on a broken pipe, so closing stdout early kills the daemon with
+/// exit 101 and the test then fails for a reason that has nothing to do with what it asserts.
+fn spawn_ready(
+    home: &Path,
+    engine_home: &Path,
+    port: u16,
+    browser_port: u16,
+    extra: &[(&str, &str)],
+) -> Option<std::process::Child> {
+    let mut spawned = child_with_env(home, engine_home, port, browser_port, extra, &[])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn duned");
+    if let Some(stderr) = spawned.stderr.take() {
+        std::thread::spawn(move || {
+            for _ in BufReader::new(stderr).lines().map_while(Result::ok) {}
+        });
+    }
+    let stdout = spawned.stdout.take()?;
+    let (ready, lines) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            // Keep reading after READY: the daemon still owns this pipe, and `Ok(())` from a closed
+            // reader is an EPIPE panic inside `println!`, not an early exit for the test to enjoy.
+            let _ = ready.send(line.contains("DUNED_READY"));
+        }
+    });
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while std::time::Instant::now() < deadline {
+        match lines.recv_timeout(Duration::from_secs(5)) {
+            Ok(true) => return Some(spawned),
+            Ok(false) => continue,
+            Err(_) => break,
+        }
+    }
+    let _ = spawned.kill();
+    let _ = spawned.wait();
+    None
+}
+
+/// `duned healthcheck` is the image's HEALTHCHECK, so its two answers are the contract: 0 when
+/// `/v1/health` answers, 1 when it does not — with no state and no token read either way.
+#[test]
+fn healthcheck_says_ok_only_when_health_answers() {
+    let base = scratch("healthcheck");
+    let home = base.join("state");
+    let engine = base.join("engine");
+
+    // Nothing listening: a failure that names the URL it tried.
+    let down = free_port();
+    let out = duned(&home, &engine, down, &["healthcheck"]);
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert_eq!(out.status.code(), Some(1), "stdout:\n{}", String::from_utf8_lossy(&out.stdout));
+    assert!(stderr.contains("unhealthy"), "{stderr}");
+    assert!(stderr.contains(&format!("127.0.0.1:{down}/v1/health")), "{stderr}");
+    assert!(listing(&home).is_empty(), "healthcheck wrote state: {:?}", listing(&home));
+
+    // A 200 carrying the protocol version: success, and the version is what it prints.
+    let up = fake_service(|path| {
+        if path == "/v1/health" {
+            Some((200, r#"{"status":"ok","protocol_version":1,"ws":"/v1/ws"}"#))
+        } else {
+            None
+        }
+    });
+    let out = duned(&home, &engine, up, &["healthcheck"]);
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert_eq!(out.status.code(), Some(0), "stderr:\n{}", String::from_utf8_lossy(&out.stderr));
+    assert!(stdout.contains("ok protocol_version=1"), "{stdout}");
+    assert!(listing(&home).is_empty(), "healthcheck wrote state: {:?}", listing(&home));
+
+    // An answer that is not 2xx is unhealthy, and says which status it saw.
+    let broken = fake_service(|_| Some((503, "{}")));
+    let out = duned(&home, &engine, broken, &["healthcheck"]);
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert_eq!(out.status.code(), Some(1));
+    assert!(stderr.contains("503"), "{stderr}");
+
+    fs::remove_dir_all(&base).ok();
+}
+
+/// A container cannot publish a port to a loopback-only listener, so `0.0.0.0` is allowed there —
+/// behind a named opt-in, and still refused without it, because on a host that bind is the defect the
+/// refusal exists for.
+#[test]
+fn a_container_binds_every_interface_only_when_it_is_told_to() {
+    let base = scratch("container-bind");
+    let home = base.join("state");
+    let engine = base.join("engine");
+
+    let out = child_with_env(
+        &home,
+        &engine,
+        free_port(),
+        free_port(),
+        &[("DUNED_BIND", "0.0.0.0")],
+        &[],
+    )
+    .output()
+    .expect("run duned");
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert_eq!(out.status.code(), Some(1), "a host bind must still be refused:\n{stderr}");
+    assert!(stderr.contains("refuses to bind 0.0.0.0"), "{stderr}");
+    assert!(stderr.contains("tailscale serve"), "the host remedy is gone:\n{stderr}");
+    assert!(listing(&home).is_empty(), "the refusal wrote state: {:?}", listing(&home));
+
+    // The container's own two calls: boot on 0.0.0.0 with the opt-in, then probe with `healthcheck`.
+    let port = free_port();
+    let browser = free_port();
+    let mut spawned = spawn_ready(
+        &home,
+        &engine,
+        port,
+        browser,
+        &[("DUNED_BIND", "0.0.0.0"), ("DUNED_ALLOW_NON_LOOPBACK", "1")],
+    )
+    .expect("duned did not boot on 0.0.0.0 with DUNED_ALLOW_NON_LOOPBACK=1");
+    let probe = duned(&home, &engine, port, &["healthcheck"]);
+    let probe_stdout = String::from_utf8_lossy(&probe.stdout).into_owned();
+    let probe_stderr = String::from_utf8_lossy(&probe.stderr).into_owned();
+    let _ = spawned.kill();
+    let _ = spawned.wait();
+    assert_eq!(probe.status.code(), Some(0), "{probe_stderr}");
+    assert!(probe_stdout.contains("protocol_version="), "{probe_stdout}");
+
+    fs::remove_dir_all(&base).ok();
+}
+
+/// `docker stop` is SIGTERM. This binary is PID 1 in the image, where an unhandled signal has no
+/// default action — so without a handler the container is SIGKILLed ten seconds later with status
+/// 137. A clean stop is exit 0, promptly.
+#[test]
+fn sigterm_stops_the_service_and_exits_zero() {
+    let base = scratch("sigterm");
+    let home = base.join("state");
+    let engine = base.join("engine");
+    let mut spawned = spawn_ready(&home, &engine, free_port(), free_port(), &[]).expect("boot");
+
+    unsafe {
+        libc::kill(spawned.id() as libc::pid_t, libc::SIGTERM);
+    }
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    let mut status = None;
+    while std::time::Instant::now() < deadline {
+        match spawned.try_wait() {
+            Ok(Some(s)) => {
+                status = Some(s);
+                break;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+            Err(e) => panic!("try_wait: {e}"),
+        }
+    }
+    if status.is_none() {
+        let _ = spawned.kill();
+        let _ = spawned.wait();
+    }
+    let status = status.expect("duned ignored SIGTERM; `docker stop` would wait 10s and then SIGKILL");
+    assert_eq!(status.code(), Some(0), "a graceful stop exits 0, not {status}");
+    fs::remove_dir_all(&base).ok();
+}

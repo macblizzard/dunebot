@@ -1,0 +1,73 @@
+# duned in one container. `docker compose up -d` from this directory is the whole install.
+#
+# The build context is the repository root (`../..`), because the Dockerfile copies `duned/…`.
+# With `image:` and `build:` both present, `docker compose up` uses the published image when it can
+# pull it and builds from this checkout when it cannot — so this file works on a clean machine with
+# Docker only, and in a clone with no registry access.
+#
+# The port is published on **host loopback**. That is the boundary the daemon's own loopback-only
+# rule used to provide: publish it wider only together with `tailscale serve` (see the README).
+
+name: dunebot
+
+services:
+  duned:
+    image: ghcr.io/macblizzard/dunebot:latest
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile
+      args:
+        DUNED_VERSION: "0.9.1"
+
+    container_name: duned
+    restart: unless-stopped
+
+    ports:
+      # host:container — 127.0.0.1 on the host, 8788 in the container.
+      # For a tailnet-only host use: "${DUNED_PUBLISH_IP:-127.0.0.1}:8788:8788"
+      - "127.0.0.1:8788:8788"
+
+    volumes:
+      # Everything duned owns: bridge.db, bridge.salt, local.token, audit log, attachments, bots/.
+      - duned-data:/data
+
+    environment:
+      # The name the apps dial. Set it to this host's tailnet name; `localhost` only pairs devices
+      # on the same machine.
+      DUNED_PUBLIC_HOST: ${DUNED_PUBLIC_HOST:-localhost}
+      # Where the engine's WebSocket API is. The engine runs on the host (or in another container);
+      # `host.docker.internal` is mapped below for Linux, and exists natively on Docker Desktop.
+      DUNED_ENGINE_WS: ${DUNED_ENGINE_WS:-ws://host.docker.internal:9121/api/ws}
+      # Set by the image already, repeated here so `docker compose config` shows the whole contract:
+      #   DUNE_HOME=/data  DUNED_HOME=/data  DUNED_BIND=0.0.0.0  DUNED_ALLOW_NON_LOOPBACK=1
+
+    extra_hosts:
+      # Linux only (harmless elsewhere): lets the container reach the engine on the host.
+      - "host.docker.internal:host-gateway"
+
+    healthcheck:
+      # The image's own probe, stated here so `docker compose ps` shows the status without an
+      # inspect of the image. There is no shell in the slim image — this is a subcommand, not a script.
+      test: ["CMD", "/usr/local/bin/duned", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+    # --- the full image: duned + the opencode harness, one container that can run a bot -----------
+    # Replace the two lines above with these (and drop the `build:` block, or point it at
+    # Dockerfile.full) to run a bot without anything on the host:
+    #
+    #   image: ghcr.io/macblizzard/dunebot:full
+    #   build:
+    #     context: ../..
+    #     dockerfile: deploy/docker/Dockerfile.full
+    #     args:
+    #       DUNED_VERSION: "0.9.1"
+    #       OPENCODE_VERSION: "1.19.6"
+    #
+    # The full image also needs the model provider's credentials in the volume (`/data/.env`) or in
+    # `environment:`; see "Adding a harness" in the README.
+
+volumes:
+  duned-data:

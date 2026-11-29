@@ -1,0 +1,9 @@
+# The container build needs four things from this repository: the crate, its lockfile, its assets and
+# the Dockerfiles. Everything else — the Swift apps, the tests, the docs site, `.git` — would only be
+# sent to the daemon and thrown away, so the context is an allow-list rather than a deny-list.
+*
+!duned/Cargo.toml
+!duned/Cargo.lock
+!duned/src/
+!duned/assets/
+!deploy/docker/
