@@ -1,11 +1,37 @@
 # Changelog
 
-All notable changes to Hermey are recorded here. The format follows
+All notable changes to Dunebot are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions are the app's build versions.
 
 Each release's section may carry both its release notes and the per-change entries
 recorded as the work landed; entries before 0.1.610 were given their version headings
 from the repository's history and the published release pages.
+
+## [0.1.703] — 2026-11-29
+
+The product is Dunebot. This entry records the whole of that — the name a person meets, the artwork
+it arrives in, and the documents that describe it — and nothing about how the code is laid out.
+
+### Added
+- **A brand guide, in two halves.** `docs/brand/brand.md` holds the design decisions: the palette
+  (night, sand, ember, cream, mute), the type ramp, one motion curve, and the voice rules.
+  `docs/BRAND.md` holds the rules an implementation is held to: clear space, the minimum size and its
+  flat cut, the icon grid, where every asset lives, the four eye states, and the do-nots — no mouth,
+  no antenna, no seventh colour, never invert the eyes.
+- **The mark, in every size the platforms ask for.** Nineteen PNG icon sizes with their `Contents.json`,
+  1024 masters square and rounded, the horizontal lockup, and a 1290×2796 launch splash.
+
+### Changed
+- **Both apps are Dunebot.** The display name, the menu-bar name, the About panel and its credits, the
+  window title, the reply banner, the Live Activity and the launch screen say Dunebot, and the app icon
+  is the mark on both platforms.
+- **The documentation is Dunebot's own.** The README, the prerequisites, install, apps, pets,
+  architecture, security, credentials, integrations, import, troubleshooting, QA and agent-runbook
+  pages are written for Dunebot and its host service, `duned`; the host-service reference page is
+  `docs/DUNED.md`. The flat index in `llms.txt` matches.
+- **The host service is `duned`.** Its paths (`/opt/dunebot/bin/duned`, `/var/lib/duned`,
+  `/etc/dunebot/duned.env`), its unit and launchd label, and its environment variables follow the
+  product name.
 
 ## [0.1.702] — 2026-11-29
 

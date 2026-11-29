@@ -11,11 +11,11 @@ The release page carries an unsigned `.ipa`; you sign it with your own certifica
 1. Install **AltStore** ([altstore.io](https://altstore.io)) or **SideStore**
    ([sidestore.io](https://sidestore.io)) following their setup for your device.
 2. Add this source to the app:
-   `https://macblizzard.github.io/hermey-downloads/altstore.json`
+   `https://macblizzard.github.io/dunebot-downloads/altstore.json`
    (The Pages document is the app feed and is rewritten by every publish. The release-asset URL
-   answers 404 whenever the newest release is a `hermeyd-v*` one — the host's own release series,
+   answers 404 whenever the newest release is a `duned-v*` one — the host's own release series,
    which carries no `altstore.json` asset — so it is not a source a phone can rely on.)
-3. Install **Hermey** from the source.
+3. Install **Dunebot** from the source.
 
 If you prefer to install the `.ipa` by hand, any signing tool that accepts an unsigned IPA works
 (Sideloadly, Feather, or Xcode with a free Apple ID).
@@ -28,13 +28,13 @@ app itself needs no account, no Apple service and no internet beyond your tailne
 ## macOS
 
 1. Download the disk image — a direct link, with no release-CDN redirect in front of it:
-   <https://macblizzard.github.io/hermey-downloads/>
-   The newest build is published there as `Hermey-macOS-<version>.dmg`, so the filename tells you
-   which build you have; `Hermey-macOS-unsigned.dmg` on the same page is the *same bytes* under a
+   <https://macblizzard.github.io/dunebot-downloads/>
+   The newest build is published there as `Dunebot-macOS-<version>.dmg`, so the filename tells you
+   which build you have; `Dunebot-macOS-unsigned.dmg` on the same page is the *same bytes* under a
    name older links use, rewritten every publish.
    (the same artifact is attached to the
-   [latest release](https://github.com/macblizzard/hermey/releases/latest), but GitHub's release
-   CDN stalls mid-transfer on some networks). Open the image and drag `Hermey` onto the
+   [latest release](https://github.com/macblizzard/dunebot/releases/latest), but GitHub's release
+   CDN stalls mid-transfer on some networks). Open the image and drag `Dunebot` onto the
    `Applications` shortcut in the same window.
 
    **How current is that page?** The publisher writes and verifies the file in GitHub on every
@@ -45,13 +45,13 @@ app itself needs no account, no Apple service and no internet beyond your tailne
 
    ```bash
    # the quiet way, in Terminal
-   xattr -dr com.apple.quarantine /Applications/Hermey.app
+   xattr -dr com.apple.quarantine /Applications/Dunebot.app
    ```
 
-   or by hand: right-click `Hermey` → **Open** → **Open** again. macOS remembers the choice, so this
+   or by hand: right-click `Dunebot` → **Open** → **Open** again. macOS remembers the choice, so this
    is a first-launch step and not a routine one. If you move or re-download the app, the mark comes
    back with the new copy — run the command again.
-3. The Mac app pairs exactly like the phone: run `hermeyd pair` on the host and enter the six-digit
+3. The Mac app pairs exactly like the phone: run `duned pair` on the host and enter the six-digit
    code under **Pairing code or link**. The code is single use and short-lived (the Mac has no camera).
    A hand-issued device token still works: open **Advanced — I have a device token** in the same
    sheet and paste the WebSocket URL, device ID and token.
@@ -60,7 +60,7 @@ macOS 14+ is required (SwiftUI features the shell relies on).
 
 ### Start at login
 
-Settings → **Computer** → **Startup** → **Open Hermey at login** registers the app with
+Settings → **Computer** → **Startup** → **Open Dunebot at login** registers the app with
 `SMAppService`, so the computer-use socket comes back after a reboot without opening the app by
 hand. It opens the app at login; it does **not** wake a sleeping Mac — the app reconnects by itself
 when the Mac wakes, which is a different thing.
@@ -122,7 +122,7 @@ press it and the normal download-and-install window opens. Nothing installs with
 
 On the Mac a bot can put its own picture on your desktop: no frame, no window background, just the icon
 on your wallpaper, moving and blinking on its own. Click it for a frosted balloon — type, press Return,
-read the answer, Copy it. It wears a badge when a reply lands while Hermey is minimised, drags anywhere
+read the answer, Copy it. It wears a badge when a reply lands while Dunebot is minimised, drags anywhere
 and stays there per screen, and right-click → **Close pet** switches it off. Off by default, one switch
 per bot in that bot's settings. A pet is the bot's picture — or, once the bot has a face of its own (below), that face
 in whatever state the bot is in.
@@ -306,12 +306,12 @@ unsigned Mac build keeps it in. On the host, revoking a device invalidates its o
 immediately and leaves the other devices alone:
 
 ```bash
-sudo cat /var/lib/hermeyd/local.token                      # 0600, reminted at boot
-curl -s -H "Authorization: Bearer $(sudo cat /var/lib/hermeyd/local.token)" \
+sudo cat /var/lib/duned/local.token                      # 0600, reminted at boot
+curl -s -H "Authorization: Bearer $(sudo cat /var/lib/duned/local.token)" \
      http://127.0.0.1:8788/v1/devices
 ```
 
-`hermeyd` is loopback-only and every `/v1` route except `/v1/health` and `/v1/pair/start` requires
+`duned` is loopback-only and every `/v1` route except `/v1/health` and `/v1/pair/start` requires
 that local bearer.
 
 ## Bot computer
@@ -324,7 +324,7 @@ every bot. There is no per-bot desktop to choose between.
 - **macOS:** the display button in the chat header (or ⋯ → **Bot computer…**) opens a right-hand
   panel beside the transcript; the panel's arrows put it full screen and bring it back.
 
-The socket comes up **with the app**. Once *Let bots use this computer* is on, Hermey connects at
+The socket comes up **with the app**. Once *Let bots use this computer* is on, Dunebot connects at
 launch and redials on its own after a drop — you do not have to open Settings to bring computer use
 back, and opening Settings is not what switches it on.
 
@@ -349,7 +349,7 @@ While the picture is bigger than its frame it zooms and pans between 1× and 5×
 
 Panning is clamped to the picture's own edges, and the click mapping stays exact at any zoom: noVNC
 measures the canvas's *rendered* rect and the page divides its own transform back out
-(`HERMEY-PATCHES.md` in each bundle), so a tap on a button in the zoomed picture presses that button.
+(`DUNEBOT-PATCHES.md` in each bundle), so a tap on a button in the zoomed picture presses that button.
 
 While you hold control every bot is refused (`human_has_control`), because they share the same
 screen — that is what makes "sign in once, then let the bot continue" work.
@@ -404,6 +404,6 @@ characters of the reply.
   off keeps working normally — the app records why no card appeared once in its client log (feature
   off, no ActivityKit, no turn running) rather than on every turn.
 
-The extension is `dev.hermey.app.mobile.liveActivity`. It draws in the app's two palette colours as
+The extension is its own bundle, `<app bundle identifier>.liveActivity`. It draws in the app's two palette colours as
 literals, because an extension is its own process and linking the design system into it to read two
 integers would only make it slow to launch.

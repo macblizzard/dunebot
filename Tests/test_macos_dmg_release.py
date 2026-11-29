@@ -66,10 +66,10 @@ class TheDownloadDoesNotStall(unittest.TestCase):
     def test_the_docs_name_the_direct_url(self) -> None:
         # The page, not one hardcoded filename: the publish writes the versioned name beside the
         # stable alias, so the docs send people to the listing that always shows both.
-        self.assertIn("macblizzard.github.io/hermey-downloads/", DOCS)
-        self.assertIn("Hermey-macOS-<version>.dmg", DOCS,
+        self.assertIn("macblizzard.github.io/dunebot-downloads/", DOCS)
+        self.assertIn("Dunebot-macOS-<version>.dmg", DOCS,
                       "the filename tells the person which build they downloaded")
-        self.assertIn("Hermey-macOS-unsigned.dmg", DOCS,
+        self.assertIn("Dunebot-macOS-unsigned.dmg", DOCS,
                       "the stable alias is still explained, for links already in circulation")
 
 
@@ -95,12 +95,12 @@ class TheReleaseCarriesIt(unittest.TestCase):
 
 class TheDocsSaySo(unittest.TestCase):
     def test_the_mac_instructions_lead_with_the_image(self) -> None:
-        self.assertIn("Hermey-macOS-unsigned.dmg", DOCS)
+        self.assertIn("Dunebot-macOS-unsigned.dmg", DOCS)
 
     def test_the_quarantine_command_is_written_out(self) -> None:
         # An unsigned app that will not open is the first thing a Mac user hits; the command that
         # fixes it is one line, and it belongs in the instructions rather than in a support thread.
-        self.assertIn("xattr -dr com.apple.quarantine /Applications/Hermey.app", DOCS)
+        self.assertIn("xattr -dr com.apple.quarantine /Applications/Dunebot.app", DOCS)
         self.assertIn("right-click", DOCS.lower(), "the GUI route is offered too, for people who prefer it")
 
 

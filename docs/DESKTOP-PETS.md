@@ -31,7 +31,7 @@ Three things already exist and are the reason this is a UI feature rather than a
    pet reuses that. (`/v1/bot-icons/{bot}` is `PUT` only; a pet must not fetch an icon that has no
    `GET`.)
 2. **A bot can be asked a question and answer it synchronously.** `POST /v1/bots/{profile}/ask`
-   (`hermeyd/src/bot_message.rs`) takes `{question, from, timeout}` and answers
+   (`duned/src/bot_message.rs`) takes `{question, from, timeout}` and answers
    `{profile, from, session_id, question, reply, answered}`. That is the pet's whole conversation model —
    no streaming, no session juggling, and a timeout returns `delivered: true, reply: null` so the pet can
    say "sent, no answer yet" instead of hanging.
@@ -67,19 +67,19 @@ code review and wrong on the desktop.
 
 | File | Responsibility |
 |---|---|
-| `Apps/HermesMac/Pets/DesktopPetController.swift` | Owns one `DesktopPetPanel` per enabled bot. Reads and writes the enabled set, restores positions, reacts to launch, quit, screen changes and bot deletions. |
-| `Apps/HermesMac/Pets/DesktopPetPanel.swift` | The window itself: `NSPanel`, borderless, `.nonactivatingPanel`, level `.floating`, `collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]`, transparent background, no shadow (the content draws its own). Holds no logic beyond window behaviour and dragging. |
-| `Apps/HermesMac/Pets/PetView.swift` | The SwiftUI content: the icon, the idle animation, the hit area, the drag gesture, the right-click menu. |
-| `Apps/HermesMac/Pets/PetBalloonView.swift` | The balloon: text field → thinking → answer, plus Copy and dismiss. |
-| `Apps/HermesMac/Pets/PetSettings.swift` | The per-bot switch and the saved positions, in `UserDefaults`. One key per bot: `pets.enabled.<bot>`, `pets.position.<bot>` = `"x,y,screenID"`. |
+| `Apps/DuneMac/Pets/DesktopPetController.swift` | Owns one `DesktopPetPanel` per enabled bot. Reads and writes the enabled set, restores positions, reacts to launch, quit, screen changes and bot deletions. |
+| `Apps/DuneMac/Pets/DesktopPetPanel.swift` | The window itself: `NSPanel`, borderless, `.nonactivatingPanel`, level `.floating`, `collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]`, transparent background, no shadow (the content draws its own). Holds no logic beyond window behaviour and dragging. |
+| `Apps/DuneMac/Pets/PetView.swift` | The SwiftUI content: the icon, the idle animation, the hit area, the drag gesture, the right-click menu. |
+| `Apps/DuneMac/Pets/PetBalloonView.swift` | The balloon: text field → thinking → answer, plus Copy and dismiss. |
+| `Apps/DuneMac/Pets/PetSettings.swift` | The per-bot switch and the saved positions, in `UserDefaults`. One key per bot: `pets.enabled.<bot>`, `pets.position.<bot>` = `"x,y,screenID"`. |
 
 ### Changed files
 
 | File | Change |
 |---|---|
-| `Apps/HermesMac/Views/MacBotSettingsSheet.swift` | A **Desktop pet** section: a `Toggle` ("Show <name> on the desktop") and a "Bring it here" button that centres the pet on the current screen. The toggle reads and writes `PetSettings`. |
-| `Sources/HermesKit/GatewayClient.swift` + `GatewayClientActor.swift` | One method: `askBot(profile:question:from:timeout:) async throws -> BotAnswer` hitting `POST /v1/bots/{profile}/ask`, with the `from` field set to `desktop-pet` so the host's own transcript shows where the question came from. |
-| `Apps/HermesMac/HermesMacApp.swift` (or `WorkspaceRoot`) | Instantiate `DesktopPetController` once, restore enabled pets at launch, shut them down on quit. |
+| `Apps/DuneMac/Views/MacBotSettingsSheet.swift` | A **Desktop pet** section: a `Toggle` ("Show <name> on the desktop") and a "Bring it here" button that centres the pet on the current screen. The toggle reads and writes `PetSettings`. |
+| `Sources/DuneKit/GatewayClient.swift` + `GatewayClientActor.swift` | One method: `askBot(profile:question:from:timeout:) async throws -> BotAnswer` hitting `POST /v1/bots/{profile}/ask`, with the `from` field set to `desktop-pet` so the host's own transcript shows where the question came from. |
+| `Apps/DuneMac/DuneMacApp.swift` (or `WorkspaceRoot`) | Instantiate `DesktopPetController` once, restore enabled pets at launch, shut them down on quit. |
 | `Tests/` | Guards: the toggle writes the same key the controller reads; `askBot` posts the documented route and body; a closed pet writes `false`; positions are clamped to a visible screen. |
 
 ### The interaction in sequence

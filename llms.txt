@@ -1,31 +1,35 @@
-# Hermey
+# Dunebot
 
-> A native iOS and macOS client for your own Hermes agent, plus the one command that installs its
+> A native iOS and macOS client for your own engine, plus the one command that installs its
 > host-side service. No account, no cloud in the middle: the apps talk to a loopback service on the
 > user's own machine, exposed over their tailnet with a real certificate.
 
-The repo is a client, not a server. Installation is: run one shell command as root on the Hermes host,
+The repo is a client, not a server. Installation is: run one shell command as root on the engine host,
 then install the app on a phone or Mac and pair it with a short code.
+
+- Brand: the mark is a dune with a face and two ember eyes that double as the status light.
+  Palette, type, motion and voice in [docs/brand/brand.md](docs/brand/brand.md); clear space,
+  the four eye states and the do-nots in [docs/BRAND.md](docs/BRAND.md).
 
 ## Install
 
-- Host (root, on a machine already running Hermes):
-  `curl -fsSL https://github.com/macblizzard/hermey/releases/latest/download/install.sh | sudo sh`
-  It downloads the `hermeyd` binary for the platform, verifies the published SHA-256, installs it
-  under `/opt/hermey/bin`, and writes `/var/lib/hermeyd`, `/etc/hermey/hermeyd.env` and the unit.
-  `latest` means the newest `hermeyd-v*` release; the apps' own `v0.1.N` releases carry no host
+- Host (root, on a machine already running the engine):
+  `curl -fsSL https://github.com/macblizzard/dunebot/releases/latest/download/install.sh | sudo sh`
+  It downloads the `duned` binary for the platform, verifies the published SHA-256, installs it
+  under `/opt/dunebot/bin`, and writes `/var/lib/duned`, `/etc/dunebot/duned.env` and the unit.
+  `latest` means the newest `duned-v*` release; the apps' own `v0.1.N` releases carry no host
   binary. `--from-source` builds with cargo instead.
-- Then: `hermeyd pair` — prints a 6-digit code, `https://<host>/?code=…` and a QR for the app
+- Then: `duned pair` — prints a 6-digit code, `https://<host>/?code=…` and a QR for the app
   (`POST /v1/pair/start` is the same route).
 - Publishing: the installer runs `tailscale serve --bg http://127.0.0.1:8788` itself — serve-root, no
   `:8443` — and prints a pairing URL. `--no-serve` skips it; a missing or logged-out `tailscale`
   leaves the one command to run.
-- iOS: add `https://github.com/macblizzard/hermey/releases/latest/download/altstore.json` to
+- iOS: add `https://github.com/macblizzard/dunebot/releases/latest/download/altstore.json` to
   AltStore or SideStore.
-- macOS: `Hermey-macOS-<version>.dmg` from <https://macblizzard.github.io/hermey-downloads/> (the
-  versioned name is the newest build; `Hermey-macOS-unsigned.dmg` on the same page is the same bytes
+- macOS: `Dunebot-macOS-<version>.dmg` from <https://macblizzard.github.io/dunebot-downloads/> (the
+  versioned name is the newest build; `Dunebot-macOS-unsigned.dmg` on the same page is the same bytes
   under the older name). Right-click → Open on first launch, or
-  `xattr -dr com.apple.quarantine /Applications/Hermey.app`.
+  `xattr -dr com.apple.quarantine /Applications/Dunebot.app`.
 
 ## Agent runbook
 
@@ -40,37 +44,37 @@ then install the app on a phone or Mac and pair it with a short code.
 - [docs/APPS.md](docs/APPS.md): iOS and macOS installation, first run, the waiting bell, updating from the
   app, desktop pets, a bot's own face (the Avatar tab), the eight words a bot state prints, the Live
   Activity, reactions that sync between devices, unpairing and revocation.
-- [docs/HERMEYD.md](docs/HERMEYD.md): the host's `/v1` contract, route by route — including
+- [docs/DUNED.md](docs/DUNED.md): the host's `/v1` contract, route by route — including
   `GET`/`PUT /v1/reactions`, the reaction the host keeps so both apps show the same one.
 - [docs/DESKTOP-PETS.md](docs/DESKTOP-PETS.md): the design the pets were built from — the invisible
   window, the decisions worth stating, and the corrections the build forced.
 - [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md): symptom, cause, fix, with real log strings.
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how `hermeyd` relays the engine's WebSocket; the protocol.
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how `duned` relays the engine's WebSocket; the protocol.
 - [SECURITY.md](SECURITY.md): threat model, what is and is not protected, reporting a vulnerability.
 - [docs/CREDENTIALS.md](docs/CREDENTIALS.md): login cards — a bot signs in without ever seeing the secret.
 - [docs/agent-cards.md](docs/agent-cards.md): agent cards — `::card` + `card.v1`, four kinds (approval, task, draft-email, infographic), and the rule that a question with options is always a card.
-- [setup/SKILL.md](setup/SKILL.md): the same install packaged as a Hermes agent skill.
+- [setup/SKILL.md](setup/SKILL.md): the same install packaged as an engine skill.
 - [CONTRIBUTING.md](CONTRIBUTING.md): build, test and release from source.
 
 ## Facts a tool needs
 
-- Host service: **hermeyd** — main API on `127.0.0.1:8788`, browser channel on `127.0.0.1:8790`.
+- Host service: **duned** — main API on `127.0.0.1:8788`, browser channel on `127.0.0.1:8790`.
   Loopback only; `GET /v1/health` answers `{"status":"ok","protocol_version":…,"ws":true}` with no credential.
 - Credential: every other `/v1` route requires `Authorization: Bearer <token>`, read from
-  `<state>/local.token` (mode `0600`, state dir `$HERMEY_HOME` or `~/.hermey`). The service mints it
+  `<state>/local.token` (mode `0600`, state dir `$DUNEBOT_HOME` or `~/.dunebot`). The service mints it
   on boot.
-  `HERMEYD_LOCAL_TOKEN` / `HERMEYD_LOCAL_TOKEN_FILE` override the value and the path.
+  `DUNED_LOCAL_TOKEN` / `DUNED_LOCAL_TOKEN_FILE` override the value and the path.
 - Tailnet front door: `tailscale serve --bg http://127.0.0.1:8788` — serve-root, so pairing URLs carry
   no port (real certificate; the apps refuse self-signed).
-- Units: `hermeyd.service` (Linux) or `com.hermeyd` (macOS launchd).
-- Engine: `HERMEYD_ENGINE_HOME` (contains `profiles/`), `HERMEYD_ENGINE_WS` (default
-  `ws://127.0.0.1:9121/api/ws`), `HERMEYD_ENGINE_TOKEN_FILE`. Start it with `hermes serve --isolated`:
-  one gateway per `HERMES_HOME`. `hermeyd --gateway-check` exits 75 on a duplicate.
-- Plugin: `hermes-genui` ships with this repo and is installed into `<engine>/plugins/hermes-genui`;
-  upstream Hermes does not have it, and cards answer 503 without it.
+- Units: `duned.service` (Linux) or `dev.dunebot.duned` (macOS launchd).
+- Engine: `DUNED_ENGINE_HOME` (contains `profiles/`), `DUNED_ENGINE_WS` (default
+  `ws://127.0.0.1:9121/api/ws`), `DUNED_ENGINE_TOKEN_FILE`. Start it with `serve --isolated`:
+  one gateway per engine home. `duned --gateway-check` exits 75 on a duplicate.
+- Plugin: `dune-genui` ships with this repo and is installed into `<engine>/plugins/dune-genui`;
+  the upstream engine does not have it, and cards answer 503 without it.
 - Office files: `POST /v1/office/extract` (bearer) takes a base64 document and returns the text block a prompt would carry — content-sniffed `pdf`/`docx`/`xlsx`, 8 MiB, bounded by pages/sheets/characters. The apps attach the same bytes through `file.attach`; `GET /v1/attachments/{profile}/{name}` serves them back, and a bot hands a file over by linking its workspace path.
 - Bot states: eight words, one table — `Idle`, `Thinking`, `Reading`, `Working`, `Using the computer`,
-  `Waiting for you`, `Blocked`, `Done` (`Sources/HermesKit/BotStateWord.swift`). The bot list's badge,
+  `Waiting for you`, `Blocked`, `Done` (`Sources/DuneKit/BotStateWord.swift`). The bot list's badge,
   the desktop pet, the chat header and the iOS Live Activity all print that word, so the surfaces cannot
   disagree. Derived from run status and the last tool called, never from a provider's free-text status.
 - Avatars: a bot may wear a generated face instead of an icon picture — an
@@ -85,10 +89,10 @@ then install the app on a phone or Mac and pair it with a short code.
   tint the rim (`blocked` calms the tint rather than turning it red). Twelve starting shapes, plus a
   Random pick of shape, material and colour. It draws in the bot list row, the chat header and the
   desktop pet.
-- Requirements: Linux with systemd or macOS, Hermes installed, the service account sharing the
+- Requirements: Linux with systemd or macOS, engine installed, the service account sharing the
   engine's UID, Tailscale (or your own TLS proxy).
-- Versions: the apps are `0.1.<run>` (tag `v0.1.N`); `hermeyd` has its own series
-  (`hermeyd-vX.Y.Z`) and moves only when `hermeyd/src/` or its bundled skills change. A client
+- Versions: the apps are `0.1.<run>` (tag `v0.1.N`); `duned` has its own series
+  (`duned-vX.Y.Z`) and moves only when `duned/src/` or its bundled skills change. A client
   release does not bump it; CI enforces that.
 - Apps: iOS 17+, macOS 14+, unsigned builds (AltStore/SideStore, or right-click → Open). Images in a
   message open as a gallery that pages through every attachment on that message. iOS also shows a

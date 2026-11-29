@@ -543,7 +543,7 @@ class TheDocsDescribeThisHost(unittest.TestCase):
         self.assertIn("never publish this one", self.install_doc.lower())
 
     def test_the_token_and_its_permissions_are_documented(self) -> None:
-        self.assertIn("/var/lib/hermeyd/local.token", self.install_doc)
+        self.assertIn("/var/lib/duned/local.token", self.install_doc)
         self.assertIn("0600", self.install_doc)
 
     def test_both_install_paths_are_documented(self) -> None:
@@ -552,13 +552,13 @@ class TheDocsDescribeThisHost(unittest.TestCase):
         self.assertIn("checksum", self.install_doc.lower())
 
     def test_the_three_requirements_are_stated(self) -> None:
-        self.assertIn("One gateway per `HERMES_HOME`", self.install_doc)
+        self.assertIn("One gateway per engine home", self.install_doc)
         self.assertIn("share a UID", self.install_doc)
-        self.assertIn("hermes-genui", self.install_doc)
+        self.assertIn("dune-genui", self.install_doc)
 
     def test_it_says_how_to_verify_and_uninstall(self) -> None:
         self.assertIn("/v1/health", self.install_doc)
-        self.assertIn("hermes serve --isolated", self.install_doc)
+        self.assertIn("`serve --isolated`", self.install_doc)
         self.assertIn("--uninstall", self.install_doc)
         self.assertIn("--purge", self.install_doc)
 

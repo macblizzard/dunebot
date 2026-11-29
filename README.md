@@ -1,78 +1,69 @@
 <p align="center">
-  <img src="docs/media/shots/mac-chat.webp" alt="Hermey for macOS: the bot sidebar beside a conversation" width="1000">
+  <img src="docs/media/shots/mac-chat.webp" alt="Dunebot for macOS: the bot sidebar beside a conversation" width="1000">
 </p>
 
 <p align="center">
-  <b>A native iOS and macOS client for your own Hermes agent.</b><br>
-  Your bots, your machine, your network — no account, no cloud in the middle.
+  <b>A dune with a face. Ember eyes double as the status light.</b><br>
+  A native iOS and macOS client for the agent engine on your own machine —<br>
+  your bots, your hardware, your network. No account, no cloud in the middle.
 </p>
 
-> **Hermey is an independent project** — not affiliated with, endorsed by, or supported by the Hermes
-> project or its maintainers. "Hermes" is named only to say what Hermey connects to. Start with
-> [`docs/PREREQUISITES.md`](docs/PREREQUISITES.md) and please don't ask the Hermes maintainers for support
-> with Hermey.
-
 <p align="center">
-  <a href="../../actions/workflows/ci.yml"><img alt="CI" src="https://github.com/macblizzard/hermey/actions/workflows/ci.yml/badge.svg"></a>
+  <a href="../../actions/workflows/ci.yml"><img alt="CI" src="https://github.com/macblizzard/dunebot/actions/workflows/ci.yml/badge.svg"></a>
   <img alt="Platforms" src="https://img.shields.io/badge/platforms-iOS%2017%2B%20%7C%20macOS%2014%2B-black">
   <img alt="License" src="https://img.shields.io/badge/license-MIT-black">
-  <a href="../../releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/macblizzard/hermey?color=black"></a>
+  <a href="../../releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/macblizzard/dunebot?color=black"></a>
 </p>
 
 ---
 
-Hermes is an agent that runs on your own machine, and Hermey is the phone and desktop client for it:
-a bot list as the home screen, one endless conversation per bot, group chats, approvals, voice,
-attachments — and, on the Mac, a computer a bot can use when you say so.
+Dunebot is two apps and one small host service. The apps give you the agent you already run as
+something you can hold: a bot list as the home screen, one endless conversation per bot, group chats,
+approvals, voice, attachments — and, on the Mac, a computer a bot can use when you say so. The host
+service, `duned`, is the only thing that has to run beside the engine: it pairs devices, mints
+short-lived tickets, relays the engine's WebSocket and serves the apps' `/v1` API.
 
-**Hermes has to be installed already.** Hermey is a client plus one host service; it does not install,
-upgrade or manage Hermes, and its own documentation is the authority on getting the engine running.
-What Hermey adds is `hermeyd`, a single Rust binary that pairs devices, mints 30-second tickets,
-relays the engine's WebSocket and serves the apps' `/v1` API — plus its systemd unit (launchd on
-macOS). There is no Hermey server and no Hermey account: the apps dial `hermeyd` directly over HTTPS
-on your tailnet.
+Nothing leaves your network. There is no Dunebot server, no Dunebot account and no telemetry: the
+apps dial `duned` directly over HTTPS on your tailnet.
 
-There are two ways to install that service, and both end with the same `hermeyd` installed:
-
-- **prebuilt** — the installer at
-  `https://github.com/macblizzard/hermey/releases/latest/download/install.sh` downloads the release
-  artifact for your platform, verifies it against the published `SHA256SUMS`, and installs
-  `/opt/hermey/bin/hermeyd`;
-- **from source** — `sudo setup/install.sh --from-source` (the repo copy of the same script) compiles
-  it with cargo, for a platform with no published build or a host that will not run a download.
+The identity is one shape — a dune that is also a head, with two ember eyes that double as the status
+light: idle warm, thinking hotter, blocked red, done pale. The palette, type, motion and voice rules
+are in [`docs/brand/brand.md`](docs/brand/brand.md); how to apply them without breaking the mark is in
+[`docs/BRAND.md`](docs/BRAND.md).
 
 ## Quick start
 
-**1. On your Hermes host** (Linux or macOS, root):
+**1. On your host** (Linux or macOS, root, with the engine already running):
 
 ```bash
-curl -fsSL https://github.com/macblizzard/hermey/releases/latest/download/install.sh | sudo sh
-sudo hermeyd pair      # prints a 6-digit code, a pairing URL (https://<host>/?code=…) and a QR to scan
+curl -fsSL https://github.com/macblizzard/dunebot/releases/latest/download/install.sh | sudo sh
+sudo duned pair      # prints a 6-digit code, a pairing URL (https://<host>/?code=…) and a QR to scan
 ```
 
-The installer downloads the `hermeyd` binary for this platform, checks its published SHA-256, installs
-it under `/opt/hermey/bin`, creates `/var/lib/hermeyd`, writes `/etc/hermey/hermeyd.env`, installs the
-systemd unit (or prints the launchd commands), puts the `hermes-genui` plugin into your engine's
-plugin directory, and publishes the service on your tailnet with `tailscale serve` — printing a
-pairing code and URL it minted. `--from-source` builds with cargo instead. Details and every flag:
+The installer downloads the `duned` binary for this platform, checks its published SHA-256, installs
+it under `/opt/dunebot/bin`, creates `/var/lib/duned`, writes `/etc/dunebot/duned.env`, installs the
+systemd unit (or prints the launchd commands), puts the `dune-genui` plugin into your engine's plugin
+directory, and publishes the service on your tailnet with `tailscale serve` — printing a pairing code
+and URL it minted. `--from-source` builds with cargo instead. Details and every flag:
 [`docs/INSTALL.md`](docs/INSTALL.md).
 
 **2. On your phone or Mac**: install the app ([iOS](docs/APPS.md#ios) · [macOS](docs/APPS.md#macos)),
-then enter the pairing code against this host's tailnet name — or scan the QR `hermeyd pair` drew. For AltStore/SideStore, add the source
-`https://github.com/macblizzard/hermey/releases/latest/download/altstore.json`.
+then enter the pairing code against this host's tailnet name — or scan the QR `duned pair` drew. For
+AltStore/SideStore, add the source
+`https://github.com/macblizzard/dunebot/releases/latest/download/altstore.json`.
 
-That is the whole setup. hermeyd listens on `127.0.0.1:8788` only, and `tailscale serve` gives it a
+That is the whole setup. `duned` listens on `127.0.0.1:8788` only, and `tailscale serve` gives it a
 real certificate reachable only from your tailnet. The engine it relays to must be started with
-`hermes serve --isolated`: Hermes allows one gateway per `HERMES_HOME`.
+`serve --isolated`: one gateway per engine home.
 
 ### Rather hand it to your agent?
 
-Paste this into whatever agent has a root shell on your Hermes host:
+Paste this into whatever agent has a root shell on your host:
 
-> Set up a Hermey host on this machine. The repo is <https://github.com/macblizzard/hermey>; read
-> `docs/FOR-AGENTS.md` and follow it exactly: install hermeyd, verify `/v1/health` answers on both
+> Set up a Dunebot host on this machine. The repo is <https://github.com/macblizzard/dunebot>; read
+> `docs/FOR-AGENTS.md` and follow it exactly: install duned, verify `/v1/health` answers on both
 > loopback and the tailnet URL, then give me the pairing code and the iOS/macOS install links. Don't
-> change anything else on this host, and don't bind hermeyd to a public interface.
+> change anything else on this host, and don't bind duned to a public interface.
 
 [`docs/FOR-AGENTS.md`](docs/FOR-AGENTS.md) is a runbook written for an executor, not a reader: state
 detection, the install command, two hard verification gates, the pairing handoff, the rules that keep
@@ -81,7 +72,7 @@ has the same facts in the flat format documentation ingesters look for.
 
 ### Documentation site
 
-The same material, laid out for reading: **<https://macblizzard.github.io/hermey/docs/>** — install,
+The same material, laid out for reading: **<https://macblizzard.github.io/dunebot/docs/>** — install,
 the apps, computer use, the agent runbook, troubleshooting, the threat model and a reference page, with
 search. It is generated from this directory by `Tools/site/build_docs.py`, so the files here remain the
 authority; rebuild it with:
@@ -105,7 +96,7 @@ python3 Tools/site/build_docs.py <the docs/ directory of the gh-pages branch>
 <p align="center"><sub>Bot list · a markdown answer · folded tool runs · per-bot settings — iPhone</sub></p>
 
 <p align="center">
-  <img src="docs/media/shots/mac-table.webp" alt="Hermey for macOS showing a wide table of node versions across the fleet" width="900">
+  <img src="docs/media/shots/mac-table.webp" alt="Dunebot for macOS showing a wide table of node versions across the fleet" width="900">
 </p>
 <p align="center"><sub>The Mac window gives a wide answer the room it needs.</sub></p>
 
@@ -119,9 +110,9 @@ python3 Tools/site/build_docs.py <the docs/ directory of the gh-pages branch>
 
 | | |
 |---|---|
-| **Desktop pets** | A bot's own picture, on your Mac's desktop, with no window or frame around it — it bobs, blinks and wanders, drags anywhere and remembers the screen, answers a question in a frosted balloon, and hops with a badge when a reply lands while Hermey is minimised. It is the reason to keep the Mac app on the desktop rather than in the Dock: the bot is simply there. |
-|| **A bot's own face** | Any bot can wear a generated face instead of a picture: an **Avatar** tab in its settings with twelve presets (and a **Random** button that picks a shape, a material and a colour in one press), a box for an [open-bot-avatar](https://github.com/DominikScholz/open-bot-avatar) definition (MIT, by Dominik Scholz), colour and eye placement you nudge against a live preview, and a body that is flat, glass, matte or metal. It draws in the bot list, the chat header and as the desktop pet — and the pet says what the bot is doing in one word underneath it. |
-|| **Rebindable keyboard shortcuts** | Settings ▸ **Shortcuts** on the Mac is one list of every key the app answers to — Navigation, Conversation, Message, Window — each row re-recordable (Escape cancels, ⌫ clears it), with a per-row reset and Restore Defaults. A combination another action owns is refused and named; macOS's own ⌘Q, ⌘W and ⌘, cannot be taken; a rebind applies live, no relaunch. Mac-only — a phone has no hardware keyboard to bind. |
+| **Desktop pets** | A bot's own picture, on your Mac's desktop, with no window or frame around it — it bobs, blinks and wanders, drags anywhere and remembers the screen, answers a question in a frosted balloon, and hops with a badge when a reply lands while Dunebot is minimised. It is the reason to keep the Mac app on the desktop rather than in the Dock: the bot is simply there. |
+| **A bot's own face** | Any bot can wear a generated face instead of a picture: an **Avatar** tab in its settings with twelve presets (and a **Random** button that picks a shape, a material and a colour in one press), a box for an [open-bot-avatar](https://github.com/DominikScholz/open-bot-avatar) definition (MIT, by Dominik Scholz), colour and eye placement you nudge against a live preview, and a body that is flat, glass, matte or metal. It draws in the bot list, the chat header and as the desktop pet — and the pet says what the bot is doing in one word underneath it. |
+| **Rebindable keyboard shortcuts** | Settings ▸ **Shortcuts** on the Mac is one list of every key the app answers to — Navigation, Conversation, Message, Window — each row re-recordable (Escape cancels, ⌫ clears it), with a per-row reset and Restore Defaults. A combination another action owns is refused and named; macOS's own ⌘Q, ⌘W and ⌘, cannot be taken; a rebind applies live, no relaunch. Mac-only — a phone has no hardware keyboard to bind. |
 | **Bots first** | The home screen is your bots. Each opens one endless conversation — no session list to manage. |
 | **Group chats** | Several bots in one room, with tables, code and quotes rendered, per-message read-aloud, copy, reply and reactions. A room is renamed from its row, on either device. |
 | **Reactions that follow you** | One emoji per message, kept by the host — react on the Mac and the phone shows it. Unpaired, both apps still work locally. |
@@ -141,22 +132,22 @@ python3 Tools/site/build_docs.py <the docs/ directory of the gh-pages branch>
 
 ```
  ┌──────────────┐   HTTPS (tailscale serve, real cert)   ┌────────────────┐
- │  iOS / macOS │ ─────────────────────────────────────► │    hermeyd    │  127.0.0.1:8788
- │  Hermey app  │   device ticket, single use, 30 s      │    Rust + WS   │  (+ 8790 browsers)
+ │  iOS / macOS │ ─────────────────────────────────────► │     duned      │  127.0.0.1:8788
+ │ Dunebot app  │   device ticket, single use, 30 s      │    Rust + WS   │  (+ 8790 browsers)
  └──────────────┘ ◄───────────────────────────────────── └───────┬────────┘
                                                                   │ ws://127.0.0.1:9121/api/ws
                                                           ┌───────▼────────┐
-                                                          │ Hermes engine  │
+                                                          │  agent engine  │
                                                           │  (your agents) │
                                                           └────────────────┘
 ```
 
-The app never talks to Hermes directly. hermeyd relays the engine's JSON-RPC WebSocket and adds only
+The app never talks to the engine directly. `duned` relays the engine's JSON-RPC WebSocket and adds only
 what a client needs: pairing, per-device credentials, attachments, generated-UI cards and voice. Details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 ## Security posture
 
-- hermeyd binds `127.0.0.1` (API on `8788`, browser channel on `8790`) and refuses any other bind. The only way in is `tailscale serve`, which terminates TLS with a
+- `duned` binds `127.0.0.1` (API on `8788`, browser channel on `8790`) and refuses any other bind. The only way in is `tailscale serve`, which terminates TLS with a
   real certificate — no public listener, no self-signed certificate, no port forward.
 - Writes into a bot's conversation are refused when a proxy header (`forwarded`, `x-forwarded-for`,
   `x-real-ip`, `tailscale-user-login`) is present, so a tailnet peer cannot act as if it were the
@@ -167,22 +158,23 @@ what a client needs: pairing, per-device credentials, attachments, generated-UI 
 - Devices are individually revocable, and revoking one does not disturb the others.
 - The apps store their private key in the Keychain; nothing is written to `UserDefaults`. An unsigned
   Mac build has no keychain entitlement, so it also keeps the same item in a `0600` file under
-  `~/Library/Application Support/Hermey/` (excluded from backups) — Settings → Host says which tier
+  `~/Library/Application Support/Dunebot/` (excluded from backups) — Settings → Host says which tier
   holds it.
 
 Read [`SECURITY.md`](SECURITY.md) for the threat model and how to report a problem.
 
 ## Requirements
 
-- **A host already running Hermes**, with an engine home whose `profiles/` directory is readable —
-  usually `~/.hermes` or `$HERMES_HOME`. Hermey reads that directory; it does not create it.
+- **A host already running the engine**, with an engine home whose `profiles/` directory is readable —
+  the directory the engine already uses for this install. Dunebot reads that directory; it does not
+  create it.
 - **Linux with systemd, or macOS with launchd**, and `sudo` either way: the installer writes `/opt`,
-  `/etc` and `/var/lib`. `hermeyd` must run as the engine's owner.
+  `/etc` and `/var/lib`. `duned` must run as the engine's owner.
 - **Tailscale, recommended but optional.** It gives the service a certificate and a tailnet address.
-  Without it `hermeyd` is reachable only from the host itself — enough to verify, not enough to pair
+  Without it `duned` is reachable only from the host itself — enough to verify, not enough to pair
   a phone.
-- **One gateway per `HERMES_HOME`.** Run the engine for this home with `hermes serve --isolated`;
-  `hermeyd --gateway-check` exits `75` if another gateway already owns it.
+- **One gateway per engine home.** Run the engine for this home with `serve --isolated`;
+  `duned --gateway-check` exits `75` if another gateway already owns it.
 - iOS 17+ or macOS 14+.
 - No Apple developer account is needed to *run* it — see [`docs/APPS.md`](docs/APPS.md) for the
   sideload path and its re-signing caveat.
@@ -191,15 +183,17 @@ Read [`SECURITY.md`](SECURITY.md) for the threat model and how to report a probl
 
 | | |
 |---|---|
-| [`docs/PREREQUISITES.md`](docs/PREREQUISITES.md) | What Hermes has to be doing first, then install, publish, pair |
+| [`docs/BRAND.md`](docs/BRAND.md) | The mark in practice: clear space, the four eye states, and what never to draw |
+| [`docs/brand/brand.md`](docs/brand/brand.md) | The brand guide: palette, type, motion, voice, assets |
+| [`docs/PREREQUISITES.md`](docs/PREREQUISITES.md) | What the engine has to be doing first, then install, publish, pair |
 | [`docs/INSTALL.md`](docs/INSTALL.md) | What the installer writes, every flag, uninstall, when the first install fails |
-| [`docs/HERMEYD.md`](docs/HERMEYD.md) | The host service: its contract, its routes, its tests |
+| [`docs/DUNED.md`](docs/DUNED.md) | The host service: its contract, its routes, its tests |
 | [`docs/APPS.md`](docs/APPS.md) | Installing the iOS and macOS builds, first run, avatars, the eight bot states, re-signing |
 | [`docs/PETS.md`](docs/PETS.md) | Desktop pets: the per-bot switch, the balloon, the badge, and what to check when one is missing |
 | [`docs/DESKTOP-PETS.md`](docs/DESKTOP-PETS.md) | The design the pets were built from: window behaviour, decisions, risks |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | The protocol, the components, the state on disk |
 | [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) | Common failures and what each one means |
-| [`docs/SECURITY.md`](docs/SECURITY.md) | Threat model, device model, what hermeyd will not do |
+| [`docs/SECURITY.md`](docs/SECURITY.md) | Threat model, device model, what `duned` will not do |
 | [`docs/CREDENTIALS.md`](docs/CREDENTIALS.md) | Login cards: a secret reaches the page without the bot ever seeing it |
 | [`docs/INTEGRATIONS.md`](docs/INTEGRATIONS.md) | Eight services through your own Composio key, several named accounts each |
 | [`docs/IMPORT-FROM-ANOTHER-PLATFORM.md`](docs/IMPORT-FROM-ANOTHER-PLATFORM.md) | Bringing bots in from another platform |
@@ -207,7 +201,7 @@ Read [`SECURITY.md`](SECURITY.md) for the threat model and how to report a probl
 | [`docs/QA.md`](docs/QA.md) | What is verified, by which test, and what only a build on a device can prove |
 | [`docs/FOR-AGENTS.md`](docs/FOR-AGENTS.md) | The install as a runbook an agent can execute, end to end |
 | [`llms.txt`](llms.txt) | The repo in the flat, machine-readable index format |
-| [`setup/SKILL.md`](setup/SKILL.md) | The same install packaged as a Hermes agent skill |
+| [`setup/SKILL.md`](setup/SKILL.md) | The same install packaged as an agent skill |
 
 ## Development
 
@@ -218,18 +212,22 @@ Everything builds on GitHub-hosted macOS runners, so no local Xcode is required 
 swift build && swift test
 
 # Host service (Rust)
-cd hermeyd && cargo test && cargo build --release
+cd duned && cargo test && cargo build --release
 
 # Generate the Xcode projects (they are never committed)
 brew install xcodegen && xcodegen generate
 
 # Build an app the way CI does
-xcodebuild -skipPackagePluginValidation -project HermesApps.xcodeproj -scheme HermesMac -configuration Release
+xcodebuild -skipPackagePluginValidation -project DuneApps.xcodeproj -scheme DuneMac -configuration Release
 ```
 
-`-skipPackagePluginValidation` is not optional. The `a2ui` package — which `HermesA2UI` builds on —
+`-skipPackagePluginValidation` is not optional. The `a2ui` package — which `DuneA2UI` builds on —
 ships an SPM build-tool plugin, and without the flag xcodebuild stops to ask whether to trust it
 before it compiles anything. A CI run has nobody to answer, so it fails there instead.
+
+The modules are `DuneKit` (protocol and transport), `DuneAppKit` (app state), `DuneVoice`,
+`DuneRender`, `DuneCards`, `DuneConversation`, `DuneAttachment`, `DuneA2UI` and `DuneUI` (the design
+system and the mark); the apps are `DuneMac` and `DuneMobile` against the `DuneApps` package.
 
 ### Versions
 
@@ -237,10 +235,10 @@ Two numbers, moving for different reasons:
 
 - **The apps** are `0.1.<run>` — the marketing version defaults to the CI run number, a dispatch may
   name one, and a release tag is `v0.1.N`.
-- **`hermeyd`** has its own `version` in `hermeyd/Cargo.toml`, released as tag `hermeyd-vX.Y.Z`. It
-  moves only when `hermeyd/src/` or its bundled skills change. A client release does **not** bump it:
+- **`duned`** has its own `version` in `duned/Cargo.toml`, released as tag `duned-vX.Y.Z`. It
+  moves only when `duned/src/` or its bundled skills change. A client release does **not** bump it:
   a host-service number dragged along by app builds says nothing about the service. The CI job that
-  builds `hermeyd` runs `Tools/check_hermeyd_version_bump.py` and refuses a source change that leaves
+  builds `duned` runs `Tools/check_duned_version_bump.py` and refuses a source change that leaves
   the version alone.
 
 CI runs the packages, both apps, the unsigned `.ipa`, the host service's Rust tests and the source

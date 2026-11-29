@@ -37,7 +37,7 @@ later if you have dragged it somewhere and lost it.
 - **Off by default.** Nothing appears until you turn it on for that bot.
 - **Per Mac.** Which pets are on this desk is a property of this desk. It is stored in the app's own
   settings, not on the host, so a second Mac starts with no pets and nothing follows you between them.
-- **They come back at launch.** Quitting Hermey takes the pets away without touching the switches;
+- **They come back at launch.** Quitting Dunebot takes the pets away without touching the switches;
   the next launch puts them back where they were.
 
 ## What it does while you leave it alone
@@ -78,7 +78,7 @@ screen, centred above, below when there is no room above, and beside it on a sho
 
 The pet shows the same unread count the bot list does — the app's own number, not a second tally.
 
-- **A reply lands while Hermey is minimised or hidden and the pet hops** and puts a badge on the
+- **A reply lands while Dunebot is minimised or hidden and the pet hops** and puts a badge on the
   icon's top-right corner: a dot for one turn waiting, the number for more, `9+` past nine. The hop is
   the pet telling you something arrived while you were not looking. If you can see the window, nothing
   hops — you are already reading it.
@@ -104,7 +104,7 @@ The pet shows the same unread count the bot list does — the app's own number, 
 | No pet after switching it on | Check you are looking at the right screen — press **Bring it here** in that bot's settings. macOS only: the pet does not exist on iOS. |
 | The pet is not where you left it | The display it was on is gone or its resolution changed. It is moved onto a visible screen; drag it where you want it and it is remembered again. |
 | A click beside the pet does nothing | By design: only the picture takes clicks, and the clear corners of its square pass the click to the desktop. Click the face. |
-| **Can't reach the host right now.** | The app cannot reach `hermeyd`. Check the Mac is still paired and the host is up — the pet itself keeps drawing. |
+| **Can't reach the host right now.** | The app cannot reach `duned`. Check the Mac is still paired and the host is up — the pet itself keeps drawing. |
 | **Sent — it hasn't answered yet.** | The question reached the bot and it had not answered by the timeout. **Retry** re-sends the same question. |
 | The pet answers but you cannot find the answer later | The pet keeps its last exchange only while it is on screen, and nothing is written to disk. A pet's transcript is not a document. |
 | Two pets, one desk | Fine, and supported: each has its own window, position and question. |
