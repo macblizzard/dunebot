@@ -432,7 +432,7 @@ mod tests {
         fake_process(
             &proc_root,
             4242,
-            &["/opt/hermes/venv/bin/hermes", "gateway", "run", "--force"],
+            &["/opt/dune/venv/bin/dune", "gateway", "run", "--force"],
             Some(&format!("HERMES_HOME={}\0PATH=/usr/bin\0", engine.display())),
             None,
         );
@@ -455,7 +455,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// A full install spells the same process `python -I -m hermes_cli.main gateway run`; argv[0]
+    /// A full install spells the same process `python -I -m dune_agent gateway run`; argv[0]
     /// is not `hermes` at all, and this is the exact shape that double-fires with our deploy.
     #[test]
     fn a_module_style_full_install_gateway_is_recognised() {
@@ -466,10 +466,10 @@ mod tests {
             &proc_root,
             3325432,
             &[
-                "/opt/hermes/venv/bin/python3",
+                "/opt/dune/venv/bin/python3",
                 "-I",
                 "-m",
-                "hermes_cli.main",
+                "dune_agent",
                 "gateway",
                 "run",
             ],
@@ -506,18 +506,18 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// `hermes serve` is the WS surface, not the cron ticker — it must never count as an owner.
+    /// `dune serve` is the WS surface, not the cron ticker — it must never count as an owner.
     #[test]
     fn serve_and_this_process_are_not_owners() {
         let root = scratch("serve");
         let proc_root = root.join("proc");
         let engine = engine_dir(&root);
         let environ = format!("HERMES_HOME={}\0", engine.display());
-        fake_process(&proc_root, 10, &["/usr/bin/hermes", "serve"], Some(&environ), None);
+        fake_process(&proc_root, 10, &["/usr/bin/dune", "serve"], Some(&environ), None);
         fake_process(
             &proc_root,
             11,
-            &["/usr/bin/hermes", "gateway", "run"],
+            &["/usr/bin/dune", "gateway", "run"],
             Some(&environ),
             None,
         );
@@ -542,7 +542,7 @@ mod tests {
         fake_process(
             &proc_root,
             77,
-            &["/opt/hermes/venv/bin/hermes", "gateway", "run", "--force"],
+            &["/opt/dune/venv/bin/dune", "gateway", "run", "--force"],
             None,
             Some(&engine),
         );
@@ -564,7 +564,7 @@ mod tests {
         fake_process(
             &proc_root,
             9,
-            &["/opt/hermes/venv/bin/hermes", "gateway", "run"],
+            &["/opt/dune/venv/bin/dune", "gateway", "run"],
             Some(&format!("HERMES_HOME={}\0", engine.display())),
             None,
         );
@@ -602,7 +602,7 @@ mod tests {
     fn owner(pid: u32, engine: &Path) -> Owner {
         Owner {
             pid,
-            cmdline: "/opt/hermes/venv/bin/hermes gateway run --force".to_string(),
+            cmdline: "/opt/dune/venv/bin/dune gateway run --force".to_string(),
             home: engine.to_path_buf(),
             via: "environ",
         }

@@ -34,6 +34,7 @@ mod transfers;
 mod gateway_guard;
 mod office;
 mod genui;
+mod harness;
 mod history;
 mod host_env;
 mod integrations;
@@ -205,6 +206,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let (home, engine_home) = cli::resolve_paths();
             let target = cli::target(home, engine_home);
             std::process::exit(cli::run_status(&target, json).await);
+        }
+        // The harness gateway runs in the foreground and exits: it binds an ephemeral loopback port for
+        // its own MCP server and never the service's, so it cannot collide with a running `duned`.
+        cli::Command::Harness(command) => {
+            let home = state_home();
+            std::process::exit(harness::run_cli(&home, command).await);
         }
         cli::Command::Serve | cli::Command::GatewayCheck => {}
     }

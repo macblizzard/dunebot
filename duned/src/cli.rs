@@ -30,6 +30,18 @@ pub enum Command {
     GatewayCheck,
     Pair { json: bool, host: Option<String> },
     Status { json: bool },
+    /// The harness gateway: run a coding-agent CLI as a supervised child. Additive — the engine path
+    /// and every other subcommand are unchanged.
+    Harness(HarnessCommand),
+}
+
+/// `duned harness <subcommand>`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HarnessCommand {
+    /// Spawn a driver, negotiate, print what it supports, exit non-zero on failure.
+    Probe { driver: String, json: bool },
+    /// One turn for one bot, events as JSON lines on stdout.
+    Run { bot_id: String, prompt: String, driver: Option<String> },
 }
 
 /// The subcommands `help <topic>` knows. Anything else is a usage error, not a silent full usage dump.
@@ -37,6 +49,7 @@ pub enum Command {
 pub enum Topic {
     Pair,
     Status,
+    Harness,
 }
 
 pub fn usage() -> String {
@@ -49,6 +62,9 @@ USAGE
                                      Mint a pairing code and print the URL to open in the app.
   duned status [--json]            One screen: service, engine (and its auth), token, browser
                                      channel, gateway.
+  duned harness probe <driver>     Spawn a coding-agent CLI over ACP, print what it negotiates.
+  duned harness run BOTID --prompt TEXT
+                                     One turn for one bot; events as JSON lines on stdout.
   duned help [COMMAND]             Print this text (or one command's), then exit.
 
 FLAGS
@@ -56,9 +72,12 @@ FLAGS
   -V, --version                      Print the version and exit.
       --gateway-check                Exit 0 when no other gateway owns the engine home, 75 when one
                                      does. Never spawns or kills a process.
-      --json                         (pair, status) Print the object a script can parse.
+      --json                         (pair, status, harness) Print the object a script can parse.
       --host H                       (pair) Name this host in the pairing URL instead of the value
                                      the service reports (DUNED_PUBLIC_HOST).
+      --prompt TEXT                  (harness run) The turn's user message.
+      --driver ID                    (harness run) Use this harness for the turn instead of the
+                                     one the bot's binding names.
 
 ENVIRONMENT
   DUNED_HOME                       State directory: token, salt, database (default ~/.dune).
@@ -70,6 +89,7 @@ ENVIRONMENT
   DUNED_ENGINE_HOME                Engine home whose profiles, skills and cron store are used.
   DUNED_ENGINE_WS                  Engine WebSocket API (default ws://127.0.0.1:9121/api/ws).
   DUNED_LOCAL_TOKEN_FILE           Override the local CLI token path.
+  DUNE_HARNESS_TURN_TIMEOUT        (harness run) Seconds one turn may take (default 600).
 
 EXAMPLES
   duned pair                       # code + https://<host>/?code=<code>
@@ -131,11 +151,49 @@ ENVIRONMENT
     )
 }
 
+fn harness_usage() -> String {
+    "duned harness — run a coding-agent CLI as a supervised child
+
+USAGE
+  duned harness probe <driver> [--json]
+  duned harness run BOTID --prompt TEXT [--driver ID]
+
+Both commands run in the foreground and print JSON lines on stdout; diagnostics go to stderr.
+
+probe spawns the driver's ACP command (e.g. `opencode acp`), sends `initialize`, prints the protocol
+version, the agent's own capabilities and the authentication methods it advertises, then exits. Exit
+status is 0 only when initialization succeeded — this is the check to run before trusting `run`.
+
+run loads $DUNE_HOME/bots/BOTID/harness/binding.json, starts the loopback MCP host-tool server, spawns
+the harness with that bot's own HOME, opens one ACP session with the MCP server attached (carrying a
+per-turn bearer token), sends the prompt and streams events until the turn ends. It prints one JSON
+object per line: initialized, binding, session, update, permission, notification, turn_done — and
+error {type, code, message} on failure, with a non-zero exit.
+
+  --json        (probe) Print one JSON object instead of the human summary. `run` always prints JSON
+                lines, so the flag is accepted there and changes nothing.
+  --prompt      (run) The user message for this turn. Required.
+  --driver      (run) Override the harness the binding names, for this turn only.
+
+BINDING
+  $DUNE_HOME/bots/BOTID/harness/binding.json
+    {\"harness\": \"opencode\", \"model\": \"provider/model\", \"persona\": \"…\"}
+  A missing file means the default harness (opencode). A harness id that is not in the driver table is
+  an error, never a silent fallback.
+
+ENVIRONMENT
+  DUNED_HOME / DUNE_HOME       State directory; bots live under <home>/bots/BOTID/harness.
+  DUNE_HARNESS_TURN_TIMEOUT    Seconds one turn may run (default 600).
+"
+    .to_string()
+}
+
 pub fn usage_for(topic: Option<Topic>) -> String {
     match topic {
         None => usage(),
         Some(Topic::Pair) => pair_usage(),
         Some(Topic::Status) => status_usage(),
+        Some(Topic::Harness) => harness_usage(),
     }
 }
 
@@ -149,6 +207,8 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
     let mut gateway_check = false;
     let mut json = false;
     let mut host: Option<String> = None;
+    let mut prompt: Option<String> = None;
+    let mut driver_flag: Option<String> = None;
     let mut positional: Vec<String> = Vec::new();
 
     let mut i = 0;
@@ -169,6 +229,27 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             _ if arg.starts_with("--host=") => {
                 host = Some(arg["--host=".len()..].to_string());
             }
+            "--prompt" => {
+                let value = args.get(i + 1).ok_or_else(|| {
+                    "`--prompt` needs a value, e.g. `duned harness run aria --prompt \"list the tests\"`"
+                        .to_string()
+                })?;
+                prompt = Some(value.clone());
+                i += 1;
+            }
+            _ if arg.starts_with("--prompt=") => {
+                prompt = Some(arg["--prompt=".len()..].to_string());
+            }
+            "--driver" => {
+                let value = args.get(i + 1).ok_or_else(|| {
+                    "`--driver` needs a driver id, e.g. `--driver opencode`".to_string()
+                })?;
+                driver_flag = Some(value.clone());
+                i += 1;
+            }
+            _ if arg.starts_with("--driver=") => {
+                driver_flag = Some(arg["--driver=".len()..].to_string());
+            }
             _ if arg.starts_with('-') => {
                 return Err(format!("unknown flag `{arg}`"));
             }
@@ -184,6 +265,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             None | Some("help") => None,
             Some("pair") => Some(Topic::Pair),
             Some("status") => Some(Topic::Status),
+            Some("harness") => Some(Topic::Harness),
             Some(other) => {
                 return Err(format!("unknown command `{other}` (try `duned --help`)"));
             }
@@ -196,6 +278,12 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
 
     let command = match command {
         None => {
+            if prompt.is_some() || driver_flag.is_some() {
+                return Err(
+                    "`--prompt` and `--driver` belong to `duned harness run`, not the service"
+                        .to_string(),
+                );
+            }
             return Ok(if gateway_check { Command::GatewayCheck } else { Command::Serve });
         }
         Some(name) => name,
@@ -213,6 +301,12 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             if gateway_check {
                 return Err("`--gateway-check` is a flag of the service, not of `pair`".to_string());
             }
+            if prompt.is_some() {
+                return Err("`--prompt` belongs to `duned harness run`".to_string());
+            }
+            if driver_flag.is_some() {
+                return Err("`--driver` belongs to `duned harness run`".to_string());
+            }
             Ok(Command::Pair { json, host })
         }
         "status" => {
@@ -228,7 +322,78 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             if gateway_check {
                 return Err("`--gateway-check` is a flag of the service, not of `status`".to_string());
             }
+            if prompt.is_some() {
+                return Err("`--prompt` belongs to `duned harness run`".to_string());
+            }
+            if driver_flag.is_some() {
+                return Err("`--driver` belongs to `duned harness run`".to_string());
+            }
             Ok(Command::Status { json })
+        }
+        "harness" => {
+            if gateway_check {
+                return Err(
+                    "`--gateway-check` is a flag of the service, not of `harness`".to_string()
+                );
+            }
+            if host.is_some() {
+                return Err("`--host` belongs to `duned pair`, not `harness`".to_string());
+            }
+            match positional.get(1).map(String::as_str) {
+                None => Err(
+                    "`duned harness` needs a subcommand: `probe <driver>` or `run BOTID --prompt \"…\"`"
+                        .to_string(),
+                ),
+                Some("probe") => {
+                    let Some(driver) = positional.get(2) else {
+                        return Err(
+                            "`duned harness probe` needs a driver id (try `opencode` or `omp`)"
+                                .to_string(),
+                        );
+                    };
+                    if let Some(extra_arg) = positional.get(3) {
+                        return Err(format!(
+                            "`duned harness probe` takes one driver id (got `{extra_arg}`)"
+                        ));
+                    }
+                    if prompt.is_some() {
+                        return Err("`--prompt` belongs to `duned harness run`, not `probe`".to_string());
+                    }
+                    if driver_flag.is_some() {
+                        return Err(
+                            "`--driver` belongs to `duned harness run`, not `probe`".to_string()
+                        );
+                    }
+                    Ok(Command::Harness(HarnessCommand::Probe { driver: driver.clone(), json }))
+                }
+                Some("run") => {
+                    let Some(bot_id) = positional.get(2) else {
+                        return Err(
+                            "`duned harness run` needs a bot id, e.g. `duned harness run aria --prompt \"…\"`"
+                                .to_string(),
+                        );
+                    };
+                    if let Some(extra_arg) = positional.get(3) {
+                        return Err(format!(
+                            "`duned harness run` takes one bot id (got `{extra_arg}`); pass the message with `--prompt`"
+                        ));
+                    }
+                    let Some(prompt) = prompt else {
+                        return Err(
+                            "`duned harness run` needs `--prompt \"…\"`: there is no interactive prompt"
+                                .to_string(),
+                        );
+                    };
+                    Ok(Command::Harness(HarnessCommand::Run {
+                        bot_id: bot_id.clone(),
+                        prompt,
+                        driver: driver_flag,
+                    }))
+                }
+                Some(other) => Err(format!(
+                    "unknown `harness` subcommand `{other}` (try `probe` or `run`)"
+                )),
+            }
         }
         other => Err(format!("unknown command `{other}` (try `duned --help`)")),
     }

@@ -1,0 +1,1002 @@
+//! A minimal ACP v1 client over a coding-agent child's stdio.
+//!
+//! The harness gateway's whole job is to hold one of these, so this module is deliberately the
+//! smallest thing that can be *correct* rather than a client library:
+//!
+//!   * **Framing is newline-delimited JSON**, not LSP's `Content-Length`. ACP § transports says one
+//!     JSON-RPC message per line on stdin/stdout; a reader that counts bytes would hang on the first
+//!     frame an agent writes without a trailing newline, so every line is parsed and a blank line is
+//!     skipped rather than treated as an empty message.
+//!   * **Correlation is by id, and only by id.** `session/prompt` blocks for the length of a turn
+//!     while `session/update` notifications arrive on the same pipe, so a reader that resolved the
+//!     *next* reply lines to the *oldest* pending request would cross-wire two concurrent calls. Each
+//!     reply is matched to the exact id its own `oneshot` was filed under.
+//!   * **An inbound request is not a reply.** The agent calls *us* with `session/request_permission`
+//!     (and `fs/*`, `terminal/*` — which we never advertise). Those carry both `id` and `method`;
+//!     a parser that only looks for `id` answers them as if the agent had replied, and the agent then
+//!     blocks forever waiting for a result that never comes.
+//!   * **Unknown fields are ignored everywhere.** The schema is versioned and grows: `_meta`,
+//!     `sessionCapabilities`, new `SessionUpdate` variants. A `deny_unknown_fields` on any of these
+//!     structs turns a chatty agent into "protocol error" on the next minor schema release.
+//!
+//! Shutdown is SIGTERM, a grace period, then SIGKILL. The child is spawned `kill_on_drop` as well, so
+//! even a panicking caller does not leave a coding agent re-parented and holding a model socket.
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex as StdMutex};
+use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
+use tokio::process::{Child, Command};
+use tokio::sync::{broadcast, mpsc, oneshot};
+
+/// ACP v1 is protocol version 1. A client asks for it and refuses to speak anything else: everything
+/// below is written against these field names, and a mismatched major version is not a warning.
+pub const PROTOCOL_VERSION: u32 = 1;
+
+// Timeouts are passed in, never defaulted here: `initialize` and `session/new` get 30 s at the call
+// site, and `session/prompt` gets `DUNE_HARNESS_TURN_TIMEOUT` (600 s by default). A constant here would
+// only be a second place to change the rule.
+/// How long SIGTERM gets before SIGKILL.
+pub const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
+/// How long already-queued frames get before the writer is cut. Short on purpose: the reader task
+/// holds a sender of its own (it answers inbound requests), so waiting for the queue to *close*
+/// would wait for the child to exit — which waits for the pipe we have not closed yet. Five seconds
+/// of that on every turn is the kind of stall that reads as "the gateway is slow".
+pub const WRITER_DRAIN: Duration = Duration::from_millis(500);
+
+/// One open ACP connection: a child process (or, in tests, an in-memory duplex) plus the two tasks
+/// that pump it. Cheap to share behind `Arc`; all methods take `&self`.
+pub struct AcpClient {
+    next_id: AtomicU64,
+    /// Serialized frames queued for the writer task. Unbounded on purpose: a bounded channel would
+    /// make `notify` awaitable, and a notification that blocks the event loop is how a cancel is
+    /// missed.
+    out: mpsc::UnboundedSender<String>,
+    pending: Arc<StdMutex<HashMap<u64, oneshot::Sender<Reply>>>>,
+    events: broadcast::Sender<Event>,
+    closed: Arc<AtomicBool>,
+    child: Arc<StdMutex<Option<Child>>>,
+    /// Last few stderr lines, for an error message that names what the child said.
+    stderr_tail: Arc<StdMutex<Vec<String>>>,
+    writer: tokio::task::JoinHandle<()>,
+    reader: tokio::task::JoinHandle<()>,
+}
+
+/// A reply to one of our requests: the result, or the agent's JSON-RPC error kept whole.
+pub type Reply = Result<Value, RpcError>;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RpcError {
+    #[serde(default)]
+    pub code: i64,
+    #[serde(default)]
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<Value>,
+}
+
+impl std::fmt::Display for RpcError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.message.is_empty() {
+            write!(f, "JSON-RPC error {}", self.code)
+        } else {
+            write!(f, "{} (code {})", self.message, self.code)
+        }
+    }
+}
+
+#[derive(Debug)]
+pub enum AcpError {
+    Io(String),
+    Timeout { method: String, after: Duration },
+    Closed,
+    Rpc { method: String, error: RpcError },
+    Protocol(String),
+}
+
+impl std::fmt::Display for AcpError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AcpError::Io(m) => write!(f, "acp io: {m}"),
+            AcpError::Timeout { method, after } => {
+                write!(f, "acp timeout: `{method}` did not answer within {}s", after.as_secs())
+            }
+            AcpError::Closed => write!(f, "acp: the agent closed its pipe"),
+            AcpError::Rpc { method, error } => write!(f, "acp: `{method}` failed: {error}"),
+            AcpError::Protocol(m) => write!(f, "acp protocol: {m}"),
+        }
+    }
+}
+
+impl std::error::Error for AcpError {}
+
+// ---------------------------------------------------------------------------------------------
+// Wire types. Every struct is `default`-tolerant and ignores unknown fields (serde's default), so a
+// newer schema — new capability flags, new update kinds — parses instead of failing.
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PromptCapabilities {
+    pub image: bool,
+    pub audio: bool,
+    pub embedded_context: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct McpCapabilities {
+    pub http: bool,
+    pub sse: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AgentCapabilities {
+    pub load_session: bool,
+    pub prompt_capabilities: PromptCapabilities,
+    pub mcp_capabilities: McpCapabilities,
+    /// Kept as raw JSON: `sessionCapabilities` grew during v1 (`list`, `delete`, `resume`, `close`,
+    /// `systemPrompt`), and pinning it to a struct here would only mean a second deserializer to keep
+    /// in step. The gateway reads the flags it needs through the helpers below.
+    #[serde(default)]
+    pub session_capabilities: Value,
+}
+
+impl AgentCapabilities {
+    /// Whether `session/new` accepts a `systemPrompt`. ACP forbids sending it otherwise, so this is a
+    /// gate, not a preference: a persona sent to an agent that does not advertise it is ignored at
+    /// best and a validation error at worst.
+    pub fn accepts_system_prompt(&self) -> bool {
+        self.session_capabilities
+            .get("systemPrompt")
+            .map(|v| !v.is_null())
+            .unwrap_or(false)
+    }
+
+    pub fn supports_mcp_http(&self) -> bool {
+        self.mcp_capabilities.http
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AgentInfo {
+    pub name: String,
+    pub version: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AuthMethod {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct InitializeResult {
+    pub protocol_version: u32,
+    pub agent_capabilities: AgentCapabilities,
+    pub auth_methods: Vec<AuthMethod>,
+    pub agent_info: Option<AgentInfo>,
+}
+
+impl Default for InitializeResult {
+    fn default() -> Self {
+        Self {
+            protocol_version: PROTOCOL_VERSION,
+            agent_capabilities: AgentCapabilities::default(),
+            auth_methods: Vec::new(),
+            agent_info: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SessionUpdate {
+    #[serde(rename = "sessionUpdate")]
+    pub kind: String,
+    #[serde(default)]
+    pub content: Option<Value>,
+    /// Everything, so a consumer can read fields we do not model (tool call status, plan entries)
+    /// without this module knowing about them.
+    #[serde(flatten)]
+    pub raw: serde_json::Map<String, Value>,
+}
+
+impl SessionUpdate {
+    /// The text of a `*_message_chunk` / `*_thought_chunk`, if this update is one.
+    pub fn text(&self) -> Option<&str> {
+        self.content
+            .as_ref()
+            .filter(|c| c.get("type").and_then(Value::as_str) == Some("text"))
+            .and_then(|c| c.get("text"))
+            .and_then(Value::as_str)
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ToolCallRef {
+    pub tool_call_id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub status: String,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PermissionOption {
+    pub option_id: String,
+    #[serde(default)]
+    pub name: String,
+    /// `allow_once` | `allow_always` | `reject_once` | `reject_always`, per schema. Kept as a string
+    /// because a fifth kind in a later schema must not fail the parse.
+    #[serde(default)]
+    pub kind: String,
+}
+
+impl PermissionOption {
+    pub fn allows(&self) -> bool {
+        self.kind.starts_with("allow")
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct PermissionRequest {
+    pub session_id: String,
+    pub tool_call: ToolCallRef,
+    pub options: Vec<PermissionOption>,
+}
+
+impl PermissionRequest {
+    /// The option a headless gateway picks when nobody is watching: the narrowest allow, else cancel.
+    /// `allow_once` is preferred over `allow_always` so an unattended turn does not widen a bot's
+    /// permissions for every later turn.
+    pub fn default_option(&self) -> Option<&PermissionOption> {
+        self.options
+            .iter()
+            .find(|o| o.kind == "allow_once")
+            .or_else(|| self.options.iter().find(|o| o.allows()))
+    }
+}
+
+/// What a client sees from the agent. `Permission` carries the request's own JSON-RPC id so a UI can
+/// answer *that* request, and only that one.
+#[derive(Debug, Clone)]
+pub enum Event {
+    Update { session_id: String, update: SessionUpdate },
+    Permission { id: Value, request: PermissionRequest },
+    Notification { method: String, params: Value },
+    Closed { reason: String },
+}
+
+/// One parsed line, with no I/O — the unit tests for framing and correlation run on this.
+#[derive(Debug, Clone)]
+pub enum Routed {
+    Reply { id: u64, result: Reply },
+    Request { id: Value, method: String, params: Value },
+    Notification { method: String, params: Value },
+    /// A line that is not JSON-RPC we understand. Agents do print banners on stdout by mistake; a
+    /// single junk line must not take the connection down.
+    Ignored(String),
+}
+
+/// Route one line of the child's stdout.
+pub fn route_line(line: &str) -> Routed {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return Routed::Ignored(String::new());
+    }
+    let value: Value = match serde_json::from_str(trimmed) {
+        Ok(value) => value,
+        Err(_) => return Routed::Ignored(trimmed.to_string()),
+    };
+    let object = match value.as_object() {
+        Some(object) => object,
+        None => return Routed::Ignored(trimmed.to_string()),
+    };
+    let id = object.get("id").cloned().filter(|v| !v.is_null());
+    let method = object.get("method").and_then(Value::as_str).map(str::to_string);
+    let params = object.get("params").cloned().unwrap_or(Value::Null);
+
+    match (id, method) {
+        (Some(id), Some(method)) => Routed::Request { id, method, params },
+        (Some(id), None) => {
+            let id = match id.as_u64() {
+                Some(id) => id,
+                // An id we never issued (or a string id from a different client). There is nothing to
+                // resolve; dropping it is the only safe answer.
+                None => return Routed::Ignored(trimmed.to_string()),
+            };
+            let result = match object.get("error") {
+                Some(error) if !error.is_null() => Err(serde_json::from_value(error.clone())
+                    .unwrap_or_else(|_| RpcError { code: 0, message: error.to_string(), data: None })),
+                _ => Ok(object.get("result").cloned().unwrap_or(Value::Null)),
+            };
+            Routed::Reply { id, result }
+        }
+        (None, Some(method)) => Routed::Notification { method, params },
+        (None, None) => Routed::Ignored(trimmed.to_string()),
+    }
+}
+
+impl AcpClient {
+    /// Spawn `program args…` with `env` and `cwd`, and speak ACP over its stdio.
+    pub fn spawn(
+        program: &str,
+        args: &[String],
+        env: &[(String, String)],
+        cwd: &Path,
+    ) -> Result<Self, AcpError> {
+        let mut command = Command::new(program);
+        command
+            .args(args)
+            .envs(env.iter().map(|(k, v)| (k.clone(), v.clone())))
+            .current_dir(cwd)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            // Stderr is drained, not parsed: an agent's logs go to stderr, and a full pipe would
+            // block the agent mid-turn. The tail is kept for error messages (`stderr_tail`).
+            .kill_on_drop(true);
+        let mut child = command
+            .spawn()
+            .map_err(|e| AcpError::Io(format!("spawn `{program}`: {e}")))?;
+        let stdin = child.stdin.take().ok_or(AcpError::Closed)?;
+        let stdout = child.stdout.take().ok_or(AcpError::Closed)?;
+        let stderr = child.stderr.take();
+        let client = Self::from_parts(stdin, stdout);
+        let tail = Arc::clone(&client.stderr_tail);
+        if let Some(stderr) = stderr {
+            tokio::spawn(async move {
+                let mut lines = BufReader::new(stderr).lines();
+                while let Ok(Some(line)) = lines.next_line().await {
+                    let mut tail = tail.lock().unwrap();
+                    if tail.len() >= STDERR_TAIL {
+                        tail.remove(0);
+                    }
+                    // Never the token, never the prompt: the harness binds no secret to the child's
+                    // environment, and the MCP token reaches it only in the session/new params.
+                    tail.push(line);
+                }
+            });
+        }
+        *client.child.lock().unwrap() = Some(child);
+        Ok(client)
+    }
+
+    /// Build a client over any reader/writer pair — the in-memory duplex used by the unit tests, or a
+    /// transport someone else opened.
+    pub fn from_parts<W, R>(writer: W, reader: R) -> Self
+    where
+        W: AsyncWrite + Send + Unpin + 'static,
+        R: AsyncRead + Send + Unpin + 'static,
+    {
+        let (out, mut out_rx) = mpsc::unbounded_channel::<String>();
+        let (events, _) = broadcast::channel::<Event>(256);
+        let pending: Arc<StdMutex<HashMap<u64, oneshot::Sender<Reply>>>> =
+            Arc::new(StdMutex::new(HashMap::new()));
+        let closed = Arc::new(AtomicBool::new(false));
+
+        let writer_task = tokio::spawn(async move {
+            let mut writer = writer;
+            while let Some(line) = out_rx.recv().await {
+                if writer.write_all(format!("{line}\n").as_bytes()).await.is_err() {
+                    break;
+                }
+                if writer.flush().await.is_err() {
+                    break;
+                }
+            }
+            // Dropping `writer` closes the child's stdin, which is how a well-behaved CLI learns to
+            // exit without needing the signal.
+            let _ = writer.shutdown().await;
+        });
+
+        let reader_task = {
+            let pending = Arc::clone(&pending);
+            let events = events.clone();
+            let closed = Arc::clone(&closed);
+            // The reader needs its own way to answer an inbound request: a malformed permission
+            // request, or a method we never advertised, must still get a JSON-RPC reply or the agent
+            // waits forever. It borrows the same outbound queue the writer drains.
+            let out = out.clone();
+            tokio::spawn(async move {
+                let mut lines = BufReader::new(reader).lines();
+                loop {
+                    match lines.next_line().await {
+                        Ok(Some(line)) => {
+                            if line.trim().is_empty() {
+                                continue;
+                            }
+                            match route_line(&line) {
+                                Routed::Reply { id, result } => {
+                                    if let Some(tx) = pending.lock().unwrap().remove(&id) {
+                                        let _ = tx.send(result);
+                                    }
+                                }
+                                Routed::Request { id, method, params } => {
+                                    if method == "session/request_permission" {
+                                        match serde_json::from_value::<PermissionRequest>(params) {
+                                            Ok(request) => {
+                                                let _ = events.send(Event::Permission { id, request });
+                                            }
+                                            Err(e) => {
+                                                // Unanswerable: release the agent instead of leaving
+                                                // it blocked on a result nobody will send.
+                                                eprintln!(
+                                                    "harness: malformed permission request ({e}); \
+                                                     answering cancelled"
+                                                );
+                                                let frame = json!({"jsonrpc": "2.0", "id": id,
+                                                    "result": {"outcome": {"outcome": "cancelled"}}});
+                                                let _ = out.send(frame.to_string());
+                                            }
+                                        }
+                                    } else {
+                                        // We advertise no fs/terminal/elicitation capability, so the
+                                        // only correct answer is "method not found" — immediately.
+                                        eprintln!("harness: agent called unadvertised `{method}`");
+                                        let frame = json!({"jsonrpc": "2.0", "id": id, "error": {
+                                            "code": -32601, "message": format!("`{method}` is not supported by this client")
+                                        }});
+                                        let _ = out.send(frame.to_string());
+                                    }
+                                }
+                                Routed::Notification { method, params } => {
+                                    if method == "session/update" {
+                                        let session_id = params
+                                            .get("sessionId")
+                                            .and_then(Value::as_str)
+                                            .unwrap_or_default()
+                                            .to_string();
+                                        match params
+                                            .get("update")
+                                            .cloned()
+                                            .map(serde_json::from_value::<SessionUpdate>)
+                                        {
+                                            Some(Ok(update)) => {
+                                                let _ = events.send(Event::Update { session_id, update });
+                                            }
+                                            Some(Err(e)) => eprintln!(
+                                                "harness: unparsable session/update (ignored): {e}"
+                                            ),
+                                            None => {}
+                                        }
+                                    } else if !method.starts_with("$/") {
+                                        let _ = events.send(Event::Notification { method, params });
+                                    }
+                                }
+                                Routed::Ignored(line) => {
+                                    if !line.is_empty() {
+                                        eprintln!("harness: non-protocol line from agent: {line}");
+                                    }
+                                }
+                            }
+                        }
+                        Ok(None) => break,
+                        Err(e) => {
+                            eprintln!("harness: read error from agent: {e}");
+                            break;
+                        }
+                    }
+                }
+                closed.store(true, Ordering::SeqCst);
+                // Drop every waiter rather than let them hit their own timeouts: a closed pipe is a
+                // fact, and saying so immediately is one fewer 60-second stall. Dropping the sender
+                // (instead of answering with an invented error) makes `call` report `Closed`, which is
+                // what happened — not a refusal from a method the agent never ran.
+                drop(pending.lock().unwrap().drain().collect::<Vec<_>>());
+                let _ = events.send(Event::Closed {
+                    reason: "agent exited or closed stdout".to_string(),
+                });
+            })
+        };
+
+        Self {
+            next_id: AtomicU64::new(1),
+            out,
+            pending,
+            events,
+            closed,
+            child: Arc::new(StdMutex::new(None)),
+            stderr_tail: Arc::new(StdMutex::new(Vec::new())),
+            writer: writer_task,
+            reader: reader_task,
+        }
+    }
+
+    pub fn events(&self) -> broadcast::Receiver<Event> {
+        self.events.subscribe()
+    }
+
+    pub fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::SeqCst)
+    }
+
+    /// The last few stderr lines, for an error message that says what the child complained about.
+    pub fn stderr_tail(&self) -> Vec<String> {
+        self.stderr_tail.lock().unwrap().clone()
+    }
+
+    fn send(&self, frame: Value) -> Result<(), AcpError> {
+        if self.closed.load(Ordering::SeqCst) {
+            return Err(AcpError::Closed);
+        }
+        self.out
+            .send(frame.to_string())
+            .map_err(|_| AcpError::Closed)
+    }
+
+    /// Send a request and wait for *its* reply. The id is allocated before the frame is written, so a
+    /// reply that lands before the writer task has even flushed still finds its slot.
+    pub async fn call(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, AcpError> {
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        let (tx, rx) = oneshot::channel();
+        self.pending.lock().unwrap().insert(id, tx);
+        self.send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))?;
+        match tokio::time::timeout(timeout, rx).await {
+            Ok(Ok(Ok(value))) => Ok(value),
+            Ok(Ok(Err(error))) => Err(AcpError::Rpc { method: method.to_string(), error }),
+            // The sender was dropped: the reader task gave up on the whole connection.
+            Ok(Err(_)) => Err(AcpError::Closed),
+            Err(_) => {
+                self.pending.lock().unwrap().remove(&id);
+                Err(AcpError::Timeout { method: method.to_string(), after: timeout })
+            }
+        }
+    }
+
+    /// A JSON-RPC notification: no id, no reply, not even an error if the agent dislikes it.
+    pub fn notify(&self, method: &str, params: Value) -> Result<(), AcpError> {
+        self.send(json!({"jsonrpc": "2.0", "method": method, "params": params}))
+    }
+
+    pub fn initialize(&self, timeout: Duration) -> impl std::future::Future<Output = Result<InitializeResult, AcpError>> + '_ {
+        let params = json!({
+            "protocolVersion": PROTOCOL_VERSION,
+            "clientCapabilities": {
+                // The gateway serves no fs/terminal to the agent: the agent has its own file tools,
+                // and claiming these would oblige us to answer requests we do not implement.
+                "fs": {"readTextFile": false, "writeTextFile": false},
+                "terminal": false
+            },
+            "clientInfo": {"name": "duned", "version": crate::VERSION}
+        });
+        async move {
+            let value = self.call("initialize", params, timeout).await?;
+            let parsed: InitializeResult = serde_json::from_value(value)
+                .map_err(|e| AcpError::Protocol(format!("initialize result: {e}")))?;
+            Ok(parsed)
+        }
+    }
+
+    /// `session/new`. `mcp_servers` is the ACP `McpServer` array — for us exactly one HTTP entry
+    /// carrying the turn's bearer token.
+    pub async fn session_new(
+        &self,
+        cwd: &Path,
+        mcp_servers: Value,
+        system_prompt: Option<&str>,
+        timeout: Duration,
+    ) -> Result<String, AcpError> {
+        let mut params = json!({
+            "cwd": cwd.to_string_lossy(),
+            "mcpServers": mcp_servers,
+        });
+        if let Some(prompt) = system_prompt.filter(|p| !p.trim().is_empty()) {
+            params["systemPrompt"] = json!({"mode": "append", "content": prompt});
+        }
+        let value = self.call("session/new", params, timeout).await?;
+        value
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .ok_or_else(|| AcpError::Protocol("session/new returned no sessionId".to_string()))
+    }
+
+    /// One turn. Resolves with the agent's `stopReason`; updates arrive on [`AcpClient::events`]
+    /// while this is pending.
+    pub async fn session_prompt(
+        &self,
+        session_id: &str,
+        text: &str,
+        timeout: Duration,
+    ) -> Result<String, AcpError> {
+        let value = self
+            .call(
+                "session/prompt",
+                json!({
+                    "sessionId": session_id,
+                    "prompt": [{"type": "text", "text": text}]
+                }),
+                timeout,
+            )
+            .await?;
+        Ok(value
+            .get("stopReason")
+            .and_then(Value::as_str)
+            .unwrap_or("end_turn")
+            .to_string())
+    }
+
+    /// `session/cancel` is a notification in ACP v1 — there is no reply to wait for. The agent must
+    /// answer the in-flight `session/prompt` with `stopReason: "cancelled"`.
+    pub fn session_cancel(&self, session_id: &str) -> Result<(), AcpError> {
+        self.notify("session/cancel", json!({"sessionId": session_id}))
+    }
+
+    /// Answer one inbound permission request. `option_id: None` means "cancelled", which ACP also
+    /// requires for every pending request that a cancel overtakes.
+    pub fn answer_permission(&self, id: &Value, option_id: Option<&str>) -> Result<(), AcpError> {
+        let outcome = match option_id {
+            Some(option) => json!({"outcome": "selected", "optionId": option}),
+            None => json!({"outcome": "cancelled"}),
+        };
+        self.send(json!({"jsonrpc": "2.0", "id": id, "result": {"outcome": outcome}}))
+    }
+
+    /// SIGTERM, grace, SIGKILL. Closing stdin first is what makes the graceful path actually
+    /// graceful: most CLIs exit on EOF without needing the signal at all.
+    pub async fn shutdown(self) -> Result<(), AcpError> {
+        // Dropping the queue is how the writer task learns to finish; when it finishes it drops the
+        // child's stdin, which is the EOF a well-behaved CLI exits on. The rest of `self` (pending
+        // waiters, event channel) is dropped with the `..`.
+        let AcpClient { out, child, mut writer, reader, .. } = self;
+        drop(out);
+        if tokio::time::timeout(WRITER_DRAIN, &mut writer).await.is_err() {
+            // Aborting drops the child's stdin, which is the EOF that lets it exit — see
+            // `WRITER_DRAIN` for why waiting any longer is wrong rather than merely slow.
+            writer.abort();
+        }
+
+        let child = child.lock().unwrap().take();
+        if let Some(mut child) = child {
+            #[cfg(unix)]
+            if let Some(pid) = child.id() {
+                // SIGTERM asks; SIGKILL below is the answer when asking is ignored.
+                unsafe {
+                    libc::kill(pid as libc::pid_t, libc::SIGTERM);
+                }
+            }
+            if tokio::time::timeout(SHUTDOWN_GRACE, child.wait()).await.is_err() {
+                let _ = child.start_kill();
+                let _ = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;
+            }
+            let _ = tokio::time::timeout(Duration::from_secs(1), reader).await;
+        } else {
+            // In-memory transport: nothing to signal, just let the tasks finish.
+            reader.abort();
+        }
+        Ok(())
+    }
+}
+
+/// How many stderr lines are kept for diagnostics. Bounded because an agent can log for a long time.
+const STDERR_TAIL: usize = 40;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_reply_is_matched_to_its_own_id_not_arrival_order() {
+        // The failure this forbids: two calls in flight, replies arriving in the other order, and a
+        // reader that hands the first reply to the first waiter. Bot A would read bot B's answer.
+        let first = route_line(r#"{"jsonrpc":"2.0","id":7,"result":{"sessionId":"s-7"}}"#);
+        let second = route_line(r#"{"jsonrpc":"2.0","id":3,"result":{"sessionId":"s-3"}}"#);
+        match first {
+            Routed::Reply { id, result } => {
+                assert_eq!(id, 7);
+                assert_eq!(result.unwrap()["sessionId"], "s-7");
+            }
+            other => panic!("{other:?}"),
+        }
+        match second {
+            Routed::Reply { id, .. } => assert_eq!(id, 3),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_inbound_request_is_not_a_reply() {
+        let routed = route_line(
+            r#"{"jsonrpc":"2.0","id":11,"method":"session/request_permission","params":{"sessionId":"s","toolCall":{"toolCallId":"t"},"options":[]}}"#,
+        );
+        match routed {
+            Routed::Request { id, method, .. } => {
+                assert_eq!(id, json!(11));
+                assert_eq!(method, "session/request_permission");
+            }
+            other => panic!("permission request was read as {other:?}"),
+        }
+    }
+
+    #[test]
+    fn notifications_route_without_an_id() {
+        match route_line(
+            r#"{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"hi"}}}}"#,
+        ) {
+            Routed::Notification { method, params } => {
+                assert_eq!(method, "session/update");
+                let update: SessionUpdate =
+                    serde_json::from_value(params["update"].clone()).expect("update");
+                assert_eq!(update.kind, "agent_message_chunk");
+                assert_eq!(update.text(), Some("hi"));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_junk_line_does_not_take_the_connection_down() {
+        assert!(matches!(route_line("opencode v2.4.2 starting"), Routed::Ignored(_)));
+        assert!(matches!(route_line(""), Routed::Ignored(_)));
+        assert!(matches!(route_line("[1,2,3]"), Routed::Ignored(_)));
+        assert!(matches!(route_line("null"), Routed::Ignored(_)));
+        // A numeric id this client never issued is shaped like a reply (the router does not know which
+        // ids are live); the reader finds no waiter for it and drops it. A string id is not ours at
+        // all, so it never becomes a reply.
+        assert!(matches!(
+            route_line(r#"{"jsonrpc":"2.0","id":9999,"result":{}}"#),
+            Routed::Reply { id: 9999, .. }
+        ));
+        assert!(matches!(
+            route_line(r#"{"jsonrpc":"2.0","id":"abc","result":{}}"#),
+            Routed::Ignored(_)
+        ));
+    }
+
+    #[test]
+    fn an_error_reply_keeps_the_agents_code() {
+        match route_line(r#"{"jsonrpc":"2.0","id":2,"error":{"code":-32601,"message":"nope"}}"#) {
+            Routed::Reply { id, result } => {
+                assert_eq!(id, 2);
+                let error = result.expect_err("an error reply is an Err");
+                assert_eq!(error.code, -32601);
+                assert_eq!(error.message, "nope");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn initialize_parses_with_unknown_fields_and_missing_optionals() {
+        // Written as a *newer* agent would: a capability we do not model, a `_meta`, a session
+        // capability tree, no `authMethods`.
+        let raw = json!({
+            "protocolVersion": 1,
+            "agentCapabilities": {
+                "loadSession": true,
+                "promptCapabilities": {"image": true, "audio": false, "embeddedContext": false},
+                "mcpCapabilities": {"http": true, "sse": false},
+                "sessionCapabilities": {"list": {}, "systemPrompt": {"override": {}}},
+                "auth": {"logout": {}},
+                "somethingNew": {"nested": true}
+            },
+            "agentInfo": {"name": "opencode", "version": "2.4.2", "buildId": "x"},
+            "_meta": {"vendor": "x"}
+        });
+        let parsed: InitializeResult = serde_json::from_value(raw).expect("tolerant parse");
+        assert_eq!(parsed.protocol_version, 1);
+        assert!(parsed.agent_capabilities.load_session);
+        assert!(parsed.agent_capabilities.prompt_capabilities.image);
+        assert!(parsed.agent_capabilities.supports_mcp_http());
+        assert!(parsed.agent_capabilities.accepts_system_prompt());
+        assert_eq!(parsed.agent_info.map(|i| i.name), Some("opencode".to_string()));
+        assert!(parsed.auth_methods.is_empty());
+    }
+
+    #[test]
+    fn an_empty_initialize_result_is_still_an_initialize_result() {
+        let parsed: InitializeResult = serde_json::from_value(json!({})).expect("defaults");
+        assert_eq!(parsed.protocol_version, PROTOCOL_VERSION);
+        assert!(!parsed.agent_capabilities.load_session);
+        assert!(!parsed.agent_capabilities.accepts_system_prompt());
+    }
+
+    #[test]
+    fn an_unmodelled_session_update_variant_still_parses() {
+        let update: SessionUpdate = serde_json::from_value(json!({
+            "sessionUpdate": "some_future_update",
+            "whatever": [1, 2, 3]
+        }))
+        .expect("unknown variant");
+        assert_eq!(update.kind, "some_future_update");
+        assert!(update.text().is_none());
+    }
+
+    #[test]
+    fn the_headless_permission_choice_is_the_narrowest_allow() {
+        let request = PermissionRequest {
+            options: vec![
+                PermissionOption { option_id: "always".into(), name: "Always".into(), kind: "allow_always".into() },
+                PermissionOption { option_id: "once".into(), name: "Once".into(), kind: "allow_once".into() },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(request.default_option().map(|o| o.option_id.as_str()), Some("once"));
+        let deny_only = PermissionRequest {
+            options: vec![PermissionOption {
+                option_id: "no".into(),
+                name: "No".into(),
+                kind: "reject_once".into(),
+            }],
+            ..Default::default()
+        };
+        assert!(deny_only.default_option().is_none());
+    }
+
+    /// The real pipe: two requests in flight, replies in reverse order, each waiter gets its own.
+    #[tokio::test]
+    async fn two_calls_in_flight_get_their_own_replies_over_a_real_pipe() {
+        let (client_side, agent_side) = tokio::io::duplex(64 * 1024);
+        let (cr, cw) = tokio::io::split(client_side);
+        let client = Arc::new(AcpClient::from_parts(cw, cr));
+
+        let (ar, aw) = tokio::io::split(agent_side);
+        let agent = tokio::spawn(async move {
+            let mut lines = BufReader::new(ar).lines();
+            let mut seen = Vec::new();
+            for _ in 0..2 {
+                let line = lines.next_line().await.expect("read").expect("a frame");
+                let value: Value = serde_json::from_str(&line).expect("json");
+                seen.push(value["id"].as_u64().expect("numeric id"));
+            }
+            // Reverse order on purpose.
+            let mut writer = aw;
+            for id in seen.iter().rev() {
+                let frame = json!({"jsonrpc": "2.0", "id": id, "result": {"echo": id}});
+                writer
+                    .write_all(format!("{frame}\n").as_bytes())
+                    .await
+                    .expect("write");
+            }
+            writer.flush().await.expect("flush");
+        });
+
+        let a = client.call("session/new", json!({}), Duration::from_secs(5));
+        let b = client.call("session/prompt", json!({}), Duration::from_secs(5));
+        let (first, second) = tokio::join!(a, b);
+        assert_eq!(first.expect("first")["echo"], 1);
+        assert_eq!(second.expect("second")["echo"], 2);
+        agent.await.expect("agent task");
+    }
+
+    #[tokio::test]
+    async fn a_silent_agent_produces_a_timeout_and_not_a_hang() {
+        let (client_side, _agent_side) = tokio::io::duplex(4096);
+        let (cr, cw) = tokio::io::split(client_side);
+        let client = AcpClient::from_parts(cw, cr);
+        // Hold the agent side open so this is a timeout, not an EOF.
+        let started = std::time::Instant::now();
+        let result = client
+            .call("initialize", json!({}), Duration::from_millis(120))
+            .await;
+        match result {
+            Err(AcpError::Timeout { method, .. }) => assert_eq!(method, "initialize"),
+            other => panic!("expected a timeout, got {other:?}"),
+        }
+        assert!(started.elapsed() < Duration::from_secs(2));
+        // And the slot is gone: nothing leaks into a later reply's correlation.
+        assert!(client.pending.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_closed_pipe_fails_waiters_immediately() {
+        let (client_side, agent_side) = tokio::io::duplex(4096);
+        let (cr, cw) = tokio::io::split(client_side);
+        let client = AcpClient::from_parts(cw, cr);
+        drop(agent_side);
+        let result = client
+            .call("session/new", json!({}), Duration::from_secs(30))
+            .await;
+        assert!(matches!(result, Err(AcpError::Closed)), "got {result:?}");
+        assert!(client.is_closed());
+    }
+
+    #[tokio::test]
+    async fn a_permission_request_reaches_a_subscriber_with_its_id() {
+        let (client_side, agent_side) = tokio::io::duplex(64 * 1024);
+        let (cr, cw) = tokio::io::split(client_side);
+        let client = AcpClient::from_parts(cw, cr);
+        let mut events = client.events();
+
+        let (ar, mut aw) = tokio::io::split(agent_side);
+        let frame = json!({
+            "jsonrpc": "2.0", "id": 42, "method": "session/request_permission",
+            "params": {"sessionId": "s1", "toolCall": {"toolCallId": "t1", "title": "write"},
+                       "options": [{"optionId": "ok", "name": "Allow", "kind": "allow_once"}]}
+        });
+        aw.write_all(format!("{frame}\n").as_bytes()).await.expect("write");
+        aw.flush().await.expect("flush");
+
+        let event = tokio::time::timeout(Duration::from_secs(5), events.recv())
+            .await
+            .expect("an event")
+            .expect("recv");
+        match event {
+            Event::Permission { id, request } => {
+                assert_eq!(id, json!(42));
+                assert_eq!(request.tool_call.tool_call_id, "t1");
+                assert_eq!(request.default_option().map(|o| o.option_id.as_str()), Some("ok"));
+            }
+            other => panic!("{other:?}"),
+        }
+        drop(ar);
+    }
+
+    #[tokio::test]
+    async fn answering_a_permission_writes_the_schema_shape() {
+        let (client_side, agent_side) = tokio::io::duplex(64 * 1024);
+        let (cr, cw) = tokio::io::split(client_side);
+        let client = AcpClient::from_parts(cw, cr);
+        let (ar, _aw) = tokio::io::split(agent_side);
+        client.answer_permission(&json!(42), Some("ok")).expect("send");
+        client.answer_permission(&json!(43), None).expect("send");
+        let mut lines = BufReader::new(ar).lines();
+        let first: Value = serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+        assert_eq!(first["id"], 42);
+        assert_eq!(first["result"]["outcome"]["outcome"], "selected");
+        assert_eq!(first["result"]["outcome"]["optionId"], "ok");
+        let second: Value = serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+        assert_eq!(second["result"]["outcome"]["outcome"], "cancelled");
+    }
+
+    #[tokio::test]
+    async fn session_new_sends_the_system_prompt_only_when_asked() {
+        let (client_side, agent_side) = tokio::io::duplex(64 * 1024);
+        let (cr, cw) = tokio::io::split(client_side);
+        let client = AcpClient::from_parts(cw, cr);
+        let (ar, aw) = tokio::io::split(agent_side);
+        let seen = Arc::new(StdMutex::new(Vec::<Value>::new()));
+        let captured = Arc::clone(&seen);
+        let agent = tokio::spawn(async move {
+            let mut lines = BufReader::new(ar).lines();
+            let mut writer = aw;
+            // Answer each frame as it arrives. Collecting both first would deadlock: both calls are
+            // made sequentially below, so the second frame does not exist until the first is answered.
+            for _ in 0..2 {
+                let line = lines.next_line().await.unwrap().unwrap();
+                let frame: Value = serde_json::from_str(&line).unwrap();
+                captured.lock().unwrap().push(frame.clone());
+                let id = frame["id"].as_u64().expect("numeric id");
+                let reply = json!({"jsonrpc":"2.0","id":id,"result":{"sessionId":format!("s{id}")}});
+                writer.write_all(format!("{reply}\n").as_bytes()).await.unwrap();
+                writer.flush().await.unwrap();
+            }
+        });
+        let plain = client
+            .session_new(Path::new("/tmp"), json!([]), None, Duration::from_secs(5))
+            .await
+            .expect("session");
+        assert_eq!(plain, "s1");
+        let prompted = client
+            .session_new(Path::new("/tmp"), json!([]), Some("be terse"), Duration::from_secs(5))
+            .await
+            .expect("session");
+        assert_eq!(prompted, "s2");
+        agent.await.unwrap();
+        let frames = seen.lock().unwrap();
+        assert!(frames[0]["params"].get("systemPrompt").is_none());
+        assert_eq!(frames[1]["params"]["systemPrompt"]["content"], "be terse");
+        assert_eq!(frames[1]["params"]["cwd"], "/tmp");
+    }
+}

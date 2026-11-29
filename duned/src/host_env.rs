@@ -148,17 +148,17 @@ mod tests {
     fn dune_home_wins_when_it_is_set() {
         let root = scratch("dunehome");
         let dune = root.join("dune");
-        let engine = dunebot.join("engine");
+        let engine = dune.join("engine");
         std::fs::create_dir_all(&engine).unwrap();
-        std::fs::write(dunebot.join(".env"), b"DUNE_COMPOSIO_API_KEY=one\n").unwrap();
+        std::fs::write(dune.join(".env"), b"DUNE_COMPOSIO_API_KEY=one\n").unwrap();
         std::fs::write(engine.join(".env"), b"DUNE_COMPOSIO_API_KEY=two\n").unwrap();
 
         let chosen = select(&engine, Some(&dune));
-        assert_eq!(chosen.path, dunebot.join(".env"));
+        assert_eq!(chosen.path, dune.join(".env"));
         assert_eq!(chosen.rule, "DUNE_HOME");
         assert!(chosen.exists);
         let line = boot_line(&chosen);
-        assert!(line.contains(&dunebot.join(".env").display().to_string()), "{line}");
+        assert!(line.contains(&dune.join(".env").display().to_string()), "{line}");
         assert!(line.contains("DUNE_HOME"), "{line}");
         assert!(!line.contains("no .env"), "{line}");
         let _ = std::fs::remove_dir_all(&root);
@@ -200,15 +200,15 @@ mod tests {
     fn a_missing_file_is_named_and_reads_empty() {
         let root = scratch("missing");
         let dune = root.join("dune");
-        let engine = dunebot.join("engine");
+        let engine = dune.join("engine");
         std::fs::create_dir_all(&engine).unwrap();
 
         let chosen = select(&engine, Some(&dune));
-        assert_eq!(chosen.path, dunebot.join(".env"));
+        assert_eq!(chosen.path, dune.join(".env"));
         assert!(!chosen.exists);
         let line = boot_line(&chosen);
         assert!(line.contains("no .env at"), "{line}");
-        assert!(line.contains(&dunebot.join(".env").display().to_string()), "{line}");
+        assert!(line.contains(&dune.join(".env").display().to_string()), "{line}");
         assert!(line.contains("continuing without it"), "{line}");
         assert_eq!(std::fs::read_to_string(&chosen.path).unwrap_or_default(), "");
         let _ = std::fs::remove_dir_all(&root);
@@ -220,7 +220,7 @@ mod tests {
     fn candidates_are_ordered_and_deduplicated() {
         let root = scratch("dedupe");
         let dune = root.join("dune");
-        let engine = dunebot.join("engine");
+        let engine = dune.join("engine");
         std::fs::create_dir_all(&engine).unwrap();
 
         let rules: Vec<&str> = candidates(&engine, Some(&dune))

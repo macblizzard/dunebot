@@ -11,7 +11,10 @@ path = "src/main.rs"
 
 [dependencies]
 axum = { version = "0.8", features = ["ws"] }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "time"] }
+# `process` supervises the harness child (spawn, pipes, SIGTERM/SIGKILL); `io-util` is the
+# newline framing over its stdio; `sync` is the request-correlation channels. Nothing in the engine
+# path gained a dependency: these are features of a crate already here.
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "time", "process", "io-util", "sync"] }
 serde = { version = "1", features = ["derive"] }
 # `float_roundtrip` is not a nicety: without it `serde_json` parses a decimal into a double that can
 # land one ULP *below* the nearest one (its fast path accumulates digit by digit). The preview hands

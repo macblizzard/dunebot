@@ -192,7 +192,10 @@ mod tests {
         assert!(!looks_like_dune_home(&dir), "an empty dir is a fresh install");
 
         std::fs::create_dir_all(dir.join("profiles").join("cody")).unwrap();
-        assert!(looks_like_hermes_home(&dir), "profiles/ and no markers is a Hermes home");
+        assert!(
+            looks_like_dune_home(&dir),
+            "profiles/ and no markers is a Dune home"
+        );
 
         // Either marker makes it ours, whatever else is in there.
         std::fs::write(dir.join("bridge.db"), b"").unwrap();
