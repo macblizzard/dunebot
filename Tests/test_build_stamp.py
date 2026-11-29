@@ -10,7 +10,6 @@ import re
 import sys
 import unittest
 
-from _rename_gate import LAYERS_PENDING, layers_still_legacy
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tools" / "release"))
@@ -48,7 +47,6 @@ class StampTests(unittest.TestCase):
 
 
 class RepoDocTests(unittest.TestCase):
-    @unittest.skipIf(layers_still_legacy(), LAYERS_PENDING)
     def test_the_readme_does_not_type_a_version(self):
         """The README used to carry a stamped "Latest published build 0.1.580" line.
 

@@ -4,7 +4,7 @@
 //  Why it exists: the glass is a Metal fragment pass and a `MetalKit` view, so there is nothing in
 //  this repository's test suite that can see it, and nobody reviewing a change can eyeball the app on
 //  a device from here. This tool draws the same fragment, with the same uniforms, the same library
-//  (`HermeyGlassSource.msl`, i.e. the run-time compile the app itself does) and the same silhouette
+//  (`DuneGlassSource.msl`, i.e. the run-time compile the app itself does) and the same silhouette
 //  mask (`BotAvatarGlassDrawer.makeMask`), and writes the result composited over the theme's dark
 //  canvas — which is what a person watching the avatar sees.
 //
@@ -89,7 +89,7 @@ let busyHeader = (r: 0x26, g: 0x26, b: 0x26)
 
 // MARK: - The app's own pieces
 
-let engine = HermeyGlassEngine.shared
+let engine = DuneGlassEngine.shared
 guard engine.isReady,
       let device = engine.device,
       let pipeline = engine.pipeline,
@@ -101,26 +101,26 @@ guard engine.isReady,
 
 /// The same MSL with the proof's studio switched on, and a pipeline built from it.
 ///
-/// The app's engine is untouched: it compiles `HermeyGlassSource.msl` once per process and this is a
+/// The app's engine is untouched: it compiles `DuneGlassSource.msl` once per process and this is a
 /// second library in the *proof tool*, for a picture the app never draws. One substitution, no edited
 /// shader — so what the pattern picture shows is the transform the app's pass applies, including its
 /// absorption, its rim and its two edges.
 let patternPipeline: MTLRenderPipelineState? = {
-    let source = HermeyGlassSource.msl.replacingOccurrences(of: "#define kPlatePattern 0",
+    let source = DuneGlassSource.msl.replacingOccurrences(of: "#define kPlatePattern 0",
                                                             with: "#define kPlatePattern 1")
-    guard source != HermeyGlassSource.msl,
+    guard source != DuneGlassSource.msl,
           let library = try? device.makeLibrary(source: source, options: nil),
-          let vertex = library.makeFunction(name: "hermeyGlassVertex"),
-          let fragment = library.makeFunction(name: "hermeyGlassBody") else {
+          let vertex = library.makeFunction(name: "duneGlassVertex"),
+          let fragment = library.makeFunction(name: "duneGlassBody") else {
         FileHandle.standardError.write(Data("glass-proof: the pattern variant did not compile\n".utf8))
         return nil
     }
     let descriptor = MTLRenderPipelineDescriptor()
-    descriptor.label = "HermeyGlassProofPattern"
+    descriptor.label = "DuneGlassProofPattern"
     descriptor.vertexFunction = vertex
     descriptor.fragmentFunction = fragment
     if let attachment = descriptor.colorAttachments[0] {
-        attachment.pixelFormat = HermeyGlassEngine.pixelFormat
+        attachment.pixelFormat = DuneGlassEngine.pixelFormat
         attachment.isBlendingEnabled = true
         attachment.rgbBlendOperation = .add
         attachment.alphaBlendOperation = .add
@@ -245,7 +245,7 @@ func render(side: Double, state: OpenBotAvatarState, pipeline: MTLRenderPipeline
     pass.colorAttachments[0].clearColor = MTLClearColor(red: 0, green: 0, blue: 0, alpha: 0)
 
     guard let encoder = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else { return nil }
-    encoder.label = "HermeyGlassProof"
+    encoder.label = "DuneGlassProof"
     encoder.setRenderPipelineState(pipeline)
     encoder.setFragmentBytes(&uniforms, length: MemoryLayout<BotAvatarGlassUniforms>.stride, index: 0)
     encoder.setFragmentTexture(mask, index: 0)

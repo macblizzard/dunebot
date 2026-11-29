@@ -201,7 +201,7 @@ tailscale serve --bg http://127.0.0.1:8788        # serve-root, no port
 duned refuses any bind but loopback, and refuses a published port equal to the browser channel's.
 
 **Rotate the engine token:** stop duned, rotate the token on the engine side, update
-`DUNED_ENGINE_TOKEN_FILE` in `/etc/dunebot/duned.env`, start. Live sockets drop and the app
+`DUNED_ENGINE_TOKEN_FILE` in `/etc/dune/duned.env`, start. Live sockets drop and the app
 reconnects with a fresh ticket. No device has to re-pair.
 
 **Revoke a device:** `DELETE /v1/devices/{id}` (or the app's device list). Kills the refresh token, any

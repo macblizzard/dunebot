@@ -6,7 +6,7 @@ import FoundationNetworking
 /// The host's own next version: what `GET /v1/update` says, and the press that installs it.
 ///
 /// This is deliberately *not* the app's updater. Sparkle replaces the .app bundle; this replaces
-/// `/opt/dunebot/bin/duned` on the machine the app is paired to — a different program, a different
+/// `/opt/dune/bin/duned` on the machine the app is paired to — a different program, a different
 /// release series (`duned-v*`) and a different failure mode (a host that does not come back).
 /// Both apps read it, so one contract is written here and drawn twice.
 ///

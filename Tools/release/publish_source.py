@@ -32,10 +32,10 @@ def read_ipa(ipa: Path) -> dict:
     """The Info.plist of the **app** inside `ipa`, or a clean failure.
 
     The app's own plist is `Payload/<Name>.app/Info.plist`. A modern app also carries nested
-    bundles — a SwiftUI resource bundle (``HermesApps_HermeyUI.bundle``) is one — and each has an
+    bundles — a SwiftUI resource bundle (``DuneApps_DuneUI.bundle``) is one — and each has an
     ``Info.plist`` of its own. Taking the first name that ends in ``Info.plist`` took the *nested*
-    one, so the published source advertised ``hermey.HermeyUI.resources`` as the bundle identifier
-    instead of ``dev.hermey.app.mobile``. A sideloading app matches an update to the installed app by
+    one, so the published source advertised ``dune.DuneUI.resources`` as the bundle identifier
+    instead of ``dev.dunebot.app.mobile``. A sideloading app matches an update to the installed app by
     that identifier, so the wrong one is not cosmetic: it is "update" installing a stranger.
 
     The app plist is identified by ``CFBundlePackageType == APPL``, falling back to the shallowest

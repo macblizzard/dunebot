@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import unittest
 
-from _rename_gate import LAYERS_PENDING, layers_still_legacy
 from pathlib import Path
 from _daemon import DAEMON
 
@@ -321,7 +320,6 @@ class BannersArriveWhileTheAppIsShut(unittest.TestCase):
         for route in ('"/v1/push/register"', '"/v1/push/presence"', '"/v1/push/test"'):
             self.assertIn(route, self.ROUTES, route)
 
-    @unittest.skipIf(layers_still_legacy(), LAYERS_PENDING)
     def test_a_banner_opens_the_bot_that_spoke(self) -> None:
         self.assertIn('format!("dunebot://bot/{profile}")', self.PUSH)
         self.assertIn("CFBundleURLSchemes:\n              - dunebot", self.PLIST)

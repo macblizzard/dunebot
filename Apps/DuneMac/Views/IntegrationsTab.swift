@@ -34,7 +34,7 @@ struct IntegrationsTab: View {
             header
 
             if let state, !state.configured {
-                notice("No Composio key on this host yet. Put one in /etc/dunebot/composio.key "
+                notice("No Composio key on this host yet. Put one in /etc/dune/composio.key "
                        + "or COMPOSIO_API_KEY, then press Refresh.")
             }
 

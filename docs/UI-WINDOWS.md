@@ -8,21 +8,21 @@ harmonious to the apps design elements and themes".
 
 ## The rule
 
-Apply `.hermesSheetChrome()` where the sheet is **presented**, not inside the sheet:
+Apply `.duneSheetChrome()` where the sheet is **presented**, not inside the sheet:
 
 ```swift
 .sheet(isPresented: $showManageBots) {
     ManageBotsSheet(...)
-        .hermesSheetChrome()
+        .duneSheetChrome()
 }
 ```
 
-It is defined once, in `Sources/HermeyUI/SheetLanguage.swift`, and does exactly three things:
+It is defined once, in `Sources/DuneUI/SheetLanguage.swift`, and does exactly three things:
 
 | What | Why |
 |---|---|
 | `Tokens.canvas` behind the sheet, ignoring the safe area | a short sheet is a card on the page, not a pale rectangle on a dark one |
-| `.preferredColorScheme(.dark)` | Hermey is a dark product; following the system is what made two sheets disagree inside one window |
+| `.preferredColorScheme(.dark)` | Dunebot is a dark product; following the system is what made two sheets disagree inside one window |
 | `Tokens.radiusGrouped` + a matching presentation background (iOS) | the corners are cut out of the system's grey otherwise |
 
 Detents, sizes, titles and close buttons stay with each sheet: those are *what* it is, not how it
@@ -36,48 +36,48 @@ whether the site applies the rule.
 
 | App | File | Line | Kind | Presented view | Chrome |
 |---|---|---|---|---|---|
-| HermesMac | `TranscriptRowView.swift` | 220 | sheet | `ImageViewer(data: item.data, title: item.name, canEx` | yes |
-| HermesMac | `TranscriptScroll.swift` | 87 | sheet | `SelectTextSheet(text: selectionText ?? "") { selecti` | yes |
-| HermesMac | `TranscriptScroll.swift` | 92 | sheet | `set: { if !$0 { pairPeer = "" } }))` | yes |
-| HermesMac | `BotSidebarView.swift` | 71 | sheet | `AddBotSheet { name, description, face in` | yes |
-| HermesMac | `BotSidebarView.swift` | 79 | sheet | `StartGroupChatSheet(` | yes |
-| HermesMac | `BotSidebarView.swift` | 90 | sheet | `GroupChatsSheet(` | yes |
-| HermesMac | `BotSidebarView.swift` | 97 | sheet | `ManageBotsSheet(` | yes |
-| HermesMac | `AboutSettingsTab.swift` | 109 | sheet | `ClientLogView(title: "Log", header: logHeader)` | yes |
-| HermesMac | `MacBotSettingsSheet.swift` | 89 | sheet | `BotMemorySheet(botName: bot.displayName,` | yes |
-| HermesMac | `MacBotSettingsSheet.swift` | 94 | sheet | `SoulEditorSheet(` | yes |
-| HermesMac | `MacSettingsView.swift` | 60 | sheet | `MacBotSettingsSheet(model: store.model,` | yes |
-| HermesMac | `WorkspaceRoot.swift` | 134 | sheet | `switch route` | yes |
-| HermesMobile | `HermesMobileApp.swift` | 60 | sheet | `PairingSheet()` | yes |
-| HermesMobile | `BotListScreen.swift` | 228 | sheet | `settingsSheet(for: bot)` | yes |
-| HermesMobile | `BotListScreen.swift` | 232 | sheet | `AddBotSheet { name, description, face in` | yes |
-| HermesMobile | `BotListScreen.swift` | 240 | sheet | `SettingsScreen(model: model)` | yes |
-| HermesMobile | `BotListScreen.swift` | 244 | sheet | `StartGroupChatSheet(` | yes |
-| HermesMobile | `BotListScreen.swift` | 255 | sheet | `GroupChatsSheet(` | yes |
-| HermesMobile | `BotListScreen.swift` | 262 | full screen | `RoomChatView(` | yes |
-| HermesMobile | `BotListScreen.swift` | 278 | sheet | `ManageBotsSheet(` | yes |
-| HermesMobile | `BotListScreen.swift` | 295 | sheet | `SoulEditorSheet(` | yes |
-| HermesMobile | `BotModelSettingsScreen.swift` | 245 | sheet | `BotIconPicker(botName: bot.displayName, selected: ic` | yes |
-| HermesMobile | `BotModelSettingsScreen.swift` | 265 | sheet | `BotMemorySheet(botName: bot.displayName, load: loadM` | yes |
-| HermesMobile | `ConversationScreen.swift` | 278 | sheet | `WorkspaceSheet(bot: bot, client: app.workspace)` | yes |
-| HermesMobile | `ConversationScreen.swift` | 282 | sheet | `BotToolsSheet(bot: bot, kind: .skills, model: model)` | yes |
-| HermesMobile | `ConversationScreen.swift` | 286 | sheet | `BotToolsSheet(bot: bot, kind: .mcp, model: model)` | yes |
-| HermesMobile | `ConversationScreen.swift` | 294 | sheet | `BotNotesSheet(botName: bot.displayName,` | yes |
-| HermesMobile | `ConversationScreen.swift` | 300 | sheet | `SoulEditorSheet(` | yes |
-| HermesMobile | `ConversationScreen.swift` | 307 | sheet | `BotMemorySheet(botName: bot.displayName,` | yes |
-| HermesMobile | `ConversationScreen.swift` | 314 | sheet | `BotRoutinesSheet(` | yes |
-| HermesMobile | `ConversationScreen.swift` | 323 | full screen | `BotComputerPane(profile: bot.id,` | yes |
-| HermesMobile | `ConversationScreen.swift` | 331 | sheet | `BotModelSettingsScreen(` | yes |
-| HermesMobile | `ConversationScreen.swift` | 355 | sheet | `switch source` | yes |
-| HermesMobile | `ConversationScreen.swift` | 369 | sheet | `MobileApprovalSheet(model: model, request: model.pen` | yes |
-| HermesMobile | `MobileApproval.swift` | 370 | sheet | `MobileApprovalSheet(model: AppModel(client: PreviewG` | yes |
-| HermesMobile | `MobileTranscript.swift` | 120 | full screen | `ImageViewer(data: item.data, title: item.name, canEx` | yes |
-| HermesMobile | `MobileTranscript.swift` | 125 | sheet | `set: { pairPeer = $0?.id })) { peer in` | yes |
-| HermesMobile | `MobileTranscript.swift` | 136 | sheet | `NavigationStack` | yes |
-| HermesMobile | `PairingSheet.swift` | 264 | sheet | `PairingSheet()` | yes |
-| HermesMobile | `SettingsScreen.swift` | 181 | sheet | `ClientLogView(title: "Log", header: logHeader)` | yes |
-| HermesMobile | `WorkspaceSheet.swift` | 97 | sheet | `ActivityShareSheet(url: item.url)` | yes |
-| HermesMobile | `WorkspaceSheet.swift` | 243 | sheet | `ActivityShareSheet(url: item.url)` | yes |
+| DuneMac | `TranscriptRowView.swift` | 220 | sheet | `ImageViewer(data: item.data, title: item.name, canEx` | yes |
+| DuneMac | `TranscriptScroll.swift` | 87 | sheet | `SelectTextSheet(text: selectionText ?? "") { selecti` | yes |
+| DuneMac | `TranscriptScroll.swift` | 92 | sheet | `set: { if !$0 { pairPeer = "" } }))` | yes |
+| DuneMac | `BotSidebarView.swift` | 71 | sheet | `AddBotSheet { name, description, face in` | yes |
+| DuneMac | `BotSidebarView.swift` | 79 | sheet | `StartGroupChatSheet(` | yes |
+| DuneMac | `BotSidebarView.swift` | 90 | sheet | `GroupChatsSheet(` | yes |
+| DuneMac | `BotSidebarView.swift` | 97 | sheet | `ManageBotsSheet(` | yes |
+| DuneMac | `AboutSettingsTab.swift` | 109 | sheet | `ClientLogView(title: "Log", header: logHeader)` | yes |
+| DuneMac | `MacBotSettingsSheet.swift` | 89 | sheet | `BotMemorySheet(botName: bot.displayName,` | yes |
+| DuneMac | `MacBotSettingsSheet.swift` | 94 | sheet | `SoulEditorSheet(` | yes |
+| DuneMac | `MacSettingsView.swift` | 60 | sheet | `MacBotSettingsSheet(model: store.model,` | yes |
+| DuneMac | `WorkspaceRoot.swift` | 134 | sheet | `switch route` | yes |
+| DuneMobile | `DuneMobileApp.swift` | 60 | sheet | `PairingSheet()` | yes |
+| DuneMobile | `BotListScreen.swift` | 228 | sheet | `settingsSheet(for: bot)` | yes |
+| DuneMobile | `BotListScreen.swift` | 232 | sheet | `AddBotSheet { name, description, face in` | yes |
+| DuneMobile | `BotListScreen.swift` | 240 | sheet | `SettingsScreen(model: model)` | yes |
+| DuneMobile | `BotListScreen.swift` | 244 | sheet | `StartGroupChatSheet(` | yes |
+| DuneMobile | `BotListScreen.swift` | 255 | sheet | `GroupChatsSheet(` | yes |
+| DuneMobile | `BotListScreen.swift` | 262 | full screen | `RoomChatView(` | yes |
+| DuneMobile | `BotListScreen.swift` | 278 | sheet | `ManageBotsSheet(` | yes |
+| DuneMobile | `BotListScreen.swift` | 295 | sheet | `SoulEditorSheet(` | yes |
+| DuneMobile | `BotModelSettingsScreen.swift` | 245 | sheet | `BotIconPicker(botName: bot.displayName, selected: ic` | yes |
+| DuneMobile | `BotModelSettingsScreen.swift` | 265 | sheet | `BotMemorySheet(botName: bot.displayName, load: loadM` | yes |
+| DuneMobile | `ConversationScreen.swift` | 278 | sheet | `WorkspaceSheet(bot: bot, client: app.workspace)` | yes |
+| DuneMobile | `ConversationScreen.swift` | 282 | sheet | `BotToolsSheet(bot: bot, kind: .skills, model: model)` | yes |
+| DuneMobile | `ConversationScreen.swift` | 286 | sheet | `BotToolsSheet(bot: bot, kind: .mcp, model: model)` | yes |
+| DuneMobile | `ConversationScreen.swift` | 294 | sheet | `BotNotesSheet(botName: bot.displayName,` | yes |
+| DuneMobile | `ConversationScreen.swift` | 300 | sheet | `SoulEditorSheet(` | yes |
+| DuneMobile | `ConversationScreen.swift` | 307 | sheet | `BotMemorySheet(botName: bot.displayName,` | yes |
+| DuneMobile | `ConversationScreen.swift` | 314 | sheet | `BotRoutinesSheet(` | yes |
+| DuneMobile | `ConversationScreen.swift` | 323 | full screen | `BotComputerPane(profile: bot.id,` | yes |
+| DuneMobile | `ConversationScreen.swift` | 331 | sheet | `BotModelSettingsScreen(` | yes |
+| DuneMobile | `ConversationScreen.swift` | 355 | sheet | `switch source` | yes |
+| DuneMobile | `ConversationScreen.swift` | 369 | sheet | `MobileApprovalSheet(model: model, request: model.pen` | yes |
+| DuneMobile | `MobileApproval.swift` | 370 | sheet | `MobileApprovalSheet(model: AppModel(client: PreviewG` | yes |
+| DuneMobile | `MobileTranscript.swift` | 120 | full screen | `ImageViewer(data: item.data, title: item.name, canEx` | yes |
+| DuneMobile | `MobileTranscript.swift` | 125 | sheet | `set: { pairPeer = $0?.id })) { peer in` | yes |
+| DuneMobile | `MobileTranscript.swift` | 136 | sheet | `NavigationStack` | yes |
+| DuneMobile | `PairingSheet.swift` | 264 | sheet | `PairingSheet()` | yes |
+| DuneMobile | `SettingsScreen.swift` | 181 | sheet | `ClientLogView(title: "Log", header: logHeader)` | yes |
+| DuneMobile | `WorkspaceSheet.swift` | 97 | sheet | `ActivityShareSheet(url: item.url)` | yes |
+| DuneMobile | `WorkspaceSheet.swift` | 243 | sheet | `ActivityShareSheet(url: item.url)` | yes |
 
 43 presentation sites, 43 with the house chrome.
 

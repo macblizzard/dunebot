@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Install the approved Dunebot app icon from `docs/brand/icons/` into both asset catalogues.
 
-This used to *draw* the icon: a bot face modelled on `Sources/HermeyUI/BotSilhouette.swift`, with
+This used to *draw* the icon: a bot face modelled on `Sources/DuneUI/BotSilhouette.swift`, with
 its own palette and geometry. The brand replaced that face with the dune mark, and the drawing
 script was left behind — running it silently put the retired artwork back into both catalogues and
 into the two release icons. It is a copier now, and a copier cannot disagree with the approved
@@ -17,8 +17,8 @@ Usage:
     python3 Tools/release/make_app_icon.py --out-root DIR  # write the same tree under DIR (tests)
 
 Writes (relative to --out-root, default the repo root):
-    Apps/HermesMobile/Assets.xcassets/AppIcon.appiconset/icon-1024.png
-    Apps/HermesMac/Assets.xcassets/AppIcon.appiconset/icon_<side>x<side>[@2x].png
+    Apps/DuneMobile/Assets.xcassets/AppIcon.appiconset/icon-1024.png
+    Apps/DuneMac/Assets.xcassets/AppIcon.appiconset/icon_<side>x<side>[@2x].png
     icon-512.png
     Tools/release/app-icon-512.png
 """
@@ -33,8 +33,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 BRAND = ROOT / "docs" / "brand" / "icons"
-IOS_ICON_SET = Path("Apps/HermesMobile/Assets.xcassets/AppIcon.appiconset")
-MAC_ICON_SET = Path("Apps/HermesMac/Assets.xcassets/AppIcon.appiconset")
+IOS_ICON_SET = Path("Apps/DuneMobile/Assets.xcassets/AppIcon.appiconset")
+MAC_ICON_SET = Path("Apps/DuneMac/Assets.xcassets/AppIcon.appiconset")
 
 #: (approved render, every target that must carry those exact bytes). The macOS set repeats some
 #: renders at both scales on purpose — 16@2x and 32 are the same 32 px picture, per Contents.json.

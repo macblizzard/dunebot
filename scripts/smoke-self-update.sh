@@ -15,16 +15,16 @@
 # Nothing real is replaced: a copy of the binary is the "installed" one, and both the feed and the
 # assets are served from a temporary directory over loopback.
 #
-#   scripts/smoke-self-update.sh              # tests hermeyd/target/release/duned
+#   scripts/smoke-self-update.sh              # tests duned/target/release/duned
 #   scripts/smoke-self-update.sh path/to/bin  # or a binary you built somewhere else
 set -uo pipefail
 
 ROOT="$(cd -- "$(dirname -- "$0")/.." && pwd)"
-BIN="${1:-$ROOT/hermeyd/target/release/duned}"
-VERSION="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$ROOT/hermeyd/Cargo.toml" | head -n 1)"
+BIN="${1:-$ROOT/duned/target/release/duned}"
+VERSION="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$ROOT/duned/Cargo.toml" | head -n 1)"
 
 if [ ! -x "$BIN" ]; then
-  echo "no duned binary at $BIN — build one first: (cd hermeyd && cargo build --release)" >&2
+  echo "no duned binary at $BIN — build one first: (cd duned && cargo build --release)" >&2
   exit 2
 fi
 if [ "$(uname -s)" != "Linux" ] || [ "$(uname -m)" != "x86_64" ]; then

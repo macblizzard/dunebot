@@ -10,7 +10,7 @@ These guards read the Swift and the Rust together, because the promises are spli
 * the four copy labels exist, and all four are narrowed by the active filter;
 * the upload posts the copy's own bytes over a bearer HTTP POST, not the relay socket;
 * the route is device-authenticated and capped at 2 MiB on both ends;
-* the file lands at /var/log/dunebot, 0640, named for the device and the minute, and is never
+* the file lands at /var/log/dune, 0640, named for the device and the minute, and is never
   overwritten;
 * nothing new can reach the log — no card or credential value is added by this change;
 * the sheet shows the path the host answered with, and keeps itself open on a failure.
@@ -20,17 +20,14 @@ from __future__ import annotations
 
 import re
 import unittest
-
-from _rename_gate import LAYERS_PENDING, layers_still_legacy
 from pathlib import Path
-from _daemon import DAEMON
 
 ROOT = Path(__file__).resolve().parents[1]
 VIEW = (ROOT / "Sources" / "DuneUI" / "ClientLogView.swift").read_text(encoding="utf-8")
 MODEL = (ROOT / "Sources" / "DuneKit" / "ClientLog.swift").read_text(encoding="utf-8")
 UPLOAD = (ROOT / "Sources" / "DuneKit" / "ClientLogUpload.swift").read_text(encoding="utf-8")
-MAIN = (DAEMON / "src" / "main.rs").read_text(encoding="utf-8")
-ROUTE = (DAEMON / "src" / "client_logs.rs").read_text(encoding="utf-8")
+MAIN = (ROOT / "duned" / "src" / "main.rs").read_text(encoding="utf-8")
+ROUTE = (ROOT / "duned" / "src" / "client_logs.rs").read_text(encoding="utf-8")
 APP_MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
 PHONE = (ROOT / "Apps" / "DuneMobile" / "Views" / "SettingsScreen.swift").read_text(encoding="utf-8")
 PHONE_ENV = (ROOT / "Apps" / "DuneMobile" / "App" / "AppEnvironment.swift").read_text(encoding="utf-8")
@@ -214,11 +211,9 @@ class TheRouteIsGuarded(unittest.TestCase):
         # No path that truncates: the only writer opens with create_new.
         self.assertNotIn("std::fs::write(", ROUTE)
 
-    @unittest.skipIf(layers_still_legacy(), LAYERS_PENDING)
     def test_the_log_directory_is_the_services_convention(self) -> None:
-        self.assertIn('const DEFAULT_LOG_DIR: &str = "/var/log/dunebot";', ROUTE)
+        self.assertIn('const DEFAULT_LOG_DIR: &str = "/var/log/dune";', ROUTE)
 
-    @unittest.skipIf(layers_still_legacy(), LAYERS_PENDING)
     def test_the_header_carries_what_a_reader_needs(self) -> None:
         head = ROUTE.split("fn header_block(", 1)[1].split("fn filter_summary", 1)[0]
         for line in ("# device:", "# device-id:", "# app: Dunebot", "# os:",

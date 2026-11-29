@@ -60,8 +60,8 @@ What it does, so you can reason about failures:
    set and the `--from-source` alternative.
 2. Downloads `duned-<platform>` **and `SHA256SUMS`**, and verifies the SHA-256 **before** installing.
    A missing entry or a mismatch aborts with nothing installed.
-3. Installs `/opt/dunebot/bin/duned`, state at `/var/lib/duned` (`0700`), config at
-   `/etc/dunebot/duned.env`, and `/etc/systemd/system/duned.service` (macOS: writes the plist and
+3. Installs `/opt/dune/bin/duned`, state at `/var/lib/duned` (`0700`), config at
+   `/etc/dune/duned.env`, and `/etc/systemd/system/duned.service` (macOS: writes the plist and
    prints the `launchctl` commands; it does not bootstrap a daemon itself).
 4. Installs the **`dune-genui`** plugin into `<engine>/plugins/dune-genui`.
 5. Runs `duned --gateway-check`; exit `75` means another gateway owns this engine home and is
@@ -105,7 +105,7 @@ Without it those routes answer `401`. Loopback is not a substitute for the beare
 Then the three checks that catch the failures this service actually has:
 
 ```bash
-sudo DUNEBOT_HOME=/var/lib/duned DUNED_ENGINE_HOME=<engine> duned --gateway-check; echo $?
+sudo DUNED_HOME=/var/lib/duned DUNED_ENGINE_HOME=<engine> duned --gateway-check; echo $?
 # 0 = no duplicate gateway; 75 = another one owns this home — see the playbook
 sudo ss -ltnp | grep -E '8788|8790'     # both bound to 127.0.0.1, never 0.0.0.0
 ls <engine>/plugins/dune-genui/desktop/plugin.js   # missing -> every card is 503
@@ -163,7 +163,7 @@ Send the human these, verbatim:
   trusted certificate. Without Tailscale, a real domain + Caddy in front of `127.0.0.1:8788` is the
   supported shape.
 - **Do not stop or reconfigure an existing tailnet service** to free a port. Choose another port in
-  `/etc/dunebot/duned.env` instead.
+  `/etc/dune/duned.env` instead.
 - **Do not touch the user's profiles or bots.** Dunebot reads them; it does not own them.
 - Copy no secrets into chat or logs. The local token stays in `/var/lib/duned/local.token`.
 
@@ -178,7 +178,7 @@ Send the human these, verbatim:
 | Installer: `cannot find the engine home` | no `profiles/` was found | `--engine-home <engine>` |
 | App reaches `…:8443` and gets `502` | leftover mount from the old port scheme | `tailscale serve --https=8443 off`; duned publishes serve-root |
 | `duned --gateway-check` exits `75` | another gateway for this engine home | stop it, or `serve --isolated`; nothing is killed for you |
-| Audit log `"event":"upstream_error"`, `"reason":"connect_failed"` | the engine is not answering on `ws://127.0.0.1:9121`, or restarted with a new token | start the engine; check `DUNED_ENGINE_WS` / `DUNED_ENGINE_TOKEN_FILE` in `/etc/dunebot/duned.env` |
+| Audit log `"event":"upstream_error"`, `"reason":"connect_failed"` | the engine is not answering on `ws://127.0.0.1:9121`, or restarted with a new token | start the engine; check `DUNED_ENGINE_WS` / `DUNED_ENGINE_TOKEN_FILE` in `/etc/dune/duned.env` |
 | Cards are blank, `GET /v1/genui/plugin.js` answers `503` | plugin missing from the engine | re-run the installer; verify `<engine>/plugins/dune-genui/desktop/plugin.js` |
 | `tailscale serve` refused / permission denied | not root, or serve not enabled on the tailnet | run as root; `tailscale serve status`; check the tailnet policy allows serve |
 | App connects nowhere, host is healthy | phone is not on the tailnet, or ATS rejects a self-signed cert | join the tailnet on the phone; use the `ts.net` name with the real cert |
@@ -194,7 +194,7 @@ certificate in front of `127.0.0.1:8788` (Caddy is least work), and set `DUNED_P
 name the apps dial:
 
 ```bash
-sudo sed -i 's/^DUNED_PUBLIC_HOST=.*/DUNED_PUBLIC_HOST=dunebot.example.com/' /etc/dunebot/duned.env
+sudo sed -i 's/^DUNED_PUBLIC_HOST=.*/DUNED_PUBLIC_HOST=dunebot.example.com/' /etc/dune/duned.env
 sudo systemctl restart duned
 ```
 
@@ -219,9 +219,9 @@ Give the apps that URL. Self-signed certificates will be refused.
 | Unit | `duned.service` (Linux); `dev.dunebot.duned` (macOS launchd) |
 | Ports | `127.0.0.1:8788` main API (`DUNED_PORT`), `127.0.0.1:8790` browser channel (`DUNED_BROWSER_PORT`), published at serve-root |
 | Credential | `/var/lib/duned/local.token` (`0600`), sent as `Authorization: Bearer …`; only `/v1/health` and `/v1/pair/start` answer without it |
-| Paths | `/opt/dunebot/bin/duned`, `/var/lib/duned` (state, SQLite, attachments), `/etc/dunebot/duned.env` (`0640`) |
+| Paths | `/opt/dune/bin/duned`, `/var/lib/duned` (state, SQLite, attachments), `/etc/dune/duned.env` (`0640`) |
 | Engine | `DUNED_ENGINE_HOME`, `DUNED_ENGINE_WS` (default `ws://127.0.0.1:9121/api/ws`), `DUNED_ENGINE_TOKEN_FILE` |
-| Env knobs | `DUNEBOT_VERSION`, `DUNEBOT_BASE_URL`, `DUNEBOT_PREFIX`, `DUNEBOT_STATE`, `DUNEBOT_CONF`, `DUNEBOT_USER`, `DUNEBOT_UNIT_DIR`, `DUNED_PORT`, `DUNED_BROWSER_PORT`, `DUNED_PUBLIC_HOST` |
+| Env knobs | `DUNE_VERSION`, `DUNE_BASE_URL`, `DUNE_PREFIX`, `DUNE_STATE`, `DUNE_CONF`, `DUNE_USER`, `DUNE_UNIT_DIR`, `DUNED_PORT`, `DUNED_BROWSER_PORT`, `DUNED_PUBLIC_HOST` |
 | Uninstall | `… install.sh \| sudo sh -s -- --uninstall` (`--purge` also deletes state) |
 | Health | `GET /v1/health` on the loopback and through the tailnet URL |
 

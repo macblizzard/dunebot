@@ -31,7 +31,6 @@ from __future__ import annotations
 import re
 import unittest
 
-from _rename_gate import LAYERS_PENDING, layers_still_legacy
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1134,7 +1133,6 @@ class TheProofToolIsOptIn(unittest.TestCase):
 
     PROOF = ROOT / "Tools" / "glass-proof"
 
-    @unittest.skipIf(layers_still_legacy(), LAYERS_PENDING)
     def test_it_renders_the_asked_for_cases(self):
         main = read(self.PROOF / "main.swift")
         self.assertIn('option("--sides", "24,48,200")', main)
@@ -1192,7 +1190,6 @@ class TheProofToolIsOptIn(unittest.TestCase):
         self.assertIn("INTERIOR_STEPS = 12", mirror)
         self.assertIn("CROWN = 0.055", mirror)
 
-    @unittest.skipIf(layers_still_legacy(), LAYERS_PENDING)
     def test_it_runs_from_a_shell_script_on_the_mac(self):
         script = read(self.PROOF / "render.sh")
         self.assertIn("swiftc", script)

@@ -41,7 +41,7 @@ sudo duned pair      # prints a 6-digit code, a pairing URL (https://<host>/?cod
 ```
 
 The installer downloads the `duned` binary for this platform, checks its published SHA-256, installs
-it under `/opt/dunebot/bin`, creates `/var/lib/duned`, writes `/etc/dunebot/duned.env`, installs the
+it under `/opt/dune/bin`, creates `/var/lib/duned`, writes `/etc/dune/duned.env`, installs the
 systemd unit (or prints the launchd commands), puts the `dune-genui` plugin into your engine's plugin
 directory, and publishes the service on your tailnet with `tailscale serve` — printing a pairing code
 and URL it minted. `--from-source` builds with cargo instead. Details and every flag:

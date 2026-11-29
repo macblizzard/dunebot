@@ -22,11 +22,11 @@ import unittest
 from _daemon import DAEMON
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-DUNEBOTD = DAEMON / "src"
-VAULT_RS = (DUNEBOTD / "vault.rs").read_text(encoding="utf-8")
-SECRETS_RS = (DUNEBOTD / "secrets.rs").read_text(encoding="utf-8")
-CREDENTIALS_RS = (DUNEBOTD / "credentials.rs").read_text(encoding="utf-8")
-MAIN_RS = (DUNEBOTD / "main.rs").read_text(encoding="utf-8")
+DUNED = DAEMON / "src"
+VAULT_RS = (DUNED / "vault.rs").read_text(encoding="utf-8")
+SECRETS_RS = (DUNED / "secrets.rs").read_text(encoding="utf-8")
+CREDENTIALS_RS = (DUNED / "credentials.rs").read_text(encoding="utf-8")
+MAIN_RS = (DUNED / "main.rs").read_text(encoding="utf-8")
 SHARED = (ROOT / "Sources" / "DuneKit" / "VaultItems.swift").read_text(encoding="utf-8")
 POINTER = (ROOT / "Sources" / "DuneKit" / "EndlessSessionPointer.swift").read_text(encoding="utf-8")
 APP_MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")

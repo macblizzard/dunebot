@@ -456,13 +456,10 @@ class TheExtensionIsItsOwnBundle(unittest.TestCase):
             self.assertNotIn("application-groups", PLIST)
 
     def test_its_bundle_id_is_recorded_for_the_project_file(self) -> None:
-        # An embedded extension's id must be prefixed by the app's, or the build fails with
-        # "Embedded binary's bundle identifier is not prefixed with the parent app's". The prefix is
-        # the project's own business; the one-suffix relationship is this test's.
-        ids = re.findall(r"PRODUCT_BUNDLE_IDENTIFIER: (\S+)", PROJECT)
-        self.assertIn("mobile.liveActivity", " ".join(ids))
-        for identifier in ids:
-            self.assertNotIn(".LiveActivity", identifier, "the suffix is lower-cased: liveActivity")
+        # An embedded extension's id must be prefixed by the app's (dev.dunebot.app.mobile), or the
+        # build fails with "Embedded binary's bundle identifier is not prefixed with the parent app's".
+        self.assertIn("dev.dunebot.app.mobile.liveActivity", PROJECT)
+        self.assertNotIn("dev.dunebot.app.LiveActivity", PROJECT)
 
 
 class TheIslandStaysSmall(unittest.TestCase):

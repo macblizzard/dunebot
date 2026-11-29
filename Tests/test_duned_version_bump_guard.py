@@ -14,12 +14,10 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
-from _daemon import DAEMON
-from _rename_gate import require_layers_renamed
-require_layers_renamed()
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = REPO_ROOT / "Tools" / "check_duned_version_bump.py"
+
 
 def run(cmd: list[str], cwd: Path) -> subprocess.CompletedProcess:
     return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True)
@@ -92,6 +90,7 @@ class TheGuardRefusesADrift(unittest.TestCase):
         result = self.guard(self.base)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("no duned source change", result.stdout)
+
     def test_a_release_together_with_a_source_change_still_needs_a_bump(self) -> None:
         # The exemption is for releases that touch nothing in the service — a release that also ships
         # service code is a source change like any other.
@@ -117,11 +116,12 @@ class TheGuardRefusesADrift(unittest.TestCase):
 
     def test_a_docs_only_change_needs_no_bump(self) -> None:
         self.repo.write("README.md", "readme, improved\n")
-        self.repo.write("docs/DUNEBOTD.md", "explanation\n")
+        self.repo.write("docs/DUNED.md", "explanation\n")
         self.repo.commit("docs only")
         result = self.guard(self.base)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("no duned source change", result.stdout)
+
     def test_a_test_only_change_needs_no_bump(self) -> None:
         self.repo.write("duned/tests/cli.rs", "#[test] fn t() {}\n")
         self.repo.commit("tests only")
@@ -147,7 +147,7 @@ class TheRealRepositoryIsWiredToIt(unittest.TestCase):
         self.assertIn("fetch-depth: 0", workflow)
 
     def test_the_manifest_carries_a_version(self) -> None:
-        manifest = (DAEMON / "Cargo.toml").read_text()
+        manifest = (REPO_ROOT / "duned" / "Cargo.toml").read_text()
         self.assertIn('version = "', manifest)
 
 

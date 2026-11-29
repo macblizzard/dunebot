@@ -1,4 +1,4 @@
-// Rebuilds the vendored React the genui card shell needs (`Bridge/hermes_bridge/genui_assets/`).
+// Rebuilds the vendored React the genui card shell needs (`Bridge/dune_bridge/genui_assets/`).
 //
 // Why vendored: the shell runs in a WKWebView, which cannot install npm packages, and the plugin's
 // bundle imports `react` / `react/jsx-runtime` as bare specifiers that an import map has to resolve.
@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const out = path.resolve(here, "../../Bridge/hermes_bridge/genui_assets");
+const out = path.resolve(here, "../../Bridge/dune_bridge/genui_assets");
 
 const common = {
   bundle: true,

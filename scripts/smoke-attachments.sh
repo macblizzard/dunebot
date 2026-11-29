@@ -37,7 +37,7 @@ printf 'dunebot attachment payload — 0123456789\n' > "$TMP/payload.txt"
 LOCAL_SHA=$(sha256sum "$TMP/payload.txt" | awk '{print $1}')
 s=$(http -X POST "$BASE/v1/attachments" \
       -H "Authorization: Bearer $ACCESS" \
-      -H 'x-hermey-filename: notes.txt' \
+      -H 'x-dune-filename: notes.txt' \
       --data-binary "@$TMP/payload.txt")
 if [ "$s" = "200" ]; then
   ATT=$(jget "$TMP/body" attachment_id); UP_SHA=$(jget "$TMP/body" sha256); UP_SIZE=$(jget "$TMP/body" size)
@@ -66,7 +66,7 @@ s=$(http "$BASE/v1/devices" -H "Authorization: Bearer $TICKET_A")
 [ "$s" = "401" ] && pass "same ticket refused on reuse (single-use)" || fail "ticket reuse" "got $s"
 
 # --- no auth ---
-s=$(http -X POST "$BASE/v1/attachments" -H 'x-hermey-filename: x.txt' --data-binary "hi")
+s=$(http -X POST "$BASE/v1/attachments" -H 'x-dune-filename: x.txt' --data-binary "hi")
 [ "$s" = "401" ] && pass "upload without bearer → 401" || fail "no-auth upload" "got $s"
 
 # --- cross-device read ---
@@ -78,7 +78,7 @@ s=$(http "$BASE/v1/attachments/$ATT" -H "Authorization: Bearer $ACCESS")
 pair_device "attach-c"
 printf 'traversal\n' > "$TMP/t.txt"
 s=$(http -X POST "$BASE/v1/attachments" -H "Authorization: Bearer $ACCESS" \
-      -H 'x-hermey-filename: ../../etc/passwd' --data-binary "@$TMP/t.txt")
+      -H 'x-dune-filename: ../../etc/passwd' --data-binary "@$TMP/t.txt")
 if [ "$s" = "200" ]; then
   NAME=$(jget "$TMP/body" name)
   case "$NAME" in
@@ -92,7 +92,7 @@ fi
 # --- oversized ---
 dd if=/dev/zero of="$TMP/big.bin" bs=1M count=26 status=none
 s=$(http -X POST "$BASE/v1/attachments" -H "Authorization: Bearer $ACCESS" \
-      -H 'x-hermey-filename: big.bin' --data-binary "@$TMP/big.bin")
+      -H 'x-dune-filename: big.bin' --data-binary "@$TMP/big.bin")
 [ "$s" = "413" ] && pass "26 MiB upload → 413" || fail "oversize" "got $s (expected 413)"
 
 # --- delete, then prove it is gone ---

@@ -16,7 +16,7 @@ as a notification whose **method is `event`**, with the real name inside `params
 {"jsonrpc":"2.0","method":"event","params":{"type":"gateway.ready","payload":{…}}}
 ```
 
-Consequences for `HermesKit`:
+Consequences for `DuneKit`:
 
 - `JSONRPCCodec` must keep decoding the notification method (`event`) — it does.
 - The event model must unwrap **two** levels: `params.type` (name) and `params.payload` (body).
@@ -50,7 +50,7 @@ So the six methods we must implement in v1 are a subset: `approval`, `clarify`, 
 ```
 
 Codes confirmed: **-32601** unknown method, **-32700** parse error (from `entry.py`),
-**-32000** handler crash, and Hermes' own **4009 session busy / 4004 / 4018 / 4029 / 4033** family for
+**-32000** handler crash, and the engine's own **4009 session busy / 4004 / 4018 / 4029 / 4033** family for
 rewind safety.
 
 ## 4. `session.list` can be slow or silent — timeouts are mandatory
@@ -71,10 +71,10 @@ per connection *after* ready, before any prompt that could raise an approval.
 
 ---
 
-## 6. The approval contract (from Hermes source, not from a recording)
+## 6. The approval contract (from the engine's source, not from a recording)
 
 Source of truth: `tui_gateway/server.py::_approval_request_payload` and `_emit_approval_request`
-(Hermes v0.22.6). See `fixtures/approval.ndjson`. This closes QA finding #5 ("approval payload
+(the engine, v0.22.6). See `fixtures/approval.ndjson`. This closes QA finding #5 ("approval payload
 shapes unverified") — the shapes are now read from the code that builds them.
 
 **The frame** (`srq-<12 hex>` is the real id format, not `srq-7`):
@@ -96,9 +96,9 @@ shapes unverified") — the shapes are now read from the code that builds them.
 **The answer** is `{"choice": <one of params.choices>, "all": <bool>}`; `all: true` resolves every
 queued approval of the same shape at once.
 
-**Not answering is not denying.** If the client replies `-32601` (or never replies), Hermes
+**Not answering is not denying.** If the client replies `-32601` (or never replies), the engine
 *withdraws* the queue entry and tells the agent "the attached client cannot answer approval requests
-(update the Hermes app)". A withdrawal is not consent and not refusal. The UI must therefore keep
+(update the Dunebot app)". A withdrawal is not consent and not refusal. The UI must therefore keep
 three visually distinct outcomes: **allowed**, **denied**, **withdrawn/expired** — never render a
 withdrawal as a deny.
 

@@ -2,8 +2,6 @@
 from __future__ import annotations
 
 import unittest
-
-from _rename_gate import LAYERS_PENDING, layers_still_legacy
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -71,13 +69,12 @@ class LocalComputerPrototype(unittest.TestCase):
         # duned keeps revocations in memory (`Registry::revoked`) rather than in
         # `revoked-local-computers.json`, so the "survives a restart" half of the old test has no
         # subject here; the refusal itself does.
-        module = (DAEMON / "src" / "local_computers.rs").read_text()
+        module = (ROOT / "duned" / "src" / "local_computers.rs").read_text()
         self.assertIn("require_device(&st, &headers)?", module)
         self.assertIn("ws.on_upgrade(move |socket| run_channel(socket, st, q.ticket))", module)
         self.assertIn("st.tickets.consume_ticket(ticket.trim())", module)
         self.assertIn("st.local_computers.is_revoked(&device_id)", module)
 
-    @unittest.skipIf(layers_still_legacy(), LAYERS_PENDING)
     def test_bots_have_a_host_side_cli(self) -> None:
         cli = (ROOT / "Tools/local_computer.py").read_text()
         self.assertIn('http://127.0.0.1:8788', cli)          # duned, not the retired bridge's 8787
@@ -132,4 +129,3 @@ class LocalComputerPrototype(unittest.TestCase):
         self.assertIn("await self.handleExecute(frame, on: task)", service)
         self.assertNotIn("await handleExecute(frame, on: task)", service)
         self.assertIn("ClientLog.shared.record", service)
-from _daemon import DAEMON

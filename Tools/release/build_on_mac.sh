@@ -28,7 +28,7 @@ echo "== macOS app =="
 # the active arch alone and shipped 0.1.575 as arm64-only (half the size, and an Intel Mac cannot run
 # it), while earlier builds happened to come out fat. `ARCHS_STANDARD` is Xcode's default but is not
 # reliable when a concrete `-destination` is given, so both settings are stated.
-xcodebuild -skipPackagePluginValidation -project HermesApps.xcodeproj -scheme HermesMac -configuration Release \
+xcodebuild -skipPackagePluginValidation -project DuneApps.xcodeproj -scheme DuneMac -configuration Release \
   -destination 'platform=macOS' -derivedDataPath build/dd \
   ARCHS="arm64 x86_64" ONLY_ACTIVE_ARCH=NO \
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
@@ -63,14 +63,14 @@ rm -rf dist/dmg-root
 hdiutil verify "dist/$PRODUCT-macOS-$VERSION.dmg"
 
 echo "== iOS app =="
-xcodebuild -skipPackagePluginValidation -project HermesApps.xcodeproj -scheme HermesMobile -configuration Release \
-  -destination 'generic/platform=iOS' -archivePath build/HermesMobile.xcarchive \
+xcodebuild -skipPackagePluginValidation -project DuneApps.xcodeproj -scheme DuneMobile -configuration Release \
+  -destination 'generic/platform=iOS' -archivePath build/DuneMobile.xcarchive \
   -derivedDataPath build/ipa-dd \
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
   CODE_SIGN_ENTITLEMENTS="" PROVISIONING_PROFILE_SPECIFIER="" \
   MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="$BUILD" archive
 
-IOS_APP=$(find build/HermesMobile.xcarchive/Products/Applications -maxdepth 1 -name '*.app' | head -n 1)
+IOS_APP=$(find build/DuneMobile.xcarchive/Products/Applications -maxdepth 1 -name '*.app' | head -n 1)
 test -n "$IOS_APP" || { echo "no .app in the archive"; exit 1; }
 rm -rf Payload && mkdir -p Payload
 cp -R "$IOS_APP" Payload/
@@ -95,5 +95,5 @@ echo "publish with:"
 # it treats them as a run id and dies on a 404 (api.github.com/.../runs/dist/<product>-*.ipa/...).
 # Artifacts built here are published with the publisher itself, which takes paths. Printed as one
 # line on purpose: a backslash continuation in a hint is the kind of thing that breaks on paste.
-echo "  python3 Tools/release/publish_altstore.py --ipa dist/$PRODUCT-$VERSION-b$BUILD.ipa --mac-dmg dist/$PRODUCT-macOS-$VERSION.dmg --repo macblizzard/hermey --downloads-repo macblizzard/dunebot-downloads"
+echo "  python3 Tools/release/publish_altstore.py --ipa dist/$PRODUCT-$VERSION-b$BUILD.ipa --mac-dmg dist/$PRODUCT-macOS-$VERSION.dmg --repo macblizzard/dunebot --downloads-repo macblizzard/dunebot-downloads"
 echo "  (publish_github.sh is only for runner builds: it takes a run id, not paths)"

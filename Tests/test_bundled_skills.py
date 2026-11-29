@@ -18,9 +18,9 @@ This file pins the mechanism rather than one skill's wording:
 """
 
 import pathlib
+import re
 import unittest
 
-from _rename_gate import LAYERS_PENDING, layers_still_legacy
 from _daemon import DAEMON
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -67,12 +67,15 @@ class EveryTemplateIsLoadable(unittest.TestCase):
                 description = line.split(":", 1)[1].strip().strip('"')
                 self.assertLessEqual(len(description), 60, description)
 
-    @unittest.skipIf(layers_still_legacy(), LAYERS_PENDING)
     def test_ours_to_update(self) -> None:
         """Without the marker an update is refused as `foreign` and users keep old instructions."""
+        # Read from the daemon, not repeated here: the marker the host writes and the marker the
+        # skills carry have to be one string, and a second copy is how they drift.
+        marker = re.search(r'MANAGED_MARKER: &str = "([^"]+)"', SKILLS_RS)
+        self.assertIsNotNone(marker, "skills.rs no longer defines MANAGED_MARKER")
         for skill in sorted(BUNDLE.glob("*/SKILL.md")):
             with self.subTest(skill=skill.parent.name):
-                self.assertIn("managed_by: dunebot-bridge", skill.read_text(encoding="utf-8"))
+                self.assertIn(marker.group(1), skill.read_text(encoding="utf-8"))
 
 
 class TheDesktopSkillSaysTheThingsThatWentWrong(unittest.TestCase):

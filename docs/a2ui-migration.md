@@ -7,7 +7,7 @@ irreversible, and a rollback that is configuration only.
 
 | Layer | Piece | Rollback |
 |---|---|---|
-| Agent | `dune-a2ui` plugin (`~/.dunebot/plugins/dune-a2ui`) — compiles A2UI Express with the pinned SDK, validates against the Basic catalog, writes `::a2ui{…}` markers | remove it from `plugins.enabled` |
+| Agent | `dune-a2ui` plugin (`~/.dune/plugins/dune-a2ui`) — compiles A2UI Express with the pinned SDK, validates against the Basic catalog, writes `::a2ui{…}` markers | remove it from `plugins.enabled` |
 | Agent | `dune-genui` plugin — **untouched and still enabled** | nothing to do |
 | Client | `Sources/DuneA2UI` — decodes the inline surface, draws it with `A2UISwiftUI` | `defaults write <bundle-id> a2ui.surfaces.disabled -bool YES` |
 | Client | transcript both platforms — A2UI branch first, `::blocks` branch still compiled | same defaults key |

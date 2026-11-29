@@ -31,11 +31,11 @@ import unittest
 from test_vault_pane import ROOT, block, code, module_code
 from _daemon import DAEMON
 
-DUNEBOTD = DAEMON / "src"
-BOT_DOCS_RAW = (DUNEBOTD / "bot_docs.rs").read_text(encoding="utf-8")
+DUNED = DAEMON / "src"
+BOT_DOCS_RAW = (DUNED / "bot_docs.rs").read_text(encoding="utf-8")
 BOT_DOCS = code(BOT_DOCS_RAW)
 BOT_DOCS_SHIPPED = module_code(BOT_DOCS_RAW)
-MAIN_RS = code((DUNEBOTD / "main.rs").read_text(encoding="utf-8"))
+MAIN_RS = code((DUNED / "main.rs").read_text(encoding="utf-8"))
 
 KIT = ROOT / "Sources" / "DuneKit"
 MEMORY_KIT = code((KIT / "BotMemory.swift").read_text(encoding="utf-8"))

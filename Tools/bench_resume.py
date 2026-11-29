@@ -139,7 +139,7 @@ def main(argv: list[str]) -> int:
     wire.add_argument("session_id")
     wire.add_argument("--profile", default="")
     wire.add_argument("--ws", default="ws://127.0.0.1:9121/api/ws")
-    wire.add_argument("--token-file", type=Path, default=Path("/var/lib/hermey/engine.token"))
+    wire.add_argument("--token-file", type=Path, default=Path("/var/lib/dune/engine.token"))
     args = parser.parse_args(argv)
 
     if args.mode == "engine":

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Dunebot host installer — duned, the Rust host service.
 #
-#   curl -fsSL https://github.com/macblizzard/hermey/releases/latest/download/install.sh | sudo sh
+#   curl -fsSL https://github.com/macblizzard/dunebot/releases/latest/download/install.sh | sudo sh
 #
 # The binary is downloaded from this repository's GitHub release and checked against a published
 # SHA-256 before it is installed. `--from-source` compiles it instead, for a platform with no
@@ -13,7 +13,7 @@
 #   /var/lib/duned                 its state (devices, SQLite, attachments, local.token) — 0700
 #   /etc/dune/duned.env          its configuration, read as a systemd EnvironmentFile
 #   /etc/systemd/system/duned.service
-#   <engine>/plugins/hermes-genui    the card plugin the apps need, which upstream Hermes lacks
+#   <engine>/plugins/dune-genui    the card plugin the apps need, which the engine does not ship
 #
 # It never binds a public interface: duned listens on 127.0.0.1:8788 and 127.0.0.1:8790, and
 # reachability is `tailscale serve`'s job — which this installer does. Once the service answers it
@@ -25,7 +25,7 @@
 # service restarted. `--uninstall` reverses it and keeps state; `--uninstall --purge` deletes it.
 set -eu
 
-REPO=${DUNE_REPO:-macblizzard/hermey}
+REPO=${DUNE_REPO:-macblizzard/dunebot}
 VERSION=${DUNE_VERSION:-latest}
 BASE_URL=${DUNE_BASE_URL:-}
 PREFIX=${DUNE_PREFIX:-/opt/dune}
@@ -62,7 +62,7 @@ BIN="$PREFIX/bin/$BIN_NAME"
 UNIT=duned
 UNIT_FILE="$UNIT_DIR/$UNIT.service"
 PLIST="$CONF/com.duned.plist"
-PLUGIN=hermes-genui
+PLUGIN=dune-genui
 TMP=""
 
 say()  { printf '%s\n' "$*"; }
@@ -213,8 +213,8 @@ detect_engine_home() {
             ENGINE_HOME=$STATE/engine
         else
             fail "cannot find the Hermes engine home on this host" \
-                "it is the directory that contains profiles/ — the one Hermes itself uses." \
-                "name it explicitly: setup/install.sh --engine-home /path/to/hermes/home" \
+                "it is the directory that contains profiles/ — the one the engine itself uses." \
+                "name it explicitly: setup/install.sh --engine-home /path/to/engine/home" \
                 "(or set HERMES_HOME)."
         fi
     fi
@@ -223,7 +223,7 @@ detect_engine_home() {
 # Validation runs for every engine home, detected or named, and before anything is written.
 require_engine_home() {
     [ -d "$ENGINE_HOME" ] || fail "engine home $ENGINE_HOME does not exist" \
-        "pass --engine-home with the directory Hermes uses (it must contain profiles/)."
+        "pass --engine-home with the directory the engine uses (it must contain profiles/)."
     [ -d "$ENGINE_HOME/profiles" ] || fail "engine home $ENGINE_HOME has no profiles/" \
         "that is not a Hermes engine home — pass the directory Hermes itself uses," \
         "the one that contains profiles/ (e.g. --engine-home ~/.hermes)."
@@ -355,29 +355,29 @@ build_binary() {
         here=$(cd -- "$(dirname -- "$0")" && pwd)
         SRC=$(cd -- "$here/.." && pwd)
     fi
-    [ -f "$SRC/hermeyd/Cargo.toml" ] || fail "no duned source tree at $SRC" \
+    [ -f "$SRC/duned/Cargo.toml" ] || fail "no duned source tree at $SRC" \
         "clone the repository and run the installer from it:" \
-        "  git clone https://github.com/macblizzard/hermey && cd hermey" \
+        "  git clone https://github.com/macblizzard/dunebot && cd dunebot" \
         "  sudo setup/install.sh --from-source" \
         "or set DUNE_SRC to a checkout."
     command -v cargo >/dev/null 2>&1 || fail "cargo is not on PATH, so --from-source cannot build" \
         "install Rust first: https://rustup.rs (then open a new shell)." \
         "Or drop --from-source to install a published binary."
-    say "Building duned from $SRC/hermeyd (this takes a few minutes)"
-    ( cd "$SRC/hermeyd" && cargo build --release --locked ) || fail "cargo build failed" \
+    say "Building duned from $SRC/duned (this takes a few minutes)"
+    ( cd "$SRC/duned" && cargo build --release --locked ) || fail "cargo build failed" \
         "the compiler output above names the cause. A missing C toolchain (cc, pkg-config) is the" \
         "usual one; installing build-essential/pkg-config and re-running fixes it." \
         "Or install a published binary: setup/install.sh (without --from-source)."
-    SOURCE_BIN="$SRC/hermeyd/target/release/$BIN_NAME"
+    SOURCE_BIN="$SRC/duned/target/release/$BIN_NAME"
     [ -x "$SOURCE_BIN" ] || fail "cargo finished but $SOURCE_BIN is missing" \
-        "check that hermeyd/Cargo.toml still declares the $BIN_NAME binary."
+        "check that duned/Cargo.toml still declares the $BIN_NAME binary."
     install -m 0755 "$SOURCE_BIN" "$BIN.new" || fail "cannot write $BIN" \
         "check that $PREFIX is writable."
     mv -f "$BIN.new" "$BIN"
 }
 
 # ---------------------------------------------------------------- plugin
-# The apps draw generated-UI cards by loading this plugin's bundle from the engine. Upstream Hermes
+# The apps draw generated-UI cards by loading this plugin's bundle from the engine. Upstream Dune
 # does not ship it, so without this step every card answers 503 and the failure looks like a bug in
 # the app. Installed into the engine home, never into duned's own state.
 install_plugin() {

@@ -40,7 +40,7 @@ from publish_source import read_ipa  # noqa: E402  (same directory, shared IPA r
 #: value from `project.yml`; importing rather than repeating it is what keeps the release title, the
 #: IPA's filename and the appcast's title from disagreeing after a rename.
 SOURCE_NAME = publish_dist.SOURCE_NAME
-SOURCE_ID = "dev.hermey.app.source"
+SOURCE_ID = "dev.dunebot.app.source"
 ICON_URL = "https://raw.githubusercontent.com/{repo}/main/icon-512.png"  # .format(repo=…); never emit the braces
 
 
@@ -302,7 +302,7 @@ def main() -> int:
     # The mirror's own source points its downloads at the mirror. GitHub's release CDN has answered
     # 504 for these .ipa assets while serving the .zip from the same release, so the host that holds
     # the file is the host that serves it.
-    parser.add_argument("--mirror-base-url", default="https://hermes.example.ts.net:8444")
+    parser.add_argument("--mirror-base-url", default="https://dune.example.ts.net:8444")
     # The wire check is the point of the mirror path; skipping it is for a host that cannot reach
     # its own origin (a container mid-bringup), and it says so loudly.
     parser.add_argument("--skip-mirror-verify", action="store_true")
@@ -501,13 +501,13 @@ def ensure_duned_tag(repo: str) -> str | None:
     """Make sure a `duned-v<version>` release exists for the version in the tree.
 
     The app's About row asks the host for its update state, and duned answers from the
-    repository's releases: a bump to `hermeyd/Cargo.toml` with no matching tag means the feed
+    repository's releases: a bump to `duned/Cargo.toml` with no matching tag means the feed
     has no duned release at all, which the app can only report as "could not check". Tagging
     here, at the one place every release goes through, is what stops that from being forgotten.
     Idempotent: an existing tag (or no duned version to read) is a no-op, and a push failure is
     reported without failing the release that has already shipped.
     """
-    manifest = Path(__file__).resolve().parent.parent.parent / "hermeyd" / "Cargo.toml"
+    manifest = Path(__file__).resolve().parent.parent.parent / "duned" / "Cargo.toml"
     try:
         text = manifest.read_text()
     except OSError as error:
@@ -515,7 +515,7 @@ def ensure_duned_tag(repo: str) -> str | None:
         return None
     found = re.search(r'^version\s*=\s*"([^"]+)"', text, re.M)
     if not found:
-        print("  duned     tag skipped: no version in hermeyd/Cargo.toml")
+        print("  duned     tag skipped: no version in duned/Cargo.toml")
         return None
     tag = f"duned-v{found.group(1)}"
     try:

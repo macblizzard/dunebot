@@ -1,4 +1,3 @@
-
 """Fast pet asks: a balloon question is answered in the bot's own bounded session.
 
 What it fixes: `POST /v1/bots/tinker/ask` with `{"question":"hi","from":"desktop-pet"}` cost
@@ -17,16 +16,12 @@ from __future__ import annotations
 
 import re
 import unittest
-
-from _rename_gate import LAYERS_PENDING, layers_still_legacy
 from pathlib import Path
-from _daemon import DAEMON, ROOT
 
 ROOT = Path(__file__).resolve().parents[1]
-MESSAGE = (DAEMON / "src" / "bot_message.rs").read_text(encoding="utf-8")
-STORE = (DAEMON / "src" / "store.rs").read_text(encoding="utf-8")
-def docs_text() -> str:
-    return ROOT / "docs" / "DUNEBOTD.md".read_text(encoding="utf-8")
+MESSAGE = (ROOT / "duned" / "src" / "bot_message.rs").read_text(encoding="utf-8")
+STORE = (ROOT / "duned" / "src" / "store.rs").read_text(encoding="utf-8")
+DOCS = (ROOT / "docs" / "DUNED.md").read_text(encoding="utf-8")
 
 
 def body_of(name: str, source: str = MESSAGE) -> str:
@@ -142,11 +137,10 @@ class TheLeversTheWireDoesNotCarry(unittest.TestCase):
 class TheTranscriptTradeOffIsResolvedOutLoud(unittest.TestCase):
     """Ask 5, the one the brief refused to let us drop silently."""
 
-    @unittest.skipIf(layers_still_legacy(), LAYERS_PENDING)
     def test_the_docs_say_where_the_pet_answer_lands_now(self) -> None:
-        self.assertIn("pet", docs_text().lower())
+        self.assertIn("pet", DOCS.lower())
         for phrase in ("bounded", "session.create", "transcript"):
-            self.assertIn(phrase, docs_text(), f"the report to the owner must mention {phrase}")
+            self.assertIn(phrase, DOCS, f"the report to the owner must mention {phrase}")
 
     def test_the_route_module_says_the_conversation_is_no_longer_the_pets(self) -> None:
         self.assertIn("separate, bounded session", MESSAGE)

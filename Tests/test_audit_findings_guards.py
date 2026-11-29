@@ -19,8 +19,6 @@ import contextlib
 import io
 import sys
 import unittest
-
-from _rename_gate import LAYERS_PENDING, layers_still_legacy
 from pathlib import Path
 from unittest import mock
 
@@ -55,7 +53,6 @@ class WorkflowScripts(unittest.TestCase):
                             offenders.append(f"{path.name}:{job_name}:{step.get('name', '?')} -> {context}")
         self.assertEqual(offenders, [], "an event value is script text; pass it through env: and quote it")
 
-    @unittest.skipIf(layers_still_legacy(), LAYERS_PENDING)
     def test_the_release_tag_arrives_as_a_variable_and_is_quoted(self) -> None:
         release = read(".github", "workflows", "duned-release.yml")
         # Named once as data, never inside the script.
@@ -195,7 +192,6 @@ class Allowlists(unittest.TestCase):
         self.assertIn("effectiveUntil = 20", config)
         self.assertIn("unmaintained", config)
 
-    @unittest.skipIf(layers_still_legacy(), LAYERS_PENDING)
     def test_bandit_excludes_paths_and_disables_no_rule(self) -> None:
         config = read(".bandit")
         self.assertIn("[bandit]", config)

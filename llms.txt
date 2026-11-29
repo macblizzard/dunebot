@@ -16,7 +16,7 @@ then install the app on a phone or Mac and pair it with a short code.
 - Host (root, on a machine already running the engine):
   `curl -fsSL https://github.com/macblizzard/dunebot/releases/latest/download/install.sh | sudo sh`
   It downloads the `duned` binary for the platform, verifies the published SHA-256, installs it
-  under `/opt/dunebot/bin`, and writes `/var/lib/duned`, `/etc/dunebot/duned.env` and the unit.
+  under `/opt/dune/bin`, and writes `/var/lib/duned`, `/etc/dune/duned.env` and the unit.
   `latest` means the newest `duned-v*` release; the apps' own `v0.1.N` releases carry no host
   binary. `--from-source` builds with cargo instead.
 - Then: `duned pair` — prints a 6-digit code, `https://<host>/?code=…` and a QR for the app
@@ -61,7 +61,7 @@ then install the app on a phone or Mac and pair it with a short code.
 - Host service: **duned** — main API on `127.0.0.1:8788`, browser channel on `127.0.0.1:8790`.
   Loopback only; `GET /v1/health` answers `{"status":"ok","protocol_version":…,"ws":true}` with no credential.
 - Credential: every other `/v1` route requires `Authorization: Bearer <token>`, read from
-  `<state>/local.token` (mode `0600`, state dir `$DUNEBOT_HOME` or `~/.dunebot`). The service mints it
+  `<state>/local.token` (mode `0600`, state dir `$DUNED_HOME` or `~/.dune`). The service mints it
   on boot.
   `DUNED_LOCAL_TOKEN` / `DUNED_LOCAL_TOKEN_FILE` override the value and the path.
 - Tailnet front door: `tailscale serve --bg http://127.0.0.1:8788` — serve-root, so pairing URLs carry

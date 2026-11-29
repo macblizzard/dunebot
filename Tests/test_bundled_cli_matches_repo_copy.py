@@ -11,12 +11,9 @@ from __future__ import annotations
 import pathlib
 import unittest
 
-from _rename_gate import LAYERS_PENDING, layers_still_legacy
-from _daemon import DAEMON
-
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 REPO_CLI = ROOT / "Tools" / "local_computer.py"
-BUNDLED_CLI = DAEMON / "assets" / "agent-skills" / "bin" / "local_computer.py"
+BUNDLED_CLI = ROOT / "duned" / "assets" / "agent-skills" / "bin" / "local_computer.py"
 
 
 class BundledCliMatchesRepoCopy(unittest.TestCase):
@@ -29,7 +26,6 @@ class BundledCliMatchesRepoCopy(unittest.TestCase):
             "version over the bundled one so installed bots get the same program",
         )
 
-    @unittest.skipIf(layers_still_legacy(), LAYERS_PENDING)
     def test_the_bundled_cli_knows_the_local_bearer(self):
         text = BUNDLED_CLI.read_text(encoding="utf-8")
         for needle in ("DUNED_LOCAL_TOKEN", "DUNED_LOCAL_TOKEN_FILE", "8788"):

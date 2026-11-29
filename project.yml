@@ -78,7 +78,8 @@ targets:
       properties:
         CFBundleDisplayName: Dunebot
         # The menu bar reads CFBundleName, not the display name: without it the app menu says
-        # "DuneMac" while the Dock says "Dunebot".
+        # "DuneMac" while the Dock says "Dunebot". The target keeps its name — only the words
+        # a person reads are the brand's.
         CFBundleName: Dunebot
         # Variables, not literals: CI passes CURRENT_PROJECT_VERSION=<run number> so every
         # build is strictly newer than the last one, which is what makes a sideload source
@@ -107,7 +108,7 @@ targets:
         # opens a capture input without this string, so the prompt is the whole feature.
         # Both the microphone button (one message, transcribed) and the hands-free conversation
         # read the input device, so the sentence names both.
-        NSMicrophoneUsageDescription: "Listen while you talk, so Dunebot can answer out loud and keep listening. Audio is transcribed by your Dunebot host and not stored on this device."
+        NSMicrophoneUsageDescription: "Listen while you talk, so Dunebot can answer out loud and keep listening. Audio is transcribed by your own host and not stored on this device."
         # The composer's Photos button opens the system photo picker. The picker runs out of
         # process and reads nothing itself, but the string is the key macOS looks up before it
         # hands a library item over, and its absence is a termination rather than a prompt.
@@ -121,8 +122,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.dunebot.app.mac
         # The bundle *file name* is what Finder, the Dock and Force Quit show; CFBundleName only
-        # names the menu bar. Leaving this as "Dunebot" kept the app called Dunebot everywhere the
-        # user actually looks.
+        # names the menu bar. It is also the executable's name, so `Contents/MacOS/Dunebot` is what
+        # the packaging scripts and the login-item path must look for.
         PRODUCT_NAME: Dunebot
         ENABLE_HARDENED_RUNTIME: "NO"
         COMBINE_HIDPI_IMAGES: "YES"
@@ -203,13 +204,13 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         ITSAppUsesNonExemptEncryption: false
-        NSLocalNetworkUsageDescription: "Dunebot connects to your own Dunebot host over your private network."
+        NSLocalNetworkUsageDescription: "Dunebot connects to your own host over your private network."
         # Required the moment the QR scanner asks for the camera: iOS terminates the app
         # on first capture input without this string, so pairing would look like a crash.
-        NSCameraUsageDescription: "Scan the pairing code shown by your Dunebot host to connect this device, and take photos to attach to a message."
+        NSCameraUsageDescription: "Scan the pairing code shown by your host to connect this device, and take photos to attach to a message."
         # Both the microphone button (one message, transcribed) and the hands-free conversation
         # read the input device, so the sentence names both.
-        NSMicrophoneUsageDescription: "Listen while you talk, so Dunebot can answer out loud and keep listening. Audio is transcribed by your Dunebot host and not stored on this device."
+        NSMicrophoneUsageDescription: "Listen while you talk, so Dunebot can answer out loud and keep listening. Audio is transcribed by your own host and not stored on this device."
         # A banner arrives from the relay app (Bark), which can only open a URL. `dunebot://bot/<id>`
         # is how tapping it lands on the bot that spoke instead of on the list.
         CFBundleURLTypes:

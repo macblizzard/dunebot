@@ -12,7 +12,6 @@ from __future__ import annotations
 import re
 import unittest
 
-from _rename_gate import LAYERS_PENDING, layers_still_legacy
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -56,7 +55,6 @@ class ArtifactsExpire(unittest.TestCase):
             self.assertLessEqual(int(match.group(1)), 7,
                                  "these artifacts are published within minutes, not kept for a quarter")
 
-    @unittest.skipIf(layers_still_legacy(), LAYERS_PENDING)
     def test_the_published_artifacts_are_the_only_ones(self) -> None:
         names = re.findall(r"name: (Dunebot-[\w.-]+)", CI)
         self.assertIn("Dunebot-macOS-unsigned", names)

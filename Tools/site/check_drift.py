@@ -12,13 +12,13 @@ can decide "nothing to do" honestly instead of re-reading prose and hoping.
     python3 Tools/site/check_drift.py --online           # also HEAD the published artifact URLs
 
 `<site-dir>` is the site root that holds `index.html` and `docs/`; without it the gh-pages worktree beside
-the repo is used (or `HERMEY_SITE_DIR`). That is what makes "build into a scratch directory and check it"
+the repo is used (or `DUNE_SITE_DIR`). That is what makes "build into a scratch directory and check it"
 a thing you can actually do.
 
 Checks
   cli        the verbs the site documents vs the verbs the CLI actually dispatches
-  ports      the port numbers on the site vs the ones hermeyd actually binds
-  routes     the endpoints the site documents vs hermeyd's actual routes
+  ports      the port numbers on the site vs the ones duned actually binds
+  routes     the endpoints the site documents vs duned's actual routes
   stamp      the feed the landing page reads vs the newest release tag
   sections   every heading in a mirrored docs/*.md page should exist on its site page
   assets     (--online) the download URLs the site offers should answer
@@ -34,15 +34,15 @@ import urllib.request
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-# The gh-pages worktree normally sits beside the repo; HERMEY_SITE_DIR overrides it so the check can
+# The gh-pages worktree normally sits beside the repo; DUNE_SITE_DIR overrides it so the check can
 # run against a fresh checkout (CI) or a copy, instead of only on the machine that has the worktree.
-_override = os.environ.get("HERMEY_SITE_DIR")
-SITE_DIR = pathlib.Path(_override).resolve() if _override else ROOT.parent / "hermey-pages"
+_override = os.environ.get("DUNE_SITE_DIR")
+SITE_DIR = pathlib.Path(_override).resolve() if _override else ROOT.parent / "dune-pages"
 GENERATOR = ROOT / "Tools" / "site" / "build_docs.py"
 INSTALLER = ROOT / "setup" / "install.sh"
 # The host service is part of this repository now: one route table, one integration catalogue.
-APP = ROOT / "hermeyd" / "src" / "main.rs"
-INTEGRATIONS_RS = ROOT / "hermeyd" / "src" / "integrations.rs"
+APP = ROOT / "duned" / "src" / "main.rs"
+INTEGRATIONS_RS = ROOT / "duned" / "src" / "integrations.rs"
 
 # Markdown page -> (site page, mode). "full" pages must carry every heading of their source; "summary"
 # pages deliberately condense a long document, so they are required to link to it instead of duplicating
@@ -61,15 +61,15 @@ MIRRORED = {
     "docs/IMPORT-FROM-ANOTHER-PLATFORM.md": ("importing", "full"),
 }
 
-# The host service's own defaults. Its source is `hermeyd/src` in this repo, and its documented
+# The host service's own defaults. Its source is `duned/src` in this repo, and its documented
 # contract is these constants: the main API on 8788 — the port this repo's tools default to — and the
 # credential-free browser channel on 8790. Loopback only, published at serve-root. The retired Python
 # bridge's 8787 is still read out of the installer (which refuses to run now), but only as a
 # historical fact the site may keep stating, never as the port a host listens on.
-HERMEYD_API_PORT = "8788"
-HERMEYD_BROWSER_PORT = "8790"
+DUNED_API_PORT = "8788"
+DUNED_BROWSER_PORT = "8790"
 #: Where the local bearer lives, as the live pages have to say when they tell a bot to call the API.
-HERMEYD_TOKEN_NAME = "local.token"
+DUNED_TOKEN_NAME = "local.token"
 
 STOPWORDS = {
     "the", "a", "an", "and", "or", "of", "to", "in", "on", "for", "with", "is", "are", "it", "that",
@@ -87,11 +87,11 @@ def words(text: str) -> list[str]:
 
 
 def cli_verbs() -> set[str]:
-    """The verbs the installed `hermey` wrapper dispatches."""
+    """The verbs the installed `dune` wrapper dispatches."""
     text = read(INSTALLER)
-    start = text.find("/hermey\" <<EOF")
+    start = text.find("/dune\" <<EOF")
     if start < 0:
-        start = text.find("/hermey\" <<")
+        start = text.find("/dune\" <<")
     if start < 0:
         return set()
     block = text[start:start + 4000]
@@ -104,10 +104,10 @@ def cli_verbs() -> set[str]:
 
 
 def host_routes() -> set[str]:
-    """Every path hermeyd mounts, read from its one router.
+    """Every path duned mounts, read from its one router.
 
-    Retargeted from `hermes_bridge/app.py` (deleted with the Python bridge): FastAPI decorators are
-    now `.route("/v1/…", …)` calls in `hermeyd/src/main.rs`.
+    Retargeted from `dune_bridge/app.py` (deleted with the Python bridge): FastAPI decorators are
+    now `.route("/v1/…", …)` calls in `duned/src/main.rs`.
     """
     text = read(APP)
     return set(re.findall(r'\.route\(\s*"(/v1/[^"]+)"', text))
@@ -183,7 +183,7 @@ def asset_urls(text: str) -> list[str]:
 
 
 def catalog_services() -> list[tuple[str, str]]:
-    """The integrations the app actually offers, read from hermeyd's one list."""
+    """The integrations the app actually offers, read from duned's one list."""
     text = read(INTEGRATIONS_RS)
     block = re.search(r"const CATALOG: \[.*?\] = \[(.*?)\n\];", text, flags=re.S)
     if not block:
@@ -216,37 +216,37 @@ def main() -> int:
     verbs = cli_verbs()
     checked.append(f"cli: {len(verbs)} verbs in the wrapper")
     if verbs:
-        documented = set(re.findall(r"<code>hermey ([a-z][a-z-]*)", site))
+        documented = set(re.findall(r"<code>dune ([a-z][a-z-]*)", site))
         for missing in sorted(verbs - documented):
-            drift.append({"check": "cli", "what": f"`hermey {missing}` is dispatched but not documented",
+            drift.append({"check": "cli", "what": f"`dune {missing}` is dispatched but not documented",
                           "where": "docs/reference + docs/agents"})
         for extra in sorted(documented - verbs):
             if extra not in {"computer"}:  # documented as a family, dispatched by the app
-                drift.append({"check": "cli", "what": f"`hermey {extra}` is documented but not dispatched",
+                drift.append({"check": "cli", "what": f"`dune {extra}` is documented but not dispatched",
                               "where": "docs/reference"})
 
-    # ports — the live host is hermeyd, and the *published* page has to say so
+    # ports — the live host is duned, and the *published* page has to say so
     published = published_text()
-    checked.append(f"ports: hermeyd {HERMEYD_API_PORT}/{HERMEYD_BROWSER_PORT}")
-    for live_port, label in ((HERMEYD_API_PORT, "the host API port"),
-                             (HERMEYD_BROWSER_PORT, "the browser channel port")):
+    checked.append(f"ports: duned {DUNED_API_PORT}/{DUNED_BROWSER_PORT}")
+    for live_port, label in ((DUNED_API_PORT, "the host API port"),
+                             (DUNED_BROWSER_PORT, "the browser channel port")):
         if live_port not in published:
             drift.append({"check": "ports",
-                          "what": f"{label} {live_port} (hermeyd) is not on the built site — a page "
+                          "what": f"{label} {live_port} (duned) is not on the built site — a page "
                                   f"still sending readers to the retired bridge's port",
                           "where": "docs/reference + docs/install + docs/agents — rebuild with Tools/site/build_docs.py"})
-    if "hermeyd" not in published:
+    if "duned" not in published:
         drift.append({"check": "ports",
-                      "what": "the built site never names hermeyd, the service a host runs today",
+                      "what": "the built site never names duned, the service a host runs today",
                       "where": "docs/install + docs/reference"})
-    if HERMEYD_TOKEN_NAME not in published:
+    if DUNED_TOKEN_NAME not in published:
         drift.append({"check": "auth",
                       "what": f"the built site tells readers to call the API but never mentions "
-                              f"{HERMEYD_TOKEN_NAME}, the bearer hermeyd requires",
+                              f"{DUNED_TOKEN_NAME}, the bearer duned requires",
                       "where": "docs/agents + docs/reference"})
     # routes — what the host serves vs what the site promises
     routes = host_routes()
-    checked.append(f"routes: {len(routes)} in hermeyd")
+    checked.append(f"routes: {len(routes)} in duned")
     for route in sorted(r for r in routes if r.startswith("/v1/")):
         leaf = route.rstrip("/")
         if leaf not in site:

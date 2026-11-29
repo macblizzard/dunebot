@@ -8,8 +8,6 @@ because its one-and-only filename had not been rewritten.
 import pathlib
 import unittest
 
-from _rename_gate import LAYERS_PENDING, layers_still_legacy
-
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 RELEASE = ROOT / "Tools" / "release"
 DIST = (RELEASE / "publish_dist.py").read_text(encoding="utf-8")
@@ -103,13 +101,11 @@ class VerifiedOverTheWire(unittest.TestCase):
 
 
 class VersionedDiskImage(unittest.TestCase):
-    @unittest.skipIf(layers_still_legacy(), LAYERS_PENDING)
     def test_the_dmg_filename_carries_the_version(self) -> None:
-        self.assertIn('dmg_name = f"Dunebot-macOS-{version}.dmg"', DIST)
+        self.assertIn('dmg_name = f"{SOURCE_NAME}-macOS-{version}.dmg"', DIST)
 
-    @unittest.skipIf(layers_still_legacy(), LAYERS_PENDING)
     def test_the_stable_name_survives_as_an_alias_of_the_same_build(self) -> None:
-        self.assertIn('STABLE_DMG_ALIAS = "Dunebot-macOS-unsigned.dmg"', DIST)
+        self.assertIn('STABLE_DMG_ALIAS = f"{SOURCE_NAME}-macOS-unsigned.dmg"', DIST)
         self.assertIn("stage(dmg, directory, STABLE_DMG_ALIAS)", DIST)
 
     def test_the_landing_page_lists_the_versioned_name_first(self) -> None:
@@ -119,18 +115,17 @@ class VersionedDiskImage(unittest.TestCase):
 
 
 class OneDirectory(unittest.TestCase):
-    @unittest.skipIf(layers_still_legacy(), LAYERS_PENDING)
     def test_the_server_default_is_the_served_directory(self) -> None:
-        # `/srv/dunebot-dist` was a second copy nobody served; it is not referenced anywhere now.
-        self.assertIn('default="/srv/dunebot-apps-dist"', SERVE)
-        self.assertNotIn("/srv/dunebot-dist", SERVE)
+        # `/srv/dune-dist` was a second copy nobody served; it is not referenced anywhere now.
+        self.assertIn('default="/srv/dune-apps-dist"', SERVE)
+        self.assertNotIn("/srv/dune-dist", SERVE)
 
     def test_the_release_tools_name_only_the_served_directory(self) -> None:
         for path in RELEASE.glob("*.py"):
-            self.assertNotIn("/srv/dunebot-dist", path.read_text(encoding="utf-8"),
+            self.assertNotIn("/srv/dune-dist", path.read_text(encoding="utf-8"),
                              f"{path.name} still names the retired directory")
         shell = (RELEASE / "publish_github.sh").read_text(encoding="utf-8")
-        self.assertNotIn("/srv/dunebot-dist", shell)
+        self.assertNotIn("/srv/dune-dist", shell)
 
 
 if __name__ == "__main__":
@@ -165,9 +160,8 @@ class TheDocumentedMacLinkIsPublished(unittest.TestCase):
         self.assertIn('DOWNLOAD_ARGS=(--downloads-repo "$DOWNLOADS_REPO")', shell)
         self.assertIn('${DOWNLOAD_ARGS[@]+"${DOWNLOAD_ARGS[@]}"}', shell)
 
-    @unittest.skipIf(layers_still_legacy(), LAYERS_PENDING)
     def test_the_downloads_repo_gets_a_versioned_name_andthe_alias(self) -> None:
-        self.assertIn('versioned = f"Dunebot-macOS-{safe_component(version)}.dmg"', ALTSTORE)
+        self.assertIn('versioned = f"{SOURCE_NAME}-macOS-{safe_component(version)}.dmg"', ALTSTORE)
         self.assertIn("shutil.copy2(dmg, work / publish_dist.STABLE_DMG_ALIAS)", ALTSTORE)
 
     def test_the_commit_is_verified_even_though_pages_lags(self) -> None:
@@ -225,7 +219,7 @@ class TheSideloadSourceDescribesThePhoneNotTheMac(unittest.TestCase):
 
 
 class TheSourceNamesTheAppBundleNotANestedOne(unittest.TestCase):
-    """The published source advertised `dunebot.DuneUI.resources` — a nested resource bundle.
+    """The published source advertised `dune.DuneUI.resources` — a nested resource bundle.
 
     A sideloading app matches an update to the installed app by bundle identifier, so the wrong one
     is not cosmetic: "update" installs a stranger. The first `Info.plist` in the zip was the nested
@@ -235,9 +229,9 @@ class TheSourceNamesTheAppBundleNotANestedOne(unittest.TestCase):
     def _fake_ipa(self) -> pathlib.Path:
         import tempfile, zipfile
         directory = pathlib.Path(tempfile.mkdtemp())
-        ipa = directory / "Dunebot-test.ipa"
+        ipa = directory / "Dune-test.ipa"
         nested = {
-            "CFBundleIdentifier": "dunebot.DuneUI.resources",
+            "CFBundleIdentifier": "dune.DuneUI.resources",
             "CFBundleShortVersionString": "1.0",
             "CFBundleVersion": "1",
             "CFBundlePackageType": "BNDL",
@@ -250,8 +244,8 @@ class TheSourceNamesTheAppBundleNotANestedOne(unittest.TestCase):
         }
         with zipfile.ZipFile(ipa, "w") as archive:
             # The nested bundle first, in the order a real archive carries it.
-            archive.writestr("Payload/Dunebot.app/DuneApps_DuneUI.bundle/Info.plist", _plist(nested))
-            archive.writestr("Payload/Dunebot.app/Info.plist", _plist(app))
+            archive.writestr("Payload/Dune.app/DuneApps_DuneUI.bundle/Info.plist", _plist(nested))
+            archive.writestr("Payload/Dune.app/Info.plist", _plist(app))
         return ipa
 
     def test_the_app_plist_wins(self) -> None:

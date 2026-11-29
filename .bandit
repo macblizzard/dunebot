@@ -8,11 +8,11 @@
 #   Tests/                        the Python test harness. `assert` (B101), `subprocess` (B603,
 #                                 B607, B404) and `try/except/pass` are how a test asserts and how
 #                                 a fake engine is launched; none of it runs on a user's machine.
-#   hermeyd/assets/agent-skills/  the agent-skill scripts bundled for the engine to run inside the
+#   duned/assets/agent-skills/  the agent-skill scripts bundled for the engine to run inside the
 #                                 host's sandbox — vendored copies of Tools/, which are scanned there.
 #
-# Everything else — `hermeyd/src`, `Tools/`, `scripts/` — is scanned with every rule, and the two
+# Everything else — `duned/src`, `Tools/`, `scripts/` — is scanned with every rule, and the two
 # deliberate exceptions left in it carry an inline `# nosec` with its reason beside it.
 
 [bandit]
-exclude = */Tests/*,*/hermeyd/assets/agent-skills/*
+exclude = */Tests/*,*/duned/assets/agent-skills/*

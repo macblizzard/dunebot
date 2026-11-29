@@ -1,4 +1,3 @@
-
 """Edit-and-resend and delete-message, pinned across the two languages that implement them.
 
 The engine has no message-level edit or delete, so the two verbs are a host route plus two menus:
@@ -24,18 +23,14 @@ from __future__ import annotations
 
 import re
 import unittest
-
-from _rename_gate import LAYERS_PENDING, layers_still_legacy
 from pathlib import Path
-from _daemon import DAEMON, ROOT
 
 ROOT = Path(__file__).resolve().parents[1]
 
-MAIN = (DAEMON / "src" / "main.rs").read_text(encoding="utf-8")
-ROUTE = (DAEMON / "src" / "messages.rs").read_text(encoding="utf-8")
-CARGO = (DAEMON / "Cargo.toml").read_text(encoding="utf-8")
-def docs_text() -> str:
-    return ROOT / "docs" / "DUNEBOTD.md".read_text(encoding="utf-8")
+MAIN = (ROOT / "duned" / "src" / "main.rs").read_text(encoding="utf-8")
+ROUTE = (ROOT / "duned" / "src" / "messages.rs").read_text(encoding="utf-8")
+CARGO = (ROOT / "duned" / "Cargo.toml").read_text(encoding="utf-8")
+DOCS = (ROOT / "docs" / "DUNED.md").read_text(encoding="utf-8")
 
 MENU = (ROOT / "Sources" / "DuneUI" / "MessageMenuRow.swift").read_text(encoding="utf-8")
 WIRE = (ROOT / "Sources" / "DuneKit" / "MessageRetire.swift").read_text(encoding="utf-8")
@@ -344,12 +339,11 @@ class TheHostVersion(unittest.TestCase):
         self.assertGreaterEqual(tuple(int(part) for part in found.groups()), (0, 8, 8),
                                 "duned must be at least 0.8.8: the message routes are host code")
 
-    @unittest.skipIf(layers_still_legacy(), LAYERS_PENDING)
     def test_the_routes_are_documented(self) -> None:
-        self.assertIn("## Editing and deleting a message — `POST /v1/messages/delete`", docs_text())
+        self.assertIn("## Editing and deleting a message — `POST /v1/messages/delete`", DOCS)
         for phrase in ('/v1/messages/truncate', "active = 0, compacted = 0", "session.active_list",
                        "turn_running", "no `DELETE`"):
-            self.assertIn(phrase, docs_text(), phrase)
+            self.assertIn(phrase, DOCS, phrase)
 
 
 if __name__ == "__main__":

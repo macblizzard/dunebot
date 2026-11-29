@@ -6,19 +6,19 @@
 #   NOTES="what changed" Tools/release/publish_github.sh
 #
 #   # and, on the host that also serves the tailnet mirror:
-#   MIRROR_TO=/srv/hermes-apps-dist MIRROR_BASE_URL=https://host.example.ts.net:8444 \
+#   MIRROR_TO=/srv/dune-apps-dist MIRROR_BASE_URL=https://host.example.ts.net:8444 \
 #     Tools/release/publish_github.sh
 #
 # The mirror half is `Tools/release/publish_dist.py`, which stages atomically, generates the mirror's
 # manifests from the staged file, and verifies them over the wire before this script exits 0.
 # The IPA becomes a release asset, and `altstore.json` is written to the release and to `gh-pages`,
 # so the install URL works from anywhere — no Tailscale, no self-hosted file server, no cache to
-# fight. `macblizzard/hermey` is the only shipping target; the predecessor repo is gone.
+# fight. `macblizzard/dunebot` is the only shipping target; the predecessor repo is gone.
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
 RUN_ID=${1:-}
-REPO=${REPO:-macblizzard/hermey}
+REPO=${REPO:-macblizzard/dunebot}
 
 # A mirror is a *second* copy for devices that cannot reach GitHub's release CDN, so it is optional.
 # A run that names one must also name the URL it is served on: left to itself the publish tool fills

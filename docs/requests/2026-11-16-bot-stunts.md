@@ -31,10 +31,10 @@ The result, in his words: "it now blinks and moves a bit, but it's not enough."
 
 ## Decisions taken
 
-- **A separate layer, not an edit to the port.** `Sources/HermeyUI/BotAvatarPerformance.swift` holds
+- **A separate layer, not an edit to the port.** `Sources/DuneUI/BotAvatarPerformance.swift` holds
   the stunts and `BotAvatarMotion.performedFrame(...)` composes them over `frame(...)`. The parity
   tests keep pinning the port, and the stunts are tested on their own terms
-  (`Tests/HermeyUITests/BotAvatarPerformanceTests.swift`). This is the rule that keeps a future
+  (`Tests/DuneUITests/BotAvatarPerformanceTests.swift`). This is the rule that keeps a future
   session from "restoring fidelity" by deleting the feature, and from "improving" the port.
 - **Pure function of the clock.** No `@State`, no per-stunt flags: a `TimelineView` may ask for any
   instant, twice, out of order. Everything is a periodic window sampled from wall-clock time and the

@@ -26,16 +26,16 @@ import unittest
 from _daemon import DAEMON
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-DUNEBOTD = DAEMON / "src"
+DUNED = DAEMON / "src"
 KIT = ROOT / "Sources" / "DuneKit"
 APPKIT = ROOT / "Sources" / "DuneAppKit"
 MAC = ROOT / "Apps" / "DuneMac"
 PHONE = ROOT / "Apps" / "DuneMobile"
 
-REACTIONS = (DUNEBOTD / "reactions.rs").read_text()
-MAIN = (DUNEBOTD / "main.rs").read_text()
-RELAY = (DUNEBOTD / "relay.rs").read_text()
-ROUTES = (DUNEBOTD / "routes.rs").read_text()
+REACTIONS = (DUNED / "reactions.rs").read_text()
+MAIN = (DUNED / "main.rs").read_text()
+RELAY = (DUNED / "relay.rs").read_text()
+ROUTES = (DUNED / "routes.rs").read_text()
 
 KEY = (KIT / "Reactions.swift").read_text()
 CLIENT = (KIT / "GatewayClient.swift").read_text()
@@ -64,7 +64,7 @@ def rust_handler(name: str) -> str:
 
 class RouteSurfaceTests(unittest.TestCase):
     def test_the_module_exists_and_is_mounted(self) -> None:
-        self.assertTrue((DUNEBOTD / "reactions.rs").is_file())
+        self.assertTrue((DUNED / "reactions.rs").is_file())
         self.assertIn("mod reactions;", MAIN)
         # One route, two verbs: a read for the conversation and a write for one message.
         self.assertIn('"/v1/reactions"', MAIN)
