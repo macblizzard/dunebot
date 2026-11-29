@@ -27,7 +27,7 @@ UPDATE_RS = (ROOT / "hermeyd" / "src" / "update.rs").read_text(encoding="utf-8")
 MAIN_RS = (ROOT / "hermeyd" / "src" / "main.rs").read_text(encoding="utf-8")
 AUDIT_RS = (ROOT / "hermeyd" / "src" / "audit.rs").read_text(encoding="utf-8")
 CARGO = (ROOT / "hermeyd" / "Cargo.toml").read_text(encoding="utf-8")
-DOCS = (ROOT / "docs" / "HERMEYD.md").read_text(encoding="utf-8")
+DOCS = (ROOT / "docs" / "DUNED.md").read_text(encoding="utf-8")
 
 KIT = (ROOT / "Sources" / "HermesKit" / "HostUpdate.swift").read_text(encoding="utf-8")
 STATE = (ROOT / "Sources" / "HermesAppKit" / "HostUpdate.swift").read_text(encoding="utf-8")
