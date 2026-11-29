@@ -1,6 +1,6 @@
 name: HermesApps
 options:
-  bundleIdPrefix: dev.hermey.app
+  bundleIdPrefix: dev.dunebot.app
   createIntermediateGroups: true
   deploymentTarget:
     macOS: "14.0"
@@ -78,7 +78,8 @@ targets:
       properties:
         CFBundleDisplayName: Dunebot
         # The menu bar reads CFBundleName, not the display name: without it the app menu says
-        # "HermesMac" while the Dock says "Dunebot".
+        # "HermesMac" while the Dock says "Dunebot". The target keeps its name — only the words
+        # a person reads are the brand's.
         CFBundleName: Dunebot
         # Variables, not literals: CI passes CURRENT_PROJECT_VERSION=<run number> so every
         # build is strictly newer than the last one, which is what makes a sideload source
@@ -90,7 +91,7 @@ targets:
         # `sparkle:edSignature` is verified against the public key below, which is the only half of
         # the keypair that belongs in this repo. Rotating it breaks update trust for every older
         # build, so it is a breaking change rather than a tweak.
-        SUFeedURL: https://macblizzard.github.io/hermey-downloads/appcast.xml
+        SUFeedURL: https://macblizzard.github.io/dunebot-downloads/appcast.xml
         SUPublicEDKey: ezxgxj3MqbAIuclhB15SoXkIuZzYTkUtKlSB9SeCEGk=
         # Check on Sparkle's own schedule (once a day) and *ask* — never install behind the user's
         # back, and never gate the app on it. A probe of a dead feed is silent, by Sparkle's design.
@@ -107,23 +108,23 @@ targets:
         # opens a capture input without this string, so the prompt is the whole feature.
         # Both the microphone button (one message, transcribed) and the hands-free conversation
         # read the input device, so the sentence names both.
-        NSMicrophoneUsageDescription: "Listen while you talk, so Hermey can answer out loud and keep listening. Audio is transcribed by your Hermes host and not stored on this device."
+        NSMicrophoneUsageDescription: "Listen while you talk, so Dunebot can answer out loud and keep listening. Audio is transcribed by your own host and not stored on this device."
         # The composer's Photos button opens the system photo picker. The picker runs out of
         # process and reads nothing itself, but the string is the key macOS looks up before it
         # hands a library item over, and its absence is a termination rather than a prompt.
         # A banner arrives from the relay app (Bark), which can only open a URL. `hermey://bot/<id>`
         # is how tapping it lands on the bot that spoke instead of on the list.
         CFBundleURLTypes:
-          - CFBundleURLName: dev.hermey.app.mobile
+          - CFBundleURLName: dev.dunebot.app.mobile
             CFBundleURLSchemes:
               - hermey
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.hermey.app.mac
+        PRODUCT_BUNDLE_IDENTIFIER: dev.dunebot.app.mac
         # The bundle *file name* is what Finder, the Dock and Force Quit show; CFBundleName only
-        # names the menu bar. Leaving this as "Hermes" kept the app called Hermes everywhere the
-        # user actually looks.
-        PRODUCT_NAME: Hermey
+        # names the menu bar. It is also the executable's name, so `Contents/MacOS/Dunebot` is what
+        # the packaging scripts and the login-item path must look for.
+        PRODUCT_NAME: Dunebot
         ENABLE_HARDENED_RUNTIME: "NO"
         COMBINE_HIDPI_IMAGES: "YES"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -137,7 +138,7 @@ targets:
       - target: HermesMac
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.hermey.app.mac.uitests
+        PRODUCT_BUNDLE_IDENTIFIER: dev.dunebot.app.mac.uitests
         GENERATE_INFOPLIST_FILE: YES
         TEST_TARGET_NAME: HermesMac
 
@@ -203,17 +204,17 @@ targets:
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
         ITSAppUsesNonExemptEncryption: false
-        NSLocalNetworkUsageDescription: "Hermes connects to your own Hermes host over your private network."
+        NSLocalNetworkUsageDescription: "Dunebot connects to your own host over your private network."
         # Required the moment the QR scanner asks for the camera: iOS terminates the app
         # on first capture input without this string, so pairing would look like a crash.
-        NSCameraUsageDescription: "Scan the pairing code shown by your Hermes host to connect this device, and take photos to attach to a message."
+        NSCameraUsageDescription: "Scan the pairing code shown by your host to connect this device, and take photos to attach to a message."
         # Both the microphone button (one message, transcribed) and the hands-free conversation
         # read the input device, so the sentence names both.
-        NSMicrophoneUsageDescription: "Listen while you talk, so Hermey can answer out loud and keep listening. Audio is transcribed by your Hermes host and not stored on this device."
+        NSMicrophoneUsageDescription: "Listen while you talk, so Dunebot can answer out loud and keep listening. Audio is transcribed by your own host and not stored on this device."
         # A banner arrives from the relay app (Bark), which can only open a URL. `hermey://bot/<id>`
         # is how tapping it lands on the bot that spoke instead of on the list.
         CFBundleURLTypes:
-          - CFBundleURLName: dev.hermey.app.mobile
+          - CFBundleURLName: dev.dunebot.app.mobile
             CFBundleURLSchemes:
               - hermey
         # `canOpenURL("altstore://install?url=…")` answers false for a scheme the app has not
@@ -235,14 +236,14 @@ targets:
         UIBackgroundModes:
           - fetch
         BGTaskSchedulerPermittedIdentifiers:
-          - dev.hermey.app.mobile.refresh
+          - dev.dunebot.app.mobile.refresh
         # The bot-is-working Live Activity (lock screen card + Dynamic Island). Without this key iOS
         # accepts the request and shows nothing, which looks exactly like a bug in the activity itself.
         NSSupportsLiveActivities: true
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.hermey.app.mobile
-        PRODUCT_NAME: Hermey
+        PRODUCT_BUNDLE_IDENTIFIER: dev.dunebot.app.mobile
+        PRODUCT_NAME: Dunebot
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
 
@@ -297,8 +298,8 @@ targets:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.hermey.app.mobile.liveActivity
-        PRODUCT_NAME: HermeyLiveActivity
+        PRODUCT_BUNDLE_IDENTIFIER: dev.dunebot.app.mobile.liveActivity
+        PRODUCT_NAME: Dunebot
         TARGETED_DEVICE_FAMILY: "1,2"
         # An extension is a second process with a smaller budget; linking the app's frameworks here
         # would either fail to build or be rejected at load.

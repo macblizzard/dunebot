@@ -34,7 +34,7 @@ SETTINGS = (MAC / "Views" / "MacSettingsView.swift").read_text(encoding="utf-8")
 PROJECT = yaml.safe_load(PROJECT_YML.read_text(encoding="utf-8"))
 PROJECT_TEXT = PROJECT_YML.read_text(encoding="utf-8")
 
-FEED_URL = "https://macblizzard.github.io/hermey-downloads/appcast.xml"
+FEED_URL = "https://macblizzard.github.io/dunebot-downloads/appcast.xml"
 # The public half of the one EdDSA keypair. The private half lives outside the tree (CI secret /
 # /etc/hermey), and rotating this value breaks update trust for every older build.
 PUBLIC_KEY = "ezxgxj3MqbAIuclhB15SoXkIuZzYTkUtKlSB9SeCEGk="

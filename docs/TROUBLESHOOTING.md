@@ -87,7 +87,7 @@ account for a one-year profile. See [`APPS.md`](APPS.md).
 The build is unsigned. Right-click → Open the first time, or once:
 
 ```bash
-xattr -dr com.apple.quarantine /Applications/Hermey.app
+xattr -dr com.apple.quarantine /Applications/Dunebot.app
 ```
 
 ## "There was a problem updating" / an update error in the Mac app

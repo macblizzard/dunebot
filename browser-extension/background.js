@@ -1,4 +1,4 @@
-// Hermey Sign-in — the browser half of a login card.
+// Dunebot Sign-in — the browser half of a login card.
 //
 // The bridge sends {type:"fill", fields:[{name, value}]} and this puts the values on the page. It never
 // reports what they were: the reply is {id, ok}. Nothing here logs a value, stores one, or sends one

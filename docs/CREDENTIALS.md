@@ -158,7 +158,7 @@ path — both are held to the same `valid_name` pattern a card's `save_as` is, c
 
 | where the bot works | how the fill lands |
 | --- | --- |
-| the bot screen's browser | the **Hermey Sign-in extension** (first choice): it holds a loopback socket to `hermeyd` and types the value into the field, replying only "ok" |
+| the bot screen's browser | the **Dunebot Sign-in extension** (first choice): it holds a loopback socket to `hermeyd` and types the value into the field, replying only "ok" |
 | the bot screen's browser, launched by the dock | the DevTools port, as a fallback when no extension is connected |
 | the owner's Mac browser | the same extension, installed by hand; later, the Mac app may fill through its own browser surface |
 | native app windows | out of scope for this version; a bot must ask the owner to type |

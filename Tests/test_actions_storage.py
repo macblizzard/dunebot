@@ -55,9 +55,9 @@ class ArtifactsExpire(unittest.TestCase):
                                  "these artifacts are published within minutes, not kept for a quarter")
 
     def test_the_published_artifacts_are_the_only_ones(self) -> None:
-        names = re.findall(r"name: (Hermey-[\w.-]+)", CI)
-        self.assertIn("Hermey-macOS-unsigned", names)
-        self.assertIn("Hermey-unsigned-ipa", names)
+        names = re.findall(r"name: (Dunebot-[\w.-]+)", CI)
+        self.assertIn("Dunebot-macOS-unsigned", names)
+        self.assertIn("Dunebot-unsigned-ipa", names)
 
 
 class TheQuotaIsNotSpentOnLogs(unittest.TestCase):

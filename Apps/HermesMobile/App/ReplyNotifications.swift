@@ -152,7 +152,7 @@ final class MobileReplyNotifier: NSObject, ObservableObject, UNUserNotificationC
 /// runnable when no window exists.
 enum ReplyBackgroundRefresh {
 
-    static let taskIdentifier = "dev.hermey.app.mobile.refresh"
+    static let taskIdentifier = "dev.dunebot.app.mobile.refresh"
 
     /// iOS treats this as a *hint*: it decides when (and whether) the refresh runs, and a refresh
     /// that takes too long is killed. Fifteen minutes is the earliest a request may fire.

@@ -456,10 +456,10 @@ class TheExtensionIsItsOwnBundle(unittest.TestCase):
             self.assertNotIn("application-groups", PLIST)
 
     def test_its_bundle_id_is_recorded_for_the_project_file(self) -> None:
-        # An embedded extension's id must be prefixed by the app's (dev.hermey.app.mobile), or the
+        # An embedded extension's id must be prefixed by the app's (dev.dunebot.app.mobile), or the
         # build fails with "Embedded binary's bundle identifier is not prefixed with the parent app's".
-        self.assertIn("dev.hermey.app.mobile.liveActivity", PROJECT)
-        self.assertNotIn("dev.hermey.app.LiveActivity", PROJECT)
+        self.assertIn("dev.dunebot.app.mobile.liveActivity", PROJECT)
+        self.assertNotIn("dev.dunebot.app.LiveActivity", PROJECT)
 
 
 class TheIslandStaysSmall(unittest.TestCase):

@@ -141,17 +141,17 @@ jobs:
         run: |
           # 0.1.575 shipped arm64-only because nothing pinned the architecture; an Intel Mac cannot
           # run that. Fail the job instead of publishing a half artifact.
-          ARCHS=$(lipo -archs build/dd/Build/Products/Release/Hermey.app/Contents/MacOS/Hermey)
+          ARCHS=$(lipo -archs build/dd/Build/Products/Release/Dunebot.app/Contents/MacOS/Dunebot)
           echo "architectures: $ARCHS"
           case "$ARCHS" in
             *arm64*x86_64*|*x86_64*arm64*) ;;
-            *) echo "::error::Hermey.app is $ARCHS, expected arm64 and x86_64"; exit 1 ;;
+            *) echo "::error::Dunebot.app is $ARCHS, expected arm64 and x86_64"; exit 1 ;;
           esac
       - name: Package the macOS app as a disk image
         run: |
           set -euo pipefail
           mkdir -p dist
-          APP="build/dd/Build/Products/Release/Hermey.app"
+          APP="build/dd/Build/Products/Release/Dunebot.app"
           test -d "$APP"
           # Ad-hoc sign before packaging. A universal binary with no signature at all is not merely
           # "untrusted" — on Apple silicon the kernel refuses to execute it and macOS reports the app
@@ -163,20 +163,20 @@ jobs:
           # with the app beside a shortcut to /Applications, so installing is one drag. (The zip this
           # replaced was only ever a wrapper around the same .app.)
           mkdir -p dist/dmg-root
-          cp -R "$APP" dist/dmg-root/Hermey.app
+          cp -R "$APP" dist/dmg-root/Dunebot.app
           ln -s /Applications dist/dmg-root/Applications
-          hdiutil create -volname "Hermey" -srcfolder dist/dmg-root \
+          hdiutil create -volname "Dunebot" -srcfolder dist/dmg-root \
             -fs HFS+ -format UDZO -imagekey zlib-level=9 \
-            -ov dist/Hermey-macOS-unsigned.dmg
+            -ov dist/Dunebot-macOS-unsigned.dmg
           rm -rf dist/dmg-root
-          hdiutil verify dist/Hermey-macOS-unsigned.dmg
+          hdiutil verify dist/Dunebot-macOS-unsigned.dmg
           # And prove the artifact, not the build tree: mount what will be uploaded and check the
           # signature and the drag target from inside the mounted volume.
           MNT="$(mktemp -d)"
-          hdiutil attach dist/Hermey-macOS-unsigned.dmg -nobrowse -readonly -mountpoint "$MNT" >/dev/null
-          codesign --verify --strict --verbose=2 "$MNT/Hermey.app"
+          hdiutil attach dist/Dunebot-macOS-unsigned.dmg -nobrowse -readonly -mountpoint "$MNT" >/dev/null
+          codesign --verify --strict --verbose=2 "$MNT/Dunebot.app"
           test -L "$MNT/Applications" || { echo "the volume has no Applications shortcut to drag onto"; exit 1; }
-          test -x "$MNT/Hermey.app/Contents/MacOS/Hermey" || { echo "the app inside the image is not executable"; exit 1; }
+          test -x "$MNT/Dunebot.app/Contents/MacOS/Dunebot" || { echo "the app inside the image is not executable"; exit 1; }
           hdiutil detach "$MNT" >/dev/null
           rmdir "$MNT"
           ls -la dist
@@ -208,9 +208,9 @@ jobs:
           cp -R "$APP" Payload/
           # Ad-hoc signature so the binary is valid on arm64 even before FlareStore re-signs it.
           codesign --force --deep --sign - Payload/"$(basename "$APP")" || echo "ad-hoc signing skipped"
-          zip -qry "dist/Hermey-unsigned.ipa" Payload
-          unzip -l dist/Hermey-unsigned.ipa | head -20
-          du -h dist/Hermey-unsigned.ipa
+          zip -qry "dist/Dunebot-unsigned.ipa" Payload
+          unzip -l dist/Dunebot-unsigned.ipa | head -20
+          du -h dist/Dunebot-unsigned.ipa
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         # Only a push (i.e. `main`) produces a publishable build. A pull request from a fork would
         # otherwise hand a maintainer an artifact shaped by the PR's own project.yml. A dispatch
@@ -218,8 +218,8 @@ jobs:
         # macOS pool built the app and then threw it away.
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         with:
-          name: Hermey-macOS-unsigned
-          path: dist/Hermey-macOS-unsigned.dmg
+          name: Dunebot-macOS-unsigned
+          path: dist/Dunebot-macOS-unsigned.dmg
           if-no-files-found: error
           # Published within minutes of the run ending; 90 days of every build is what filled the
           # account's 500 MB of Actions storage.
@@ -227,8 +227,8 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         with:
-          name: Hermey-unsigned-ipa
-          path: dist/Hermey-unsigned.ipa
+          name: Dunebot-unsigned-ipa
+          path: dist/Dunebot-unsigned.ipa
           if-no-files-found: error
           retention-days: 2
 

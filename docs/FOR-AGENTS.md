@@ -135,15 +135,15 @@ Send the human these, verbatim:
 
 - **iOS** — install AltStore ([altstore.io](https://altstore.io)) or SideStore
   ([sidestore.io](https://sidestore.io)), then add this source in its *Sources* tab:
-  `https://macblizzard.github.io/hermey-downloads/altstore.json`
+  `https://macblizzard.github.io/dunebot-downloads/altstore.json`
   (the Pages document — the release-asset URL 404s whenever the newest release is a `hermeyd-v*`
-  one) and install **Hermey** from it. Unsigned builds need re-signing every ~7 days with a free
+  one) and install **Dunebot** from it. Unsigned builds need re-signing every ~7 days with a free
   Apple ID.
-- **macOS** — download the disk image from <https://macblizzard.github.io/hermey-downloads/>
-  (`Hermey-macOS-<version>.dmg`, the newest build; the release page attaches the same file under the
-  versioned name only), open it, drag **Hermey** onto the `Applications` shortcut, then right-click →
+- **macOS** — download the disk image from <https://macblizzard.github.io/dunebot-downloads/>
+  (`Dunebot-macOS-<version>.dmg`, the newest build; the release page attaches the same file under the
+  versioned name only), open it, drag **Dunebot** onto the `Applications` shortcut, then right-click →
   **Open** → **Open**. If macOS still refuses:
-  `xattr -dr com.apple.quarantine /Applications/Hermey.app`.
+  `xattr -dr com.apple.quarantine /Applications/Dunebot.app`.
 - **The host URL to type by hand**, if there is no QR path: `https://<host>.<tailnet>.ts.net` — the
   tailnet name `tailscale serve` publishes, with **no port**.
 

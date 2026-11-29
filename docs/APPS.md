@@ -11,11 +11,11 @@ The release page carries an unsigned `.ipa`; you sign it with your own certifica
 1. Install **AltStore** ([altstore.io](https://altstore.io)) or **SideStore**
    ([sidestore.io](https://sidestore.io)) following their setup for your device.
 2. Add this source to the app:
-   `https://macblizzard.github.io/hermey-downloads/altstore.json`
+   `https://macblizzard.github.io/dunebot-downloads/altstore.json`
    (The Pages document is the app feed and is rewritten by every publish. The release-asset URL
    answers 404 whenever the newest release is a `hermeyd-v*` one — the host's own release series,
    which carries no `altstore.json` asset — so it is not a source a phone can rely on.)
-3. Install **Hermey** from the source.
+3. Install **Dunebot** from the source.
 
 If you prefer to install the `.ipa` by hand, any signing tool that accepts an unsigned IPA works
 (Sideloadly, Feather, or Xcode with a free Apple ID).
@@ -28,13 +28,13 @@ app itself needs no account, no Apple service and no internet beyond your tailne
 ## macOS
 
 1. Download the disk image — a direct link, with no release-CDN redirect in front of it:
-   <https://macblizzard.github.io/hermey-downloads/>
-   The newest build is published there as `Hermey-macOS-<version>.dmg`, so the filename tells you
-   which build you have; `Hermey-macOS-unsigned.dmg` on the same page is the *same bytes* under a
+   <https://macblizzard.github.io/dunebot-downloads/>
+   The newest build is published there as `Dunebot-macOS-<version>.dmg`, so the filename tells you
+   which build you have; `Dunebot-macOS-unsigned.dmg` on the same page is the *same bytes* under a
    name older links use, rewritten every publish.
    (the same artifact is attached to the
    [latest release](https://github.com/macblizzard/hermey/releases/latest), but GitHub's release
-   CDN stalls mid-transfer on some networks). Open the image and drag `Hermey` onto the
+   CDN stalls mid-transfer on some networks). Open the image and drag `Dunebot` onto the
    `Applications` shortcut in the same window.
 
    **How current is that page?** The publisher writes and verifies the file in GitHub on every
@@ -45,10 +45,10 @@ app itself needs no account, no Apple service and no internet beyond your tailne
 
    ```bash
    # the quiet way, in Terminal
-   xattr -dr com.apple.quarantine /Applications/Hermey.app
+   xattr -dr com.apple.quarantine /Applications/Dunebot.app
    ```
 
-   or by hand: right-click `Hermey` → **Open** → **Open** again. macOS remembers the choice, so this
+   or by hand: right-click `Dunebot` → **Open** → **Open** again. macOS remembers the choice, so this
    is a first-launch step and not a routine one. If you move or re-download the app, the mark comes
    back with the new copy — run the command again.
 3. The Mac app pairs exactly like the phone: run `hermeyd pair` on the host and enter the six-digit
@@ -60,7 +60,7 @@ macOS 14+ is required (SwiftUI features the shell relies on).
 
 ### Start at login
 
-Settings → **Computer** → **Startup** → **Open Hermey at login** registers the app with
+Settings → **Computer** → **Startup** → **Open Dunebot at login** registers the app with
 `SMAppService`, so the computer-use socket comes back after a reboot without opening the app by
 hand. It opens the app at login; it does **not** wake a sleeping Mac — the app reconnects by itself
 when the Mac wakes, which is a different thing.
@@ -404,6 +404,6 @@ characters of the reply.
   off keeps working normally — the app records why no card appeared once in its client log (feature
   off, no ActivityKit, no turn running) rather than on every turn.
 
-The extension is `dev.hermey.app.mobile.liveActivity`. It draws in the app's two palette colours as
+The extension is `dev.dunebot.app.mobile.liveActivity`. It draws in the app's two palette colours as
 literals, because an extension is its own process and linking the design system into it to read two
 integers would only make it slow to launch.

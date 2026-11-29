@@ -1,17 +1,28 @@
-"""The product is Dunebot: the name every target shows, and the artwork both apps launch with.
+"""The product is Dunebot at the bundle level: the name it installs under, and nothing of the old one.
 
 This is the rename's contract, checked statically because there is no Swift toolchain on the machine
 that writes it and no reason to spend two ten-minute builds to read a plist:
 
-* the three app targets declare the product's display name, and it is `Dunebot` — the old name is gone
-  from every display-name key, in `project.yml` and in any generated `Info.plist`;
-* the bundle identifiers are byte-identical to the ones recorded below. A rename that moves an
-  identifier is a different app: it loses its pairing records, its Keychain items, its sideload
-  identity and its update feed;
-* the surfaces that show the product's own name to a person — the About panel and its credits, the
-  window title, the app menu's About item, the log headers, the reply banner and the Live Activity —
-  say Dunebot, and no user-facing string in them still calls it Hermey;
-* the launch artwork both apps draw is the brand's own picture and is present in the catalog they
+* **the bundle name.** `PRODUCT_NAME` is `Dunebot` in all three targets that produce something a
+  person installs, so the app is `Dunebot.app`, its executable is `Contents/MacOS/Dunebot`, and the
+  Dock, Finder and Force Quit all say Dunebot. `CFBundleDisplayName`/`CFBundleName` follow, for the
+  Finder label and the menu bar;
+* **the identity is the new product's own.** The bundle identifiers are `dev.dunebot.app.*`, recorded
+  below, unique per target, and the extension's id is still prefixed by its app's — iOS refuses to
+  embed an extension whose identifier is not;
+* **no plist value carries the old name.** Every string XcodeGen writes into an `Info.plist` — the
+  purpose strings a person is shown, the background-task identifier, the feed URL, the URL type — is
+  scanned for `hermes`/`hermey` in any casing. The one exemption is the custom URL scheme, which is a
+  cross-process identity rather than a label: the Rust host composes `hermey://bot/<id>` and the
+  phone parses it, so it moves only when those two move with it, and a test here holds all three in
+  step;
+* **the project file names nothing old outside its identifiers.** Target names, module names, source
+  paths and the `hermeyd` binary keep their names (they are the wire, the stores and the build graph,
+  not labels), and every remaining occurrence in `project.yml` must sit in one of those positions;
+* **the surfaces that show the product's own name to a person** — the About panel and its credits,
+  the window title, the app menu's About item, the log headers, the reply banner and the Live Activity
+  — say Dunebot, and no user-facing string in them still calls it Hermey;
+* **the launch artwork** both apps draw is the brand's own picture and is present in the catalog they
   compile.
 """
 
@@ -35,15 +46,40 @@ SHARED = ROOT / "Apps" / "Shared" / "BrandAssets.xcassets"
 # The three targets that produce something a user installs and sees.
 APP_TARGETS = ("HermesMac", "HermesMobile", "HermesLiveActivity")
 
-# Recorded from the tree at the moment of the rename (`brand/name`, off `main` at a9b57f4). These are
-# the app's identity to iOS, macOS, sideloading sources, the Sparkle feed and every pairing record on
-# every Mac; `hermeyd`, the target names and the module names are part of the same identity and stay.
+# The new product's own identifiers. A fresh product, not a rename in place: these are what iOS, the
+# pairing records, the Keychain items, the sideloading sources and the Sparkle feed key off, so they
+# are recorded here and must not drift. The target names stay — they are build-graph names.
 BUNDLE_IDS = {
-    "HermesMac": "dev.hermey.app.mac",
-    "HermesMacUITests": "dev.hermey.app.mac.uitests",
-    "HermesMobile": "dev.hermey.app.mobile",
-    "HermesLiveActivity": "dev.hermey.app.mobile.liveActivity",
+    "HermesMac": "dev.dunebot.app.mac",
+    "HermesMacUITests": "dev.dunebot.app.mac.uitests",
+    "HermesMobile": "dev.dunebot.app.mobile",
+    "HermesLiveActivity": "dev.dunebot.app.mobile.liveActivity",
 }
+
+IDENTIFIER_PREFIX = "dev.dunebot.app"
+
+# The one place the old name is still functional rather than visible: the custom URL scheme. The
+# host composes these URLs (`hermeyd/src/push.rs`) and the phone routes them
+# (`Apps/HermesMobile/HermesMobileApp.swift`); neither file belongs to this change, so the scheme
+# moves in one commit across all three or not at all. `TheURLSchemeIsTheSameInAllThree` enforces that.
+URL_SCHEME_KEY = "CFBundleURLSchemes"
+URL_SCHEME = "hermey"
+
+# "Hermes" or "Hermey", any casing. Applied to values, never to identifiers.
+OLD_NAME = re.compile(r"herm(?:es|ey)", re.IGNORECASE)
+
+# A line in project.yml may legitimately mention an old-name *identifier*: a source path, a package
+# product, a target name, a scheme's target list, or the live-activity compile condition. Anything
+# else that says hermes/hermey is a label that was missed.
+IDENTIFIER_CONTEXT = re.compile(
+    r"""^\s*(?:-\s*)?(
+            path|product|package|target|name|TEST_TARGET_NAME|SWIFT_ACTIVE_COMPILATION_CONDITIONS
+        )\s*:                                   # a key whose value is a path, module or target
+        |^\s*-?\s*(?:Hermes|Hermey)\w*\s*:\s*(?:all|\[.*\]|$)   # a target or scheme name, as a key
+        |^\s*-\s*(?:Hermes|Hermey)\w*\s*$                      # a bare entry in a target list
+    """,
+    re.VERBOSE,
+)
 
 # Every file that shows the product's own name to a person. Kept as a list rather than a tree scan:
 # the rest of the tree legitimately says "Hermey" — module names, type names, the `hermey://` scheme,
@@ -81,6 +117,22 @@ def properties(target: str) -> dict:
 
 def settings(target: str) -> dict:
     return (PROJECT["targets"][target].get("settings") or {}).get("base") or {}
+
+
+def walk_strings(value, path: tuple[str, ...] = ()):
+    """Every string in a plist-shaped value, with the key path that reaches it."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            yield from walk_strings(item, path + (str(key),))
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            yield from walk_strings(item, path + (str(index),))
+    elif isinstance(value, str):
+        yield path, value
+
+
+def is_url_scheme(path: tuple[str, ...], value: str) -> bool:
+    return URL_SCHEME_KEY in path and value == URL_SCHEME
 
 
 def string_literals(source: str) -> list[str]:
@@ -125,6 +177,116 @@ class EveryTargetIsCalledDunebot(unittest.TestCase):
                      if re.match(r"\s*CFBundle(Display)?Name:\s*Hermey\b", line)]
         self.assertEqual(offenders, [], "these keys still carry the old product name")
 
+    def test_the_product_name_is_dunebot_in_every_target(self) -> None:
+        # `PRODUCT_NAME` is the bundle's *file* name — and the executable's. It is what Finder, the
+        # Dock, Force Quit, the packaging scripts and the login item's path lookup all see.
+        for target in APP_TARGETS:
+            self.assertEqual(settings(target).get("PRODUCT_NAME"), "Dunebot",
+                             f"{target}.PRODUCT_NAME is not Dunebot: the app would still install "
+                             f"under the old name")
+
+    def test_any_per_platform_product_name_is_dunebot_too(self) -> None:
+        # XcodeGen allows `PRODUCT_NAME_OVERRIDES[config=…]`; if one is ever added it must agree, or
+        # Release and Debug build differently named bundles.
+        for name, target in PROJECT["targets"].items():
+            base = settings(name)
+            for key, value in base.items():
+                if key.startswith("PRODUCT_NAME_OVERRIDES"):
+                    for variant in str(value).split():
+                        self.assertTrue(variant.endswith("=Dunebot") or variant == "Dunebot",
+                                        f"{name}.{key} carries {variant!r}")
+
+    def test_no_product_name_anywhere_in_the_file_is_the_old_one(self) -> None:
+        offenders = [line.strip() for line in PROJECT_TEXT.splitlines()
+                     if re.match(r"\s*PRODUCT_NAME(_OVERRIDES)?\s*:", line) and OLD_NAME.search(line)]
+        self.assertEqual(offenders, [], "PRODUCT_NAME still carries the old product name")
+
+
+class TheBundlesAreTheNewProductsOwn(unittest.TestCase):
+    def test_the_recorded_identifiers_are_the_ones_in_the_project(self) -> None:
+        found = {}
+        for name in PROJECT["targets"]:
+            identifier = settings(name).get("PRODUCT_BUNDLE_IDENTIFIER")
+            if identifier is not None:
+                found[name] = identifier
+        self.assertEqual(found, BUNDLE_IDS,
+                         "a fresh product ships under its own identifiers: this is what iOS, the "
+                         "pairing records, the Keychain and the update feed key off")
+
+    def test_every_identifier_is_unique(self) -> None:
+        self.assertEqual(len(set(BUNDLE_IDS.values())), len(BUNDLE_IDS),
+                         "two targets sharing an identifier is a build failure, not a style choice")
+
+    def test_the_prefix_is_the_new_one(self) -> None:
+        self.assertEqual(PROJECT["options"]["bundleIdPrefix"], IDENTIFIER_PREFIX)
+        for target, identifier in BUNDLE_IDS.items():
+            self.assertTrue(identifier.startswith(IDENTIFIER_PREFIX + "."), f"{target}: {identifier}")
+
+    def test_no_identifier_in_the_project_still_uses_the_old_prefix(self) -> None:
+        offenders = [line.strip() for line in PROJECT_TEXT.splitlines() if "dev.hermey" in line]
+        self.assertEqual(offenders, [], "an old-prefix identifier is the previous product")
+
+    def test_the_extension_is_still_prefixed_by_its_app(self) -> None:
+        # iOS refuses to embed an extension whose bundle identifier is not prefixed by the app's;
+        # the ids are new, so the relationship has to be re-checked, not assumed.
+        self.assertTrue(BUNDLE_IDS["HermesLiveActivity"].startswith(BUNDLE_IDS["HermesMobile"] + "."),
+                        "the widget extension's id must be prefixed by HermesMobile's")
+
+    def test_the_targets_and_the_binary_keep_their_names(self) -> None:
+        self.assertEqual(sorted(PROJECT["targets"]), sorted(BUNDLE_IDS))
+        self.assertTrue((ROOT / "hermeyd").is_dir(), "the host binary is not part of the rename")
+        self.assertTrue((ROOT / "Package.swift").is_file())
+        self.assertIn("name: HermesApps", PROJECT_TEXT)
+
+
+class NoBundleValueCarriesTheOldName(unittest.TestCase):
+    """Every string that lands in an Info.plist, across all three targets."""
+
+    def test_no_plist_value_in_the_project_names_the_old_product(self) -> None:
+        offenders, exemptions = [], []
+        for target in APP_TARGETS:
+            for path, value in walk_strings(properties(target)):
+                if not OLD_NAME.search(value):
+                    continue
+                if is_url_scheme(path, value):
+                    exemptions.append((target, "/".join(path)))
+                    continue
+                offenders.append(f"{target}.{'/'.join(path)}: {value!r}")
+        self.assertEqual(offenders, [],
+                         "these plist values would ship the old product name to a user")
+        # Exactly one exemption per target that declares a URL type — no more may accumulate.
+        declaring = [t for t in APP_TARGETS if "CFBundleURLTypes" in properties(t)]
+        self.assertEqual(len(exemptions), len(declaring),
+                         f"the URL-scheme exemption grew: {exemptions}")
+
+    def test_every_purpose_string_names_the_new_product_or_nothing(self) -> None:
+        # These are the sentences macOS and iOS put in the permission sheet with the app's name on
+        # it; one of them is the first thing a new user reads about the app.
+        for target in APP_TARGETS:
+            for key, value in properties(target).items():
+                if not key.endswith("UsageDescription"):
+                    continue
+                self.assertIsNone(OLD_NAME.search(value), f"{target}.{key}: {value!r}")
+
+    def test_the_microphone_sentence_names_dunebot(self) -> None:
+        for target in ("HermesMac", "HermesMobile"):
+            value = properties(target)["NSMicrophoneUsageDescription"]
+            self.assertIn("Dunebot", value, f"{target} asks for the mic in the old product's name")
+
+    def test_the_feed_url_is_the_new_products_feed(self) -> None:
+        feed = properties("HermesMac")["SUFeedURL"]
+        self.assertTrue(feed.startswith("https://"), feed)
+        self.assertIsNone(OLD_NAME.search(feed), f"the update feed still points at the old name: {feed}")
+
+    def test_the_background_task_identifier_belongs_to_the_new_bundle(self) -> None:
+        # iOS refuses a refresh for an identifier the plist does not list, silently; the identifier
+        # is derived from the app's bundle id and must move with it.
+        identifiers = properties("HermesMobile")["BGTaskSchedulerPermittedIdentifiers"]
+        self.assertTrue(identifiers)
+        for identifier in identifiers:
+            self.assertTrue(identifier.startswith(BUNDLE_IDS["HermesMobile"] + "."),
+                            f"{identifier} is not under the app's bundle id")
+
     def test_no_info_plist_on_disk_contradicts_it(self) -> None:
         # `info.path` means XcodeGen generates these, so they are gitignored and usually absent; a
         # generated copy left behind by a local `xcodegen generate` is still the file the build reads.
@@ -134,24 +296,53 @@ class EveryTargetIsCalledDunebot(unittest.TestCase):
             for key in ("CFBundleDisplayName", "CFBundleName"):
                 if key in plist:
                     self.assertEqual(plist[key], "Dunebot", f"{path.relative_to(ROOT)} {key}")
+            offenders = [f"{path.relative_to(ROOT)}.{'/'.join(keys)}: {value!r}"
+                         for keys, value in walk_strings(plist)
+                         if OLD_NAME.search(value) and not is_url_scheme(keys, value)]
+            self.assertEqual(offenders, [], "a generated Info.plist still names the old product")
 
 
-class BundleIdentifiersAreUntouched(unittest.TestCase):
-    def test_the_recorded_identifiers_are_the_ones_in_the_project(self) -> None:
-        found = {}
-        for name in PROJECT["targets"]:
-            identifier = settings(name).get("PRODUCT_BUNDLE_IDENTIFIER")
-            if identifier is not None:
-                found[name] = identifier
-        self.assertEqual(found, BUNDLE_IDS,
-                         "a rename must not move an identifier: it is the app's identity to iOS, the "
-                         "pairing records, the Keychain and the update feed")
+class TheProjectNamesNothingOldOutsideItsIdentifiers(unittest.TestCase):
+    def test_every_old_name_in_the_project_file_is_an_identifier(self) -> None:
+        offenders = []
+        for number, line in enumerate(PROJECT_TEXT.splitlines(), start=1):
+            if not OLD_NAME.search(line):
+                continue
+            stripped = line.lstrip()
+            if stripped.startswith("#"):
+                continue                      # prose that names a module or a directory
+            if line.strip() == f"- {URL_SCHEME}":
+                continue                      # the URL scheme, exempted and checked below
+            if IDENTIFIER_CONTEXT.match(line):
+                continue
+            offenders.append(f"project.yml:{number}: {line.strip()}")
+        self.assertEqual(offenders, [], "these lines put the old name in a label, not an identifier")
 
-    def test_the_targets_and_the_binary_keep_their_names(self) -> None:
-        self.assertEqual(sorted(PROJECT["targets"]), sorted(BUNDLE_IDS))
-        self.assertTrue((ROOT / "hermeyd").is_dir(), "the host binary is not part of the rename")
-        self.assertTrue((ROOT / "Package.swift").is_file())
-        self.assertIn("name: HermesApps", PROJECT_TEXT)
+    def test_the_url_scheme_is_declared_exactly_twice(self) -> None:
+        # Both apps declare it; anything else means a third, unaccounted-for scope was added.
+        schemes = [line.strip() for line in PROJECT_TEXT.splitlines() if line.strip() == f"- {URL_SCHEME}"]
+        self.assertEqual(len(schemes), PROJECT_TEXT.count(f"{URL_SCHEME_KEY}:"))
+        self.assertEqual(PROJECT_TEXT.count(f"{URL_SCHEME_KEY}:"), 2)
+
+
+class TheURLSchemeIsTheSameInAllThree(unittest.TestCase):
+    """The one old-name token that is still functional: three processes have to agree on it."""
+
+    def test_the_phone_routes_what_the_plist_declares(self) -> None:
+        guards = re.findall(r'guard url\.scheme == "([^"]+)"',
+                            read("Apps/HermesMobile/HermesMobileApp.swift"))
+        self.assertTrue(guards, "the banner handler no longer checks a scheme")
+        self.assertEqual(guards[0], URL_SCHEME)
+
+    def test_the_host_composes_what_the_plist_declares(self) -> None:
+        composed = re.findall(r'format!\("([a-z]+)://bot/\{profile\}"\)', read("hermeyd/src/push.rs"))
+        self.assertTrue(composed, "the host no longer composes a banner URL")
+        self.assertEqual(composed[0], URL_SCHEME)
+
+    def test_the_declared_scheme_is_that_scheme(self) -> None:
+        for target in ("HermesMac", "HermesMobile"):
+            url_types = properties(target)["CFBundleURLTypes"]
+            self.assertEqual(url_types[0]["CFBundleURLSchemes"], [URL_SCHEME], target)
 
 
 class TheProductNamesItselfDunebot(unittest.TestCase):
