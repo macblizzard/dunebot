@@ -1,17 +1,17 @@
 [Unit]
-Description=Hermey host service (hermeyd) — pairing, devices, tickets
-Documentation=https://github.com/macblizzard/hermey/blob/main/docs/HERMEYD.md
+Description=Dunebot host service (duned) — pairing, devices, tickets
+Documentation=https://github.com/macblizzard/hermey/blob/main/docs/INSTALL.md
 After=network-online.target
 Wants=network-online.target
 
 [Service]
-# `User` is the engine's owner: hermeyd writes a bot's skill into the engine's profiles. Keep it in
+# `User` is the engine's owner: duned writes a bot's skill into the engine's profiles. Keep it in
 # step with `<engine>/plugins/hermes-genui`, which the service reads.
-User=hermey
-Group=hermey
-WorkingDirectory=/opt/hermey
-EnvironmentFile=-/etc/hermey/hermeyd.env
-ExecStart=/opt/hermey/bin/hermeyd
+User=dune
+Group=dune
+WorkingDirectory=/opt/dune
+EnvironmentFile=-/etc/dune/duned.env
+ExecStart=/opt/dune/bin/duned
 Restart=always
 RestartSec=2
 
@@ -22,7 +22,7 @@ PrivateTmp=yes
 PrivateDevices=yes
 ProtectSystem=strict
 ProtectHome=no
-ReadWritePaths=/var/lib/hermeyd
+ReadWritePaths=/var/lib/duned
 CapabilityBoundingSet=
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 

@@ -1,18 +1,18 @@
 //! Where this host keeps its `.env`.
 //!
-//! The keys hermeyd uses for Composio and voice (`HERMEY_COMPOSIO_API_KEY`,
-//! `HERMEY_GROQ_API_KEY`, …) live in **the Hermey home's** `.env`, never in the engine's managed
+//! The keys duned uses for Composio and voice (`HERMEY_COMPOSIO_API_KEY`,
+//! `HERMEY_GROQ_API_KEY`, …) live in **the Dunebot home's** `.env`, never in the engine's managed
 //! env and never in the process environment of a normal install. Two places read it, and both used
 //! to *guess* the location the same way: `engine_home.parent().join(".env")`.
 //!
 //! That guess is only right for the development layout (`var/hermey/engine` next to
-//! `var/hermey/.env`). An install whose engine home is `/var/lib/hermes` and whose Hermey home is
+//! `var/dune/.env`). An install whose engine home is `/var/lib/hermes` and whose Hermey home is
 //! `/var/lib/hermey` had no env file at all — Composio and voice silently reported "not
 //! configured", with nothing in the log naming the file they had looked for.
 //!
 //! So the resolution is explicit and tolerant, in this order:
 //!
-//! 1. `$HERMEY_HOME/.env` when `HERMEY_HOME` is set (the documented location);
+//! 1. `$DUNE_HOME/.env` when `DUNE_HOME` is set (the documented location);
 //! 2. `<engine_home>/.env` (a stock install keeps its `.env` in `HERMES_HOME`);
 //! 3. `<engine_home>/../.env` (the old guess; kept for hosts installed before the explicit rule).
 //!
@@ -29,12 +29,12 @@ pub struct Selection {
     pub path: PathBuf,
     /// Whether that file is actually there.
     pub exists: bool,
-    /// Which rule chose it: `HERMEY_HOME`, `engine home`, or `parent`.
+    /// Which rule chose it: `DUNE_HOME`, `engine home`, or `parent`.
     pub rule: &'static str,
 }
 
 /// The candidate list, deduplicated, in the documented order. `None` means that rule does not
-/// apply on this host (no `HERMEY_HOME`).
+/// apply on this host (no `DUNE_HOME`).
 pub fn candidates(engine_home: &Path, hermey_home: Option<&Path>) -> Vec<(&'static str, PathBuf)> {
     let mut out: Vec<(&'static str, PathBuf)> = Vec::new();
     let mut push = |rule: &'static str, path: PathBuf| {
@@ -43,7 +43,7 @@ pub fn candidates(engine_home: &Path, hermey_home: Option<&Path>) -> Vec<(&'stat
         }
     };
     if let Some(home) = hermey_home {
-        push("HERMEY_HOME", home.join(".env"));
+        push("DUNE_HOME", home.join(".env"));
     }
     push("engine home", engine_home.join(".env"));
     if let Some(parent) = engine_home.parent() {
@@ -70,7 +70,7 @@ pub fn select(engine_home: &Path, hermey_home: Option<&Path>) -> Selection {
             exists: false,
             rule,
         },
-        // No engine home and no HERMEY_HOME: a relative name is still better than a panic, and the
+        // No engine home and no DUNE_HOME: a relative name is still better than a panic, and the
         // caller reads nothing from it.
         None => Selection {
             path: PathBuf::from(".env"),
@@ -82,7 +82,7 @@ pub fn select(engine_home: &Path, hermey_home: Option<&Path>) -> Selection {
 
 /// The same resolution against this process's environment.
 pub fn select_from_process(engine_home: &Path) -> Selection {
-    let hermey_home = std::env::var("HERMEY_HOME")
+    let hermey_home = std::env::var("DUNE_HOME")
         .ok()
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty())
@@ -135,7 +135,7 @@ mod tests {
             .map(|d| d.as_nanos())
             .unwrap_or(0);
         let dir = std::env::temp_dir().join(format!(
-            "hermeyd-env-{tag}-{}-{nanos}",
+            "duned-env-{tag}-{}-{nanos}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&dir);
@@ -143,7 +143,7 @@ mod tests {
         dir
     }
 
-    /// The documented install: `$HERMEY_HOME/.env` wins even though the engine home also has one.
+    /// The documented install: `$DUNE_HOME/.env` wins even though the engine home also has one.
     #[test]
     fn hermey_home_wins_when_it_is_set() {
         let root = scratch("hermeyhome");
@@ -155,16 +155,16 @@ mod tests {
 
         let chosen = select(&engine, Some(&hermey));
         assert_eq!(chosen.path, hermey.join(".env"));
-        assert_eq!(chosen.rule, "HERMEY_HOME");
+        assert_eq!(chosen.rule, "DUNE_HOME");
         assert!(chosen.exists);
         let line = boot_line(&chosen);
         assert!(line.contains(&hermey.join(".env").display().to_string()), "{line}");
-        assert!(line.contains("HERMEY_HOME"), "{line}");
+        assert!(line.contains("DUNE_HOME"), "{line}");
         assert!(!line.contains("no .env"), "{line}");
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// Without HERMEY_HOME, a stock install's own `<engine_home>/.env` is next — not the parent's.
+    /// Without DUNE_HOME, a stock install's own `<engine_home>/.env` is next — not the parent's.
     #[test]
     fn engine_home_is_second() {
         let root = scratch("enginehome");
@@ -214,7 +214,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
-    /// The rules are ordered and deduplicated: `HERMEY_HOME == engine_home.parent()` (the
+    /// The rules are ordered and deduplicated: `DUNE_HOME == engine_home.parent()` (the
     /// development layout) must not appear twice, so the log line cannot be ambiguous.
     #[test]
     fn candidates_are_ordered_and_deduplicated() {
@@ -227,7 +227,7 @@ mod tests {
             .into_iter()
             .map(|(rule, _)| rule)
             .collect();
-        assert_eq!(rules, vec!["HERMEY_HOME", "engine home"]);
+        assert_eq!(rules, vec!["DUNE_HOME", "engine home"]);
 
         let rules: Vec<&str> = candidates(&engine, None)
             .into_iter()

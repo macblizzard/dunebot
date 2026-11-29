@@ -18,8 +18,8 @@
 //!   evidence that it stopped wanting a credential, and sending the right token is never worse than
 //!   omitting it: an engine that does not check ignores the query string.
 //!
-//! What stays: `HERMEYD_ENGINE_WS` (the protocol), `HERMEYD_ENGINE_HOME` (direct file reads — see
-//! `previews`, `skills`, `bot_docs`) and `HERMEYD_ENGINE_TOKEN_FILE` (the credential when one is
+//! What stays: `DUNED_ENGINE_WS` (the protocol), `DUNED_ENGINE_HOME` (direct file reads — see
+//! `previews`, `skills`, `bot_docs`) and `DUNED_ENGINE_TOKEN_FILE` (the credential when one is
 //! needed). Only *sending* the token becomes conditional.
 
 use std::path::Path;
@@ -83,7 +83,7 @@ impl EngineAuth {
 }
 
 /// The configured socket with any query string dropped: the probe must ask for an *unauthenticated*
-/// upgrade, so a token a human pasted into `HERMEYD_ENGINE_WS` must not ride along and turn a
+/// upgrade, so a token a human pasted into `DUNED_ENGINE_WS` must not ride along and turn a
 /// refusal into an accept.
 fn bare_socket(engine_ws: &str) -> String {
     engine_ws
@@ -236,7 +236,7 @@ mod tests {
     /// The three boot lines: the decision, and what it was decided from.
     #[test]
     fn the_boot_line_names_the_socket_and_the_decision() {
-        let token = Path::new("/var/lib/hermeyd/engine.token");
+        let token = Path::new("/var/lib/duned/engine.token");
         let ws = "ws://127.0.0.1:9121/api/ws";
 
         let line = EngineAuth::NotRequired.boot_line(ws, token);
@@ -249,7 +249,7 @@ mod tests {
         let line = EngineAuth::Required.boot_line(ws, token);
         assert!(line.contains("token required by"), "{line}");
         assert!(line.contains("a tokenless upgrade was refused"), "{line}");
-        assert!(line.contains("/var/lib/hermeyd/engine.token"), "{line}");
+        assert!(line.contains("/var/lib/duned/engine.token"), "{line}");
 
         let line = EngineAuth::Unknown(
             "ws://127.0.0.1:9121/api/ws did not answer: connection refused".into(),
@@ -259,7 +259,7 @@ mod tests {
             line,
             "engine: could not confirm the token is unnecessary — ws://127.0.0.1:9121/api/ws did \
              not answer: connection refused; requiring the token at \
-             /var/lib/hermeyd/engine.token as before"
+             /var/lib/duned/engine.token as before"
         );
     }
 }

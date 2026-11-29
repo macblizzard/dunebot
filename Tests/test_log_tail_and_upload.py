@@ -212,11 +212,11 @@ class TheRouteIsGuarded(unittest.TestCase):
         self.assertNotIn("std::fs::write(", ROUTE)
 
     def test_the_log_directory_is_the_services_convention(self) -> None:
-        self.assertIn('const DEFAULT_LOG_DIR: &str = "/var/log/hermey";', ROUTE)
+        self.assertIn('const DEFAULT_LOG_DIR: &str = "/var/log/dune";', ROUTE)
 
     def test_the_header_carries_what_a_reader_needs(self) -> None:
         head = ROUTE.split("fn header_block(", 1)[1].split("fn filter_summary", 1)[0]
-        for line in ("# device:", "# device-id:", "# app: Hermey", "# os:",
+        for line in ("# device:", "# device-id:", "# app: Dunebot", "# os:",
                      "# captured:", "# saved:", "# copy:", "# filters:", "# lines:"):
             self.assertIn(f'"{line}', head, f"the file header lost {line}")
 

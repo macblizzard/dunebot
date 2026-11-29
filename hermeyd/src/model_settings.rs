@@ -239,7 +239,7 @@ mod tests {
             .map(|d| d.as_nanos())
             .unwrap_or(0);
         let dir = std::env::temp_dir().join(format!(
-            "hermeyd-settings-{tag}-{}-{nanos}",
+            "duned-settings-{tag}-{}-{nanos}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&dir);

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Hermey host installer — hermeyd, the Rust host service.
+# Dunebot host installer — duned, the Rust host service.
 #
 #   curl -fsSL https://github.com/macblizzard/hermey/releases/latest/download/install.sh | sudo sh
 #
@@ -9,13 +9,13 @@
 #
 # What it installs, and nothing else:
 #
-#   /opt/hermey/bin/hermeyd          the service binary
-#   /var/lib/hermeyd                 its state (devices, SQLite, attachments, local.token) — 0700
-#   /etc/hermey/hermeyd.env          its configuration, read as a systemd EnvironmentFile
-#   /etc/systemd/system/hermeyd.service
+#   /opt/dune/bin/duned          the service binary
+#   /var/lib/duned                 its state (devices, SQLite, attachments, local.token) — 0700
+#   /etc/dune/duned.env          its configuration, read as a systemd EnvironmentFile
+#   /etc/systemd/system/duned.service
 #   <engine>/plugins/hermes-genui    the card plugin the apps need, which upstream Hermes lacks
 #
-# It never binds a public interface: hermeyd listens on 127.0.0.1:8788 and 127.0.0.1:8790, and
+# It never binds a public interface: duned listens on 127.0.0.1:8788 and 127.0.0.1:8790, and
 # reachability is `tailscale serve`'s job — which this installer does. Once the service answers it
 # publishes 8788 at the serve root and prints a real pairing URL. It declines, naming the command to
 # run, only where it cannot act: --no-serve, no `tailscale` binary, no logged-in node, or a serve
@@ -25,27 +25,27 @@
 # service restarted. `--uninstall` reverses it and keeps state; `--uninstall --purge` deletes it.
 set -eu
 
-REPO=${HERMEY_REPO:-macblizzard/hermey}
-VERSION=${HERMEY_VERSION:-latest}
-BASE_URL=${HERMEY_BASE_URL:-}
-PREFIX=${HERMEY_PREFIX:-/opt/hermey}
-STATE=${HERMEY_STATE:-/var/lib/hermeyd}
-CONF=${HERMEY_CONF:-/etc/hermey}
-UNIT_DIR=${HERMEY_UNIT_DIR:-/etc/systemd/system}
-ENGINE_HOME=${HERMEYD_ENGINE_HOME:-}
-SVC_USER=${HERMEY_USER:-}
-SVC_GROUP=${HERMEY_GROUP:-}
-MAIN_PORT=${HERMEYD_PORT:-8788}
-BROWSER_PORT=${HERMEYD_BROWSER_PORT:-8790}
-PUBLIC_HOST=${HERMEYD_PUBLIC_HOST:-localhost}
+REPO=${DUNE_REPO:-macblizzard/hermey}
+VERSION=${DUNE_VERSION:-latest}
+BASE_URL=${DUNE_BASE_URL:-}
+PREFIX=${DUNE_PREFIX:-/opt/dune}
+STATE=${DUNE_STATE:-/var/lib/duned}
+CONF=${DUNE_CONF:-/etc/dune}
+UNIT_DIR=${DUNE_UNIT_DIR:-/etc/systemd/system}
+ENGINE_HOME=${DUNED_ENGINE_HOME:-}
+SVC_USER=${DUNE_USER:-}
+SVC_GROUP=${DUNE_GROUP:-}
+MAIN_PORT=${DUNED_PORT:-8788}
+BROWSER_PORT=${DUNED_BROWSER_PORT:-8790}
+PUBLIC_HOST=${DUNED_PUBLIC_HOST:-localhost}
 # Whether the owner named the pairing host. If they did, publishing must not overwrite it with the
 # MagicDNS name this install discovers.
-if [ -n "${HERMEYD_PUBLIC_HOST:-}" ]; then PUBLIC_HOST_SET=1; else PUBLIC_HOST_SET=0; fi
-# Publishing is on by default. `--no-serve` / HERMEY_SERVE=no is for hosts that front the service
+if [ -n "${DUNED_PUBLIC_HOST:-}" ]; then PUBLIC_HOST_SET=1; else PUBLIC_HOST_SET=0; fi
+# Publishing is on by default. `--no-serve` / DUNE_SERVE=no is for hosts that front the service
 # themselves (Caddy, an existing reverse proxy, a port already mounted by hand).
-SERVE=${HERMEY_SERVE:-yes}
+SERVE=${DUNE_SERVE:-yes}
 case "$SERVE" in no|NO|No|0|false) SERVE=no ;; *) SERVE=yes ;; esac
-TS_BIN=${HERMEY_TAILSCALE:-}
+TS_BIN=${DUNE_TAILSCALE:-}
 FROM_SOURCE=0
 UNINSTALL=0
 PURGE=0
@@ -57,11 +57,11 @@ BASE=""
 OS=""
 SRC=""
 
-BIN_NAME=hermeyd
+BIN_NAME=duned
 BIN="$PREFIX/bin/$BIN_NAME"
-UNIT=hermeyd
+UNIT=duned
 UNIT_FILE="$UNIT_DIR/$UNIT.service"
-PLIST="$CONF/com.hermeyd.plist"
+PLIST="$CONF/com.duned.plist"
 PLUGIN=hermes-genui
 TMP=""
 
@@ -85,24 +85,24 @@ trap cleanup EXIT INT TERM
 
 usage() {
     cat <<'USAGE'
-Hermey host installer (hermeyd)
+Dunebot host installer (duned)
 
   sudo sh install.sh [options]
 
-  --from-source        build hermeyd with cargo instead of downloading a release binary
-  --version TAG        release to install: a host tag (hermeyd-v0.2.0, or 0.2.0) or "latest" (default: latest)
-  --prefix DIR         where the binary goes (default: /opt/hermey)
-  --state-dir DIR      hermeyd's state directory (default: /var/lib/hermeyd)
+  --from-source        build duned with cargo instead of downloading a release binary
+  --version TAG        release to install: a host tag (duned-v0.2.0, or 0.2.0) or "latest" (default: latest)
+  --prefix DIR         where the binary goes (default: /opt/dune)
+  --state-dir DIR      duned's state directory (default: /var/lib/duned)
   --engine-home DIR    the Hermes engine home — the directory containing profiles/ (default: detect)
-  --user NAME          the account hermeyd runs as; must be the engine's owner (default: detect)
+  --user NAME          the account duned runs as; must be the engine's owner (default: detect)
   --uninstall          stop and remove the service, binary, config and plugin; keep state
   --purge              with --uninstall: also delete the state directory
   --no-serve           do not publish with `tailscale serve`; print the command instead
   -h, --help           this text
 
-Environment overrides: HERMEY_REPO, HERMEY_VERSION, HERMEY_BASE_URL, HERMEY_PREFIX,
-HERMEY_STATE, HERMEY_CONF, HERMEY_UNIT_DIR, HERMEY_USER, HERMEY_GROUP, HERMEYD_ENGINE_HOME, HERMEYD_PORT,
-HERMEYD_BROWSER_PORT, HERMEYD_PUBLIC_HOST, HERMEY_SERVE, HERMEY_TAILSCALE, HERMES_HOME, HERMEY_SRC.
+Environment overrides: DUNE_REPO, DUNE_VERSION, DUNE_BASE_URL, DUNE_PREFIX,
+DUNE_STATE, DUNE_CONF, DUNE_UNIT_DIR, DUNE_USER, DUNE_GROUP, DUNED_ENGINE_HOME, DUNED_PORT,
+DUNED_BROWSER_PORT, DUNED_PUBLIC_HOST, DUNE_SERVE, DUNE_TAILSCALE, HERMES_HOME, DUNE_SRC.
 
 Exit status: 0 on success, 1 on a failure the message explains, 2 on bad usage.
 USAGE
@@ -126,7 +126,7 @@ while [ $# -gt 0 ]; do
 done
 
 BIN="$PREFIX/bin/$BIN_NAME"
-PLIST="$CONF/com.hermeyd.plist"
+PLIST="$CONF/com.duned.plist"
 
 # These knobs arrive from the environment, and `curl | sh` means the environment is attacker
 # territory (sudo -E, env_keep, a wrapper script). Everything is validated before it is used as a
@@ -164,7 +164,7 @@ detect_target() {
         Darwin:x86_64)             TARGET=darwin-x86_64 ;;
         *)
             fail "unsupported platform: $uname_s $uname_m" \
-                "hermeyd publishes builds for: linux x86_64, linux aarch64, macOS arm64, macOS x86_64." \
+                "duned publishes builds for: linux x86_64, linux aarch64, macOS arm64, macOS x86_64." \
                 "On another platform, build it from a checkout: setup/install.sh --from-source" \
                 "(that needs a Rust toolchain — https://rustup.rs)."
             ;;
@@ -172,7 +172,7 @@ detect_target() {
     OS=$(printf '%s' "$uname_s" | tr '[:upper:]' '[:lower:]')
 }
 
-# The account hermeyd runs as. It must be the engine's owner: the service writes skills into the
+# The account duned runs as. It must be the engine's owner: the service writes skills into the
 # engine's profiles, and a different UID turns every install into a permission error at runtime.
 resolve_user() {
     if [ -z "$SVC_USER" ]; then
@@ -183,8 +183,8 @@ resolve_user() {
         fi
         if [ -z "$SVC_USER" ]; then SVC_USER=root; fi
     fi
-    valid_user "$SVC_USER" || fail "HERMEY_USER / --user must be a plain account name (got '$SVC_USER')" \
-        "pick the account that owns the Hermes engine home, e.g. --user hermey"
+    valid_user "$SVC_USER" || fail "DUNE_USER / --user must be a plain account name (got '$SVC_USER')" \
+        "pick the account that owns the Hermes engine home, e.g. --user dune"
     if [ -z "$SVC_GROUP" ]; then
         SVC_GROUP=$(id -gn "$SVC_USER" 2>/dev/null || true)
         if [ -z "$SVC_GROUP" ]; then SVC_GROUP=$SVC_USER; fi
@@ -193,7 +193,7 @@ resolve_user() {
     if [ -z "$SVC_HOME" ]; then SVC_HOME=${HOME:-/root}; fi
 }
 
-# The engine home holds profiles/, and hermeyd reads its .env, profiles and skills from it.
+# The engine home holds profiles/, and duned reads its .env, profiles and skills from it.
 # Detection is deliberately conservative: a wrong guess installs a plugin nobody loads. Only the
 # guess is skipped when --engine-home names the path — the validation below is not, because a typo
 # there would otherwise write the plugin, env file and unit against a directory that is not there,
@@ -208,7 +208,7 @@ detect_engine_home() {
             # directory ends up serving bots from a second, empty fleet.
             ENGINE_HOME=$SVC_HOME/.hermes
         elif [ -d "$STATE/engine/profiles" ]; then
-            # Legacy bundled layout (engine shipped inside hermeyd's own state). Only chosen
+            # Legacy bundled layout (engine shipped inside duned's own state). Only chosen
             # when it is a real engine home — a directory without profiles/ is not one.
             ENGINE_HOME=$STATE/engine
         else
@@ -239,7 +239,7 @@ ensure_dirs() {
     fi
     chmod 0700 "$STATE"
     chown "$SVC_USER:$SVC_GROUP" "$STATE" 2>/dev/null || \
-        warn "could not give $STATE to $SVC_USER:$SVC_GROUP — hermeyd may not be able to write state"
+        warn "could not give $STATE to $SVC_USER:$SVC_GROUP — duned may not be able to write state"
 }
 
 # ---------------------------------------------------------------- download
@@ -305,17 +305,17 @@ verify_checksum() {
 # The newest release that actually carries a host binary.
 #
 # `releases/latest` is the newest release of *anything*, and an app release (`v0.1.N`) publishes an
-# `install.sh`, an `.ipa` and a `.dmg` but no `hermeyd-<platform>` and no `SHA256SUMS` — so a download
+# `install.sh`, an `.ipa` and a `.dmg` but no `duned-<platform>` and no `SHA256SUMS` — so a download
 # pointed at it answers 404 on a fresh host. Measured: `releases/latest` was `v0.1.620` with both
-# `hermeyd-linux-x86_64` and `SHA256SUMS` missing. The host service has its own tag series
-# (`hermeyd-vX.Y.Z`), so ask for the newest of those; an empty answer falls back to `latest`, which is
-# what a mirror passing HERMEY_BASE_URL never reaches.
+# `duned-linux-x86_64` and `SHA256SUMS` missing. The host service has its own tag series
+# (`duned-vX.Y.Z`), so ask for the newest of those; an empty answer falls back to `latest`, which is
+# what a mirror passing DUNE_BASE_URL never reaches.
 newest_host_tag() {
     command -v curl >/dev/null 2>&1 || return 0
     curl -fsSL --proto '=https' "https://api.github.com/repos/$REPO/releases?per_page=40" 2>/dev/null \
-        | grep -o '"tag_name": *"hermeyd-v[0-9][^"]*"' \
+        | grep -o '"tag_name": *"duned-v[0-9][^"]*"' \
         | head -n 1 \
-        | sed -e 's/.*"\(hermeyd-v[^"]*\)".*/\1/'
+        | sed -e 's/.*"\(duned-v[^"]*\)".*/\1/'
 }
 
 download_binary() {
@@ -331,16 +331,16 @@ download_binary() {
         fi
     else
         case "$VERSION" in
-            hermeyd-v*) tag=$VERSION ;;
+            duned-v*) tag=$VERSION ;;
             v*) tag=$VERSION ;;
-            *) tag="hermeyd-v$VERSION" ;;
+            *) tag="duned-v$VERSION" ;;
         esac
         BASE="https://github.com/$REPO/releases/download/$tag"
     fi
-    TMP=$(mktemp -d "${TMPDIR:-/tmp}/hermey-install.XXXXXX") || fail "cannot create a temporary directory" \
+    TMP=$(mktemp -d "${TMPDIR:-/tmp}/dune-install.XXXXXX") || fail "cannot create a temporary directory" \
         "set TMPDIR to a writable directory and re-run."
     asset="$BIN_NAME-$TARGET"
-    say "Downloading hermeyd for $TARGET"
+    say "Downloading duned for $TARGET"
     note "$BASE/$asset"
     fetch "$BASE/SHA256SUMS" "$TMP/SHA256SUMS"
     fetch "$BASE/$asset" "$TMP/$asset"
@@ -355,15 +355,15 @@ build_binary() {
         here=$(cd -- "$(dirname -- "$0")" && pwd)
         SRC=$(cd -- "$here/.." && pwd)
     fi
-    [ -f "$SRC/hermeyd/Cargo.toml" ] || fail "no hermeyd source tree at $SRC" \
+    [ -f "$SRC/hermeyd/Cargo.toml" ] || fail "no duned source tree at $SRC" \
         "clone the repository and run the installer from it:" \
         "  git clone https://github.com/macblizzard/hermey && cd hermey" \
         "  sudo setup/install.sh --from-source" \
-        "or set HERMEY_SRC to a checkout."
+        "or set DUNE_SRC to a checkout."
     command -v cargo >/dev/null 2>&1 || fail "cargo is not on PATH, so --from-source cannot build" \
         "install Rust first: https://rustup.rs (then open a new shell)." \
         "Or drop --from-source to install a published binary."
-    say "Building hermeyd from $SRC/hermeyd (this takes a few minutes)"
+    say "Building duned from $SRC/hermeyd (this takes a few minutes)"
     ( cd "$SRC/hermeyd" && cargo build --release --locked ) || fail "cargo build failed" \
         "the compiler output above names the cause. A missing C toolchain (cc, pkg-config) is the" \
         "usual one; installing build-essential/pkg-config and re-running fixes it." \
@@ -379,7 +379,7 @@ build_binary() {
 # ---------------------------------------------------------------- plugin
 # The apps draw generated-UI cards by loading this plugin's bundle from the engine. Upstream Hermes
 # does not ship it, so without this step every card answers 503 and the failure looks like a bug in
-# the app. Installed into the engine home, never into hermeyd's own state.
+# the app. Installed into the engine home, never into duned's own state.
 install_plugin() {
     plugins="$ENGINE_HOME/plugins"
     if [ "$FROM_SOURCE" = 1 ]; then
@@ -408,7 +408,7 @@ install_plugin() {
             "check free space and permissions on $ENGINE_HOME."
     fi
     [ -f "$plugins/$PLUGIN/desktop/plugin.js" ] || fail "the plugin did not land at $plugins/$PLUGIN/desktop/plugin.js" \
-        "the release asset is malformed; hermeyd is installed but cards will answer 503." \
+        "the release asset is malformed; duned is installed but cards will answer 503." \
         "Report it at https://github.com/$REPO/issues"
     chown -R "$SVC_USER:$SVC_GROUP" "$plugins/$PLUGIN" 2>/dev/null || true
     note "plugin: $plugins/$PLUGIN"
@@ -418,7 +418,7 @@ install_plugin() {
 write_env() {
     engine_token="$ENGINE_HOME/../engine.token"
     if [ ! -f "$engine_token" ]; then engine_token="$STATE/engine.token"; fi
-    ENVFILE="$CONF/hermeyd.env"
+    ENVFILE="$CONF/duned.env"
     if [ -f "$ENVFILE" ]; then
         # An upgrade must not reset ports or a public host name the owner chose.
         chmod 0640 "$ENVFILE"
@@ -426,18 +426,18 @@ write_env() {
         return 0
     fi
     cat > "$ENVFILE" <<EOF
-# hermeyd configuration — written by setup/install.sh. Read as a systemd EnvironmentFile.
-# Every value here is an environment variable hermeyd reads at boot; there is no config file.
-HERMEY_HOME=$STATE
-HERMEYD_PORT=$MAIN_PORT
-HERMEYD_BROWSER_PORT=$BROWSER_PORT
-HERMEYD_BIND=127.0.0.1
-HERMEYD_ENGINE_HOME=$ENGINE_HOME
-HERMEYD_ENGINE_WS=ws://127.0.0.1:9121/api/ws
-HERMEYD_ENGINE_TOKEN_FILE=$engine_token
+# duned configuration — written by setup/install.sh. Read as a systemd EnvironmentFile.
+# Every value here is an environment variable duned reads at boot; there is no config file.
+DUNE_HOME=$STATE
+DUNED_PORT=$MAIN_PORT
+DUNED_BROWSER_PORT=$BROWSER_PORT
+DUNED_BIND=127.0.0.1
+DUNED_ENGINE_HOME=$ENGINE_HOME
+DUNED_ENGINE_WS=ws://127.0.0.1:9121/api/ws
+DUNED_ENGINE_TOKEN_FILE=$engine_token
 # What a pairing invite tells the app. On a tailnet this is <host>.ts.net; the apps add no port
 # because tailscale serve publishes serve-root.
-HERMEYD_PUBLIC_HOST=$PUBLIC_HOST
+DUNED_PUBLIC_HOST=$PUBLIC_HOST
 EOF
     chmod 0640 "$ENVFILE"
     chown "root:$SVC_GROUP" "$ENVFILE" 2>/dev/null || true
@@ -448,11 +448,11 @@ EOF
 install_unit() {
     if [ "$OS" = linux ]; then
         mkdir -p "$UNIT_DIR" || fail "cannot create $UNIT_DIR for the systemd unit" \
-            "check that /etc is writable, or point HERMEY_UNIT_DIR at a directory that is."
+            "check that /etc is writable, or point DUNE_UNIT_DIR at a directory that is."
         cat > "$UNIT_FILE" <<EOF
 [Unit]
-Description=Hermey host service (hermeyd) — pairing, devices, tickets
-Documentation=https://github.com/$REPO/blob/main/docs/HERMEYD.md
+Description=Dunebot host service (duned) — pairing, devices, tickets
+Documentation=https://github.com/$REPO/blob/main/docs/INSTALL.md
 After=network-online.target
 Wants=network-online.target
 
@@ -461,13 +461,13 @@ Type=simple
 User=$SVC_USER
 Group=$SVC_GROUP
 WorkingDirectory=$PREFIX
-EnvironmentFile=-$CONF/hermeyd.env
+EnvironmentFile=-$CONF/duned.env
 ExecStart=$BIN
 Restart=always
 RestartSec=2
 
 # Loopback networking and its own state, nothing else. ProtectHome is deliberately off: the engine
-# home is often under the service account's home, and hermeyd has to read profiles and write a bot's
+# home is often under the service account's home, and duned has to read profiles and write a bot's
 # skill into them.
 NoNewPrivileges=yes
 PrivateTmp=yes
@@ -491,22 +491,22 @@ EOF
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>Label</key><string>com.hermeyd</string>
+  <key>Label</key><string>com.duned</string>
   <key>ProgramArguments</key>
   <array><string>$BIN</string></array>
   <key>EnvironmentVariables</key>
   <dict>
-    <key>HERMEY_HOME</key><string>$STATE</string>
-    <key>HERMEYD_ENGINE_HOME</key><string>$ENGINE_HOME</string>
-    <key>HERMEYD_PORT</key><string>$MAIN_PORT</string>
-    <key>HERMEYD_PUBLIC_HOST</key><string>$PUBLIC_HOST</string>
+    <key>DUNE_HOME</key><string>$STATE</string>
+    <key>DUNED_ENGINE_HOME</key><string>$ENGINE_HOME</string>
+    <key>DUNED_PORT</key><string>$MAIN_PORT</string>
+    <key>DUNED_PUBLIC_HOST</key><string>$PUBLIC_HOST</string>
   </dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>5</integer>
   <key>ProcessType</key><string>Background</string>
-  <key>StandardOutPath</key><string>$STATE/hermeyd.log</string>
-  <key>StandardErrorPath</key><string>$STATE/hermeyd.log</string>
+  <key>StandardOutPath</key><string>$STATE/duned.log</string>
+  <key>StandardErrorPath</key><string>$STATE/duned.log</string>
 </dict>
 </plist>
 EOF
@@ -521,7 +521,7 @@ start_service() {
     fi
     if ! command -v systemctl >/dev/null 2>&1 || ! have_systemd; then
         warn "systemd is not running here, so the unit was written but not started."
-        note "start it by hand: HERMEY_HOME=$STATE $BIN"
+        note "start it by hand: DUNE_HOME=$STATE $BIN"
         return 0
     fi
     mkdir -p "$UNIT_DIR"
@@ -546,17 +546,17 @@ start_service() {
 gateway_check() {
     if [ ! -x "$BIN" ]; then return 0; fi
     set +e
-    out=$(HERMEY_HOME="$STATE" HERMEYD_ENGINE_HOME="$ENGINE_HOME" "$BIN" --gateway-check 2>&1)
+    out=$(DUNE_HOME="$STATE" DUNED_ENGINE_HOME="$ENGINE_HOME" "$BIN" --gateway-check 2>&1)
     status=$?
     set -e
     if [ "$status" -eq 75 ]; then
-        warn "another Hermes gateway already serves $ENGINE_HOME (hermeyd --gateway-check exited 75)"
+        warn "another Hermes gateway already serves $ENGINE_HOME (duned --gateway-check exited 75)"
         printf '%s\n' "$out" | sed 's/^/  /'
         note "Fix: stop that process, or run the engine isolated for this home:"
         note "  hermes serve --isolated"
         note "Nothing was killed — routines would otherwise fire twice."
     elif [ "$status" -ne 0 ]; then
-        warn "hermeyd --gateway-check failed (exit $status); the service may still run"
+        warn "duned --gateway-check failed (exit $status); the service may still run"
         printf '%s\n' "$out" | sed 's/^/  /'
     else
         note "gateway-check: clear to run"
@@ -590,7 +590,7 @@ verify() {
 }
 
 # ---------------------------------------------------------------- publishing
-# A host nobody can reach is a host that was not installed. hermeyd binds loopback and nothing
+# A host nobody can reach is a host that was not installed. duned binds loopback and nothing
 # else, so the serve root is what turns it into `https://<node>.ts.net/?code=…`, and this script
 # runs `tailscale serve` rather than handing the reader a command. The branches that end with a
 # command are the ones nothing here can act on: no binary, no login, a root another service owns,
@@ -649,29 +649,29 @@ ts_free_port() {
     printf '%s' "$port"
 }
 
-# The pairing URL is built from HERMEYD_PUBLIC_HOST, which a fresh install sets to localhost — a
+# The pairing URL is built from DUNED_PUBLIC_HOST, which a fresh install sets to localhost — a
 # URL no phone can open. Unless the owner named a host, the name this node reports is written in and
-# the service restarted, so `hermeyd pair` here and later prints the URL that actually works. A name
+# the service restarted, so `duned pair` here and later prints the URL that actually works. A name
 # already in the file is the owner's choice from an earlier install and is kept.
 adopt_public_host() {
     [ "$PUBLIC_HOST_SET" = 0 ] || return 0
     [ -n "$1" ] || return 0
     [ -r "$ENVFILE" ] || return 0
-    current=$(sed -n 's/^HERMEYD_PUBLIC_HOST=//p' "$ENVFILE" | head -1 || true)
+    current=$(sed -n 's/^DUNED_PUBLIC_HOST=//p' "$ENVFILE" | head -1 || true)
     if [ -n "$current" ] && [ "$current" != localhost ] && [ "$current" != 127.0.0.1 ]; then
         PUBLIC_HOST=$current
         return 0
     fi
     [ "$PUBLIC_HOST" != "$1" ] || return 0
     if [ -n "$current" ]; then
-        sed "s|^HERMEYD_PUBLIC_HOST=.*|HERMEYD_PUBLIC_HOST=$1|" "$ENVFILE" > "$ENVFILE.tmp" || return 0
+        sed "s|^DUNED_PUBLIC_HOST=.*|DUNED_PUBLIC_HOST=$1|" "$ENVFILE" > "$ENVFILE.tmp" || return 0
     else
-        { cat "$ENVFILE"; printf 'HERMEYD_PUBLIC_HOST=%s\n' "$1"; } > "$ENVFILE.tmp" || return 0
+        { cat "$ENVFILE"; printf 'DUNED_PUBLIC_HOST=%s\n' "$1"; } > "$ENVFILE.tmp" || return 0
     fi
     chmod 0640 "$ENVFILE.tmp" 2>/dev/null || true
     mv -f "$ENVFILE.tmp" "$ENVFILE" || return 0
     PUBLIC_HOST=$1
-    note "pairing host: $1 (HERMEYD_PUBLIC_HOST in $ENVFILE)"
+    note "pairing host: $1 (DUNED_PUBLIC_HOST in $ENVFILE)"
     if [ "$OS" = linux ] && command -v systemctl >/dev/null 2>&1 && have_systemd; then
         systemctl restart "$UNIT" >/dev/null 2>&1 || warn "could not restart $UNIT after the pairing-host change"
         tries=0
@@ -690,7 +690,7 @@ mint_pairing() {
     host=$1
     out=""
     if [ -x "$BIN" ] && [ -n "$host" ]; then
-        out=$(HERMEY_HOME="$STATE" HERMEYD_PORT="$MAIN_PORT" "$BIN" pair --host "$host" 2>/dev/null || true)
+        out=$(DUNE_HOME="$STATE" DUNED_PORT="$MAIN_PORT" "$BIN" pair --host "$host" 2>/dev/null || true)
     fi
     PAIR_CODE=$(printf '%s' "$out" | sed -n 's/^pairing code  *//p' | head -1)
     PAIR_URL=$(printf '%s' "$out" | sed -n 's/^pairing URL  *//p' | head -1)
@@ -730,7 +730,7 @@ publish() {
         note "publish beside it instead:"
         note "  tailscale serve --https=$alt $want"
         note "pairing URLs then carry the port: https://${node:-<host>}:$alt/?code=…"
-        note "and $ENVFILE needs HERMEYD_PUBLIC_HOST=${node:-<host>}:$alt, then: systemctl restart $UNIT"
+        note "and $ENVFILE needs DUNED_PUBLIC_HOST=${node:-<host>}:$alt, then: systemctl restart $UNIT"
         SERVE_LINE="Reachable at $want on this host only — https://${node:-<host>}/ belongs to $root, so nothing published over it. Run the --https=$alt command above to have both."
         return 0
     fi
@@ -794,7 +794,7 @@ next_steps() {
     say "Installed."
     note "binary:  $BIN"
     note "state:   $STATE (0700, owned by $SVC_USER)"
-    note "config:  $CONF/hermeyd.env"
+    note "config:  $CONF/duned.env"
     note "plugin:  $ENGINE_HOME/plugins/$PLUGIN"
     note "token:   $STATE/local.token (0600, minted on first boot — the CLIs read it, never paste it)"
     printf '\n'
@@ -805,7 +805,7 @@ next_steps() {
         say "Pair a device:"
         if [ -n "$PAIR_CODE" ]; then note "code  $PAIR_CODE"; fi
         note "url   $PAIR_URL"
-        note "single use, ten minutes. 'hermeyd pair' mints another and prints its QR."
+        note "single use, ten minutes. 'duned pair' mints another and prints its QR."
     fi
     printf '\n'
     say "Verify:"
@@ -818,21 +818,21 @@ next_steps() {
 # ---------------------------------------------------------------- uninstall
 do_uninstall() {
     need_root --uninstall
-    say "Removing hermeyd"
+    say "Removing duned"
 
     # The engine home and the state directory survive by default; read the engine home back from the
     # config, because the caller usually does not pass it again.
-    ENVFILE="$CONF/hermeyd.env"
+    ENVFILE="$CONF/duned.env"
     if [ -z "$ENGINE_HOME" ] && [ -r "$ENVFILE" ]; then
-        ENGINE_HOME=$(sed -n 's/^HERMEYD_ENGINE_HOME=//p' "$ENVFILE" | head -1)
+        ENGINE_HOME=$(sed -n 's/^DUNED_ENGINE_HOME=//p' "$ENVFILE" | head -1)
     fi
 
     if [ "$OS" = darwin ]; then
         if command -v launchctl >/dev/null 2>&1; then
-            launchctl bootout "system/com.hermeyd" >/dev/null 2>&1 || true
+            launchctl bootout "system/com.duned" >/dev/null 2>&1 || true
         fi
-        rm -f "/Library/LaunchDaemons/com.hermeyd.plist"
-        note "removed /Library/LaunchDaemons/com.hermeyd.plist"
+        rm -f "/Library/LaunchDaemons/com.duned.plist"
+        note "removed /Library/LaunchDaemons/com.duned.plist"
     else
         if command -v systemctl >/dev/null 2>&1; then
             systemctl disable --now "$UNIT" >/dev/null 2>&1 || true
@@ -878,17 +878,17 @@ main() {
         fail "prefix, state and config must be different directories" \
             "pick distinct --prefix/--state-dir values."
     fi
-    valid_port "$MAIN_PORT"    || fail "HERMEYD_PORT must be 1-65535 (got '$MAIN_PORT')" \
-        "pick a free loopback port, e.g. HERMEYD_PORT=8788."
-    valid_port "$BROWSER_PORT" || fail "HERMEYD_BROWSER_PORT must be 1-65535 (got '$BROWSER_PORT')" \
+    valid_port "$MAIN_PORT"    || fail "DUNED_PORT must be 1-65535 (got '$MAIN_PORT')" \
+        "pick a free loopback port, e.g. DUNED_PORT=8788."
+    valid_port "$BROWSER_PORT" || fail "DUNED_BROWSER_PORT must be 1-65535 (got '$BROWSER_PORT')" \
         "the browser channel needs its own port, e.g. 8790."
     if [ "$MAIN_PORT" = "$BROWSER_PORT" ]; then
-        fail "HERMEYD_PORT and HERMEYD_BROWSER_PORT must differ" \
-            "hermeyd refuses to serve the browser channel on the published port."
+        fail "DUNED_PORT and DUNED_BROWSER_PORT must differ" \
+            "duned refuses to serve the browser channel on the published port."
     fi
 
     detect_target
-    say "Hermey host installer — $TARGET"
+    say "Dunebot host installer — $TARGET"
 
     if [ "$FROM_SOURCE" = 1 ] && [ -z "$SRC" ]; then
         # Building needs the checkout, so it is resolved before anything else; install_plugin reads
@@ -922,9 +922,9 @@ main() {
     if [ "$OS" = darwin ]; then
         printf '\n'
         say "This host uses launchd. Load the service yourself:"
-        note "sudo cp $PLIST /Library/LaunchDaemons/com.hermeyd.plist"
-        note "sudo launchctl bootstrap system /Library/LaunchDaemons/com.hermeyd.plist"
-        note "sudo launchctl kickstart -k system/com.hermeyd"
+        note "sudo cp $PLIST /Library/LaunchDaemons/com.duned.plist"
+        note "sudo launchctl bootstrap system /Library/LaunchDaemons/com.duned.plist"
+        note "sudo launchctl kickstart -k system/com.duned"
     fi
     next_steps
 }

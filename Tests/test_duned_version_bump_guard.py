@@ -1,7 +1,7 @@
-"""The version-bump guard: `hermeyd --version` must never describe two different programs.
+"""The version-bump guard: `duned --version` must never describe two different programs.
 
 On 2026-11-22 the host service was rebuilt with several fixes and kept reporting 0.2.0, so a deployed
-binary could not be compared with the repository at all. `Tools/check_hermeyd_version_bump.py` makes
+binary could not be compared with the repository at all. `Tools/check_duned_version_bump.py` makes
 that a CI failure instead of a discovery. These tests drive it through real git repositories, because
 the thing under test is a diff between two refs.
 """
@@ -16,7 +16,7 @@ import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-SCRIPT = REPO_ROOT / "Tools" / "check_hermeyd_version_bump.py"
+SCRIPT = REPO_ROOT / "Tools" / "check_duned_version_bump.py"
 
 
 def run(cmd: list[str], cwd: Path) -> subprocess.CompletedProcess:
@@ -77,19 +77,19 @@ class TheGuardRefusesADrift(unittest.TestCase):
         self.repo.commit("change the program")
         result = self.guard(self.base)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("hermeyd source changed", result.stdout)
+        self.assertIn("duned source changed", result.stdout)
         self.assertIn("hermeyd/src/main.rs", result.stdout)
         self.assertIn("Cargo.toml", result.stdout)
 
     def test_a_release_alone_does_not_need_a_bump(self) -> None:
         # The owner's decision, after living with the stricter rule for one release: a client release
-        # does not move the host service's number. `hermeyd` moves only when its own program changes,
+        # does not move the host service's number. `duned` moves only when its own program changes,
         # so the two numbers keep meaning different things.
         self.repo.write("CHANGELOG.md", "## [0.1.617] — 2026-11-23\n\n- a fix\n\n## [0.1.615] — 2026-11-22\n\n- something\n")
         self.repo.commit("changelog for a release")
         result = self.guard(self.base)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("no hermeyd source change", result.stdout)
+        self.assertIn("no duned source change", result.stdout)
 
     def test_a_release_together_with_a_source_change_still_needs_a_bump(self) -> None:
         # The exemption is for releases that touch nothing in the service — a release that also ships
@@ -120,7 +120,7 @@ class TheGuardRefusesADrift(unittest.TestCase):
         self.repo.commit("docs only")
         result = self.guard(self.base)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("no hermeyd source change", result.stdout)
+        self.assertIn("no duned source change", result.stdout)
 
     def test_a_test_only_change_needs_no_bump(self) -> None:
         self.repo.write("hermeyd/tests/cli.rs", "#[test] fn t() {}\n")
@@ -141,9 +141,9 @@ class TheGuardRefusesADrift(unittest.TestCase):
 class TheRealRepositoryIsWiredToIt(unittest.TestCase):
     """CI must actually run the guard — a script nobody calls enforces nothing."""
 
-    def test_the_hermeyd_job_runs_the_guard(self) -> None:
+    def test_the_duned_job_runs_the_guard(self) -> None:
         workflow = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text()
-        self.assertIn("check_hermeyd_version_bump.py", workflow)
+        self.assertIn("check_duned_version_bump.py", workflow)
         self.assertIn("fetch-depth: 0", workflow)
 
     def test_the_manifest_carries_a_version(self) -> None:

@@ -8,8 +8,8 @@
 //! credential is a file instead:
 //!
 //! * `<state>/local.token`, mode `0600`, created atomically on boot, never logged in full;
-//! * on a host where the bots run as a different account than the service, `HERMEYD_LOCAL_TOKEN_GROUP`
-//!   (or `HERMEYD_LOCAL_TOKEN_USER`) names that one principal: the file becomes `0640` owned by that
+//! * on a host where the bots run as a different account than the service, `DUNED_LOCAL_TOKEN_GROUP`
+//!   (or `DUNED_LOCAL_TOKEN_USER`) names that one principal: the file becomes `0640` owned by that
 //!   group (or user) and is never world-readable. Unset means `0600`; a malformed value — empty,
 //!   both set, a group or user that does not exist — keeps `0600` and is reported at boot rather
 //!   than guessed at;
@@ -33,21 +33,21 @@ pub const LOCAL_PRINCIPAL: &str = "local-cli";
 /// Environment variable carrying the token itself, read by the bundled scripts (the service never
 /// reads it). Wins over the file, so a caller can pass one without a state directory being readable.
 #[allow(dead_code)] // the contract is with `assets/agent-skills/bin/*.py`, not with this module
-pub const TOKEN_ENV: &str = "HERMEYD_LOCAL_TOKEN";
+pub const TOKEN_ENV: &str = "DUNED_LOCAL_TOKEN";
 
 /// Environment variable naming the token file, for a host whose state dir the caller does not know.
-pub const TOKEN_FILE_ENV: &str = "HERMEYD_LOCAL_TOKEN_FILE";
+pub const TOKEN_FILE_ENV: &str = "DUNED_LOCAL_TOKEN_FILE";
 
 /// `local.token` beside `bridge.db`, `bridge.salt` and `bin/` — the directory this process owns.
 pub const TOKEN_FILE_NAME: &str = "local.token";
 
 /// Opt-in: name the group whose members may read the token (set as the file's gid, mode `0640`).
-/// Use this when hermeyd runs as one account and the bots it drives run as another.
-pub const ACCESS_GROUP_ENV: &str = "HERMEYD_LOCAL_TOKEN_GROUP";
+/// Use this when duned runs as one account and the bots it drives run as another.
+pub const ACCESS_GROUP_ENV: &str = "DUNED_LOCAL_TOKEN_GROUP";
 
 /// Opt-in: name the user who should own the token, still mode `0640` — for a deployment where the
 /// service runs as root but the CLI runs as one unprivileged account.
-pub const ACCESS_USER_ENV: &str = "HERMEYD_LOCAL_TOKEN_USER";
+pub const ACCESS_USER_ENV: &str = "DUNED_LOCAL_TOKEN_USER";
 
 /// A token shorter than this cannot carry 256 bits of base64 entropy; a file that short is treated
 /// as damaged and replaced, exactly as `auth::load_or_create_salt` treats a short salt.
@@ -530,7 +530,7 @@ mod tests {
             .map(|d| d.as_nanos())
             .unwrap_or(0);
         let dir = std::env::temp_dir().join(format!(
-            "hermeyd-localtoken-{tag}-{}-{nanos}",
+            "duned-localtoken-{tag}-{}-{nanos}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&dir);
@@ -737,11 +737,11 @@ mod tests {
     fn a_missing_group_fails_closed_and_says_so() {
         let dir = scratch("missing-group");
         let path = dir.join(TOKEN_FILE_NAME);
-        let plan = plan_from(Some("hermeyd-no-such-group"), None);
+        let plan = plan_from(Some("duned-no-such-group"), None);
 
         assert_eq!(plan.access, Access::OwnerOnly, "must not guess a gid");
         let warning = plan.warning.as_deref().expect("the fallback must be explained");
-        assert!(warning.contains("hermeyd-no-such-group"), "{warning}");
+        assert!(warning.contains("duned-no-such-group"), "{warning}");
 
         let token = LocalToken::load_or_create_with(&path, &plan).unwrap();
         assert_eq!(mode(&path), 0o600);
@@ -754,10 +754,10 @@ mod tests {
     fn a_missing_user_fails_closed_and_says_so() {
         let dir = scratch("missing-user");
         let path = dir.join(TOKEN_FILE_NAME);
-        let plan = plan_from(None, Some("hermeyd-no-such-user"));
+        let plan = plan_from(None, Some("duned-no-such-user"));
 
         assert_eq!(plan.access, Access::OwnerOnly);
-        assert!(plan.warning.as_deref().unwrap().contains("hermeyd-no-such-user"));
+        assert!(plan.warning.as_deref().unwrap().contains("duned-no-such-user"));
 
         LocalToken::load_or_create_with(&path, &plan).unwrap();
         assert_eq!(mode(&path), 0o600);

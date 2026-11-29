@@ -220,11 +220,15 @@ class TheAppIconIsOneOfTheFaces(unittest.TestCase):
                 name = f"icon_{side}x{side}{suffix}.png"
                 self.assertTrue((self.MAC_DIR / name).exists(), name)
 
-    def test_it_is_drawn_not_pasted(self) -> None:
-        # A committed generator means the mark follows the faces instead of drifting from them.
+    def test_it_is_copied_from_the_approved_brand_not_redrawn(self) -> None:
+        # The retired generator drew a bot face from its own geometry and palette; running it put
+        # that face back into both catalogues. It is a copier now, and it may not carry a drawing
+        # routine at all — this is the guard that keeps the old artwork from coming back.
         generator = (ROOT / "Tools/release/make_app_icon.py").read_text(encoding="utf-8")
-        self.assertIn("case .blob", generator)
-        self.assertIn("bar_w, bar_h = size * 0.105, size * 0.185", generator)
+        self.assertIn('ROOT / "docs" / "brand" / "icons"', generator)
+        self.assertIn("shutil.copyfile", generator)
+        self.assertNotIn("ImageDraw", generator)
+        self.assertNotIn("bar_w, bar_h", generator)
 
 
 class TheWorkingMarkIsTheBotsOwnFace(unittest.TestCase):

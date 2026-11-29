@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""End-to-end: pair a device, mint a ticket, open /v1/ws through hermeyd, and run a real turn.
+"""End-to-end: pair a device, mint a ticket, open /v1/ws through duned, and run a real turn.
 
 Proves the full path an app takes:
     POST /v1/pair/start -> /v1/pair/claim -> /v1/token -> ws /v1/ws?ws_ticket=…
@@ -21,10 +21,10 @@ import urllib.request
 
 import websockets
 
-HOST = os.environ.get("HERMEYD", "127.0.0.1:8788")
+HOST = os.environ.get("DUNED", "127.0.0.1:8788")
 HTTP = f"http://{HOST}"
-# Plaintext on purpose: this is a smoke test against a hermeyd on this machine's loopback, before
-# any TLS front end is in the picture. `HERMEYD` is the operator's own host, not a user's.
+# Plaintext on purpose: this is a smoke test against a duned on this machine's loopback, before
+# any TLS front end is in the picture. `DUNED` is the operator's own host, not a user's.
 # nosemgrep: javascript.lang.security.detect-insecure-websocket.detect-insecure-websocket
 WS = f"ws://{HOST}/v1/ws"
 PROFILE = os.environ.get("SMOKE_PROFILE", "scratch")

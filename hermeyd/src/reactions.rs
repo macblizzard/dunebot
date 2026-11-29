@@ -27,7 +27,7 @@
 //! One emoji per message, and a new one replaces the old — exactly what both apps do today, so a
 //! second device reacting to the same message is an update rather than a second badge.
 //!
-//! **Storage** is one JSON document in the hermeyd state directory (`reactions.json`), written
+//! **Storage** is one JSON document in the duned state directory (`reactions.json`), written
 //! atomically (temp file, then rename) and capped at [`MAX_REACTIONS`] entries across every
 //! conversation, oldest evicted first. No database: this is a handful of bytes per message, and the
 //! same file is what an operator can read, back up, or delete to clear every badge.
@@ -115,7 +115,7 @@ pub struct Registry {
 }
 
 impl Registry {
-    /// `dir` is hermeyd's state directory: `reactions.json` lives beside `bridge.db`.
+    /// `dir` is duned's state directory: `reactions.json` lives beside `bridge.db`.
     pub fn in_dir(dir: impl Into<PathBuf>) -> Self {
         Self {
             path: dir.into().join("reactions.json"),
@@ -459,7 +459,7 @@ mod tests {
             .map(|d| d.as_nanos())
             .unwrap_or(0);
         let dir = std::env::temp_dir().join(format!(
-            "hermeyd-reactions-{tag}-{}-{nanos}",
+            "duned-reactions-{tag}-{}-{nanos}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&dir);

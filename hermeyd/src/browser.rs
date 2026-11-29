@@ -2,7 +2,7 @@
 //! sends one instruction to it — probe the page, click a button, or fill login fields.
 //!
 //! Mirrors `browser_bridge.py` field for field. What drives a browser here is **not** an engine RPC
-//! and not a bundled chromium: the backend is the Hermey sign-in extension loaded into the bot
+//! and not a bundled chromium: the backend is the Dunebot sign-in extension loaded into the bot
 //! screen's browser, which dials this host over loopback and waits for fills. The values travel
 //! host → extension → page and never come back — a probe answers with counts and labels, never an
 //! input's content.
@@ -20,7 +20,7 @@
 //!
 //! Because they are unauthenticated, these three routes are **not** on the main router (8788, which
 //! `tailscale serve` publishes as https://host:8445). They are mounted on a second loopback listener
-//! — `HERMEYD_BROWSER_PORT`, default 8790 — so a tailnet peer gets a 404 and only this host can list
+//! — `DUNED_BROWSER_PORT`, default 8790 — so a tailnet peer gets a 404 and only this host can list
 //! or drive the extension. The extension dials `ws://127.0.0.1:8790/v1/browser/ws`; 8790 must never
 //! be added to `tailscale serve`.
 //!
@@ -428,7 +428,7 @@ mod tests {
             .map(|d| d.as_nanos())
             .unwrap_or(0);
         let dir = std::env::temp_dir().join(format!(
-            "hermeyd-browser-{tag}-{}-{nanos}",
+            "duned-browser-{tag}-{}-{nanos}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&dir);

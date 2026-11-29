@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Replays the app's connect sequence over the routes hermeyd must serve, and asserts the shapes the
+# Replays the app's connect sequence over the routes duned must serve, and asserts the shapes the
 # Swift decoders require. Every call mints a FRESH single-use ticket, exactly like the client.
 set -uo pipefail
 
-BASE="http://127.0.0.1:${HERMEYD_PORT:-8788}"
+BASE="http://127.0.0.1:${DUNED_PORT:-8788}"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 fails=0
 pass() { printf '  PASS  %s\n' "$1"; }

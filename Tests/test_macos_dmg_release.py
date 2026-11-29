@@ -25,7 +25,7 @@ class TheJobBuildsIt(unittest.TestCase):
     def test_the_window_holds_the_install_shortcut(self) -> None:
         self.assertIn("ln -s /Applications dist/dmg-root/Applications", CI,
                       "without the shortcut there is nothing to drag the app onto")
-        self.assertIn("cp -R \"$APP\" dist/dmg-root/Hermey.app", CI)
+        self.assertIn('cp -R "$APP" "dist/dmg-root/$PRODUCT.app"', CI)
 
     def test_the_app_is_ad_hoc_signed_before_packaging(self) -> None:
         # A universal binary with no signature is not "untrusted", it is not executable on Apple
@@ -35,19 +35,19 @@ class TheJobBuildsIt(unittest.TestCase):
                         "signing after packaging would sign nothing")
 
     def test_the_shipped_image_is_mounted_and_checked(self) -> None:
-        self.assertIn('hdiutil attach dist/Hermey-macOS-unsigned.dmg', CI,
+        self.assertIn('hdiutil attach "dist/$PRODUCT-macOS-unsigned.dmg"', CI,
                       "verify the artifact, not the build tree")
-        self.assertIn('codesign --verify --strict --verbose=2 "$MNT/Hermey.app"', CI)
+        self.assertIn('codesign --verify --strict --verbose=2 "$MNT/$PRODUCT.app"', CI)
         self.assertIn('test -L "$MNT/Applications"', CI,
                       "the drag target is the whole point of the image")
 
     def test_the_image_is_verified_before_it_is_published(self) -> None:
-        self.assertIn("hdiutil verify dist/Hermey-macOS-unsigned.dmg", CI,
+        self.assertIn('hdiutil verify "dist/$PRODUCT-macOS-unsigned.dmg"', CI,
                       "a truncated image mounts as 'no mountable file systems' for the user, not for us")
 
     def test_only_the_image_is_published(self) -> None:
-        block = CI.split("name: Hermey-macOS-unsigned", 1)[1].split("if-no-files-found", 1)[0]
-        self.assertIn("dist/Hermey-macOS-unsigned.dmg", block)
+        block = CI.split("name: Dunebot-macOS-unsigned", 1)[1].split("if-no-files-found", 1)[0]
+        self.assertIn("dist/Dunebot-macOS-unsigned.dmg", block)
         self.assertNotIn(".zip", block, "the zip was a wrapper around the same .app; one artifact is enough")
         self.assertNotIn("ditto -c -k", CI, "the zip step is gone, not merely unlisted")
 
@@ -88,8 +88,8 @@ class TheReleaseCarriesIt(unittest.TestCase):
         # versioned name and keeps the old stable name as a byte-identical alias for links already
         # in the wild.
         dist = (ROOT / "Tools" / "release" / "publish_dist.py").read_text()
-        self.assertIn('dmg_name = f"Hermey-macOS-{version}.dmg"', dist)
-        self.assertIn('STABLE_DMG_ALIAS = "Hermey-macOS-unsigned.dmg"', dist)
+        self.assertIn('dmg_name = f"{SOURCE_NAME}-macOS-{version}.dmg"', dist)
+        self.assertIn('STABLE_DMG_ALIAS = f"{SOURCE_NAME}-macOS-unsigned.dmg"', dist)
         self.assertIn("stage(dmg, directory, STABLE_DMG_ALIAS)", dist)
 
 

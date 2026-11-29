@@ -1,4 +1,4 @@
-name: hermeyd release
+name: duned release
 
 # The install path is "download a binary and check its SHA-256", so a tag has to produce the binary
 # this repository's installer looks for. Without this job `setup/install.sh` points at four assets
@@ -6,7 +6,7 @@ name: hermeyd release
 #
 # Asset names are the contract between this file and the installer's `detect_target()`:
 #
-#   hermeyd-linux-x86_64   hermeyd-linux-aarch64   hermeyd-darwin-arm64   hermeyd-darwin-x86_64
+#   duned-linux-x86_64   duned-linux-aarch64   duned-darwin-arm64   duned-darwin-x86_64
 #   SHA256SUMS             hermes-genui-plugin.tar.gz                    install.sh
 #
 # There is no cache step, for the same reason `ci.yml` has none: `hermeyd/target` is a build tree,
@@ -14,13 +14,13 @@ name: hermeyd release
 
 on:
   push:
-    tags: ["hermeyd-v*"]
+    tags: ["duned-v*"]
   # A re-run for a tag whose release failed halfway: the tag already exists, so the same inputs are
   # needed rather than a new commit.
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag to build, e.g. hermeyd-v0.2.0 (must already exist)"
+        description: "Tag to build, e.g. duned-v0.2.0 (must already exist)"
         required: true
         type: string
 
@@ -28,7 +28,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: hermeyd-release-${{ github.ref }}
+  group: duned-release-${{ github.ref }}
   cancel-in-progress: false
 
 env:
@@ -45,7 +45,7 @@ jobs:
   # target's default prefix. The macOS x86_64 build is `rustup target add x86_64-apple-darwin` on
   # the arm64 runner, which Apple's SDK supports natively.
   build:
-    name: hermeyd (${{ matrix.asset }})
+    name: duned (${{ matrix.asset }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -92,12 +92,12 @@ jobs:
       # archive step and no extraction on the host.
       - name: Name the asset
         run: |
-          install -m 0755 "hermeyd/target/${{ matrix.target }}/release/hermeyd" "hermeyd-${{ matrix.asset }}"
-          file "hermeyd-${{ matrix.asset }}"
+          install -m 0755 "hermeyd/target/${{ matrix.target }}/release/duned" "duned-${{ matrix.asset }}"
+          file "duned-${{ matrix.asset }}"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: hermeyd-${{ matrix.asset }}
-          path: hermeyd-${{ matrix.asset }}
+          name: duned-${{ matrix.asset }}
+          path: duned-${{ matrix.asset }}
           retention-days: 3
           if-no-files-found: error
 
@@ -126,9 +126,9 @@ jobs:
           fi
           test -n "$tag" || { echo "::error::this event carries no tag name"; exit 1; }
           case "$tag" in
-            hermeyd-v*) version="${tag#hermeyd-v}" ;;
+            duned-v*) version="${tag#duned-v}" ;;
             v*) version="${tag#v}" ;;
-            *) echo "::error::tag '$tag' must start with hermeyd-v (e.g. hermeyd-v0.2.0) or v"; exit 1 ;;
+            *) echo "::error::tag '$tag' must start with duned-v (e.g. duned-v0.2.0) or v"; exit 1 ;;
           esac
           echo "tag=$tag" >>"$GITHUB_OUTPUT"
           echo "version=$version" >>"$GITHUB_OUTPUT"
@@ -137,7 +137,7 @@ jobs:
           path: dist
           merge-multiple: true
       # The plugin the apps need for generated-UI cards. Upstream Hermes does not ship it, and
-      # `hermeyd` answers 503 for every card until it is in the engine's plugin directory.
+      # `duned` answers 503 for every card until it is in the engine's plugin directory.
       - name: Package the genui plugin
         run: tar -czf dist/hermes-genui-plugin.tar.gz -C setup/plugins hermes-genui
       - name: The installer
@@ -147,12 +147,12 @@ jobs:
       - name: Checksums
         run: |
           cd dist
-          sha256sum hermeyd-* hermes-genui-plugin.tar.gz > SHA256SUMS
+          sha256sum duned-* hermes-genui-plugin.tar.gz > SHA256SUMS
           cat SHA256SUMS
           # Every asset the installer will ask for must be present, or the release is incomplete and
           # a first install fails at the download. Counted, not assumed.
-          for asset in hermeyd-linux-x86_64 hermeyd-linux-aarch64 \
-                       hermeyd-darwin-arm64 hermeyd-darwin-x86_64 \
+          for asset in duned-linux-x86_64 duned-linux-aarch64 \
+                       duned-darwin-arm64 duned-darwin-x86_64 \
                        hermes-genui-plugin.tar.gz; do
             grep -q " $asset\$" SHA256SUMS || { echo "::error::missing $asset"; exit 1; }
           done
@@ -164,8 +164,8 @@ jobs:
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "release $TAG exists — uploading with --clobber"
           else
-            gh release create "$TAG" --title "hermeyd $TAG" \
-              --notes "hermeyd $TAG. Install with:
+            gh release create "$TAG" --title "duned $TAG" \
+              --notes "duned $TAG. Install with:
           \`\`\`
           curl -fsSL https://github.com/macblizzard/hermey/releases/latest/download/install.sh | sudo sh
           \`\`\`

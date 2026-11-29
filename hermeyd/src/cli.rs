@@ -41,15 +41,15 @@ pub enum Topic {
 
 pub fn usage() -> String {
     format!(
-        "hermeyd {version} — the Hermey host service (pairing, device registry, relay front door)
+        "duned {version} — the Dunebot host service (pairing, device registry, relay front door)
 
 USAGE
-  hermeyd                            Run the service in the foreground. This is what systemd does.
-  hermeyd pair [--json] [--host H]
+  duned                            Run the service in the foreground. This is what systemd does.
+  duned pair [--json] [--host H]
                                      Mint a pairing code and print the URL to open in the app.
-  hermeyd status [--json]            One screen: service, engine (and its auth), token, browser
+  duned status [--json]            One screen: service, engine (and its auth), token, browser
                                      channel, gateway.
-  hermeyd help [COMMAND]             Print this text (or one command's), then exit.
+  duned help [COMMAND]             Print this text (or one command's), then exit.
 
 FLAGS
   -h, --help                         Print usage and exit. Starts nothing, mints nothing.
@@ -58,23 +58,23 @@ FLAGS
                                      does. Never spawns or kills a process.
       --json                         (pair, status) Print the object a script can parse.
       --host H                       (pair) Name this host in the pairing URL instead of the value
-                                     the service reports (HERMEYD_PUBLIC_HOST).
+                                     the service reports (DUNED_PUBLIC_HOST).
 
 ENVIRONMENT
-  HERMEYD_HOME                       State directory: token, salt, database (default ~/.hermey).
-                                     HERMEY_HOME is read too (the unit and a full install set it).
-  HERMEYD_PORT                       Service port (default 8788); pair/status dial this port.
-  HERMEYD_BIND                       Bind address, loopback only (default 127.0.0.1).
-  HERMEYD_BROWSER_PORT               Sign-in / browser channel port (default 8790).
-  HERMEYD_PUBLIC_HOST                Host the pairing URL names (default localhost).
-  HERMEYD_ENGINE_HOME                Engine home whose profiles, skills and cron store are used.
-  HERMEYD_ENGINE_WS                  Engine WebSocket API (default ws://127.0.0.1:9121/api/ws).
-  HERMEYD_LOCAL_TOKEN_FILE           Override the local CLI token path.
+  DUNED_HOME                       State directory: token, salt, database (default ~/.dune).
+                                     DUNE_HOME is read too (the unit and a full install set it).
+  DUNED_PORT                       Service port (default 8788); pair/status dial this port.
+  DUNED_BIND                       Bind address, loopback only (default 127.0.0.1).
+  DUNED_BROWSER_PORT               Sign-in / browser channel port (default 8790).
+  DUNED_PUBLIC_HOST                Host the pairing URL names (default localhost).
+  DUNED_ENGINE_HOME                Engine home whose profiles, skills and cron store are used.
+  DUNED_ENGINE_WS                  Engine WebSocket API (default ws://127.0.0.1:9121/api/ws).
+  DUNED_LOCAL_TOKEN_FILE           Override the local CLI token path.
 
 EXAMPLES
-  hermeyd pair                       # code + https://<host>/?code=<code>
-  hermeyd pair --json | jq -r .code
-  hermeyd status                     # is the service, engine and token file healthy?
+  duned pair                       # code + https://<host>/?code=<code>
+  duned pair --json | jq -r .code
+  duned status                     # is the service, engine and token file healthy?
 ",
         version = crate::VERSION
     )
@@ -82,33 +82,33 @@ EXAMPLES
 
 fn pair_usage() -> String {
     format!(
-        "hermeyd pair — mint a pairing code from the shell
+        "duned pair — mint a pairing code from the shell
 
 USAGE
-  hermeyd pair [--json] [--host HOST]
+  duned pair [--json] [--host HOST]
 
 Mints a code through POST /v1/pair/start on the running service (loopback only), authenticating
 with the local token at <state>/local.token. Prints the code, when it expires, a ready-to-paste
 pairing URL (https://<host>/?code=<code>), and a QR of that same URL for the app's scanner.
 
   --json        Print the route's JSON object verbatim, for scripts.
-  --host HOST   Override the host in the pairing URL (the service reports HERMEYD_PUBLIC_HOST).
+  --host HOST   Override the host in the pairing URL (the service reports DUNED_PUBLIC_HOST).
 
 ENVIRONMENT
-  HERMEYD_PORT               Port the service is listening on (default 8788).
-  HERMEYD_HOME               State directory holding local.token (default ~/.hermey; HERMEY_HOME
+  DUNED_PORT               Port the service is listening on (default 8788).
+  DUNED_HOME               State directory holding local.token (default ~/.dune; DUNE_HOME
                              is read too).
-  HERMEYD_LOCAL_TOKEN_FILE   Read the token from this path instead.
+  DUNED_LOCAL_TOKEN_FILE   Read the token from this path instead.
 "
     )
 }
 
 fn status_usage() -> String {
     format!(
-        "hermeyd status — one screen on this host's service
+        "duned status — one screen on this host's service
 
 USAGE
-  hermeyd status [--json]
+  duned status [--json]
 
 Checks, each on its own line with an ok / warn / fail marker: which state directory it read and
 where the token came from, the service answers, the engine's WebSocket port accepts connections and
@@ -125,8 +125,8 @@ for the installer and any script.
   --json        Print the same facts as one JSON object, for scripts.
 
 ENVIRONMENT
-  HERMEYD_PORT, HERMEYD_BROWSER_PORT, HERMEYD_PUBLIC_HOST, HERMEYD_ENGINE_HOME,
-  HERMEYD_ENGINE_WS, HERMEYD_LOCAL_TOKEN_FILE — same defaults as the service itself.
+  DUNED_PORT, DUNED_BROWSER_PORT, DUNED_PUBLIC_HOST, DUNED_ENGINE_HOME,
+  DUNED_ENGINE_WS, DUNED_LOCAL_TOKEN_FILE — same defaults as the service itself.
 "
     )
 }
@@ -161,7 +161,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             "--json" => json = true,
             "--host" => {
                 let value = args.get(i + 1).ok_or_else(|| {
-                    "--host needs a value, e.g. `hermeyd pair --host my-mac.ts.net`".to_string()
+                    "--host needs a value, e.g. `duned pair --host my-mac.ts.net`".to_string()
                 })?;
                 host = Some(value.clone());
                 i += 1;
@@ -185,7 +185,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             Some("pair") => Some(Topic::Pair),
             Some("status") => Some(Topic::Status),
             Some(other) => {
-                return Err(format!("unknown command `{other}` (try `hermeyd --help`)"));
+                return Err(format!("unknown command `{other}` (try `duned --help`)"));
             }
         };
         return Ok(Command::Help(topic));
@@ -206,7 +206,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         "pair" => {
             if extra > 0 {
                 return Err(format!(
-                    "`hermeyd pair` takes no arguments (got `{}`); see `hermeyd pair --help`",
+                    "`duned pair` takes no arguments (got `{}`); see `duned pair --help`",
                     positional[1]
                 ));
             }
@@ -218,19 +218,19 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         "status" => {
             if extra > 0 {
                 return Err(format!(
-                    "`hermeyd status` takes no arguments (got `{}`); see `hermeyd status --help`",
+                    "`duned status` takes no arguments (got `{}`); see `duned status --help`",
                     positional[1]
                 ));
             }
             if host.is_some() {
-                return Err("`--host` belongs to `hermeyd pair`, not `status`".to_string());
+                return Err("`--host` belongs to `duned pair`, not `status`".to_string());
             }
             if gateway_check {
                 return Err("`--gateway-check` is a flag of the service, not of `status`".to_string());
             }
             Ok(Command::Status { json })
         }
-        other => Err(format!("unknown command `{other}` (try `hermeyd --help`)")),
+        other => Err(format!("unknown command `{other}` (try `duned --help`)")),
     }
 }
 
@@ -332,8 +332,8 @@ fn client() -> reqwest::Client {
 /// The single sentence for "the service is not running", said the same way in `pair` and `status`.
 fn not_running(target: &Target) -> String {
     format!(
-        "hermeyd is not running on 127.0.0.1:{} (connection refused).\n\
-         Start it with `hermeyd` (or `sudo systemctl start hermeyd`), then try again.",
+        "duned is not running on 127.0.0.1:{} (connection refused).\n\
+         Start it with `duned` (or `sudo systemctl start duned`), then try again.",
         target.port
     )
 }
@@ -353,7 +353,7 @@ fn route_error(target: &Target, status: reqwest::StatusCode, body: &str) -> Stri
     }
 }
 
-/// `hermeyd pair` — mint through the route the app's own host uses, then say how to use it.
+/// `duned pair` — mint through the route the app's own host uses, then say how to use it.
 /// Returns the process exit code.
 pub async fn run_pair(target: &Target, json_out: bool, host_override: Option<String>) -> i32 {
     let url = format!("{}/v1/pair/start", target.base());
@@ -385,7 +385,7 @@ pub async fn run_pair(target: &Target, json_out: bool, host_override: Option<Str
     if !status.is_success() {
         eprintln!("could not mint a pairing code — {}", route_error(target, status, &body));
         if status == reqwest::StatusCode::FORBIDDEN {
-            eprintln!("pairing codes are minted on the host itself; run this on the machine running hermeyd.");
+            eprintln!("pairing codes are minted on the host itself; run this on the machine running duned.");
         }
         return 1;
     }
@@ -425,7 +425,7 @@ pub async fn run_pair(target: &Target, json_out: bool, host_override: Option<Str
     println!();
     // The QR is the same string as the `pairing URL` line, so a scanner and an eyeball cannot
     // disagree. It goes after the text block: every line above stays where a parser expects it.
-    println!("Scan with the Hermey app's QR scanner:");
+    println!("Scan with the Dunebot app's QR scanner:");
     match crate::qr::lines(&pairing_url) {
         Ok(lines) => {
             for line in lines {
@@ -435,7 +435,7 @@ pub async fn run_pair(target: &Target, json_out: bool, host_override: Option<Str
         Err(e) => eprintln!("(could not draw the QR — use the URL above: {e})"),
     }
     println!();
-    println!("Open Hermey, or open that URL on a device on the same tailnet. The code is single-use.");
+    println!("Open Dunebot, or open that URL on a device on the same tailnet. The code is single-use.");
     0
 }
 
@@ -488,7 +488,7 @@ fn socket_of(url: &str) -> String {
 /// The host the running service would put in a pairing URL.
 ///
 /// `pair` prints the host `/v1/pair/start` reports, and that route reads the *service's* environment.
-/// `status`'s own shell usually has no `HERMEYD_PUBLIC_HOST` at all (systemd owns it), so asking
+/// `status`'s own shell usually has no `DUNED_PUBLIC_HOST` at all (systemd owns it), so asking
 /// here instead of reading `std::env` is the difference between "localhost — only this host" and the
 /// tailnet name the service actually hands out.
 async fn service_pairing_host(http: &reqwest::Client, target: &Target) -> Result<String, String> {
@@ -583,7 +583,7 @@ fn engine_auth_line(
     }
 }
 
-/// `hermeyd status` — one line per fact, with a marker a person can scan.
+/// `duned status` — one line per fact, with a marker a person can scan.
 ///
 /// The first two lines are the command's own inputs: which state directory it read and where the
 /// token came from. Without them a mismatch is invisible — the service answers, a token exists, and
@@ -628,7 +628,7 @@ pub async fn run_status(target: &Target, json_out: bool) -> i32 {
     let (engine_auth_mark, engine_auth_detail) =
         engine_auth_line(&engine_auth, &target.engine_token_file);
 
-    // 3. What pairing will actually print. Ask the service — it owns HERMEYD_PUBLIC_HOST — and only
+    // 3. What pairing will actually print. Ask the service — it owns DUNED_PUBLIC_HOST — and only
     //    fall back to this shell's environment when it cannot answer, saying so if it does.
     let (pairing_host, pairing_asked) = if service.failed() {
         (target.public_host.clone(), Err("the service is not answering".to_string()))
@@ -641,7 +641,7 @@ pub async fn run_status(target: &Target, json_out: bool) -> i32 {
     let pairing_mark = if only_this_host(&pairing_host) { Mark::Warn } else { Mark::Ok };
     let pairing_detail = if only_this_host(&pairing_host) {
         let mut detail =
-            "— URLs will only work on this host; set HERMEYD_PUBLIC_HOST to the tailnet name".to_string();
+            "— URLs will only work on this host; set DUNED_PUBLIC_HOST to the tailnet name".to_string();
         // Say why this is this shell's value and not the service's: an old build answers 404 here,
         // and that is a different remedy from a service that really is configured with `localhost`.
         if let Err(e) = &pairing_asked {
@@ -653,7 +653,7 @@ pub async fn run_status(target: &Target, json_out: bool) -> i32 {
             Ok(()) => format!("— https://{pairing_host}/?code=…"),
             // A confirmed name needs no story; an unconfirmed one must not look confirmed.
             Err(e) => format!(
-                "— https://{pairing_host}/?code=… (this shell's HERMEYD_PUBLIC_HOST; \
+                "— https://{pairing_host}/?code=… (this shell's DUNED_PUBLIC_HOST; \
                  the service was not asked: {e})"
             ),
         }
@@ -674,7 +674,7 @@ pub async fn run_status(target: &Target, json_out: bool) -> i32 {
             token_path.display()
         ),
         (None, false) => format!(
-            "{} not found — minted at the first boot (HERMEYD_HOME or HERMEY_HOME names the state dir)",
+            "{} not found — minted at the first boot (DUNED_HOME or DUNE_HOME names the state dir)",
             token_path.display()
         ),
     };
@@ -745,7 +745,7 @@ pub async fn run_status(target: &Target, json_out: bool) -> i32 {
             Mark::Fail,
             format!(
                 "the service is running, but the token at {} was refused — that is not the service's \
-                 token; point HERMEYD_HOME at the running service's state",
+                 token; point DUNED_HOME at the running service's state",
                 token_where(origin)
             ),
         ),
@@ -768,7 +768,7 @@ pub async fn run_status(target: &Target, json_out: bool) -> i32 {
             Mark::Fail,
             format!(
                 "the service is running, but there is no token at {} — nothing was authenticated; \
-                 restart hermeyd there to mint one, or point HERMEYD_HOME at the running service's state",
+                 restart duned there to mint one, or point DUNED_HOME at the running service's state",
                 path.display()
             ),
         ),
@@ -807,12 +807,12 @@ pub async fn run_status(target: &Target, json_out: bool) -> i32 {
     let browser_detail = if matches!(browser, Mark::Ok) {
         format!("{browser_addr} accepts connections")
     } else {
-        format!("nothing listening on {browser_addr} (HERMEYD_BROWSER_PORT)")
+        format!("nothing listening on {browser_addr} (DUNED_BROWSER_PORT)")
     };
 
     // 7. What `--gateway-check` decides, for the home a boot would use — asked with *this service's*
     //    spawning policy, not a hypothetical one. It used to pass `true` ("as if spawning"), so on a
-    //    host where HERMEYD_SPAWN_GATEWAY is off it printed "refused … must not spawn a second
+    //    host where DUNED_SPAWN_GATEWAY is off it printed "refused … must not spawn a second
     //    ticker" at a service that had not tried to spawn anything. `evaluate_status`, not `check`:
     //    the answer is this command's output, so it must not also be logged to stderr.
     //
@@ -911,14 +911,14 @@ pub async fn run_status(target: &Target, json_out: bool) -> i32 {
             "gateway_check": {
                 "verdict": gateway_status.verdict.as_str(),
                 "spawn_gateway": spawn_requested,
-                "spawn_gateway_source": "this shell's HERMEYD_SPAWN_GATEWAY",
+                "spawn_gateway_source": "this shell's DUNED_SPAWN_GATEWAY",
                 "home": target.engine_home.display().to_string(),
                 "detail": gateway_detail,
             },
         });
         println!("{}", serde_json::to_string_pretty(&facts).unwrap_or_else(|_| "{}".to_string()));
     } else {
-        println!("hermeyd {} — status on 127.0.0.1:{}", crate::VERSION, target.port);
+        println!("duned {} — status on 127.0.0.1:{}", crate::VERSION, target.port);
         println!();
         let line = |mark: &Mark, label: &str, detail: &str| {
             println!("{:<5} {:<16} {}", mark.word(), label, detail);
@@ -960,22 +960,22 @@ pub async fn run_status(target: &Target, json_out: bool) -> i32 {
 /// `status` must be safe to run on a host where nothing has started yet.
 pub fn target(home: PathBuf, engine_home: PathBuf) -> Target {
     // Resolved before the struct literal takes ownership of `home`.
-    let engine_token_file = std::env::var("HERMEYD_ENGINE_TOKEN_FILE")
+    let engine_token_file = std::env::var("DUNED_ENGINE_TOKEN_FILE")
         .map(PathBuf::from)
         .unwrap_or_else(|_| crate::default_engine_token_file(&home));
     Target {
         home,
         engine_home,
-        port: std::env::var("HERMEYD_PORT")
+        port: std::env::var("DUNED_PORT")
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(8788),
-        browser_port: std::env::var("HERMEYD_BROWSER_PORT")
+        browser_port: std::env::var("DUNED_BROWSER_PORT")
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(8790),
-        public_host: std::env::var("HERMEYD_PUBLIC_HOST").unwrap_or_else(|_| "localhost".to_string()),
-        engine_ws: std::env::var("HERMEYD_ENGINE_WS")
+        public_host: std::env::var("DUNED_PUBLIC_HOST").unwrap_or_else(|_| "localhost".to_string()),
+        engine_ws: std::env::var("DUNED_ENGINE_WS")
             .unwrap_or_else(|_| "ws://127.0.0.1:9121/api/ws".to_string()),
         engine_token_file,
     }
@@ -984,7 +984,7 @@ pub fn target(home: PathBuf, engine_home: PathBuf) -> Target {
 /// Paths as `pair`/`status` should discover them, without the side effects of boot.
 pub fn resolve_paths() -> (PathBuf, PathBuf) {
     let home = crate::state_home();
-    let engine_home = std::env::var("HERMEYD_ENGINE_HOME")
+    let engine_home = std::env::var("DUNED_ENGINE_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|_| crate::default_engine_home(&home));
     (home, engine_home)
@@ -1052,7 +1052,7 @@ mod tests {
     fn unknown_input_is_refused_with_a_pointer_to_help() {
         let err = parse(&args("frobnicate")).unwrap_err();
         assert!(err.contains("unknown command `frobnicate`"), "{err}");
-        assert!(err.contains("hermeyd --help"), "{err}");
+        assert!(err.contains("duned --help"), "{err}");
         let err = parse(&args("--nope")).unwrap_err();
         assert!(err.contains("unknown flag `--nope`"), "{err}");
         assert!(parse(&args("pair --host")).is_err());
@@ -1064,7 +1064,7 @@ mod tests {
     #[test]
     fn usage_names_every_command_and_never_boots() {
         let text = usage();
-        for needle in ["hermeyd pair", "hermeyd status", "hermeyd help", "--gateway-check", "--version", "HERMEYD_PORT"] {
+        for needle in ["duned pair", "duned status", "duned help", "--gateway-check", "--version", "DUNED_PORT"] {
             assert!(text.contains(needle), "usage is missing {needle:?}:\n{text}");
         }
         assert!(pair_usage().contains("--json"));

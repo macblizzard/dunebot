@@ -959,7 +959,7 @@ enum Segment {
 ///
 /// `None` means the frame is already within budget, or its bulk is not string data (nothing safe to
 /// cut) — the caller must then forward the original frame. When a string *is* cut, the frame gains a
-/// top-level `_hermeyd_trimmed: {bytes_before, field}` so the client can tell the content is short.
+/// top-level `_duned_trimmed: {bytes_before, field}` so the client can tell the content is short.
 pub fn trim_oversize(mut frame: Value, max_bytes: usize) -> Option<(Value, TrimReport)> {
     let bytes_before = encoded_size(&frame);
     if bytes_before <= max_bytes {
@@ -967,7 +967,7 @@ pub fn trim_oversize(mut frame: Value, max_bytes: usize) -> Option<(Value, TrimR
     }
     if let Some(object) = frame.as_object_mut() {
         object.insert(
-            "_hermeyd_trimmed".to_string(),
+            "_duned_trimmed".to_string(),
             json!({ "bytes_before": bytes_before }),
         );
     }
@@ -987,7 +987,7 @@ pub fn trim_oversize(mut frame: Value, max_bytes: usize) -> Option<(Value, TrimR
             return None;
         }
         let excess = size - max_bytes;
-        let marker = "…[hermeyd trimmed]";
+        let marker = "…[duned trimmed]";
         let keep = length.saturating_sub(excess + marker.len() + 32);
         let slot = value_at_path_mut(&mut frame, &path)?;
         let text = match slot {
@@ -1007,7 +1007,7 @@ pub fn trim_oversize(mut frame: Value, max_bytes: usize) -> Option<(Value, TrimR
     // The flag is filled in last so its own bytes are part of the budget it has to fit inside.
     if let Some(object) = frame.as_object_mut() {
         object.insert(
-            "_hermeyd_trimmed".to_string(),
+            "_duned_trimmed".to_string(),
             json!({ "bytes_before": bytes_before, "field": field.clone() }),
         );
     }
@@ -1017,7 +1017,7 @@ pub fn trim_oversize(mut frame: Value, max_bytes: usize) -> Option<(Value, TrimR
         if let Some((path, length)) = largest_string(&frame) {
             if length >= 1024 {
                 let excess = size - max_bytes;
-                let marker = "…[hermeyd trimmed]";
+                let marker = "…[duned trimmed]";
                 let keep = length.saturating_sub(excess + marker.len() + 64);
                 if let Some(Value::String(text)) = value_at_path_mut(&mut frame, &path) {
                     let cut = floor_char_boundary(text, keep);
@@ -1588,13 +1588,13 @@ mod tests {
         let content = trimmed["result"]["messages"][0]["content"]
             .as_str()
             .expect("content stays a string");
-        assert!(content.ends_with("…[hermeyd trimmed]"));
+        assert!(content.ends_with("…[duned trimmed]"));
         assert!(content.starts_with('a'), "the head of the content is kept");
         assert_eq!(
-            trimmed["_hermeyd_trimmed"]["bytes_before"],
+            trimmed["_duned_trimmed"]["bytes_before"],
             json!(report.bytes_before)
         );
-        assert_eq!(trimmed["_hermeyd_trimmed"]["field"], json!(report.field));
+        assert_eq!(trimmed["_duned_trimmed"]["field"], json!(report.field));
     }
 
     #[test]
@@ -1608,7 +1608,7 @@ mod tests {
         assert!(encoded_size(&trimmed) <= MAX_RELAY_BYTES);
         // `as_str` on a `Value` is UTF-8 by construction; just prove a round trip still parses.
         let text = trimmed["result"]["content"].as_str().unwrap();
-        assert!(text.ends_with("…[hermeyd trimmed]"));
+        assert!(text.ends_with("…[duned trimmed]"));
     }
 
     #[test]

@@ -7,8 +7,8 @@ downloadable over the wire afterwards. `publish_altstore.py` (GitHub release + P
 in here for the mirror half, and this module's CLI does the same publish on its own for a repair or a
 rebuild from artifacts already on disk:
 
-    python3 Tools/release/publish_dist.py --ipa build/Hermey-0.1.484-b484.ipa \\
-        --dmg build/Hermey-macOS-unsigned.dmg --directory /srv/hermes-apps-dist \\
+    python3 Tools/release/publish_dist.py --ipa build/Dunebot-0.1.484-b484.ipa \\
+        --dmg build/Dunebot-macOS-unsigned.dmg --directory /srv/hermes-apps-dist \\
         --base-url https://your-host.example.ts.net:8444 --notes "..."
 
 Why it is built this way, each rule paid for by a real failure:
@@ -25,7 +25,7 @@ Why it is built this way, each rule paid for by a real failure:
   real origin, and its length and sha256 are compared with the bytes on disk; then the manifests are
   re-fetched and their newest build is compared with the build just staged. Any mismatch is a
   non-zero exit with the reason, because a publish that cannot say what it published is not one.
-* **The DMG filename is versioned** (`Hermey-macOS-0.1.484.dmg`). The IPA always was; the disk image
+* **The DMG filename is versioned** (`Dunebot-macOS-0.1.484.dmg`). The IPA always was; the disk image
   was one name forever, which is how a fresh Mac install ran a build from hours earlier. The stable
   name survives as a byte-identical alias written in the same publish, for links already in the wild.
 """
@@ -49,17 +49,20 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from product_name import product_name  # noqa: E402  (same directory: the one name, from project.yml)
 from publish_source import read_ipa, safe_component  # noqa: E402  (same directory)
 
 TINT = "#007CF7"
 #: The GitHub document has always used this grey; kept so the published source does not change
 #: colour mid-history for no reason. Everything else about the two documents is shared.
 TINT_GITHUB = "#9A9AA0"
-SOURCE_NAME = "Hermey"
+#: Read from `project.yml`, never typed here: an artifact named after a hardcoded string is how a
+#: rename ships a Dunebot app under a Hermey filename.
+SOURCE_NAME = product_name()
 SOURCE_ID = "dev.hermey.app.source"
 #: Links already in a message thread, a bookmark or an old release note. Written every publish, so it
 #: can never be a different build from the versioned name beside it.
-STABLE_DMG_ALIAS = "Hermey-macOS-unsigned.dmg"
+STABLE_DMG_ALIAS = f"{SOURCE_NAME}-macOS-unsigned.dmg"
 MANIFEST_NAMES = ("altstore.json", "source.json")
 #: Sparkle's appcast and the notifier feed. Both name the macOS build, both are generated here, and
 #: both are verified back over HTTPS: a feed that disagrees with the artifact is an update path that
@@ -69,7 +72,7 @@ MAC_MINIMUM_SYSTEM_VERSION = "14.0"
 #: The Ed25519 private key, in the 64-byte libsodium form Sparkle's own `sign_update` writes.
 #: Outside the repo and outside git: `publish` refuses to emit an appcast without it rather than
 #: publish an unsigned feed, because an unsigned item is an update Sparkle will not install.
-SPARKLE_KEY_FILE = Path(os.environ.get("HERMEY_SPARKLE_KEY_FILE", "/etc/hermey/sparkle-ed25519.key"))
+SPARKLE_KEY_FILE = Path(os.environ.get("DUNEBOT_SPARKLE_KEY_FILE", "/etc/dune/sparkle-ed25519.key"))
 
 
 def stage(source: Path, directory: Path, name: str) -> Path:
@@ -200,7 +203,7 @@ def appcast_document(entry: dict, dmg_url: str, dmg_size: int, signature: str, n
     published = dt.datetime.strptime(entry["date"], "%Y-%m-%dT%H:%M:%SZ").replace(
         tzinfo=dt.timezone.utc)
     item = {
-        "title": f"Hermey {entry['version']}",
+        "title": f"{SOURCE_NAME} {entry['version']}",
         "pubDate": published.strftime("%a, %d %b %Y %H:%M:%S +0000"),
         "version": entry["buildVersion"],
         "short": entry["version"],
@@ -218,9 +221,9 @@ def appcast_document(entry: dict, dmg_url: str, dmg_size: int, signature: str, n
     return f"""<?xml version="1.0" encoding="utf-8"?>
 <rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
   <channel>
-    <title>Hermey</title>
+    <title>{SOURCE_NAME}</title>
     <link>{item['page']}</link>
-    <description>Hermey for macOS</description>
+    <description>{SOURCE_NAME} for macOS</description>
     <language>en</language>
     <item>
       <title>{item['title']}</title>
@@ -241,7 +244,7 @@ def appcast_document(entry: dict, dmg_url: str, dmg_size: int, signature: str, n
 def mac_feed_document(entry: dict, dmg_url: str, dmg_size: int, dmg_sha: str, notes: str) -> str:
     """The notifier's feed for macOS: everything the prompt needs, nothing it has to derive."""
     return json.dumps({
-        "app": "hermey",
+        "app": SOURCE_NAME.lower(),
         "platform": "macos",
         "version": entry["version"],
         "build": entry["buildVersion"],
@@ -398,7 +401,7 @@ def source_document(info: dict, entry: dict, destination: Destination, notes: st
         "apps": [{
             "name": SOURCE_NAME,
             "bundleIdentifier": bundle,
-            "developerName": "Hermey",
+            "developerName": SOURCE_NAME,
             "subtitle": "Your Hermes bots, on your phone",
             "localizedDescription": (
                 "Chats with every Hermes bot, streaming replies, tool cards, inline approvals and "
@@ -440,9 +443,9 @@ def landing_page(base_url: str, version: str, build: str, ipa_name: str, ipa_siz
         items.append(f"<li><a href='{html.escape(STABLE_DMG_ALIAS)}'>{html.escape(STABLE_DMG_ALIAS)}</a>"
                      " — same build, stable name</li>")
     return (
-        "<!doctype html><meta charset=utf-8><title>Hermey builds</title>"
+        f"<!doctype html><meta charset=utf-8><title>{SOURCE_NAME} builds</title>"
         "<body style='font:15px -apple-system,sans-serif;background:#1a1a1a;color:#dcdcdc;padding:28px'>"
-        f"<h2 style='margin:0 0 4px'>Hermey {html.escape(version)} ({html.escape(build)})</h2>"
+        f"<h2 style='margin:0 0 4px'>{SOURCE_NAME} {html.escape(version)} ({html.escape(build)})</h2>"
         f"<p style='color:#979797'>Add <code>{base}/source.json</code> to your sideloading app.</p>"
         f"<ul>{''.join(items)}</ul></body>"
     )
@@ -456,7 +459,7 @@ def publish(directory: Path, base_url: str, ipa: Path, dmg: Path | None, notes: 
     version = safe_component(info["CFBundleShortVersionString"])
     build = safe_component(info["CFBundleVersion"])
 
-    ipa_name = f"Hermey-{version}-b{build}.ipa"
+    ipa_name = f"{SOURCE_NAME}-{version}-b{build}.ipa"
     staged_ipa = stage(ipa, directory, ipa_name)
     names = [ipa_name]
     size, sha = digest_of(staged_ipa)
@@ -466,7 +469,7 @@ def publish(directory: Path, base_url: str, ipa: Path, dmg: Path | None, notes: 
     dmg_name: str | None = None
     dmg_size: int | None = None
     if dmg and dmg.is_file():
-        dmg_name = f"Hermey-macOS-{version}.dmg"
+        dmg_name = f"{SOURCE_NAME}-macOS-{version}.dmg"
         staged_dmg = stage(dmg, directory, dmg_name)
         dmg_size, dmg_sha = digest_of(staged_dmg)
         names.append(dmg_name)
@@ -512,13 +515,13 @@ def publish(directory: Path, base_url: str, ipa: Path, dmg: Path | None, notes: 
 
 def latest_artifacts(directory: Path) -> tuple[Path, Path | None]:
     """Newest IPA and DMG already in the directory, for a manifest repair that rebuilds nothing."""
-    ipas = sorted(directory.glob("Hermey-*.ipa"),
+    ipas = sorted(directory.glob(f"{SOURCE_NAME}-*.ipa"),
                   key=lambda p: p.stat().st_mtime)
     if not ipas:
-        raise SystemExit(f"no Hermey-*.ipa in {directory}")
+        raise SystemExit(f"no {SOURCE_NAME}-*.ipa in {directory}")
     # The stable alias can share the newest mtime with the versioned copy. Exclude it so a repair
     # is deterministic and can never re-stamp the permanent alias as the "newest" build.
-    dmgs = sorted((path for path in directory.glob("Hermey-macOS-*.dmg")
+    dmgs = sorted((path for path in directory.glob(f"{SOURCE_NAME}-macOS-*.dmg")
                    if path.name != STABLE_DMG_ALIAS),
                   key=lambda p: p.stat().st_mtime)
     return ipas[-1], (dmgs[-1] if dmgs else None)
@@ -534,7 +537,7 @@ def main() -> int:
     # No default host: this tree is public, and a tailnet name baked into a released tool is both a
     # credential-shaped string for the secret scan and a URL that means nothing on anyone else's
     # machine. The publish that knows its host passes it; the CLI demands one.
-    parser.add_argument("--base-url", default=os.environ.get("HERMEY_MIRROR_BASE_URL"))
+    parser.add_argument("--base-url", default=os.environ.get("DUNEBOT_MIRROR_BASE_URL"))
     parser.add_argument("--notes", default="")
     parser.add_argument("--no-verify", action="store_true")
     parser.add_argument("--insecure", action="store_true",

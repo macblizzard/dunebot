@@ -9,7 +9,7 @@ real CDN semantics, and release assets give the IPA a stable, permanent address.
 Layout mirrors a standard AltStore source:
 
   <repo>/altstore.json                                    <- add this URL in the installer
-  <repo>/releases/download/v<build>/Hermey-<version>-b<build>.ipa   <- the build itself
+  <repo>/releases/download/v<build>/Dunebot-<version>-b<build>.ipa   <- the build itself
 
 `date` is the IPA's mtime (UTC), `version`/`buildVersion` come from the IPA's Info.plist, and the new
 entry is prepended so the newest build is always first. Old entries are trimmed, but their release
@@ -36,7 +36,10 @@ import publish_dist  # noqa: E402  (same directory: the one writer of the served
 import sync_store  # noqa: E402  (same directory: the Pages/manifest plumbing)
 from publish_source import read_ipa  # noqa: E402  (same directory, shared IPA reader)
 
-SOURCE_NAME = "Hermey"
+#: The product name the release is titled and its assets named for. `publish_dist` derives the same
+#: value from `project.yml`; importing rather than repeating it is what keeps the release title, the
+#: IPA's filename and the appcast's title from disagreeing after a rename.
+SOURCE_NAME = publish_dist.SOURCE_NAME
 SOURCE_ID = "dev.hermey.app.source"
 ICON_URL = "https://raw.githubusercontent.com/{repo}/main/icon-512.png"  # .format(repo=…); never emit the braces
 
@@ -160,20 +163,20 @@ def release_has(repo: str, tag: str, asset: str) -> bool:
     return any(item.get("name") == asset for item in assets)
 
 
-DOWNLOADS_PAGE = """<!doctype html><meta charset="utf-8"><title>Hermey downloads</title>
+DOWNLOADS_PAGE = """<!doctype html><meta charset="utf-8"><title>{name_title} downloads</title>
 <style>body{{font:16px/1.6 -apple-system,system-ui,sans-serif;max-width:44rem;margin:4rem auto;
 padding:0 1.5rem;color:#111}}a{{color:#0b6bcb}}code{{background:#f2f2f2;padding:.15em .35em;border-radius:4px}}</style>
-<h1>Hermey downloads</h1>
+<h1>{name_title} downloads</h1>
 <p>This repo exists so the app has a download URL that does not go through GitHub's release CDN,
 which stalls mid-transfer on some networks. The site links these files directly.</p>
 <ul>
-  <li><a href="{name}">Hermey for macOS, {version}</a> &mdash; disk image, unsigned</li>
+  <li><a href="{name}">{name_title} for macOS, {version}</a> &mdash; disk image, unsigned</li>
   <li><a href="{alias}">{alias}</a> &mdash; the same build under the name older links use</li>
 </ul>
 <p>iPhone builds live with each release:
 <a href="https://github.com/{repo}/releases">github.com/{repo}/releases</a>.</p>
 <p>First launch on macOS: right-click &rarr; <strong>Open</strong>, or run
-<code>xattr -dr com.apple.quarantine /Applications/Hermey.app</code>.</p>
+<code>xattr -dr com.apple.quarantine /Applications/{app}.app</code>.</p>
 """
 
 
@@ -191,7 +194,7 @@ def push_to_downloads_repo(slug: str, dmg: Path, version: str, build: str, repo:
     publishes *two* kinds of artifact into one directory (the DMG, and the sideload source a phone
     reads), and the phone's manifest must describe the phone's file. The version of this that reused
     the mac-flavoured entry published `altstore.json` naming
-    `.../v0.1.515/Hermey-macOS-unsigned.dmg`, so an iOS update check found an update and Safari
+    `.../v0.1.515/Dunebot-macOS-unsigned.dmg`, so an iOS update check found an update and Safari
     downloaded a disk image. The identifier is checked below rather than trusted.
     """
     token = os.environ.get("GITHUB_TOKEN")
@@ -201,13 +204,13 @@ def push_to_downloads_repo(slug: str, dmg: Path, version: str, build: str, repo:
     if not advertised.lower().endswith(".ipa"):
         raise SystemExit(
             f"--downloads-repo: altstore.json would advertise {advertised!r}, which is not the IPA")
-    versioned = f"Hermey-macOS-{safe_component(version)}.dmg"
+    versioned = f"{SOURCE_NAME}-macOS-{safe_component(version)}.dmg"
     owner, name = slug.split("/")
     pages_base = f"https://{owner}.github.io/{name}"
     size, digest = publish_dist.digest_of(dmg)
     dmg_url = f"{pages_base}/{versioned}"
     release_page = f"https://github.com/{repo}/releases/tag/v{safe_component(version)}"
-    work = Path(tempfile.mkdtemp(prefix="hermey-downloads-"))
+    work = Path(tempfile.mkdtemp(prefix="dunebot-downloads-"))
     try:
         run(["git", "init", "-q", "-b", "gh-pages"], cwd=work)
         shutil.copy2(dmg, work / versioned)
@@ -239,7 +242,8 @@ def push_to_downloads_repo(slug: str, dmg: Path, version: str, build: str, repo:
                 notes), indent=2) + "\n", encoding="utf-8")
         (work / "index.html").write_text(
             DOWNLOADS_PAGE.format(name=versioned, alias=publish_dist.STABLE_DMG_ALIAS,
-                                  version=f"{version} (build {build})", repo=repo),
+                                  version=f"{version} (build {build})", repo=repo,
+                                  name_title=SOURCE_NAME, app=SOURCE_NAME),
             encoding="utf-8")
         (work / ".nojekyll").write_text("", encoding="utf-8")
         # Read back before the temporary tree is removed: the verification below runs after the push
@@ -247,7 +251,8 @@ def push_to_downloads_repo(slug: str, dmg: Path, version: str, build: str, repo:
         feed_bytes = {feed: (work / feed).read_bytes()
                       for feed in (*publish_dist.FEED_NAMES, "altstore.json")}
         run(["git", "add", "-A"], cwd=work)
-        run(["git", "-c", "user.name=Hermey release", "-c", "user.email=release@hermey.local",
+        run(["git", "-c", f"user.name={SOURCE_NAME} release",
+             "-c", "user.email=release@dunebot.local",
              "commit", "-q", "-m", f"downloads: {versioned} for {version} ({build})"], cwd=work)
         url = f"https://x-access-token:{token}@github.com/{slug}.git"
         run(["git", "push", "-q", "-f", url, "gh-pages:gh-pages"], cwd=work)
@@ -267,8 +272,8 @@ def push_to_downloads_repo(slug: str, dmg: Path, version: str, build: str, repo:
         manifests=("altstore.json",),
         # altstore.json advertises the IPA on the release; only the DMG is hosted here.
         elsewhere=(advertised,),
-        attempts=int(os.environ.get("HERMEY_PAGES_ATTEMPTS", "6")),
-        interval=float(os.environ.get("HERMEY_PAGES_RETRY_SECONDS", "30")),
+        attempts=int(os.environ.get("DUNEBOT_PAGES_ATTEMPTS", "6")),
+        interval=float(os.environ.get("DUNEBOT_PAGES_RETRY_SECONDS", "30")),
     )
     return {
         "versioned": f"https://{slug.split('/')[0]}.github.io/{slug.split('/')[1]}/{versioned}",
@@ -328,7 +333,7 @@ def main() -> int:
     # run, which is what the sideload source compares.
     tag = f"v{safe_component(version)}"
     icon_url = ICON_URL.format(repo=args.repo)
-    asset_name = f"Hermey-{safe_component(version)}-b{safe_component(build)}.ipa"
+    asset_name = f"{SOURCE_NAME}-{safe_component(version)}-b{safe_component(build)}.ipa"
     download = f"https://github.com/{args.repo}/releases/download/{tag}/{asset_name}"
 
     if not release_has(args.repo, tag, asset_name):
@@ -459,7 +464,7 @@ def main() -> int:
         else:
             run(["git", "-C", str(work), "add", *staged])
             run(["git", "-C", str(work), "-c", "user.name=assistant",
-                 "-c", "user.email=hermey@users.noreply.github.com",
+                 "-c", "user.email=dunebot@users.noreply.github.com",
                  "commit", "-m", f"publish {version} ({build})"])
             run(["git", "-C", str(work), "push", "origin", "HEAD:main"])
     finally:
@@ -488,36 +493,36 @@ def main() -> int:
 
     print(f"\n  source   https://github.com/{args.repo}/releases/latest/download/altstore.json")
     print(f"  ipa      {download}  ({len(data)} bytes)")
-    ensure_hermeyd_tag(args.repo)
+    ensure_duned_tag(args.repo)
     return 0
 
 
-def ensure_hermeyd_tag(repo: str) -> str | None:
-    """Make sure a `hermeyd-v<version>` release exists for the version in the tree.
+def ensure_duned_tag(repo: str) -> str | None:
+    """Make sure a `duned-v<version>` release exists for the version in the tree.
 
-    The app's About row asks the host for its update state, and hermeyd answers from the
+    The app's About row asks the host for its update state, and duned answers from the
     repository's releases: a bump to `hermeyd/Cargo.toml` with no matching tag means the feed
-    has no hermeyd release at all, which the app can only report as "could not check". Tagging
+    has no duned release at all, which the app can only report as "could not check". Tagging
     here, at the one place every release goes through, is what stops that from being forgotten.
-    Idempotent: an existing tag (or no hermeyd version to read) is a no-op, and a push failure is
+    Idempotent: an existing tag (or no duned version to read) is a no-op, and a push failure is
     reported without failing the release that has already shipped.
     """
     manifest = Path(__file__).resolve().parent.parent.parent / "hermeyd" / "Cargo.toml"
     try:
         text = manifest.read_text()
     except OSError as error:
-        print(f"  hermeyd   tag skipped: {error}")
+        print(f"  duned     tag skipped: {error}")
         return None
     found = re.search(r'^version\s*=\s*"([^"]+)"', text, re.M)
     if not found:
-        print("  hermeyd   tag skipped: no version in hermeyd/Cargo.toml")
+        print("  duned     tag skipped: no version in hermeyd/Cargo.toml")
         return None
-    tag = f"hermeyd-v{found.group(1)}"
+    tag = f"duned-v{found.group(1)}"
     try:
         existing = subprocess.run(["git", "ls-remote", "--tags", "origin", tag],
                                   capture_output=True, text=True)
         if existing.returncode == 0 and existing.stdout.strip():
-            print(f"  hermeyd   {tag} already published")
+            print(f"  duned     {tag} already published")
             return tag
     except OSError:
         pass
@@ -525,9 +530,9 @@ def ensure_hermeyd_tag(repo: str) -> str | None:
                 ["git", "push", "-q", "-f", "origin", tag]):
         result = subprocess.run(cmd, capture_output=True, text=True)
         if result.returncode != 0:
-            print(f"  hermeyd   could not publish {tag}: {result.stderr.strip()}")
+            print(f"  duned     could not publish {tag}: {result.stderr.strip()}")
             return None
-    print(f"  hermeyd   {tag} pushed (its release workflow builds the binaries)")
+    print(f"  duned     {tag} pushed (its release workflow builds the binaries)")
     return tag
 
 

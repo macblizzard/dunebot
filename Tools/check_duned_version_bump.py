@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Refuse a hermeyd source change that leaves the version alone.
+"""Refuse a duned source change that leaves the version alone.
 
-`hermeyd --version` is how anybody answers "is the deployed build the one I just made?". It can only
+`duned --version` is how anybody answers "is the deployed build the one I just made?". It can only
 answer that if the version moves whenever the code does. On 2026-11-22 the service was rebuilt with
 rescued fixes and kept saying 0.2.0, so the host and the repo could not be compared at all — the
 owner spotted it before the version drifted far enough to be unfixable.
@@ -11,7 +11,7 @@ carry a different `version` between the base and the head. Docs, tests and CI ed
 bump; only the program does.
 
 Usage:
-    python3 Tools/check_hermeyd_version_bump.py --base <ref> [--head <ref>]
+    python3 Tools/check_duned_version_bump.py --base <ref> [--head <ref>]
 
 Exit status: 0 when the rule holds (or cannot be evaluated), 1 when a source change shipped without
 a bump. The CI job passes the base of the PR, or `github.event.before` on a push; both are empty or
@@ -55,7 +55,7 @@ def changed_files(base: str, head: str) -> list[str]:
 def evaluate(base: str, head: str) -> tuple[bool, str]:
     """(ok, message) for one comparison.
 
-    A new `hermeyd` version is owed when its own source or bundled skills change. A client release does
+    A new `duned` version is owed when its own source or bundled skills change. A client release does
     NOT move it: the owner rejected that, since an app build with no host-service change would otherwise
     drag the service number along and make the two numbers meaningless.
     """
@@ -68,23 +68,23 @@ def evaluate(base: str, head: str) -> tuple[bool, str]:
 
     touched = [f for f in files if f.startswith(SOURCE_PREFIXES)]
     if not touched:
-        return True, f"no hermeyd source change ({len(files)} file(s) changed) — no bump needed"
+        return True, f"no duned source change ({len(files)} file(s) changed) — no bump needed"
 
     before, after = version_at(base), version_at(head)
     if before is None or after is None:
         return True, f"could not read {MANIFEST} at both ends — version check skipped"
 
     if before != after:
-        return True, f"hermeyd {before} → {after}, with {len(touched)} source file(s) changed"
+        return True, f"duned {before} → {after}, with {len(touched)} source file(s) changed"
 
     listing = "\n".join(f"  {f}" for f in touched[:10])
     more = "" if len(touched) <= 10 else f"\n  … and {len(touched) - 10} more"
     return False, (
-        f"hermeyd source changed but the version did not ({before}).\n"
+        f"duned source changed but the version did not ({before}).\n"
         f"{listing}{more}\n\n"
-        f"`hermeyd --version` answers 'is the deployed binary the build I just made?', and it can only "
+        f"`duned --version` answers 'is the deployed binary the build I just made?', and it can only "
         f"do that if the version moves when the program does. Bump `version` in {MANIFEST} "
-        f"(and `hermeyd` in hermeyd/Cargo.lock — `cargo update -p hermeyd` does it), then re-run."
+        f"(and `duned` in hermeyd/Cargo.lock — `cargo update -p duned` does it), then re-run."
     )
 
 

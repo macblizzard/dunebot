@@ -28,16 +28,16 @@ import os
 
 # --- where this host is ------------------------------------------------------------------------
 #
-# hermeyd serves two loopback listeners and the scripts must not confuse them:
+# duned serves two loopback listeners and the scripts must not confuse them:
 #   * the main API (8788) — cards, integrations, local computers — needs a bearer;
 #   * the browser channel (8790) — /v1/browser/* only — carries no device credential.
 # An explicit --bridge (or HERMES_BRIDGE_URL) still governs both, so a host that still runs the
 # Python bridge works with one override.
 DEFAULT_API = "http://127.0.0.1:8788"
 DEFAULT_BROWSER = "http://127.0.0.1:8790"
-#: The service's local bearer. `HERMEYD_LOCAL_TOKEN` wins; otherwise this file, which sits beside
+#: The service's local bearer. `DUNED_LOCAL_TOKEN` wins; otherwise this file, which sits beside
 #: `bin/` in the service's state directory (`<state>/local.token`, mode 0600).
-TOKEN_FILE = os.environ.get("HERMEYD_LOCAL_TOKEN_FILE") or os.path.join(
+TOKEN_FILE = os.environ.get("DUNED_LOCAL_TOKEN_FILE") or os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "local.token")
 
 
@@ -46,7 +46,7 @@ class AuthError(RuntimeError):
 
 
 def local_token() -> str:
-    value = os.environ.get("HERMEYD_LOCAL_TOKEN", "").strip()
+    value = os.environ.get("DUNED_LOCAL_TOKEN", "").strip()
     if value:
         return value
     try:
@@ -54,7 +54,7 @@ def local_token() -> str:
             token = handle.read().strip()
     except OSError as exc:
         raise AuthError(
-            f"no local bearer: set HERMEYD_LOCAL_TOKEN, or make {TOKEN_FILE} readable ({exc.strerror})"
+            f"no local bearer: set DUNED_LOCAL_TOKEN, or make {TOKEN_FILE} readable ({exc.strerror})"
         ) from None
     if not token:
         raise AuthError(f"the local bearer file {TOKEN_FILE} is empty")
@@ -67,10 +67,10 @@ def auth_header() -> dict:
 
 def endpoints(bridge: str | None = None, browser: str | None = None) -> tuple[str, str]:
     """(main API, browser channel). `--bridge` governs both, as it did on the Python bridge."""
-    api = (bridge or os.environ.get("HERMEYD_API_URL") or os.environ.get("HERMES_BRIDGE_URL")
+    api = (bridge or os.environ.get("DUNED_API_URL") or os.environ.get("HERMES_BRIDGE_URL")
            or DEFAULT_API).rstrip("/")
     compat = bridge or os.environ.get("HERMES_BRIDGE_URL")
-    channel = browser or os.environ.get("HERMEYD_BROWSER_URL") or compat or DEFAULT_BROWSER
+    channel = browser or os.environ.get("DUNED_BROWSER_URL") or compat or DEFAULT_BROWSER
     return api, channel.rstrip("/")
 
 
@@ -91,7 +91,7 @@ def _call(bridge: str, method: str, path: str, body: dict | None = None, timeout
     except urllib.error.HTTPError as exc:
         if exc.code == 401:
             raise AuthError(
-                f"the service refused the local bearer (401) — restart hermeyd to mint a new one "
+                f"the service refused the local bearer (401) — restart duned to mint a new one "
                 f"at {TOKEN_FILE}") from None
         raise
 

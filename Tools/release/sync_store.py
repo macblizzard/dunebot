@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Keep the AltStore/SideStore source in step with the latest Hermey release.
+"""Keep the AltStore/SideStore source in step with the latest Dunebot release.
 
 A stale side-load source is the one failure in this project that makes no noise: the release page
 shows the new build, CI is green, and every client keeps installing the old one. This script compares
@@ -33,11 +33,14 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_stamp  # noqa: E402  (same directory: the one visible build line)
+from product_name import product_name  # noqa: E402  (same directory: the name, from project.yml)
 
 API = "https://api.github.com"
 UPLOADS = "https://uploads.github.com"
 JSON_TYPE = "application/json"
 MIN_IOS = "17.0"
+#: The source's own name, the same value the release is titled with.
+SOURCE_NAME = product_name()
 
 
 # --------------------------------------------------------------------------- github plumbing
@@ -86,14 +89,14 @@ def latest_app_release(github: GitHub, repo: str) -> dict:
     """The newest release that is actually an *app* release.
 
     `/releases/latest` is whatever GitHub decided to mark latest, and the host service has its own tag
-    series (`hermeyd-vX.Y.Z`). After one was cut, the store resolved to it and failed with
-    `release hermeyd-v0.2.3 has no .ipa asset`. An app release is a non-draft release outside that
+    series (`duned-vX.Y.Z`). After one was cut, the store resolved to it and failed with
+    `release duned-v0.2.3 has no .ipa asset`. An app release is a non-draft release outside that
     series that carries an `.ipa`.
     """
     releases = github.json(f"{API}/repos/{repo}/releases?per_page=40")
     for release in releases:
         tag = str(release.get("tag_name") or "")
-        if release.get("draft") or tag.startswith("hermeyd-v"):
+        if release.get("draft") or tag.startswith("duned-v"):
             continue
         if asset_named(release, ".ipa"):
             return release
@@ -165,16 +168,16 @@ def desired_manifest(current: dict | None, repo: str, ipa: dict, ipa_bytes: byte
         app["bundleIdentifier"] = app.get("bundleIdentifier") or bundle
     else:
         manifest = {
-            "name": "Hermey",
+            "name": SOURCE_NAME,
             "identifier": "dev.hermey.app.source",
             "subtitle": "Your Hermes bots, on your phone",
             "description": "Native client for a self-hosted Hermes Agent.",
             "iconURL": f"{base}/icon-512.png",
             "tintColor": "#9A9AA0",
             "apps": [{
-                "name": "Hermey",
+                "name": SOURCE_NAME,
                 "bundleIdentifier": bundle,
-                "developerName": "Hermey",
+                "developerName": SOURCE_NAME,
                 "subtitle": "Your Hermes bots, on your phone",
                 "localizedDescription": "Chats with every Hermes bot, streaming replies and pairing.",
                 "iconURL": f"{base}/icon-512.png",

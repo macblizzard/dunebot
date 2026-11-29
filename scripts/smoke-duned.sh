@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Contract + security test for hermeyd. Proves the pairing flow AND that the four things that must
+# Contract + security test for duned. Proves the pairing flow AND that the four things that must
 # fail actually do: code replay, bad refresh, missing bearer, revoked device.
 #
-#   scripts/smoke-hermeyd.sh            # expects hermeyd on 127.0.0.1:${HERMEYD_PORT:-8788}
+#   scripts/smoke-duned.sh            # expects duned on 127.0.0.1:${DUNED_PORT:-8788}
 set -uo pipefail
 
-BASE="http://127.0.0.1:${HERMEYD_PORT:-8788}"
+BASE="http://127.0.0.1:${DUNED_PORT:-8788}"
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 fails=0
 
@@ -75,4 +75,4 @@ s=$(http -X POST "$BASE/v1/token" -H 'content-type: application/json' \
 [ "$s" = "401" ] && pass "revoked device cannot mint (401)" || fail "revoked refresh" "got $s"
 
 echo
-if [ "$fails" -eq 0 ]; then echo "HERMEYD SMOKE OK"; exit 0; else echo "HERMEYD SMOKE FAILED ($fails)"; exit 1; fi
+if [ "$fails" -eq 0 ]; then echo "DUNED SMOKE OK"; exit 0; else echo "DUNED SMOKE FAILED ($fails)"; exit 1; fi

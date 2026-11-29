@@ -22,7 +22,7 @@
 //! `reqwest`/`urllib` fingerprint with `403 Error 1010: Access denied` even when the key is valid —
 //! measured, and it looks exactly like a bad key. Set `HERMEY_VOICE_USER_AGENT` to override.
 //!
-//! Keys live in `$HERMEY_HOME/.env` (`HERMEY_GROQ_API_KEY`, `HERMEY_ELEVENLABS_API_KEY`) — never in the
+//! Keys live in `$DUNE_HOME/.env` (`HERMEY_GROQ_API_KEY`, `HERMEY_ELEVENLABS_API_KEY`) — never in the
 //! production managed env, which Edition A deliberately cannot read.
 
 use crate::routes::{AppState};
@@ -48,7 +48,7 @@ const DEFAULT_TTS_MODEL: &str = "eleven_multilingual_v2";
 const DEFAULT_TRANSCRIBE_MODEL: &str = "whisper-large-v3";
 const DEFAULT_GROQ_BASE: &str = "https://api.groq.com/openai/v1";
 const DEFAULT_ELEVEN_BASE: &str = "https://api.elevenlabs.io/v1";
-const DEFAULT_USER_AGENT: &str = "hermeyd-voice/1.0";
+const DEFAULT_USER_AGENT: &str = "duned-voice/1.0";
 
 // Fixed sentences: the provider's own body can contain account details and is not ours to show.
 const TRANSCRIBE_FAILED: &str = "the transcription service could not be reached";
@@ -105,7 +105,7 @@ fn env_or_file(name: &str, env_file: &Path, file_text: &str) -> String {
 }
 
 impl VoiceConfig {
-    /// The env file is resolved by `host_env` — `HERMEY_HOME/.env`, then the engine home's, then
+    /// The env file is resolved by `host_env` — `DUNE_HOME/.env`, then the engine home's, then
     /// its parent — not guessed as `engine_home.parent()`. Boot logs which one won.
     fn load(engine_home: &Path) -> Self {
         let env_file = crate::host_env::select_from_process(engine_home).path;

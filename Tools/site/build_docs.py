@@ -535,7 +535,7 @@ local bearer; everything else answers <code>401</code> without it.</p>
 <h2 id="downloads">Download URLs</h2>
 {table(["", "URL"], [
   ["iOS source", "<code>https://github.com/macblizzard/hermey/releases/latest/download/altstore.json</code>"],
-  ["macOS download", "<code>https://macblizzard.github.io/hermey-downloads/</code>"],
+  ["macOS download", "<code>https://macblizzard.github.io/dunebot-downloads/</code>"],
   ["Latest release", "<code>https://github.com/macblizzard/hermey/releases/latest</code>"],
 ])}
 

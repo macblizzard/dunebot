@@ -15,7 +15,7 @@ metadata:
 # The owner's Mac
 
 The owner's Mac is reachable **from this host, without SSH**. The Hermey app on the Mac holds a
-socket open to the Hermey service (hermeyd) running beside this agent, and one small CLI sends work
+socket open to the Dunebot service (duned) running beside this agent, and one small CLI sends work
 through it. Remote Login can be off, the Mac can be on any network, and nothing is exposed to the
 internet.
 
@@ -31,7 +31,7 @@ python3 @@CLI@@ <subcommand> [flags]
 It prints the Mac's stdout/stderr and exits with the Mac command's exit code. Everything below runs
 through it.
 
-The CLI sends the service's local bearer for you, read from `$HERMEYD_LOCAL_TOKEN` or, when that is
+The CLI sends the service's local bearer for you, read from `$DUNED_LOCAL_TOKEN` or, when that is
 unset, from `@@TOKEN_FILE@@`. If it reports **no local bearer**, that file is missing or not readable
 by your user: say so and stop — do not look for another route to the Mac. The service's main API is
 `@@API@@`.

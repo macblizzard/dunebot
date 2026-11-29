@@ -3,7 +3,7 @@
 #
 # Proves, on a real process rather than in a unit test:
 #
-#   * GET /v1/update reports the running version and the newest published `hermeyd-v*` tag, and
+#   * GET /v1/update reports the running version and the newest published `duned-v*` tag, and
 #     ignores an app release that carries no host binary;
 #   * POST /v1/update answers 202 before downloading, refuses a second press while one runs;
 #   * the download is checked against SHA256SUMS, the previous build is kept beside the binary, the
@@ -15,16 +15,16 @@
 # Nothing real is replaced: a copy of the binary is the "installed" one, and both the feed and the
 # assets are served from a temporary directory over loopback.
 #
-#   scripts/smoke-self-update.sh              # tests hermeyd/target/release/hermeyd
+#   scripts/smoke-self-update.sh              # tests hermeyd/target/release/duned
 #   scripts/smoke-self-update.sh path/to/bin  # or a binary you built somewhere else
 set -uo pipefail
 
 ROOT="$(cd -- "$(dirname -- "$0")/.." && pwd)"
-BIN="${1:-$ROOT/hermeyd/target/release/hermeyd}"
+BIN="${1:-$ROOT/hermeyd/target/release/duned}"
 VERSION="$(sed -n 's/^version = "\(.*\)"$/\1/p' "$ROOT/hermeyd/Cargo.toml" | head -n 1)"
 
 if [ ! -x "$BIN" ]; then
-  echo "no hermeyd binary at $BIN — build one first: (cd hermeyd && cargo build --release)" >&2
+  echo "no duned binary at $BIN — build one first: (cd hermeyd && cargo build --release)" >&2
   exit 2
 fi
 if [ "$(uname -s)" != "Linux" ] || [ "$(uname -m)" != "x86_64" ]; then
@@ -32,7 +32,7 @@ if [ "$(uname -s)" != "Linux" ] || [ "$(uname -m)" != "x86_64" ]; then
   exit 2
 fi
 
-WORK="$(mktemp -d "${TMPDIR:-/tmp}/hermeyd-self-update.XXXXXX")"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/duned-self-update.XXXXXX")"
 HTTP_PID=""; SVC_PID=""
 cleanup() {
   [ -n "$SVC_PID" ] && kill "$SVC_PID" 2>/dev/null
@@ -53,26 +53,26 @@ SERVE=$(( PORT + 1 ))
 API="http://127.0.0.1:$SERVE"
 STATE="$WORK/state"
 BINDIR="$WORK/bin"
-TARGET="$BINDIR/hermeyd"
-ASSET="hermeyd-v9.9.9/hermeyd-linux-x86_64"
+TARGET="$BINDIR/duned"
+ASSET="duned-v9.9.9/duned-linux-x86_64"
 SHA="$(sha256sum "$BIN" | cut -d' ' -f1)"
 
-mkdir -p "$BINDIR" "$STATE" "$WORK/srv/dl/hermeyd-v9.9.9"
+mkdir -p "$BINDIR" "$STATE" "$WORK/srv/dl/duned-v9.9.9"
 cp "$BIN" "$TARGET"
 # A distinguishable "next build": same program, different bytes, so every sha comparison means
 # something. (An ELF tolerates a trailing comment; nothing here executes it.)
 cp "$BIN" "$WORK/srv/dl/$ASSET"
 printf '\n# 9.9.9\n' >> "$WORK/srv/dl/$ASSET"
-(cd "$WORK/srv/dl/hermeyd-v9.9.9" && sha256sum hermeyd-linux-x86_64 > SHA256SUMS)
+(cd "$WORK/srv/dl/duned-v9.9.9" && sha256sum duned-linux-x86_64 > SHA256SUMS)
 NEW_SHA="$(sha256sum "$WORK/srv/dl/$ASSET" | cut -d' ' -f1)"
 
 cat > "$WORK/srv/releases.json" <<JSON
 [
   {"tag_name":"v0.1.700","draft":false,"prerelease":false,"html_url":"https://example.invalid/app"},
-  {"tag_name":"hermeyd-v0.0.1","draft":false,"prerelease":false,"html_url":"https://example.invalid/old"},
-  {"tag_name":"hermeyd-v10.0.0","draft":true,"prerelease":false,"html_url":"https://example.invalid/draft"},
-  {"tag_name":"hermeyd-v9.9.10-rc1","draft":false,"prerelease":true,"html_url":"https://example.invalid/rc"},
-  {"tag_name":"hermeyd-v9.9.9","draft":false,"prerelease":false,"html_url":"https://example.invalid/hermeyd-v9.9.9"}
+  {"tag_name":"duned-v0.0.1","draft":false,"prerelease":false,"html_url":"https://example.invalid/old"},
+  {"tag_name":"duned-v10.0.0","draft":true,"prerelease":false,"html_url":"https://example.invalid/draft"},
+  {"tag_name":"duned-v9.9.10-rc1","draft":false,"prerelease":true,"html_url":"https://example.invalid/rc"},
+  {"tag_name":"duned-v9.9.9","draft":false,"prerelease":false,"html_url":"https://example.invalid/duned-v9.9.9"}
 ]
 JSON
 
@@ -80,17 +80,17 @@ JSON
 HTTP_PID=$!
 
 start_service() {
-  HERMEYD_HOME="$STATE" \
-  HERMEYD_ENGINE_HOME="$WORK/engine" \
-  HERMEYD_PORT="$PORT" \
-  HERMEYD_BROWSER_PORT="$(( PORT + 2 ))" \
-  HERMEYD_UPDATE_BIN="$TARGET" \
-  HERMEYD_UPDATE_API="$API/releases.json" \
-  HERMEYD_UPDATE_BASE="$API/dl" \
+  DUNED_HOME="$STATE" \
+  DUNED_ENGINE_HOME="$WORK/engine" \
+  DUNED_PORT="$PORT" \
+  DUNED_BROWSER_PORT="$(( PORT + 2 ))" \
+  DUNED_UPDATE_BIN="$TARGET" \
+  DUNED_UPDATE_API="$API/releases.json" \
+  DUNED_UPDATE_BASE="$API/dl" \
   "$TARGET" >>"$WORK/service.log" 2>&1 &
   SVC_PID=$!
   for _ in $(seq 1 100); do
-    grep -q HERMEYD_READY "$WORK/service.log" 2>/dev/null && return 0
+    grep -q DUNED_READY "$WORK/service.log" 2>/dev/null && return 0
     kill -0 "$SVC_PID" 2>/dev/null || return 1
     sleep 0.1
   done
@@ -150,8 +150,8 @@ wait_for_exit && pass "the service exited for systemd to start the new build" \
 [ "$(sha256sum "$TARGET" | cut -d' ' -f1)" = "$NEW_SHA" ] \
   && pass "the binary is the verified download" || fail "install" "sha differs from the asset"
 [ "$(sha256sum "$TARGET.prev" 2>/dev/null | cut -d' ' -f1)" = "$SHA" ] \
-  && pass "hermeyd.prev is the build that was running" || fail ".prev" "missing or not the old build"
-[ ! -e "$TARGET.new" ] && pass "no staged file left behind" || fail "staged file" "hermeyd.new remains"
+  && pass "duned.prev is the build that was running" || fail ".prev" "missing or not the old build"
+[ ! -e "$TARGET.new" ] && pass "no staged file left behind" || fail "staged file" "duned.new remains"
 [ "$(jget "$STATE/update-state.json" state)" = "pending" ] \
   && pass "the record says pending" || fail "record" "$(cat "$STATE/update-state.json" 2>/dev/null)"
 [ "$(jget "$STATE/update-state.json" target)" = "9.9.9" ] \

@@ -90,6 +90,6 @@ owner says "my mail" and there are two, ask which — do not choose for them.
 - Never put a token, a password or a connection link in a file, a commit, or a message to anyone else.
 - The connection belongs to the owner, not to you. If a tool reports the account is not connected, that is
   theirs to fix — point them at Settings → Integrations rather than retrying.
-- The service is at @@API@@; the script sends the local bearer from `$HERMEYD_LOCAL_TOKEN`, or from
+- The service is at @@API@@; the script sends the local bearer from `$DUNED_LOCAL_TOKEN`, or from
   @@TOKEN_FILE@@ when that is unset. If it is unreachable or answers 401, say so; do not attempt
   another route to the data.

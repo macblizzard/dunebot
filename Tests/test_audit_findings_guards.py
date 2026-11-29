@@ -2,7 +2,7 @@
 
 Four things were fixed, and each one is a rule that has to survive the next edit:
 
-* a tag name reached a release shell script as script text (`.github/workflows/hermeyd-release.yml`);
+* a tag name reached a release shell script as script text (`.github/workflows/duned-release.yml`);
 * a plaintext WebSocket was possible to a host that is not this machine (`PairingAddress.swift`);
 * `ssl._create_unverified_context` was one kwarg away from any caller (`publish_dist.py`);
 * and the audit's own false positives were re-triaged by hand every run, so the allowlists are files
@@ -54,7 +54,7 @@ class WorkflowScripts(unittest.TestCase):
         self.assertEqual(offenders, [], "an event value is script text; pass it through env: and quote it")
 
     def test_the_release_tag_arrives_as_a_variable_and_is_quoted(self) -> None:
-        release = read(".github", "workflows", "hermeyd-release.yml")
+        release = read(".github", "workflows", "duned-release.yml")
         # Named once as data, never inside the script.
         self.assertIn("INPUT_TAG: ${{ inputs.tag }}", release)
         self.assertIn("REF_NAME: ${{ github.ref_name }}", release)

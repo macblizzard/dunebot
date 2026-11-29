@@ -202,7 +202,7 @@ pub async fn restore(
 ) -> Result<Json<Value>, Fail> {
     require_device(&st, &headers)?;
     if document.get("kind").and_then(|k| k.as_str()) != Some("hermey-bot-backup") {
-        return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "that is not a Hermey bot backup"));
+        return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "that is not a Dunebot bot backup"));
     }
     let Some(bots) = document.get("bots").and_then(|b| b.as_array()) else {
         return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "the document has no bots"));
@@ -347,7 +347,7 @@ fn check_envelope(document: Value) -> Result<Value, Fail> {
     if document.get("kind").and_then(|k| k.as_str()) != Some("hermey-bot-backup") {
         return Err(bad(
             StatusCode::UNPROCESSABLE_ENTITY,
-            "this is not a Hermey bot backup (kind must be 'hermey-bot-backup'); import from another \
+            "this is not a Dunebot bot backup (kind must be 'hermey-bot-backup'); import from another \
              product is not supported yet, and a guess would give you empty bots",
         ));
     }
@@ -372,7 +372,7 @@ fn load_backup(data: &[u8]) -> Result<(Value, std::collections::HashMap<String, 
         let Some(raw) = document_raw else {
             return Err(bad(
                 StatusCode::UNPROCESSABLE_ENTITY,
-                "this zip has no backup.json — it is not a Hermey bot backup",
+                "this zip has no backup.json — it is not a Dunebot bot backup",
             ));
         };
         let document: Value = serde_json::from_slice(&raw)

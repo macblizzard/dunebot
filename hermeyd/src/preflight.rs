@@ -1,6 +1,6 @@
 //! The gate in front of the first write.
 //!
-//! A bare `hermeyd` used to boot first and bind second: it created `~/.hermey`, installed skills,
+//! A bare `duned` used to boot first and bind second: it created `~/.dune`, installed skills,
 //! minted a token and wrote `bridge.db`, and only then discovered that the browser port was already
 //! taken by the real service — leaving a second, wrong state directory in the operator's home, next
 //! to a working install. The bind failure is the *cheap* question, so it is asked first, before any
@@ -36,7 +36,7 @@ impl Ports {
         }
     }
 
-    /// The browser channel always binds loopback, whatever `HERMEYD_BIND` says.
+    /// The browser channel always binds loopback, whatever `DUNED_BIND` says.
     pub fn browser_addr(&self) -> String {
         format!("127.0.0.1:{}", self.browser_port)
     }
@@ -55,8 +55,8 @@ pub enum Refusal {
         creates_state_dir: bool,
         state_dir_source: String,
     },
-    /// The directory exists, is not a Hermey state dir, and looks like a Hermes home.
-    NotHermey { path: PathBuf },
+    /// The directory exists, is not a Dunebot state dir, and looks like a Hermes home.
+    NotDunebot { path: PathBuf },
 }
 
 impl fmt::Display for Refusal {
@@ -71,11 +71,11 @@ impl fmt::Display for Refusal {
                 let verb = if listeners.len() == 1 { "is" } else { "are" };
                 writeln!(
                     f,
-                    "hermeyd refuses to start: {addresses} {verb} already accepting connections."
+                    "duned refuses to start: {addresses} {verb} already accepting connections."
                 )?;
                 writeln!(
                     f,
-                    "a hermeyd service appears to be running on this host; this would have been a second \
+                    "a duned service appears to be running on this host; this would have been a second \
                      instance, so nothing was created or changed."
                 )?;
                 if *creates_state_dir {
@@ -93,31 +93,31 @@ impl fmt::Display for Refusal {
                     )?;
                 }
                 writeln!(f, "inspect the running service:")?;
-                writeln!(f, "  hermeyd status")?;
-                writeln!(f, "  systemctl status hermeyd")?;
+                writeln!(f, "  duned status")?;
+                writeln!(f, "  systemctl status duned")?;
                 writeln!(
                     f,
                     "to run a second instance deliberately, give it its own ports and state directory:"
                 )?;
                 write!(
                     f,
-                    "  HERMEYD_PORT=8888 HERMEYD_BROWSER_PORT=8890 HERMEYD_HOME=/path/to/hermeyd-state hermeyd"
+                    "  DUNED_PORT=8888 DUNED_BROWSER_PORT=8890 DUNED_HOME=/path/to/duned-state duned"
                 )
             }
-            Refusal::NotHermey { path } => {
+            Refusal::NotDunebot { path } => {
                 writeln!(
                     f,
-                    "hermeyd refuses to use the state directory {}: it is not a Hermey state directory \
+                    "duned refuses to use the state directory {}: it is not a Dunebot state directory \
                      (no bridge.db, no local.token) and it contains a profiles/ directory, so it looks \
                      like a Hermes home — profiles, memories and skills live there.",
                     path.display()
                 )?;
                 writeln!(
                     f,
-                    "nothing was created or changed. Point HERMEYD_HOME at a directory hermeyd owns \
-                     (the default is ~/.hermey) and start again:"
+                    "nothing was created or changed. Point DUNED_HOME at a directory duned owns \
+                     (the default is ~/.dune) and start again:"
                 )?;
-                write!(f, "  HERMEYD_HOME=/path/to/hermeyd-state hermeyd")
+                write!(f, "  DUNED_HOME=/path/to/duned-state duned")
             }
         }
     }
@@ -148,10 +148,10 @@ pub fn looks_like_hermes_home(home: &Path) -> bool {
 pub fn check(home: &Path, ports: &Ports, home_source: &str) -> Result<(), Refusal> {
     let mut listeners: Vec<(&'static str, String)> = Vec::new();
     if accepting(&ports.main_addr()) {
-        listeners.push(("HERMEYD_PORT", ports.main_addr()));
+        listeners.push(("DUNED_PORT", ports.main_addr()));
     }
     if accepting(&ports.browser_addr()) {
-        listeners.push(("HERMEYD_BROWSER_PORT", ports.browser_addr()));
+        listeners.push(("DUNED_BROWSER_PORT", ports.browser_addr()));
     }
     if !listeners.is_empty() {
         return Err(Refusal::Busy {
@@ -162,7 +162,7 @@ pub fn check(home: &Path, ports: &Ports, home_source: &str) -> Result<(), Refusa
         });
     }
     if looks_like_hermes_home(home) {
-        return Err(Refusal::NotHermey { path: home.to_path_buf() });
+        return Err(Refusal::NotDunebot { path: home.to_path_buf() });
     }
     Ok(())
 }
@@ -178,7 +178,7 @@ mod tests {
             .map(|d| d.as_nanos())
             .unwrap_or(0);
         let dir = std::env::temp_dir().join(format!(
-            "hermeyd-preflight-{tag}-{}-{nanos}",
+            "duned-preflight-{tag}-{}-{nanos}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&dir);
@@ -218,18 +218,18 @@ mod tests {
             browser_port: 1,
         };
 
-        let refusal = check(&home, &ports, "no HERMEYD_HOME or HERMEY_HOME set").unwrap_err();
+        let refusal = check(&home, &ports, "no DUNED_HOME or DUNE_HOME set").unwrap_err();
         let text = refusal.to_string();
         for needle in [
             "already accepting connections",
-            "a hermeyd service appears to be running",
+            "a duned service appears to be running",
             "nothing was created or changed",
             &home.display().to_string(),
-            "hermeyd status",
-            "systemctl status hermeyd",
-            "HERMEYD_PORT",
-            "HERMEYD_BROWSER_PORT",
-            "HERMEYD_HOME",
+            "duned status",
+            "systemctl status duned",
+            "DUNED_PORT",
+            "DUNED_BROWSER_PORT",
+            "DUNED_HOME",
         ] {
             assert!(text.contains(needle), "refusal is missing {needle:?}:\n{text}");
         }
