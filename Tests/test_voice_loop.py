@@ -5,8 +5,8 @@ difference between a conversation and a microphone that is left open. They read 
 project file as text — the loop itself needs a Mac, a microphone and a paired host to run, and none
 of those exist in CI.
 
-The reference for the architecture is Hermes Agent's own chained voice mode (`tools/voice_mode.py`,
-`tools/voice_mode_transcript.py`); the comments in `Sources/HermesVoice` say which function each
+The reference for the architecture is Dunebot Agent's own chained voice mode (`tools/voice_mode.py`,
+`tools/voice_mode_transcript.py`); the comments in `Sources/DuneVoice` say which function each
 piece came from.
 """
 from __future__ import annotations
@@ -15,7 +15,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-LOOP_DIR = ROOT / "Sources" / "HermesVoice"
+LOOP_DIR = ROOT / "Sources" / "DuneVoice"
 
 CONTROLLER = (LOOP_DIR / "VoiceLoopController.swift").read_text(encoding="utf-8")
 AUDIO = (LOOP_DIR / "VoiceAudio.swift").read_text(encoding="utf-8")
@@ -23,9 +23,9 @@ VAD = (LOOP_DIR / "VoiceVAD.swift").read_text(encoding="utf-8")
 POLICY = (LOOP_DIR / "VoicePolicy.swift").read_text(encoding="utf-8")
 STATE = (LOOP_DIR / "VoiceLoopState.swift").read_text(encoding="utf-8")
 BAR = (LOOP_DIR / "VoiceLoopStatusBar.swift").read_text(encoding="utf-8")
-MAC_BAR = (ROOT / "Apps" / "HermesMac" / "Conversation" / "MacComposerBar.swift").read_text(encoding="utf-8")
-PHONE = (ROOT / "Apps" / "HermesMobile" / "Views" / "ConversationScreen.swift").read_text(encoding="utf-8")
-COMPOSER = (ROOT / "Sources" / "HermeyUI" / "Composer.swift").read_text(encoding="utf-8")
+MAC_BAR = (ROOT / "Apps" / "DuneMac" / "Conversation" / "MacComposerBar.swift").read_text(encoding="utf-8")
+PHONE = (ROOT / "Apps" / "DuneMobile" / "Views" / "ConversationScreen.swift").read_text(encoding="utf-8")
+COMPOSER = (ROOT / "Sources" / "DuneUI" / "Composer.swift").read_text(encoding="utf-8")
 PROJECT = (ROOT / "project.yml").read_text(encoding="utf-8")
 PACKAGE = (ROOT / "Package.swift").read_text(encoding="utf-8")
 
@@ -371,15 +371,15 @@ class Visibility(unittest.TestCase):
             self.assertIn("VoiceLoopWiring(", shell)
             self.assertIn("noteTurnCompleted(session:", shell)
         # The Mac speaks through the same service the transcription uses, one ticket per request.
-        mac_service = (ROOT / "Apps" / "HermesMac" / "Conversation" / "MacVoiceController.swift").read_text(encoding="utf-8")
+        mac_service = (ROOT / "Apps" / "DuneMac" / "Conversation" / "MacVoiceController.swift").read_text(encoding="utf-8")
         self.assertIn("func synthesize(text: String) async throws -> Data", mac_service)
         self.assertIn("v1/voice/synthesize", mac_service)
 
 
 class ThePlatforms(unittest.TestCase):
     def test_both_apps_link_the_loop(self) -> None:
-        self.assertIn('.library(name: "HermesVoice"', PACKAGE)
-        self.assertEqual(PROJECT.count("product: HermesVoice"), 2)
+        self.assertIn('.library(name: "DuneVoice"', PACKAGE)
+        self.assertEqual(PROJECT.count("product: DuneVoice"), 2)
 
     def test_both_apps_ask_for_the_microphone_in_words(self) -> None:
         # iOS terminates the app on first capture input without this string, and the Mac does the
@@ -571,7 +571,7 @@ class TheSilentStream(unittest.TestCase):
         # for a tap that receives buffers nobody can hear, and it is gone from the executable code.
         self.assertNotIn(".voiceChat", self.code(AUDIO))
         # The mode the working dictation path uses is the mode the loop uses.
-        dictation = (ROOT / "Apps" / "HermesMobile" / "Views" / "VoiceController.swift").read_text(encoding="utf-8")
+        dictation = (ROOT / "Apps" / "DuneMobile" / "Views" / "VoiceController.swift").read_text(encoding="utf-8")
         self.assertIn("mode: .spokenAudio", dictation)
         # And the same category and options are kept: the speaker by default, Bluetooth allowed.
         self.assertIn("options: [.defaultToSpeaker, .allowBluetooth]", AUDIO)

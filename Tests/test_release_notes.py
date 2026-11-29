@@ -8,8 +8,8 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 TOOL = ROOT / "Tools" / "release" / "release_notes.py"
 DIST = (ROOT / "Tools" / "release" / "publish_dist.py").read_text()
-CHECKER = (ROOT / "Sources" / "HermesAppKit" / "Updates" / "UpdateChecker.swift").read_text()
-PROMPT = (ROOT / "Apps" / "HermesMobile" / "Views" / "UpdatePrompt.swift").read_text()
+CHECKER = (ROOT / "Sources" / "DuneAppKit" / "Updates" / "UpdateChecker.swift").read_text()
+PROMPT = (ROOT / "Apps" / "DuneMobile" / "Views" / "UpdatePrompt.swift").read_text()
 sys.path.insert(0, str(ROOT / "Tools" / "release"))
 import release_notes  # noqa: E402
 

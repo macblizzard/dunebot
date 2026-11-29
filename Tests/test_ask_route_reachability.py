@@ -14,9 +14,10 @@ from __future__ import annotations
 
 import unittest
 from pathlib import Path
+from _daemon import DAEMON
 
 ROOT = Path(__file__).resolve().parent.parent
-BOT_MESSAGE = (ROOT / "hermeyd" / "src" / "bot_message.rs").read_text(encoding="utf-8")
+BOT_MESSAGE = (DAEMON / "src" / "bot_message.rs").read_text(encoding="utf-8")
 
 
 def handler_body(name: str) -> str:

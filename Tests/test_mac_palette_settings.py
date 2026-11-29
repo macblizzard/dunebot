@@ -14,10 +14,10 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-STORE = (ROOT / "Apps" / "HermesMac" / "Workspace" / "WorkspaceStore.swift").read_text(encoding="utf-8")
-ROOT_VIEW = (ROOT / "Apps" / "HermesMac" / "Workspace" / "WorkspaceRoot.swift").read_text(encoding="utf-8")
-COMMAND = (ROOT / "Apps" / "HermesMac" / "Workspace" / "WorkspaceCommand.swift").read_text(encoding="utf-8")
-APP = (ROOT / "Apps" / "HermesMac" / "HermesMacApp.swift").read_text(encoding="utf-8")
+STORE = (ROOT / "Apps" / "DuneMac" / "Workspace" / "WorkspaceStore.swift").read_text(encoding="utf-8")
+ROOT_VIEW = (ROOT / "Apps" / "DuneMac" / "Workspace" / "WorkspaceRoot.swift").read_text(encoding="utf-8")
+COMMAND = (ROOT / "Apps" / "DuneMac" / "Workspace" / "WorkspaceCommand.swift").read_text(encoding="utf-8")
+APP = (ROOT / "Apps" / "DuneMac" / "DuneMacApp.swift").read_text(encoding="utf-8")
 
 
 class ThePaletteCarriesTheSettings(unittest.TestCase):

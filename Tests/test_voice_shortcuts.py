@@ -12,7 +12,7 @@ What is pinned here, and why each half matters:
   resettable per row and by Restore Defaults, refused on conflict and applied live by
   `ShortcutMenuSync`. Nothing in this feature reimplements any of that, and a title spelled in the
   pane would be the second copy that pane exists to refuse.
-* **The menu resolves both ids through `.hermeyShortcut`.** A row whose `menuItemTitles` are not
+* **The menu resolves both ids through `.duneShortcut`.** A row whose `menuItemTitles` are not
   read by the menu bar is a row with no key at all (`test_shortcuts_panel` already refuses that),
   and a key spelled by hand is the drift the registry was built to stop.
 * **The keys land where the microphone already lives.** The loop and the recorder belong to
@@ -43,13 +43,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 # about what "the registry has this row" means.
 from test_shortcuts_panel import registry_rows  # noqa: E402
 
-REGISTRY = ROOT / "Sources" / "HermesKit" / "ShortcutRegistry.swift"
-APP = ROOT / "Apps" / "HermesMac" / "HermesMacApp.swift"
-PANE = ROOT / "Apps" / "HermesMac" / "Views" / "ShortcutsSettingsTab.swift"
-STORE = ROOT / "Apps" / "HermesMac" / "Workspace" / "WorkspaceStore.swift"
-BAR = ROOT / "Apps" / "HermesMac" / "Conversation" / "MacComposerBar.swift"
-DIRECTORY = ROOT / "Apps" / "HermesMac" / "Conversation" / "VoiceShortcutDirectory.swift"
-PHONE = ROOT / "Apps" / "HermesMobile"
+REGISTRY = ROOT / "Sources" / "DuneKit" / "ShortcutRegistry.swift"
+APP = ROOT / "Apps" / "DuneMac" / "DuneMacApp.swift"
+PANE = ROOT / "Apps" / "DuneMac" / "Views" / "ShortcutsSettingsTab.swift"
+STORE = ROOT / "Apps" / "DuneMac" / "Workspace" / "WorkspaceStore.swift"
+BAR = ROOT / "Apps" / "DuneMac" / "Conversation" / "MacComposerBar.swift"
+DIRECTORY = ROOT / "Apps" / "DuneMac" / "Conversation" / "VoiceShortcutDirectory.swift"
+PHONE = ROOT / "Apps" / "DuneMobile"
 
 CONVERSATION = "voice.conversation"
 DICTATE = "voice.dictate"
@@ -142,7 +142,7 @@ class TheMenu(unittest.TestCase):
     def test_the_menu_resolves_both_ids_through_the_registry(self) -> None:
         app = read(APP)
         for identifier in (CONVERSATION, DICTATE):
-            self.assertIn(f'.hermeyShortcut("{identifier}", using: shortcuts)', app,
+            self.assertIn(f'.duneShortcut("{identifier}", using: shortcuts)', app,
                           f"{identifier} is not wired through the registry in the menu bar")
         self.assertNotIn(".keyboardShortcut(", app, "a menu must not spell a combination")
 
@@ -254,7 +254,7 @@ class TheStateTitle(unittest.TestCase):
         for path in PHONE.rglob("*.swift"):
             text = read(path)
             for identifier in (CONVERSATION, DICTATE):
-                self.assertNotIn(f'.hermeyShortcut("{identifier}"', text,
+                self.assertNotIn(f'.duneShortcut("{identifier}"', text,
                                  f"{path.name} binds {identifier}; the phone has no keyboard")
 
 

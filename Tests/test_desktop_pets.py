@@ -8,7 +8,7 @@ the fact that closing a pet from its own menu switches its setting off.
 
 These are source guards, not behaviour tests: CI is the only Swift compiler, so the assertions are
 about what the code says. The arithmetic behind the clamping and the balloon's transitions is covered
-by XCTest in `Tests/HermesKitTests`.
+by XCTest in `Tests/DuneKitTests`.
 """
 from __future__ import annotations
 
@@ -16,12 +16,13 @@ import re
 import subprocess
 import unittest
 from pathlib import Path
+from _daemon import DAEMON
 
 ROOT = Path(__file__).resolve().parents[1]
-PETS = ROOT / "Apps" / "HermesMac" / "Pets"
+PETS = ROOT / "Apps" / "DuneMac" / "Pets"
 
 PANEL = (PETS / "DesktopPetPanel.swift").read_text(encoding="utf-8")
-COMPOSER = (ROOT / "Apps" / "HermesMac" / "Conversation" / "MacComposerBar.swift").read_text(encoding="utf-8")
+COMPOSER = (ROOT / "Apps" / "DuneMac" / "Conversation" / "MacComposerBar.swift").read_text(encoding="utf-8")
 VIEW = (PETS / "PetView.swift").read_text(encoding="utf-8")
 BALLOON = (PETS / "PetBalloonView.swift").read_text(encoding="utf-8")
 SETTINGS = (PETS / "PetSettings.swift").read_text(encoding="utf-8")
@@ -29,12 +30,12 @@ CONTROLLER = (PETS / "DesktopPetController.swift").read_text(encoding="utf-8")
 BADGE = (PETS / "PetBadge.swift").read_text(encoding="utf-8")
 PRESENCE = (PETS / "PetWindowPresence.swift").read_text(encoding="utf-8")
 
-SHEET = (ROOT / "Apps" / "HermesMac" / "Views" / "MacBotSettingsSheet.swift").read_text(encoding="utf-8")
-WORKSPACE = (ROOT / "Apps" / "HermesMac" / "Workspace" / "WorkspaceRoot.swift").read_text(encoding="utf-8")
+SHEET = (ROOT / "Apps" / "DuneMac" / "Views" / "MacBotSettingsSheet.swift").read_text(encoding="utf-8")
+WORKSPACE = (ROOT / "Apps" / "DuneMac" / "Workspace" / "WorkspaceRoot.swift").read_text(encoding="utf-8")
 
-KIT = ROOT / "Sources" / "HermesKit"
+KIT = ROOT / "Sources" / "DuneKit"
 PLACEMENT = (KIT / "PetPlacement.swift").read_text(encoding="utf-8")
-MODEL = (ROOT / "Sources" / "HermesAppKit" / "AppModel.swift").read_text(encoding="utf-8")
+MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
 BOT_ASK = (KIT / "BotAsk.swift").read_text(encoding="utf-8")
 POINTER = (KIT / "EndlessSessionPointer.swift").read_text(encoding="utf-8")
 GATEWAY = (KIT / "GatewayClient.swift").read_text(encoding="utf-8")
@@ -212,7 +213,7 @@ class OneSwitchOneSetting(unittest.TestCase):
         self.assertIn('Text("Show \\(bot.displayName) on the desktop")', SHEET)
 
     def test_bring_it_here_centres_the_pet(self):
-        self.assertIn('HermeyButton("Bring it here"', SHEET)
+        self.assertIn('DuneButton("Bring it here"', SHEET)
         self.assertIn("DesktopPetController.shared.bringHere(bot)", SHEET)
         self.assertIn("PetGeometry.centre(in: rect(screen.visibleFrame)", CONTROLLER)
 
@@ -497,7 +498,7 @@ class AReplyWhileHeIsAwayHopsAndWaits(unittest.TestCase):
 class NothingElseWasTouched(unittest.TestCase):
     """macOS only: no iOS app, no cards — and the host only where the `ask` route must route it.
 
-    The pet used to be invisible to `hermeyd/` entirely. Fast pet asks changed that by one
+    The pet used to be invisible to `dunebotd/` entirely. Fast pet asks changed that by one
     constant: the balloon's sender is now a routing key in `bot_message.rs`, and the test below
     pins that to being the whole of it.
     """
@@ -512,11 +513,11 @@ class NothingElseWasTouched(unittest.TestCase):
         self.assertEqual([], sorted(p.name for p in PETS.iterdir() if p.suffix != ".swift"),
                          "everything in Pets/ is a Mac source file")
         project = (ROOT / "project.yml").read_text(encoding="utf-8")
-        self.assertIn("- path: Apps/HermesMac", project,
+        self.assertIn("- path: Apps/DuneMac", project,
                       "the folder glob picks up a new file in Pets/ without a project edit")
 
     def test_the_ios_app_knows_nothing_about_pets(self):
-        mobile = ROOT / "Apps" / "HermesMobile"
+        mobile = ROOT / "Apps" / "DuneMobile"
         for path in mobile.rglob("*.swift"):
             text = path.read_text(encoding="utf-8", errors="ignore")
             for word in ("DesktopPet", "PetSettings", "PetBalloon", "PetGeometry"):
@@ -531,24 +532,24 @@ class NothingElseWasTouched(unittest.TestCase):
         geometry, the settings and the ask *call* all stay in the Mac target.
         """
         named = []
-        for path in (ROOT / "hermeyd" / "src").rglob("*.rs"):
+        for path in (DAEMON / "src").rglob("*.rs"):
             text = path.read_text(encoding="utf-8", errors="ignore")
             for word in ("desktop-pet", "desktop_pet"):
                 if word in text:
                     named.append((str(path.relative_to(ROOT)), word))
         self.assertEqual(
-            [("hermeyd/src/bot_message.rs", "desktop-pet")],
+            [(f"{DAEMON.name}/src/bot_message.rs", "desktop-pet")],
             [entry for entry in named if entry[1] == "desktop-pet"],
             "the pet may be named only by the route that has to route it",
         )
         self.assertEqual([], [entry for entry in named if entry[1] == "desktop_pet"],
                          "the host keeps one spelling of the sender, the one the app sends")
-        message = (ROOT / "hermeyd" / "src" / "bot_message.rs").read_text(encoding="utf-8")
+        message = (DAEMON / "src" / "bot_message.rs").read_text(encoding="utf-8")
         self.assertIn("pet: sender == PET_SENDER", message,
                       "the sender decides the route, not a field a caller could add")
 
     def test_the_cards_renderer_was_not_changed(self):
-        cards = ROOT / "Sources" / "HermesCards"
+        cards = ROOT / "Sources" / "DuneCards"
         for path in cards.rglob("*.swift"):
             text = path.read_text(encoding="utf-8", errors="ignore")
             self.assertNotIn("PetGeometry", text)
@@ -561,8 +562,8 @@ class NothingElseWasTouched(unittest.TestCase):
         commit. The question worth asking is about the pet's own files: they are macOS-only, and a
         pet that reads a phone-only type or a host module is the leak this test exists for.
         """
-        pets = ROOT / "Apps" / "HermesMac" / "Pets"
-        forbidden = ("Apps/HermesMobile", "HermesMobile", "hermeyd::")
+        pets = ROOT / "Apps" / "DuneMac" / "Pets"
+        forbidden = ("Apps/DuneMobile", "DuneMobile", "dunebotd::")
         offenders = []
         for path in sorted(pets.rglob("*.swift")):
             text = path.read_text(encoding="utf-8", errors="ignore")
@@ -593,7 +594,7 @@ def _changed_files() -> list[str] | None:
 class ProjectFilePicksThemUp(unittest.TestCase):
     def test_the_mac_target_is_a_folder_glob(self):
         project = (ROOT / "project.yml").read_text(encoding="utf-8")
-        self.assertIn("- path: Apps/HermesMac", project)
+        self.assertIn("- path: Apps/DuneMac", project)
         self.assertNotIn("Pets", project,
                          "the glob already includes Pets/; registering it by hand means a new file "
                          "can be added and never compiled")
@@ -661,12 +662,12 @@ class AFaceChangeReachesThePetWithoutARosterPass(unittest.TestCase):
         # The other platform with a pet: the Live Activity card. It cannot re-read its attributes
         # mid-activity (ActivityKit fixes them at request), so the rule there is *resolve at request
         # time from the live map* — a save shows on the next turn's card, no relaunch.
-        coordinator = (ROOT / "Apps" / "HermesMobile" / "Views" / "LiveActivityCoordinator.swift"
+        coordinator = (ROOT / "Apps" / "DuneMobile" / "Views" / "LiveActivityCoordinator.swift"
                        ).read_text(encoding="utf-8")
         self.assertIn("let document = faces(id)", coordinator,
                       "the lookup happens now, not at attach")
-        self.assertIn("HermeyTurnAttributes(botName: name, face: faceForSelectedBot())", coordinator)
-        shell = (ROOT / "Apps" / "HermesMobile" / "HermesMobileApp.swift").read_text(encoding="utf-8")
+        self.assertIn("DuneTurnAttributes(botName: name, face: faceForSelectedBot())", coordinator)
+        shell = (ROOT / "Apps" / "DuneMobile" / "DuneMobileApp.swift").read_text(encoding="utf-8")
         self.assertIn("liveActivity.attach(to: app.model) { id in app.botAvatars[id] }", shell)
 
 

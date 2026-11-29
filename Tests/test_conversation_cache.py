@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MODEL = (ROOT / "Sources" / "HermesAppKit" / "AppModel.swift").read_text(encoding="utf-8")
+MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
 
 
 class TheSnapshotExistsAndIsBounded(unittest.TestCase):
@@ -49,7 +49,7 @@ class TheSnapshotExistsAndIsBounded(unittest.TestCase):
 class ThePaneDoesNotLie(unittest.TestCase):
     def test_an_opening_conversation_says_so(self) -> None:
         self.assertIn("isOpeningConversation", MODEL)
-        pane = (ROOT / "Apps" / "HermesMac" / "Conversation" / "ConversationPane.swift").read_text(encoding="utf-8")
+        pane = (ROOT / "Apps" / "DuneMac" / "Conversation" / "ConversationPane.swift").read_text(encoding="utf-8")
         self.assertIn('if model.isOpeningConversation { return "Opening \\(store.botTitle)…" }', pane)
         self.assertIn("Resuming the conversation you already have", pane)
 
@@ -59,7 +59,7 @@ class ThePaneDoesNotLie(unittest.TestCase):
                       "a flag left true would hide the conversation behind 'Opening…' forever")
 
     def test_the_open_button_is_hidden_while_opening(self) -> None:
-        pane = (ROOT / "Apps" / "HermesMac" / "Conversation" / "ConversationPane.swift").read_text(encoding="utf-8")
+        pane = (ROOT / "Apps" / "DuneMac" / "Conversation" / "ConversationPane.swift").read_text(encoding="utf-8")
         self.assertIn("model.selectedBotID != nil && !model.isOpeningConversation", pane)
 
 
@@ -73,7 +73,7 @@ class ResetMeansReset(unittest.TestCase):
 
 class TheSwiftTestExists(unittest.TestCase):
     def test_the_promise_is_held_by_a_real_test(self) -> None:
-        path = ROOT / "Tests" / "HermesAppKitTests" / "ConversationCacheTests.swift"
+        path = ROOT / "Tests" / "DuneAppKitTests" / "ConversationCacheTests.swift"
         text = path.read_text(encoding="utf-8")
         for name in ("testLeavingABotKeepsWhatWasOnScreen", "testReturningPaintsBeforeTheHostAnswers",
                      "testAResetConversationDoesNotComeBackFromTheCache", "testOnlyTheMostRecentBotsAreKept"):

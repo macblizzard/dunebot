@@ -1,6 +1,6 @@
 """A host error belongs to the conversation its frame named — not to whatever pane is open.
 
-The owner's screenshot: the `cody` pane carried "Hermes could not start the assistant for this
+The owner's screenshot: the `cody` pane carried "Dunebot could not start the assistant for this
 session … No LLM provider configured" while cody's own conversation was fine. The app opens sessions
 for other bots in the background (the preview sweep), one socket serves all of them, and `.error`
 carried no session at all: `AppModel` assigned the text straight to `lastSendError`, which both apps
@@ -9,13 +9,13 @@ conversation was painted in it.
 
 The fix has two halves that must agree, and neither suite can see the other:
 
-* `HermesKit` puts the frame's session on the event (it was decoded and then thrown away);
-* `HermesAppKit` shows the text only when that session is the one on screen, and logs the rest under
+* `DuneKit` puts the frame's session on the event (it was decoded and then thrown away);
+* `DuneAppKit` shows the text only when that session is the one on screen, and logs the rest under
   `session`. The conversation on screen is not silenced, and a failed send is still reported to the
   person who pressed send — that path is a `catch`, not this event.
 
 The Swift sources are read as text; the behaviour itself is pinned by
-`Tests/HermesAppKitTests/HostErrorScopeTests.swift`.
+`Tests/DuneAppKitTests/HostErrorScopeTests.swift`.
 """
 
 from __future__ import annotations
@@ -25,11 +25,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-KIT = (ROOT / "Sources" / "HermesKit" / "GatewayClient.swift").read_text(encoding="utf-8")
-DECODER = (ROOT / "Sources" / "HermesKit" / "GatewayEventDecoder.swift").read_text(encoding="utf-8")
-ACTOR = (ROOT / "Sources" / "HermesKit" / "GatewayClientActor.swift").read_text(encoding="utf-8")
-MODEL = (ROOT / "Sources" / "HermesAppKit" / "AppModel.swift").read_text(encoding="utf-8")
-BEHAVIOUR = ROOT / "Tests" / "HermesAppKitTests" / "HostErrorScopeTests.swift"
+KIT = (ROOT / "Sources" / "DuneKit" / "GatewayClient.swift").read_text(encoding="utf-8")
+DECODER = (ROOT / "Sources" / "DuneKit" / "GatewayEventDecoder.swift").read_text(encoding="utf-8")
+ACTOR = (ROOT / "Sources" / "DuneKit" / "GatewayClientActor.swift").read_text(encoding="utf-8")
+MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
+BEHAVIOUR = ROOT / "Tests" / "DuneAppKitTests" / "HostErrorScopeTests.swift"
 
 
 def block(source: str, opening: str, closing: str) -> str:
@@ -74,7 +74,7 @@ class TheModelScopesItToTheOpenConversation(unittest.TestCase):
         # A frame may name the runtime id the host minted; the pane knows the stored one. One
         # resolver serves every branch that names a session (the error, and a reaction).
         self.assertIn("let named = Self.resolveSession(session, aliases: sessionAliases)", BRANCH)
-        model = (ROOT / "Sources" / "HermesAppKit" / "AppModel.swift").read_text()
+        model = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text()
         self.assertIn("private static func resolveSession(_ session: SessionID,", model)
         self.assertIn("aliases[session] ?? session", model)
 
@@ -106,8 +106,8 @@ class TheModelScopesItToTheOpenConversation(unittest.TestCase):
         self.assertIn('lastSendError = "could not start a session: \\(error.localizedDescription)"', MODEL)
 
     def test_both_apps_read_that_one_drawing(self) -> None:
-        for view in ("Apps/HermesMac/Conversation/MacComposerBar.swift",
-                     "Apps/HermesMobile/Views/ConversationScreen.swift"):
+        for view in ("Apps/DuneMac/Conversation/MacComposerBar.swift",
+                     "Apps/DuneMobile/Views/ConversationScreen.swift"):
             source = (ROOT / view).read_text(encoding="utf-8")
             self.assertIn("model.lastSendError", source,
                           f"{view} draws the banner from the model, so the scoping covers it")

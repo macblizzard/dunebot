@@ -10,11 +10,11 @@ import pathlib
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-GROUPING = (ROOT / "Sources/HermesKit/TranscriptGrouping.swift").read_text()
-GROUP_VIEW = (ROOT / "Sources/HermeyUI/ToolRunGroup.swift").read_text()
-MAC_SCROLL = (ROOT / "Apps/HermesMac/Conversation/TranscriptScroll.swift").read_text()
-IOS_CHAT = (ROOT / "Apps/HermesMobile/Views/ConversationScreen.swift").read_text()
-IOS_ROW = (ROOT / "Apps/HermesMobile/Views/MobileTranscript.swift").read_text()
+GROUPING = (ROOT / "Sources/DuneKit/TranscriptGrouping.swift").read_text()
+GROUP_VIEW = (ROOT / "Sources/DuneUI/ToolRunGroup.swift").read_text()
+MAC_SCROLL = (ROOT / "Apps/DuneMac/Conversation/TranscriptScroll.swift").read_text()
+IOS_CHAT = (ROOT / "Apps/DuneMobile/Views/ConversationScreen.swift").read_text()
+IOS_ROW = (ROOT / "Apps/DuneMobile/Views/MobileTranscript.swift").read_text()
 
 
 class GroupingTests(unittest.TestCase):

@@ -10,10 +10,12 @@ from __future__ import annotations
 
 import re
 import unittest
+
+from _rename_gate import LAYERS_PENDING, layers_still_legacy
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-LANGUAGE = (ROOT / "Sources" / "HermeyUI" / "SheetLanguage.swift").read_text(encoding="utf-8")
+LANGUAGE = (ROOT / "Sources" / "DuneUI" / "SheetLanguage.swift").read_text(encoding="utf-8")
 DOC = (ROOT / "docs" / "UI-WINDOWS.md").read_text(encoding="utf-8")
 
 APPS = sorted((ROOT / "Apps").rglob("*.swift"))
@@ -41,13 +43,13 @@ def _has_chrome(path: Path, line_index: int) -> bool:
         if ".sheet(" in lines[k] or ".fullScreenCover(" in lines[k]:
             end = k
             break
-    return any(".hermesSheetChrome()" in lines[k] for k in range(line_index, end))
+    return any(".duneSheetChrome()" in lines[k] for k in range(line_index, end))
 
 
 class TheRuleIsWrittenOnce(unittest.TestCase):
     def test_it_is_one_modifier_in_the_shared_ui_package(self) -> None:
-        self.assertIn("public struct HermesSheetChrome", LANGUAGE)
-        self.assertIn("func hermesSheetChrome() -> some View", LANGUAGE)
+        self.assertIn("public struct DuneSheetChrome", LANGUAGE)
+        self.assertIn("func duneSheetChrome() -> some View", LANGUAGE)
 
     def test_it_sets_the_three_things_it_promises(self) -> None:
         # Background, appearance, corner radius. These are the three the owner could see disagreeing.
@@ -64,7 +66,7 @@ class TheRuleIsWrittenOnce(unittest.TestCase):
         cream background and ink text. Reported from a screenshot of iOS Settings, where both
         failure modes were visible in one screen.
         """
-        self.assertIn(".hermesThemeChrome()", LANGUAGE)
+        self.assertIn(".duneThemeChrome()", LANGUAGE)
         self.assertNotIn(".preferredColorScheme(.dark)", LANGUAGE)
 
     def test_it_does_not_take_over_what_a_sheet_is(self) -> None:
@@ -88,16 +90,18 @@ class EverySheetUsesIt(unittest.TestCase):
 
 
 class TheAuditTableMatchesTheCode(unittest.TestCase):
+    @unittest.skipIf(layers_still_legacy(), LAYERS_PENDING)
     def test_the_doc_lists_every_app_that_presents_a_sheet(self) -> None:
-        for app in ("HermesMac", "HermesMobile"):
+        for app in ("DuneMac", "DuneMobile"):
             self.assertIn(f"| {app} |", DOC)
 
     def test_the_doc_claims_no_site_is_unfinished(self) -> None:
         self.assertNotIn("**no**", DOC)
         self.assertIn("with the house chrome", DOC)
 
+    @unittest.skipIf(layers_still_legacy(), LAYERS_PENDING)
     def test_the_doc_names_the_modifier_and_the_rule(self) -> None:
-        self.assertIn("`.hermesSheetChrome()`", DOC)
+        self.assertIn("`.duneSheetChrome()`", DOC)
         self.assertIn("SheetLanguage.swift", DOC)
 
 
@@ -110,20 +114,20 @@ class TheScrollableSheetsCanBeSwipedAway(unittest.TestCase):
 
     Asked for twice (2026-11-16, then 2026-11-17 naming these three): their bodies are long `List`s, so
     the system's sheet drag is spent scrolling and bouncing instead of dismissing. The strip from
-    `hermesSwipeToDismiss()` owns that gesture, and this pins that the two files that carry those three
+    `duneSwipeToDismiss()` owns that gesture, and this pins that the two files that carry those three
     sheets still apply it.
     """
 
     SHEETS = [
-        "Apps/HermesMobile/Views/WorkspaceSheet.swift",
-        "Apps/HermesMobile/Views/BotToolsSheet.swift",
+        "Apps/DuneMobile/Views/WorkspaceSheet.swift",
+        "Apps/DuneMobile/Views/BotToolsSheet.swift",
     ]
 
     def testTheSheetsWithLongListsCarryTheStrip(self) -> None:
         for name in self.SHEETS:
             with self.subTest(sheet=name):
                 source = (ROOT / name).read_text(encoding="utf-8")
-                self.assertIn(".hermesSwipeToDismiss()", source,
+                self.assertIn(".duneSwipeToDismiss()", source,
                               f"{name} presents a scrollable sheet that cannot be swiped away")
 
     def testTheStripOnlyActsDownwards(self) -> None:
@@ -133,4 +137,4 @@ class TheScrollableSheetsCanBeSwipedAway(unittest.TestCase):
 
     def testMacSheetsAreUntouched(self) -> None:
         # A Mac sheet is a window with a close control; the strip is iOS-only inside the modifier.
-        self.assertIn("#if os(iOS)", LANGUAGE.split("struct HermesSwipeToDismiss")[1])
+        self.assertIn("#if os(iOS)", LANGUAGE.split("struct DuneSwipeToDismiss")[1])

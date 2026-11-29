@@ -32,7 +32,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-UI = ROOT / "Sources" / "HermeyUI"
+UI = ROOT / "Sources" / "DuneUI"
 AVATAR = UI / "OpenBotAvatar"
 BOT_AVATAR_VIEW = UI / "BotAvatarView.swift"
 MOTION = UI / "BotAvatarMotion.swift"
@@ -40,10 +40,10 @@ PERFORMANCE = UI / "BotAvatarPerformance.swift"
 STATE = AVATAR / "OpenBotAvatarState.swift"
 VIEW = AVATAR / "OpenBotAvatarView.swift"
 OVERRIDE = AVATAR / "OpenBotAvatarEyeOverride.swift"
-PET = ROOT / "Apps" / "HermesMac" / "Pets" / "PetView.swift"
-PET_BADGE = ROOT / "Apps" / "HermesMac" / "Pets" / "PetBadge.swift"
-PET_PANEL = ROOT / "Apps" / "HermesMac" / "Pets" / "DesktopPetPanel.swift"
-MAC_SETTINGS_SHEET = ROOT / "Apps" / "HermesMac" / "Views" / "MacBotSettingsSheet.swift"
+PET = ROOT / "Apps" / "DuneMac" / "Pets" / "PetView.swift"
+PET_BADGE = ROOT / "Apps" / "DuneMac" / "Pets" / "PetBadge.swift"
+PET_PANEL = ROOT / "Apps" / "DuneMac" / "Pets" / "DesktopPetPanel.swift"
+MAC_SETTINGS_SHEET = ROOT / "Apps" / "DuneMac" / "Views" / "MacBotSettingsSheet.swift"
 
 
 def read(path: Path) -> str:

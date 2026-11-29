@@ -21,23 +21,24 @@ import re
 import unittest
 
 from test_vault_pane import ROOT, block, code, module_code
+from _daemon import DAEMON
 
-HERMEYD = ROOT / "hermeyd" / "src"
-VAULT_RS = (HERMEYD / "vault.rs").read_text(encoding="utf-8")
-SECRETS_RS = (HERMEYD / "secrets.rs").read_text(encoding="utf-8")
-CREDENTIALS_RS = (HERMEYD / "credentials.rs").read_text(encoding="utf-8")
-MAIN_RS = (HERMEYD / "main.rs").read_text(encoding="utf-8")
-POINTER = (ROOT / "Sources" / "HermesKit" / "EndlessSessionPointer.swift").read_text(encoding="utf-8")
-GATEWAY = (ROOT / "Sources" / "HermesKit" / "GatewayClient.swift").read_text(encoding="utf-8")
-ACTOR = (ROOT / "Sources" / "HermesKit" / "GatewayClientActor.swift").read_text(encoding="utf-8")
-SHARED = (ROOT / "Sources" / "HermesKit" / "VaultItems.swift").read_text(encoding="utf-8")
-APP_MODEL = (ROOT / "Sources" / "HermesAppKit" / "AppModel.swift").read_text(encoding="utf-8")
-MAC_PANE = (ROOT / "Apps" / "HermesMac" / "Credentials" / "VaultPane.swift").read_text(encoding="utf-8")
-MAC_SHEET = (ROOT / "Apps" / "HermesMac" / "Credentials" / "VaultEditSheet.swift").read_text(
+DUNEBOTD = DAEMON / "src"
+VAULT_RS = (DUNEBOTD / "vault.rs").read_text(encoding="utf-8")
+SECRETS_RS = (DUNEBOTD / "secrets.rs").read_text(encoding="utf-8")
+CREDENTIALS_RS = (DUNEBOTD / "credentials.rs").read_text(encoding="utf-8")
+MAIN_RS = (DUNEBOTD / "main.rs").read_text(encoding="utf-8")
+POINTER = (ROOT / "Sources" / "DuneKit" / "EndlessSessionPointer.swift").read_text(encoding="utf-8")
+GATEWAY = (ROOT / "Sources" / "DuneKit" / "GatewayClient.swift").read_text(encoding="utf-8")
+ACTOR = (ROOT / "Sources" / "DuneKit" / "GatewayClientActor.swift").read_text(encoding="utf-8")
+SHARED = (ROOT / "Sources" / "DuneKit" / "VaultItems.swift").read_text(encoding="utf-8")
+APP_MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
+MAC_PANE = (ROOT / "Apps" / "DuneMac" / "Credentials" / "VaultPane.swift").read_text(encoding="utf-8")
+MAC_SHEET = (ROOT / "Apps" / "DuneMac" / "Credentials" / "VaultEditSheet.swift").read_text(
     encoding="utf-8"
 )
-PHONE_PANE = (ROOT / "Apps" / "HermesMobile" / "Views" / "VaultScreen.swift").read_text(encoding="utf-8")
-PHONE_SHEET = (ROOT / "Apps" / "HermesMobile" / "Views" / "VaultEditSheet.swift").read_text(
+PHONE_PANE = (ROOT / "Apps" / "DuneMobile" / "Views" / "VaultScreen.swift").read_text(encoding="utf-8")
+PHONE_SHEET = (ROOT / "Apps" / "DuneMobile" / "Views" / "VaultEditSheet.swift").read_text(
     encoding="utf-8"
 )
 
@@ -189,7 +190,7 @@ class EditingUsesTheSameWritePathAsAnAdd(unittest.TestCase):
         self.assertEqual(shipped.count("fn edit("), 1)
 
     def test_only_the_store_module_writes_the_store(self) -> None:
-        for path in sorted(HERMEYD.glob("*.rs")):
+        for path in sorted(DUNEBOTD.glob("*.rs")):
             if path.name == "secrets.rs":
                 continue
             text = module_code(path.read_text(encoding="utf-8"))

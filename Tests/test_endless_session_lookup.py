@@ -15,7 +15,7 @@ import re
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-APP = ROOT / "Sources" / "HermesAppKit" / "AppModel.swift"
+APP = ROOT / "Sources" / "DuneAppKit" / "AppModel.swift"
 SOURCE = APP.read_text(encoding="utf-8")
 CLASSIFIED = ("[B2 navigation]", "[B2 lookup]", "[B2 bootstrap]")
 
@@ -113,7 +113,7 @@ class EveryCallSiteIsClassified(unittest.TestCase):
         # A lookup in production is spelled `conversationID(for:)` or `select: false`. Anything else
         # in a sweep/preview/summary path is the B2 regression, so name the doors that must not
         # appear inside one.
-        for path, marker in ((ROOT / "Sources/HermesAppKit/AppModel.swift", "func prefetchConversations("),):
+        for path, marker in ((ROOT / "Sources/DuneAppKit/AppModel.swift", "func prefetchConversations("),):
             body = function_body(path.read_text(encoding="utf-8"), marker)
             self.assertNotIn("endlessSession(for:", strip_comments(body),
                              "the background sweep must resolve ids, not open conversations")

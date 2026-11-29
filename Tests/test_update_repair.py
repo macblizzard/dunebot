@@ -4,17 +4,17 @@ The audit of 2026-11-27 (`docs/SECURITY_TASKS.md`, updates machinery) found four
 compile or unit test caught, because each lives in the *order* of two steps that are both individually
 correct:
 
-1. the iOS feed was read from `releases/latest/download/altstore.json` first, and a `hermeyd-v*`
+1. the iOS feed was read from `releases/latest/download/altstore.json` first, and a `dunebotd-v*`
    release being `latest` made that a 404 whose only fallback named a `.dmg` — so the phone said
    "not installable here" while the correct Pages document was never tried;
 2. the host update row's "Try again" was dead code: `refused`/`timedOut` settle the row, so the
    retry POSTed (and the host did install), then discarded the ack and kept saying "Update failed";
 3. a manual "Check now" landing on an in-flight launch check was folded into it with the launch
    check's own presentation, so the card it offered was queued behind the Settings sheet;
-4. `hermeyd`'s install swapped the binary and *then* wrote `update-state.json`, so a failed state
+4. `dunebotd`'s install swapped the binary and *then* wrote `update-state.json`, so a failed state
    write left a new binary on disk with no rollback record.
 
-Swift does not build on this host; the Rust side has its own suite (`hermeyd`), which carries the
+Swift does not build on this host; the Rust side has its own suite (`dunebotd`), which carries the
 behavioural proof of #4. These checks pin the source of both.
 """
 
@@ -22,15 +22,16 @@ from __future__ import annotations
 
 from pathlib import Path
 import unittest
+from _daemon import DAEMON
 
 ROOT = Path(__file__).resolve().parents[1]
 
-CHECKER = (ROOT / "Sources" / "HermesAppKit" / "Updates" / "UpdateChecker.swift").read_text(
+CHECKER = (ROOT / "Sources" / "DuneAppKit" / "Updates" / "UpdateChecker.swift").read_text(
     encoding="utf-8"
 )
-TRACKER = (ROOT / "Sources" / "HermesAppKit" / "HostUpdate.swift").read_text(encoding="utf-8")
-MODEL = (ROOT / "Sources" / "HermesKit" / "HostUpdate.swift").read_text(encoding="utf-8")
-UPDATE_RS = (ROOT / "hermeyd" / "src" / "update.rs").read_text(encoding="utf-8")
+TRACKER = (ROOT / "Sources" / "DuneAppKit" / "HostUpdate.swift").read_text(encoding="utf-8")
+MODEL = (ROOT / "Sources" / "DuneKit" / "HostUpdate.swift").read_text(encoding="utf-8")
+UPDATE_RS = (DAEMON / "src" / "update.rs").read_text(encoding="utf-8")
 
 
 def block(source: str, start: str, end: str) -> str:
@@ -45,7 +46,7 @@ def block(source: str, start: str, end: str) -> str:
 
 class TheFeedOrderPutsThePagesDocumentFirst(unittest.TestCase):
     """`/releases/latest` is whichever release GitHub marks latest, and every publish also cuts a
-    `hermeyd-v*` release — one with no `altstore.json` asset at all. So the release URL that used to
+    `dunebotd-v*` release — one with no `altstore.json` asset at all. So the release URL that used to
     be the primary source was a 404 more often than not, and the only fallback (`mac.json`) names a
     `.dmg` the iOS check refuses: the phone concluded "not installable here" without ever reading
     the Pages document that is always the app feed."""
@@ -57,13 +58,13 @@ class TheFeedOrderPutsThePagesDocumentFirst(unittest.TestCase):
     def test_the_primary_source_is_the_pages_document(self) -> None:
         self.assertIn(
             'public static let sourceURL = URL(string: '
-            '"https://macblizzard.github.io/hermey-downloads/altstore.json")',
+            '"https://macblizzard.github.io/dunebot-downloads/altstore.json")',
             self.checker,
             "the app feed must be the one URL every publish rewrites, not a moving `latest`")
 
     def test_the_release_asset_survives_as_a_fallback(self) -> None:
         self.assertIn(
-            "https://github.com/macblizzard/hermey/releases/latest/download/altstore.json",
+            "https://github.com/macblizzard/dunebot/releases/latest/download/altstore.json",
             self.checker,
             "the release asset is still a document when an app release is `latest`")
 

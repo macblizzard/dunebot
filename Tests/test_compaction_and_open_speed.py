@@ -12,7 +12,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-APP = (ROOT / "Sources" / "HermesAppKit" / "AppModel.swift").read_text(encoding="utf-8")
+APP = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
 SELECT_AT = APP.index("public func select(_ id: SessionID) async")
 
 
@@ -30,7 +30,7 @@ class CompactionIsTheHostsJob(unittest.TestCase):
 
     def test_the_threshold_and_its_trigger_are_gone(self) -> None:
         for gone in ("autoCompactTokens", "defaultAutoCompactTokens", "autoCompactIfNeeded",
-                     "hermes.autoCompactTokens", "reactToContextUsage"):
+                     "dunebot.autoCompactTokens", "reactToContextUsage"):
             self.assertNotIn(gone, APP, gone)
         self.assertNotIn("autoCompact", CLIENT)
 
@@ -42,8 +42,8 @@ class CompactionIsTheHostsJob(unittest.TestCase):
         self.assertIn("private func finishCompaction()", APP)
 
     def test_neither_settings_screen_offers_a_threshold(self) -> None:
-        phone = (ROOT / "Apps" / "HermesMobile" / "Views" / "SettingsScreen.swift").read_text(encoding="utf-8")
-        mac = (ROOT / "Apps" / "HermesMac" / "Views" / "MacSettingsView.swift").read_text(encoding="utf-8")
+        phone = (ROOT / "Apps" / "DuneMobile" / "Views" / "SettingsScreen.swift").read_text(encoding="utf-8")
+        mac = (ROOT / "Apps" / "DuneMac" / "Views" / "MacSettingsView.swift").read_text(encoding="utf-8")
         for source, name in ((phone, "phone"), (mac, "mac")):
             self.assertNotIn("autoCompact", source, name)
             self.assertNotIn("Auto-compact", source, name)
@@ -115,12 +115,12 @@ class AChatPaintsBeforeTheHostAnswers(unittest.TestCase):
         self.assertIn("guard !entries.isEmpty", body)
 
 
-MAC_PANEL = (ROOT / "Apps" / "HermesMac" / "Workspace" / "MacBotPanel.swift").read_text(encoding="utf-8")
-MAC_HEADER = (ROOT / "Apps" / "HermesMac" / "Conversation" / "ConversationHeader.swift").read_text(encoding="utf-8")
-IOS_SCREEN = (ROOT / "Apps" / "HermesMobile" / "Views" / "ConversationScreen.swift").read_text(encoding="utf-8")
+MAC_PANEL = (ROOT / "Apps" / "DuneMac" / "Workspace" / "MacBotPanel.swift").read_text(encoding="utf-8")
+MAC_HEADER = (ROOT / "Apps" / "DuneMac" / "Conversation" / "ConversationHeader.swift").read_text(encoding="utf-8")
+IOS_SCREEN = (ROOT / "Apps" / "DuneMobile" / "Views" / "ConversationScreen.swift").read_text(encoding="utf-8")
 # The chat's verbs are a page swiped in from the trailing edge now, not a bar menu.
-IOS_VERBS = (ROOT / "Apps" / "HermesMobile" / "Views" / "ConversationDrawer.swift").read_text(encoding="utf-8")
-CLIENT = (ROOT / "Sources" / "HermesKit" / "GatewayClientActor.swift").read_text(encoding="utf-8")
+IOS_VERBS = (ROOT / "Apps" / "DuneMobile" / "Views" / "ConversationDrawer.swift").read_text(encoding="utf-8")
+CLIENT = (ROOT / "Sources" / "DuneKit" / "GatewayClientActor.swift").read_text(encoding="utf-8")
 
 
 class ACompactionSaysItIsRunning(unittest.TestCase):

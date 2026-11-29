@@ -4,7 +4,7 @@ Nothing here can be compiled on Linux — the shell is an app target — so this
 way the other cross-platform guards do, from source:
 
 * the bundle carries all five Sparkle keys, with the exact values the publish signs against;
-* the package is wired to `HermesMac` and to nothing else (an iOS target that linked Sparkle would
+* the package is wired to `DuneMac` and to nothing else (an iOS target that linked Sparkle would
   be a compile error in CI, since there is no installer to hand the DMG to);
 * the controller is started by the app struct, held for the app's lifetime, and reached from the
   menu and from Settings → About through one action;
@@ -26,9 +26,9 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT_YML = ROOT / "project.yml"
-MAC = ROOT / "Apps" / "HermesMac"
+MAC = ROOT / "Apps" / "DuneMac"
 
-APP = (MAC / "HermesMacApp.swift").read_text(encoding="utf-8")
+APP = (MAC / "DuneMacApp.swift").read_text(encoding="utf-8")
 ABOUT = (MAC / "Views" / "AboutSettingsTab.swift").read_text(encoding="utf-8")
 SETTINGS = (MAC / "Views" / "MacSettingsView.swift").read_text(encoding="utf-8")
 PROJECT = yaml.safe_load(PROJECT_YML.read_text(encoding="utf-8"))
@@ -36,7 +36,7 @@ PROJECT_TEXT = PROJECT_YML.read_text(encoding="utf-8")
 
 FEED_URL = "https://macblizzard.github.io/dunebot-downloads/appcast.xml"
 # The public half of the one EdDSA keypair. The private half lives outside the tree (CI secret /
-# /etc/hermey), and rotating this value breaks update trust for every older build.
+# /etc/dunebot), and rotating this value breaks update trust for every older build.
 PUBLIC_KEY = "ezxgxj3MqbAIuclhB15SoXkIuZzYTkUtKlSB9SeCEGk="
 
 SKIP_DIRS = {".git", ".build", ".venv", "build", "dist", "__pycache__", ".pytest_cache", "node_modules"}
@@ -45,12 +45,12 @@ SELF = Path(__file__).resolve()
 
 
 def mac_info() -> dict:
-    """The keys XcodeGen will put in `Apps/HermesMac/Info.plist`.
+    """The keys XcodeGen will put in `Apps/DuneMac/Info.plist`.
 
     `info.path` means the file is generated, not committed; when a generated copy is present (after a
     local `xcodegen generate`) it is the truth, otherwise project.yml's `properties` are.
     """
-    return PROJECT["targets"]["HermesMac"]["info"]
+    return PROJECT["targets"]["DuneMac"]["info"]
 
 
 def effective_info_plist() -> dict:
@@ -75,7 +75,7 @@ def text_files() -> list[Path]:
 
 class TheBundleCarriesTheContract(unittest.TestCase):
     def test_the_plist_is_the_one_this_suite_reads(self) -> None:
-        self.assertEqual(mac_info()["path"], "Apps/HermesMac/Info.plist")
+        self.assertEqual(mac_info()["path"], "Apps/DuneMac/Info.plist")
 
     def test_the_feed_is_the_published_appcast(self) -> None:
         # Not a placeholder, not the tailnet address: the Pages appcast is the only feed that a
@@ -114,13 +114,13 @@ class ThePackageIsWiredForTheMacOnly(unittest.TestCase):
         self.assertEqual(str(package["from"]), "2.6.0")
 
     def test_the_mac_target_depends_on_the_sparkle_product(self) -> None:
-        dependencies = PROJECT["targets"]["HermesMac"]["dependencies"]
+        dependencies = PROJECT["targets"]["DuneMac"]["dependencies"]
         self.assertIn({"package": "Sparkle", "product": "Sparkle"}, dependencies)
 
     def test_ios_does_not_link_the_updater(self) -> None:
         # A sideloaded IPA cannot replace itself, so the phone opens a URL instead. Linking Sparkle
         # there would compile an installer nobody may call.
-        for name in ("HermesMobile", "HermesMacUITests"):
+        for name in ("DuneMobile", "DuneMacUITests"):
             dependencies = PROJECT["targets"][name]["dependencies"]
             self.assertNotIn({"package": "Sparkle", "product": "Sparkle"}, dependencies, name)
 
@@ -134,7 +134,7 @@ class TheAppOwnsTheUpdater(unittest.TestCase):
         # forgets its schedule, and the daily check silently stops.
         head = APP.split("var body: some Scene", 1)[0]
         self.assertIn("private let updater: SPUStandardUpdaterController", head)
-        self.assertIn("struct HermesMacApp: App {", head)
+        self.assertIn("struct DuneMacApp: App {", head)
 
     def test_the_import_and_the_use_are_both_guarded(self) -> None:
         # A tree built without the package must still compile: the guard is what keeps `xcodegen`
@@ -237,7 +237,7 @@ class NeitherAppHardCodesTheFeedOrTheBuild(unittest.TestCase):
     def test_the_mac_sources_name_no_feed_host(self) -> None:
         # The feed is read from the bundle's Info.plist, which is the only place it may live on this
         # platform: a literal in Swift would be a second feed to keep in step. (The phone's notifier
-        # fetches JSON rather than an appcast, so it keeps its own URLs in HermesAppKit.)
+        # fetches JSON rather than an appcast, so it keeps its own URLs in DuneAppKit.)
         for path in MAC.rglob("*.swift"):
             self.assertNotIn("macblizzard.github.io", path.read_text(encoding="utf-8"), str(path))
 

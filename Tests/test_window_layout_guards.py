@@ -13,15 +13,15 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MAC = ROOT / "Apps" / "HermesMac"
-LAYOUT = (ROOT / "Sources" / "HermesAppKit" / "WindowLayout.swift").read_text(encoding="utf-8")
-TOKENS = (ROOT / "Sources" / "HermeyUI" / "Tokens.swift").read_text(encoding="utf-8")
+MAC = ROOT / "Apps" / "DuneMac"
+LAYOUT = (ROOT / "Sources" / "DuneAppKit" / "WindowLayout.swift").read_text(encoding="utf-8")
+TOKENS = (ROOT / "Sources" / "DuneUI" / "Tokens.swift").read_text(encoding="utf-8")
 
 
 class WindowLayoutGuards(unittest.TestCase):
     def setUp(self) -> None:
         self.root = (MAC / "Workspace" / "WorkspaceRoot.swift").read_text(encoding="utf-8")
-        self.app = (MAC / "HermesMacApp.swift").read_text(encoding="utf-8")
+        self.app = (MAC / "DuneMacApp.swift").read_text(encoding="utf-8")
         self.store = (MAC / "Workspace" / "WorkspaceStore.swift").read_text(encoding="utf-8")
         self.fitter = (MAC / "Workspace" / "WindowWidthFitter.swift").read_text(encoding="utf-8")
 
@@ -60,7 +60,7 @@ class WindowLayoutGuards(unittest.TestCase):
         self.assertTrue(conversation and layout_value, "both files still name the conversation's floor")
         assert conversation is not None and layout_value is not None
         self.assertEqual(conversation.group(1), layout_value.group(1),
-                         "HermeyUI and WindowLayout must agree on the conversation's floor")
+                         "DuneUI and WindowLayout must agree on the conversation's floor")
 
         # The Mac shell aliases the floor rather than restating it, so a dragged panel cannot drift.
         self.assertIn("static let sidebarFloor: CGFloat = WindowLayout.sidebarFloor", self.store)

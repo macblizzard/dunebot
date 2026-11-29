@@ -23,7 +23,7 @@ draw one line of text.
 What these tests hold is the shape of the fix, because there is no Swift toolchain on this box:
 each one names the mechanism and fails if it is replaced by the whole-transcript version again. The
 feeling of scrolling — and the phone's own milliseconds — can only be confirmed on a device, where
-`TranscriptBuildMeter` (HERMEY_SCROLL_METER=1) logs the breakdown per 240 builds.
+`TranscriptBuildMeter` (DUNE_SCROLL_METER=1) logs the breakdown per 240 builds.
 """
 
 from __future__ import annotations
@@ -34,19 +34,19 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-SPLICE = (ROOT / "Sources/HermesKit/TranscriptSplice.swift").read_text(encoding="utf-8")
-ROWS = (ROOT / "Sources/HermesKit/IncrementalTranscriptRows.swift").read_text(encoding="utf-8")
-GROUPING = (ROOT / "Sources/HermesKit/TranscriptGrouping.swift").read_text(encoding="utf-8")
-CLAMP = (ROOT / "Sources/HermesKit/TranscriptClamp.swift").read_text(encoding="utf-8")
-LONG_BODY = (ROOT / "Sources/HermeyUI/LongMessageBody.swift").read_text(encoding="utf-8")
-MODEL = (ROOT / "Sources/HermesAppKit/AppModel.swift").read_text(encoding="utf-8")
-IOS_SCREEN = (ROOT / "Apps/HermesMobile/Views/ConversationScreen.swift").read_text(encoding="utf-8")
-IOS_ROW = (ROOT / "Apps/HermesMobile/Views/MobileTranscript.swift").read_text(encoding="utf-8")
-IOS_MARKDOWN = (ROOT / "Apps/HermesMobile/Views/MobileMarkdown.swift").read_text(encoding="utf-8")
-MAC_SCROLL = (ROOT / "Apps/HermesMac/Conversation/TranscriptScroll.swift").read_text(encoding="utf-8")
-PAYLOAD = (ROOT / "Sources/HermeyUI/ToolPayload.swift").read_text(encoding="utf-8")
-RUN_GROUP = (ROOT / "Sources/HermeyUI/ToolRunGroup.swift").read_text(encoding="utf-8")
-TOOL_CARD = (ROOT / "Sources/HermeyUI/ToolCard.swift").read_text(encoding="utf-8")
+SPLICE = (ROOT / "Sources/DuneKit/TranscriptSplice.swift").read_text(encoding="utf-8")
+ROWS = (ROOT / "Sources/DuneKit/IncrementalTranscriptRows.swift").read_text(encoding="utf-8")
+GROUPING = (ROOT / "Sources/DuneKit/TranscriptGrouping.swift").read_text(encoding="utf-8")
+CLAMP = (ROOT / "Sources/DuneKit/TranscriptClamp.swift").read_text(encoding="utf-8")
+LONG_BODY = (ROOT / "Sources/DuneUI/LongMessageBody.swift").read_text(encoding="utf-8")
+MODEL = (ROOT / "Sources/DuneAppKit/AppModel.swift").read_text(encoding="utf-8")
+IOS_SCREEN = (ROOT / "Apps/DuneMobile/Views/ConversationScreen.swift").read_text(encoding="utf-8")
+IOS_ROW = (ROOT / "Apps/DuneMobile/Views/MobileTranscript.swift").read_text(encoding="utf-8")
+IOS_MARKDOWN = (ROOT / "Apps/DuneMobile/Views/MobileMarkdown.swift").read_text(encoding="utf-8")
+MAC_SCROLL = (ROOT / "Apps/DuneMac/Conversation/TranscriptScroll.swift").read_text(encoding="utf-8")
+PAYLOAD = (ROOT / "Sources/DuneUI/ToolPayload.swift").read_text(encoding="utf-8")
+RUN_GROUP = (ROOT / "Sources/DuneUI/ToolRunGroup.swift").read_text(encoding="utf-8")
+TOOL_CARD = (ROOT / "Sources/DuneUI/ToolCard.swift").read_text(encoding="utf-8")
 
 
 def body(source: str, name: str) -> str:
@@ -177,7 +177,7 @@ class ALongRowIsDrawnAsAPreview(unittest.TestCase):
     """The 'got stuck scrolling past the long log' case — and, on 0.1.670, past the code-dense one.
 
     The shape moved in 0.1.671: the thresholds and the decision live in `TranscriptClamp`, and the
-    collapse itself is one view in `HermeyUI` that both shells use (`LongMessageBody` /
+    collapse itself is one view in `DuneUI` that both shells use (`LongMessageBody` /
     `ClampedBody`). `Tests/test_long_message_clamp.py` holds the whole shape — every row kind, the
     collapsed path's cost, the count, the per-message memory. What stays here is the part this file
     is about: the row that used to be measured in full is not.
@@ -207,7 +207,7 @@ class ALongRowIsDrawnAsAPreview(unittest.TestCase):
 
     def test_the_collapsed_preview_never_reaches_the_markdown_renderer(self) -> None:
         # The 20,000-character assertion, now made once for both shells: the preview is one `Text`,
-        # and `HermesKit` cannot parse markdown at all (the module boundary, not a promise).
+        # and `DuneKit` cannot parse markdown at all (the module boundary, not a promise).
         self.assertIn("Text(preview.text)", LONG_BODY)
         self.assertNotIn("MarkdownTextView", LONG_BODY)
         self.assertNotIn("IncrementalMarkdown", LONG_BODY)
@@ -228,7 +228,7 @@ class ALongRowIsDrawnAsAPreview(unittest.TestCase):
         self.assertIn("guard entry.role == .assistant, fullBlocks == nil else { return }", parse)
 
     def test_the_expansion_is_remembered_by_message_id(self) -> None:
-        store = (ROOT / "Sources/HermesKit/ExpandedLongRows.swift").read_text(encoding="utf-8")
+        store = (ROOT / "Sources/DuneKit/ExpandedLongRows.swift").read_text(encoding="utf-8")
         self.assertIn("public final class ExpandedLongRows", store)
         self.assertIn("ExpandedLongRows.shared.insert(messageID)", LONG_BODY)
         self.assertIn("ExpandedLongRows.shared.contains(messageID)", LONG_BODY)

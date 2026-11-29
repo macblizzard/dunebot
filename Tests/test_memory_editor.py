@@ -19,7 +19,7 @@ pane now writes, and these guards pin the five ways that can go wrong:
 
 Static checks over the Rust and the Swift, in the style `test_vault_pane.py` and `test_vault_edit.py`
 established: they fail at the moment the mistake is written. The behavioural side is Rust tests in
-`hermeyd/src/bot_docs.rs` (the refusal codes, the inode that moves, the mode that does not, the file
+`dunebotd/src/bot_docs.rs` (the refusal codes, the inode that moves, the mode that does not, the file
 that is never created for a name off the list); these pin the shape that makes it possible.
 """
 
@@ -29,31 +29,32 @@ import re
 import unittest
 
 from test_vault_pane import ROOT, block, code, module_code
+from _daemon import DAEMON
 
-HERMEYD = ROOT / "hermeyd" / "src"
-BOT_DOCS_RAW = (HERMEYD / "bot_docs.rs").read_text(encoding="utf-8")
+DUNEBOTD = DAEMON / "src"
+BOT_DOCS_RAW = (DUNEBOTD / "bot_docs.rs").read_text(encoding="utf-8")
 BOT_DOCS = code(BOT_DOCS_RAW)
 BOT_DOCS_SHIPPED = module_code(BOT_DOCS_RAW)
-MAIN_RS = code((HERMEYD / "main.rs").read_text(encoding="utf-8"))
+MAIN_RS = code((DUNEBOTD / "main.rs").read_text(encoding="utf-8"))
 
-KIT = ROOT / "Sources" / "HermesKit"
+KIT = ROOT / "Sources" / "DuneKit"
 MEMORY_KIT = code((KIT / "BotMemory.swift").read_text(encoding="utf-8"))
 POINTER = code((KIT / "EndlessSessionPointer.swift").read_text(encoding="utf-8"))
 GATEWAY = code((KIT / "GatewayClient.swift").read_text(encoding="utf-8"))
 ACTOR = code((KIT / "GatewayClientActor.swift").read_text(encoding="utf-8"))
-APP_MODEL = code((ROOT / "Sources" / "HermesAppKit" / "AppModel.swift").read_text(encoding="utf-8"))
+APP_MODEL = code((ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8"))
 
-UI = ROOT / "Sources" / "HermeyUI"
+UI = ROOT / "Sources" / "DuneUI"
 PANE = code((UI / "BotMemorySheet.swift").read_text(encoding="utf-8"))
 EDITOR = code((UI / "BotMemoryEditor.swift").read_text(encoding="utf-8"))
 
-MAC_SETTINGS = code((ROOT / "Apps" / "HermesMac" / "Views" / "MacBotSettingsSheet.swift")
+MAC_SETTINGS = code((ROOT / "Apps" / "DuneMac" / "Views" / "MacBotSettingsSheet.swift")
                     .read_text(encoding="utf-8"))
-PHONE_SETTINGS = code((ROOT / "Apps" / "HermesMobile" / "Views" / "BotModelSettingsScreen.swift")
+PHONE_SETTINGS = code((ROOT / "Apps" / "DuneMobile" / "Views" / "BotModelSettingsScreen.swift")
                       .read_text(encoding="utf-8"))
-PHONE_DOOR = code((ROOT / "Apps" / "HermesMobile" / "Views" / "BotSettingsDoor.swift")
+PHONE_DOOR = code((ROOT / "Apps" / "DuneMobile" / "Views" / "BotSettingsDoor.swift")
                   .read_text(encoding="utf-8"))
-PHONE_CHAT = code((ROOT / "Apps" / "HermesMobile" / "Views" / "ConversationScreen.swift")
+PHONE_CHAT = code((ROOT / "Apps" / "DuneMobile" / "Views" / "ConversationScreen.swift")
                   .read_text(encoding="utf-8"))
 
 # The two files a bot's memory consists of. Both ends keep a list; this is what they must agree on.
@@ -304,7 +305,7 @@ class ThePaneExistsOnBothShellsAndSavesOnce(unittest.TestCase):
         self.assertIn("#if os(iOS)", EDITOR, "the editor carries both shells' chrome")
 
     def test_the_mac_reaches_it_from_bot_settings(self) -> None:
-        self.assertIn('HermeyButton("Memory…"', MAC_SETTINGS)
+        self.assertIn('DuneButton("Memory…"', MAC_SETTINGS)
         self.assertIn("BotMemorySheet(botName: bot.displayName", MAC_SETTINGS)
         self.assertIn("BotMemoryAccess(", MAC_SETTINGS)
         for call in ("model.memory(for: bot.id)",
@@ -366,7 +367,7 @@ class ThePaneExistsOnBothShellsAndSavesOnce(unittest.TestCase):
         self.assertIn("private var lineCount: Int { text.components(separatedBy: \"\\n\").count }", EDITOR)
         self.assertIn(r'"\(lineCount) line\(lineCount == 1 ? "" : "s")"', EDITOR)
         # Revert puts the file's text back without a request.
-        self.assertIn('HermeyButton("Revert"', EDITOR)
+        self.assertIn('DuneButton("Revert"', EDITOR)
         self.assertIn("text = loaded?.text ?? document.text", EDITOR)
 
 

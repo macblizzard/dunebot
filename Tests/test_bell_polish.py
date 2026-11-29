@@ -17,10 +17,10 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-MAC = (ROOT / "Apps" / "HermesMac" / "Sidebar" / "BotSidebarView.swift").read_text(encoding="utf-8")
-IOS = (ROOT / "Apps" / "HermesMobile" / "Views" / "BotListScreen.swift").read_text(encoding="utf-8")
-SHARED = (ROOT / "Sources" / "HermeyUI" / "WaitingBotsInbox.swift").read_text(encoding="utf-8")
-CONTROLS = (ROOT / "Sources" / "HermeyUI" / "Controls.swift").read_text(encoding="utf-8")
+MAC = (ROOT / "Apps" / "DuneMac" / "Sidebar" / "BotSidebarView.swift").read_text(encoding="utf-8")
+IOS = (ROOT / "Apps" / "DuneMobile" / "Views" / "BotListScreen.swift").read_text(encoding="utf-8")
+SHARED = (ROOT / "Sources" / "DuneUI" / "WaitingBotsInbox.swift").read_text(encoding="utf-8")
+CONTROLS = (ROOT / "Sources" / "DuneUI" / "Controls.swift").read_text(encoding="utf-8")
 
 
 def block(source: str, opening: str, closing: str) -> str:
@@ -40,9 +40,9 @@ class PopoverRowsWearHoverNotAFocusRing(unittest.TestCase):
         self.popover = block(MAC, "private var notificationsButton: some View {", "    // MARK: Floor")
 
     def test_the_row_suppresses_the_ring(self) -> None:
-        # Through the app's one spelling of it — `hermeyFocusQuiet()` — not the system modifier by
+        # Through the app's one spelling of it — `duneFocusQuiet()` — not the system modifier by
         # hand; `test_focus_rings` holds that it is the only spelling in the tree.
-        self.assertIn(".hermeyFocusQuiet()", self.row)
+        self.assertIn(".duneFocusQuiet()", self.row)
 
     def test_the_row_is_still_an_activatable_button(self) -> None:
         # The ring is gone, the tab stop is not: `focusable(false)` would have made the row
@@ -57,7 +57,7 @@ class PopoverRowsWearHoverNotAFocusRing(unittest.TestCase):
 
     def test_the_popover_chrome_does_not_ring_either(self) -> None:
         inbox = self.popover.split("WaitingBotsInbox(bots: waitingBots,", 1)[1]
-        self.assertIn(".hermeyFocusQuiet()", inbox)
+        self.assertIn(".duneFocusQuiet()", inbox)
 
 
 class ThePhoneSheetIsSizedToItsRows(unittest.TestCase):
@@ -144,7 +144,7 @@ class EveryBarIconIsAQuarterBigger(unittest.TestCase):
         self.assertIn("public static func of(_ base: CGFloat) -> CGFloat { base * factor }", scale)
 
     def test_the_mac_bar_button_frames_and_glyphs_both_grow(self) -> None:
-        icon = block(CONTROLS, "public struct HermeyIconButton", "    public var body: some View")
+        icon = block(CONTROLS, "public struct DuneIconButton", "    public var body: some View")
         self.assertIn("case .bar: return BarIconScale.of(24)", icon)
         self.assertIn("case .bar: return BarIconScale.of(11)", icon)
         # 30 pt inside a bar that is the icon plus `barInset` above and below it: the frame fits, and
@@ -163,11 +163,11 @@ class EveryBarIconIsAQuarterBigger(unittest.TestCase):
     def test_settings_update_search_and_the_toggle_all_grew(self) -> None:
         self.assertIn("BarIconScale.of(TypeScale.label)", self.floor)   # gear glyph 11 × 1.25
         self.assertIn("BarIconScale.of(24)", self.floor)                # and its 24 pt frame
-        update = block(self.floor, 'HermeyIconButton("arrow.down.circle"',
-                       "            HermeyIconButton(\"magnifyingglass\"")
+        update = block(self.floor, 'DuneIconButton("arrow.down.circle"',
+                       "            DuneIconButton(\"magnifyingglass\"")
         self.assertIn("size: .bar", update)
-        for control in ('HermeyIconButton("magnifyingglass"',
-                        'HermeyIconButton("sidebar.left"'):
+        for control in ('DuneIconButton("magnifyingglass"',
+                        'DuneIconButton("sidebar.left"'):
             start = self.floor.index(control)
             self.assertIn("size: .bar", self.floor[start:start + 260], control)
         self.assertEqual(self.floor.count("size: .bar"), 3)

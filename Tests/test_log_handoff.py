@@ -18,9 +18,9 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-LOG = (ROOT / "Sources" / "HermeyUI" / "ClientLogView.swift").read_text(encoding="utf-8")
+LOG = (ROOT / "Sources" / "DuneUI" / "ClientLogView.swift").read_text(encoding="utf-8")
 # The model the sheet draws from: the four copy scopes and the words they are offered in.
-MODEL = (ROOT / "Sources" / "HermesKit" / "ClientLog.swift").read_text(encoding="utf-8")
+MODEL = (ROOT / "Sources" / "DuneKit" / "ClientLog.swift").read_text(encoding="utf-8")
 
 # The sheet's body: everything above the toolbar declaration. A control that appears down here is
 # rendered by the content; one that appears below it is at the mercy of the sheet's toolbar.

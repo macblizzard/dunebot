@@ -17,8 +17,8 @@ import pathlib
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-CLIENT = (ROOT / "Sources" / "HermesKit" / "GatewayClientActor.swift").read_text()
-DECODER = (ROOT / "Sources" / "HermesKit" / "GatewayEventDecoder.swift").read_text()
+CLIENT = (ROOT / "Sources" / "DuneKit" / "GatewayClientActor.swift").read_text()
+DECODER = (ROOT / "Sources" / "DuneKit" / "GatewayEventDecoder.swift").read_text()
 
 
 class TheHistoryCallMatchesTheContract(unittest.TestCase):

@@ -5,33 +5,34 @@ and list the findings rather than just bot names", and a bot-to-bot exchange sho
 `Messaged <face> Aria` / `Message from <face> Cody` rather than a bare text prefix.
 
 These are source-shape tests. The host behaviour itself is covered by the Rust tests beside it in
-`hermeyd/src/search.rs` and `hermeyd/src/transfers.rs` (`cargo test` in `hermeyd/`).
+`dunebotd/src/search.rs` and `dunebotd/src/transfers.rs` (`cargo test` in `dunebotd/`).
 """
 
 from __future__ import annotations
 
 import unittest
 from pathlib import Path
+from _daemon import DAEMON
 
 ROOT = Path(__file__).resolve().parents[1]
-PAIR = (ROOT / "Sources" / "HermeyUI" / "BotPairSheet.swift").read_text(encoding="utf-8")
-IOS_SCREEN = (ROOT / "Apps" / "HermesMobile" / "Views" / "ConversationScreen.swift").read_text(encoding="utf-8")
-MAC_SCROLL = (ROOT / "Apps" / "HermesMac" / "Conversation" / "TranscriptScroll.swift").read_text(encoding="utf-8")
-# The host service is the Rust crate in `hermeyd/` now.
-BRIDGE = ROOT / "hermeyd" / "src"
+PAIR = (ROOT / "Sources" / "DuneUI" / "BotPairSheet.swift").read_text(encoding="utf-8")
+IOS_SCREEN = (ROOT / "Apps" / "DuneMobile" / "Views" / "ConversationScreen.swift").read_text(encoding="utf-8")
+MAC_SCROLL = (ROOT / "Apps" / "DuneMac" / "Conversation" / "TranscriptScroll.swift").read_text(encoding="utf-8")
+# The host service is the Rust crate in `dunebotd/` now.
+BRIDGE = DAEMON / "src"
 SEARCH = (BRIDGE / "search.rs").read_text(encoding="utf-8")
 TRANSFERS = (BRIDGE / "transfers.rs").read_text(encoding="utf-8")
 MESSAGE = (BRIDGE / "bot_message.rs").read_text(encoding="utf-8")
 APP_PY = (BRIDGE / "main.rs").read_text(encoding="utf-8")
 
-KIT_SEARCH = (ROOT / "Sources" / "HermesKit" / "BotSearch.swift").read_text(encoding="utf-8")
-POINTER = (ROOT / "Sources" / "HermesKit" / "EndlessSessionPointer.swift").read_text(encoding="utf-8")
-MODEL = (ROOT / "Sources" / "HermesAppKit" / "AppModel.swift").read_text(encoding="utf-8")
-IOS_LIST = (ROOT / "Apps" / "HermesMobile" / "Views" / "BotListScreen.swift").read_text(encoding="utf-8")
-IOS_ROW = (ROOT / "Apps" / "HermesMobile" / "Views" / "MobileTranscript.swift").read_text(encoding="utf-8")
-MAC_LIST = (ROOT / "Apps" / "HermesMac" / "Sidebar" / "SidebarBotList.swift").read_text(encoding="utf-8")
-MAC_VIEW = (ROOT / "Apps" / "HermesMac" / "Sidebar" / "BotSidebarView.swift").read_text(encoding="utf-8")
-MAC_ROW = (ROOT / "Apps" / "HermesMac" / "Conversation" / "TranscriptRowView.swift").read_text(encoding="utf-8")
+KIT_SEARCH = (ROOT / "Sources" / "DuneKit" / "BotSearch.swift").read_text(encoding="utf-8")
+POINTER = (ROOT / "Sources" / "DuneKit" / "EndlessSessionPointer.swift").read_text(encoding="utf-8")
+MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
+IOS_LIST = (ROOT / "Apps" / "DuneMobile" / "Views" / "BotListScreen.swift").read_text(encoding="utf-8")
+IOS_ROW = (ROOT / "Apps" / "DuneMobile" / "Views" / "MobileTranscript.swift").read_text(encoding="utf-8")
+MAC_LIST = (ROOT / "Apps" / "DuneMac" / "Sidebar" / "SidebarBotList.swift").read_text(encoding="utf-8")
+MAC_VIEW = (ROOT / "Apps" / "DuneMac" / "Sidebar" / "BotSidebarView.swift").read_text(encoding="utf-8")
+MAC_ROW = (ROOT / "Apps" / "DuneMac" / "Conversation" / "TranscriptRowView.swift").read_text(encoding="utf-8")
 
 
 class TheRelayStampIsAHeader(unittest.TestCase):
@@ -51,7 +52,7 @@ class TheRelayStampIsAHeader(unittest.TestCase):
 
 class TheHostSearchesTranscripts(unittest.TestCase):
     def test_the_route_exists_and_is_mounted(self) -> None:
-        # Retargeted from `hermes_bridge/bot_search.py` (deleted with the Python bridge).
+        # Retargeted from `dune_bridge/bot_search.py` (deleted with the Python bridge).
         self.assertIn('"/v1/search"', APP_PY)
         self.assertIn("search::search", APP_PY)
         self.assertIn("pub async fn search(", SEARCH)
@@ -78,8 +79,8 @@ class TheAppsAskForFindings(unittest.TestCase):
     def test_the_client_has_the_two_verbs(self) -> None:
         for token in ("func searchTranscripts", "func botTransfers"):
             self.assertIn(token, POINTER)
-            self.assertIn(token, (ROOT / "Sources" / "HermesKit" / "GatewayClient.swift").read_text(encoding="utf-8"))
-            self.assertIn(token, (ROOT / "Sources" / "HermesKit" / "GatewayClientActor.swift").read_text(encoding="utf-8"))
+            self.assertIn(token, (ROOT / "Sources" / "DuneKit" / "GatewayClient.swift").read_text(encoding="utf-8"))
+            self.assertIn(token, (ROOT / "Sources" / "DuneKit" / "GatewayClientActor.swift").read_text(encoding="utf-8"))
 
     def test_a_typed_query_is_percent_encoded(self) -> None:
         self.assertIn("addingPercentEncoding(withAllowedCharacters: .alphanumerics)", POINTER)
@@ -107,13 +108,13 @@ class TheAppsAskForFindings(unittest.TestCase):
 class TheMacPanelSearchesEveryConversation(unittest.TestCase):
     """The desktop's one field: findings above the bots, one keyboard walking both.
 
-    The rules themselves are held by `Tests/HermesAppKitTests/SidebarSearchTests` — ordering,
+    The rules themselves are held by `Tests/DuneAppKitTests/SidebarSearchTests` — ordering,
     the cursor, and the state machine. These contracts are about the wiring: that the view uses
     that type rather than a second copy of the rules, and that the states the user reads exist.
     """
 
     def test_the_rules_live_in_one_tested_type(self) -> None:
-        source = (ROOT / "Sources" / "HermesAppKit" / "SidebarSearch.swift").read_text(encoding="utf-8")
+        source = (ROOT / "Sources" / "DuneAppKit" / "SidebarSearch.swift").read_text(encoding="utf-8")
         self.assertIn("public enum SidebarSearchPhase", source)
         self.assertIn("public struct SidebarSearchSelection", source)
         self.assertIn("public static func rows(hits: [BotSearchHit], botIDs: [String])", source)
@@ -159,19 +160,19 @@ class TheMacPanelSearchesEveryConversation(unittest.TestCase):
         self.assertIn("searchSelection.opening", MAC_VIEW)
         self.assertIn("highlighted: searchSelection.highlighted", MAC_VIEW)
         # The field really delivers those keys; a closure nobody calls is not a shortcut.
-        field = (ROOT / "Apps" / "HermesMac" / "Views" / "MacSidebarSearchField.swift").read_text(encoding="utf-8")
+        field = (ROOT / "Apps" / "DuneMac" / "Views" / "MacSidebarSearchField.swift").read_text(encoding="utf-8")
         for key in (".onKeyPress(.upArrow)", ".onKeyPress(.downArrow)", ".onKeyPress(.escape)", ".onSubmit"):
             self.assertIn(key, field)
 
     def test_a_finding_opens_the_bot_then_the_phrase(self) -> None:
-        store = (ROOT / "Apps" / "HermesMac" / "Workspace" / "WorkspaceStore.swift").read_text(encoding="utf-8")
+        store = (ROOT / "Apps" / "DuneMac" / "Workspace" / "WorkspaceStore.swift").read_text(encoding="utf-8")
         self.assertIn("func openSearchHit(_ hit: BotSearchHit, query: String)", store)
         self.assertIn("selectBot(hit.profile)", store)
         # The wait is for the conversation, not for a guess at how long a resume takes.
         self.assertIn("while model.selectedSessionID == nil", store)
         # The bar is opened *with* the phrase, tied to the request it belongs to.
         self.assertIn("findSeedRequest = findRequest + 1", store)
-        scroll = (ROOT / "Apps" / "HermesMac" / "Conversation" / "TranscriptScroll.swift").read_text(encoding="utf-8")
+        scroll = (ROOT / "Apps" / "DuneMac" / "Conversation" / "TranscriptScroll.swift").read_text(encoding="utf-8")
         # The phrase is applied once, by `pendingSeed`, and retired so a later ⌘F does not replay it.
         self.assertIn("guard findSeedRequest == findRequest, findSeedRequest != appliedSeedRequest", scroll)
         self.assertIn("search.query = seed", scroll)

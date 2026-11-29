@@ -4,7 +4,7 @@ Reported 2026-11-25, twice. The first report — "the + button on desktop doesnt
 effect, and sometimes click doesnt take" — was answered with two changes:
 
 * the ＋ was the one control in the row built by hand, and the one with **no hover treatment at
-  all**, while the bell beside it gets `hoverFill` from `HermeyIconButton`;
+  all**, while the bell beside it gets `hoverFill` from `DuneIconButton`;
 * the title-bar band behind the row was a single full-width `TitlebarDragArea()`, an AppKit `NSView`
   whose `mouseDown` takes the press and runs the window's drag loop. A band drawn *under* a control
   is a band that can eat that control's click.
@@ -32,12 +32,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-MAC = (ROOT / "Apps" / "HermesMac" / "Sidebar" / "BotSidebarView.swift").read_text(encoding="utf-8")
-IOS = (ROOT / "Apps" / "HermesMobile" / "Views" / "BotListScreen.swift").read_text(encoding="utf-8")
-CONTROLS = (ROOT / "Sources" / "HermeyUI" / "Controls.swift").read_text(encoding="utf-8")
-COMPONENTS = (ROOT / "Sources" / "HermeyUI" / "Components.swift").read_text(encoding="utf-8")
-DRAG = (ROOT / "Apps" / "HermesMac" / "Support" / "TitlebarDragArea.swift").read_text(encoding="utf-8")
-REPORTER = (ROOT / "Apps" / "HermesMac" / "Support" / "HoverReporter.swift").read_text(encoding="utf-8")
+MAC = (ROOT / "Apps" / "DuneMac" / "Sidebar" / "BotSidebarView.swift").read_text(encoding="utf-8")
+IOS = (ROOT / "Apps" / "DuneMobile" / "Views" / "BotListScreen.swift").read_text(encoding="utf-8")
+CONTROLS = (ROOT / "Sources" / "DuneUI" / "Controls.swift").read_text(encoding="utf-8")
+COMPONENTS = (ROOT / "Sources" / "DuneUI" / "Components.swift").read_text(encoding="utf-8")
+DRAG = (ROOT / "Apps" / "DuneMac" / "Support" / "TitlebarDragArea.swift").read_text(encoding="utf-8")
+REPORTER = (ROOT / "Apps" / "DuneMac" / "Support" / "HoverReporter.swift").read_text(encoding="utf-8")
 
 # The band's height, written the same way the row's is: the traffic-light strip, a 30 pt icon row,
 # and `barInset` above and below it.
@@ -163,7 +163,7 @@ class ThePlusAndTheBellAreTheSameFamily(unittest.TestCase):
         self.bell = block(MAC, "private var notificationsButton: some View {", "    // MARK: Floor")
 
     def test_the_bell_brightens_its_fill(self) -> None:
-        self.assertIn('HermeyIconButton("bell"', self.bell)
+        self.assertIn('DuneIconButton("bell"', self.bell)
         self.assertIn(".hoverFill(rest: .clear, hover: Tokens.controlHover", CONTROLS)
         self.assertIn(".onHoverCompat { hovering = $0 }", COMPONENTS,
                       "hover is one implementation (`HoverFill`), not a second copy per control")
@@ -211,7 +211,7 @@ class TheTitleBarBandCannotReachAControl(unittest.TestCase):
     def test_no_control_is_drawn_inside_the_catcher(self) -> None:
         # The band is one `HStack(spacing: 0)` of a drag area and a hole. A control inside it would
         # be a control whose press the drag view's `mouseDown` can take first.
-        for control in ("notificationsButton", "addMenu", "HermeyIconButton", "Menu {"):
+        for control in ("notificationsButton", "addMenu", "DuneIconButton", "Menu {"):
             self.assertNotIn(control, self.band, f"{control} is inside the title-bar band")
 
     def test_the_keep_out_is_measured_not_typed(self) -> None:
@@ -255,7 +255,7 @@ class TheClickBoxIsTheDrawnBox(unittest.TestCase):
 
     def test_the_bell_is_the_same_box(self) -> None:
         # The reference: 30 pt frame, hover fill, then a rectangular content shape — in that order.
-        icon = CONTROLS.split("public struct HermeyIconButton", 1)[1]
+        icon = CONTROLS.split("public struct DuneIconButton", 1)[1]
         body = block(icon, "public var body: some View {", "/// An inline text action")
         frame = body.index(".frame(width: side, height: side)")
         hover = body.index(".hoverFill(rest: .clear, hover: Tokens.controlHover")
@@ -276,7 +276,7 @@ class EveryControlInTheRowHovers(unittest.TestCase):
             with self.subTest(control=name):
                 # Either the shared glyph button (which carries `hoverFill` itself) or the
                 # tracking-area reporter. Nothing in this row is allowed to have neither.
-                self.assertTrue("HermeyIconButton(" in source or "HoverReporter" in source,
+                self.assertTrue("DuneIconButton(" in source or "HoverReporter" in source,
                                 f"{name} has no hover treatment")
 
     def test_the_hover_is_on_the_control_and_covers_the_click_box(self) -> None:
@@ -346,12 +346,12 @@ class TheComposerStillOffersBothDoors(unittest.TestCase):
     """
 
     def test_the_menu_has_a_photos_entry_and_a_files_entry(self):
-        menu = (ROOT / "Apps" / "HermesMac" / "Conversation" / "MacAttachmentMenu.swift")
+        menu = (ROOT / "Apps" / "DuneMac" / "Conversation" / "MacAttachmentMenu.swift")
         self.assertTrue(menu.exists(), "the two-entry attach menu is gone again")
         src = menu.read_text(encoding="utf-8")
         self.assertIn("Photos", src)
         self.assertIn("Files", src)
 
     def test_the_single_panel_is_gone(self):
-        picker = ROOT / "Apps" / "HermesMac" / "Conversation" / "MacComposerPicker.swift"
+        picker = ROOT / "Apps" / "DuneMac" / "Conversation" / "MacComposerPicker.swift"
         self.assertFalse(picker.exists(), "the single-panel picker is back; the menu is what he asked for")

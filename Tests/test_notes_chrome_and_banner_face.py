@@ -12,8 +12,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-NOTES = (ROOT / "Sources" / "HermeyUI" / "BotNotesSheet.swift").read_text(encoding="utf-8")
-FACE_CACHE = (ROOT / "Apps" / "HermesMac" / "Support" / "MacFaceCache.swift").read_text(encoding="utf-8")
+NOTES = (ROOT / "Sources" / "DuneUI" / "BotNotesSheet.swift").read_text(encoding="utf-8")
+FACE_CACHE = (ROOT / "Apps" / "DuneMac" / "Support" / "MacFaceCache.swift").read_text(encoding="utf-8")
 
 
 class TheNotesSheetDressesLikeItsNeighbours(unittest.TestCase):

@@ -12,12 +12,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-KIT = ROOT / "Sources" / "HermesKit" / "GatewayClient.swift"
-ACTOR = ROOT / "Sources" / "HermesKit" / "GatewayClientActor.swift"
-MODEL = ROOT / "Sources" / "HermesAppKit" / "AppModel.swift"
-SHEET = ROOT / "Apps" / "HermesMobile" / "Views" / "BotToolsSheet.swift"
-SCREEN = ROOT / "Apps" / "HermesMobile" / "Views" / "ConversationScreen.swift"
-DRAWER = ROOT / "Apps" / "HermesMobile" / "Views" / "ConversationDrawer.swift"
+KIT = ROOT / "Sources" / "DuneKit" / "GatewayClient.swift"
+ACTOR = ROOT / "Sources" / "DuneKit" / "GatewayClientActor.swift"
+MODEL = ROOT / "Sources" / "DuneAppKit" / "AppModel.swift"
+SHEET = ROOT / "Apps" / "DuneMobile" / "Views" / "BotToolsSheet.swift"
+SCREEN = ROOT / "Apps" / "DuneMobile" / "Views" / "ConversationScreen.swift"
+DRAWER = ROOT / "Apps" / "DuneMobile" / "Views" / "ConversationDrawer.swift"
 
 
 def read(path: Path) -> str:

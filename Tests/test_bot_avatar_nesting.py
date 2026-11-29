@@ -10,7 +10,7 @@ import re
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-SOURCE = (ROOT / "Sources" / "HermeyUI" / "BotAvatarMotion.swift").read_text()
+SOURCE = (ROOT / "Sources" / "DuneUI" / "BotAvatarMotion.swift").read_text()
 
 
 def depths(text: str) -> dict[str, int]:

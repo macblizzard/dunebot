@@ -11,12 +11,12 @@ from pathlib import Path
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-MODEL = (ROOT / "Sources" / "HermesAppKit" / "AppModel.swift").read_text(encoding="utf-8")
-CARD = (ROOT / "Sources" / "HermeyUI" / "ApprovalCard.swift").read_text(encoding="utf-8")
-MOBILE_APPROVAL = (ROOT / "Apps" / "HermesMobile" / "Views" / "MobileApproval.swift").read_text(encoding="utf-8")
-MAC_APPROVAL = (ROOT / "Apps" / "HermesMac" / "Conversation" / "ApprovalRequestView.swift").read_text(encoding="utf-8")
-MAC_STORE = (ROOT / "Apps" / "HermesMac" / "Workspace" / "WorkspaceStore.swift").read_text(encoding="utf-8")
-LANGUAGE = (ROOT / "Sources" / "HermeyUI" / "SheetLanguage.swift").read_text(encoding="utf-8")
+MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
+CARD = (ROOT / "Sources" / "DuneUI" / "ApprovalCard.swift").read_text(encoding="utf-8")
+MOBILE_APPROVAL = (ROOT / "Apps" / "DuneMobile" / "Views" / "MobileApproval.swift").read_text(encoding="utf-8")
+MAC_APPROVAL = (ROOT / "Apps" / "DuneMac" / "Conversation" / "ApprovalRequestView.swift").read_text(encoding="utf-8")
+MAC_STORE = (ROOT / "Apps" / "DuneMac" / "Workspace" / "WorkspaceStore.swift").read_text(encoding="utf-8")
+LANGUAGE = (ROOT / "Sources" / "DuneUI" / "SheetLanguage.swift").read_text(encoding="utf-8")
 
 
 class AllowAlwaysIsARealAnswer(unittest.TestCase):
@@ -61,19 +61,19 @@ class EverySheetCanBeSwipedAway(unittest.TestCase):
 
     def test_no_sheet_refuses_the_gesture(self) -> None:
         offenders = []
-        for app in ("HermesMobile", "HermesMac"):
+        for app in ("DuneMobile", "DuneMac"):
             for path in (ROOT / "Apps" / app).rglob("*.swift"):
                 if "interactiveDismissDisabled" in path.read_text(encoding="utf-8"):
                     offenders.append(f"{app}/{path.name}")
-        for path in (ROOT / "Sources" / "HermeyUI").rglob("*.swift"):
+        for path in (ROOT / "Sources" / "DuneUI").rglob("*.swift"):
             if "interactiveDismissDisabled" in path.read_text(encoding="utf-8"):
-                offenders.append(f"HermeyUI/{path.name}")
+                offenders.append(f"DuneUI/{path.name}")
         self.assertEqual(offenders, [], "a sheet that refuses the drag is the report: some close, some do not")
 
     def test_the_two_full_screen_surfaces_are_covers_not_sheets(self) -> None:
         # Named so a future reader knows they are deliberate: the bot's computer (a live VNC surface)
         # and a group chat. They have their own way back; they are not modal sheets.
-        mobile = (ROOT / "Apps" / "HermesMobile" / "Views" / "ConversationScreen.swift").read_text(encoding="utf-8")
-        listing = (ROOT / "Apps" / "HermesMobile" / "Views" / "BotListScreen.swift").read_text(encoding="utf-8")
+        mobile = (ROOT / "Apps" / "DuneMobile" / "Views" / "ConversationScreen.swift").read_text(encoding="utf-8")
+        listing = (ROOT / "Apps" / "DuneMobile" / "Views" / "BotListScreen.swift").read_text(encoding="utf-8")
         self.assertIn(".fullScreenCover(isPresented: $showComputer)", mobile)
         self.assertIn(".fullScreenCover(item: $openRoom)", listing)

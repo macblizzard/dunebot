@@ -13,15 +13,15 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MODEL = (ROOT / "Sources" / "HermesAppKit" / "AppModel.swift").read_text(encoding="utf-8")
-POLICY = (ROOT / "Sources" / "HermesAppKit" / "ReplyNotifications.swift").read_text(encoding="utf-8")
-MAC_NOTIFIER = (ROOT / "Apps" / "HermesMac" / "Support" / "ReplyNotifier.swift").read_text(encoding="utf-8")
-MAC_ROOT = (ROOT / "Apps" / "HermesMac" / "Workspace" / "WorkspaceRoot.swift").read_text(encoding="utf-8")
-MAC_SETTINGS = (ROOT / "Apps" / "HermesMac" / "Views" / "NotificationsSettingsTab.swift").read_text(encoding="utf-8")
-IOS_NOTIFIER = (ROOT / "Apps" / "HermesMobile" / "App" / "ReplyNotifications.swift").read_text(encoding="utf-8")
-IOS_APP = (ROOT / "Apps" / "HermesMobile" / "HermesMobileApp.swift").read_text(encoding="utf-8")
-IOS_ENV = (ROOT / "Apps" / "HermesMobile" / "App" / "AppEnvironment.swift").read_text(encoding="utf-8")
-IOS_SETTINGS = (ROOT / "Apps" / "HermesMobile" / "Views" / "SettingsScreen.swift").read_text(encoding="utf-8")
+MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
+POLICY = (ROOT / "Sources" / "DuneAppKit" / "ReplyNotifications.swift").read_text(encoding="utf-8")
+MAC_NOTIFIER = (ROOT / "Apps" / "DuneMac" / "Support" / "ReplyNotifier.swift").read_text(encoding="utf-8")
+MAC_ROOT = (ROOT / "Apps" / "DuneMac" / "Workspace" / "WorkspaceRoot.swift").read_text(encoding="utf-8")
+MAC_SETTINGS = (ROOT / "Apps" / "DuneMac" / "Views" / "NotificationsSettingsTab.swift").read_text(encoding="utf-8")
+IOS_NOTIFIER = (ROOT / "Apps" / "DuneMobile" / "App" / "ReplyNotifications.swift").read_text(encoding="utf-8")
+IOS_APP = (ROOT / "Apps" / "DuneMobile" / "DuneMobileApp.swift").read_text(encoding="utf-8")
+IOS_ENV = (ROOT / "Apps" / "DuneMobile" / "App" / "AppEnvironment.swift").read_text(encoding="utf-8")
+IOS_SETTINGS = (ROOT / "Apps" / "DuneMobile" / "Views" / "SettingsScreen.swift").read_text(encoding="utf-8")
 PROJECT = (ROOT / "project.yml").read_text(encoding="utf-8")
 
 
@@ -56,7 +56,7 @@ class TheDecisionLivesInOnePlace(unittest.TestCase):
         # `AppModel` owns the clock. A view that keeps its own preview sweep (the conversation
         # screen did, to keep its rooms badge fresh) doubles the poll rate for as long as a chat is
         # open — invisible in tests, a battery line item on a phone.
-        conversation = (ROOT / "Apps/HermesMobile/Views/ConversationScreen.swift").read_text()
+        conversation = (ROOT / "Apps/DuneMobile/Views/ConversationScreen.swift").read_text()
         self.assertNotIn("loadBotPreviews", conversation)
         self.assertIn("refreshRooms()", conversation)
 
@@ -118,11 +118,11 @@ class ThePhoneDelivers(unittest.TestCase):
         # *something* arrived, and the numeric capsule on the avatar says *how much*. A restyle
         # replaced both with one static dot ("the count lives in the app badge"), which the user
         # cannot read with the app open — reported 2026-11-14 as "no unread count badges".
-        row = (ROOT / "Apps/HermesMobile/Views/BotListScreen.swift").read_text(encoding="utf-8")
+        row = (ROOT / "Apps/DuneMobile/Views/BotListScreen.swift").read_text(encoding="utf-8")
         self.assertIn("UnreadBadge(count: model.unreadCount(bot.id)", row)
         self.assertIn("UnreadBeacon(diameter: 8)", row)
         # Same rule on the Mac's roster: one instruction, two shells, or the apps drift.
-        mac = (ROOT / "Apps/HermesMac/Sidebar/SidebarBotList.swift").read_text(encoding="utf-8")
+        mac = (ROOT / "Apps/DuneMac/Sidebar/SidebarBotList.swift").read_text(encoding="utf-8")
         self.assertIn("UnreadBadge(count: model.unreadCount(bot.id)", mac)
         self.assertIn("UnreadBeacon(diameter: 7)", mac)
 
@@ -166,7 +166,7 @@ class ThePhoneDelivers(unittest.TestCase):
 
     def test_the_background_refresh_is_registered_before_launch_returns(self) -> None:
         self.assertIn("ReplyBackgroundRefresh.register()", IOS_APP)
-        init = IOS_APP.split("struct HermesMobileApp: App {", 1)[1].split("var body", 1)[0]
+        init = IOS_APP.split("struct DuneMobileApp: App {", 1)[1].split("var body", 1)[0]
         self.assertIn("ReplyBackgroundRefresh.register()", init,
                       "registration after launch is refused, and the app never wakes")
 
@@ -180,9 +180,9 @@ class ThePhoneDelivers(unittest.TestCase):
 
     def test_only_the_announced_marks_are_written_by_the_refresh(self) -> None:
         # Writing `lastRead` from a background refresh would mark messages read that nobody read.
-        self.assertIn("hermey.notified.", IOS_NOTIFIER)
+        self.assertIn("dunebot.notified.", IOS_NOTIFIER)
         self.assertIn("persistNotified", IOS_NOTIFIER)
-        self.assertNotIn('set(marks, forKey: "hermey.lastRead.', IOS_NOTIFIER)
+        self.assertNotIn('set(marks, forKey: "dunebot.lastRead.', IOS_NOTIFIER)
 
     def test_the_sink_and_the_tap_are_wired(self) -> None:
         self.assertIn("model.replyNotificationSink = { note in", IOS_ENV)

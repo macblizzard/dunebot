@@ -27,7 +27,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-AVATAR = ROOT / "Sources" / "HermeyUI" / "OpenBotAvatar"
+AVATAR = ROOT / "Sources" / "DuneUI" / "OpenBotAvatar"
 STATE = AVATAR / "OpenBotAvatarState.swift"
 RENDERER = AVATAR / "OpenBotAvatarRenderer.swift"
 PAINT = AVATAR / "OpenBotAvatarMaterialPaint.swift"
@@ -36,8 +36,8 @@ EYES = AVATAR / "OpenBotAvatarEyes.swift"
 RIBBONS = AVATAR / "OpenBotAvatarRibbons.swift"
 DEFINITIONS = AVATAR / "OpenBotAvatarStateDefinition.swift"
 VIEW = AVATAR / "OpenBotAvatarView.swift"
-BOT_AVATAR_VIEW = ROOT / "Sources" / "HermeyUI" / "BotAvatarView.swift"
-PET = ROOT / "Apps" / "HermesMac" / "Pets" / "PetView.swift"
+BOT_AVATAR_VIEW = ROOT / "Sources" / "DuneUI" / "BotAvatarView.swift"
+PET = ROOT / "Apps" / "DuneMac" / "Pets" / "PetView.swift"
 
 STATES = ["idle", "thinking", "reading", "working", "computer", "waiting", "blocked", "done"]
 

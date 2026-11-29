@@ -11,9 +11,9 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-ROW = (ROOT / "Sources" / "HermeyUI" / "QuickReactionRow.swift").read_text(encoding="utf-8")
-MAC = (ROOT / "Apps" / "HermesMac" / "Conversation" / "TranscriptRowView.swift").read_text(encoding="utf-8")
-IOS = (ROOT / "Apps" / "HermesMobile" / "Views" / "MobileTranscript.swift").read_text(encoding="utf-8")
+ROW = (ROOT / "Sources" / "DuneUI" / "QuickReactionRow.swift").read_text(encoding="utf-8")
+MAC = (ROOT / "Apps" / "DuneMac" / "Conversation" / "TranscriptRowView.swift").read_text(encoding="utf-8")
+IOS = (ROOT / "Apps" / "DuneMobile" / "Views" / "MobileTranscript.swift").read_text(encoding="utf-8")
 
 
 class QuickReactions(unittest.TestCase):

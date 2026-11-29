@@ -28,9 +28,10 @@ from __future__ import annotations
 import re
 import unittest
 from pathlib import Path
+from _daemon import DAEMON
 
 ROOT = Path(__file__).resolve().parents[1]
-UI = ROOT / "Sources" / "HermeyUI"
+UI = ROOT / "Sources" / "DuneUI"
 AVATAR = UI / "OpenBotAvatar"
 
 MATERIAL = AVATAR / "BotAvatarMaterial.swift"
@@ -42,12 +43,12 @@ EDITOR = AVATAR / "OpenBotAvatarEditor.swift"
 LIBRARY = UI / "BotAvatarLibrary.swift"
 BOT_AVATAR_VIEW = UI / "BotAvatarView.swift"
 
-MAC_PICKER = ROOT / "Apps" / "HermesMac" / "Views" / "MacBotIconPicker.swift"
-IOS_PICKER = ROOT / "Apps" / "HermesMobile" / "Views" / "BotIconPicker.swift"
-MAC_PET = ROOT / "Apps" / "HermesMac" / "Pets" / "PetView.swift"
+MAC_PICKER = ROOT / "Apps" / "DuneMac" / "Views" / "MacBotIconPicker.swift"
+IOS_PICKER = ROOT / "Apps" / "DuneMobile" / "Views" / "BotIconPicker.swift"
+MAC_PET = ROOT / "Apps" / "DuneMac" / "Pets" / "PetView.swift"
 
-RUST_AVATAR = ROOT / "hermeyd" / "src" / "bot_avatar.rs"
-RUST_ROUTES = ROOT / "hermeyd" / "src" / "bridge_routes.rs"
+RUST_AVATAR = DAEMON / "src" / "bot_avatar.rs"
+RUST_ROUTES = DAEMON / "src" / "bridge_routes.rs"
 
 PRESETS = AVATAR / "OpenBotAvatarPresets.swift"
 RANDOM = AVATAR / "OpenBotAvatarRandom.swift"

@@ -34,7 +34,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-UI = ROOT / "Sources" / "HermeyUI"
+UI = ROOT / "Sources" / "DuneUI"
 AVATAR = UI / "OpenBotAvatar"
 
 BOT_AVATAR_VIEW = UI / "BotAvatarView.swift"
@@ -42,8 +42,8 @@ EDITOR = AVATAR / "OpenBotAvatarEditor.swift"
 PRESETS = AVATAR / "OpenBotAvatarPresets.swift"
 RANDOM = AVATAR / "OpenBotAvatarRandom.swift"
 
-MAC_SHEET = ROOT / "Apps" / "HermesMac" / "Views" / "MacBotSettingsSheet.swift"
-PHONE_SCREEN = ROOT / "Apps" / "HermesMobile" / "Views" / "BotModelSettingsScreen.swift"
+MAC_SHEET = ROOT / "Apps" / "DuneMac" / "Views" / "MacBotSettingsSheet.swift"
+PHONE_SCREEN = ROOT / "Apps" / "DuneMobile" / "Views" / "BotModelSettingsScreen.swift"
 
 
 def read(path: Path) -> str:

@@ -18,12 +18,12 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SHEET = (ROOT / "Apps" / "HermesMac" / "Views" / "MacModelSheet.swift").read_text(encoding="utf-8")
-DOOR = (ROOT / "Apps" / "HermesMobile" / "Views" / "BotSettingsDoor.swift").read_text(encoding="utf-8")
-LIST = (ROOT / "Apps" / "HermesMobile" / "Views" / "BotListScreen.swift").read_text(encoding="utf-8")
-CHAT = (ROOT / "Apps" / "HermesMobile" / "Views" / "ConversationScreen.swift").read_text(encoding="utf-8")
-SETTINGS = (ROOT / "Sources" / "HermesKit" / "BotModelSettings.swift").read_text(encoding="utf-8")
-CLIENT = (ROOT / "Sources" / "HermesKit" / "EndlessSessionPointer.swift").read_text(encoding="utf-8")
+SHEET = (ROOT / "Apps" / "DuneMac" / "Views" / "MacModelSheet.swift").read_text(encoding="utf-8")
+DOOR = (ROOT / "Apps" / "DuneMobile" / "Views" / "BotSettingsDoor.swift").read_text(encoding="utf-8")
+LIST = (ROOT / "Apps" / "DuneMobile" / "Views" / "BotListScreen.swift").read_text(encoding="utf-8")
+CHAT = (ROOT / "Apps" / "DuneMobile" / "Views" / "ConversationScreen.swift").read_text(encoding="utf-8")
+SETTINGS = (ROOT / "Sources" / "DuneKit" / "BotModelSettings.swift").read_text(encoding="utf-8")
+CLIENT = (ROOT / "Sources" / "DuneKit" / "EndlessSessionPointer.swift").read_text(encoding="utf-8")
 
 
 class TheModelSheetIsThreeColumns(unittest.TestCase):
@@ -108,7 +108,7 @@ class ThePhoneHasOneSettingsDoor(unittest.TestCase):
         # The route existed and the sheet called it, but `GatewayClientActor` — what AppModel actually
         # holds — never forwarded, so the protocol's refusal was what the sheet got: "This host's bridge
         # does not support managing bots. Update the bridge on the host." (reported 2026-11-17, 536).
-        actor = (ROOT / "Sources" / "HermesKit" / "GatewayClientActor.swift").read_text(encoding="utf-8")
+        actor = (ROOT / "Sources" / "DuneKit" / "GatewayClientActor.swift").read_text(encoding="utf-8")
         self.assertIn("public func modelSettings(_ profile: String) async throws -> BotModelSettings", actor)
         self.assertIn("return try await sessionPointer.modelSettings(profile)", actor)
         self.assertIn("public func setModelSettings(_ profile: String, effort: String?,", actor)
@@ -124,9 +124,9 @@ class ThePhoneHasTheDesktopsModelSheet(unittest.TestCase):
     """Asked for 2026-11-17: "remove the model selection from edit menu on mobile and make it just like
     the desktop in the bot menu sidebar with all the same options like the desktop version"."""
 
-    SHEET = (ROOT / "Apps" / "HermesMobile" / "Views" / "BotModelSheet.swift").read_text(encoding="utf-8")
-    DRAWER = (ROOT / "Apps" / "HermesMobile" / "Views" / "ConversationDrawer.swift").read_text(encoding="utf-8")
-    EDIT = (ROOT / "Apps" / "HermesMobile" / "Views" / "BotModelSettingsScreen.swift").read_text(encoding="utf-8")
+    SHEET = (ROOT / "Apps" / "DuneMobile" / "Views" / "BotModelSheet.swift").read_text(encoding="utf-8")
+    DRAWER = (ROOT / "Apps" / "DuneMobile" / "Views" / "ConversationDrawer.swift").read_text(encoding="utf-8")
+    EDIT = (ROOT / "Apps" / "DuneMobile" / "Views" / "BotModelSettingsScreen.swift").read_text(encoding="utf-8")
 
     def testTheDrawerHasAModelRow(self) -> None:
         self.assertIn("let onModel: () -> Void", self.DRAWER)

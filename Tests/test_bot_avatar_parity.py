@@ -24,20 +24,20 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-UI = ROOT / "Sources" / "HermeyUI"
-KIT = ROOT / "Sources" / "HermesKit"
+UI = ROOT / "Sources" / "DuneUI"
+KIT = ROOT / "Sources" / "DuneKit"
 SHAPES = UI / "BotAvatarShape.swift"
 GEOMETRY = UI / "BotAvatarGeometry.swift"
 PALETTE = UI / "BotAvatarPalette.swift"
 IDENTITY = UI / "BotAvatarIdentity.swift"
-# The activity vocabulary lives in `HermesKit`: the wire layer reduces events to it and the
+# The activity vocabulary lives in `DuneKit`: the wire layer reduces events to it and the
 # design system draws it, so it cannot sit in either one alone.
 ACTIVITY = KIT / "BotAvatarActivity.swift"
 MOTION = UI / "BotAvatarMotion.swift"
 VIEW = UI / "BotAvatarView.swift"
 PACKAGE = ROOT / "Package.swift"
-PARITY_TESTS = ROOT / "Tests" / "HermeyUITests" / "BotAvatarParityTests.swift"
-RENDERING_TESTS = ROOT / "Tests" / "HermeyUITests" / "BotAvatarRenderingTests.swift"
+PARITY_TESTS = ROOT / "Tests" / "DuneUITests" / "BotAvatarParityTests.swift"
+RENDERING_TESTS = ROOT / "Tests" / "DuneUITests" / "BotAvatarRenderingTests.swift"
 
 # The reference checkout sits beside this repo by default, or wherever `RAKAZO_REF` points: the
 # parity pass is optional, so no one machine's absolute layout is baked into the tree.
@@ -76,7 +76,7 @@ EXPECTED_IDENTITIES = {
     "research": (1658572492, 350895717, "cyan", "#1CC3B0", 5),
     "nightly-build": (704378051, 524064326, "red", "#FF3E51", 6),
     "ops-bot": (3901881355, 1252198356, "cyan", "#1CC3B0", 4),
-    "Hermes": (229322211, 2136888634, "orange", "#FF781C", 2),
+    "Dunebot": (2160011616, 619954529, "violet", "#A97EFE", 1),
     "c0demo0001": (548618470, 2017030033, "green", "#00C972", 1),
     "\U0001F980-bot": (2452827075, 838774396, "red", "#FF3E51", 4),
 }
@@ -439,7 +439,7 @@ class TheMotionIsTheReferenceKeyframes(unittest.TestCase):
 
 class TheModuleFitsTheRepo(unittest.TestCase):
     def test_test_target_exists_for_the_design_system(self) -> None:
-        self.assertIn('name: "HermeyUITests", dependencies: ["HermeyUI"]', read(PACKAGE))
+        self.assertIn('name: "DuneUITests", dependencies: ["DuneUI"]', read(PACKAGE))
 
     def test_the_parity_tests_stay_off_device_runnable(self) -> None:
         source = read(PARITY_TESTS)
@@ -453,26 +453,26 @@ class TheModuleFitsTheRepo(unittest.TestCase):
         # The tripwire this file was written with ("nothing calls this yet") has fired: the view is
         # adopted, so what is pinned now is the *reverse* — no surface may keep a second face.
         surfaces = [
-            "Apps/HermesMobile/Views/BotListScreen.swift",
-            "Apps/HermesMobile/Views/ConversationScreen.swift",
-            "Apps/HermesMobile/Views/ConversationDrawer.swift",
-            "Apps/HermesMobile/Views/BotModelSettingsScreen.swift",
-            "Apps/HermesMac/Conversation/TranscriptRowView.swift",
-            "Apps/HermesMac/Conversation/ConversationHeader.swift",
-            "Apps/HermesMac/Workspace/MacBotPanel.swift",
-            "Apps/HermesMac/Sidebar/SidebarBotList.swift",
-            "Apps/HermesMac/Views/MacBotSettingsSheet.swift",
+            "Apps/DuneMobile/Views/BotListScreen.swift",
+            "Apps/DuneMobile/Views/ConversationScreen.swift",
+            "Apps/DuneMobile/Views/ConversationDrawer.swift",
+            "Apps/DuneMobile/Views/BotModelSettingsScreen.swift",
+            "Apps/DuneMac/Conversation/TranscriptRowView.swift",
+            "Apps/DuneMac/Conversation/ConversationHeader.swift",
+            "Apps/DuneMac/Workspace/MacBotPanel.swift",
+            "Apps/DuneMac/Sidebar/SidebarBotList.swift",
+            "Apps/DuneMac/Views/MacBotSettingsSheet.swift",
         ]
         for surface in surfaces:
             self.assertIn("BotAvatarView(", read(ROOT / surface), surface)
         # The Mac's push icon renders the same face offscreen — through `PushIcon`, which is the one
         # place a banner's picture is made, and which asks the bot's drawn avatar first.
-        root = read(ROOT / "Apps/HermesMac/Workspace/WorkspaceRoot.swift")
+        root = read(ROOT / "Apps/DuneMac/Workspace/WorkspaceRoot.swift")
         self.assertIn("PushIcon.png(for: id, avatar: store.botAvatars[id], color: store.botFaces[id]?.raw)",
                       root)
         # The transcript's own working row does not draw the face itself: it hands the bot to
         # `WorkingStatus`, which does — one drawing, two surfaces.
-        transcript = read(ROOT / "Apps/HermesMac/Conversation/TranscriptScroll.swift")
+        transcript = read(ROOT / "Apps/DuneMac/Conversation/TranscriptScroll.swift")
         self.assertIn("WorkingStatus(bot: bot, activity: activity, color: color)", transcript)
         self.assertIn("StreamingAssistantBubble(text: model.visibleStreamingText", transcript)
 

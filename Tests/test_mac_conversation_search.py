@@ -5,13 +5,13 @@ answered `No bots match "leak"`, while the conversation they meant to search was
 The desktop only ever filtered the roster; the phone already searched inside its conversation.
 
 These are source-shape contracts — *where* the bar lives, which matcher feeds it, and that the two
-searches cannot be confused. The behaviour itself is held by `Tests/HermesKitTests/`:
+searches cannot be confused. The behaviour itself is held by `Tests/DuneKitTests/`:
 
 * `ConversationSearchTests` — the matcher both platforms call (counts, folding, clamping);
 * `TranscriptSearchStateTests` — the Mac's glue around it (the three doors, Escape, the cursor,
   and the scroll position a search owns).
 
-`Tests/HermesMacUITests/HermesMacConversationUITests` drives the real bar on a Mac.
+`Tests/DuneMacUITests/DuneMacConversationUITests` drives the real bar on a Mac.
 """
 
 from __future__ import annotations
@@ -20,18 +20,18 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MAC = ROOT / "Apps" / "HermesMac"
+MAC = ROOT / "Apps" / "DuneMac"
 
 SCROLL = (MAC / "Conversation" / "TranscriptScroll.swift").read_text(encoding="utf-8")
-APP = (MAC / "HermesMacApp.swift").read_text(encoding="utf-8")
+APP = (MAC / "DuneMacApp.swift").read_text(encoding="utf-8")
 STORE = (MAC / "Workspace" / "WorkspaceStore.swift").read_text(encoding="utf-8")
 PANEL = (MAC / "Workspace" / "MacBotPanel.swift").read_text(encoding="utf-8")
 SIDEBAR = (MAC / "Sidebar" / "BotSidebarView.swift").read_text(encoding="utf-8")
 LIST = (MAC / "Sidebar" / "SidebarBotList.swift").read_text(encoding="utf-8")
 PROBE = (MAC / "Support" / "ScrollViewportProbe.swift").read_text(encoding="utf-8")
-IOS_SCREEN = (ROOT / "Apps" / "HermesMobile" / "Views" / "ConversationScreen.swift").read_text(encoding="utf-8")
-MATCHER = (ROOT / "Sources" / "HermesKit" / "ConversationSearch.swift").read_text(encoding="utf-8")
-STATE = (ROOT / "Sources" / "HermesKit" / "TranscriptSearchState.swift").read_text(encoding="utf-8")
+IOS_SCREEN = (ROOT / "Apps" / "DuneMobile" / "Views" / "ConversationScreen.swift").read_text(encoding="utf-8")
+MATCHER = (ROOT / "Sources" / "DuneKit" / "ConversationSearch.swift").read_text(encoding="utf-8")
+STATE = (ROOT / "Sources" / "DuneKit" / "TranscriptSearchState.swift").read_text(encoding="utf-8")
 
 
 def without_comments(source: str) -> str:
@@ -113,7 +113,7 @@ class TheThreeDoorsOpenTheSameBar(unittest.TestCase):
         menu = APP.split('CommandMenu("Conversation")', 1)[1]
         self.assertIn('Button("Find in Conversation…")', menu)
         # ⌘F comes from the registry row `chat.find` (see test_shortcuts_panel).
-        self.assertIn('.hermeyShortcut("chat.find", using: shortcuts)', menu)
+        self.assertIn('.duneShortcut("chat.find", using: shortcuts)', menu)
         self.assertIn("store.openFindInChat()", menu)
 
     def test_the_bot_panels_row_opens_it(self) -> None:

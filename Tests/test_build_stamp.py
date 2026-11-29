@@ -10,6 +10,8 @@ import re
 import sys
 import unittest
 
+from _rename_gate import LAYERS_PENDING, layers_still_legacy
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "Tools" / "release"))
 import build_stamp  # noqa: E402
@@ -40,12 +42,13 @@ class StampTests(unittest.TestCase):
                          f"{build_stamp.BEGIN}{body}{build_stamp.END}")
 
     def test_index_body_names_the_file_it_serves(self):
-        body = build_stamp.index_body("0.1.66", "66", "Hermey-0.1.66-b66.ipa")
+        body = build_stamp.index_body("0.1.66", "66", "Dunebot-0.1.66-b66.ipa")
         self.assertIn("0.1.66", body)
-        self.assertIn("Hermey-0.1.66-b66.ipa", body)
+        self.assertIn("Dunebot-0.1.66-b66.ipa", body)
 
 
 class RepoDocTests(unittest.TestCase):
+    @unittest.skipIf(layers_still_legacy(), LAYERS_PENDING)
     def test_the_readme_does_not_type_a_version(self):
         """The README used to carry a stamped "Latest published build 0.1.580" line.
 

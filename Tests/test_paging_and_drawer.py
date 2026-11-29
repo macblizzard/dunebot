@@ -10,10 +10,10 @@ import pathlib
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-PAGING = (ROOT / "Sources/HermesKit/TranscriptPaging.swift").read_text()
-MODEL = (ROOT / "Sources/HermesAppKit/AppModel.swift").read_text()
-DRAWER = (ROOT / "Apps/HermesMobile/Views/ConversationDrawer.swift").read_text()
-CHAT = (ROOT / "Apps/HermesMobile/Views/ConversationScreen.swift").read_text()
+PAGING = (ROOT / "Sources/DuneKit/TranscriptPaging.swift").read_text()
+MODEL = (ROOT / "Sources/DuneAppKit/AppModel.swift").read_text()
+DRAWER = (ROOT / "Apps/DuneMobile/Views/ConversationDrawer.swift").read_text()
+CHAT = (ROOT / "Apps/DuneMobile/Views/ConversationScreen.swift").read_text()
 PANEL = DRAWER[DRAWER.index("private func panel"):]
 
 

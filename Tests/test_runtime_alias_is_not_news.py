@@ -16,7 +16,7 @@ import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-APPMODEL = REPO_ROOT / "Sources" / "HermesAppKit" / "AppModel.swift"
+APPMODEL = REPO_ROOT / "Sources" / "DuneAppKit" / "AppModel.swift"
 
 
 class ARuntimeAliasIsNotASecondConversation(unittest.TestCase):

@@ -15,24 +15,24 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-KIT = ROOT / "Sources" / "HermesKit"
-ROW = (ROOT / "Sources" / "HermeyUI" / "AttachmentFileRow.swift").read_text(encoding="utf-8")
+KIT = ROOT / "Sources" / "DuneKit"
+ROW = (ROOT / "Sources" / "DuneUI" / "AttachmentFileRow.swift").read_text(encoding="utf-8")
 FILES = (KIT / "AttachmentFiles.swift").read_text(encoding="utf-8")
 STORE = (KIT / "AttachmentImageStore.swift").read_text(encoding="utf-8")
 SENT = (KIT / "SentAttachment.swift").read_text(encoding="utf-8")
 ATTACH_RPC = (KIT / "GatewayClientActor.swift").read_text(encoding="utf-8")
 
-MAC_MENU = (ROOT / "Apps" / "HermesMac" / "Conversation" / "MacAttachmentMenu.swift").read_text(encoding="utf-8")
-MAC_ROW = (ROOT / "Apps" / "HermesMac" / "Conversation" / "TranscriptRowView.swift").read_text(encoding="utf-8")
-MAC_QUICKLOOK = ROOT / "Apps" / "HermesMac" / "Conversation" / "MacAttachmentQuickLook.swift"
-MAC_STORE = (ROOT / "Apps" / "HermesMac" / "Workspace" / "WorkspaceStore.swift").read_text(encoding="utf-8")
+MAC_MENU = (ROOT / "Apps" / "DuneMac" / "Conversation" / "MacAttachmentMenu.swift").read_text(encoding="utf-8")
+MAC_ROW = (ROOT / "Apps" / "DuneMac" / "Conversation" / "TranscriptRowView.swift").read_text(encoding="utf-8")
+MAC_QUICKLOOK = ROOT / "Apps" / "DuneMac" / "Conversation" / "MacAttachmentQuickLook.swift"
+MAC_STORE = (ROOT / "Apps" / "DuneMac" / "Workspace" / "WorkspaceStore.swift").read_text(encoding="utf-8")
 
-PICKER = (ROOT / "Apps" / "HermesMobile" / "Views" / "AttachmentPicker.swift").read_text(encoding="utf-8")
-PAYLOAD = (ROOT / "Apps" / "HermesMobile" / "Networking" / "AttachmentPayload.swift").read_text(encoding="utf-8")
-MOBILE_ROW = (ROOT / "Apps" / "HermesMobile" / "Views" / "MobileTranscript.swift").read_text(encoding="utf-8")
-MOBILE_SHARE = ROOT / "Apps" / "HermesMobile" / "Views" / "MobileAttachmentShare.swift"
-MOBILE_SCREEN = (ROOT / "Apps" / "HermesMobile" / "Views" / "ConversationScreen.swift").read_text(encoding="utf-8")
-APP_ENV = (ROOT / "Apps" / "HermesMobile" / "App" / "AppEnvironment.swift").read_text(encoding="utf-8")
+PICKER = (ROOT / "Apps" / "DuneMobile" / "Views" / "AttachmentPicker.swift").read_text(encoding="utf-8")
+PAYLOAD = (ROOT / "Apps" / "DuneMobile" / "Networking" / "AttachmentPayload.swift").read_text(encoding="utf-8")
+MOBILE_ROW = (ROOT / "Apps" / "DuneMobile" / "Views" / "MobileTranscript.swift").read_text(encoding="utf-8")
+MOBILE_SHARE = ROOT / "Apps" / "DuneMobile" / "Views" / "MobileAttachmentShare.swift"
+MOBILE_SCREEN = (ROOT / "Apps" / "DuneMobile" / "Views" / "ConversationScreen.swift").read_text(encoding="utf-8")
+APP_ENV = (ROOT / "Apps" / "DuneMobile" / "App" / "AppEnvironment.swift").read_text(encoding="utf-8")
 
 
 def read(path: Path) -> str:
@@ -64,7 +64,7 @@ class BothPickersOfferThem(unittest.TestCase):
         self.assertIn("UIDocumentPickerViewController(forOpeningContentTypes: AttachmentFileTypes.accepted", PICKER)
 
     def test_both_composers_wear_the_types_symbol_before_sending(self) -> None:
-        mac_bar = read(ROOT / "Apps" / "HermesMac" / "Conversation" / "MacComposerBar.swift")
+        mac_bar = read(ROOT / "Apps" / "DuneMac" / "Conversation" / "MacComposerBar.swift")
         self.assertIn("AttachmentKind(name: attachment.name).symbolName", mac_bar)
         self.assertIn("AttachmentKind(name: attachment.name).symbolName", MOBILE_SCREEN)
 
@@ -182,7 +182,7 @@ class NothingWasRegressed(unittest.TestCase):
         self.assertIn('"file.attach"', ATTACH_RPC)
         # The send still caches the host's reply the same way, only keyed by the reference's
         # fingerprint now (`AttachmentLocation.cacheKey`, see test_attachment_references.py).
-        model = read(KIT / ".." / "HermesAppKit" / "AppModel.swift")
+        model = read(KIT / ".." / "DuneAppKit" / "AppModel.swift")
         self.assertIn("AttachmentImageStore.save(attachment.data, as: cacheLocation.cacheKey)", model)
         self.assertIn("AttachmentLocation.reference(profile: sendProfile, path: $0)", model)
 
@@ -205,14 +205,14 @@ class TheBubbleShowsOnlyWhatWasTyped(unittest.TestCase):
     """The host appends an attachment's extracted text to the stored user row; the bubble must not."""
 
     def test_the_host_block_never_reaches_the_bubble(self) -> None:
-        src = (ROOT / "Sources" / "HermesKit" / "MessageRefs.swift").read_text(encoding="utf-8")
+        src = (ROOT / "Sources" / "DuneKit" / "MessageRefs.swift").read_text(encoding="utf-8")
         body = src[src.index("public static func display"):]
         self.assertIn('body.range(of: "--- attachment:")', body,
                       "the labelled block the host appends has to be cut before the bubble draws")
         self.assertIn("String(body[..<marker.lowerBound])", body)
 
     def test_the_typed_words_are_kept(self) -> None:
-        src = (ROOT / "Sources" / "HermesKit" / "MessageRefs.swift").read_text(encoding="utf-8")
+        src = (ROOT / "Sources" / "DuneKit" / "MessageRefs.swift").read_text(encoding="utf-8")
         display = src[src.index("public static func display"):src.index("public static func names")]
         self.assertIn("trimmingCharacters(in: .whitespacesAndNewlines)", display,
                       "cutting the block must not leave the typed words ending in blank lines")

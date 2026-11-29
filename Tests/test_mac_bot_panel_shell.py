@@ -12,17 +12,17 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MAC = ROOT / "Apps" / "HermesMac"
+MAC = ROOT / "Apps" / "DuneMac"
 
 HEADER = (MAC / "Conversation" / "ConversationHeader.swift").read_text(encoding="utf-8")
 PANEL = (MAC / "Workspace" / "MacBotPanel.swift").read_text(encoding="utf-8")
 ROOTVIEW = (MAC / "Workspace" / "WorkspaceRoot.swift").read_text(encoding="utf-8")
 STORE = (MAC / "Workspace" / "WorkspaceStore.swift").read_text(encoding="utf-8")
-APP = (MAC / "HermesMacApp.swift").read_text(encoding="utf-8")
+APP = (MAC / "DuneMacApp.swift").read_text(encoding="utf-8")
 ROW_MENU = (MAC / "Sidebar" / "BotRowMenu.swift").read_text(encoding="utf-8")
 BOT_LIST = (MAC / "Sidebar" / "SidebarBotList.swift").read_text(encoding="utf-8")
 CATCHER = (MAC / "Support" / "OutsideClickCatcher.swift").read_text(encoding="utf-8")
-LAYOUT = (ROOT / "Sources" / "HermesAppKit" / "WindowLayout.swift").read_text(encoding="utf-8")
+LAYOUT = (ROOT / "Sources" / "DuneAppKit" / "WindowLayout.swift").read_text(encoding="utf-8")
 
 
 class TheWindowIsEdgeToEdge(unittest.TestCase):
@@ -73,8 +73,8 @@ class TheNameIsTheControl(unittest.TestCase):
         # the panel (reported 2026-11-15). The key, the popover and the router state behind them are
         # gone; the panel and ⌘E share one owner.
         # The key itself is the registry's (`view.botPanel`, ⌘E by default); the menu reads it
-        # through `hermeyShortcut`, which is what lets Settings → Shortcuts change it.
-        self.assertIn('.hermeyShortcut("view.botPanel", using: shortcuts)', APP)
+        # through `duneShortcut`, which is what lets Settings → Shortcuts change it.
+        self.assertIn('.duneShortcut("view.botPanel", using: shortcuts)', APP)
         self.assertIn("store.toggleBotPanel()", APP)
         # The pill and the key must land on the same method, or the two doors can disagree.
         self.assertIn("store.toggleBotPanel()", HEADER)
@@ -135,7 +135,7 @@ class ThePanelIsAPane(unittest.TestCase):
         # The bot's face opened flush against the frame; the column now starts on its own inset
         # (asked for 2026-11-15). The value lives with the other header geometry, not inline.
         self.assertIn("Geometry.botPanelTopInset", PANEL)
-        tokens = (ROOT / "Sources" / "HermeyUI" / "Tokens.swift").read_text(encoding="utf-8")
+        tokens = (ROOT / "Sources" / "DuneUI" / "Tokens.swift").read_text(encoding="utf-8")
         self.assertIn("public static let botPanelTopInset: CGFloat = 30", tokens)
 
     def test_it_sits_in_the_trailing_slot(self) -> None:
@@ -163,7 +163,7 @@ class ThePanelIsAPane(unittest.TestCase):
     def test_escape_and_the_close_button_put_it_away(self) -> None:
         self.assertIn(".onExitCommand { close() }", PANEL)
         self.assertIn("keyboardShortcut(.escape, modifiers: [])", PANEL)
-        self.assertIn('HermeyIconButton("xmark"', PANEL)
+        self.assertIn('DuneIconButton("xmark"', PANEL)
 
     def test_it_is_not_modal(self) -> None:
         # A sheet would stop the transcript behind it; the whole point is watching a compaction

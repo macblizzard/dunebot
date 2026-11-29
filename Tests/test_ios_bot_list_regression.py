@@ -2,7 +2,7 @@
 from pathlib import Path
 import unittest
 
-SOURCE = Path(__file__).resolve().parents[1] / "Apps/HermesMobile/Views/BotListScreen.swift"
+SOURCE = Path(__file__).resolve().parents[1] / "Apps/DuneMobile/Views/BotListScreen.swift"
 
 
 class BotListRegressionTests(unittest.TestCase):

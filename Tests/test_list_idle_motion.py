@@ -32,8 +32,8 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-MAC = ROOT / "Apps" / "HermesMac"
-UI = ROOT / "Sources" / "HermeyUI"
+MAC = ROOT / "Apps" / "DuneMac"
+UI = ROOT / "Sources" / "DuneUI"
 CLOCK = MAC / "Sidebar" / "BotListClock.swift"
 SIDEBAR = MAC / "Sidebar" / "SidebarBotList.swift"
 AVATAR = UI / "BotAvatarView.swift"
@@ -256,9 +256,9 @@ class TheScrollWorkIsUntouched(unittest.TestCase):
         self.assertNotIn("faceClock.time", swift_declaration(self.sidebar, "private var rows"))
 
     def test_the_clock_does_not_reach_the_grouping(self) -> None:
-        grouping = (ROOT / "Sources" / "HermesAppKit" / "BotGrouping.swift").read_text(encoding="utf-8")
+        grouping = (ROOT / "Sources" / "DuneAppKit" / "BotGrouping.swift").read_text(encoding="utf-8")
         self.assertNotIn("Clock", grouping)
-        self.assertIn("public var botGroups: [BotGroup]", read(ROOT / "Sources" / "HermesAppKit"
+        self.assertIn("public var botGroups: [BotGroup]", read(ROOT / "Sources" / "DuneAppKit"
                                                                / "AppModel.swift"))
 
 

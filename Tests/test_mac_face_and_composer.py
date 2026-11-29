@@ -15,21 +15,21 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
-GALLERY = (ROOT / "Sources" / "HermeyUI" / "BotIconGallery.swift").read_text(encoding="utf-8")
-HEADER = (ROOT / "Apps" / "HermesMac" / "Conversation" / "ConversationHeader.swift").read_text(encoding="utf-8")
-PANE = (ROOT / "Apps" / "HermesMac" / "Conversation" / "ConversationPane.swift").read_text(encoding="utf-8")
-COMPOSER_BAR = (ROOT / "Apps" / "HermesMac" / "Conversation" / "MacComposerBar.swift").read_text(encoding="utf-8")
-COMPOSER = (ROOT / "Sources" / "HermeyUI" / "Composer.swift").read_text(encoding="utf-8")
-TRANSCRIPT = (ROOT / "Apps" / "HermesMac" / "Conversation" / "TranscriptScroll.swift").read_text(encoding="utf-8")
-SIDEBAR = (ROOT / "Apps" / "HermesMac" / "Sidebar" / "BotSidebarView.swift").read_text(encoding="utf-8")
-ROSTER = (ROOT / "Apps" / "HermesMac" / "Sidebar" / "SidebarBotList.swift").read_text(encoding="utf-8")
+GALLERY = (ROOT / "Sources" / "DuneUI" / "BotIconGallery.swift").read_text(encoding="utf-8")
+HEADER = (ROOT / "Apps" / "DuneMac" / "Conversation" / "ConversationHeader.swift").read_text(encoding="utf-8")
+PANE = (ROOT / "Apps" / "DuneMac" / "Conversation" / "ConversationPane.swift").read_text(encoding="utf-8")
+COMPOSER_BAR = (ROOT / "Apps" / "DuneMac" / "Conversation" / "MacComposerBar.swift").read_text(encoding="utf-8")
+COMPOSER = (ROOT / "Sources" / "DuneUI" / "Composer.swift").read_text(encoding="utf-8")
+TRANSCRIPT = (ROOT / "Apps" / "DuneMac" / "Conversation" / "TranscriptScroll.swift").read_text(encoding="utf-8")
+SIDEBAR = (ROOT / "Apps" / "DuneMac" / "Sidebar" / "BotSidebarView.swift").read_text(encoding="utf-8")
+ROSTER = (ROOT / "Apps" / "DuneMac" / "Sidebar" / "SidebarBotList.swift").read_text(encoding="utf-8")
 
 
 class TheFaceSaysWhatItIsDoing(unittest.TestCase):
     """The eight activity states are the reference's, and no surface keeps its own copy."""
 
-    ACTIVITY = (ROOT / "Sources" / "HermesKit" / "BotAvatarActivity.swift").read_text(encoding="utf-8")
-    AVATAR_VIEW = (ROOT / "Sources" / "HermeyUI" / "BotAvatarView.swift").read_text(encoding="utf-8")
+    ACTIVITY = (ROOT / "Sources" / "DuneKit" / "BotAvatarActivity.swift").read_text(encoding="utf-8")
+    AVATAR_VIEW = (ROOT / "Sources" / "DuneUI" / "BotAvatarView.swift").read_text(encoding="utf-8")
 
     def test_eight_states_and_their_precedence(self) -> None:
         self.assertIn("public enum BotAvatarActivity", self.ACTIVITY)
@@ -50,7 +50,7 @@ class TheFaceSaysWhatItIsDoing(unittest.TestCase):
     def test_the_face_is_what_moves_and_it_rests_on_failure(self) -> None:
         # A body that breathes, sways, turns or pulses — and a failure or a finished turn that holds
         # still, which is what makes "asleep" and "done" readable at a glance.
-        motion = (ROOT / "Sources" / "HermeyUI" / "BotAvatarMotion.swift").read_text(encoding="utf-8")
+        motion = (ROOT / "Sources" / "DuneUI" / "BotAvatarMotion.swift").read_text(encoding="utf-8")
         self.assertIn("public enum BotAvatarMotion", motion)
         self.assertIn("self != .blocked && self != .done", self.ACTIVITY)
         # Reduce Motion, the app's switch and the size floor all stop it.
@@ -70,7 +70,7 @@ class TheSidebarRowIsOneCluster(unittest.TestCase):
         # The leading filler used to be a bare Spacer. It is now a TitlebarDragArea — the whole sidebar
         # top is the stand-in title bar — so the assertion is against the filler, not its old spelling.
         filler = "TitlebarDragArea()"
-        self.assertLess(row.index(filler), row.index('HermeyIconButton("magnifyingglass"'))
+        self.assertLess(row.index(filler), row.index('DuneIconButton("magnifyingglass"'))
         for glyph in ("magnifyingglass", "sidebar.left", "gearshape"):
             self.assertGreater(row.index(glyph), row.index(filler))
 

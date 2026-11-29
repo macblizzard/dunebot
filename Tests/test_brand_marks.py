@@ -12,12 +12,13 @@ from __future__ import annotations
 
 import pathlib
 import re
+from _daemon import DAEMON
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SHARED = ROOT / "Apps" / "Shared" / "BrandAssets.xcassets"
 APP_CATALOGS = [
-    ROOT / "Apps" / "HermesMac" / "Assets.xcassets",
-    ROOT / "Apps" / "HermesMobile" / "Assets.xcassets",
+    ROOT / "Apps" / "DuneMac" / "Assets.xcassets",
+    ROOT / "Apps" / "DuneMobile" / "Assets.xcassets",
 ]
 
 
@@ -27,7 +28,7 @@ def catalogue_slugs() -> list[str]:
     The list moved with the service: it lived in the Python bridge's `composio.py`, and reading that
     path after the bridge was removed made this guard a `FileNotFoundError` rather than a check.
     """
-    text = (ROOT / "hermeyd" / "src" / "integrations.rs").read_text(encoding="utf-8")
+    text = (DAEMON / "src" / "integrations.rs").read_text(encoding="utf-8")
     block = re.search(r"CATALOG: \[\(&str, &str, &str\); (\d+)\] = \[(.*?)\n\];", text, flags=re.S)
     if not block:
         return []
@@ -61,7 +62,7 @@ def test_both_apps_compile_that_catalog() -> None:
     assert project.count("Apps/Shared/BrandAssets.xcassets") == 2, (
         "the shared catalog must be a source of both the Mac and the iOS target"
     )
-    for target in ("HermesMac", "HermesMobile"):
+    for target in ("DuneMac", "DuneMobile"):
         # A target's block runs until the next line that starts a new top-level key; slicing on the first
         # indented line instead cut the block to nothing and the guard accused a correctly configured project.
         block = re.search(rf"^  {target}:\n(.*?)(?=^  \S)", project, flags=re.S | re.M)

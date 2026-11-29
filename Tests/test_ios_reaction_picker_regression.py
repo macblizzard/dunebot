@@ -8,8 +8,8 @@ from pathlib import Path
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = (ROOT / "Apps/HermesMobile/Views/MobileTranscript.swift").read_text(encoding="utf-8")
-ROW = (ROOT / "Sources/HermeyUI/QuickReactionRow.swift").read_text(encoding="utf-8")
+SOURCE = (ROOT / "Apps/DuneMobile/Views/MobileTranscript.swift").read_text(encoding="utf-8")
+ROW = (ROOT / "Sources/DuneUI/QuickReactionRow.swift").read_text(encoding="utf-8")
 
 
 class ReactionPickerRegressionTests(unittest.TestCase):
@@ -41,7 +41,7 @@ class ReactionPickerRegressionTests(unittest.TestCase):
         self.assertIn(r'.accessibilityLabel("Remove your \(ReactionEmoji.name(emoji)) reaction")',
                       SOURCE)
         # The screen is what reads and writes, through the model's one rule.
-        screen = (ROOT / "Apps" / "HermesMobile" / "Views" / "ConversationScreen.swift").read_text()
+        screen = (ROOT / "Apps" / "DuneMobile" / "Views" / "ConversationScreen.swift").read_text()
         self.assertIn("reaction: model.reaction(forRowID: entry.rowID,", screen)
         self.assertIn("entryID: entry.id)", screen)
         self.assertIn("Task { await model.react(emoji, rowID: entry.rowID,", screen)
