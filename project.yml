@@ -125,6 +125,7 @@ targets:
         # names the menu bar. It is also the executable's name, so `Contents/MacOS/Dunebot` is what
         # the packaging scripts and the login-item path must look for.
         PRODUCT_NAME: Dunebot
+        PRODUCT_MODULE_NAME: DuneMac
         ENABLE_HARDENED_RUNTIME: "NO"
         COMBINE_HIDPI_IMAGES: "YES"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
@@ -244,6 +245,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.dunebot.app.mobile
         PRODUCT_NAME: Dunebot
+        PRODUCT_MODULE_NAME: DuneMobile
         TARGETED_DEVICE_FAMILY: "1,2"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
 
@@ -300,6 +302,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.dunebot.app.mobile.liveActivity
         PRODUCT_NAME: Dunebot
+        PRODUCT_MODULE_NAME: DuneLiveActivity
         TARGETED_DEVICE_FAMILY: "1,2"
         # An extension is a second process with a smaller budget; linking the app's frameworks here
         # would either fail to build or be rejected at load.
