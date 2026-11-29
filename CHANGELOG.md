@@ -29,8 +29,8 @@ it arrives in, and the documents that describe it — and nothing about how the 
   architecture, security, credentials, integrations, import, troubleshooting, QA and agent-runbook
   pages are written for Dunebot and its host service, `duned`; the host-service reference page is
   `docs/DUNED.md`. The flat index in `llms.txt` matches.
-- **The host service is `duned`.** Its paths (`/opt/dunebot/bin/duned`, `/var/lib/duned`,
-  `/etc/dunebot/duned.env`), its unit and launchd label, and its environment variables follow the
+- **The host service is `duned`.** Its paths (`/opt/dune/bin/duned`, `/var/lib/duned`,
+  `/etc/dune/duned.env`), its unit and launchd label, and its environment variables follow the
   product name.
 
 ## [0.1.702] — 2026-11-29

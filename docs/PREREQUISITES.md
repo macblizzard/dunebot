@@ -31,7 +31,7 @@ curl -fsSL https://github.com/macblizzard/dunebot/releases/latest/download/insta
 ```
 
 The script detects your platform, verifies the published SHA-256 of the binary it downloads, installs
-`/opt/dunebot/bin/duned`, creates `/var/lib/duned`, writes `/etc/dunebot/duned.env`, installs and
+`/opt/dune/bin/duned`, creates `/var/lib/duned`, writes `/etc/dune/duned.env`, installs and
 starts the systemd unit, and publishes the service on your tailnet.
 
 Refuse to pipe a script into a shell? Build it instead — same binary, your compiler:
@@ -39,7 +39,7 @@ Refuse to pipe a script into a shell? Build it instead — same binary, your com
 ```sh
 git clone https://github.com/macblizzard/dunebot && cd dunebot
 cargo build --release --locked --manifest-path duned/Cargo.toml
-sudo install -m 0755 duned/target/release/duned /opt/dunebot/bin/duned
+sudo install -m 0755 duned/target/release/duned /opt/dune/bin/duned
 ```
 
 ## 3. Reachability

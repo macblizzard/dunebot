@@ -11,7 +11,7 @@ host holds only the key. No account, no relay, no service of ours in the path.
 ## How it works
 
 1. You paste your Composio project key into Dunebot — once, on the host. It is stored at
-   `/etc/dunebot/composio.key` with `0600` permissions, not in a unit file, because a key in a systemd unit is
+   `/etc/dune/composio.key` with `0600` permissions, not in a unit file, because a key in a systemd unit is
    visible to anyone who can run `systemctl show`.
 2. You press **Connect** on a service. Dunebot asks Composio for a fresh connection, and you finish the consent
    on Google's own page.
@@ -96,7 +96,7 @@ hands it straight to the sign-in flow, so you are asked only for your password.
 ## Where your data lives
 
 - **Tokens** — on the Composio side, under your project key. Dunebot stores the key, not the tokens.
-- **The key** — `/etc/dunebot/composio.key`, `0600`, on the host that runs `duned`.
+- **The key** — `/etc/dune/composio.key`, `0600`, on the host that runs `duned`.
 - **Account names** — in `duned`'s state, alongside the connection ids. They are labels, not
   credentials.
 - **Mail, calendars, files** — never copied into Dunebot. The bot reads them when it acts, through Composio.

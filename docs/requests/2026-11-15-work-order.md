@@ -1,4 +1,4 @@
-# Work order — Hermey batch 0.1.410 →
+# Work order — Dune batch 0.1.410 →
 
 Owner: the build agent. Requested 2026-11-15 by the maintainer. Full item spec:
 `docs/requests/2026-11-15-batch-410.md`. This file is the *order of work*: phases, what ships in
@@ -14,7 +14,7 @@ each, and what proves it. One release per phase, published from a green `main` C
 | R1 | ⌘E is **macOS only**. |
 | R3 | Search covers **transcripts only** — not memory, soul, notes or routines. |
 | R5 | Tapping the bot-to-bot attribution opens a modal with the conversation between those two bots. |
-| R12 | Backup is **configuration only** — no conversations. Its job is rebuilding the bots on a fresh Hermes install. |
+| R12 | Backup is **configuration only** — no conversations. Its job is rebuilding the bots on a fresh Dunebot install. |
 | R14 | New item: the pill that opens the bot panel is hit-and-miss on macOS. |
 
 ## Phases
@@ -48,7 +48,7 @@ each, and what proves it. One release per phase, published from a green `main` C
   exchange reads correctly on both sides.
 
 ### Phase 5 — Settings + backup → release 0.1.414
-- **R10** editable default soul for new bots, host-side, with "Restore Hermes default".
+- **R10** editable default soul for new bots, host-side, with "Restore Dune default".
 - **R12** export of all bots' configuration as one versioned JSON file, iOS share sheet + Mac save
   panel, no secrets in the file.
 - Proof: custom default is applied at creation; export round-trips every field, and a test greps the

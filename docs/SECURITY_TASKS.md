@@ -23,7 +23,7 @@ thing they suppress, so the next sweep's output is already triaged.
 
 ### 2026-11-27 — shell injection, plaintext sockets, the TLS escape hatch, the allowlists
 
-- [x] **`run-shell-injection` — `.github/workflows/hermeyd-release.yml`.** The `Tag` step had
+- [x] **`run-shell-injection` — `.github/workflows/duned-release.yml`.** The `Tag` step had
       `tag="${{ github.event_name == 'push' && github.ref_name || inputs.tag }}"`: a `${{ }}` inside
       `run:` is substituted into the script *before the shell parses it*, so a tag named
       `v1"; curl … | sh; #` was shell code in a job holding `contents: write`. The value now arrives
@@ -41,13 +41,13 @@ thing they suppress, so the next sweep's output is already triaged.
       between a tailnet name and a plaintext dial, and nothing stopped a decoded or directly
       constructed `PairingAddress` from carrying the plaintext scheme into `webSocketURL`,
       `localComputerSocketURL` and `apiOrigin`. Now: one predicate (`LoopbackHost.isLoopback`, in
-      `Sources/HermesKit/LoopbackHost.swift`) decides what "this machine" means, `parse` **upgrades**
+      `Sources/DuneKit/LoopbackHost.swift`) decides what "this machine" means, `parse` **upgrades**
       a plaintext URL for any other host to `wss` and keeps the rest of the URL, all three builders
       go through `securedBaseURL()` (so a pairing saved by an older build cannot dial cleartext
       either), and the fallback that could have re-emitted the URL as typed is gone — an
       unparseable upgrade throws instead. The phone's `BridgeService` and the display viewer's
       `BotComputer.socketURL` derive the plaintext scheme only when the base is `http` **and** the
-      host is loopback. `Tests/HermesKitTests/LoopbackHostTests.swift` executes the predicate; the
+      host is loopback. `Tests/DuneKitTests/LoopbackHostTests.swift` executes the predicate; the
       source guards are in `Tests/test_audit_findings_guards.py`.
 - [x] **`ssl._create_unverified_context` — `Tools/release/publish_dist.py`.** The unverified context
       was built inline in `fetch`, so any caller passing a truthy `insecure` got it, and nothing
@@ -69,9 +69,9 @@ thing they suppress, so the next sweep's output is already triaged.
       `scripts/audit.sh` in the `code-audit` skill now passes `--config osv-scanner.toml` when the
       repository has one (an allowlist the sweep ignores is an allowlist nobody audits).
 - [x] **bandit — build the test harness out of the report.** `.bandit` excludes two *paths*,
-      `Tests/` and `hermeyd/assets/agent-skills/`, and disables no rule: `assert`, `subprocess` and
+      `Tests/` and `duned/assets/agent-skills/`, and disables no rule: `assert`, `subprocess` and
       `try/except/pass` are how a test asserts and how a fake engine is launched, and neither path
-      runs as host behaviour. A rule switched off would have been switched off for `hermeyd/src`
+      runs as host behaviour. A rule switched off would have been switched off for `duned/src`
       too, which is the code that handles credentials. 189 findings → 45, all of them in `Tools/`
       and `scripts/`.
 - [x] **`hashlib.sha1` — `Tools/release/sync_store.py`.** Not a false positive to suppress blindly:
@@ -87,9 +87,9 @@ Nothing critical or high remains. What the sweep still prints, and why each line
 
 - **semgrep `detect-insecure-websocket` (regex rule, `ERROR`).** It matches the plaintext WebSocket
   scheme anywhere, including in a comment, and cannot see where an address came from. Every
-  remaining site is a loopback socket: `hermeyd/src/relay.rs` and `hermeyd/src/routes.rs` tests dial
+  remaining site is a loopback socket: `duned/src/relay.rs` and `duned/src/routes.rs` tests dial
   a listener the test itself bound on `127.0.0.1` (one note at the top of each test module, a
-  `nosemgrep` at each construction), and `scripts/smoke-relay.py` targets `HERMEYD`, default
+  `nosemgrep` at each construction), and `scripts/smoke-relay.py` targets `DUNED`, default
   `127.0.0.1:8788`. None of them is suppressed at file level, so a plaintext URL built anywhere else
   in those files is still reported.
 - **bandit `B310` — `urlopen` on a URL that is not a literal (10 sites, `Tools/` and `scripts/`).**
@@ -105,9 +105,9 @@ Nothing critical or high remains. What the sweep still prints, and why each line
   A `subprocess` on a command the operator wrote, a `"password"` string that is an argv name, an
   `assert` in a record-fixtures tool.
 - **semgrep `dynamic-urllib-use-detected` (23 sites, `WARNING`).** The same `urlopen` calls as
-  `B310`, plus the bundled agent-skill copies under `hermeyd/assets/agent-skills/`.
+  `B310`, plus the bundled agent-skill copies under `duned/assets/agent-skills/`.
 - **semgrep `detect-non-literal-regexp` and `react-dangerouslysetinnerhtml` —
-  `setup/plugins/hermes-genui/desktop/plugin.js` (the second only in some runs).** A `RegExp` built
+  `setup/plugins/dune-genui/desktop/plugin.js` (the second only in some runs).** A `RegExp` built
   from the plugin's own card markup to find a card id, and `__html: PATHS[name]` where `PATHS` is a
   frozen map of SVG icons in the same file: `name` selects a key and nothing it can hold is written
   back into the page. The file is the pre-built plugin bundle the app ships (no sources, no build
@@ -133,7 +133,7 @@ Nothing critical or high remains. What the sweep still prints, and why each line
 ## Re-running
 
     bash ~/.hermes/profiles/cody/skills/software-development/code-audit/scripts/audit.sh \
-        /root/jobs/hermey-cody /tmp/hermey-audit
+        /root/jobs/dune-cody /tmp/dune-audit
 
 Exit 0 means no unsuppressed high or critical finding. Anything new that is a real problem belongs
 in the *Fixed* section with what was actually wrong, not in an allowlist.

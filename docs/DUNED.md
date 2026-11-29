@@ -66,17 +66,17 @@ a host that still answers on 8787 is a leftover mount, not a service (see TROUBL
 ## State
 
 ```
-$DUNEBOT_HOME/bridge.db      devices (device_id, name, platform, public_key, refresh_hash, …)
-$DUNEBOT_HOME/bridge.salt    per-host salt for refresh hashing (0600)
+$DUNED_HOME/bridge.db      devices (device_id, name, platform, public_key, refresh_hash, …)
+$DUNED_HOME/bridge.salt    per-host salt for refresh hashing (0600)
 ```
 
-`$DUNEBOT_HOME` defaults to `$HOME/.Dunebot`. Device records only — never sessions, never transcripts.
+`$DUNED_HOME` defaults to `~/.dune`. Device records only — never sessions, never transcripts.
 
 ## Build & run
 
 ```sh
 cd duned && cargo build --release        # 4.3 MB binary at target/release/duned
-DUNEBOT_HOME=../var/duned ./target/release/duned
+DUNED_HOME=../var/duned ./target/release/duned
 ../scripts/smoke-duned.sh
 ```
 
@@ -243,7 +243,7 @@ while a turn is answering, and a message still streaming has no menu at all.
 
 One press updates the host service, and a host that will not start puts itself back. Nothing else
 is touched: the engine, the installer and every other file are off limits — this replaces
-`/opt/dunebot/bin/duned` and writes one record in the state directory.
+`/opt/dune/bin/duned` and writes one record in the state directory.
 
 ```text
 GET /v1/update[?refresh=1]                                    (bearer)
@@ -340,7 +340,7 @@ bytes of the first frame (`ends_with_newline: False`).
 | GET | `/v1/attachments/{id}` | bearer | owner-scoped; `x-Dunebot-sha256` on the response |
 | DELETE | `/v1/attachments/{id}` | bearer | removes the row **and** the bytes |
 
-Metadata in SQLite, bytes on disk under `$DUNEBOT_HOME/attachments/`. Proven 10/10
+Metadata in SQLite, bytes on disk under `$DUNED_HOME/attachments/`. Proven 10/10
 (`scripts/smoke-attachments.sh`) on Linux and macOS:
 
 ```
@@ -790,7 +790,7 @@ by `setup/install.sh` (and by the release's `dune-genui-plugin.tar.gz` asset) �
 card answers 503.
 
 **integrations** — a Composio proxy (`/v1/integrations`, `/{slug}/connect|tools|alias|disconnect`,
-`/run`) with the project key in `$DUNEBOT_HOME/.env` (`DUNEBOT_COMPOSIO_API_KEY`). `connected` is derived
+`/run`) with the project key in `$DUNED_HOME/.env` (`DUNE_COMPOSIO_API_KEY`). `connected` is derived
 from the account list, and every active account is returned — showing only the first hid a second Gmail
 and made Disconnect revoke whichever it found.
 
@@ -799,10 +799,10 @@ and made Disconnect revoke whichever it found.
 | Source | Prefix | Result |
 |---|---|---|
 | `/etc/the engine/.env` `COMPOSIO_API_KEY` | `ck_` (23 ch) | `401` on v3.1 and v3, `410` on v2 |
-| `/etc/dunebot/composio.key` | `ak_` (23 ch) | **`200`** |
+| `/etc/dune/composio.key` | `ak_` (23 ch) | **`200`** |
 
 A host with a stale consumer key in the environment looks broken even though a working project key is
-right beside it. duned reads only `$DUNEBOT_HOME/.env`; copying the `ak_` key in (0600) made everything work with **no code change**:
+right beside it. duned reads only `$DUNED_HOME/.env`; copying the `ak_` key in (0600) made everything work with **no code change**:
 
 ```
 LIST    -> 200 | configured=True | gmail connected=True accounts=2
@@ -924,9 +924,9 @@ places assumed the patched one (each has tests that pin the behaviour):
    A `5024` (or the `.describe()` message) on `search` becomes `{results: [], degraded: true}`
    instead of an error card, and later searches are answered locally. Our patched engine still
    receives `session_id` — a successful reply records `SessionScoped` and nothing changes.
-2. **`.env` location.** `host_env.rs` resolves `$DUNEBOT_HOME/.env` (when set), then
+2. **`.env` location.** `host_env.rs` resolves `$DUNED_HOME/.env` (when set), then
    `<engine_home>/.env`, then `<engine_home>/../.env`, picks the first that exists, and logs which
-   one at boot (`env: using … (found via DUNEBOT_HOME)`). A missing file is "not configured", never
+   one at boot (`env: using … (found via DUNED_HOME)`). A missing file is "not configured", never
    a failure. `integrations.rs` and `voice.rs` read through it; `transfers.rs` was checked and
    never read a `.env`.
 3. **One cron ticker per engine home.** `gateway run --force` bypasses the full install's

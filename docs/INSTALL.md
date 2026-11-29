@@ -10,7 +10,7 @@ serves the apps' `/v1` API. Nothing is exposed beyond `127.0.0.1`; reachability 
 | Browser channel | `127.0.0.1:8790` (`DUNED_BROWSER_PORT`) — never publish this one |
 | State | `/var/lib/duned` (0700) |
 | Local bearer | `/var/lib/duned/local.token` (0600), minted on boot |
-| Config | `/etc/dunebot/duned.env` |
+| Config | `/etc/dune/duned.env` |
 | Unit | `/etc/systemd/system/duned.service` |
 
 ## Prerequisites
@@ -50,12 +50,12 @@ What it does, in order:
    tag series, which is separate from the apps' `v0.1.N` tags — plus `SHA256SUMS`, and verifies the
    **SHA-256 before installing**. A missing or mismatched entry aborts with nothing installed: the
    checksum is the whole trust anchor for a prebuilt binary.
-3. **Installs** it to `/opt/dunebot/bin/duned`.
+3. **Installs** it to `/opt/dune/bin/duned`.
 4. **Creates state** at `/var/lib/duned` (`0700`, owned by the service account).
-5. **Writes `/etc/dunebot/duned.env`** with the detected engine home, ports, public host and token
+5. **Writes `/etc/dune/duned.env`** with the detected engine home, ports, public host and token
    path. An existing file is kept on upgrade, so ports and a chosen host name are never reset.
 6. **Installs the systemd unit** from the installer's own template (Linux) or writes
-   `/etc/dunebot/dev.dunebot.duned.plist` and prints the two launchd commands (macOS). It does not bootstrap
+   `/etc/dune/dev.dunebot.duned.plist` and prints the two launchd commands (macOS). It does not bootstrap
    a daemon behind your back.
 7. **Installs the `dune-genui` plugin** into `<engine>/plugins/dune-genui`.
 8. **Runs `duned --gateway-check`** and *warns* — does not fail — when another gateway already owns
@@ -98,7 +98,7 @@ Flags mirror environment variables, which matters when the script is piped into 
 |---|---|---|---|
 | `--from-source` | — | off | build with cargo instead of downloading |
 | `--version TAG` | `DUNEBOT_VERSION` | `latest` | host release to install: `duned-v0.2.0` (or `0.2.0`), or `latest` — which resolves the newest release of the host service, not the newest release of the apps |
-| `--prefix DIR` | `DUNEBOT_PREFIX` | `/opt/dunebot` | where the binary goes |
+| `--prefix DIR` | `DUNEBOT_PREFIX` | `/opt/dune` | where the binary goes |
 | `--state-dir DIR` | `DUNEBOT_STATE` | `/var/lib/duned` | state directory (created `0700`) |
 | `--engine-home DIR` | `DUNED_ENGINE_HOME` | detect | engine home (contains `profiles/`) |
 | `--user NAME` | `DUNEBOT_USER` | engine owner | account duned runs as |
@@ -118,20 +118,20 @@ written.
 
 | Path | What |
 |---|---|
-| `/opt/dunebot/bin/duned` | the service binary |
+| `/opt/dune/bin/duned` | the service binary |
 | `/var/lib/duned/bridge.db` | devices, tickets, collections (SQLite) |
 | `/var/lib/duned/bridge.salt` | per-host salt for refresh hashing (`0600`) |
 | `/var/lib/duned/local.token` | the local bearer every CLI reads (`0600`, reminted each boot) |
 | `/var/lib/duned/attachments/` | uploaded files |
-| `/etc/dunebot/duned.env` | configuration, `0640`, read as an `EnvironmentFile` |
+| `/etc/dune/duned.env` | configuration, `0640`, read as an `EnvironmentFile` |
 | `/etc/systemd/system/duned.service` | the unit (Linux) |
-| `/etc/dunebot/dev.dunebot.duned.plist` | the launchd job to load (macOS) |
+| `/etc/dune/dev.dunebot.duned.plist` | the launchd job to load (macOS) |
 | `<engine>/plugins/dune-genui/` | the card plugin, with its `desktop/plugin.js` bundle |
 
 The config file is environment variables only — duned has no config file of its own:
 
 ```sh
-DUNEBOT_HOME=/var/lib/duned
+DUNED_HOME=/var/lib/duned
 DUNED_PORT=8788
 DUNED_BROWSER_PORT=8790
 DUNED_ENGINE_HOME=/path/to/engine
@@ -153,7 +153,7 @@ TOKEN=$(sudo cat /var/lib/duned/local.token)
 curl -fsS -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8788/v1/local-computers
 
 # 3. no duplicate gateway for this engine home (exit 0 good, 75 duplicate)
-sudo DUNEBOT_HOME=/var/lib/duned duned --gateway-check; echo $?
+sudo DUNED_HOME=/var/lib/duned duned --gateway-check; echo $?
 
 # 4. no public listener
 ss -ltnp | grep -E '8788|8790'               # both on 127.0.0.1 only
