@@ -770,7 +770,7 @@ class TheCardAlwaysSaysWhatItIsDoing(unittest.TestCase):
     def test_the_name_line_can_never_be_blank(self) -> None:
         # The name is the other half of "which bot": `Bot.displayName` always resolves, but the card
         # must not depend on that, because a blank name line is indistinguishable from no card.
-        self.assertIn('public static let fallbackName = "Hermey"', ATTRIBUTES)
+        self.assertIn('public static let fallbackName = "Dunebot"', ATTRIBUTES)
         self.assertIn("self.botName = Self.displayName(botName)", ATTRIBUTES)
         display = body("public static func displayName", ATTRIBUTES)
         self.assertIn("return flat.isEmpty ? fallbackName : flat", display)

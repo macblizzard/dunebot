@@ -67,7 +67,7 @@ class BootScreenExistsInBothShells(unittest.TestCase):
         # The splash has to cover the shell, not sit beside it: the gate is what the WindowGroup
         # returns, and `WorkspaceRoot` is inside it.
         source = read(MAC_APP)
-        window = source.split('WindowGroup("Hermey") {', 1)[1]
+        window = source.split('WindowGroup("Dunebot") {', 1)[1]
         self.assertLess(window.index("LaunchGateView("), window.index("WorkspaceRoot(store: store)"))
 
     def test_both_apps_pass_the_one_fade_constant(self) -> None:
@@ -114,28 +114,28 @@ class ReadinessIsTheOnlyDecider(unittest.TestCase):
         self.assertIn(".accessibilityHidden(readiness.showsBootScreen)", source)
 
 
-class TheLaunchScreenMovesOnlyToBlink(unittest.TestCase):
-    """The splash was still on purpose; the one exception is the blink (asked for 2026-11-17).
+class TheLaunchScreenIsStill(unittest.TestCase):
+    """The launch screen is a still picture, and costs nothing per frame.
 
-    What this pins is the *scope*: a lid pair going down and up, and nothing else that animates. A
-    breathing face, a TimelineView or a repeating animation on the launch path is per-frame work on the
-    one screen that is supposed to cost nothing.
+    It used to carry a blink (asked for 2026-11-17) — two eyelids measured from the retired 790 x 770
+    mark. The artwork is the brand's own splash and lockup now (`DunebotSplash`, `DunebotLockup`; see
+    `test_boot_mark.py`), whose eyes are in their own places, so what this class pins is the scope
+    that survived: no breathing face, no TimelineView, no repeating animation and no timer — nothing
+    per frame on the one screen that is supposed to cost nothing.
     """
 
-    def test_it_draws_the_mark_and_not_a_bot_face(self) -> None:
+    def test_it_draws_the_brand_artwork_and_not_a_bot_face(self) -> None:
         source = read(BOOT_SCREEN)
-        self.assertIn('Image("HermeyMark")', source,
-                      "the launch face is the app's own mark, not an identity-derived bot body")
+        self.assertIn('Image("DunebotSplash")', source)
+        self.assertIn('Image("DunebotLockup")', source)
         self.assertNotIn("BotAvatarView(", source,
                          "a bot face here would claim there was a bot before the roster was read")
         self.assertNotIn("BotAvatarMotion.bodyPose", source)
 
-    def test_the_only_animation_is_the_lid_pair(self) -> None:
+    def test_nothing_animates_it(self) -> None:
         source = read(BOOT_SCREEN)
-        # One close, one open. Anything more and the launch screen has grown a second animation.
-        self.assertEqual(source.count("withAnimation("), 2,
-                         "the blink is the only thing on the launch screen that animates")
-        for forbidden in ("TimelineView(", ".repeatForever", ".animation(", "PhaseAnimator"):
+        for forbidden in ("withAnimation(", "TimelineView(", ".repeatForever", ".animation(",
+                          "PhaseAnimator", "CABasicAnimation", "Task.sleep"):
             self.assertNotIn(forbidden, source,
                              f"a launch screen that costs nothing per frame has no business with {forbidden}")
 
@@ -144,10 +144,12 @@ class TheLaunchScreenMovesOnlyToBlink(unittest.TestCase):
         self.assertIn("Tokens.canvas", source,
                       "the fill is the theme's canvas, read at draw time")
 
-    def test_the_face_is_the_size_the_brief_asked_for(self) -> None:
-        side = number(r"public static let faceSide: CGFloat = ([0-9.]+)", read(BOOT_SCREEN))
-        self.assertGreaterEqual(side, 96.0)
-        self.assertLessEqual(side, 120.0)
+    def test_the_lockup_is_the_size_the_brief_asked_for(self) -> None:
+        # Big enough to read the wordmark across a window, small enough to leave the canvas around it
+        # alone. The phone ignores this number: the splash fills the screen instead.
+        width = number(r"public static let artworkWidth: CGFloat = ([0-9.]+)", read(BOOT_SCREEN))
+        self.assertGreaterEqual(width, 200.0)
+        self.assertLessEqual(width, 340.0)
 
     def test_the_fade_is_short(self) -> None:
         self.assertLessEqual(number(r"public static let fadeOutDuration: Double = ([0-9.]+)",

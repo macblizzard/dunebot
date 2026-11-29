@@ -98,7 +98,7 @@ public final class VoiceCaptureEngine {
         public var errorDescription: String? {
             switch self {
             case .microphoneDenied:
-                return "Microphone access is denied. Allow Hermey in Settings ▸ Privacy & Security ▸ Microphone, then start the conversation again."
+                return "Microphone access is denied. Allow Dunebot in Settings ▸ Privacy & Security ▸ Microphone, then start the conversation again."
             case .descriptionMissing:
                 return "The microphone usage description is missing from the app configuration."
             case .noInputDevice:

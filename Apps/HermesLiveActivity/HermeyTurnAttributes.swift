@@ -256,7 +256,7 @@ public struct HermeyTurnAttributes: ActivityAttributes {
     /// The app never resolves an id here — it hands over `Bot.displayName` — but a card with a
     /// blank name line is indistinguishable from a card with no content, which is the report this
     /// type exists to close. The floor is a word, not an empty string.
-    public static let fallbackName = "Hermey"
+    public static let fallbackName = "Dunebot"
 
     /// What the card calls the bot: `Bot.displayName`, resolved by the app at request time.
     /// Already a display string — the extension never resolves an id, because it has no bot list.
