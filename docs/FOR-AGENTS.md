@@ -221,7 +221,7 @@ Give the apps that URL. Self-signed certificates will be refused.
 | Credential | `/var/lib/duned/local.token` (`0600`), sent as `Authorization: Bearer …`; only `/v1/health` and `/v1/pair/start` answer without it |
 | Paths | `/opt/dune/bin/duned`, `/var/lib/duned` (state, SQLite, attachments), `/etc/dune/duned.env` (`0640`) |
 | Engine | `DUNED_ENGINE_HOME`, `DUNED_ENGINE_WS` (default `ws://127.0.0.1:9121/api/ws`), `DUNED_ENGINE_TOKEN_FILE` |
-| Env knobs | `DUNEBOT_VERSION`, `DUNEBOT_BASE_URL`, `DUNEBOT_PREFIX`, `DUNEBOT_STATE`, `DUNEBOT_CONF`, `DUNEBOT_USER`, `DUNEBOT_UNIT_DIR`, `DUNED_PORT`, `DUNED_BROWSER_PORT`, `DUNED_PUBLIC_HOST` |
+| Env knobs | `DUNE_VERSION`, `DUNE_BASE_URL`, `DUNE_PREFIX`, `DUNE_STATE`, `DUNE_CONF`, `DUNE_USER`, `DUNE_UNIT_DIR`, `DUNED_PORT`, `DUNED_BROWSER_PORT`, `DUNED_PUBLIC_HOST` |
 | Uninstall | `… install.sh \| sudo sh -s -- --uninstall` (`--purge` also deletes state) |
 | Health | `GET /v1/health` on the loopback and through the tailnet URL |
 

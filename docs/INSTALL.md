@@ -97,18 +97,18 @@ Flags mirror environment variables, which matters when the script is piped into 
 | Flag | Env | Default | Meaning |
 |---|---|---|---|
 | `--from-source` | — | off | build with cargo instead of downloading |
-| `--version TAG` | `DUNEBOT_VERSION` | `latest` | host release to install: `duned-v0.2.0` (or `0.2.0`), or `latest` — which resolves the newest release of the host service, not the newest release of the apps |
-| `--prefix DIR` | `DUNEBOT_PREFIX` | `/opt/dune` | where the binary goes |
-| `--state-dir DIR` | `DUNEBOT_STATE` | `/var/lib/duned` | state directory (created `0700`) |
+| `--version TAG` | `DUNE_VERSION` | `latest` | host release to install: `duned-v0.2.0` (or `0.2.0`), or `latest` — which resolves the newest release of the host service, not the newest release of the apps |
+| `--prefix DIR` | `DUNE_PREFIX` | `/opt/dune` | where the binary goes |
+| `--state-dir DIR` | `DUNE_STATE` | `/var/lib/duned` | state directory (created `0700`) |
 | `--engine-home DIR` | `DUNED_ENGINE_HOME` | detect | engine home (contains `profiles/`) |
-| `--user NAME` | `DUNEBOT_USER` | engine owner | account duned runs as |
-| `--no-serve` | `DUNEBOT_SERVE` | publish | do not publish with `tailscale serve` |
+| `--user NAME` | `DUNE_USER` | engine owner | account duned runs as |
+| `--no-serve` | `DUNE_SERVE` | publish | do not publish with `tailscale serve` |
 | `--uninstall` | — | — | remove the service, binary, config and plugin; keep state |
 | `--purge` | — | — | with `--uninstall`: delete state too |
 
-`DUNED_ENGINE_HOME` is honoured when `--engine-home` is not given. `DUNEBOT_BASE_URL` points the download at
-a mirror or a local directory of release assets; `DUNEBOT_SRC` points `--from-source` at a checkout.
-`DUNEBOT_UNIT_DIR` overrides `/etc/systemd/system` (for tests and second instances).
+`DUNED_ENGINE_HOME` is honoured when `--engine-home` is not given. `DUNE_BASE_URL` points the download at
+a mirror or a local directory of release assets; `DUNE_SRC` points `--from-source` at a checkout.
+`DUNE_UNIT_DIR` overrides `/etc/systemd/system` (for tests and second instances).
 
 Validation is deliberate: every path must be absolute and free of spaces and `..`, every port must
 be 1–65535, and the published and browser ports must differ. All of it is checked before anything is

@@ -72,7 +72,7 @@ Two cases it cannot publish in, and the install's last line says which one happe
 - **the serve root already belongs to another service** — the installer names what owns it, leaves it
   alone, and prints the command that publishes beside it on a free https port.
 
-`--no-serve` (or `DUNEBOT_SERVE=no`) skips publishing entirely, for a host fronted by Caddy or another
+`--no-serve` (or `DUNE_SERVE=no`) skips publishing entirely, for a host fronted by Caddy or another
 reverse proxy, and prints the command for when you want it.
 
 ## 4. Pair the app
