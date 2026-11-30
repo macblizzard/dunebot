@@ -16,6 +16,7 @@ Swift does not build on this host, so these checks read the source: they fail if
 one-shot flag or the transport gate is removed or weakened.
 """
 
+import re
 from pathlib import Path
 import unittest
 
@@ -36,11 +37,16 @@ def block(source: str, start: str, end: str) -> str:
     return tail.split(end, 1)[0] if end in tail else tail
 
 
+def flat(source: str) -> str:
+    """One line, so a guard is about the code and not about where it wraps."""
+    return re.sub(r"\s+", " ", source)
+
+
 REFRESH = block(MODEL, "private func refreshTranscript(_ sid: SessionID) async -> Bool {",
                 "/// Finish a turn the host says is over")
 SWEEP = block(MODEL, "public func startUnreadSweep() {", "/// Whether the socket itself is up")
 GATE = block(MODEL, "private func transportIsUp() async -> Bool {", "public func stopUnreadSweep()")
-RECONCILE = block(MODEL, "private func reconcileOpenChatWithHost() async {",
+RECONCILE = block(MODEL, "private func reconcileOpenChatWithHost(_ reason: String = \"the sweep\") async {",
                   "/// Retry a dropped connection")
 OPEN_REFRESH = block(MODEL, "private func scheduleOpenRefresh() {", "/// Re-read the open conversation")
 READY = block(MODEL, "        case .ready:", "            // A session that could not be opened")
@@ -87,9 +93,18 @@ class TheSweepAsksTheTransportNotTheCopy(unittest.TestCase):
         self.assertIn("case .open: return true", GATE)
         self.assertIn("guard connection.isLive else { return false }", GATE)
 
-    def test_the_open_chat_reconcile_is_behind_the_same_gate(self):
-        self.assertIn("guard await transportIsUp(),", RECONCILE,
+    def test_the_open_chat_reconcile_is_behind_the_conversations_own_transport(self):
+        # The intent here is unchanged: a sweep must not wake a refresh that cannot be sent. What
+        # changed is which transport that is. `transportIsUp()` is the *relay*, and on a host with no
+        # engine the relay is never dialled — so the gate that was supposed to protect the socket
+        # instead disabled the one read that repairs a missed turn on exactly the host shape where
+        # turns are missed most (a suspended app, a stream between dials). A harness conversation is
+        # the daemon's HTTP route and answers with no socket at all.
+        body = flat(RECONCILE)
+        self.assertIn("if !harnessOwns(bot) { guard await transportIsUp() else { return } }", body,
                       "this is the function that pairs the sweep line with the failure line")
+        self.assertNotIn("guard await transportIsUp(),", body,
+                         "the relay alone cannot gate a conversation the daemon serves over HTTP")
 
     def test_the_deferred_open_refresh_rechecks_after_its_delay(self):
         self.assertIn("guard await self.transportIsUp() else {", OPEN_REFRESH,

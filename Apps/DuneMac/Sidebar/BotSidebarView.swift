@@ -164,7 +164,9 @@ struct BotSidebarView: View {
                 categoryID: { model.categoryID(for: $0) },
                 onSetCategory: { profile, category in
                     try await model.setBotCategory(profile, to: category)
-                })
+                },
+                // The Active switch is the engine's; on a host with no engine it is not drawn.
+                engineBacked: model.enginePresence != .absent)
             .duneSheetChrome()
         }
     }

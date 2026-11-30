@@ -178,6 +178,32 @@ where the refresh token belongs (a record with no `device_id`). It cannot be exc
 so the app recognises it (`PairingAddress.isLegacyTicketBearer`), logs one line, and asks for a code
 instead of dialling it — reusing that ticket as a bearer is exactly the failure it looked like a
 success for one request.
+**Creating a bot on that host is the host's write, not the engine's.** Add bot posts to
+`POST /v1/bots` with the name the sheet normalised, the description as the binding's `persona`, and
+the driver and model the new bot will run — the first driver the host reports as installed
+(`GET /v1/harness/providers`), with the driver's own model when the app has no preference. A `201`
+answers with the bot itself, so the row is in the sidebar the moment the sheet closes: no re-list, no
+refresh button, and opening it lands on an empty conversation whose first prompt is the ordinary
+`POST /v1/bots/{bot}/messages`. A refusal is the host's own sentence, verbatim — `409` "a bot called
+`aria` already exists on this host", `422` a name it will not take or a driver it cannot run — shown
+under the fields with the sheet still open. Nothing here asks whether a relay socket is open: on an
+engine host the same path is the fallback when the socket happens to be down. Editing a harness bot's
+description is `PATCH /v1/bots/{bot}` (`persona`), deleting it is `DELETE /v1/bots/{bot}`, and the
+engine-only verbs that have no route on such a host — the Active switch, the archived purge — are not
+drawn rather than offered and refused.
+
+**A conversation gets updated by three doors, and a manual refresh is never one of them.** While a
+turn runs, `message.delta` frames append to the live bubble as they arrive and `message.done`
+replaces it in place with the final row, all on the model the pane observes. When a turn *ends*, the
+app asks one question of the host — is your newest row one this pane does not hold? — and re-reads
+the open conversation only when the answer is yes, because a stream that was suspended, re-dialling
+or never subscribed (the daemon drops publishes with no subscriber) misses the turn entirely. The
+same single question is asked when the app returns to the foreground with a bot selected, and by the
+roster sweep, which is where the row preview and the notification come from — that asymmetry, list
+current and transcript stale, was the report. Two rules keep it cheap and quiet: a read only happens
+when the host's stamp is newer than the stamp of the rows on screen, and a second request while one
+is in flight is dropped rather than queued. A re-read keeps the reader's place — it never jumps the
+transcript to the newest message — so a catch-up is invisible unless it has something to show.
 
 ## The model pill
 

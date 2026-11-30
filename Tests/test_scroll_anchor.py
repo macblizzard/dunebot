@@ -98,10 +98,14 @@ class TheMacHoldsTheReadingPosition(unittest.TestCase):
         tap = block(SCROLL, "EarlierHistoryRow(isLoading: model.loadingEarlier", "}\n            }")
         self.assertIn("anchorHold.hold(pinnedToBottom: followsBottom", tap)
 
-    def test_only_the_two_prepend_doors_arm(self) -> None:
-        # Exactly two, and neither of them is the row count. A third door is how the guess came back.
-        self.assertEqual(code(SCROLL).count("anchorHold.hold("), 2,
-                         "arming is the model counter and the tap; nothing else speaks for a prepend")
+    def test_only_named_doors_arm_and_never_the_row_count(self) -> None:
+        # Three doors now, and every one of them *names* its event rather than inferring it: the
+        # model's `earlierLoads` counter, the "load earlier" tap, and `transcriptReloads` — a re-read
+        # that replaces the rows in place (a turn ending, a foreground). The rule this carries is
+        # still "no guess": what must never arm is a bare change in the row count, which is the
+        # inference that came back once already. See the next test.
+        self.assertEqual(code(SCROLL).count("anchorHold.hold("), 3,
+                         "the counter, the tap and a re-read; nothing else speaks for a prepend")
 
     def test_a_row_count_change_never_arms_the_hold(self) -> None:
         # The count grows for a turn at the bottom, for a rewind, and for a resume whose merged
