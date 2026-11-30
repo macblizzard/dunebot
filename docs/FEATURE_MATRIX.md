@@ -138,10 +138,13 @@ can grep for `| MISSING`.
 | The memory pane (what the bot remembers) | `Sources/DuneUI/BotMemorySheet.swift`, `Sources/DuneUI/BotMemoryEditor.swift` | bridge HTTP | `GET /v1/bots/{profile}/memory`, `GET /v1/bots/{profile}/memory/{name}` | host |
 | Save a memory document | same pane — Save | bridge HTTP | `PUT /v1/bots/{profile}/memory/{name}` | host |
 | The model the open bot answers with (the composer's chip) | `Sources/DuneUI/ComposerModelPill.swift`, `Apps/DuneMac/Conversation/MacComposerBar.swift` | bridge HTTP | `GET /v1/bots` | host — a host-owned bot's pin is its binding's `model`, in the roster row |
-| The model sheet: the catalogue to choose from | `Apps/DuneMac/Views/MacModelSheet.swift`, `Apps/DuneMobile/Views/BotModelSheet.swift` | bridge HTTP → engine | `GET /v1/providers` | engineOnly — derived from the engine's `model.options` |
+| The composer's model picker: which model answers, and the list to choose from | `Sources/DuneUI/ComposerModelPill.swift`, `Apps/DuneMac/Views/MacModelSheet.swift`, `Apps/DuneMobile/Views/BotModelSheet.swift` | bridge HTTP | `GET /v1/models`, `GET /v1/harness/{driver}/models`, `PATCH /v1/bots/{profile}` | host — the catalogue is read from the driver's own cache/config (`driver-models` / `driver-config`), with a marked built-in stub when it has told us nothing; `?bot=` adds the pin, and a model outside an authoritative catalogue is refused with a sentence |
+| The engine's own catalogue, for a bot that is an engine profile | `duned/src/providers.rs` — reached only by an app whose bot is the engine's | bridge HTTP → engine | `GET /v1/providers` | engineOnly — derived from the engine's `model.options`; a Dunebot host answers it `502`, and the app takes the host's `GET /v1/models` instead |
+| The token counter beside the composer: this turn, and the conversation's total | `Sources/DuneUI/ComposerSessionRow.swift`, `Apps/DuneMac/Conversation/MacComposerBar.swift`, `Apps/DuneMobile/Views/ConversationScreen.swift` | bridge HTTP | `GET /v1/bots/{profile}/usage`, `GET /v1/usage` | host — the same numbers ride the `usage` block on a turn's final `message.done` frame, and the totals are the stored `turn_usage` rows |
 | Pin a provider + model for an engine profile | same sheets — the pin | gateway RPC (`profiles.configure`) | MISSING | engineOnly |
 | Pin a model for a host-owned bot | same sheet, on a bot the daemon owns — the pin | bridge HTTP | `PATCH /v1/bots/{profile}` | host — the binding's `model`, read by the next turn |
-| Effort level and the vision/aux model | same sheets — the effort picker | bridge HTTP | `GET /v1/bots/{profile}/model-settings` | engineOnly — the handler reads and writes `<engine>/profiles/<bot>/config.yaml` and answers `404 no such bot` for a host-owned bot, so the picker cannot serve one |
+| The vision/aux model | same sheets — the aux picker | bridge HTTP | `GET /v1/bots/{profile}/model-settings` | engineOnly — the handler reads and writes `<engine>/profiles/<bot>/config.yaml` and answers `404 no such bot` for a host-owned bot, so the picker cannot serve one. The effort level is separate now: a host accepts it on `PATCH /v1/bots/{profile}` (`effort`, stored in the binding and reported by the roster), and only this sheet's combined route is still the engine's |
+| The effort level, pinned on a host-owned bot | same sheets — the effort picker, on a bot the daemon owns | bridge HTTP | `PATCH /v1/bots/{profile}` | host — the binding's `effort` (`minimal` … `none`; `default` clears it), read back from the roster and the settings route. No driver in the table declares an effort key yet, so the value is recorded and surfaced rather than translated into a CLI flag |
 | One bot's pinned model, read back by the host | *no app surface* — the apps read the roster instead | bridge HTTP → engine | `GET /v1/bots/{profile}/model` | engineOnly — a `profiles.describe` proxy |
 | Pin through the host route | *no app surface* — the apps pin through `PATCH` or the socket | bridge HTTP → engine | `POST /v1/bots/{profile}/model` | engineOnly — a `profiles.configure` proxy, and it never consults a binding |
 | Skills this bot has, and switching one off | `Apps/DuneMac/Workspace/MacBotToolsSheet.swift`, `Apps/DuneMobile/Views/BotToolsSheet.swift` | gateway RPC (`skills.manage`, `profiles.configure`) | MISSING | engineOnly — a skill is a file in an engine profile; the sheet says so and disables the list |
@@ -268,6 +271,7 @@ can grep for `| MISSING`.
 | Create a bot, and delete one (with a confirm page) | `duned/src/web/mod.rs` (`create_bot`, `delete_bot`) | web (server-rendered) | `POST /app/bots`, `GET /app/bots/{bot}/delete`, `POST /app/bots/{bot}/delete` | host |
 | A bot's conversation, and older pages of it | `duned/src/web/mod.rs` (`conversation`, `?before=`) | web (server-rendered) | `GET /app/bots/{bot}` | host |
 | Send from the page | `duned/src/web/mod.rs` (`send`), `duned/src/web/assets.rs` | web (server-rendered) | `POST /app/bots/{bot}/send` | host |
+| The model picker and the token counter on the page | `duned/src/web/mod.rs` (`composer_markup`, `set_model`), `duned/src/web/assets.rs` | web (server-rendered) | `POST /app/bots/{bot}/model`, `GET /app/bots/{bot}` | host — the picker is a form post (the page's CSP allows no inline handler) whose refusal comes back as `?notice=` carrying the host's sentence; the counter is server-rendered from `turn_usage` and moves with the turn's `turn_done` frame |
 | Watch the reply stream in | `duned/src/web/assets.rs` (one `EventSource`) | web (server-rendered) | `GET /app/bots/{bot}/events/{turn_id}` | host |
 | An approval or owner question as a form | `duned/src/web/mod.rs` (`approval_form`, `approval_answer`) | web (server-rendered) | `GET /app/bots/{bot}/approvals/{key}`, `POST /app/bots/{bot}/approvals/{key}` | host |
 | Upload, list and download a bot's attachments | `duned/src/web/mod.rs` (`attachments_page`, `upload_attachment`, `download_attachment`) | web (server-rendered) | `GET /app/bots/{bot}/attachments`, `POST /app/bots/{bot}/attachments`, `GET /app/bots/{bot}/attachments/{id}` | host |
@@ -304,12 +308,13 @@ Written down here because the rows alone do not say it:
   matched verb-for-verb against the router, and every literal `/v1` path in either app resolves to
   a route `main.rs` registers. The failures below are not typos; they are routes that answer on a
   host the feature is not running on.
-* **Eight subsystems are served by a route that cannot serve them.** They look hosted and are not:
+* **Seven subsystems are served by a route that cannot serve them.** They look hosted and are not:
   routines (`cron.manage`), message edit/delete (`session.close`), search (`profiles/*/state.db`),
   group chats (every `groups.*` verb), the bot's computer (the engine's display hub, unless the
-  container backend is on), the model catalogue and pin (`model.options`, `profiles.configure`), the
-  effort/vision picker (a profile's `config.yaml`), and the pet's ask (`session.*` over the
-  socket). Each is a row above, marked `engineOnly`,
+  container backend is on), the vision/aux picker (a profile's `config.yaml`), and the pet's ask
+  (`session.*` over the socket). The **model catalogue was the eighth**, and is not any more: it is
+  `GET /v1/models`, read from the driver the host actually runs, and the pin is the binding's
+  `model` written by `PATCH /v1/bots/{bot}`. Each remaining one is a row above, marked `engineOnly`,
   because "the route exists" and "the feature works" are different facts, and the owner has been
   told the first while hitting the second.
 * **The ninth is `MISSING` in the strict sense**: the install of a bot's instructions never

@@ -110,6 +110,13 @@ impl BotError {
     fn new(status: StatusCode, code: &'static str, detail: impl Into<String>) -> Self {
         Self { status, code, detail: detail.into() }
     }
+
+    /// The same value from another module — `model_catalogue::check_model` refuses a model before a
+    /// create or an edit reaches the binding, and it must answer the shape this module's routes do
+    /// (`{detail, code}`), not a second one a client would have to learn.
+    pub fn refusal(status: StatusCode, code: &'static str, detail: impl Into<String>) -> Self {
+        Self::new(status, code, detail)
+    }
 }
 
 impl From<BotError> for Fail {
@@ -143,6 +150,11 @@ pub struct BotEdit {
     pub persona: Option<Option<String>>,
     #[serde(default, deserialize_with = "present")]
     pub model: Option<Option<String>>,
+    /// The reasoning effort a driver with such a knob runs at (`low`, `medium`, `high`, or
+    /// `default`). Recorded in the binding, so the next turn's binding carries it and the roster
+    /// reports it; the driver table decides whether any driver translates it today (`None` does).
+    #[serde(default, deserialize_with = "present")]
+    pub effort: Option<Option<String>>,
 }
 
 /// Distinguishes an absent field (`None`) from an explicit `null` (`Some(None)`) in a `PATCH`.
@@ -258,18 +270,31 @@ fn resolve_driver(name: Option<&str>, path_env: Option<&OsStr>) -> Result<&'stat
     }
 }
 
-fn check_model(raw: Option<&str>) -> Result<Option<String>, BotError> {
-    let Some(model) = raw.map(str::trim).filter(|m| !m.is_empty()) else {
+/// The effort levels a driver may be pinned to — the same vocabulary the apps' model sheet offers
+/// (`BotModelSettings.standardEfforts`), minus the empty id it uses for "provider default", which is
+/// this module's `None`. `default` is accepted as that same word so a caller can send back what it
+/// read without special-casing the empty string.
+pub const EFFORTS: [&str; 8] = ["minimal", "low", "medium", "high", "xhigh", "max", "ultra", "none"];
+
+/// Validate a reasoning-effort value. Only the names above: an effort is passed to a driver's own
+/// config, and a free-form string there is a setting the driver will reject mid-turn.
+fn check_effort(raw: Option<&str>) -> Result<Option<String>, BotError> {
+    let Some(effort) = raw.map(str::trim).filter(|e| !e.is_empty()) else {
         return Ok(None);
     };
-    if model.len() > binding::MAX_MODEL_BYTES {
+    let effort = effort.to_ascii_lowercase();
+    // "Provider default" is the absence of a pin, not a level the driver reads.
+    if effort == "default" {
+        return Ok(None);
+    }
+    if !EFFORTS.contains(&effort.as_str()) {
         return Err(BotError::new(
             StatusCode::UNPROCESSABLE_ENTITY,
-            "invalid_model",
-            format!("model is longer than {} bytes", binding::MAX_MODEL_BYTES),
+            "invalid_effort",
+            format!("`{effort}` is not an effort level (one of: {})", EFFORTS.join(", ")),
         ));
     }
-    Ok(Some(model.to_string()))
+    Ok(Some(effort))
 }
 
 fn check_persona(raw: Option<&str>) -> Result<Option<String>, BotError> {
@@ -316,6 +341,9 @@ pub fn view(home: &FsPath, bot: &str) -> Result<Value, BotError> {
         "name": bot,
         "harness": bound.driver.id,
         "model": bound.binding.model,
+        // The reasoning effort the binding carries, when the sheet set one. `null` means the
+        // driver's own default, which is what the sheet draws as "provider default".
+        "effort": bound.binding.effort,
         "persona": bound.binding.persona,
         // A route only serves a bot that carries a binding, so this is always true here; it is the
         // same field the roster carries, and both surfaces read it.
@@ -364,13 +392,17 @@ pub fn create(
         ));
     }
     let driver = resolve_driver(new.harness.as_deref(), path_env)?;
-    let model = check_model(new.model.as_deref())?;
+    // The model is checked against the catalogue the *driver* has, not against a table in this
+    // module: a model the driver cannot run is refused here with the host's own sentence, and a
+    // driver that has told us nothing refuses nothing (`model_catalogue::check_model`).
+    let model = crate::model_catalogue::check_model(home, driver.id, new.model.as_deref())?;
     let persona = check_persona(new.persona.as_deref())?;
 
     let binding_file = Binding {
         harness: driver.id.to_string(),
         model: model.clone(),
         persona,
+        effort: None,
     };
     let harness_home = binding::harness_home(home, &name);
     std::fs::create_dir_all(&harness_home)
@@ -451,10 +483,15 @@ pub fn edit(home: &FsPath, bot: &str, changes: &BotEdit) -> Result<Value, BotErr
     if let Some(next) = &changes.persona {
         current.persona = check_persona(next.as_deref())?;
     }
+    if let Some(next) = &changes.effort {
+        current.effort = check_effort(next.as_deref())?;
+    }
     let model_changed = match &changes.model {
         None => false,
         Some(next) => {
-            let value = check_model(next.as_deref())?;
+            // Checked against the driver the bot will actually run *after* this edit: changing the
+            // driver and the model in one PATCH must validate the pair, not the old pair.
+            let value = crate::model_catalogue::check_model(home, &current.harness, next.as_deref())?;
             let changed = value != current.model;
             current.model = value;
             changed
@@ -998,6 +1035,7 @@ mod tests {
                 harness: None,
                 persona: Some(Some("be brief".to_string())),
                 model: Some(Some("anthropic/claude".to_string())),
+                effort: Some(Some("high".to_string())),
             },
         )
         .expect("edit");
@@ -1009,7 +1047,7 @@ mod tests {
         let cleared = edit(
             &dir,
             "aria",
-            &BotEdit { harness: None, persona: Some(None), model: Some(None) },
+            &BotEdit { harness: None, persona: Some(None), model: Some(None), effort: Some(None) },
         )
         .expect("clear");
         assert!(cleared["persona"].is_null(), "{cleared}");
@@ -1024,7 +1062,7 @@ mod tests {
         let driver = edit(
             &dir,
             "aria",
-            &BotEdit { harness: Some("omp".to_string()), persona: None, model: None },
+            &BotEdit { harness: Some("omp".to_string()), persona: None, model: None, effort: None },
         )
         .expect("driver change");
         assert_eq!(driver["harness"], "omp");

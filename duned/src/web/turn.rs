@@ -294,15 +294,20 @@ impl Approver for Approvals {
 
 pub struct Registry {
     pub home: std::path::PathBuf,
+    /// The daemon's state, so a finished turn can record what it cost in the one store both turn
+    /// pipelines write (`store::record_turn_usage`). The registry has no store of its own: two
+    /// ledgers is exactly how the web's number and the app's would drift.
+    pub app: Arc<crate::routes::AppState>,
     turns: Mutex<HashMap<String, Arc<Turn>>>,
     active: Mutex<HashMap<String, String>>,
     seq: AtomicU64,
 }
 
 impl Registry {
-    pub fn new(home: std::path::PathBuf) -> Self {
+    pub fn new(app: Arc<crate::routes::AppState>, home: std::path::PathBuf) -> Self {
         Self {
             home,
+            app,
             turns: Mutex::new(HashMap::new()),
             active: Mutex::new(HashMap::new()),
             seq: AtomicU64::new(1),
@@ -448,6 +453,35 @@ async fn run(registry: Arc<Registry>, turn: Arc<Turn>, bot: String, prompt: Stri
                 state.done = true;
                 state.stop_reason = Some(outcome.stop_reason.clone());
             }
+            // What the turn cost, when the driver said: recorded once (the page's reload reads the
+            // same row), and on the terminal frame so the counter moves without waiting for it.
+            let conversation = format!("web-{bot}");
+            let usage = match outcome.usage {
+                Some(usage) => {
+                    registry.app.store.record_turn_usage(
+                        &bot,
+                        &conversation,
+                        &turn.id,
+                        bound.binding.model.as_deref(),
+                        usage.input_tokens as i64,
+                        usage.output_tokens as i64,
+                        usage.total_tokens as i64,
+                        usage.cost_usd,
+                        "acp",
+                    );
+                    let totals = registry.app.store.usage_for_conversation(&conversation);
+                    json!({
+                        "input_tokens": usage.input_tokens,
+                        "output_tokens": usage.output_tokens,
+                        "total_tokens": usage.total_tokens,
+                        "cost_usd": usage.cost_usd,
+                        "model": bound.binding.model,
+                        "session_total_tokens": totals.total_tokens,
+                        "session_turns": totals.turns,
+                    })
+                }
+                None => Value::Null,
+            };
             turn.publish(json!({
                 "type": "turn_done",
                 "turn": turn.id,
@@ -455,6 +489,7 @@ async fn run(registry: Arc<Registry>, turn: Arc<Turn>, bot: String, prompt: Stri
                 "stopReason": outcome.stop_reason,
                 "updates": outcome.updates,
                 "permissionRequests": outcome.permission_requests,
+                "usage": usage,
             }));
             turn.finished.store(true, Ordering::SeqCst);
         }

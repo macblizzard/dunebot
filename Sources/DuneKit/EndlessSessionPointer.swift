@@ -148,6 +148,18 @@ public protocol BotSessionPointerStore: Sendable {
     /// must make the balloon say "can't reach the host", never pretend it asked.
     func ask(profile: String, question: String, from: String, timeout: Double) async throws -> BotAnswer
 
+    /// `GET /v1/models?bot=` — what the host's driver can run, and this bot's pin as `current`.
+    ///
+    /// The host's own answer for a bot it owns: `model.options` is the engine's, and a Dunebot host
+    /// answers it `502`. Defaulted to a refusal, so a store that predates the route says why the
+    /// sheet is empty instead of showing an empty list as a fact.
+    func modelCatalogue(bot: String) async throws -> ModelCatalog
+
+    /// `GET /v1/bots/{bot}/usage` — the conversation's and the bot's running totals.
+    ///
+    /// Defaulted to a refusal: a counter that drew `0` for a host it never asked would be trusted.
+    func botUsage(bot: String) async throws -> BotUsage
+
     /// `GET`/`PUT /v1/bots/{profile}/model-settings` — the effort level and the aux/vision model.
     ///
     /// Two facts the catalogue cannot answer: how hard the model is asked to think (`agent.reasoning_effort`,
@@ -548,6 +560,18 @@ extension BotSessionPointerStore {
         throw BotAdminUnavailable()
     }
 
+    /// A store with no catalogue route cannot answer for a driver's models.
+    public func modelCatalogue(bot: String) async throws -> ModelCatalog {
+        _ = bot
+        throw BotAdminUnavailable()
+    }
+
+    /// A store with no usage route has no totals to report, and says so.
+    public func botUsage(bot: String) async throws -> BotUsage {
+        _ = bot
+        throw BotAdminUnavailable()
+    }
+
     public func editBot(_ profile: String, persona: String?, model: String?,
                         driver: String?) async throws {
         _ = (profile, persona, model, driver)
@@ -848,6 +872,65 @@ enum Failure: Error, Equatable, LocalizedError {
                 detail: Self.refusal(method: "PATCH", path: "/v1/bots/\(profile)",
                                      status: http.statusCode, detail: Self.detail(from: data)))
         }
+    }
+
+    /// `GET /v1/models?bot=` — the catalogue, and which entry this bot is pinned to.
+    ///
+    /// The decode is deliberately forgiving: `options` without `current` is a bot on the driver's
+    /// default, and an entry with a missing `label` falls back to its id — the sheet can draw all
+    /// three, and refusing the whole catalogue over one short field would hide the rest.
+    public func modelCatalogue(bot: String) async throws -> ModelCatalog {
+        let escaped = bot.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? bot
+        let data = try await bridgeGET("v1/models?bot=\(escaped)")
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw Failure.malformedResponse
+        }
+        let options: [ModelOption] = (object["options"] as? [[String: Any]] ?? []).compactMap { entry in
+            guard let id = entry["id"] as? String, !id.isEmpty else { return nil }
+            return ModelOption(id: id,
+                               provider: entry["provider"] as? String ?? "",
+                               label: entry["label"] as? String ?? id)
+        }
+        let current: ModelOption? = (object["current"] as? [String: Any]).flatMap { entry in
+            guard let id = entry["id"] as? String, !id.isEmpty else { return nil }
+            return ModelOption(id: id,
+                               provider: entry["provider"] as? String ?? "",
+                               label: entry["label"] as? String ?? id)
+        }
+        return ModelCatalog(current: current, options: options)
+    }
+
+    /// `GET /v1/bots/{bot}/usage` — the conversation's totals, the bot's, and the newest turn.
+    ///
+    /// `last` is `nil` on a bot that has run no turn, which is how the counter knows to draw nothing
+    /// rather than a zero.
+    public func botUsage(bot: String) async throws -> BotUsage {
+        let escaped = bot.addingPercentEncoding(withAllowedCharacters: URLPath.componentAllowed) ?? bot
+        let data = try await bridgeGET("v1/bots/\(escaped)/usage")
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw Failure.malformedResponse
+        }
+        func totals(_ value: Any?) -> UsageTotals {
+            let entry = value as? [String: Any] ?? [:]
+            return UsageTotals(turns: entry["turns"] as? Int ?? 0,
+                               inputTokens: entry["input_tokens"] as? Int ?? 0,
+                               outputTokens: entry["output_tokens"] as? Int ?? 0,
+                               totalTokens: entry["total_tokens"] as? Int ?? 0,
+                               costUSD: (entry["cost_usd"] as? NSNumber)?.doubleValue)
+        }
+        let last: TurnUsageRecord? = (object["last"] as? [String: Any]).flatMap { entry in
+            guard let turn = entry["turn_id"] as? String, !turn.isEmpty else { return nil }
+            return TurnUsageRecord(turnID: turn,
+                                   inputTokens: entry["input_tokens"] as? Int ?? 0,
+                                   outputTokens: entry["output_tokens"] as? Int ?? 0,
+                                   totalTokens: entry["total_tokens"] as? Int ?? 0,
+                                   costUSD: (entry["cost_usd"] as? NSNumber)?.doubleValue)
+        }
+        return BotUsage(bot: object["bot"] as? String ?? bot,
+                        conversationID: object["conversation_id"] as? String,
+                        conversation: totals(object["conversation"]),
+                        total: totals(object["total"]),
+                        last: last)
     }
 
     /// The host's own sentence, prefixed with the route and the bot it was about.

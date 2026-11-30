@@ -344,3 +344,178 @@ fn drain(child: &mut Child) {
         });
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// The model catalogue and the per-bot pin
+// ---------------------------------------------------------------------------------------------
+
+/// `GET /v1/models` and the per-driver sibling, in the shape the apps' model sheet reads.
+#[test]
+fn the_catalogue_names_what_the_driver_can_run_and_which_entry_is_the_default() {
+    let server = serve("catalogue");
+    let (status, created) = create(&server, json!({"name": "aria", "harness": "opencode"}));
+    assert_eq!(status, 201, "create: {created}");
+
+    // A driver that has told the host nothing answers the stub, and says which source won.
+    let (status, body) = request(&server, "GET", "/v1/models?bot=aria", None);
+    assert_eq!(status, 200, "catalogue: {body}");
+    assert_eq!(body["driver"], "opencode");
+    assert_eq!(body["bot"], "aria");
+    assert_eq!(body["source"], "builtin", "no cache and no config: the stub: {body}");
+    assert_eq!(body["authoritative"], false);
+    let options = body["options"].as_array().expect("options");
+    assert!(!options.is_empty(), "{body}");
+    for option in options {
+        for key in ["id", "provider", "label", "default"] {
+            assert!(option.get(key).is_some(), "every option carries `{key}`: {option}");
+        }
+        // `id` is what a PATCH writes, `label` is what the sheet prints: `provider/model` and the
+        // model alone, never the same string twice.
+        let id = option["id"].as_str().expect("id");
+        assert!(id.contains('/'), "{id}");
+        assert_eq!(id, format!("{}/{}", option["provider"].as_str().unwrap(), option["label"].as_str().unwrap()));
+    }
+    assert_eq!(
+        options.iter().filter(|o| o["default"] == true).count(),
+        1,
+        "exactly one entry is the default: {body}"
+    );
+    assert!(body["current"].is_null(), "an unpinned bot runs the driver's default: {body}");
+
+    // A driver the host's table names, asked about directly: same body, no bot in it.
+    let (status, by_driver) = request(&server, "GET", "/v1/harness/opencode/models", None);
+    assert_eq!(status, 200, "{by_driver}");
+    assert_eq!(by_driver["options"], body["options"]);
+    assert_eq!(by_driver["source"], body["source"]);
+    assert!(by_driver.get("bot").is_none(), "{by_driver}");
+
+    // A driver this host does not have is a 404 that lists the ones it does.
+    let (status, unknown) = request(&server, "GET", "/v1/harness/nope/models", None);
+    assert_eq!(status, 404, "{unknown}");
+    assert!(unknown["detail"].as_str().unwrap_or("").contains("opencode"), "{unknown}");
+
+    // A bot that does not exist is a 404 with a sentence, not another bot's catalogue.
+    let (status, missing) = request(&server, "GET", "/v1/models?bot=ghost", None);
+    assert_eq!(status, 404, "{missing}");
+    assert!(missing["detail"].as_str().unwrap_or("").contains("ghost"), "{missing}");
+}
+
+/// A pin written through `PATCH` is the model the *next turn* reads, and reading it back is the
+/// roster the apps already fetch — not a second route that could disagree.
+#[test]
+fn a_patch_pins_the_model_and_the_roster_reads_it_back() {
+    let server = serve("pin");
+    create(&server, json!({"name": "aria", "harness": "opencode"})).0;
+    // The driver's own config, so the catalogue is the driver's answer rather than the stub.
+    let dir = server.home.join("harness/opencode/.cache/opencode");
+    std::fs::create_dir_all(&dir).expect("driver cache");
+    std::fs::write(
+        dir.join("models.json"),
+        r#"{"opencode-go": {"models": {"deepseek-v4.1-flash": {}, "kimi-k2": {}}}}"#,
+    )
+    .expect("models");
+
+    let (status, body) = request(&server, "GET", "/v1/models?bot=aria", None);
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["source"], "driver-models", "{body}");
+    assert_eq!(body["authoritative"], true);
+
+    // The patch: the model and the effort level, both recorded.
+    let (status, edited) = request(
+        &server,
+        "PATCH",
+        "/v1/bots/aria",
+        Some(&json!({"model": "opencode-go/kimi-k2", "effort": "high"})),
+    );
+    assert_eq!(status, 200, "edit: {edited}");
+    assert_eq!(edited["model"], "opencode-go/kimi-k2");
+    assert_eq!(edited["effort"], "high");
+
+    // Read back from the settings route…
+    let (_, settings) = request(&server, "GET", "/v1/bots/aria", None);
+    assert_eq!(settings["model"], "opencode-go/kimi-k2");
+    assert_eq!(settings["effort"], "high");
+    // …and from the roster, which is the list the apps already fetch.
+    let (_, list) = request(&server, "GET", "/v1/bots", None);
+    assert_eq!(list["bots"][0]["model"], "opencode-go/kimi-k2");
+    assert_eq!(list["bots"][0]["effort"], "high");
+
+    // The catalogue now names it as `current`, and the driver's own config carries it for the turn.
+    let (_, catalog) = request(&server, "GET", "/v1/models?bot=aria", None);
+    assert_eq!(catalog["current"]["id"], "opencode-go/kimi-k2");
+    assert_eq!(catalog["current"]["provider"], "opencode-go");
+    assert_eq!(catalog["current"]["label"], "kimi-k2");
+    let config = std::fs::read_to_string(
+        server.home.join("bots/aria/harness/.config/opencode/opencode.json"),
+    )
+    .expect("the config the driver reads its model from");
+    assert!(config.contains("opencode-go/kimi-k2"), "{config}");
+
+    // An effort the sheet could not have offered is refused with a sentence naming the levels.
+    let (status, refused) = request(&server, "PATCH", "/v1/bots/aria", Some(&json!({"effort": "turbo"})));
+    assert_eq!(status, 422, "{refused}");
+    assert_eq!(refused["code"], "invalid_effort");
+    assert!(refused["detail"].as_str().unwrap_or("").contains("medium"), "{refused}");
+
+    // "Provider default" clears the pin rather than storing a word the driver would read as a level.
+    let (status, cleared) = request(&server, "PATCH", "/v1/bots/aria", Some(&json!({"effort": "default"})));
+    assert_eq!(status, 200, "{cleared}");
+    assert!(cleared["effort"].is_null(), "{cleared}");
+}
+
+/// A model the driver cannot run is refused with the host's own sentence, and the pin is untouched.
+#[test]
+fn an_unknown_model_is_refused_with_a_sentence_and_changes_nothing() {
+    let server = serve("unknown-model");
+    create(&server, json!({"name": "aria", "harness": "opencode"})).0;
+    let dir = server.home.join("harness/opencode/.cache/opencode");
+    std::fs::create_dir_all(&dir).expect("driver cache");
+    std::fs::write(
+        dir.join("models.json"),
+        r#"{"opencode-go": {"models": {"deepseek-v4.1-flash": {}}}}"#,
+    )
+    .expect("models");
+    request(&server, "PATCH", "/v1/bots/aria", Some(&json!({"model": "opencode-go/deepseek-v4.1-flash"})));
+
+    let (status, refused) = request(&server, "PATCH", "/v1/bots/aria", Some(&json!({"model": "nobody/nothing"})));
+    assert_eq!(status, 422, "{refused}");
+    assert_eq!(refused["code"], "unknown_model");
+    let detail = refused["detail"].as_str().expect("a sentence");
+    assert!(detail.contains("nobody/nothing"), "the sentence names the model: {detail}");
+    assert!(detail.contains("opencode"), "…and the driver: {detail}");
+    assert!(detail.contains("deepseek-v4.1-flash"), "…and what it could run instead: {detail}");
+
+    // The old pin stands: a refused change is not a cleared one.
+    let (_, settings) = request(&server, "GET", "/v1/bots/aria", None);
+    assert_eq!(settings["model"], "opencode-go/deepseek-v4.1-flash");
+
+    // A create with the same bad model is refused the same way, and makes nothing.
+    let (status, refused) = create(&server, json!({"name": "bruno", "harness": "opencode", "model": "nobody/nothing"}));
+    assert_eq!(status, 422, "{refused}");
+    assert_eq!(refused["code"], "unknown_model");
+    assert!(!server.home.join("bots/bruno").exists(), "nothing was created");
+}
+
+/// `GET /v1/bots/{bot}/usage` and `GET /v1/usage`: the durable totals, for a page opened after the
+/// turn's frame was published.
+#[test]
+fn usage_answers_zeros_before_any_turn_and_totals_what_the_store_holds() {
+    let server = serve("usage");
+    create(&server, json!({"name": "aria", "harness": "opencode"})).0;
+
+    let (status, body) = request(&server, "GET", "/v1/bots/aria/usage", None);
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["bot"], "aria");
+    assert_eq!(body["total"]["turns"], 0);
+    assert_eq!(body["total"]["total_tokens"], 0);
+    assert!(body["total"]["cost_usd"].is_null(), "nothing priced is not free: {body}");
+    assert!(body["last"].is_null(), "{body}");
+
+    let (status, host) = request(&server, "GET", "/v1/usage", None);
+    assert_eq!(status, 200, "{host}");
+    assert_eq!(host["host"]["turns"], 0);
+    assert_eq!(host["count"], 0);
+
+    let (status, missing) = request(&server, "GET", "/v1/bots/ghost/usage", None);
+    assert_eq!(status, 404, "{missing}");
+}

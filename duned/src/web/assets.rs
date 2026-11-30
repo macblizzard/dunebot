@@ -57,6 +57,23 @@ pub const JS: &str = r#""use strict";
     }
   }
 
+  // `1.2k` — the server prints the same thing (`count_short`), so a reload cannot change the number
+  // the stream just drew.
+  function shortCount(value) {
+    value = Math.max(0, value | 0);
+    if (value < 1000) return String(value);
+    if (value < 1000000) {
+      var thousands = value / 1000;
+      return (thousands >= 100 ? thousands.toFixed(0) : thousands.toFixed(1)) + "k";
+    }
+    return (value / 1000000).toFixed(1) + "M";
+  }
+
+  function setTokens(value) {
+    var node = document.getElementById("session-tokens");
+    if (node) node.textContent = shortCount(value) + " Tokens";
+  }
+
   function notice(text, bad) {
     var box = document.createElement("div");
     box.className = "notice" + (bad ? " bad" : "");
@@ -120,6 +137,11 @@ pub const JS: &str = r#""use strict";
           notice(event.message || "The turn failed.", true);
           finish();
         } else if (event.type === "turn_done") {
+          // What the turn cost, before the reload that shows the same number from the store: the
+          // counter moves the moment the answer lands rather than a beat later.
+          if (event.usage && typeof event.usage.session_total_tokens === "number") {
+            setTokens(event.usage.session_total_tokens);
+          }
           finish();
         }
       });

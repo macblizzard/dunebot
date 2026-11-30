@@ -707,6 +707,22 @@ public actor GatewayClient: GatewayClientProtocol {
         try await sessionPointer.prewarm(profile: profile)
     }
 
+    /// `GET /v1/models?bot=` — the host's own catalogue for the driver this bot runs.
+    ///
+    /// `HostRoute.botEdit` is the capability: a host serves it over HTTP, an engine over
+    /// `model.options`. This is the HTTP half, and it refuses (rather than answering an empty list)
+    /// when there is no bridge behind the client.
+    public func hostModelCatalogue(bot: String) async throws -> ModelCatalog {
+        guard let sessionPointer else { throw BotAdminUnavailable() }
+        return try await sessionPointer.modelCatalogue(bot: bot)
+    }
+
+    /// `GET /v1/bots/{bot}/usage` — what the bot and its conversation have spent.
+    public func botUsage(bot: String) async throws -> BotUsage {
+        guard let sessionPointer else { throw BotAdminUnavailable() }
+        return try await sessionPointer.botUsage(bot: bot)
+    }
+
     /// `POST /v1/bots` — the host's own create, for a bot the daemon owns.
     ///
     /// The routing table's `botCreate` (`HostRoute.botCreate`): on a host with no engine this is

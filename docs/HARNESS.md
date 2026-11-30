@@ -272,6 +272,60 @@ bytes, decode them, shell out to a converter — but it cannot *see* it: the mod
 text about the file, not the pixels. Whether a driver truly accepts blocks is the negotiation's
 answer, not an assumption; `duned harness probe <driver>` prints what it negotiated.
 
+## The model catalogue
+
+A model is a name in a bot's binding, and the host serves the list to choose from itself — no engine
+involved. Two routes, one body:
+
+```
+GET /v1/models                    the host's catalogue
+GET /v1/models?bot=aria           …with this bot's pin as `current`
+GET /v1/models?driver=opencode    …for a named driver
+GET /v1/harness/{driver}/models   the same body, with no bot in it
+```
+
+```json
+{
+  "driver": "opencode",
+  "source": "driver-models",
+  "authoritative": true,
+  "bot": "aria",
+  "current": {"id": "opencode-go/deepseek-v4.1-flash", "provider": "opencode-go", "label": "deepseek-v4.1-flash"},
+  "default": "opencode-go/deepseek-v4.1-flash",
+  "options": [{"id": "…", "provider": "…", "label": "…", "default": true}]
+}
+```
+
+**Where the list comes from**, most authoritative first — and `source` says which one won:
+
+1. `driver-models` — the model registry the CLI caches in its own home
+   (`harness/<driver>/.cache/opencode/models.json`, the models.dev document `opencode` writes). When
+   the host also holds `auth.json` (the one login every bot shares), only the providers named there are
+   kept: a model with no credential cannot run, and offering it is a choice that fails after it is made.
+2. `driver-config` — the driver's own config (`harness/<driver>/.config/opencode/opencode.json`):
+   `provider.<name>.models` when it declares any, plus whatever `model` it pins.
+3. `builtin` — four well-known entries, when the driver has told us nothing (never installed, never
+   signed in). The answer then carries `"authoritative": false` and a `note` saying so, the page labels
+   it `built-in list`, and **nothing is refused**: the host has no list to judge by.
+
+Nothing here spawns the CLI. `opencode models` would answer the same question, but a route that runs a
+child on every sheet open is a latency and a failure mode the cached registry does not have.
+
+**A driver with no list** is not an error: the stub is served, `current` still shows what the bot is
+pinned to (even if the stub does not list it), and the sheet lets the owner choose. A pin is only
+refused (`422 unknown_model`) when the catalogue is the driver's own and the name is not in it — the
+sentence names the driver, the source and a few names it could run instead.
+
+**The pin.** `PATCH /v1/bots/{bot}` takes `model` (and `effort`; see below), writes it to
+`binding.json` and merges it into the driver's own config, so the next turn runs the new model. The
+roster (`GET /v1/bots`) reports `model` and `effort` for every bot, which is where the apps read them
+back — there is no second read route to disagree.
+
+**Effort** (`minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra`, `none`; `default` clears it) is
+recorded in the binding and surfaced in the roster. Neither driver in the table documents an effort key
+in its config, so the host does not write one: a guessed key is how a CLI stops starting. The field is
+there so the day a driver grows the knob there is one place to translate it.
+
 ## Per-bot binding
 
 ```
@@ -648,12 +702,42 @@ POST /v1/bots/BOTID/messages {"text": …}
 | `tool.update` | every `tool_call` / `tool_call_update` | `bot`, `turn_id`, `tool_call_id`, `title`, `kind`, `status` |
 | `approval` | every permission request (auto-answered with the narrowest allow) | `bot`, `turn_id`, `tool_call_id`, `title`, `kind`, `decision` |
 | `cancel` | the switch was pulled | `bot`, `turn_id`, `reason` |
-| `message.done` | the turn ended | `bot`, `turn_id`, `session_id`, `message_id` (the last row this turn answered in), `text` (its last segment), `segments`, `stop_reason` |
+| `message.done` | the turn ended | `bot`, `turn_id`, `session_id`, `message_id` (the last row this turn answered in), `text` (its last segment), `segments`, `stop_reason`, `usage` |
 | `error` | the turn failed (including `harness_no_reply`: it ended without an answer) | `bot`, `turn_id`, `code`, `message` |
 | `turn.idle` | the bot is free again | `bot`, `turn_id` |
 
 Events are published while a subscriber is attached; the transcript is the durable copy, so a
 stream attached late re-reads `GET …/messages`.
+
+### What a turn cost
+
+The `usage` on `message.done` is what the driver said the model cost, or `null` when it said nothing:
+
+```json
+"usage": {
+  "input_tokens": 812,
+  "output_tokens": 240,
+  "total_tokens": 1052,
+  "cost_usd": 0.0021,
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "source": "acp",
+  "session_total_tokens": 18234,
+  "session_total_cost_usd": 0.031,
+  "session_turns": 12
+}
+```
+
+* The numbers come from ACP's `PromptResponse.usage`, normalised (`inputTokens` / `input_tokens` /
+  `promptTokens` are all accepted) in `harness::usage_from_reply`. Nothing is estimated: a driver that
+  reports nothing produces `null`, and no row is written.
+* `session_*` is the conversation's running total **including this turn**, read from the same
+  `turn_usage` rows the routes serve. A client that adds the turn to the total counts it twice.
+* The row is written before the frame is published, so a reader that missed the frame and asks
+  `GET /v1/bots/{bot}/usage` a millisecond later already sees it. That route answers
+  `{bot, conversation_id, conversation, total, last}`, and `GET /v1/usage` answers
+  `{host, bots, count}`.
+* `cost_usd` is the driver's own figure. There is no price table in the daemon — a made-up price is the
+  one number nobody can check.
 
 ### Where each `session/update` goes
 

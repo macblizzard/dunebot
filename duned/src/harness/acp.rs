@@ -69,6 +69,14 @@ pub struct AcpClient {
 /// A reply to one of our requests: the result, or the agent's JSON-RPC error kept whole.
 pub type Reply = Result<Value, RpcError>;
 
+/// What `session/prompt` answered: the stop reason the protocol requires, and the usage block when
+/// the agent reported one (kept raw — `harness::usage_from_reply` owns the field-name rules).
+#[derive(Debug, Clone, PartialEq)]
+pub struct PromptReply {
+    pub stop_reason: String,
+    pub usage: Option<Value>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RpcError {
     #[serde(default)]
@@ -715,6 +723,23 @@ impl AcpClient {
         prompt: &[Value],
         timeout: Duration,
     ) -> Result<String, AcpError> {
+        self.session_prompt_with_usage(session_id, prompt, timeout)
+            .await
+            .map(|reply| reply.stop_reason)
+    }
+
+    /// The same turn, keeping the `usage` the agent reported beside the stop reason.
+    ///
+    /// ACP's `PromptResponse` is `{ stopReason, usage? }`. The usage block is optional and its field
+    /// names have moved between agents (`inputTokens` / `input_tokens` / `promptTokens`), so it is
+    /// handed back as the raw object and normalised once in `harness::usage_from_reply`, where the
+    /// rules live in one place. `None` means the agent said nothing about cost — never zero.
+    pub async fn session_prompt_with_usage(
+        &self,
+        session_id: &str,
+        prompt: &[Value],
+        timeout: Duration,
+    ) -> Result<PromptReply, AcpError> {
         let value = self
             .call(
                 "session/prompt",
@@ -725,11 +750,14 @@ impl AcpClient {
                 timeout,
             )
             .await?;
-        Ok(value
-            .get("stopReason")
-            .and_then(Value::as_str)
-            .unwrap_or("end_turn")
-            .to_string())
+        Ok(PromptReply {
+            stop_reason: value
+                .get("stopReason")
+                .and_then(Value::as_str)
+                .unwrap_or("end_turn")
+                .to_string(),
+            usage: value.get("usage").cloned().filter(|u| u.is_object()),
+        })
     }
 
     /// `session/cancel` is a notification in ACP v1 — there is no reply to wait for. The agent must

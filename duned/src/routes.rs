@@ -862,130 +862,22 @@ mod tests {
     }
 
     // ---- pairing boundary ----------------------------------------------------------------------
+    //
+    // Pairing was removed with the account sign-in (`docs/ACCOUNTS.md`): `POST /v1/pair/start` and
+    // `/v1/pair/claim` answer 410, and the tests that drove the removed handlers went with them —
+    // they could not compile against the routes that are left. What is worth asserting is the
+    // contract a caller on an older build actually meets.
 
-    const KEY: &str = "pairing-key-0123456789abcdef0123456789abcdef-pairing-key";
-
-    fn loopback() -> ConnectInfo<SocketAddr> {
-        ConnectInfo("127.0.0.1:51000".parse().unwrap())
-    }
-
-    fn proxied_headers() -> HeaderMap {
-        // One header is enough to prove the guard; `tailscale serve` sends several of them at once.
-        let mut headers = HeaderMap::new();
-        headers.insert("x-forwarded-for", "203.0.113.9".parse().unwrap());
-        headers.insert("tailscale-user-login", "mo@example.com".parse().unwrap());
-        headers
-    }
-
-    fn claim(code: &str, public_key: &str) -> Json<ClaimRequest> {
-        Json(ClaimRequest {
-            code: code.to_string(),
-            public_key: public_key.to_string(),
-            device_name: "Test Device".to_string(),
-            platform: "macos".to_string(),
-        })
-    }
-
-    /// The guard the audit found missing: every request through `tailscale serve` arrives from
-    /// 127.0.0.1, so `is_loopback()` alone let a tailnet peer mint pairing codes. A proxy header
-    /// must count as non-local, exactly as the bot-message routes already treat it.
     #[tokio::test]
-    async fn a_proxied_request_cannot_mint_a_pairing_code() {
-        let dir = scratch("pair-mint-proxy");
-        let st = state(&dir);
-
-        let refused =
-            pair_start(State(Arc::clone(&st)), loopback(), proxied_headers()).await.unwrap_err();
-        assert_eq!(refused.0, StatusCode::FORBIDDEN);
-        assert_eq!(
-            st.store.count_active(),
-            0,
-            "nothing was minted, so nothing can be claimed"
+    async fn the_removed_pairing_routes_answer_gone_with_a_sentence() {
+        let (status, Json(body)) = pairing_removed().await;
+        assert_eq!(status, StatusCode::GONE);
+        let detail = body["detail"].as_str().unwrap_or_default();
+        assert!(
+            detail.contains("sign in"),
+            "the sentence has to name what replaced it: {detail}"
         );
-
-        // A remote peer that hides behind no proxy is still refused by the peer check itself.
-        let remote =
-            pair_start(State(Arc::clone(&st)), ConnectInfo("10.0.0.9:40000".parse().unwrap()), HeaderMap::new()).await;
-        assert_eq!(remote.unwrap_err().0, StatusCode::FORBIDDEN);
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// The whole chain the audit described, end to end: a proxied peer minted its own code and
-    /// claimed it unattended, arriving as a device. Minting is the gate — with it closed, a proxied
-    /// claim can only ever redeem a code the owner minted and was shown, which is the documented
-    /// pairing flow (`docs/SECURITY.md`, surface map: the apps redeem against the served URL).
-    #[tokio::test]
-    async fn a_proxied_peer_cannot_mint_then_claim_its_way_to_a_device() {
-        let dir = scratch("pair-chain-proxy");
-        let st = state(&dir);
-
-        // Mint through the proxy: refused.
-        let mint = pair_start(State(Arc::clone(&st)), loopback(), proxied_headers()).await;
-        assert_eq!(mint.unwrap_err().0, StatusCode::FORBIDDEN);
-
-        // Claim without a code: refused, and no device row appears.
-        let claimed = pair_claim(
-            State(Arc::clone(&st)),
-            loopback(),
-            proxied_headers(),
-            claim("000000", KEY),
-        )
-        .await;
-        assert_eq!(claimed.unwrap_err().0, StatusCode::UNAUTHORIZED);
-        assert_eq!(st.store.count_active(), 0, "the chain must end with no device");
-
-        // Control, on the same code path the app uses: the owner mints on the host (no proxy
-        // header), the device redeems through the proxy — pairing keeps working.
-        let minted =
-            pair_start(State(Arc::clone(&st)), loopback(), HeaderMap::new()).await.expect("mint");
-        let code = minted.0.get("code").and_then(Value::as_str).expect("code").to_string();
-        let paired = pair_claim(
-            State(Arc::clone(&st)),
-            loopback(),
-            proxied_headers(),
-            claim(&code, KEY),
-        )
-        .await
-        .expect("a proxied claim with the owner's code still pairs");
-        assert!(paired.0.get("device_id").and_then(Value::as_str).is_some());
-        assert!(paired.0.get("refresh_token").and_then(Value::as_str).is_some());
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// `pair_claim` used to redeem the single-use code *before* validating the key, so a malformed
-    /// claim destroyed the code the host just displayed and the owner had to mint again — and a
-    /// probe that glimpsed a code could burn it for free. Validate first, redeem second.
-    #[tokio::test]
-    async fn a_bad_public_key_no_longer_burns_the_pairing_code() {
-        let dir = scratch("pair-key-order");
-        let st = state(&dir);
-
-        let minted =
-            pair_start(State(Arc::clone(&st)), loopback(), HeaderMap::new()).await.expect("mint");
-        let code = minted.0.get("code").and_then(Value::as_str).expect("code").to_string();
-
-        let short = pair_claim(
-            State(Arc::clone(&st)),
-            loopback(),
-            HeaderMap::new(),
-            claim(&code, "short"),
-        )
-        .await;
-        assert_eq!(short.unwrap_err().0, StatusCode::BAD_REQUEST);
-
-        let paired = pair_claim(
-            State(Arc::clone(&st)),
-            loopback(),
-            HeaderMap::new(),
-            claim(&code, KEY),
-        )
-        .await
-        .expect("the code survived the malformed claim and still pairs");
-        assert!(paired.0.get("device_id").and_then(Value::as_str).is_some());
-
-        let _ = std::fs::remove_dir_all(&dir);
+        assert!(detail.contains("duned user add"), "{detail}");
     }
 
     /// Inconclusive keeps today's behaviour: the probe could not answer, so the token is still read

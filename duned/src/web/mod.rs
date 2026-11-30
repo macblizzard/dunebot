@@ -73,7 +73,7 @@ pub struct Web {
 impl Web {
     pub fn new(app: Arc<AppState>, home: PathBuf) -> Arc<Self> {
         Arc::new(Self {
-            turns: Arc::new(turn::Registry::new(home.clone())),
+            turns: Arc::new(turn::Registry::new(Arc::clone(&app), home.clone())),
             transcript: store::Transcript::in_home(&home),
             shelf: store::Shelf::in_home(&home),
             home,
@@ -251,6 +251,10 @@ pub(crate) fn router_with(web: Arc<Web>) -> Router {
         .route("/app/bots", get(bot_list).post(create_bot))
         .route("/app/bots/{bot}", get(conversation))
         .route("/app/bots/{bot}/send", post(send))
+        // The composer's model picker. A form post, not a script: the page's CSP allows no inline
+        // handler, and a picker that works with the browser's own controls is one fewer thing that
+        // can fail. The refusal is the same sentence `PATCH /v1/bots/{bot}` answers with.
+        .route("/app/bots/{bot}/model", post(set_model))
         // Two steps on purpose: a GET renders the question, a POST with `confirm=delete` answers it.
         // That is a confirm step with no JavaScript, which is what this app's CSP allows.
         .route("/app/bots/{bot}/delete", get(delete_confirm).post(delete_bot))
@@ -865,6 +869,11 @@ struct ConversationQuery {
     before: Option<u64>,
     #[serde(default)]
     turn: Option<String>,
+    /// A sentence from a redirect — the host's own refusal of a model change, shown where the
+    /// change was made. A query parameter rather than a session flash because a redirect must not
+    /// need one: the sentence is the whole message and the page is the only reader.
+    #[serde(default)]
+    notice: Option<String>,
 }
 
 async fn conversation(
@@ -889,6 +898,26 @@ async fn conversation(
     };
     let approvals = active.as_ref().map(|t| t.approvals()).unwrap_or_default();
     let attachment_rows = web.shelf.list(&bot);
+    // The model line the composer draws: what this host's driver can run, which entry this bot is
+    // pinned to, and what the conversation has spent so far. All three come from the host's own
+    // records, so the picker and the counter cannot disagree with a native app on the same bot.
+    let driver = crate::model_catalogue::resolve_driver(
+        &web.home,
+        None,
+        Some(&bot),
+        std::env::var_os("PATH").as_deref(),
+    );
+    let catalogue = crate::model_catalogue::catalogue(&web.home, &driver);
+    let current = binding::load(&web.home, &bot)
+        .ok()
+        .and_then(|bound| bound.binding.model);
+    let conversation_id = web
+        .app
+        .store
+        .conversation_current(&bot)
+        .map(|c| c.id)
+        .unwrap_or_else(|| format!("web-{bot}"));
+    let spent = usage_for_page(&web, &bot, &conversation_id);
 
     Html(shell(
         &web,
@@ -909,6 +938,9 @@ async fn conversation(
                 div class="chat-inner" {
                     @if let Some(problem) = &row.problem {
                         div class="notice bad" { (problem) }
+                    }
+                    @if let Some(notice) = &query.notice {
+                        div class="notice bad" role="alert" { (notice) }
                     }
                     div id="approvals" {
                         @for (key, title, kind, options) in &approvals {
@@ -936,7 +968,15 @@ async fn conversation(
                     }
                 }
             }
-            (composer_markup(&session, &bot, active.is_some(), &attachment_rows))
+            (composer_markup(
+                &session,
+                &bot,
+                active.is_some(),
+                &attachment_rows,
+                &catalogue,
+                current.as_deref(),
+                &spent,
+            ))
         },
     ))
     .into_response()
@@ -946,11 +986,107 @@ async fn conversation(
 /// no second origin; `currentColor` keeps it in the control's own colour.
 const CLIP: &str = r#"<svg class="clip" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.4 11.1l-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"/></svg>"#;
 
+/// The tokens the page's counter prints: the conversation's running total, and the last turn's own
+/// numbers when the host has one. No unit conversion in Rust — `Count` is the one formatter.
+fn usage_for_page(web: &Web, bot: &str, conversation_id: &str) -> (i64, i64, i64) {
+    let conversation = if conversation_id.starts_with("web-") {
+        web.app.store.usage_for_conversation(conversation_id)
+    } else {
+        // A conversation the harness route owns: its id is the one the transcript records.
+        let by_conversation = web.app.store.usage_for_conversation(conversation_id);
+        if by_conversation.turns > 0 {
+            by_conversation
+        } else {
+            web.app.store.usage_for_bot(bot)
+        }
+    };
+    (conversation.total_tokens, conversation.input_tokens, conversation.output_tokens)
+}
+
+/// `1.2k` — the same rule as the apps' `TokenCount.short`: below a thousand the number, above it one
+/// decimal of thousands, above a million one decimal of millions. A page that printed `48213 Tokens`
+/// would be unreadable beside the composer, and a second formatter is a second answer.
+fn count_short(value: i64) -> String {
+    let value = value.max(0);
+    if value < 1_000 {
+        return value.to_string();
+    }
+    if value < 1_000_000 {
+        let thousands = value as f64 / 1_000.0;
+        return if thousands >= 100.0 {
+            format!("{thousands:.0}k")
+        } else {
+            format!("{thousands:.1}k").replace(".0k", "k")
+        };
+    }
+    let millions = value as f64 / 1_000_000.0;
+    format!("{millions:.1}M").replace(".0M", "M")
+}
+
 /// The composer: one row, one baseline. The shelf control is part of the form and the send button
 /// is the height of the row, so nothing sits above or below the line the message is typed on.
-fn composer_markup(session: &Session, bot: &str, busy: bool, shelf: &[store::Attachment]) -> Markup {
+///
+/// Above that row is the session line: the model this bot answers with (a `<select>` and a `Use`
+/// button — no script, because the page's CSP allows none), and the tokens the conversation has
+/// spent. Both are server-rendered, so the line is correct before a byte of the page's own script
+/// runs and after a reload that the turn's end triggers.
+fn composer_markup(
+    session: &Session,
+    bot: &str,
+    busy: bool,
+    shelf: &[store::Attachment],
+    catalogue: &crate::model_catalogue::Catalogue,
+    current: Option<&str>,
+    spent: &(i64, i64, i64),
+) -> Markup {
+    // What the select shows before anything is chosen: the bot's pin, else the driver's default.
+    // A pin the catalogue does not list is offered as an option of its own rather than dropped —
+    // the bot really is running it, and a select that silently showed another model would lie.
+    let selected = current
+        .map(str::to_string)
+        .or_else(|| catalogue.default.clone());
+    let mut options: Vec<(String, String)> = catalogue
+        .models
+        .iter()
+        .map(|model| {
+            let label = if model.provider.is_empty() {
+                model.model.clone()
+            } else {
+                format!("{}/{}", model.provider, model.model)
+            };
+            (model.id(), label)
+        })
+        .collect();
+    if let Some(pin) = selected.as_ref() {
+        if !options.iter().any(|(id, _)| id == pin) {
+            options.insert(0, (pin.clone(), pin.clone()));
+        }
+    }
+    let (total, input, output) = *spent;
     html! {
         div class="composer" {
+            div class="session-line" {
+                form method="post" action={ "/app/bots/" (bot) "/model" } class="model-form" {
+                    input type="hidden" name="_csrf" value=(session.csrf);
+                    label class="model-label" for="model-select" { "Model" }
+                    select id="model-select" name="model" disabled[busy] {
+                        @for (id, label) in &options {
+                            option value=(id) selected[selected.as_deref() == Some(id.as_str())] { (label) }
+                        }
+                    }
+                    button type="submit" disabled[busy] { "Use" }
+                    @if !catalogue.source.authoritative() {
+                        // Honest about a stub: the list is not the driver's own answer, and the
+                        // sentence says why, so nobody reads it as "this host can run only four".
+                        span class="model-source" title=(crate::model_catalogue::BUILTIN_NOTE) { "built-in list" }
+                    }
+                }
+                span class="spacer" {}
+                span class="tokens" id="session-tokens"
+                     title=(format!("{total} tokens in this conversation ({input} in, {output} out)")) {
+                    (count_short(total)) " Tokens"
+                }
+            }
             form method="post" action={ "/app/bots/" (bot) "/send" } id="composer" class="composer-form" {
                 input type="hidden" name="_csrf" value=(session.csrf);
                 div class="composer-row" {
@@ -1084,6 +1220,55 @@ async fn send(
             Redirect::to(&format!("/app/bots/{bot}?turn={}", turn.id)).into_response()
         }
         Err(message) => problem(&message),
+    }
+}
+
+/// `POST /app/bots/{bot}/model` — pin the model the next turn uses, from the page's picker.
+///
+/// One implementation, two surfaces: this goes through `bot_admin::edit`, the same write
+/// `PATCH /v1/bots/{bot}` performs, so the page cannot set something the apps would not see. A
+/// refusal is the host's own sentence, carried back to the page in `?notice=` (a redirect, because
+/// the form is a normal form and the page it returns to is the conversation).
+async fn set_model(
+    State(web): State<Arc<Web>>,
+    Path(bot): Path<String>,
+    headers: HeaderMap,
+    Form(form): Form<HashMap<String, String>>,
+) -> Response {
+    let session = match gate(&web, &headers) {
+        Gate::Ok(_, session) => session,
+        Gate::Anonymous => return forbidden("Sign in before changing a bot's model."),
+    };
+    if !csrf_ok(&session, &form) {
+        return csrf_failure();
+    }
+    if find_bot(&web, &bot).is_none() {
+        return not_found(&format!("There is no bot called `{bot}` on this host."));
+    }
+    let model = form.get("model").map(|m| m.trim().to_string()).unwrap_or_default();
+    let back = format!("/app/bots/{bot}");
+    if model.is_empty() {
+        return Redirect::to(&back).into_response();
+    }
+    let edit = crate::bot_admin::BotEdit {
+        model: Some(Some(model)),
+        ..Default::default()
+    };
+    match crate::bot_admin::edit(&web.home, &bot, &edit) {
+        Ok(value) => {
+            web.audit(&session, "bot.model", "web", "ok", "");
+            let _ = value;
+            Redirect::to(&back).into_response()
+        }
+        Err(error) => {
+            web.audit(&session, "bot.model", "web", "refused", error.code);
+            // The host's sentence, in the page, beside the picker that caused it.
+            Redirect::to(&format!(
+                "{back}?notice={}",
+                urlencoding::encode(&error.detail)
+            ))
+            .into_response()
+        }
     }
 }
 

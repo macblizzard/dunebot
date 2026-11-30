@@ -52,7 +52,9 @@ mod display_container;
 mod engine_auth;
 mod engine_client;
 mod messages;
+mod model_catalogue;
 mod model_settings;
+mod usage;
 mod pairing;
 mod parity_gaps;
 mod preflight;
@@ -605,6 +607,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .route("/v1/bots/{profile}/events", get(harness_turn::events))
         .route("/v1/bots/{profile}/turn", get(harness_turn::turn_status))
+        // What a bot has spent: this conversation's total and the bot's, from the rows the two turn
+        // pipelines write when a turn ends. The frame that ends a turn carries the same numbers, so
+        // an open composer needs no read; this is the durable answer for a second device, a relaunch
+        // and a page opened after the fact. See usage.rs.
+        .route("/v1/bots/{profile}/usage", get(usage::bot_usage))
+        // The host total, and each bot's part of it — `GET /v1/usage`, not `…/bots/usage`, so it
+        // cannot be shadowed by the roster's `{profile}`.
+        .route("/v1/usage", get(usage::host_usage))
+        // The catalogue the model sheet draws: what this host's driver can actually run, and which
+        // entry is the bot's pin. `?bot=` fills `current`; `?driver=` asks about another harness.
+        // One route plus the per-driver sibling, both read from the driver's own cache/config with a
+        // built-in stub when it has told us nothing. See model_catalogue.rs.
+        .route("/v1/models", get(model_catalogue::models_route))
+        .route(
+            "/v1/harness/{driver}/models",
+            get(model_catalogue::driver_models_route),
+        )
         // Open the bot's harness before the owner types: no prompt, no turn, just the child and its
         // ACP session parked in the warm pool. Idempotent, and refused (409) while a turn runs — the
         // apps call this when a conversation is opened or the app comes back, and never wait on it.

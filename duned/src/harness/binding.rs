@@ -51,6 +51,14 @@ pub struct Binding {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub persona: Option<String>,
+    /// The reasoning effort this bot runs at, when its owner picked one (`low`, `medium`, `high`).
+    /// Absent means the driver's own default — exactly what an absent `model` means — and it is
+    /// written here rather than into the driver's config because no driver in the table declares an
+    /// effort key yet: neither `opencode` nor `omp` documents one, and writing a guessed key into a
+    /// CLI's config is how a bot stops starting. The field is recorded so the sheet can read back
+    /// what it set, and so the day a driver grows the knob there is one place to translate it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
 }
 
 /// A validated binding plus the paths its turn will use. Holding this value is what "this bot may run"
@@ -227,6 +235,7 @@ pub fn load(dune_home: &Path, bot_id: &str) -> Result<BoundBot, BindingError> {
                 harness: DEFAULT_HARNESS.to_string(),
                 model: None,
                 persona: None,
+                effort: None,
             },
             true,
         ),
@@ -284,7 +293,7 @@ pub fn load(dune_home: &Path, bot_id: &str) -> Result<BoundBot, BindingError> {
     Ok(BoundBot {
         bot_id: bot_id.to_string(),
         dune_home: dune_home.to_path_buf(),
-        binding: Binding { harness, model, persona: binding.persona },
+        binding: Binding { harness, model, persona: binding.persona, effort: binding.effort },
         driver,
         workspace: home.join("workspace"),
         harness_home: home,

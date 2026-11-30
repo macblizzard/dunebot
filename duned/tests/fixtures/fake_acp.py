@@ -31,6 +31,27 @@ MODE = os.environ.get("FAKE_ACP_MODE", "turn").strip().lower()
 # so every existing test keeps the session it opened.
 EXPIRE_REUSED = os.environ.get("FAKE_ACP_EXPIRE_REUSED", "0").strip() == "1"
 
+# Whether the prompt reply carries a `usage` block, the way a real agent reports what the model cost.
+# Off by default so the frames of every existing test are byte-identical to what they asserted.
+USAGE = os.environ.get("FAKE_ACP_USAGE", "0").strip() == "1"
+
+
+def prompt_result(stop_reason="end_turn"):
+    """A `session/prompt` result, with the usage block when the test asked for one.
+
+    The numbers are fixed and deliberately not round, so a test can tell them from a token count it
+    might have derived: 120 in, 30 out, 150 total, and a cost only a real provider would name.
+    """
+    result = {"stopReason": stop_reason}
+    if USAGE:
+        result["usage"] = {
+            "inputTokens": 120,
+            "outputTokens": 30,
+            "totalTokens": 150,
+            "cost": 0.00042,
+        }
+    return result
+
 
 def log(message):
     sys.stderr.write("fake-acp: %s\n" % message)
@@ -442,7 +463,7 @@ def handle_prompt(message_id, params, state):
             "status": "completed",
         },
     )
-    send({"jsonrpc": "2.0", "id": message_id, "result": {"stopReason": "end_turn"}})
+    send({"jsonrpc": "2.0", "id": message_id, "result": prompt_result()})
 
 
 def main():
