@@ -711,6 +711,422 @@ public actor BotEventsClient {
     }
 }
 
+// MARK: - The host's own roster
+
+/// One bot the host can run itself, from `GET /v1/bots`.
+///
+/// A host with no engine has no `profiles.list` to answer a bot list, so the daemon answers from
+/// what it owns: the binding file, its own transcript store and the turn hub. The fields are the
+/// route's, not a guess — `harness`, `model` and `persona` come from `harness/binding.json`, and
+/// `last`/`unread` from the rows the harness wrote.
+public struct HarnessBot: Sendable, Equatable {
+    /// The bot id — also the name a host without an engine can honestly state.
+    public let id: String
+    public let name: String
+    /// The driver the binding names (`opencode`, `claude`, …).
+    public let harness: String
+    /// The binding's model pin, when it carries one.
+    public let model: String?
+    /// The binding's persona, when it carries one. The app used to read this from the engine's
+    /// `profiles.describe`; a harness bot's binding is the authority.
+    public let persona: String?
+    /// Whether a `harness/binding.json` exists. The route only lists bound bots today; the field
+    /// exists so a future roster can say "default harness" the way the web app does.
+    public let bound: Bool
+    /// The bot is answering a turn right now (the hub's record, not a timer).
+    public let live: Bool
+    /// The newest conversation row, already collapsed to one line by the host.
+    public let lastText: String?
+    public let lastRole: String?
+    public let lastAt: Date?
+    /// Assistant turns since the mark this client sent, or 0 when it sent none.
+    public let unread: Int
+    /// Why the binding would not load, when it would not. A bot with a problem is still listed:
+    /// hiding it would make a broken binding look like a missing bot.
+    public let problem: String?
+
+    public init(id: String, name: String? = nil, harness: String, model: String? = nil,
+                persona: String? = nil, bound: Bool = true, live: Bool = false,
+                lastText: String? = nil, lastRole: String? = nil, lastAt: Date? = nil,
+                unread: Int = 0, problem: String? = nil) {
+        let trimmed = (name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        self.id = id
+        self.name = trimmed.isEmpty ? id : trimmed
+        self.harness = harness
+        self.model = model
+        self.persona = persona
+        self.bound = bound
+        self.live = live
+        self.lastText = lastText
+        self.lastRole = lastRole
+        self.lastAt = lastAt
+        self.unread = unread
+        self.problem = problem
+    }
+
+    /// The roster entry as the app's own `Bot`, so one list type reaches every surface.
+    ///
+    /// `description` is deliberately nil: the host does not keep one for a harness bot, and the
+    /// route's `persona` is not the same thing — it belongs to the bot's settings, not the switcher.
+    public var bot: Bot {
+        Bot(id: id, name: name, displayName: name, description: nil,
+            model: model, persona: persona)
+    }
+
+    /// The one line a list row has room for: the first non-blank line, clipped — the same rule
+    /// `AppModel.previewLine` applies to an engine preview.
+    public var previewLine: String? {
+        guard let lastText else { return nil }
+        let line = lastText
+            .split(whereSeparator: \.isNewline)
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .first { !$0.isEmpty }
+        guard let line, !line.isEmpty else { return nil }
+        return String(line.prefix(120))
+    }
+}
+
+/// One row of `GET /v1/bots/{bot}/messages`.
+public struct HarnessTranscriptRow: Sendable, Equatable {
+    public let id: Int64
+    /// `user`, `assistant`, `tool` or `system` — the daemon's own role vocabulary.
+    public let role: String
+    public let text: String
+    public let at: Date?
+    public let turnID: String?
+    public let sessionID: String?
+
+    public init(id: Int64, role: String, text: String, at: Date? = nil,
+                turnID: String? = nil, sessionID: String? = nil) {
+        self.id = id
+        self.role = role
+        self.text = text
+        self.at = at
+        self.turnID = turnID
+        self.sessionID = sessionID
+    }
+}
+
+/// A page of a harness bot's stored conversation, in the three names `session.history` uses
+/// (`messages`, `cursor`, `total`) so a client that pages one can page the other.
+public struct HarnessTranscript: Sendable, Equatable {
+    public let bot: String
+    public let sessionID: String
+    public let total: Int
+    /// The oldest id on this page, or nil when the page reaches the beginning.
+    public let cursor: Int64?
+    public let rows: [HarnessTranscriptRow]
+
+    public init(bot: String, sessionID: String, total: Int, cursor: Int64?,
+                rows: [HarnessTranscriptRow]) {
+        self.bot = bot
+        self.sessionID = sessionID
+        self.total = total
+        self.cursor = cursor
+        self.rows = rows
+    }
+}
+
+/// What `POST /v1/bots/{bot}/attachments` answered: the reference a turn parses, and how to draw it
+/// before the transcript has quoted it back.
+public struct HarnessAttachment: Sendable, Equatable {
+    public let bot: String
+    /// `image` or `file`.
+    public let kind: String
+    public let name: String
+    public let reference: String
+    public let size: Int
+    public let mime: String
+
+    public init(bot: String, kind: String, name: String, reference: String,
+                size: Int = 0, mime: String = "application/octet-stream") {
+        self.bot = bot
+        self.kind = kind
+        self.name = name
+        self.reference = reference
+        self.size = size
+        self.mime = mime
+    }
+
+    public var isImage: Bool { kind == "image" }
+
+    /// The path part of the reference — what the transcript will quote and what the byte cache is
+    /// keyed by (`AttachmentLocation.reference(profile:path:)`).
+    public var relativePath: String {
+        for marker in ["@image:", "@file:"] where reference.hasPrefix(marker) {
+            return String(reference.dropFirst(marker.count))
+        }
+        return reference
+    }
+}
+
+extension BotEventsClient {
+
+    // MARK: Health
+
+    /// `GET /v1/health` — the one route that answers on a host with no engine.
+    ///
+    /// This is what "connected" means now: the host answered. The relay socket is a second channel
+    /// for engine bots, not the gate — a harness-only host never sends `gateway.ready`, so a client
+    /// that waited for it showed "Not connected" over a host that was answering this route all
+    /// along.
+    public func health() async throws -> Bool {
+        let endpoint = try await endpoint()
+        var request = URLRequest(url: Self.healthURL(base: endpoint.baseURL))
+        request.httpMethod = "GET"
+        request.timeoutInterval = timeout
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw BotEventsError.notHTTP }
+        guard http.statusCode == 200 else {
+            throw BotEventsError.rejected(status: http.statusCode, detail: Self.detail(from: data))
+        }
+        // `status: "ok"` is the body's own claim; a 200 without it is something else answering.
+        let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+        return (object?["status"] as? String) == "ok"
+    }
+
+    public static func healthURL(base: URL) -> URL {
+        base.appendingPathComponent("v1").appendingPathComponent("health")
+    }
+
+    // MARK: Roster
+
+    public static func botsURL(base: URL) -> URL {
+        base.appendingPathComponent("v1").appendingPathComponent("bots")
+    }
+
+    /// `GET /v1/bots` — the host's own roster of harness bots, with the caller's read marks applied
+    /// so the unread counts mean the same thing they do on the engine path.
+    public func listBots(since marks: [String: Double] = [:]) async throws -> [HarnessBot] {
+        let endpoint = try await endpoint()
+        var components = URLComponents(url: Self.botsURL(base: endpoint.baseURL),
+                                       resolvingAgainstBaseURL: false)
+        if !marks.isEmpty {
+            // `bot:seconds,bot:seconds` — the route's documented shape. Sorted so two devices asking
+            // the same question send the same URL (and a cache, if one is ever added, agrees).
+            let encoded = marks
+                .filter { $0.key.range(of: "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$", options: .regularExpression) != nil }
+                .map { "\($0.key):\($0.value)" }
+                .sorted()
+                .joined(separator: ",")
+            if !encoded.isEmpty { components?.queryItems = [URLQueryItem(name: "since", value: encoded)] }
+        }
+        guard let url = components?.url else { throw BotEventsError.malformedResponse }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = timeout
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(endpoint.ticket)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw BotEventsError.notHTTP }
+        switch http.statusCode {
+        case 200..<300:
+            guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let rows = object["bots"] as? [[String: Any]]
+            else { throw BotEventsError.malformedResponse }
+            return rows.compactMap(Self.harnessBot)
+        case 404:
+            // An older host: no roster route at all, and the engine's list is the only one.
+            throw BotEventsError.notHarnessBacked
+        default:
+            throw BotEventsError.rejected(status: http.statusCode, detail: Self.detail(from: data))
+        }
+    }
+
+    /// One roster row. A row without an id is skipped rather than invented: a nameless bot cannot be
+    /// opened, and a made-up id is the placeholder this route exists to remove.
+    static func harnessBot(_ row: [String: Any]) -> HarnessBot? {
+        guard let id = (row["bot"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !id.isEmpty
+        else { return nil }
+        let last = row["last"] as? [String: Any]
+        return HarnessBot(id: id,
+                          name: row["name"] as? String,
+                          harness: (row["harness"] as? String) ?? "",
+                          model: (row["model"] as? String).flatMap(Self.nonEmpty),
+                          persona: (row["persona"] as? String).flatMap(Self.nonEmpty),
+                          bound: (row["bound"] as? Bool) ?? true,
+                          live: (row["live"] as? Bool) ?? false,
+                          lastText: (last?["text"] as? String).flatMap(Self.nonEmpty),
+                          lastRole: last?["role"] as? String,
+                          lastAt: Self.date(last?["at"]),
+                          unread: (row["unread"] as? NSNumber)?.intValue ?? 0,
+                          problem: (row["problem"] as? String).flatMap(Self.nonEmpty))
+    }
+
+    /// The route answered, so the answer is remembered: a bot the roster lists is a harness bot, and
+    /// its conversation must not then be asked about over the socket.
+    public func rememberRoute(_ route: BotTurnRoute, for bot: String) {
+        let name = bot.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        routes[name] = route
+    }
+
+    // MARK: Transcript
+
+    public static func transcriptURL(bot: String, base: URL) throws -> URL {
+        try url(bot: bot, base: base, tail: ["messages"])
+    }
+
+    /// `GET /v1/bots/{bot}/messages` — the stored conversation, newest page first.
+    public func transcript(bot: String, before: Int64? = nil, limit: Int = 50) async throws -> HarnessTranscript {
+        let name = bot.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { throw BotEventsError.noBot }
+        let endpoint = try await endpoint()
+        var components = URLComponents(url: try Self.transcriptURL(bot: name, base: endpoint.baseURL),
+                                       resolvingAgainstBaseURL: false)
+        var items = [URLQueryItem(name: "limit", value: String(limit))]
+        if let before { items.append(URLQueryItem(name: "before", value: String(before))) }
+        components?.queryItems = items
+        guard let url = components?.url else { throw BotEventsError.malformedResponse }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.timeoutInterval = timeout
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(endpoint.ticket)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw BotEventsError.notHTTP }
+        switch http.statusCode {
+        case 200..<300:
+            guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let rows = object["messages"] as? [[String: Any]]
+            else { throw BotEventsError.malformedResponse }
+            let decoded: [HarnessTranscriptRow] = rows.compactMap { row in
+                guard let id = (row["id"] as? NSNumber)?.int64Value,
+                      let role = row["role"] as? String
+                else { return nil }
+                return HarnessTranscriptRow(id: id,
+                                            role: role,
+                                            text: (row["text"] as? String) ?? "",
+                                            at: Self.date(row["at"]),
+                                            turnID: row["turn_id"] as? String,
+                                            sessionID: row["session_id"] as? String)
+            }
+            return HarnessTranscript(bot: name,
+                                      sessionID: (object["session_id"] as? String)
+                                          ?? Self.transcriptSession(for: name),
+                                      total: (object["total"] as? NSNumber)?.intValue ?? decoded.count,
+                                      cursor: (object["cursor"] as? NSNumber)?.int64Value,
+                                      rows: decoded)
+        case 404:
+            // The bot is not harness-backed: its history is `session.history` over the socket.
+            throw BotEventsError.notHarnessBacked
+        default:
+            throw BotEventsError.rejected(status: http.statusCode, detail: Self.detail(from: data))
+        }
+    }
+
+    // MARK: Interrupting a turn
+
+    /// `/v1/bots/{bot}/messages/{turn_id}/cancel`.
+    public static func cancelURL(bot: String, turnID: String, base: URL) throws -> URL {
+        let turn = turnID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !turn.isEmpty else { throw BotEventsError.noTurn }
+        return try url(bot: bot, base: base, tail: ["messages", turn, "cancel"])
+    }
+
+    /// `POST /v1/bots/{bot}/messages/{turn_id}/cancel` — stop the turn `message.start` announced.
+    ///
+    /// `false` — not an error — is the honest answer for the two races the route can lose:
+    /// `404 no running turn` (it finished before the press landed) and `409` (a different turn is
+    /// running now, because another device already cancelled this one and a new prompt arrived).
+    /// Neither is something the person can fix, and an alert over "it had already stopped" is a lie
+    /// about what they did. Only a real transport failure throws.
+    @discardableResult
+    public func cancel(bot: String, turnID: String) async throws -> Bool {
+        let name = bot.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { throw BotEventsError.noBot }
+        let endpoint = try await endpoint()
+        var request = URLRequest(url: try Self.cancelURL(bot: name, turnID: turnID, base: endpoint.baseURL))
+        request.httpMethod = "POST"
+        request.timeoutInterval = timeout
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(endpoint.ticket)", forHTTPHeaderField: "Authorization")
+        request.httpBody = Data("{}".utf8)
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw BotEventsError.notHTTP }
+        switch http.statusCode {
+        case 200..<300:
+            // The id is deliberately left in place: `liveTurnIDs` has exactly one writer
+            // (`deliver`, under `message.start`), and a cancel is not a new turn. An answer posted
+            // after the cancel is refused by the daemon as `409 request_not_waiting`, which the app
+            // already draws as a stale card — no second source of turn ids is worth that.
+            return true
+        case 404, 409:
+            return false
+        default:
+            throw BotEventsError.rejected(status: http.statusCode, detail: Self.detail(from: data))
+        }
+    }
+
+    // MARK: Attachments
+
+    public static func attachmentsURL(bot: String, base: URL) throws -> URL {
+        try url(bot: bot, base: base, tail: ["attachments"])
+    }
+
+    /// `POST /v1/bots/{bot}/attachments` — the harness turn's way in for a file.
+    ///
+    /// The relay's `session.attach` is the engine's: with no engine there is nothing behind it. This
+    /// route stores the bytes in the bot's own profile folders and answers with the `@image:` /
+    /// `@file:` reference the daemon's prompt parser resolves, so the caller never composes a path.
+    public func upload(bot: String, name: String, data: Data,
+                       isImage: Bool) async throws -> HarnessAttachment {
+        let botName = bot.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !botName.isEmpty else { throw BotEventsError.noBot }
+        guard !data.isEmpty else { throw BotEventsError.malformedResponse }
+        let endpoint = try await endpoint()
+        var request = URLRequest(url: try Self.attachmentsURL(bot: botName, base: endpoint.baseURL))
+        request.httpMethod = "POST"
+        // Uploading is slower than a call, but not unbounded: the same 20 s ceiling plus room for a
+        // phone on a tailnet.
+        request.timeoutInterval = max(timeout, 60)
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue(name, forHTTPHeaderField: "x-dune-filename")
+        request.setValue("Bearer \(endpoint.ticket)", forHTTPHeaderField: "Authorization")
+        request.httpBody = data
+
+        let (body, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw BotEventsError.notHTTP }
+        switch http.statusCode {
+        case 200..<300:
+            guard let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+                  let reference = object["reference"] as? String, !reference.isEmpty
+            else { throw BotEventsError.malformedResponse }
+            return HarnessAttachment(bot: botName,
+                                     kind: (object["kind"] as? String) ?? (isImage ? "image" : "file"),
+                                     name: (object["name"] as? String) ?? name,
+                                     reference: reference,
+                                     size: (object["size"] as? NSNumber)?.intValue ?? data.count,
+                                     mime: (object["mime"] as? String) ?? "application/octet-stream")
+        case 404:
+            // Not harness-backed, or a host older than this route: the socket's attach is the path.
+            throw BotEventsError.notHarnessBacked
+        default:
+            throw BotEventsError.rejected(status: http.statusCode, detail: Self.detail(from: body))
+        }
+    }
+
+    private static func nonEmpty(_ value: String) -> String? {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    /// A timestamp from the route. Seconds since 1970, tolerant of a millisecond value because the
+    /// two stores on this host disagree about nothing except that.
+    static func date(_ value: Any?) -> Date? {
+        guard let number = value as? NSNumber else { return nil }
+        var seconds = number.doubleValue
+        if seconds <= 0 { return nil }
+        if seconds > 100_000_000_000 { seconds /= 1000 }
+        return Date(timeIntervalSince1970: seconds)
+    }
+}
+
 /// Kept tiny and explicit so `send(_:url:)` has one verb type instead of a bare string.
 enum HTTPVerb: String, Sendable {
     case get = "GET"

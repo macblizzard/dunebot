@@ -18,6 +18,12 @@ A bot can now answer through a harness you already own, and there is a browser a
 - **Pictures reach the model.** Images you attach are sent as ACP image blocks when the harness
   advertises image support; when it does not, the attachment is named in the prompt and reachable
   through the host file tool, so nothing silently disappears.
+- **A host with no engine is a working host.** The connection is `GET /v1/health`, the bot list is
+  the daemon's own `GET /v1/bots` merged with the engine's, opening a bot reads
+  `GET /v1/bots/{bot}/messages`, an interrupt posts the cancel route with the turn id the stream
+  announced, and an attachment uploads to the bot's own profile folders as the `@image:`/`@file:`
+  reference the turn parser reads. Persona and model come from the binding. The relay stays for
+  engine bots, unchanged.
 - **A browser app, served by the daemon.** Chat, bots, history paging, attachments and the approval
   forms render at `/app` on the same origin as the API — no extra install, no CDN, no Node in the
   image.

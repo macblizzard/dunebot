@@ -799,13 +799,26 @@ public struct Bot: Identifiable, Hashable, Sendable {
     /// A human-readable line about the bot, stored on the host and shared by every device
     /// (`profiles.list` sends it, `profiles.configure` writes it). `nil` when the host has none.
     public let description: String?
+    /// The model a **harness** bot's binding pins, when it pins one.
+    ///
+    /// A harness bot has no engine catalogue to ask (`model.options` is the engine's), so its model
+    /// is the binding's own field — `GET /v1/bots` reads it from `harness/binding.json`. `nil` for
+    /// an engine bot, whose model stays `model.options`/`session.resume`'s answer.
+    public let model: String?
+    /// The persona a harness bot's binding carries, when it carries one.
+    ///
+    /// Same rule as `model`: the binding is the authority for a harness bot, and there is no relay
+    /// field to read it from. `nil` for an engine bot.
+    public let persona: String?
 
     public init(id: String,
                 name: String? = nil,
                 displayName: String? = nil,
                 label: String? = nil,
                 avatarInitials: String? = nil,
-                description: String? = nil) {
+                description: String? = nil,
+                model: String? = nil,
+                persona: String? = nil) {
         let resolvedName = Self.trimmed(name) ?? id
         let resolvedDisplay = Self.trimmed(displayName) ?? resolvedName
         self.id = id
@@ -814,12 +827,15 @@ public struct Bot: Identifiable, Hashable, Sendable {
         self.label = Self.trimmed(label) ?? resolvedDisplay
         self.avatarInitials = Self.trimmed(avatarInitials) ?? Self.initials(for: resolvedDisplay)
         self.description = Self.trimmed(description)
+        self.model = Self.trimmed(model)
+        self.persona = Self.trimmed(persona)
     }
 
     /// A copy carrying a new host description, keeping every other field as the host reported it.
     public func withDescription(_ value: String?) -> Bot {
         Bot(id: id, name: name, displayName: displayName, label: label,
-            avatarInitials: avatarInitials, description: value)
+            avatarInitials: avatarInitials, description: value,
+            model: model, persona: persona)
     }
 
     /// First letter of the name, or of its first two words ("assistant" → "C", "night-ops" → "NO").

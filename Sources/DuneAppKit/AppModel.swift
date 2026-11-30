@@ -97,6 +97,19 @@ public final class AppModel: ObservableObject {
     @Published public private(set) var transcriptOwner: String?
     /// Why the bot directory could not be read. The bot pane says so rather than "no bots".
     @Published public private(set) var botsError: String?
+    /// What `GET /v1/bots` answered this launch: the host's own harness-backed bots.
+    ///
+    /// The engine's roster (`profiles.list`) is one source; this is the other, and it is the only
+    /// one that answers on a host with no engine at all. It is *merged* into `bots`, never used to
+    /// replace it, so a mixed host shows both and a bot the route lists is sent to over HTTP
+    /// (`turnRoutes[bot] = .harness`).
+    @Published public private(set) var harnessRoster: [HarnessBot] = []
+    /// Whether the host answered `GET /v1/health` — the connection's own question now.
+    ///
+    /// The relay socket is a channel, not the gate: a host with no engine never sends
+    /// `gateway.ready`, so a client that waited for it painted "Not connected" over a host that was
+    /// answering HTTP the whole time.
+    @Published public private(set) var hostReachable = false
 
     // MARK: Sessions
 
@@ -196,6 +209,13 @@ public final class AppModel: ObservableObject {
     /// *not* looking at still moves that bot's face in the list instead of being dropped by the
     /// "is this the open conversation" guard every branch below applies.
     private var sessionBots: [SessionID: BotID] = [:]
+
+    /// Bot → how many assistant turns wait since this device's mark, as `GET /v1/bots` counted them.
+    ///
+    /// Kept apart from `unreadCounts` because the engine's preview feed replaces that whole map every
+    /// sweep (`readPreviews`), and a harness bot is not in that feed at all: without this the badge a
+    /// harness bot had just earned was erased by the next sweep and refilled a moment later.
+    private var harnessUnread: [String: Int] = [:]
 
     /// Session ids the host has used for a conversation this app holds, and the id this model files
     /// that conversation under.
@@ -940,6 +960,15 @@ public final class AppModel: ObservableObject {
     /// Which path `bot`'s turns take. `.relay` until the host has said otherwise.
     public func turnRoute(for bot: BotID) -> BotTurnRoute { turnRoutes[bot] ?? .relay }
 
+    /// The host serves no engine bots at all — every bot it listed is harness-backed.
+    ///
+    /// The one case where a relay failure is not the connection's: there is nothing on the socket
+    /// this app would use, and `/v1/health` already answered. A mixed host keeps the socket's
+    /// reporting, because its engine bots are down when the socket is.
+    private var servesOnlyHarness: Bool {
+        !bots.isEmpty && bots.allSatisfy { turnRoute(for: $0.id) == .harness }
+    }
+
     /// The frame feed from `botEvents`, consumed for as long as this model lives.
     private var harnessEventTask: Task<Void, Never>?
 
@@ -1126,31 +1155,62 @@ public final class AppModel: ObservableObject {
         // gate on a roster that has not been read yet.
         rosterAnswered = false
         sessionsAnswered = false
+        // **The host first, over HTTP.** `GET /v1/health` is the one route that answers on a host
+        // with no engine, and answering it is what "connected" means now. The relay socket used to
+        // be the gate, and a harness-only host never sends `gateway.ready` — so pairing ended in
+        // "Not connected" over a host that had just answered.
+        hostReachable = await probeHost()
+        if hostReachable { connection = .connected }
+        // The relay stays for engine bots: their sessions, transcripts and prompts are the socket's.
+        // Its failure is a fact about that channel, not about the host.
         do {
             try await client.connect()
-            connection = .connected
-            await observeEvents()
-            loadBotActivity()
-            loadLastRead()
-            loadRoomReadSeq()
-            loadHiddenBots()
-            loadPinnedBots()
-            await loadBots()
-            // After the roster, because a category heading with no bots to put in it is a heading
-            // nobody can act on — and because connect/reconnect is the moment the other device's
-            // new groups have to appear on this one.
-            await loadBotCategories()
-            await loadModelLabel()
-            // What this host is, and whether a newer one exists. After the roster because it is the
-            // least urgent thing on the screen, and because a launch that cannot reach the feed must
-            // not delay a conversation.
-            await checkHostUpdate()
-            await loadSessions()
-            startUnreadSweep()
+            if !hostReachable { connection = .connected }
         } catch {
-            connection = .failed(error.localizedDescription)
-            ClientLog.note("connect to \(hostName) failed: \(error.localizedDescription)",
-                           level: .error, category: "connection")
+            if !hostReachable {
+                connection = .failed(error.localizedDescription)
+                ClientLog.note("connect to \(hostName) failed: \(error.localizedDescription)",
+                               level: .error, category: "connection")
+                return
+            }
+            ClientLog.note("relay channel unavailable (\(error.localizedDescription)); "
+                           + "the host answered /v1/health, so the app is connected "
+                           + "and harness bots are served over HTTP",
+                           level: .info, category: "connection")
+        }
+        await observeEvents()
+        loadBotActivity()
+        loadLastRead()
+        loadRoomReadSeq()
+        loadHiddenBots()
+        loadPinnedBots()
+        await loadBots()
+        // After the roster, because a category heading with no bots to put in it is a heading
+        // nobody can act on — and because connect/reconnect is the moment the other device's
+        // new groups have to appear on this one.
+        await loadBotCategories()
+        await loadModelLabel()
+        // What this host is, and whether a newer one exists. After the roster because it is the
+        // least urgent thing on the screen, and because a launch that cannot reach the feed must
+        // not delay a conversation.
+        await checkHostUpdate()
+        await loadSessions()
+        startUnreadSweep()
+    }
+
+    /// `GET /v1/health` through the HTTP client's own endpoint.
+    ///
+    /// One bearer, one base URL, the same ticket rule as every other bridge call. A model with no
+    /// HTTP client injected (the unpaired preview, a test) has only the socket to ask, and the
+    /// socket's own outcome decides `connection` exactly as before.
+    private func probeHost() async -> Bool {
+        guard let botEvents else { return false }
+        do {
+            return try await botEvents.health()
+        } catch {
+            ClientLog.note("health probe failed: \(error.localizedDescription)",
+                           level: .warning, category: "connection")
+            return false
         }
     }
 
@@ -1195,6 +1255,7 @@ public final class AppModel: ObservableObject {
             while !Task.isCancelled {
                 guard let self else { return }
                 if await self.transportIsUp() { await self.loadBotPreviews() }
+                else if self.hostReachable { await self.refreshHarnessRoster() }
                 await self.noteWireSilence()
                 try? await Task.sleep(for: .seconds(Self.unreadSweepInterval))
             }
@@ -1310,23 +1371,26 @@ public final class AppModel: ObservableObject {
             botsLoading = false
             rosterAnswered = true
         }
+        // **Two sources, merged.** The engine answers `profiles.list` over the relay; the host
+        // answers `GET /v1/bots` over HTTP whether or not an engine exists. Neither may replace the
+        // other: a mixed host serves both, and a host with no engine serves only the second. A bot
+        // the roster names is a harness bot, and its turn route is the roster's answer, not a guess.
+        var engine: [Bot] = []
+        var engineError: Error?
         do {
-            let loaded = try await client.listBots()
-            bots = loaded
-            botsError = nil
-            await diskCache.storeBots(loaded)
-            if selectedBotID == nil || !loaded.contains(where: { $0.id == selectedBotID }) {
-                // [B2 bootstrap] The first roster after a cold start picks a bot to draw; nothing is
-                // on screen to be moved, and the branch cannot fire while a bot is selected.
-                selectedBotID = Self.defaultBot(in: loaded, hostName: hostName)?.id
-            }
-            // The bot list's third line belongs to the list, so it is loaded with the list: a
-            // caller that only knows about `loadBots` (connect, a pull-to-refresh) still gets it,
-            // which is exactly what the desktop app was missing.
-            await loadBotPreviews()
+            engine = try await client.listBots()
         } catch {
-            botsError = error.localizedDescription
-            ClientLog.note("profiles.list failed: \(error.localizedDescription)",
+            engineError = error
+        }
+        let roster = await readHarnessRoster()
+        let merged = Self.mergeBots(engine: engine, harness: roster)
+        if !merged.isEmpty {
+            bots = merged
+            botsError = nil
+            await diskCache.storeBots(merged)
+        } else if let engineError {
+            botsError = engineError.localizedDescription
+            ClientLog.note("profiles.list failed: \(engineError.localizedDescription)",
                            level: .error, category: "bots")
             // Read-through: a host that cannot answer does not mean the user has no bots. Draw the
             // last roster this device saw, with `botsError` still set so the list can say it is the
@@ -1334,14 +1398,111 @@ public final class AppModel: ObservableObject {
             if bots.isEmpty, let cached = await diskCache.chatList(), !cached.bots.isEmpty {
                 bots = cached.bots.map(\.bot)
                 applyCachedPreviews(cached)
-                if selectedBotID == nil {
-                    // [B2 bootstrap] the cached roster's turn, same rule: only when nothing is chosen.
-                    selectedBotID = Self.defaultBot(in: bots, hostName: hostName)?.id
-                }
                 ClientLog.note("drawing \(bots.count) cached bots for \(hostName)",
                                level: .info, category: "cache")
             }
         }
+        if !roster.isEmpty { applyHarnessRoster(roster) }
+        if selectedBotID == nil || !bots.contains(where: { $0.id == selectedBotID }) {
+            // [B2 bootstrap] The first roster after a cold start picks a bot to draw; nothing is
+            // on screen to be moved, and the branch cannot fire while a bot is selected.
+            selectedBotID = Self.defaultBot(in: bots, hostName: hostName)?.id
+        }
+        // The bot list's third line belongs to the list, so it is loaded with the list: a caller that
+        // only knows about `loadBots` (connect, a pull-to-refresh) still gets it, which is exactly
+        // what the desktop app was missing.
+        await loadBotPreviews()
+    }
+
+    /// The host's own roster, and the route each of its bots uses.
+    ///
+    /// An empty array is an answer — "this host serves no harness bots", or "this host is older than
+    /// the route" — and never an error the window shows: the engine's list is still on screen.
+    private func readHarnessRoster() async -> [HarnessBot] {
+        guard let events = botEvents else { return [] }
+        let marks: [String: Double] = lastRead.reduce(into: [:]) { into, pair in
+            into[pair.key] = pair.value.timeIntervalSince1970
+        }
+        do {
+            let roster = try await events.listBots(since: marks)
+            for row in roster {
+                // Remembered in both places: this model draws by `turnRoutes`, and the client must
+                // not ask `GET /v1/bots/{bot}/turn` a question the roster already answered.
+                turnRoutes[row.id] = .harness
+                await events.rememberRoute(.harness, for: row.id)
+            }
+            return roster
+        } catch BotEventsError.notHarnessBacked {
+            return []
+        } catch {
+            ClientLog.note("GET /v1/bots failed: \(error.localizedDescription)",
+                           level: .info, category: "bots")
+            return []
+        }
+    }
+
+    /// One list from two answers. The engine's order is kept; a harness-only bot is appended; a bot
+    /// both name keeps the engine's label and description (they are the host's own words) and takes
+    /// the binding's model and persona, which are the only authority a harness bot has.
+    static func mergeBots(engine: [Bot], harness: [HarnessBot]) -> [Bot] {
+        var merged = engine
+        for row in harness {
+            guard let index = merged.firstIndex(where: { $0.id == row.id }) else {
+                merged.append(row.bot)
+                continue
+            }
+            let existing = merged[index]
+            merged[index] = Bot(id: existing.id,
+                                name: existing.name,
+                                // A label the engine sent that says more than the id is a real name;
+                                // one that merely repeats the id is no name at all, and the roster's
+                                // is used instead.
+                                displayName: existing.displayName == existing.id
+                                    ? row.bot.displayName : existing.displayName,
+                                label: existing.label,
+                                avatarInitials: existing.avatarInitials,
+                                description: existing.description,
+                                model: row.model ?? existing.model,
+                                persona: row.persona ?? existing.persona)
+        }
+        return merged
+    }
+
+    /// Paint what the roster says: the third line, the stamp, and the badge.
+    ///
+    /// Called on every roster read (launch, reconnect, the sweep), so the values are written, not
+    /// merged — the route's answer is a snapshot of this bot's conversation.
+    private func applyHarnessRoster(_ roster: [HarnessBot]) {
+        harnessRoster = roster
+        harnessUnread = roster.reduce(into: [:]) { into, row in into[row.id] = row.unread }
+        for row in roster {
+            if let line = row.previewLine { botPreviews[row.id] = line }
+            if let at = row.lastAt {
+                recordActivity(for: row.id, at: at)
+                noteRemoteActivity(for: row.id, at: at)
+                botPreviewTimes[row.id] = at
+            }
+            // The bot on screen has been read by definition: the answer was counted against a mark
+            // taken before `noteRemoteActivity` moved it for the visible bot.
+            if row.id == visibleBotID {
+                unreadCounts[row.id] = 0
+                unreadBots.remove(row.id)
+                continue
+            }
+            unreadCounts[row.id] = row.unread
+            if row.unread > 0 { unreadBots.insert(row.id) } else { unreadBots.remove(row.id) }
+        }
+    }
+
+    /// Read the host's roster again — the sweep's own tick when the relay is not up.
+    ///
+    /// On a harness-only host `transportIsUp()` is false (there is no socket to be up), so the
+    /// 25-second clock that keeps every other bot's preview and badge current used to do nothing at
+    /// all. This is that clock's other arm: one HTTP read, the same painting `loadBots` does.
+    public func refreshHarnessRoster() async {
+        let roster = await readHarnessRoster()
+        guard !roster.isEmpty else { return }
+        applyHarnessRoster(roster)
     }
 
     /// Paint the cached third lines and times for any bot the host has not covered.
@@ -1380,6 +1541,26 @@ public final class AppModel: ObservableObject {
                 sessionsAnswered = true
             }
         }
+        // The transport question comes first: a bot the roster has not named yet would otherwise be
+        // asked of the engine, and on a host with no engine that request is the "bad response" the
+        // owner saw. `GET /v1/bots/{bot}/turn` answers without an engine (200 harness / 404 engine).
+        if let bot, botEvents != nil, turnRoutes[bot] == nil {
+            await resolveTurnRoute(for: bot)
+        }
+        // A harness bot has no engine session list. `session.list` is the engine's, and asking it on
+        // a host with no engine answered "bad response from the server" over a bot that was working.
+        // Its conversation is the one the daemon stores, so the list is that one row.
+        if let bot, harnessOwns(bot) {
+            guard epoch == botEpoch else { return }
+            let session = BotEventsClient.transcriptSession(for: bot)
+            sessions = [SessionSummary(id: session,
+                                       title: selectedBot?.displayName ?? bot,
+                                       updatedAt: botPreviewTimes[bot],
+                                       preview: botPreviews[bot],
+                                       running: runningSessions.contains(session),
+                                       messageCount: historyTotal)]
+            return
+        }
         do {
             let loaded = try await client.listSessions(limit: 50, profile: bot, includeHidden: true)
             // Rows requested for the bot we have since left are *another bot's* sessions. Landing
@@ -1413,6 +1594,10 @@ public final class AppModel: ObservableObject {
     private func readPreviews(force: Bool) async {
         let ids = bots.map(\.id)
         guard !ids.isEmpty else { return }
+        // The engine's preview feed is the relay's. A host whose socket is not up has nothing to read
+        // there, and a harness host's roster (just merged by `loadBots`) is the answer instead —
+        // asking anyway produced one "not connected" warning per sweep over a working host.
+        guard await transportIsUp() else { return }
         if previewsInFlight && !force { return }
         previewsInFlight = true
         defer { previewsInFlight = false }
@@ -1467,6 +1652,11 @@ public final class AppModel: ObservableObject {
         } else if feed != nil {
             fromBridge = feed?.previews ?? [:]
         }
+        // A harness bot is not in the engine's feed at all, so the line above would have emptied its
+        // badge and its exact count. The roster's own numbers go back on top, unchanged.
+        for (bot, count) in harnessUnread where ids.contains(bot) {
+            unreadCounts[bot] = bot == visibleBotID ? 0 : count
+        }
 
         // Write-through after the host answered, and read-through when it did not: the third line
         // is the one piece of the list that is expensive to fetch (one request per bot on a host
@@ -1507,8 +1697,11 @@ public final class AppModel: ObservableObject {
 
         // Second source, for the bots the bridge did not cover (an older bridge, or a profile with
         // no conversation row yet): the gateway's coarse preview, which is still better than an
-        // empty third line.
-        let wanted = ids.filter { !covered.contains($0) && (force || botPreviews[$0] == nil) }
+        // empty third line. A harness bot is skipped: `session.list` is the engine's, and the roster
+        // has already answered for it.
+        let wanted = ids.filter {
+            !covered.contains($0) && !harnessOwns($0) && (force || botPreviews[$0] == nil)
+        }
         guard !wanted.isEmpty else { return }
         let client = self.client
         let batch = 4
@@ -1868,9 +2061,11 @@ public final class AppModel: ObservableObject {
     /// in for that resume — a paged one (`earlierCursor != nil`) has its older half still on the host,
     /// and its paging copy died with the release, so opening it resumes as it always did.
     public func prefetchConversations() async {
-        // `connection.isLive` is the pairing answer that matters here: an unpaired model has no
-        // transport, and the socket is the thing this sweep reads through.
-        guard connection.isLive, bots.count > 1, !isPrefetching else { return }
+        // The *socket*, not just the pairing: this sweep warms conversations with `session.resume`,
+        // which is the engine's call. A harness-only host is connected (`hostReachable`) with no
+        // relay up, and its bots' transcripts are read on open over HTTP — there is nothing here to
+        // warm and no engine to ask.
+        guard await transportIsUp(), bots.count > 1, !isPrefetching else { return }
         // A sweep is a convenience; an open is what the person asked for. Never start one behind an
         // open, and never begin one at all while the screen is not idle.
         guard openingBotID == nil, !Task.isCancelled else { return }
@@ -2731,6 +2926,13 @@ public final class AppModel: ObservableObject {
         }
         // A resume that is still in flight when the bot (or the session) changes must not land:
         // it carries the transcript of the thing the user just left.
+        // A harness conversation has no engine session to resume: its stored page is the read, and
+        // `session.resume` on a host with no engine answered the error that painted a dead host.
+        if let bot = selectedBotID, harnessOwns(bot),
+           id == BotEventsClient.transcriptSession(for: bot) {
+            _ = await refreshHarnessTranscript(bot)
+            return
+        }
         let epoch = botEpoch
         do {
             let resumed = try await client.resumeSession(id, profile: selectedBotID)
@@ -2911,6 +3113,12 @@ public final class AppModel: ObservableObject {
     @discardableResult
     private func refreshTranscript(_ sid: SessionID) async -> Bool {
         guard !draftSessionIDs.contains(sid) else { return false }
+        // A harness conversation is read from the daemon's stored transcript: `session.resume` is the
+        // engine's call, and there is no engine session behind `harness-<bot>`.
+        if let bot = selectedBotID, harnessOwns(bot),
+           sid == BotEventsClient.transcriptSession(for: bot) {
+            return await refreshHarnessTranscript(bot)
+        }
         // Captured before the first `await`: this is what the turn had already streamed when the read
         // started, and it is the answer if the host says the turn is over whether or not the host had
         // persisted it by the time it answered.
@@ -3180,6 +3388,15 @@ public final class AppModel: ObservableObject {
         // cleared: a refusal here leaves the words exactly where they are
         // ("If truncation fails, the text stays in the composer and nothing is lost"), and the owner
         // can send again or give up without retyping anything.
+        // Editing a sent message is the engine's `truncate` route. A harness bot has no such route,
+        // so the edit is retired with a sentence and the words go as a new message — never a failed
+        // truncate standing between the person and Send.
+        if let edit = pendingEdit, edit.session == sid, harnessOwns(selectedBotID ?? "") {
+            pendingEdit = nil
+            ClientLog.note("an edit on \(selectedBotID ?? "a harness bot") is sent as a new message: "
+                           + "there is no truncate route", level: .info, category: "send")
+            announceNote("This bot cannot edit a sent message — it was sent as a new one.")
+        }
         if let edit = pendingEdit, edit.session == sid {
             do {
                 _ = try await client.truncateMessages(bot: selectedBotID ?? "",
@@ -3236,8 +3453,25 @@ public final class AppModel: ObservableObject {
         // in the transcript, and so a file's `@file:` reference can travel in the same prompt.
         var refs: [String] = []
         if !pendingAttachments.isEmpty {
+            // A harness turn carries **references**, not bytes: the host stores the file in the bot's
+            // own profile folders and answers with the `@image:`/`@file:` line the daemon parses
+            // (`harness/images.rs`). The relay's `session.attach` is the engine's RPC, and on a host
+            // with no engine it answered "bad response from the server".
+            let harness = selectedBotID.map { harnessOwns($0) } ?? false
             do {
                 for attachment in pendingAttachments {
+                    if harness, let events = botEvents, let bot = selectedBotID {
+                        let uploaded = try await events.upload(bot: bot, name: attachment.name,
+                                                               data: attachment.data,
+                                                               isImage: attachment.isImage)
+                        refs.append(uploaded.reference)
+                        // Cached under the reference the transcript will quote back, so a relaunch
+                        // draws the picture without a second round trip.
+                        let location = AttachmentLocation.reference(profile: bot,
+                                                                    path: uploaded.relativePath)
+                        AttachmentImageStore.save(attachment.data, as: location.cacheKey)
+                        continue
+                    }
                     let receipt = try await client.attach(session: sid, name: attachment.name,
                                                           data: attachment.data,
                                                           isImage: attachment.isImage)
@@ -3407,6 +3641,102 @@ public final class AppModel: ObservableObject {
         observeHarnessEvents()
     }
 
+    // MARK: Opening a harness bot's conversation
+
+    /// Open the conversation a harness bot keeps on the host.
+    ///
+    /// The stored transcript is the daemon's own (`GET /v1/bots/{bot}/messages`) and the stream is
+    /// its event route; neither involves the engine. The stream is subscribed **before** the read so
+    /// a turn another device starts between the two is still seen, and `start` is idempotent for this
+    /// bot and conversation.
+    private func openHarnessConversation(_ botID: String) async -> SessionID? {
+        guard let events = botEvents else { return nil }
+        let epoch = botEpoch
+        let session = BotEventsClient.transcriptSession(for: botID)
+        selectedSessionID = session
+        isOpeningConversation = true
+        defer { isOpeningConversation = false }
+        await syncTurnStream(bot: botID)
+        do {
+            let page = try await events.transcript(bot: botID, limit: Self.harnessTranscriptPage)
+            // The bot may have been left (or another tap started) while the page was in flight; a
+            // late answer must not fill a pane that now belongs to somebody else.
+            guard epoch == botEpoch, selectedBotID == botID else { return nil }
+            transcript = page.rows.compactMap(Self.harnessEntry)
+            transcriptOwner = botID
+            historyTotal = page.total
+            earlierCursor = page.cursor.map { Int($0) }
+            earlierLoads = 0
+            earlierAnchor = nil
+            if let newest = page.rows.last?.at { transcriptHostStamp[botID] = newest }
+            selectedSessionID = session
+            return session
+        } catch BotEventsError.notHarnessBacked {
+            // The roster said harness and the transcript route says engine. The route is the same
+            // authority the send path uses, so follow it rather than argue with it.
+            turnRoutes[botID] = .relay
+            await botEvents?.rememberRoute(.relay, for: botID)
+            ClientLog.note("\(botID) has no stored harness transcript; the relay serves it",
+                           level: .warning, category: "session")
+            lastSendError = "this bot's conversation is served by the engine"
+            return nil
+        } catch {
+            lastSendError = "could not open the conversation: \(error.localizedDescription)"
+            ClientLog.note("harness transcript for \(botID) failed: \(error.localizedDescription)",
+                           level: .error, category: "session")
+            return nil
+        }
+    }
+
+    /// How many rows one open reads. The daemon clamps at 200; a screenful and a half fills the pane
+    /// and `earlierCursor` pages the rest.
+    static let harnessTranscriptPage = 100
+
+    /// Re-read the open harness conversation, keeping rows the host's page has not caught up with.
+    private func refreshHarnessTranscript(_ botID: String) async -> Bool {
+        guard let events = botEvents else { return false }
+        do {
+            let page = try await events.transcript(
+                bot: botID,
+                limit: max(Self.harnessTranscriptPage, transcript.count)
+            )
+            guard selectedBotID == botID else { return false }
+            let rows = page.rows.compactMap(Self.harnessEntry)
+            let hostIDs = Set(rows.map(\.id))
+            // A row this device is still holding that the page predates (a message sent a moment
+            // before the read) stays at the end: the host has it, this read was simply earlier.
+            let pending = transcript.filter { !hostIDs.contains($0.id) }
+            transcript = rows + pending
+            transcriptOwner = botID
+            historyTotal = max(page.total, rows.count)
+            earlierCursor = page.cursor.map { Int($0) }
+            if let newest = page.rows.last?.at { transcriptHostStamp[botID] = newest }
+            transcriptReloads += 1
+            return true
+        } catch {
+            ClientLog.note("harness transcript refresh failed: \(error.localizedDescription)",
+                           level: .warning, category: "session")
+            return false
+        }
+    }
+
+    /// One stored harness row as the transcript draws it.
+    ///
+    /// The daemon's roles are its own (`user`, `assistant`, `tool`, `system`); anything else is drawn
+    /// as a system line rather than dropped, so a row this build does not model is still readable.
+    static func harnessEntry(_ row: HarnessTranscriptRow) -> TranscriptEntry? {
+        guard !row.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        let role: TranscriptEntry.Role
+        switch row.role {
+        case "user": role = .user
+        case "assistant": role = .assistant
+        case "tool": role = .tool
+        default: role = .system
+        }
+        return TranscriptEntry(id: "harness-\(row.id)", rowID: row.id, role: role,
+                               text: row.text, at: row.at)
+    }
+
     /// Say what the host did with a mid-turn message, in the composer's own words, then let it go.
     private func announce(_ delivery: TurnDelivery) {
         let text: String
@@ -3517,6 +3847,26 @@ public final class AppModel: ObservableObject {
     }
 
     public func interrupt() async {
+        // A harness turn is stopped on the daemon's own route, addressed by the turn `message.start`
+        // announced. The relay's `session.interrupt` is the engine's, and with no engine there is
+        // nothing behind it — the button looked live and did nothing.
+        if let bot = selectedBotID, harnessOwns(bot), let events = botEvents {
+            guard let turn = await events.turnID(for: bot) else {
+                // No `message.start` seen: there is no turn this app can name, and the client never
+                // posts a cancel against a remembered id. The stream's own `turn.idle` clears the
+                // running state a moment later.
+                announceNote("Nothing to stop — the turn has already finished.")
+                return
+            }
+            do {
+                _ = try await events.cancel(bot: bot, turnID: turn)
+            } catch {
+                ClientLog.note("cancel of \(turn) failed: \(error.localizedDescription)",
+                               level: .warning, category: "session")
+                announceNote("Could not stop the turn: \(error.localizedDescription)")
+            }
+            return
+        }
         guard let sid = selectedSessionID else { return }
         try? await client.interrupt(session: sid)
     }
@@ -3528,6 +3878,12 @@ public final class AppModel: ObservableObject {
     /// The list is reloaded *before* selecting so the new row exists in the sidebar by the
     /// time the conversation pane switches to it.
     public func newSession(model: String? = nil, provider: String? = nil) async {
+        // A harness bot has one conversation, stored by the host. `session.create` is the engine's,
+        // and minting a second chat would be a conversation nothing can ever fill.
+        if let bot = selectedBotID, harnessOwns(bot) {
+            lastSendError = "This bot has one conversation — there is nothing to create."
+            return
+        }
         sessionsLoading = true
         defer { sessionsLoading = false }
         do {
@@ -3607,6 +3963,13 @@ public final class AppModel: ObservableObject {
             selectedBotID = botID
             await loadModelLabel()
         }
+        // A harness bot has exactly one stored conversation, and it is the daemon's, not a list of
+        // engine sessions. Opening it is the same read as the bot row — there is no id to resume.
+        if harnessOwns(botID) {
+            pinnedSessionPicks[botID] = nil
+            _ = await openHarnessConversation(botID)
+            return
+        }
         pinnedSessionPicks[botID] = id
         if selectedSessionID != id { await select(id) }
     }
@@ -3670,6 +4033,18 @@ public final class AppModel: ObservableObject {
         let restored = restoreConversation(for: botID)
         isOpeningConversation = !restored
         defer { isOpeningConversation = false }
+        // **A harness bot has no engine conversation to resolve.** Its transcript is the daemon's
+        // `harness-<bot>`, read over HTTP, and it is subscribed on the bot's event stream. Before
+        // this branch the open ran `session.list` and `session.resume` against an engine that is not
+        // there, and reported the failure as a dead host — the screen the owner reported as "There
+        // was a bad response from the server". It sits after the cached paint on purpose: like the
+        // engine path, the pane must have its rows before the first round trip.
+        if botEvents != nil {
+            if turnRoutes[botID] == nil { await resolveTurnRoute(for: botID) }
+            if turnRoute(for: botID) == .harness {
+                return await openHarnessConversation(botID)
+            }
+        }
         // **The disk copy, before either round trip.** This is the whole difference between a cold
         // tap on an 8,000-row chat showing its newest rows at once and showing "Opening…" for two
         // round trips first: `loadModelLabel` (`model.options`) and `canonicalChatIdentity`
@@ -4916,6 +5291,14 @@ public final class AppModel: ObservableObject {
     ///
     /// Silent on failure: no chip is honest, a wrong model name is the bug this replaced.
     private func loadModelLabel() async {
+        // A harness bot's model is its binding's, stated by `GET /v1/bots`; there is no engine
+        // catalogue to ask, and `model.options` on a host with no engine answered nothing — or, worse,
+        // the gateway's default profile's model, a name the bot is not running.
+        if let bot = selectedBotID, harnessOwns(bot) {
+            modelLabel = selectedBot?.model
+            modelProvider = nil
+            return
+        }
         do {
             // Scoped to the open bot: an unscoped catalogue answers for whichever profile the
             // gateway defaults to, which is why the chip kept saying deepseek after a bot's own
@@ -5915,8 +6298,19 @@ public final class AppModel: ObservableObject {
     }
 
     /// One bot's SOUL.md and description, straight from the host.
+    ///
+    /// A harness bot's persona and model are its binding's, and there is no engine profile to
+    /// describe: the answer is composed from the roster, so the settings surface shows what the bot
+    /// actually runs instead of failing with the engine's absence.
     public func describeBot(_ profile: String) async throws -> ProfileDescription {
-        try await client.describeProfile(profile)
+        if harnessOwns(profile), let row = harnessRoster.first(where: { $0.id == profile }) {
+            return ProfileDescription(name: row.name,
+                                      description: row.problem ?? "",
+                                      soul: row.persona ?? "",
+                                      model: row.model,
+                                      provider: nil)
+        }
+        return try await client.describeProfile(profile)
     }
 
     /// Every skill this host offers this bot, flattened — what the Skills panel lists.
@@ -6618,14 +7012,20 @@ public final class AppModel: ObservableObject {
             case .open: connection = .connected
             case .connecting: connection = .connecting
             case .reconnecting(let n):
-                connection = .reconnecting(attempt: n)
                 // The one line that explains every "it stopped answering": the socket dropped and
                 // is being retried, and how many times.
                 ClientLog.note("socket reconnecting (attempt \(n))", level: .warning, category: "connection")
+                // A host that has only harness bots is not "reconnecting": its bots are served over
+                // HTTP, and the socket's ladder is a second channel retrying in the background.
+                guard !(hostReachable && servesOnlyHarness) else { return }
+                connection = .reconnecting(attempt: n)
             case .closed, .idle: break
             case .failed(let why):
-                connection = .failed(why)
                 ClientLog.note("socket failed: \(why)", level: .error, category: "connection")
+                // Same rule for the failure: a harness-only host answered `/v1/health`, so the app
+                // is connected and this socket's failure is not the connection's.
+                guard !(hostReachable && servesOnlyHarness) else { return }
+                connection = .failed(why)
             }
         case .interimMessage(let session, let text, let alreadyStreamed, let key):
             guard session == selectedSessionID else { return }
@@ -7098,6 +7498,29 @@ public final class AppModel: ObservableObject {
         loadingEarlier = true
         defer { loadingEarlier = false }
         let fold = transcript.first?.id
+
+        // A harness conversation pages on the daemon's own route. `session.history` is the engine's,
+        // and it does not know a row this store wrote — so asking it was one more "bad response"
+        // over a conversation that was right there.
+        if let bot = selectedBotID, harnessOwns(bot), let events = botEvents {
+            guard let cursor = earlierCursor else { return }
+            do {
+                let page = try await events.transcript(bot: bot, before: Int64(cursor), limit: limit)
+                guard selectedSessionID == sid else { return }
+                let fresh = page.rows.compactMap(Self.harnessEntry)
+                    .filter { !transcriptIDs.contains($0.id) }
+                earlierCursor = page.cursor.map { Int($0) }
+                if page.total > 0 { historyTotal = page.total }
+                guard !fresh.isEmpty else { return }
+                earlierLoads += 1
+                earlierAnchor = fold
+                transcript.insert(contentsOf: fresh, at: 0)
+            } catch {
+                ClientLog.note("earlier harness page failed: \(error.localizedDescription)",
+                               level: .warning, category: "paging")
+            }
+            return
+        }
 
         // Two attempts at most: a page that brings nothing new but *does* move the cursor is a
         // cursor that was one page stale (the transcript was replaced under it), and asking again

@@ -679,9 +679,12 @@ class TheComposerNamesTheBot(unittest.TestCase):
     """The Mac's empty composer says "Message Cody", the same words the phone shows."""
 
     def test_the_placeholder_names_the_selected_bot(self):
-        self.assertIn('placeholder: "Message \\(composerTitle)"', COMPOSER)
+        self.assertIn("placeholder: composerTitle", COMPOSER)
+        self.assertIn('model.selectedBot.map { "Message \\($0.displayName)" } ?? "Message"', COMPOSER)
         self.assertNotIn('placeholder: ""', COMPOSER,
                          "an empty placeholder was the complaint: nothing told you who you were writing to")
 
-    def test_the_title_falls_back_to_the_host(self):
-        self.assertIn("model.selectedBot?.displayName ?? model.hostName", COMPOSER)
+    def test_the_placeholder_never_names_the_host(self):
+        # A bot is the conversation; the host is where it lives. Borrowing the host's name is the
+        # placeholder that was reported, so the no-bot case is a neutral "Message".
+        self.assertNotIn("?? model.hostName", COMPOSER)

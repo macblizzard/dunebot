@@ -72,9 +72,10 @@ class TheDecisionLivesInOnePlace(unittest.TestCase):
         self.assertIn("await self.transportIsUp()", sweep,
                       "a dead socket must not be polled")
         self.assertIn("connection.isLive", MODEL.split("private func transportIsUp()", 1)[1])
-        # Started by both doors into the wire, and stopped with it.
-        self.assertIn("startUnreadSweep()\n        } catch", MODEL)
-        self.assertIn("startUnreadSweep()\n            //", MODEL)
+        # Started by the one door into the wire (a start that no longer wraps every step in one
+        # `do` — the host's HTTP answer opens it), and stopped with it.
+        start = MODEL.split("public func start() async {", 1)[1].split("\n    }", 1)[0]
+        self.assertIn("startUnreadSweep()", start)
         self.assertIn("unreadSweepTask?.cancel()", MODEL)
 
 

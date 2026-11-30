@@ -263,10 +263,14 @@ final class WorkspaceStore: ObservableObject {
     /// what lets the panel say "no bots" rather than borrow a name.
     var selectedBot: Bot? { model.selectedBot }
 
-    /// The chat header's name: the bot, because a bot *is* the conversation. Before profiles
-    /// arrive it falls back to the host's own name, never a hardcoded product name.
-    var botTitle: String {
-        selectedBot?.displayName ?? model.hostName
+    /// The chat header's name: the bot, because a bot *is* the conversation.
+    ///
+    /// `nil` — never the host's name — until the host has listed a bot. The host is where a bot
+    /// lives, not the bot: falling back to it is the placeholder the owner saw over a conversation
+    /// with no bot (and over a host whose engine never answered). The header shows a neutral empty
+    /// state instead.
+    var botTitle: String? {
+        selectedBot?.displayName
     }
 
     /// ⌘0: back to the design system's own sizes.

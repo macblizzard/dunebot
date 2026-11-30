@@ -99,8 +99,11 @@ struct MacComposerBar: View {
     }
 
     /// The same words iOS puts in an empty composer: "Message Cody".
+    ///
+    /// The whole placeholder, so a host with no bot listed yet says "Message" rather than naming
+    /// the host as if it were the bot.
     private var composerTitle: String {
-        model.selectedBot?.displayName ?? model.hostName
+        model.selectedBot.map { "Message \($0.displayName)" } ?? "Message"
     }
 
 
@@ -210,7 +213,7 @@ struct MacComposerBar: View {
                      floats: true,
                      // The same prompt the phone shows: it names the bot you are about to write to,
                      // and it vanishes the moment there is something to say.
-                     placeholder: "Message \(composerTitle)",
+                     placeholder: composerTitle,
                      isSending: model.isStreaming,
                      isDisabled: model.selectedSessionID == nil,
                      // A pending attachment is sendable on its own: with the arrow refusing an

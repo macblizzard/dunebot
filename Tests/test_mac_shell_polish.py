@@ -100,8 +100,10 @@ class TheListFadesAtBothEnds(unittest.TestCase):
 
 class TheComposerIsQuiet(unittest.TestCase):
     def test_no_placeholder(self) -> None:
-        self.assertIn('placeholder: "Message \\(composerTitle)"', COMPOSER_BAR,
+        self.assertIn("placeholder: composerTitle", COMPOSER_BAR,
                       "the empty field names the bot it writes to, the same words iOS shows")
+        self.assertIn('model.selectedBot.map { "Message \\($0.displayName)" } ?? "Message"', COMPOSER_BAR,
+                      "and a host with no bot listed yet says \"Message\", not the host's name")
 
     def test_the_hint_is_state_only(self) -> None:
         self.assertIn("private var hint: String?", COMPOSER_BAR)
@@ -172,7 +174,7 @@ class TheGroupComposerIsQuietToo(unittest.TestCase):
 
     def test_the_direct_message_composer_keeps_what_it_had(self) -> None:
         # An empty bot composer names the bot it writes to — no instructions, as before.
-        self.assertIn('placeholder: "Message \\(composerTitle)"', COMPOSER_BAR)
+        self.assertIn("placeholder: composerTitle", COMPOSER_BAR)
         # Its hint is state only: recording, permission, transcribing — never a keyboard reference.
         hint = COMPOSER_BAR.split("private var hint: String?", 1)[1].split("\n    }", 1)[0]
         self.assertIn("voice.isRecording", hint)

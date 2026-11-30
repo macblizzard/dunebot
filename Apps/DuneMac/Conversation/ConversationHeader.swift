@@ -24,7 +24,9 @@ struct ConversationHeader: View {
     @State private var hovered = false
 
     private var title: String {
-        model.selectedBot?.displayName ?? model.hostName
+        // The bot's own name, never the host's: a header that borrowed the host name was the
+        // placeholder the owner reported over a conversation with no bot listed.
+        model.selectedBot?.displayName ?? "No bot"
     }
 
     private var presence: Avatar.Presence {
