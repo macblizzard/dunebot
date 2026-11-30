@@ -38,23 +38,28 @@
 //!   └─ harness bot  → 202 {bot, turn_id, session_id, status:"accepted"}
 //!       (spawned task)
 //!       binding::load → model merged into the driver's config
-//!       transcript session id minted / resumed  (see "Session continuity")
+//!       the bot's current conversation → its id, resume id and base context (see "Conversations")
 //!       user row persisted · assistant row opened (id known while deltas stream)
-//!       harness::run_turn_with — persona prepended, context injected when the session is new
+//!       harness::run_turn_with — persona and instruction documents prepended, context injected
 //!         update → message.delta (answer only) / message.thought (reasoning) / tool.update / approval
 //!       assistant row closed · message.done | error
 //!       bot removed from the running table → the next send respawns
 //! ```
 //!
-//! ## Session continuity (the documented choice)
+//! ## Conversations (one endless conversation per bot)
 //!
-//! When the driver advertises `loadSession`, the last turn's ACP session id is stored per bot and
-//! offered to `session/load`; the agent's reply decides, and a load that is refused falls back to
-//! a fresh session rather than losing the turn. When it does not — opencode today — every turn is
-//! a new child and a new session, so the transcript is grouped under **one stable id per bot**
-//! (`harness-<bot>`) and the newest [`harness::CONTEXT_MESSAGES`] rows are injected ahead of the
-//! user's text. The choice is visible in the stream: the `session` event carries
-//! `resumed: true|false` and, when context was injected, `contextChars`.
+//! A turn speaks in the bot's **current** conversation (`store::Conversation`, schema 3), which is
+//! where its rows, its resume id and its compacted base context live. Its id is what the apps see as
+//! `session_id` — `harness-<bot>` for the bot's first conversation, `conversation-<token>` after a
+//! reset — and it never changes inside one conversation.
+//!
+//! When the driver advertises `loadSession`, the conversation's stored ACP session id is offered to
+//! `session/load`; the agent's reply decides, and a load that is refused falls back to a fresh
+//! session rather than losing the turn. When it does not — opencode today — every turn is a new child
+//! and a new session, so the newest [`harness::CONTEXT_MESSAGES`] unfolded rows are injected ahead of
+//! the user's text, after the compacted summary and the owner's instruction documents. The choice is
+//! visible in the stream: the `session` event carries `resumed: true|false` and, when context was
+//! injected, `contextChars`.
 //!
 //! Persona and context travel in the prompt and are never written as transcript rows: a
 //! `harness_messages` row holds either the user's actual words or the assistant's actual words, so
@@ -65,6 +70,9 @@
 //! * one turn per bot: the running table answers `409 turn_running` for a second send;
 //! * `POST /v1/bots/{bot}/messages/{turn_id}/cancel` → `session/cancel`, then the kill ladder
 //!   (SIGTERM, 5 s, SIGKILL) if the agent does not settle in [`harness::CANCEL_GRACE`];
+//! * `POST /v1/bots/{bot}/messages/{turn_id}/steer` → a correction written as the owner's own row and
+//!   forwarded as a second `session/prompt` on the live session. Only for a driver whose table entry
+//!   claims `session_steer`; everyone else gets `501` with a sentence, never a silent drop;
 //! * a whole-turn ceiling (the `DUNE_HARNESS_TURN_TIMEOUT` knob, plus the init/session steps)
 //!   ends a wedged turn with an `error` event and an idle bot;
 //! * a child that dies mid-turn surfaces as `error` (`harness_closed`), the partial text stays in
@@ -86,8 +94,10 @@ use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::sync::{Arc, OnceLock};
 
-/// The transcript session a harness bot's turns group under when the driver cannot resume one:
-/// one stable id per bot, so previews, history and the app's read marks stay meaningful.
+/// The id a harness bot's first conversation carries — the bucket the transcript route has always
+/// reported, and the id an upgraded database's rows were migrated under. Later conversations get a
+/// fresh `conversation-<token>` (see `store::Store::conversation_start`), so this is only ever the
+/// *first* one's id; it is kept for the migration and for tests that seed a transcript.
 pub fn transcript_session(bot: &str) -> String {
     format!("harness-{bot}")
 }
@@ -163,6 +173,36 @@ struct RunningTurn {
     /// `POST …/messages/{turn_id}/answer`; both `ask_owner` and ACP permission requests are filed
     /// here, so one route serves both.
     owner: Arc<OwnerHub>,
+    /// Where a correction goes (`POST …/messages/{turn_id}/steer`). The turn loop drains it; a send
+    /// that fails is a turn that has ended, which the route answers 409 to instead of dropping the
+    /// words.
+    steer: tokio::sync::mpsc::UnboundedSender<harness::Steer>,
+    /// Whether *this* turn's driver queues a mid-turn prompt (`drivers::Capabilities::session_steer`).
+    /// Recorded at claim time, from the binding the turn will actually run, so the route does not
+    /// have to guess a second time from a file that may have been edited since.
+    steerable: bool,
+    /// The conversation the turn is speaking in, so a steer can name it even if a reset archived it
+    /// while the turn was running.
+    conversation_id: String,
+}
+
+/// Why `steer_slot` refused. Each variant is one HTTP answer, decided in the route where the driver's
+/// name is known (so a 501 can say *which* driver cannot be steered).
+enum SteerSlotError {
+    /// Nothing is answering this bot.
+    NotRunning,
+    /// A turn is answering, but a different one.
+    WrongTurn(String),
+}
+
+/// What claiming a turn slot hands back: the cancel switch, the owner channel and the two ends of the
+/// steer channel.
+struct Claimed {
+    cancel: harness::CancelFlag,
+    owner: Arc<OwnerHub>,
+    /// The receiving end of the steer channel. The *sending* end stays in the hub's `RunningTurn`, which
+    /// is what the steer route reads — one owner for "who can be steered right now".
+    steered: harness::SteerReceiver,
 }
 
 /// The per-bot turn table and event fan-out. Process-global because the routes are stateless and
@@ -185,14 +225,17 @@ impl TurnHub {
     ///
     /// Claiming also builds the turn's owner channel. `post_message` attaches the event-stream sink
     /// (`attach_owner_stream`) before the turn is spawned, so a harness that asks on its first tool
-    /// call cannot race the subscription.
-    fn claim(&self, bot: &str, turn_id: &str) -> Option<(harness::CancelFlag, Arc<OwnerHub>)> {
+    /// call cannot race the subscription. The steer channel is built here for the same reason: a
+    /// correction sent the instant a turn is accepted is queued, not refused.
+    fn claim(&self, bot: &str, turn_id: &str, steerable: bool, conversation_id: &str) -> Option<Claimed> {
         let mut running = self.running.lock().ok()?;
         if running.contains_key(bot) {
             return None;
         }
         let cancel = harness::CancelFlag::default();
         let owner = OwnerHub::new();
+        let (steer, steered) = tokio::sync::mpsc::unbounded_channel::<harness::Steer>();
+        // `steer` is moved into the running entry below; `steered` goes back to the spawned turn.
         running.insert(
             bot.to_string(),
             RunningTurn {
@@ -200,9 +243,40 @@ impl TurnHub {
                 turn_id: turn_id.to_string(),
                 started: unix_now(),
                 owner: Arc::clone(&owner),
+                steer: steer.clone(),
+                steerable,
+                conversation_id: conversation_id.to_string(),
             },
         );
-        Some((cancel, owner))
+        Some(Claimed {
+            cancel,
+            owner,
+            steered: Arc::new(tokio::sync::Mutex::new(steered)),
+        })
+    }
+
+    /// Hand one correction to the running turn. `Err` carries the HTTP answer:
+    ///
+    /// * `None` — nothing is running (404: the turn already ended, which is not a failure);
+    /// * a different turn id (409: the correction names a turn that is not the one answering);
+    /// * `steerable == false` (501: this driver cannot be steered, named by the caller);
+    /// * otherwise the sender, and the caller awaits its ack.
+    fn steer_slot(
+        &self,
+        bot: &str,
+        turn_id: &str,
+    ) -> Result<
+        (tokio::sync::mpsc::UnboundedSender<harness::Steer>, bool, String),
+        SteerSlotError,
+    > {
+        let running = self.running.lock().map_err(|_| SteerSlotError::NotRunning)?;
+        let Some(turn) = running.get(bot) else {
+            return Err(SteerSlotError::NotRunning);
+        };
+        if turn.turn_id != turn_id {
+            return Err(SteerSlotError::WrongTurn(turn.turn_id.clone()));
+        }
+        Ok((turn.steer.clone(), turn.steerable, turn.conversation_id.clone()))
     }
 
     /// Answer one owner request the running turn asked. `false` means the id is unknown, already
@@ -286,6 +360,13 @@ struct TurnInput {
     /// MCP host (`ask_owner`) and, because no separate approver is passed, to the ACP permission
     /// bridge — one store answers both.
     owner: Arc<OwnerHub>,
+    /// The corrections this turn may receive (`POST …/messages/{turn_id}/steer`), and the switch that
+    /// makes the turn loop drain them. `None` would mean "not steerable", which the route has already
+    /// refused; the hub always builds one.
+    steered: harness::SteerReceiver,
+    /// The conversation the turn is speaking in. Fixed at claim time so a correction written
+    /// mid-turn lands in the same conversation the turn's own rows do.
+    conversation_id: String,
 }
 
 /// Run one harness turn to the end (success, cancel, timeout or a dead child) and leave the store
@@ -308,40 +389,59 @@ async fn drive_turn(st: Arc<AppState>, input: TurnInput) {
         }
     };
 
-    // The transcript session: the stored ACP id when this driver can load one, otherwise the
-    // bot's own stable bucket (see the module comment on the choice).
-    let loadable = bound.driver.capabilities.session_load;
-    let stored_session = st
+    // The conversation this turn speaks in. Fixed at claim time (the route archived nothing while a
+    // turn runs, but a `PATCH` — a rename — may have landed), and the source of the resume id and the
+    // compacted base context.
+    let conversation = st
         .store
-        .doc_or(&harness_session_key(&bot), json!({}))
-        .get("session_id")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_string();
-    let resume_candidate = stored_session.clone();
-    let session = if loadable && !stored_session.is_empty() {
-        stored_session
-    } else {
-        transcript_session(&bot)
-    };
+        .conversation_get(&bot, &input.conversation_id)
+        .unwrap_or_else(|| st.store.conversation_ensure(&bot));
+    // The transcript id the apps see: the conversation's own id, whether or not this driver can
+    // resume one. It never changes inside a conversation and never repeats across two.
+    let session = conversation.id.clone();
 
     // The user's row first: it is what the transcript shows even if the turn never answers.
-    st.store
-        .append_harness_message(&bot, &session, &turn_id, "user", &input.text);
+    st.store.append_harness_message_to(
+        &bot,
+        &session,
+        &session,
+        &turn_id,
+        "user",
+        &input.text,
+    );
 
     // The assistant row is opened now so its id rides every delta; the words arrive at the end
-    // (or the partial words, when the turn dies).
-    let assistant_id = st
-        .store
-        .append_harness_message(&bot, &session, &turn_id, "assistant", "");
+    // (or the partial words, when the turn dies, or one segment per steer).
+    let assistant_id = st.store.append_harness_message_to(
+        &bot,
+        &session,
+        &session,
+        &turn_id,
+        "assistant",
+        "",
+    );
 
-    // The context a fresh session is injected with: the newest rows, oldest first, labelled so the
-    // bot can tell who said what. Not persisted — the rows it came from are the transcript.
+    // The context a fresh session is injected with, in the order the bot should read it: the compacted
+    // summary (when a compaction folded older rows), the owner's named instruction documents, then the
+    // newest unfolded rows. None of it is a transcript row — rows are the words that were said.
+    // A loaded session carries its own history; injecting ours would double it, and `compression`
+    // clears the resume id precisely so its summary is what the next session starts from.
+    let loadable = bound.driver.capabilities.session_load;
+    let resume_candidate = st.store.conversation_resume(&bot).unwrap_or_default();
+    let base = conversation.base_context.clone().unwrap_or_default();
+    let documents = crate::instructions::context_block(&st.home, &bot);
     let recent = st.store.harness_recent(&bot, harness::CONTEXT_MESSAGES);
     let mut context = String::new();
-    if loadable {
-        // A loaded session carries its own history; injecting ours would double it.
-    } else if !recent.is_empty() {
+    if !base.trim().is_empty() {
+        context.push_str("Earlier conversation, compacted into a summary:\n");
+        context.push_str(base.trim());
+        context.push_str("\n\n");
+    }
+    if !documents.is_empty() {
+        context.push_str(&documents);
+        context.push_str("\n\n");
+    }
+    if !recent.is_empty() {
         context.push_str(
             "Earlier conversation (context only — those turns are already answered):\n",
         );
@@ -352,11 +452,20 @@ async fn drive_turn(st: Arc<AppState>, input: TurnInput) {
     }
 
     // Deltas, tools and approvals stream through here; the words accumulate for the final write.
+    // A steer splits the answer: the row that was open is finished with what it has said so far, the
+    // correction becomes a `user` row of its own, and a fresh assistant row opens for the rest — so the
+    // transcript reads ask → partial answer → correction → answer, in the order it happened.
     let words = Arc::new(std::sync::Mutex::new(String::new()));
     let publisher_words = Arc::clone(&words);
+    let open_row = Arc::new(std::sync::Mutex::new(assistant_id));
+    let publisher_row = Arc::clone(&open_row);
+    let finished_rows = Arc::new(std::sync::Mutex::new(Vec::<i64>::new()));
+    let publisher_finished = Arc::clone(&finished_rows);
     let emit_bot = bot.clone();
     let emit_turn = turn_id.clone();
     let emit_session = session.clone();
+    let emit_conversation = session.clone();
+    let emit_state = Arc::clone(&st);
     let mut emit = move |event: Value| {
         let kind = event.get("type").and_then(Value::as_str).unwrap_or("");
         match kind {
@@ -445,6 +554,48 @@ async fn drive_turn(st: Arc<AppState>, input: TurnInput) {
                     &json!({"bot": emit_bot, "turn_id": emit_turn, "reason": "requested"}),
                 );
             }
+            "steer" => {
+                // The turn loop forwarded a correction to the session. Record it as the owner's own
+                // words, in the conversation this turn is speaking in, at this point in the turn:
+                // finish the segment that was open, write the correction, open the next segment. The
+                // loop acks the route only after this returns, so a 200 means "said and recorded".
+                let text = event.get("text").and_then(Value::as_str).unwrap_or("").to_string();
+                let said = publisher_words
+                    .lock()
+                    .map(|mut words| std::mem::take(&mut *words))
+                    .unwrap_or_default();
+                let row = *publisher_row.lock().unwrap();
+                if said.trim().is_empty() {
+                    // Nothing was said in this segment (a steer before the first delta): the empty
+                    // row would draw a blank bubble, so it goes.
+                    emit_state.store.remove_harness_message(&emit_bot, row);
+                } else {
+                    emit_state.store.finish_harness_message(&emit_bot, row, &said);
+                    if let Ok(mut finished) = publisher_finished.lock() {
+                        finished.push(row);
+                    }
+                }
+                emit_state.store.append_harness_message_to(
+                    &emit_bot,
+                    &emit_conversation,
+                    &emit_session,
+                    &emit_turn,
+                    "user",
+                    &text,
+                );
+                let next = emit_state.store.append_harness_message_to(
+                    &emit_bot,
+                    &emit_conversation,
+                    &emit_session,
+                    &emit_turn,
+                    "assistant",
+                    "",
+                );
+                *publisher_row.lock().unwrap() = next;
+                // No new event name here on purpose: the stream's contract is one name per thing the
+                // app already reacts to, and the transcript route is the durable copy of a steer. The
+                // row above is what the app reads on its next page.
+            }
             "agent_closed" => {
                 hub().publish(
                     &emit_bot,
@@ -469,6 +620,13 @@ async fn drive_turn(st: Arc<AppState>, input: TurnInput) {
             .then_some(resume_candidate)
             .filter(|s| !s.is_empty()),
         cancel: input.cancel.clone(),
+        // A correction is offered to the loop only when this driver queues a mid-turn prompt; the
+        // route refuses otherwise, and `drive` has no steer arm to run.
+        steer: bound
+            .driver
+            .capabilities
+            .session_steer
+            .then(|| Arc::clone(&input.steered)),
         hard_deadline: Some(ceiling + harness::INIT_TIMEOUT + harness::SESSION_TIMEOUT),
         // The app is the owner of this turn: both `ask_owner` and `session/request_permission`
         // become the `server_request` event it already renders, and its answer comes back on
@@ -497,12 +655,16 @@ async fn drive_turn(st: Arc<AppState>, input: TurnInput) {
     match outcome {
         Ok(outcome) => {
             let text = words.lock().map(|w| w.clone()).unwrap_or_default();
+            let assistant_id = *open_row.lock().unwrap();
+            let mut finished = finished_rows.lock().map(|f| f.clone()).unwrap_or_default();
             // A turn that ended without one `agent_message_chunk` said nothing: reasoning is a
             // separate stream and is never promoted into the answer, so there is no reply to
             // report. Writing the empty row would have the app draw a blank bubble as if the bot
             // had answered, so the row goes and the turn says what actually happened. A cancelled
-            // turn is reported as cancelled — that is already an honest sentence.
-            let answered = !text.is_empty() || outcome.stop_reason == "cancelled";
+            // turn is reported as cancelled — that is already an honest sentence. A turn that was
+            // steered may have answered in an earlier segment, where the final one is empty: that is
+            // still an answer, and the last finished row is the one `message.done` names.
+            let answered = !text.is_empty() || !finished.is_empty() || outcome.stop_reason == "cancelled";
             if !answered {
                 st.store.remove_harness_message(&bot, assistant_id);
                 fail(
@@ -512,21 +674,27 @@ async fn drive_turn(st: Arc<AppState>, input: TurnInput) {
                     "the harness ended the turn without sending any answer text",
                 );
             } else {
-                st.store.finish_harness_message(&bot, assistant_id, &text);
+                if text.is_empty() {
+                    // A trailing empty segment (a steer arrived as the turn was ending).
+                    st.store.remove_harness_message(&bot, assistant_id);
+                } else {
+                    st.store.finish_harness_message(&bot, assistant_id, &text);
+                    finished.push(assistant_id);
+                }
+                let last = finished.last().copied().unwrap_or(assistant_id);
                 // Only a load-capable driver keeps a resumable id across processes; the rest are
-                // recorded for the record (`session` events), not for continuity.
+                // recorded for the record (`session` events), not for continuity. The id lives on the
+                // conversation, so a reset/archive of that conversation takes it with it.
                 if loadable {
-                    st.store.set_doc(
-                        &harness_session_key(&bot),
-                        &json!({"session_id": outcome.session_id, "driver": bound.driver.id}),
-                    );
+                    st.store.conversation_set_resume(&bot, &session, Some(&outcome.session_id));
                 }
                 hub().publish(
                     &bot,
                     "message.done",
                     &json!({
                         "bot": bot, "turn_id": turn_id, "session_id": session,
-                        "message_id": assistant_id, "text": text,
+                        "message_id": last, "text": text,
+                        "segments": finished.len(),
                         "stop_reason": outcome.stop_reason,
                         "updates": outcome.updates,
                         "permission_requests": outcome.permission_requests,
@@ -538,6 +706,7 @@ async fn drive_turn(st: Arc<AppState>, input: TurnInput) {
         Err(error) => {
             // The partial words stay: a turn that died mid-answer still shows what it said.
             let text = words.lock().map(|w| w.clone()).unwrap_or_default();
+            let assistant_id = *open_row.lock().unwrap();
             if text.is_empty() {
                 st.store.remove_harness_message(&bot, assistant_id);
             } else {
@@ -608,15 +777,23 @@ pub async fn post_message(
         return engine_path(&st, &bot, &text, value.get("session_id")).await;
     }
 
+    // The driver decides whether a correction can reach this turn, and the conversation the turn
+    // writes into is fixed here: both are facts the binding already holds, so they are read once
+    // rather than guessed again by the steer route.
+    let steerable = binding::load(&st.home, &bot)
+        .map(|bound| bound.driver.capabilities.session_steer)
+        .unwrap_or(false);
+    let conversation = st.store.conversation_ensure(&bot);
+
     let turn_id = format!("turn-{}", crate::auth::random_token(12));
-    let Some((cancel, owner)) = hub().claim(&bot, &turn_id) else {
+    let Some(claimed) = hub().claim(&bot, &turn_id, steerable, &conversation.id) else {
         return Err(refused(
             StatusCode::CONFLICT,
             "turn_running",
             format!("{bot} is already answering a turn — wait for it, or cancel it"),
         ));
     };
-    attach_owner_stream(&owner, &bot);
+    attach_owner_stream(&claimed.owner, &bot);
 
     tokio::spawn(drive_turn(
         Arc::clone(&st),
@@ -624,16 +801,19 @@ pub async fn post_message(
             bot: bot.clone(),
             turn_id: turn_id.clone(),
             text,
-            cancel,
-            owner,
+            cancel: claimed.cancel,
+            owner: claimed.owner,
+            steered: claimed.steered,
+            conversation_id: conversation.id.clone(),
         },
     ));
 
     Ok(Json(json!({
         "bot": bot,
         "turn_id": turn_id,
-        "session_id": transcript_session(&bot),
+        "session_id": conversation.id,
         "status": "accepted",
+        "steerable": steerable,
         "events": format!("/v1/bots/{bot}/events"),
     })))
 }
@@ -759,6 +939,115 @@ pub async fn answer_request(
     })))
 }
 
+/// `POST /v1/bots/{bot}/messages/{turn_id}/steer` — a correction delivered into a **running** turn.
+///
+/// The body is `{"text": …}`: the owner's own words, written to the transcript as a `user` row at the
+/// point they were sent, and forwarded to the live session as a second `session/prompt` (ACP v1's only
+/// mid-turn channel). The answer is `202 {"bot","turn_id","steered":true,"message_id","at"}` once the
+/// turn has both written the row and handed it to the driver — a `200`-style "accepted, maybe later"
+/// would be the silent drop this route exists to prevent.
+///
+/// Refusals, each with the sentence an app can show:
+///
+/// * `404` — no turn is running (it already ended, which is not a failure);
+/// * `409` — a turn is running but it is not this one;
+/// * `409` — the turn ended between the request and the delivery;
+/// * `501` — this driver cannot be steered. ACP has no steering notification, so it is only possible
+///   for a driver whose table entry claims it queues a second prompt; nothing is dropped and the
+///   answer says exactly that.
+pub async fn steer_turn(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((bot, turn_id)): Path<(String, String)>,
+    body: axum::body::Bytes,
+) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
+    require_device(&st, &headers)?;
+    if !valid_bot(&bot) {
+        return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "invalid bot"));
+    }
+    if !binding::has_binding_file(&st.home, &bot) {
+        return Err(bad(StatusCode::NOT_FOUND, "not found"));
+    }
+    let value: Value = serde_json::from_slice(&body)
+        .map_err(|_| bad(StatusCode::UNPROCESSABLE_ENTITY, "body must be a JSON object"))?;
+    let text = match value.get("text").and_then(Value::as_str) {
+        Some(text) if !text.trim().is_empty() => text.trim().to_string(),
+        _ => return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "text is required")),
+    };
+    if text.chars().count() > 8_000 {
+        return Err(bad(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "a correction is longer than 8000 characters",
+        ));
+    }
+
+    let (steer, steerable, _conversation) = match hub().steer_slot(&bot, &turn_id) {
+        Ok(slot) => slot,
+        Err(SteerSlotError::NotRunning) => {
+            return Err(refused(
+                StatusCode::NOT_FOUND,
+                "no_running_turn",
+                format!("{bot} is not answering a turn — there is nothing to steer"),
+            ))
+        }
+        Err(SteerSlotError::WrongTurn(running)) => {
+            return Err(refused(
+                StatusCode::CONFLICT,
+                "turn_mismatch",
+                format!("{bot} is answering turn {running}, not {turn_id}"),
+            ))
+        }
+    };
+    if !steerable {
+        let driver = binding::load(&st.home, &bot)
+            .map(|bound| bound.driver.id)
+            .unwrap_or("this driver");
+        return Err(refused(
+            StatusCode::NOT_IMPLEMENTED,
+            "steer_unsupported",
+            format!(
+                "`{driver}` cannot be steered mid-turn: ACP has no steering notification, and this \
+                 driver has not been seen to queue a second prompt. The correction was not dropped \
+                 into the conversation; send it as the next message, or cancel this turn and resend."
+            ),
+        ));
+    }
+
+    let (ack, wait) = tokio::sync::oneshot::channel();
+    if steer.send(harness::Steer { text: text.clone(), ack }).is_err() {
+        return Err(refused(
+            StatusCode::CONFLICT,
+            "turn_ended",
+            format!("{bot} stopped answering before the correction could be delivered"),
+        ));
+    }
+    // The turn polls its channel every `harness::CANCEL_POLL`; this waits a little longer than one
+    // poll plus a write, and never blocks the request on the model's own answer.
+    match tokio::time::timeout(std::time::Duration::from_secs(5), wait).await {
+        Ok(Ok(harness::SteerAck::Recorded { at })) => Ok((
+            StatusCode::ACCEPTED,
+            Json(json!({
+                "bot": bot, "turn_id": turn_id, "steered": true, "text": text, "at": at,
+            })),
+        )),
+        Ok(Ok(harness::SteerAck::Failed(why))) => Err(refused(
+            StatusCode::BAD_GATEWAY,
+            "steer_failed",
+            format!("the harness refused the correction: {why}"),
+        )),
+        Ok(Err(_)) => Err(refused(
+            StatusCode::CONFLICT,
+            "turn_ended",
+            format!("{bot} stopped answering before the correction reached the session"),
+        )),
+        Err(_) => Err(refused(
+            StatusCode::GATEWAY_TIMEOUT,
+            "steer_timeout",
+            "the running turn did not take the correction within 5s; it was not recorded",
+        )),
+    }
+}
+
 /// `GET /v1/bots/{bot}/messages` — the harness bot's transcript, paged.
 ///
 /// The same three names a `session.history` reply carries (`messages`, `cursor`, `total`), so a
@@ -790,6 +1079,11 @@ pub async fn get_messages(
     }
     let limit = page.limit.unwrap_or(50).clamp(1, 200);
     let rows: Vec<HarnessRow> = st.store.harness_page(&bot, page.before, limit);
+    let session_id = st
+        .store
+        .conversation_current(&bot)
+        .map(|conversation| conversation.id)
+        .unwrap_or_else(|| transcript_session(&bot));
     let cursor = rows.first().map(|r| r.id);
     let messages: Vec<Value> = rows
         .into_iter()
@@ -802,7 +1096,7 @@ pub async fn get_messages(
         .collect();
     Ok(Json(json!({
         "bot": bot,
-        "session_id": transcript_session(&bot),
+        "session_id": session_id,
         "total": st.store.harness_total(&bot),
         "cursor": cursor,
         "messages": messages,
@@ -905,6 +1199,20 @@ pub async fn turn_status(
     }))
 }
 
+/// Claim the bot's slot for work that is not a user message but *is* a turn on the same child — a
+/// compaction's summarising turn (`conversation::compress`). `None` means a turn is already running.
+///
+/// The caller holds the slot with a guard that releases it; a compaction is not steerable and answers
+/// no owner request, so the channels it drops are never used.
+pub(crate) fn claim_slot(bot: &str, turn_id: &str, conversation_id: &str) -> Option<()> {
+    hub().claim(bot, turn_id, false, conversation_id).map(|_| ())
+}
+
+/// Release a slot claimed by [`claim_slot`]. Only for callers that hold it without a spawned turn.
+pub(crate) fn release_slot(bot: &str) {
+    hub().release(bot);
+}
+
 /// Whether this bot is answering a turn right now — for the roster (`bots_index`), which shows the
 /// same "live" dot the web app does. One authority: the hub's own record, never a timer.
 pub fn is_running(bot: &str) -> bool {
@@ -917,10 +1225,10 @@ pub fn running_turn(bot: &str) -> Option<String> {
     hub().running_turn(bot).map(|(id, _, _)| id)
 }
 
-/// Forget the daemon-side state a deleted bot leaves behind: the stored ACP session id (the
-/// `documents` row) and the card snapshots recorded under its transcript session. Rows keyed by the
-/// bot itself are `Store::forget_bot`'s; these two are keyed by a session id, which is why the key
-/// formats live here rather than in a caller.
+/// Forget the daemon-side state a deleted bot leaves behind: the legacy `documents` row a pre-conversation
+/// build kept its ACP session id in, and the card snapshots recorded under its transcript session.
+/// Rows keyed by the bot itself — the transcript and the conversations — are `Store::forget_bot`'s; these
+/// two are keyed by a session id, which is why the key formats live here rather than in a caller.
 pub(crate) fn forget_transcript(store: &Store, bot: &str) {
     store.forget_doc(&harness_session_key(bot));
     store.forget_cards(&transcript_session(bot));
@@ -946,7 +1254,20 @@ pub(crate) fn reset_for_tests() {
 /// slot was already taken.
 #[cfg(test)]
 pub(crate) fn claim_for_tests(bot: &str, turn_id: &str) -> Option<String> {
-    hub().claim(bot, turn_id).map(|_| turn_id.to_string())
+    hub().claim(bot, turn_id, false, &transcript_session(bot))
+        .map(|_| turn_id.to_string())
+}
+
+/// Test seam: claim a bot's turn slot as a **steerable** one, returning the end of the steer channel
+/// so a test can prove a correction reaches the turn that is actually running.
+#[cfg(test)]
+pub(crate) fn claim_steerable_for_tests(
+    bot: &str,
+    turn_id: &str,
+) -> Option<(String, harness::SteerReceiver)> {
+    hub()
+        .claim(bot, turn_id, true, &transcript_session(bot))
+        .map(|claimed| (turn_id.to_string(), claimed.steered))
 }
 
 /// Test seam: read one bot's last published event, without holding a socket.
@@ -962,7 +1283,7 @@ mod tests {
     use crate::display::DisplayHub;
     use crate::pairing::Pairing;
     use crate::test_support::scratch;
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
 
     fn state_on(dir: &Path) -> Arc<AppState> {
         Arc::new(AppState {
@@ -995,6 +1316,16 @@ mod tests {
         })
     }
 
+    /// The local bearer `state_on`'s token accepts (see `test_support`).
+    fn auth() -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            axum::http::header::AUTHORIZATION,
+            "Bearer test-local-token".parse().unwrap(),
+        );
+        headers
+    }
+
     fn binding_for(home: &Path, bot: &str, json: &str) {
         let dir = crate::harness::binding::harness_home(home, bot);
         std::fs::create_dir_all(&dir).unwrap();
@@ -1006,20 +1337,20 @@ mod tests {
     #[test]
     fn one_turn_per_bot_and_the_slot_back_when_it_ends() {
         let hub = TurnHub::new();
-        assert!(hub.claim("aria", "t1").is_some());
+        assert!(hub.claim("aria", "t1", true, "harness-aria").is_some());
         let (running_id, _, _) = hub.running_turn("aria").expect("running");
         assert_eq!(running_id, "t1");
-        assert!(hub.claim("aria", "t2").is_none(), "the second send is refused");
-        assert!(hub.claim("bruno", "t2").is_some(), "another bot has its own slot");
+        assert!(hub.claim("aria", "t2", true, "harness-aria").is_none(), "the second send is refused");
+        assert!(hub.claim("bruno", "t2", true, "harness-bruno").is_some(), "another bot has its own slot");
         hub.release("aria");
-        assert!(hub.claim("aria", "t3").is_some(), "the next send respawns");
+        assert!(hub.claim("aria", "t3", true, "harness-aria").is_some(), "the next send respawns");
     }
 
     #[test]
     fn an_answer_lands_only_on_the_turn_that_asked() {
         let hub = TurnHub::new();
-        let (_, owner) = hub.claim("aria", "t1").expect("slot");
-        attach_owner_stream(&owner, "aria");
+        let claimed = hub.claim("aria", "t1", false, "harness-aria").expect("slot");
+        attach_owner_stream(&claimed.owner, "aria");
         // A turn with nobody asking: every id is stale, and a stale answer is refused.
         assert!(!hub.answer("aria", "t1", "srq-000000000000", json!({ "choice": "once" })));
         // The wrong turn id — or a bot that is not running — is refused even for a live request.
@@ -1030,7 +1361,8 @@ mod tests {
     #[test]
     fn cancel_reaches_the_running_turn_by_id_and_only_by_id() {
         let hub = TurnHub::new();
-        let (cancel, _owner) = hub.claim("aria", "t1").unwrap();
+        let claimed = hub.claim("aria", "t1", false, "harness-aria").unwrap();
+        let cancel = claimed.cancel.clone();
         assert!(!cancel.cancelled());
         let (running_id, cancel_of_running, _) = hub.running_turn("aria").unwrap();
         assert_eq!(running_id, "t1");
@@ -1189,6 +1521,150 @@ mod tests {
             require_loopback_or_device(&st, &remote, &headers).is_ok(),
             "a device bearer is the remote credential"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ---- steer ----------------------------------------------------------------------------------
+
+    /// The correction the owner sends into a running turn: the route hands it to the turn that is
+    /// actually answering, the turn writes it as the owner's own row, and only then does the route
+    /// answer 202 — so "accepted" can never mean "dropped".
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_steer_reaches_the_running_turn_and_lands_in_the_transcript() {
+        let dir = scratch("steer");
+        let st = state_on(&dir);
+        binding_for(&st.home, "steerbot", r#"{"harness":"opencode"}"#);
+        st.store.conversation_ensure("steerbot");
+        let (turn_id, steered) =
+            claim_steerable_for_tests("steerbot", "turn-steer").expect("the slot was free");
+
+        // The turn loop's half, exactly as `drive` does it: take the correction, write the row where
+        // the loop writes it, then ack.
+        let turn = Arc::clone(&st);
+        let actor = tokio::spawn(async move {
+            let mut pending = steered.lock().await;
+            let correction = pending.recv().await.expect("a correction arrived");
+            let id = turn.store.append_harness_message_to(
+                "steerbot",
+                &transcript_session("steerbot"),
+                &transcript_session("steerbot"),
+                "turn-steer",
+                "user",
+                &correction.text,
+            );
+            let _ = correction
+                .ack
+                .send(harness::SteerAck::Recorded { at: unix_now() });
+            id
+        });
+
+        let (status, body) = steer_turn(
+            State(Arc::clone(&st)),
+            auth(),
+            Path(("steerbot".to_string(), turn_id.clone())),
+            axum::body::Bytes::from(r#"{"text":"no, the other file"}"#),
+        )
+        .await
+        .expect("the correction is delivered");
+        assert_eq!(status, StatusCode::ACCEPTED, "{}", body.0);
+        assert_eq!(body.0["steered"], true);
+        assert_eq!(body.0["turn_id"], turn_id);
+
+        let row_id = actor.await.expect("the turn took it");
+        let page = st.store.harness_page("steerbot", None, 50);
+        let row = page
+            .iter()
+            .find(|row| row.id == row_id)
+            .expect("the correction is in the transcript");
+        assert_eq!(row.role, "user", "it is the owner's own message");
+        assert_eq!(row.content, "no, the other file");
+        assert_eq!(row.turn_id, turn_id, "it belongs to the turn it corrected");
+
+        // The turn ended: the same correction is now a 404, not a second delivery.
+        hub().release("steerbot");
+        let gone = steer_turn(
+            State(Arc::clone(&st)),
+            auth(),
+            Path(("steerbot".to_string(), turn_id)),
+            axum::body::Bytes::from(r#"{"text":"again"}"#),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(gone.0, StatusCode::NOT_FOUND);
+        assert_eq!(gone.1 .0["error"], "no_running_turn");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A driver that cannot queue a mid-turn prompt answers 501 with a sentence, and **nothing** is
+    /// written: a refusal the owner can read beats a message that looks sent and was not.
+    #[tokio::test]
+    async fn an_unsteerable_driver_is_told_so_and_nothing_is_recorded() {
+        let dir = scratch("steer-501");
+        let st = state_on(&dir);
+        binding_for(&st.home, "steerunsupported", r#"{"harness":"opencode"}"#);
+        st.store.conversation_ensure("steerunsupported");
+        // A turn as `post_message` would claim it for opencode: steerable = false.
+        let _held = claim_for_tests("steerunsupported", "turn-plain").expect("slot");
+
+        let refused = steer_turn(
+            State(Arc::clone(&st)),
+            auth(),
+            Path(("steerunsupported".to_string(), "turn-plain".to_string())),
+            axum::body::Bytes::from(r#"{"text":"stop, wrong file"}"#),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(refused.0, StatusCode::NOT_IMPLEMENTED);
+        assert_eq!(refused.1 .0["error"], "steer_unsupported");
+        let detail = refused.1 .0["detail"].as_str().unwrap_or_default();
+        assert!(detail.contains("opencode"), "{detail}");
+        assert!(detail.contains("not dropped"), "{detail}");
+        assert_eq!(st.store.harness_total("steerunsupported"), 0, "nothing was written");
+
+        // The wrong turn id is a 409 naming the one that is answering.
+        let mismatch = steer_turn(
+            State(Arc::clone(&st)),
+            auth(),
+            Path(("steerunsupported".to_string(), "turn-other".to_string())),
+            axum::body::Bytes::from(r#"{"text":"hello"}"#),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(mismatch.0, StatusCode::CONFLICT);
+        assert!(mismatch
+            .1
+             .0["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("turn-plain"));
+        hub().release("steerunsupported");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A steer on an engine bot, or with no credential, is answered exactly like every other message
+    /// route: 404 for the bot that is not this host's, 401 for the caller that has no ticket.
+    #[tokio::test]
+    async fn a_steer_is_gated_like_the_turn_it_corrects() {
+        let dir = scratch("steer-gate");
+        let st = state_on(&dir);
+        let unauth = steer_turn(
+            State(Arc::clone(&st)),
+            HeaderMap::new(),
+            Path(("aria".to_string(), "turn-1".to_string())),
+            axum::body::Bytes::from(r#"{"text":"x"}"#),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(unauth.0, StatusCode::UNAUTHORIZED);
+        let engine = steer_turn(
+            State(Arc::clone(&st)),
+            auth(),
+            Path(("aria".to_string(), "turn-1".to_string())),
+            axum::body::Bytes::from(r#"{"text":"x"}"#),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(engine.0, StatusCode::NOT_FOUND);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

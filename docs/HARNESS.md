@@ -631,6 +631,12 @@ POST /v1/bots/BOTID/messages {"text": …}
 * `POST /v1/bots/{bot}/messages/{turn_id}/cancel` — end the running turn: `session/cancel`, then
   the kill ladder (SIGTERM, 5 s, SIGKILL) if the agent does not settle. Cancelling a bot that is
   not answering is 404, not a fiction of success.
+* `POST /v1/bots/{bot}/messages/{turn_id}/steer` — a correction into the running turn: a `user` row at
+  the point it was sent, plus a second `session/prompt` on the live session. `501` when the driver's
+  table entry does not claim `session_steer` (ACP has no steering notification), never a silent drop.
+* The conversation's own verbs — reset, rename/hide, archive, list the archive, compact — and the bot's
+  instructions (persona + named documents) are listed, with what each does to history and to context,
+  in [`CONVERSATIONS.md`](CONVERSATIONS.md).
 * `GET /v1/bots/{bot}/events` — the turn stream, **server-sent events**, one `event:` name per
   contract line:
 
@@ -642,7 +648,7 @@ POST /v1/bots/BOTID/messages {"text": …}
 | `tool.update` | every `tool_call` / `tool_call_update` | `bot`, `turn_id`, `tool_call_id`, `title`, `kind`, `status` |
 | `approval` | every permission request (auto-answered with the narrowest allow) | `bot`, `turn_id`, `tool_call_id`, `title`, `kind`, `decision` |
 | `cancel` | the switch was pulled | `bot`, `turn_id`, `reason` |
-| `message.done` | the turn ended | `bot`, `turn_id`, `session_id`, `message_id`, `text`, `stop_reason` |
+| `message.done` | the turn ended | `bot`, `turn_id`, `session_id`, `message_id` (the last row this turn answered in), `text` (its last segment), `segments`, `stop_reason` |
 | `error` | the turn failed (including `harness_no_reply`: it ended without an answer) | `bot`, `turn_id`, `code`, `message` |
 | `turn.idle` | the bot is free again | `bot`, `turn_id` |
 

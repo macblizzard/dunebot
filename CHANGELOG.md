@@ -7,6 +7,23 @@ Each release's section may carry both its release notes and the per-change entri
 recorded as the work landed; entries before 0.1.610 were given their version headings
 from the repository's history and the published release pages.
 
+## [Unreleased]
+
+- **A conversation has its own verbs on a host with no engine.** The apps used to get these from the
+  engine; on a Dunebot host they are the daemon's own routes, all behind the device gate and all
+  serving only a harness-bound bot: `POST …/conversation/reset` starts a fresh conversation and
+  archives the previous transcript (rows kept, never deleted), `PATCH …/conversation` sets a title
+  and a hidden flag beside the conversation, `POST …/conversation/archive` puts it away and
+  `GET …/conversation/archived` lists what was kept with counts and first/last timestamps,
+  `POST …/conversation/compress` asks the driver to summarise and folds the older rows into the
+  conversation's base context while every original row stays in the transcript, and
+  `GET|PUT …/instructions` (+ `…/instructions/{name}`) reads and writes the bot's persona (the
+  binding's own field, so the next turn reads it) and its named documents. A mid-turn correction is
+  `POST …/messages/{turn}/steer`: written as the owner's own row at the point it was sent and
+  forwarded as a second `session/prompt` — or answered `501` with a sentence when the driver has not
+  been seen to queue one. Schema 3 adds `conversations` and two columns on `harness_messages`;
+  `docs/CONVERSATIONS.md` is the table of what each route does to history and to context.
+
 ## [0.1.704] — 2026-11-30
 
 A bot can now answer through a harness you already own, and there is a browser app.

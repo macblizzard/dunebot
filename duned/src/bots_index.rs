@@ -105,6 +105,10 @@ pub(crate) fn row(
         .get(bot)
         .map(|since| store.harness_unread(bot, *since))
         .unwrap_or(0);
+    // The conversation the bot is having now: its id, the owner's title for it, and whether it is
+    // hidden. Read here so the list draws the row the conversation routes changed without a second
+    // request — the same three fields `PATCH /v1/bots/{bot}/conversation` answers.
+    let conversation = store.conversation_current(bot);
     json!({
         "bot": bot,
         // The id is the name a host without an engine can state. A display label is the engine's
@@ -118,6 +122,9 @@ pub(crate) fn row(
         "last": last,
         "unread": unread,
         "problem": problem,
+        "session_id": conversation.as_ref().map(|c| c.id.clone()),
+        "title": conversation.as_ref().and_then(|c| c.title.clone()),
+        "hidden": conversation.map(|c| c.hidden).unwrap_or(false),
     })
 }
 

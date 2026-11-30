@@ -1,0 +1,602 @@
+//! A bot's instructions: its **persona** and the named documents behind it (`skills.manage` on an
+//! engine host, `/v1/bots/{bot}/instructions` here).
+//!
+//! ```text
+//! GET  /v1/bots/{bot}/instructions            -> 200 {bot, persona: {…}, documents: [{…}]}
+//! PUT  /v1/bots/{bot}/instructions            {"text": "…"} -> 200 {bot, persona: {…}}
+//! GET  /v1/bots/{bot}/instructions/{name}     -> 200 {name, label, text, chars, bytes, limit, present, modified_at}
+//!                                             -> 404 {"detail": "there is no instruction document called `…`"}
+//! PUT  /v1/bots/{bot}/instructions/{name}     {"text": "…"} -> 200 (same shape)
+//! ```
+//!
+//! Two stores, one authority each:
+//!
+//! * **The persona is `binding.json`'s `persona` field.** That file is what a turn loads, so a PUT here
+//!   is what the bot reads on its next message — there is no second copy to drift, and the roster and
+//!   `PATCH /v1/bots/{bot}` already read the same field. A PUT rewrites the whole binding atomically
+//!   (temp + rename) and never touches `harness` or `model`.
+//! * **A named document is `bots/{bot}/harness/instructions/{name}.md`**, one file per document. The name
+//!   is a slug (`[a-z0-9][a-z0-9_-]{0,40}`), never a path: nothing a caller sends is joined onto a
+//!   directory, so traversal is not a thing to defend against — a request cannot express one. A write
+//!   is temp + rename with mode 0600 (the bot's own notes, not the host's public files), and a symlink
+//!   is refused rather than followed or written through.
+//!
+//! The documents are **read into the turn's context** (`context_block`), after the compacted summary and
+//! before the recent transcript rows, capped so a pile of documents cannot crowd out the conversation.
+//! They are instructions, not transcript: nothing here becomes a `user` row.
+
+use crate::harness::binding;
+use crate::routes::{require_device, AppState};
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::Json;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::path::{Path as FsPath, PathBuf};
+use std::sync::Arc;
+
+type Fail = (StatusCode, Json<Value>);
+
+/// The name the persona answers to in the `{name}` route, so a client can address it the same way it
+/// addresses a document.
+pub const PERSONA: &str = "persona";
+
+/// One document's ceiling. Generous for instructions, small enough that a mis-pasted manual is refused
+/// rather than replayed into every turn.
+pub const MAX_DOCUMENT_BYTES: usize = 64 * 1024;
+
+/// How many named documents a bot may have. Each one is replayed into every turn, so the count is a
+/// cost bound, not an arbitrary limit.
+pub const MAX_DOCUMENTS: usize = 32;
+
+/// How much of all documents is injected into one turn's context. Documents past this are named but not
+/// replayed, and the prompt says so — silently dropping half a document is the failure this bounds.
+pub const MAX_CONTEXT_BYTES: usize = 48 * 1024;
+
+fn bad(status: StatusCode, msg: impl Into<String>) -> Fail {
+    (status, Json(json!({"detail": msg.into()})))
+}
+
+/// A document name is a file stem, so it is validated as one: lowercase, starts with a letter or digit,
+/// no separators, no dots.
+pub fn valid_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    match bytes.first() {
+        Some(first) if first.is_ascii_lowercase() || first.is_ascii_digit() => {}
+        _ => return false,
+    }
+    bytes.len() <= 41
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'_' || *b == b'-')
+}
+
+/// The bot's own instructions directory.
+fn documents_dir(home: &FsPath, bot: &str) -> PathBuf {
+    binding::harness_home(home, bot).join("instructions")
+}
+
+fn document_path(home: &FsPath, bot: &str, name: &str) -> PathBuf {
+    documents_dir(home, bot).join(format!("{name}.md"))
+}
+
+/// A bot with no binding is not this route's to serve: its instructions live in the engine's profile,
+/// and inventing a second home for them here would be a copy the agent never reads.
+fn require_binding(home: &FsPath, bot: &str) -> Result<(), Fail> {
+    if !binding::valid_bot_id(bot) {
+        return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "invalid bot"));
+    }
+    if !binding::has_binding_file(home, bot) {
+        return Err(bad(
+            StatusCode::NOT_FOUND,
+            format!("there is no bot called `{bot}` on this host"),
+        ));
+    }
+    Ok(())
+}
+
+fn modified_at(path: &FsPath) -> Option<String> {
+    std::fs::metadata(path)
+        .ok()
+        .and_then(|meta| meta.modified().ok())
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|age| crate::backup::iso_at(age.as_secs()))
+}
+
+/// The persona as the pane needs it: the text, its size, and whether it is set at all.
+fn persona_value(home: &FsPath, bot: &str) -> Value {
+    let path = binding::harness_home(home, bot).join(binding::BINDING_FILE);
+    let text = binding::read(home, bot)
+        .ok()
+        .flatten()
+        .and_then(|b| b.persona)
+        .unwrap_or_default();
+    json!({
+        "name": PERSONA,
+        "label": "Persona",
+        "text": text,
+        "chars": text.chars().count(),
+        "bytes": text.len(),
+        "limit": binding::MAX_PERSONA_BYTES,
+        "present": !text.trim().is_empty(),
+        "modified_at": modified_at(&path),
+    })
+}
+
+/// One document, read fresh. `present` distinguishes "not written yet" from "there is a file I could not
+/// read", which is the difference between an empty pane and a fault worth reporting.
+fn document_value(home: &FsPath, bot: &str, name: &str) -> Value {
+    let path = document_path(home, bot, name);
+    let shape = |text: &str, present: bool, error: Option<String>| {
+        let mut value = json!({
+            "name": name,
+            "label": name,
+            "text": text,
+            "chars": text.chars().count(),
+            "bytes": text.len(),
+            "limit": MAX_DOCUMENT_BYTES,
+            "present": present,
+            "modified_at": modified_at(&path),
+        });
+        if let Some(why) = error {
+            value["error"] = json!(why);
+        }
+        value
+    };
+    match std::fs::symlink_metadata(&path) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            shape("", false, Some("this is a symlink, not an instruction document".to_string()))
+        }
+        Ok(_) => match std::fs::read_to_string(&path) {
+            Ok(text) => {
+                let present = !text.trim().is_empty();
+                shape(&text, present, None)
+            }
+            Err(e) => shape("", false, Some(format!("could not read it: {e}"))),
+        },
+        Err(_) => shape("", false, None),
+    }
+}
+
+/// Every document a bot has, sorted by name. A file whose stem is not a valid name is not listed and not
+/// read: the allow-list is the same rule a request has to pass.
+fn document_names(home: &FsPath, bot: &str) -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(documents_dir(home, bot))
+        .map(|entries| {
+            entries
+                .flatten()
+                .filter_map(|entry| {
+                    let path = entry.path();
+                    if !path.is_file() || path.is_symlink() {
+                        return None;
+                    }
+                    if path.extension().and_then(|e| e.to_str()) != Some("md") {
+                        return None;
+                    }
+                    let stem = path.file_stem()?.to_str()?.to_string();
+                    valid_name(&stem).then_some(stem)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// Write `text` to `path` through a temp file, then rename it into place, mode 0600.
+///
+/// Same two properties `bot_docs` keeps for a memory: the target only ever holds a complete document, and
+/// a rewrite never widens the mode of a file that is the bot's private instruction.
+fn write_atomic(path: &FsPath, text: &str) -> Result<(), Fail> {
+    if std::fs::symlink_metadata(path)
+        .map(|meta| meta.file_type().is_symlink())
+        .unwrap_or(false)
+    {
+        return Err(bad(StatusCode::CONFLICT, "refusing to write through a symlink"));
+    }
+    let parent = path
+        .parent()
+        .ok_or_else(|| bad(StatusCode::INTERNAL_SERVER_ERROR, "no instructions directory"))?;
+    std::fs::create_dir_all(parent)
+        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, format!("could not prepare: {e}")))?;
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| "document.md".to_string());
+    let tmp = parent.join(format!(
+        ".{name}.{}.{}.tmp",
+        std::process::id(),
+        crate::auth::random_token(4)
+    ));
+    if let Err(e) = std::fs::write(&tmp, text.as_bytes()) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(bad(StatusCode::INTERNAL_SERVER_ERROR, format!("could not write: {e}")));
+    }
+    set_private(&tmp);
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(bad(StatusCode::INTERNAL_SERVER_ERROR, format!("could not save: {e}")));
+    }
+    Ok(())
+}
+
+fn set_private(path: &FsPath) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+}
+
+/// The documents block a turn is injected with, or `""` when the bot has none.
+///
+/// Read at turn time, not cached: a PUT is what the *next* message sees, which is the promise the route
+/// makes. Everything past [`MAX_CONTEXT_BYTES`] is named but not replayed, so the bot can say which
+/// document it could not read instead of quietly answering from half of one.
+pub fn context_block(home: &FsPath, bot: &str) -> String {
+    let names = document_names(home, bot);
+    if names.is_empty() {
+        return String::new();
+    }
+    let mut out = String::new();
+    let mut omitted: Vec<String> = Vec::new();
+    for name in &names {
+        let Ok(text) = std::fs::read_to_string(document_path(home, bot, name)) else {
+            continue;
+        };
+        if text.trim().is_empty() {
+            continue;
+        }
+        if out.len() + text.len() > MAX_CONTEXT_BYTES {
+            omitted.push(name.clone());
+            continue;
+        }
+        if out.is_empty() {
+            out.push_str("Instructions from the owner (documents this bot follows):\n");
+        }
+        out.push_str(&format!("\n## {name}\n{}\n", text.trim()));
+    }
+    if !omitted.is_empty() {
+        out.push_str(&format!(
+            "\n(These documents were too large to include in this turn: {}. \
+             Read them with your file tools if they matter.)\n",
+            omitted.join(", ")
+        ));
+    }
+    out
+}
+
+/// `GET /v1/bots/{bot}/instructions` — the persona and the list of documents.
+pub async fn list(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(bot): Path<String>,
+) -> Result<Json<Value>, Fail> {
+    require_device(&st, &headers)?;
+    require_binding(&st.home, &bot)?;
+    let documents: Vec<Value> = document_names(&st.home, &bot)
+        .iter()
+        .map(|name| document_value(&st.home, &bot, name))
+        .collect();
+    Ok(Json(json!({
+        "bot": bot,
+        "persona": persona_value(&st.home, &bot),
+        "documents": documents,
+        "count": documents.len(),
+    })))
+}
+
+/// `GET /v1/bots/{bot}/instructions/{name}` — the persona (`name` = `persona`) or one document.
+pub async fn get_one(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((bot, name)): Path<(String, String)>,
+) -> Result<Json<Value>, Fail> {
+    require_device(&st, &headers)?;
+    require_binding(&st.home, &bot)?;
+    if name == PERSONA {
+        return Ok(Json(json!({ "bot": bot, "document": persona_value(&st.home, &bot) })));
+    }
+    if !valid_name(&name) {
+        return Err(bad(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!(
+                "`{name}` is not an instruction name: lowercase letters, digits, `-` and `_`, at most \
+                 41, starting with a letter or digit (the persona is `{PERSONA}`)"
+            ),
+        ));
+    }
+    if !document_path(&st.home, &bot, &name).is_file() {
+        return Err(bad(
+            StatusCode::NOT_FOUND,
+            format!("there is no instruction document called `{name}`"),
+        ));
+    }
+    Ok(Json(json!({ "bot": bot, "document": document_value(&st.home, &bot, &name) })))
+}
+
+#[derive(Deserialize)]
+pub struct InstructionPut {
+    #[serde(default)]
+    pub text: String,
+}
+
+/// `PUT /v1/bots/{bot}/instructions` — replace the persona.
+///
+/// The whole text, last write wins, empty clears it. The binding is rewritten in one rename, so a turn
+/// that starts mid-save reads the old persona or the new one, never half of either.
+pub async fn put_persona(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(bot): Path<String>,
+    Json(body): Json<InstructionPut>,
+) -> Result<Json<Value>, Fail> {
+    require_device(&st, &headers)?;
+    require_binding(&st.home, &bot)?;
+    if body.text.len() > binding::MAX_PERSONA_BYTES {
+        return Err(bad(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!(
+                "the persona is longer than {} bytes (it is {})",
+                binding::MAX_PERSONA_BYTES,
+                body.text.len()
+            ),
+        ));
+    }
+    let mut current = binding::read(&st.home, &bot)
+        .map_err(|e| bad(StatusCode::UNPROCESSABLE_ENTITY, e.message))?
+        .ok_or_else(|| bad(StatusCode::NOT_FOUND, format!("there is no bot called `{bot}` on this host")))?;
+    let text = body.text.trim().to_string();
+    current.persona = if text.is_empty() { None } else { Some(text) };
+    binding::write(&st.home, &bot, &current)
+        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.message))?;
+    Ok(Json(json!({ "bot": bot, "persona": persona_value(&st.home, &bot) })))
+}
+
+/// `PUT /v1/bots/{bot}/instructions/{name}` — write one document (creating it when it is new).
+pub async fn put_one(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((bot, name)): Path<(String, String)>,
+    Json(body): Json<InstructionPut>,
+) -> Result<Json<Value>, Fail> {
+    require_device(&st, &headers)?;
+    require_binding(&st.home, &bot)?;
+    if name == PERSONA {
+        // One implementation of "set the persona", whichever path the client used.
+        return put_persona(State(st), headers, Path(bot), Json(body)).await;
+    }
+    if !valid_name(&name) {
+        return Err(bad(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!(
+                "`{name}` is not an instruction name: lowercase letters, digits, `-` and `_`, at most \
+                 41, starting with a letter or digit (the persona is `{PERSONA}`)"
+            ),
+        ));
+    }
+    if body.text.len() > MAX_DOCUMENT_BYTES {
+        return Err(bad(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            format!(
+                "that document is larger than {MAX_DOCUMENT_BYTES} bytes (it is {})",
+                body.text.len()
+            ),
+        ));
+    }
+    let existing = document_names(&st.home, &bot);
+    if !existing.iter().any(|known| known == &name) && existing.len() >= MAX_DOCUMENTS {
+        return Err(bad(
+            StatusCode::CONFLICT,
+            format!(
+                "this bot already has {MAX_DOCUMENTS} instruction documents; delete one before adding \
+                 another (every document is replayed into every turn)"
+            ),
+        ));
+    }
+    write_atomic(&document_path(&st.home, &bot, &name), &body.text)?;
+    Ok(Json(json!({ "bot": bot, "document": document_value(&st.home, &bot, &name) })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::scratch;
+
+    fn state_on(dir: &FsPath) -> Arc<AppState> {
+        Arc::new(crate::test_support::state(dir))
+    }
+
+    fn auth() -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            axum::http::header::AUTHORIZATION,
+            "Bearer test-local-token".parse().unwrap(),
+        );
+        headers
+    }
+
+    fn binding_for(home: &FsPath, bot: &str, json: &str) {
+        let dir = binding::harness_home(home, bot);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(binding::BINDING_FILE), json).unwrap();
+    }
+
+    #[test]
+    fn a_document_name_is_a_slug_not_a_path() {
+        for good in ["house-style", "tone_of_voice", "notes2", "a"] {
+            assert!(valid_name(good), "{good}");
+        }
+        for bad in ["../x", "a/b", "A", "-x", ".hidden", "a.b", ""] {
+            assert!(!valid_name(bad), "{bad:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_persona_round_trips_through_the_binding_and_a_turn_will_read_it() {
+        let dir = scratch("instructions-persona");
+        let st = state_on(&dir);
+        binding_for(&st.home, "aria", r#"{"harness":"opencode","model":"m"}"#);
+
+        let put = put_persona(
+            State(Arc::clone(&st)),
+            auth(),
+            Path("aria".to_string()),
+            Json(InstructionPut { text: "You are Nova. Be brief.".to_string() }),
+        )
+        .await
+        .expect("the persona is stored");
+        assert_eq!(put.0["persona"]["text"], "You are Nova. Be brief.");
+        assert_eq!(put.0["persona"]["present"], true);
+
+        // What a turn reads: binding::load is the reader `drive_turn` uses on every message.
+        let bound = binding::load(&st.home, "aria").expect("binding");
+        assert_eq!(bound.binding.persona.as_deref(), Some("You are Nova. Be brief."));
+        assert_eq!(bound.binding.model.as_deref(), Some("m"), "the model is untouched");
+
+        // The file on disk is the same fact, not a second copy.
+        let text = std::fs::read_to_string(binding::harness_home(&st.home, "aria").join(binding::BINDING_FILE))
+            .expect("binding file");
+        let written: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(written["persona"], "You are Nova. Be brief.");
+
+        let list = list(State(Arc::clone(&st)), auth(), Path("aria".to_string()))
+            .await
+            .expect("list");
+        assert_eq!(list.0["persona"]["text"], "You are Nova. Be brief.");
+        assert_eq!(list.0["documents"].as_array().map(Vec::len), Some(0));
+
+        // Clearing it is an explicit empty PUT, and reads as `present: false` again.
+        let cleared = put_persona(
+            State(Arc::clone(&st)),
+            auth(),
+            Path("aria".to_string()),
+            Json(InstructionPut { text: "  ".to_string() }),
+        )
+        .await
+        .expect("clear");
+        assert_eq!(cleared.0["persona"]["present"], false);
+        assert!(binding::load(&st.home, "aria").unwrap().binding.persona.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_document_is_written_0600_and_read_back_into_the_turn_context() {
+        let dir = scratch("instructions-doc");
+        let st = state_on(&dir);
+        binding_for(&st.home, "aria", r#"{"harness":"opencode"}"#);
+
+        let put = put_one(
+            State(Arc::clone(&st)),
+            auth(),
+            Path(("aria".to_string(), "house-style".to_string())),
+            Json(InstructionPut { text: "Always answer in French.".to_string() }),
+        )
+        .await
+        .expect("document written");
+        assert_eq!(put.0["document"]["text"], "Always answer in French.");
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let path = document_path(&st.home, "aria", "house-style");
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "an instruction document is the bot's own note");
+        }
+
+        let block = context_block(&st.home, "aria");
+        assert!(block.contains("## house-style"), "{block}");
+        assert!(block.contains("Always answer in French."), "{block}");
+
+        // Listing names it, and the whole document route answers it.
+        let list = list(State(Arc::clone(&st)), auth(), Path("aria".to_string()))
+            .await
+            .expect("list");
+        assert_eq!(list.0["count"], 1);
+        let one = get_one(
+            State(Arc::clone(&st)),
+            auth(),
+            Path(("aria".to_string(), "house-style".to_string())),
+        )
+        .await
+        .expect("one");
+        assert_eq!(one.0["document"]["present"], true);
+        assert_eq!(one.0["document"]["bytes"], 24);
+
+        // The persona answers to its own name through the same route.
+        let persona = get_one(
+            State(Arc::clone(&st)),
+            auth(),
+            Path(("aria".to_string(), PERSONA.to_string())),
+        )
+        .await
+        .expect("persona");
+        assert_eq!(persona.0["document"]["name"], PERSONA);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn an_unknown_document_is_a_404_and_a_path_is_a_422() {
+        let dir = scratch("instructions-guards");
+        let st = state_on(&dir);
+        binding_for(&st.home, "aria", r#"{"harness":"opencode"}"#);
+
+        let missing = get_one(
+            State(Arc::clone(&st)),
+            auth(),
+            Path(("aria".to_string(), "nope".to_string())),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(missing.0, StatusCode::NOT_FOUND);
+
+        let traversal = get_one(
+            State(Arc::clone(&st)),
+            auth(),
+            Path(("aria".to_string(), "../MEMORY".to_string())),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(traversal.0, StatusCode::UNPROCESSABLE_ENTITY);
+
+        // An engine bot is not this route's: there is no binding, so nothing is invented.
+        let engine = get_one(
+            State(Arc::clone(&st)),
+            auth(),
+            Path(("bruno".to_string(), PERSONA.to_string())),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(engine.0, StatusCode::NOT_FOUND);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_symlinked_document_is_not_written_through() {
+        let dir = scratch("instructions-link");
+        let st = state_on(&dir);
+        binding_for(&st.home, "aria", r#"{"harness":"opencode"}"#);
+        let target = dir.join("outside.md");
+        std::fs::write(&target, "secret").unwrap();
+        std::fs::create_dir_all(documents_dir(&st.home, "aria")).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&target, document_path(&st.home, "aria", "linked")).unwrap();
+
+        let refused = put_one(
+            State(Arc::clone(&st)),
+            auth(),
+            Path(("aria".to_string(), "linked".to_string())),
+            Json(InstructionPut { text: "written through".to_string() }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(refused.0, StatusCode::CONFLICT);
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "secret");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
