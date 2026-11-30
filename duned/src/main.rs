@@ -74,8 +74,20 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+/// How long a pairing code stays good. Thirty seconds is right for the QR path, where the app
+/// opens the URL immediately; a person reading a code off one screen and typing it into another
+/// needs longer, so `DUNED_PAIR_TTL` overrides it. The value is seconds and is clamped to a day.
 const TICKET_TTL_SECONDS: f64 = 30.0;
 const ACCESS_TTL_SECONDS: f64 = 300.0;
+
+fn ticket_ttl_seconds() -> f64 {
+    std::env::var("DUNED_PAIR_TTL")
+        .ok()
+        .and_then(|v| v.trim().parse::<f64>().ok())
+        .filter(|v| *v > 0.0)
+        .map(|v| v.min(86_400.0))
+        .unwrap_or(TICKET_TTL_SECONDS)
+}
 
 /// The service's state directory — one resolution for boot, `pair` and `status`.
 ///
@@ -382,7 +394,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let state = Arc::new(routes::AppState {
         store,
         pairing: pairing::Pairing::new(routes::PAIRING_CODE_TTL_SECONDS),
-        tickets: auth::Tickets::new(TICKET_TTL_SECONDS, ACCESS_TTL_SECONDS),
+        tickets: auth::Tickets::new(ticket_ttl_seconds(), ACCESS_TTL_SECONDS),
         limiter: auth::RateLimiter::new(30, 60.0),
         salt,
         public_host: std::env::var("DUNED_PUBLIC_HOST").unwrap_or_else(|_| "localhost".to_string()),
