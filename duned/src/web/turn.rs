@@ -157,6 +157,29 @@ impl Turn {
         Some(option)
     }
 
+    /// The owner's typed answer (a `clarify` with no choices, or a `secret`/`vault.code`/`sudo`
+    /// entry). The value is handed to the same hub as a button answer and is never published, never
+    /// put in the turn's event log and never echoed by this page — the secure-entry rule the browser
+    /// already keeps for credential cards.
+    ///
+    /// `false` means the same three stale outcomes as [`Turn::answer`].
+    pub fn answer_text(&self, key: &str, value: String) -> bool {
+        {
+            let state = self.state.lock().unwrap();
+            if !state.approvals.iter().any(|a| a.key == key) {
+                return false;
+            }
+        }
+        if !self.hub.answer(key, json!({ "answers": { "value": value } })) {
+            return false;
+        }
+        let mut state = self.state.lock().unwrap();
+        if let Some(approval) = state.approvals.iter_mut().find(|a| a.key == key) {
+            approval.answered = Some("answered".to_string());
+        }
+        true
+    }
+
     fn close_approval(&self, key: &str, outcome: &str) {
         let mut state = self.state.lock().unwrap();
         if let Some(approval) = state.approvals.iter_mut().find(|a| a.key == key) {
@@ -519,5 +542,36 @@ mod tests {
         // A second post of the same form is the same stale card: refused, not answered again.
         assert_eq!(turn.answer(&key, "once".into()), None);
         assert!(turn.approvals().is_empty(), "an answered request stops being offered");
+    }
+
+    #[tokio::test]
+    async fn a_typed_answer_reaches_the_hub_and_is_never_echoed() {
+        use std::time::Duration;
+        let turn = Arc::new(Turn::new("t4".into(), "aria".into()));
+        attach_owner_ui(&turn);
+
+        let hub = Arc::clone(&turn.hub);
+        let asked = tokio::spawn(async move {
+            hub.ask("secret", "the deploy needs the vault code", None, None).await
+        });
+        for _ in 0..200 {
+            if !turn.approvals().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let (key, _, kind, options) = turn.approvals().first().expect("the card").clone();
+        assert_eq!(kind, "secret");
+        assert!(options.is_empty(), "a secret request offers no buttons: {options:?}");
+
+        assert!(turn.answer_text(&key, "s3cr3t-BROWSER".into()));
+        let result = asked.await.expect("task").expect("answered");
+        assert!(result["handle"].as_str().unwrap_or_default().starts_with("srq-"), "{result}");
+        assert!(!result.to_string().contains("s3cr3t-BROWSER"), "{result}");
+
+        // Nothing the page can read carries what the owner typed.
+        let (log, _) = turn.snapshot();
+        assert!(!serde_json::to_string(&log).unwrap().contains("s3cr3t-BROWSER"), "the value is on the page");
+        assert!(!turn.answer_text(&key, "again".into()), "a stale card is refused");
     }
 }

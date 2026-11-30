@@ -795,9 +795,18 @@ fn approval_markup(session: &Session, bot: &str, key: &str, title: &str, kind: &
             p class="meta" { "The bot is paused until you answer. Tool kind: " (kind) }
             form method="post" action={ "/app/bots/" (bot) "/approvals/" (key) } {
                 input type="hidden" name="_csrf" value=(session.csrf);
-                div class="row" {
-                    @for (id, name) in options {
-                        button type="submit" name="option" value=(id) { (name) }
+                @if options.is_empty() {
+                    // A request with no choices wants a value only the owner has (a password, a
+                    // one-time code, an answer to a question). Typed, posted, and never echoed.
+                    div class="row" {
+                        input type="password" name="value" autocomplete="off" placeholder="The value the bot is waiting for";
+                        button type="submit" { "Send" }
+                    }
+                } @else {
+                    div class="row" {
+                        @for (id, name) in options {
+                            button type="submit" name="option" value=(id) { (name) }
+                        }
                     }
                 }
             }
@@ -959,15 +968,27 @@ async fn approval_answer(
     if !csrf_ok(&session, &form) {
         return csrf_failure();
     }
-    let Some(option) = form.get("option").filter(|o| !o.is_empty()).cloned() else {
-        return problem("Pick one of the options the bot offered.");
-    };
     let Some(turn) = web.turns.active_turn(&bot) else {
         return problem("That request is no longer waiting — the turn has finished.");
     };
-    match turn.answer(&key, option) {
-        Some(_) => Redirect::to(&format!("/app/bots/{bot}")).into_response(),
-        None => problem("That request was already answered or has expired."),
+    // A button answer posts `option` (the id the card rendered); a request with no choices posts
+    // the typed `value` instead. Both go through the same store, and a stale card is refused either
+    // way rather than read as consent.
+    if let Some(option) = form.get("option").filter(|o| !o.is_empty()).cloned() {
+        return match turn.answer(&key, option) {
+            Some(_) => Redirect::to(&format!("/app/bots/{bot}")).into_response(),
+            None => problem("That request was already answered or has expired."),
+        };
+    }
+    match form.get("value").filter(|v| !v.is_empty()).cloned() {
+        Some(value) => {
+            if turn.answer_text(&key, value) {
+                Redirect::to(&format!("/app/bots/{bot}")).into_response()
+            } else {
+                problem("That request was already answered or has expired.")
+            }
+        }
+        None => problem("Pick one of the options the bot offered, or type the value it is waiting for."),
     }
 }
 

@@ -140,7 +140,7 @@ one the browser app uses, because it is read from `owner::ask_timeout()` in both
 | surface | can answer? | how |
 |---|---|---|
 | `POST /v1/bots/{bot}/messages` (HTTP turn route) | **yes** | the turn's `OwnerHub` is attached and its sink publishes `server_request` / `request.cancel` on `GET …/events`; the app posts `…/messages/{turn_id}/answer` |
-| Browser app (`/app`) | **yes** | its turns use the same `OwnerHub`; a request becomes the approval form at `/app/bots/{bot}/approvals/{id}`, and the form post goes through `OwnerHub::answer` |
+| Browser app (`/app`) | **yes** | its turns use the same `OwnerHub`; a request becomes the form at `/app/bots/{bot}/approvals/{id}` — buttons for a choice, a masked text field when the card offers none (a `clarify` answer, a `secret`/`vault.code`/`sudo` entry) — and the post goes through `OwnerHub::answer` |
 | `duned harness run` (CLI) | **no** | no owner is attached, so `ask_owner` is refused immediately with `no owner is attached to this turn`; permission requests keep the narrowest allow |
 
 Both answering surfaces share one store, one id shape and one timeout: the only difference is how the
