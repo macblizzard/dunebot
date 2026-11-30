@@ -156,11 +156,13 @@ row opens the connect page for that address; **Add another host** is the row und
 
 ## Connecting to a server
 
-The apps keep two doors to one record. A pairing code (the QR on a phone, `dunebot pair` on a Mac) is
-the front door. **Settings → Connection → Connect to a server…** is the other one, for a host that
-prints no code: a container on your own network, or a server you reach by name with a token in hand.
-Both write the same pairing — `PairingAddress` on the Mac, `PairedHost` on the phone — so the device
-list, revocation and unpairing work exactly as they do for a code.
+The front door is now the **Connect** page described under **First run**: an address, the account the
+host asked for on `/setup`, and no code at all. What is described here is the older door, kept for a
+host that predates accounts: a **pairing code** (the QR on a phone, `dunebot pair` on a Mac), still
+offered in Settings, and **Settings → Connection → Connect to a server…**, which takes an address and
+a hand-issued device token. Both write the same record — `PairingAddress` on the Mac, `PairedHost` on
+the phone — as an account sign-in does, so the device list, revocation, per-host credentials and
+unpairing work exactly the same way whichever door was used.
 
 **Servers on your network.** The surface browses Bonjour for `_dunebot._tcp`, and for an `_http._tcp`
 service whose TXT record carries the `dunebot` marker. Each row shows the name, `host:port`, and
