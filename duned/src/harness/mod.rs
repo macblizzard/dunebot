@@ -258,15 +258,42 @@ pub struct TurnOutcome {
     pub permission_requests: u64,
 }
 
+/// Somebody who can answer a permission request while a turn is in flight.
+///
+/// The CLI has nobody watching, so `run_turn` answers with the narrowest allow the agent offered. A
+/// UI does have somebody watching — the web app renders the request as a form — so the same turn
+/// loop asks this instead. `decide` returns the `optionId` to answer with, and `None` means
+/// "cancelled": the agent gets a real answer either way, which is the property that keeps a turn
+/// from stalling on a question nobody saw.
+///
+/// It is a boxed future rather than an async trait so the trait object stays object-safe without
+/// another dependency (`dyn Approver` is what the turn loop holds).
+pub trait Approver: Send + Sync {
+    fn decide(
+        &self,
+        request: acp::PermissionRequest,
+    ) -> futures_util::future::BoxFuture<'static, Option<String>>;
+}
+
 /// Run one turn end to end. `emit` is called with each JSON event as it happens — the CLI prints them
-/// as JSON lines; a UI layer would forward them to a socket.
+/// as JSON lines; the web UI forwards them to a browser over SSE.
 ///
 /// Cleanup is guaranteed on every path: the token is ended after `drive` returns (success or not), the
 /// child gets SIGTERM→SIGKILL, and the listener is closed.
 pub async fn run_turn(
     bot: &binding::BoundBot,
     prompt: &str,
-    emit: &mut dyn FnMut(Value),
+    emit: &mut (dyn FnMut(Value) + Send),
+) -> Result<TurnOutcome, HarnessError> {
+    run_turn_with(bot, prompt, emit, None).await
+}
+
+/// `run_turn` with a human (or a UI standing in for one) answering permission requests.
+pub async fn run_turn_with(
+    bot: &binding::BoundBot,
+    prompt: &str,
+    emit: &mut (dyn FnMut(Value) + Send),
+    approver: Option<&dyn Approver>,
 ) -> Result<TurnOutcome, HarnessError> {
     bot.prepare()
         .map_err(|e| HarnessError::new("workspace", format!("{}: {e}", bot.workspace.display())))?;
@@ -299,7 +326,7 @@ pub async fn run_turn(
         }
     };
 
-    let result = drive(&client, bot, prompt, &host, emit).await;
+    let result = drive(&client, bot, prompt, &host, emit, approver).await;
 
     // Order matters: `drive` drops the turn token on every exit path (including its own errors), then
     // the listener closes, then the child gets its signal. A retry arriving mid-shutdown therefore finds
@@ -315,7 +342,8 @@ async fn drive(
     bot: &binding::BoundBot,
     prompt: &str,
     host: &mcp_host::McpHost,
-    emit: &mut dyn FnMut(Value),
+    emit: &mut (dyn FnMut(Value) + Send),
+    approver: Option<&dyn Approver>,
 ) -> Result<TurnOutcome, HarnessError> {
     // Subscribe before `session/new`: an agent may emit an update the moment a session exists, and a
     // late subscriber loses it.
@@ -438,10 +466,33 @@ async fn drive(
                 }
                 Ok(acp::Event::Permission { id, request }) => {
                     permission_requests += 1;
-                    // Nobody is watching a CLI turn, so the gateway answers with the narrowest allow the
-                    // agent offered. A UI layer answers this same event itself, which is why the client
-                    // exposes the request id rather than a fixed policy.
-                    let choice = request.default_option().map(|o| o.option_id.clone());
+                    // With a UI attached the request is the UI's to answer: it is emitted in full
+                    // (options included) and the turn waits for that answer. Without one nobody is
+                    // watching, so the gateway answers with the narrowest allow the agent offered.
+                    let (choice, decided_by) = match approver {
+                        Some(approver) => {
+                            let options: Vec<Value> = request
+                                .options
+                                .iter()
+                                .map(|o| {
+                                    json!({"optionId": o.option_id, "name": o.name, "kind": o.kind})
+                                })
+                                .collect();
+                            emit(json!({
+                                "type": "approval_request",
+                                "sessionId": request.session_id,
+                                "toolCallId": request.tool_call.tool_call_id,
+                                "title": request.tool_call.title,
+                                "kind": request.tool_call.kind,
+                                "options": options,
+                            }));
+                            (approver.decide(request.clone()).await, "owner")
+                        }
+                        None => (
+                            request.default_option().map(|o| o.option_id.clone()),
+                            "default",
+                        ),
+                    };
                     client.answer_permission(&id, choice.as_deref())?;
                     emit(json!({
                         "type": "permission",
@@ -450,6 +501,7 @@ async fn drive(
                         "title": request.tool_call.title,
                         "kind": request.tool_call.kind,
                         "decision": choice,
+                        "decidedBy": decided_by,
                     }));
                 }
                 Ok(acp::Event::Notification { method, params }) => {
@@ -471,6 +523,45 @@ async fn drive(
     };
 
     token.end();
+    // The agent's reply can be parsed in the same poll as its last `session/update` frames, and
+    // `select!` is free to take the reply first — leaving those updates queued and unread. A CLI that
+    // prints as it goes loses them silently; a UI that stops at `turn_done` would reload into a
+    // conversation whose last sentence is missing. So whatever is already queued is emitted here,
+    // in order, before the turn is declared finished.
+    while let Ok(event) = events.try_recv() {
+        match event {
+            acp::Event::Update { session_id, update } => {
+                updates += 1;
+                emit(json!({
+                    "type": "update",
+                    "sessionId": session_id,
+                    "kind": update.kind,
+                    "text": update.text(),
+                    "update": update.raw,
+                }));
+            }
+            acp::Event::Permission { id, request } => {
+                // The prompt is already answered, so nothing is waiting on this one. Answering with
+                // the narrowest allow keeps the child from blocking on a request nobody can see.
+                permission_requests += 1;
+                let choice = request.default_option().map(|o| o.option_id.clone());
+                client.answer_permission(&id, choice.as_deref())?;
+                emit(json!({
+                    "type": "permission",
+                    "sessionId": request.session_id,
+                    "toolCallId": request.tool_call.tool_call_id,
+                    "title": request.tool_call.title,
+                    "kind": request.tool_call.kind,
+                    "decision": choice,
+                    "decidedBy": "default",
+                }));
+            }
+            acp::Event::Notification { method, params } => {
+                emit(json!({"type": "notification", "method": method, "params": params}))
+            }
+            acp::Event::Closed { reason } => emit(json!({"type": "agent_closed", "reason": reason})),
+        }
+    }
     emit(json!({
         "type": "turn_done",
         "sessionId": session_id,
