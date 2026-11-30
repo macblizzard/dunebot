@@ -406,7 +406,7 @@ async fn app_root(
 fn login_form(error: Option<&str>, next: &str) -> Markup {
     html! {
         section class="card" {
-            img class="mark" src="/app/assets/mark.svg" alt="" width="56" height="56";
+            img class="mark" src="/app/assets/mark-blink.svg" alt="" width="56" height="56";
             h1 class="title" { "Dunebot" }
             p class="meta" { "This browser is served by the host itself. Sign in with your username and password." }
             @if let Some(message) = error {

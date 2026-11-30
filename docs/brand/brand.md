@@ -45,6 +45,9 @@ other background, and no view may put a theme canvas behind the artwork.
 ## Motion
 One ease, `cubic-bezier(0.22, 0.61, 0.36, 1)`, 0.18 s, everything. Idle is a slow breath — ≤2 % of size over 4 s.
 Nothing bounces. Reduce Motion stops motion rather than shortening it.
+The mark's eyes blink on the boot screen — a lid closes and reopens in ~150 ms, then nothing for several
+seconds, now and then twice; the eyes are the only moving element, and the blink means nothing beyond
+being alive. Under Reduce Motion the eyes stay open.
 
 ## Voice
 Short declaratives. No exclamation marks. One idea per sentence. A bot says what it did and what it needs;

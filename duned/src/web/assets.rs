@@ -10,6 +10,11 @@
 pub const CSS: &str = include_str!("../../assets/web/app.css");
 pub const MARK: &str = include_str!("../../assets/web/mark.svg");
 
+/// The same mark with its eyes blinking, for the sign-in card — the web app's first paint. A second
+/// file rather than a script or a replacement: an SVG loaded through `<img>` cannot be animated from
+/// the page, and the favicon and the rail must keep the still one.
+pub const MARK_BLINK: &str = include_str!("../../assets/web/mark-blink.svg");
+
 /// The whole client script. No framework, no build step: an EventSource for the turn, a fetch for an
 /// approval card that arrives mid-turn, timestamps in the reader's own zone, and a textarea that
 /// submits on Enter. Served from this origin, because the CSP is `script-src 'self'`: an inline
@@ -165,6 +170,7 @@ pub fn get(name: &str) -> Option<(&'static str, &'static str)> {
         "app.css" => Some((CSS, "text/css; charset=utf-8")),
         "app.js" => Some((JS, "text/javascript; charset=utf-8")),
         "mark.svg" => Some((MARK, "image/svg+xml")),
+        "mark-blink.svg" => Some((MARK_BLINK, "image/svg+xml")),
         _ => None,
     }
 }
