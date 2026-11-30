@@ -253,7 +253,7 @@ class EveryAppPageIsTheWizardsUntilSetupIsDone(unittest.TestCase):
                         return WEB[start:index]
                 index += 1
 
-        for entry in ("app_root", "login", "logout"):
+        for entry in ("app_root", "login_page", "logout"):
             self.assertIn(
                 'Gate::Unset => return Redirect::to("/setup")',
                 handler(entry),
