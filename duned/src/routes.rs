@@ -504,6 +504,93 @@ pub(crate) fn require_device(st: &AppState, headers: &HeaderMap) -> Result<Strin
     ))
 }
 
+/// Whose `X-Forwarded-For` this process believes: nobody's, unless an operator names a proxy.
+///
+/// Default `Off`, and `Off` is what every existing deployment gets by not setting anything — the
+/// peer address stays the client address, exactly as before this flag existed. `tailscale` is for
+/// one shape only: `duned` with no published port, behind the `tailscale serve` sidecar
+/// (`deploy/docker/compose.tailnet.yaml`), where *every* request arrives from the sidecar and the
+/// only address that distinguishes two callers is the one the sidecar wrote.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ProxyTrust {
+    Off,
+    /// `DUNED_TRUST_PROXY=tailscale` — the immediate peer is a `tailscale serve` sidecar.
+    Tailnet,
+}
+
+impl ProxyTrust {
+    pub(crate) fn parse(raw: Option<&str>) -> Self {
+        match raw.map(str::trim).unwrap_or("").to_ascii_lowercase().as_str() {
+            "tailscale" | "tailnet" | "1" | "true" | "yes" => ProxyTrust::Tailnet,
+            _ => ProxyTrust::Off,
+        }
+    }
+
+    pub(crate) fn from_env() -> Self {
+        ProxyTrust::parse(std::env::var("DUNED_TRUST_PROXY").ok().as_deref())
+    }
+
+    pub(crate) fn is_tailnet(self) -> bool {
+        matches!(self, ProxyTrust::Tailnet)
+    }
+}
+
+/// Is this address one only a local network could hand us — loopback, RFC 1918, link-local, ULA?
+/// A sidecar container is; a caller on the public internet is not. This is the guard that makes
+/// trusting `X-Forwarded-For` safe: a direct public peer cannot name itself as a private one.
+fn local_peer(peer: &SocketAddr) -> bool {
+    match peer.ip() {
+        std::net::IpAddr::V4(v4) => {
+            v4.is_loopback() || v4.is_private() || v4.is_link_local()
+        }
+        std::net::IpAddr::V6(v6) => {
+            // `is_unique_local` / `is_unicast_link_local` are unstable on older toolchains; the
+            // prefixes are fixed and three lines each, so they are written out.
+            let first = v6.octets()[0];
+            let second = v6.octets()[1];
+            v6.is_loopback()
+                || (first & 0xfe) == 0xfc // fc00::/7 unique-local
+                || (first == 0xfe && (second & 0xc0) == 0x80) // fe80::/10 link-local
+        }
+    }
+}
+
+/// The address in `X-Forwarded-For` that a single trusted proxy appended: the **last** hop.
+///
+/// Not the first: `tailscale serve` appends the address it saw to whatever the client sent, so
+/// anything to the left of the last entry is client-supplied text. Reading the last hop is what
+/// makes a forged `X-Forwarded-For` from a tailnet device harmless.
+fn forwarded_client(headers: &HeaderMap) -> Option<std::net::IpAddr> {
+    let raw = headers.get("x-forwarded-for")?.to_str().ok()?;
+    let hop = raw.rsplit(',').next()?.trim().trim_matches('"');
+    if let Ok(ip) = hop.parse::<std::net::IpAddr>() {
+        return Some(ip);
+    }
+    if let Ok(sock) = hop.parse::<SocketAddr>() {
+        return Some(sock.ip());
+    }
+    None
+}
+
+/// The key the rate limiters use for this request: the client address, or — behind a trusted
+/// sidecar — the address the sidecar reported for it.
+///
+/// Without this, every tailnet device shares the sidecar's one address and therefore one bucket:
+/// thirty pairing attempts by one phone would lock out the owner's Mac. With it, `30/min` means
+/// thirty per client, which is what `docs/SECURITY.md` promises.
+pub(crate) fn client_key(peer: &SocketAddr, headers: &HeaderMap) -> String {
+    client_key_with(ProxyTrust::from_env(), peer, headers)
+}
+
+fn client_key_with(trust: ProxyTrust, peer: &SocketAddr, headers: &HeaderMap) -> String {
+    if trust.is_tailnet() && local_peer(peer) {
+        if let Some(ip) = forwarded_client(headers) {
+            return ip.to_string();
+        }
+    }
+    peer.ip().to_string()
+}
+
 #[cfg(test)]
 mod tests {
     // Every socket dialled in this module is `127.0.0.1`, to a listener these tests bind themselves:
@@ -875,117 +962,6 @@ mod tests {
         headers.insert("x-forwarded-for", "203.0.113.9".parse().unwrap());
         headers.insert("tailscale-user-login", "mo@example.com".parse().unwrap());
         headers
-    }
-
-    fn claim(code: &str, public_key: &str) -> Json<ClaimRequest> {
-        Json(ClaimRequest {
-            code: code.to_string(),
-            public_key: public_key.to_string(),
-            device_name: "Test Device".to_string(),
-            platform: "macos".to_string(),
-        })
-    }
-
-    /// The guard the audit found missing: every request through `tailscale serve` arrives from
-    /// 127.0.0.1, so `is_loopback()` alone let a tailnet peer mint pairing codes. A proxy header
-    /// must count as non-local, exactly as the bot-message routes already treat it.
-    #[tokio::test]
-    async fn a_proxied_request_cannot_mint_a_pairing_code() {
-        let dir = scratch("pair-mint-proxy");
-        let st = state(&dir);
-
-        let refused =
-            pair_start(State(Arc::clone(&st)), loopback(), proxied_headers()).await.unwrap_err();
-        assert_eq!(refused.0, StatusCode::FORBIDDEN);
-        assert_eq!(
-            st.store.count_active(),
-            0,
-            "nothing was minted, so nothing can be claimed"
-        );
-
-        // A remote peer that hides behind no proxy is still refused by the peer check itself.
-        let remote =
-            pair_start(State(Arc::clone(&st)), ConnectInfo("10.0.0.9:40000".parse().unwrap()), HeaderMap::new()).await;
-        assert_eq!(remote.unwrap_err().0, StatusCode::FORBIDDEN);
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// The whole chain the audit described, end to end: a proxied peer minted its own code and
-    /// claimed it unattended, arriving as a device. Minting is the gate — with it closed, a proxied
-    /// claim can only ever redeem a code the owner minted and was shown, which is the documented
-    /// pairing flow (`docs/SECURITY.md`, surface map: the apps redeem against the served URL).
-    #[tokio::test]
-    async fn a_proxied_peer_cannot_mint_then_claim_its_way_to_a_device() {
-        let dir = scratch("pair-chain-proxy");
-        let st = state(&dir);
-
-        // Mint through the proxy: refused.
-        let mint = pair_start(State(Arc::clone(&st)), loopback(), proxied_headers()).await;
-        assert_eq!(mint.unwrap_err().0, StatusCode::FORBIDDEN);
-
-        // Claim without a code: refused, and no device row appears.
-        let claimed = pair_claim(
-            State(Arc::clone(&st)),
-            loopback(),
-            proxied_headers(),
-            claim("000000", KEY),
-        )
-        .await;
-        assert_eq!(claimed.unwrap_err().0, StatusCode::UNAUTHORIZED);
-        assert_eq!(st.store.count_active(), 0, "the chain must end with no device");
-
-        // Control, on the same code path the app uses: the owner mints on the host (no proxy
-        // header), the device redeems through the proxy — pairing keeps working.
-        let minted =
-            pair_start(State(Arc::clone(&st)), loopback(), HeaderMap::new()).await.expect("mint");
-        let code = minted.0.get("code").and_then(Value::as_str).expect("code").to_string();
-        let paired = pair_claim(
-            State(Arc::clone(&st)),
-            loopback(),
-            proxied_headers(),
-            claim(&code, KEY),
-        )
-        .await
-        .expect("a proxied claim with the owner's code still pairs");
-        assert!(paired.0.get("device_id").and_then(Value::as_str).is_some());
-        assert!(paired.0.get("refresh_token").and_then(Value::as_str).is_some());
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// `pair_claim` used to redeem the single-use code *before* validating the key, so a malformed
-    /// claim destroyed the code the host just displayed and the owner had to mint again — and a
-    /// probe that glimpsed a code could burn it for free. Validate first, redeem second.
-    #[tokio::test]
-    async fn a_bad_public_key_no_longer_burns_the_pairing_code() {
-        let dir = scratch("pair-key-order");
-        let st = state(&dir);
-
-        let minted =
-            pair_start(State(Arc::clone(&st)), loopback(), HeaderMap::new()).await.expect("mint");
-        let code = minted.0.get("code").and_then(Value::as_str).expect("code").to_string();
-
-        let short = pair_claim(
-            State(Arc::clone(&st)),
-            loopback(),
-            HeaderMap::new(),
-            claim(&code, "short"),
-        )
-        .await;
-        assert_eq!(short.unwrap_err().0, StatusCode::BAD_REQUEST);
-
-        let paired = pair_claim(
-            State(Arc::clone(&st)),
-            loopback(),
-            HeaderMap::new(),
-            claim(&code, KEY),
-        )
-        .await
-        .expect("the code survived the malformed claim and still pairs");
-        assert!(paired.0.get("device_id").and_then(Value::as_str).is_some());
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Inconclusive keeps today's behaviour: the probe could not answer, so the token is still read

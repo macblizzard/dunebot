@@ -35,6 +35,32 @@ struct WorkspaceRoot: View {
     @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
 
     var body: some View {
+        Group {
+            // Before the shell: a fresh install's two steps, the signed-out host's one step, or the
+            // picker when several hosts are saved. One of these is the window until a host with a
+            // credential is open, and none of them is a sheet over an empty app.
+            if store.needsOnboarding {
+                OnboardingView(store: store)
+            } else if store.needsSignedOutConnectStep {
+                // The one saved host is signed out: the connect step for it, filled with what is
+                // already known, rather than a one-row picker.
+                OnboardingView(store: store, flow: .anotherHost)
+            } else if store.needsHostPicker || store.isHostChoicePending {
+                HostPickerView(store: store)
+            } else {
+                shell
+            }
+        }
+        // **Add another host**, from the picker: the connect step on its own, over the window.
+        .sheet(isPresented: $store.isAddHostPresented) {
+            OnboardingView(store: store, flow: .anotherHost)
+                .frame(minWidth: 520, minHeight: 520)
+                .duneSheetChrome()
+        }
+    }
+
+    @ViewBuilder
+    private var shell: some View {
         ZStack {
             // At full opacity this is just the frame colour. Below it the fill fades with the
             // shell, and `WindowBackdrop` clears the window's own background so the desktop is

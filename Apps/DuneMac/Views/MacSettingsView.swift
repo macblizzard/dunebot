@@ -462,6 +462,12 @@ private struct ConnectionSettingsTab: View {
     let openDevices: () -> Void
 
     @State private var confirmingUnpair = false
+    /// The connect step on its own, adding a host beside the first. The host is installed already,
+    /// so step one is not repeated.
+    @State private var showAddHost = false
+    /// Copied-command feedback for the instructions folded away at the bottom.
+    @State private var copied: String?
+    @State private var showSetupInstructions = false
 
     private var host: String { store.pairing?.displayHost ?? store.model.hostName }
 
@@ -485,7 +491,7 @@ private struct ConnectionSettingsTab: View {
                 Text("Host")
             } footer: {
                 // Where it is kept matters on an unsigned build: the Keychain can refuse, and then the
-                // pairing lives in a user-only file. Saying which one is why a relaunch is predictable.
+                // credential lives in a user-only file. Saying which one is why a relaunch is predictable.
                 Text(store.isPaired
                      ? (store.pairing?.isAccount == true
                         ? "Signed in with an account. \(store.pairingStorageDescription ?? "")"
@@ -505,6 +511,12 @@ private struct ConnectionSettingsTab: View {
                         .disabled(store.model.connection == .connecting)
                         .duneFocusQuiet()
                 }
+                // The two verbs this screen owes the owner now that a Mac can have several hosts.
+                Button("Connect a new server…") {
+                    store.connectPrefill = nil
+                    showAddHost = true
+                }
+                .duneFocusQuiet()
                 Button("Sign in…") {
                     store.isSignInSheetPresented = true
                 }
@@ -517,13 +529,96 @@ private struct ConnectionSettingsTab: View {
                            role: .destructive) { confirmingUnpair = true }
                     .duneFocusQuiet()
                 }
+            } header: {
+                Text("This Mac")
+            } footer: {
+                Text("Signing out of a host forgets its credential and keeps it in the list, so coming back is a password rather than an address. Connect a new server adds a second host beside the first — each keeps its own credential, its own conversations and the bot it had open.")
+                    .font(TypeScale.font(TypeScale.caption))
+                    .foregroundStyle(Tokens.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            // Every host this Mac knows, signed in or not. The active one is the app; the others are
+            // one tap away, and a signed-out row says so instead of looking connected.
+            if !store.hostRows.isEmpty {
+                Section("Saved hosts") {
+                    ForEach(store.hostRows) { row in
+                        HStack(spacing: 8) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                HStack(spacing: 6) {
+                                    Text(row.display)
+                                        .foregroundStyle(Tokens.textPrimary)
+                                    HostBadge(reach: row.reach)
+                                }
+                                Text("\(row.address) · \(row.statusLine)")
+                                    .font(TypeScale.font(TypeScale.caption))
+                                    .foregroundStyle(row.signedIn ? Tokens.textMuted : Tokens.danger)
+                            }
+                            Spacer(minLength: 8)
+                            if let record = store.savedHosts.first(where: { $0.originString == row.origin }) {
+                                if row.signedIn {
+                                    Button("Sign out") {
+                                        Task { await store.signOutSavedHost(record) }
+                                    }
+                                    .duneFocusQuiet()
+                                } else {
+                                    Button("Sign in") {
+                                        // The sheet is this window's own: Settings is a separate
+                                        // window, and `isAddHostPresented` presents on the workspace.
+                                        store.connectPrefill = row
+                                        showAddHost = true
+                                    }
+                                    .duneFocusQuiet()
+                                }
+                                Button("Forget") {
+                                    store.forgetSavedHost(record)
+                                }
+                                .duneFocusQuiet()
+                            }
+                        }
+                    }
+                }
+            }
+
+            // The first step's instructions, still where a person looks later. Folded away because
+            // this screen is used for connecting, not for re-reading an installation.
+            Section {
+                DisclosureGroup("Setting up a host", isExpanded: $showSetupInstructions) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text(OnboardingGuide.installExplainer)
+                            .font(TypeScale.font(TypeScale.caption))
+                            .foregroundStyle(Tokens.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        SetupCommandRow(command: OnboardingGuide.composeCommand,
+                                        caption: "Requires Docker.",
+                                        copied: $copied)
+                        Text(OnboardingGuide.firstOpenNote)
+                            .font(TypeScale.font(TypeScale.caption))
+                            .foregroundStyle(Tokens.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        SetupCommandRow(command: OnboardingGuide.setupURL,
+                                        caption: nil,
+                                        copied: $copied)
+                        Text(OnboardingGuide.tailnetNote)
+                            .font(TypeScale.font(TypeScale.caption))
+                            .foregroundStyle(Tokens.textMuted)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .padding(.vertical, 4)
+                }
             }
 
         }
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
         .background(Tokens.canvas)
-        .confirmationDialog("Sign out?",
+        // Step two only: the host is installed already, so the connect form is the whole of it.
+        .sheet(isPresented: $showAddHost) {
+            OnboardingView(store: store, flow: .anotherHost)
+                .frame(minWidth: 520, minHeight: 520)
+                .duneSheetChrome()
+        }
+        .confirmationDialog(store.pairing?.isAccount == true ? "Sign out?" : "Unpair this Mac?",
                             isPresented: $confirmingUnpair,
                             titleVisibility: .visible) {
             Button("Sign out",
@@ -533,8 +628,8 @@ private struct ConnectionSettingsTab: View {
             .duneFocusQuiet()
         } message: {
             Text(store.pairing?.isAccount == true
-                 ? "The session is revoked on the host (the logout route, best effort) and forgotten on this Mac. Sign in again with your username and password to come back."
-                 : "The saved device credential is deleted from this Mac. The device stays in the host's list until you revoke it there.")
+                 ? "The session is revoked on the host (the logout route, best effort) and forgotten on this Mac. The host stays in the saved list, signed out — sign in again with your username and password to come back."
+                 : "The refresh token is deleted from this Mac. The host stays in the saved list, signed out. The device stays in the host's list until you revoke it there.")
         }
     }
 

@@ -51,14 +51,9 @@ app itself needs no account, no Apple service and no internet beyond your tailne
    or by hand: right-click `Dunebot` → **Open** → **Open** again. macOS remembers the choice, so this
    is a first-launch step and not a routine one. If you move or re-download the app, the mark comes
    back with the new copy — run the command again.
-3. Sign in from the app. On the host, create the account once:
-
-   ```bash
-   duned user add <name>     # prompts twice, echo off; never a printed password
-   ```
-
-   Then in the app: the host's address (`https://<host>.<tailnet>.ts.net` — serve-root, no port), the
-   username and the password. That is the only way in; there is no pairing code, QR or invite link.
+3. The first launch opens on the two onboarding screens described under **One way in: sign in**
+   below: the host's install command, then its address with the username and password you created
+   on the host's `/setup` page.
 
 macOS 14+ is required (SwiftUI features the shell relies on).
 
@@ -68,55 +63,6 @@ Settings → **Computer** → **Startup** → **Open Dunebot at login** register
 `SMAppService`, so the computer-use socket comes back after a reboot without opening the app by
 hand. It opens the app at login; it does **not** wake a sleeping Mac — the app reconnects by itself
 when the Mac wakes, which is a different thing.
-
-## First run
-
-- On the host: `duned user add <name>`. The daemon prints, once, that there is no user yet and names
-  this command; it never creates a default account and never prints a password.
-- In the app: enter the host's address, that username and its password.
-- The bot list is the home screen. Tap a bot for its endless conversation; the room list is behind the
-  three-dot menu.
-
-## Signing in
-
-There is **one way into a host**: its address, a username and a password (`POST
-/v1/account/login`). Create the account on the host with `duned user add <name>` first — no default
-account exists and no password is printed. The sign-in screen is the app's only host entry — shown on
-a fresh install and from Settings or the app menu afterwards. It offers the hosts this device has
-signed in to before (a list of **names** — `KnownHosts` has no field a token could be written into)
-and shows the host's own refusal verbatim: `401 incorrect username or password`, or `429` with its
-`retry_after`.
-
-The address rules are stated on the form rather than discovered as a failure later:
-
-- A remote host is `https://`. Plain `http://` is accepted only for this machine (`127.0.0.1`,
-  `localhost`). A container is reached at the name it serves — its tailnet name when `tailscale serve`
-  is in front of it, its published host name when it is not.
-- Nothing is stored until the host answers the sign-in. A failed attempt leaves no record behind.
-
-## A message to a harness bot travels over HTTP
-
-A harness-bound bot — one with a `harness/binding.json` on the host — is not the relay's. Its turn
-is the daemon's own: the app `POST`s to `/v1/bots/{bot}/messages`, which answers `accepted` in
-milliseconds, and the reply arrives on `GET /v1/bots/{bot}/events` as server-sent events — deltas
-as the model writes them, then one `message.done`. Stopping it is
-`POST /v1/bots/{bot}/messages/{turn_id}/cancel` with the id `message.start` announced.
-
-**The relay socket is the engine's channel.** It is dialled for engine bots only: `session.*`,
-`profiles.list`, `rooms.list`, `bots.categories` and every attach route are its calls. A harness
-bot's turn is never written to it, and the app never switches transports mid-turn — a stream that
-drops is re-dialled on the same events route, and a turn that ends clears the working state even if
-its `message.done` was on the connection that dropped.
-
-**A host with no engine is a supported shape, not a degraded one.** The daemon answers
-`GET /v1/health`, `GET /v1/bots`, `GET /v1/bots/{bot}/messages` and the turn, events and cancel
-routes with no engine behind it, so a bot on such a host lists, opens, sends, streams, stops and
-takes attachments exactly as it does anywhere else. Its roster answers `harness: true` and every
-bot the roster names is the daemon's, whatever the engine turns out to be. When the host reports
-no engine — an engine route answers `502 engine unreachable`, or the relay closes with that same
-reason — the app stops dialling the relay, schedules no reconnect, and skips the engine-only reads
-(`rooms.list`, `bots.categories`, `profiles.list`, `session.list`) quietly, once, and remembers
-that host for the next launch.
 
 ## One way in: sign in
 
@@ -131,6 +77,100 @@ The record is **one per host** (`PairingAddress` on the Mac, `PairedHost` + Keyc
 `HostCredential` holds an `.account` source for it. Nothing above the credential layer can tell a
 session from a credential written before pairing was removed: the roster, a conversation, the
 providers, the settings and the device list are the same code.
+
+A fresh install — the Mac app, or the iPhone app — opens on **two screens**, and there is no other
+way in. **No pairing code is minted, pasted or scanned** anywhere on either of them.
+
+### 1. Set up your host
+
+The first screen is not a form: there is nothing yet to fill in. It says how the host is installed
+and what happens the first time it is opened.
+
+- **The command.** One line, with a **Copy** button:
+  `git clone https://github.com/macblizzard/dunebot && cd dunebot/deploy/docker && docker compose up -d`
+  Docker is the only requirement; the compose file pulls the published image (and builds from the
+  checkout when it cannot), and the container keeps everything in a volume named `duned-data`.
+- **The setup page.** A container host with no user shows its own `/setup` page when it is opened,
+  and asks the owner to create the first username and password there. The screen carries the address
+  for the machine in front of you (`http://127.0.0.1:8788/setup`, also copy-able) and says that from
+  another machine it is the address you will type next, plus `/setup`. That account is what the app
+  signs in with — the app cannot create it and does not pretend to.
+- **Tailnet, if wanted.** One line: adding the `tailscale` compose profile with a Tailscale auth key
+  gives the host an `https://…ts.net` address, and that is the address to paste instead. Optional —
+  a host on the LAN works without it.
+- **Setup done** is the only button. It moves to the second screen; it does not connect to anything.
+
+### 2. Connect
+
+One address field, a username, a password, **Connect** — and, under them, the hosts this device has
+saved before, when there are any (one tap fills the form; a row with no credential says
+*Signed out* rather than pretending).
+
+**What the address field accepts.** `host:port`, `http://…` and `https://…`, normalised to an
+origin: the scheme defaults to `https` (except on this machine, where it is `http`), the host is
+lower-cased, a default port is dropped. It **refuses**, with a sentence rather than a generic
+failure:
+
+| Typed | Answer |
+|---|---|
+| `https://dune.example.ts.net/setup` | "Leave the path off — the host is `https://dune.example.ts.net`, not the page on it. Open `/setup` in a browser instead." |
+| `dune.example.ts.net ?code=…` | "An address has no spaces — paste just the host…" |
+| `https://host/?ticket=…` | "Leave the `?…` off — this field wants the host's origin only…" |
+| `http://192.168.1.10:8788` | "A host on your network has to be `https://`. Plain `http://` is only accepted for this machine." |
+
+Once the address parses, a link beside the field opens that host's `/setup` page — the same page
+step one described, on the address actually chosen.
+
+**How a failure surfaces.** The host's own words, never a generic error:
+
+- **401 / 403** — the host's `detail` (`incorrect username or password`), shown verbatim.
+- **429** — the host's throttle sentence, verbatim.
+- **Unreachable** — "Could not reach that address (…). Check the host is running and that this
+  device is on the same network — or the same tailnet."
+- **Not a Dunebot host** — `GET /v1/health` is checked *before* the password travels: an address
+  that answers with something else says "That address answers, but it is not a Dunebot host…",
+  instead of sending a password to it and blaming the password.
+- **A refused address** — a path, a query or a space is answered beside the field with the sentence
+  in the table above, and nothing is sent.
+
+**On success** the host is remembered, its credential goes to the Keychain (or the `0600` file an
+unsigned Mac build falls back to), and the app drops straight into itself — no third screen, no
+"finish" button.
+
+### The honest limits
+
+These are stated on the screen, not discovered later:
+
+- The address must be **reachable from this device**. A LAN address works on your own network and
+  nowhere else; `127.0.0.1` is the machine the app is running on, which for a phone means the phone.
+- A **tailnet** address needs Tailscale running on *this device* as well as on the host. The address
+  is not a password-protected public URL.
+- The account must exist. `/setup` is one-time: on a host that already has a user it answers 404 and
+  the account already exists — sign in, or create another one on the host.
+- Nothing is stored until the host answers the sign-in. A failed attempt leaves no record behind.
+
+### After the first connection
+
+Onboarding is **never shown again for that host**. Reaching the screens afterwards is only ever
+Settings → Connection:
+
+- **Add a host** — page two on its own (the host is installed already), adding a second host
+  *beside* the first. The install instructions stay on that screen, folded under **Setting up a
+  host**.
+- **Sign out** — forgets that host's credential and keeps its row in the saved list, marked
+  *signed out*, so coming back is a password rather than an address typed from memory. The app
+  returns to the connect page for it.
+- **Connect a new server** — the same page two, offered from the Connection screen directly.
+
+### Several hosts
+
+Each saved host keeps its own credential, its own last-opened bot and its own conversation cache,
+all keyed by the host's origin, so signing in to a second host never overwrites the first. A launch
+with **one** saved host and a valid credential goes straight in. A launch with **more than one**
+shows a **host picker** first: each row is the name, the origin, whether it is signed in, and a
+Tailscale / LAN / this-machine badge derived from the URL. Tapping a signed-in row switches to it (a
+credential switch — nothing is signed out on either host); tapping a signed-out row opens the
+connect page for that address; **Add another host** is the row underneath.
 
 **Signing in.** The sign-in screen asks for the host, a username and a password, offers the hosts
 this device has used before, and shows the host's own refusal sentence verbatim. The password is a
@@ -177,6 +217,30 @@ If the legacy refresh is refused (401/403), that pair is gone: revoked, rotated,
 re-initialised. The app says so in one sentence and asks for a username and password — the only door
 now. A record from before the credential split that stored a one-use ticket (no `device_id`) is
 recognised (`PairingAddress.isLegacyTicketBearer`) and asks for a sign-in instead of dialling it.
+
+## A message to a harness bot travels over HTTP
+
+A harness-bound bot — one with a `harness/binding.json` on the host — is not the relay's. Its turn
+is the daemon's own: the app `POST`s to `/v1/bots/{bot}/messages`, which answers `accepted` in
+milliseconds, and the reply arrives on `GET /v1/bots/{bot}/events` as server-sent events — deltas
+as the model writes them, then one `message.done`. Stopping it is
+`POST /v1/bots/{bot}/messages/{turn_id}/cancel` with the id `message.start` announced.
+
+**The relay socket is the engine's channel.** It is dialled for engine bots only: `session.*`,
+`profiles.list`, `rooms.list`, `bots.categories` and every attach route are its calls. A harness
+bot's turn is never written to it, and the app never switches transports mid-turn — a stream that
+drops is re-dialled on the same events route, and a turn that ends clears the working state even if
+its `message.done` was on the connection that dropped.
+
+**A host with no engine is a supported shape, not a degraded one.** The daemon answers
+`GET /v1/health`, `GET /v1/bots`, `GET /v1/bots/{bot}/messages` and the turn, events and cancel
+routes with no engine behind it, so a bot on such a host lists, opens, sends, streams, stops and
+takes attachments exactly as it does anywhere else. Its roster answers `harness: true` and every
+bot the roster names is the daemon's, whatever the engine turns out to be. When the host reports
+no engine — an engine route answers `502 engine unreachable`, or the relay closes with that same
+reason — the app stops dialling the relay, schedules no reconnect, and skips the engine-only reads
+(`rooms.list`, `bots.categories`, `profiles.list`, `session.list`) quietly, once, and remembers
+that host for the next launch.
 
 **Creating a bot on that host is the host's write, not the engine's.** Add bot posts to
 `POST /v1/bots` with the name the sheet normalised, the description as the binding's `persona`, and
@@ -492,8 +556,9 @@ curl -s -H "Authorization: Bearer $(sudo cat /var/lib/duned/local.token)" \
      http://127.0.0.1:8788/v1/devices
 ```
 
-`duned` is loopback-only and every `/v1` route except `/v1/health` and `/v1/pair/start` requires
-that local bearer.
+`duned` is loopback-only and every `/v1` route except `/v1/health` requires that local bearer. The
+retired `/v1/pair/*` routes answer `410 Gone` with the sentence that names `duned user add`, and the
+app never dials them.
 
 ## Bot computer
 

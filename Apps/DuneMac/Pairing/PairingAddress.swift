@@ -46,17 +46,31 @@ struct PairingAddress: Equatable, Sendable, Codable {
     /// The session, when `kind == .account`. The bearer lives here — in the same stored item as a
     /// refresh token, never in `UserDefaults` and never in a log line.
     var account: AccountSession? = nil
+    /// When this host was **signed out of but kept**: the row stays in the saved-host list and the
+    /// credential is gone. Nil for every host that has one.
+    ///
+    /// A separate field rather than "delete the record" because signing out must not cost the owner
+    /// the address: a second host is one tap away, and re-typing a tailnet name to get back is the
+    /// kind of small tax that makes an app feel careless.
+    var signedOutAt: Date? = nil
+    /// The account name the host last accepted, kept across a sign-out for the row's second line.
+    /// Never a credential — it is what the host calls the person, not what opens the door.
+    var lastUser: String? = nil
 
     init(baseURL: String,
          deviceID: String = "",
          refreshToken: String,
          kind: Kind = .device,
-         account: AccountSession? = nil) {
+         account: AccountSession? = nil,
+         signedOutAt: Date? = nil,
+         lastUser: String? = nil) {
         self.baseURL = baseURL
         self.deviceID = deviceID
         self.refreshToken = refreshToken
         self.kind = kind
         self.account = account
+        self.signedOutAt = signedOutAt
+        self.lastUser = lastUser
     }
 
     private enum CodingKeys: String, CodingKey {
@@ -65,6 +79,9 @@ struct PairingAddress: Equatable, Sendable, Codable {
         case refreshToken = "refresh_token"
         case kind
         case account
+        case signedOutAt = "signed_out_at"
+        case lastUser = "last_user"
+
         /// What every record written before the split called the same field. A ticket, for those
         /// records; a refresh token, for a device pairing written by this build's predecessor.
         case legacyToken = "token"
@@ -86,6 +103,8 @@ struct PairingAddress: Equatable, Sendable, Codable {
         deviceID = try container.decodeIfPresent(String.self, forKey: .deviceID) ?? ""
         kind = try container.decodeIfPresent(Kind.self, forKey: .kind) ?? .device
         account = try container.decodeIfPresent(AccountSession.self, forKey: .account)
+        signedOutAt = try container.decodeIfPresent(Date.self, forKey: .signedOutAt)
+        lastUser = try container.decodeIfPresent(String.self, forKey: .lastUser)
         if let token = try container.decodeIfPresent(String.self, forKey: .refreshToken) {
             refreshToken = token
         } else {
@@ -100,7 +119,53 @@ struct PairingAddress: Equatable, Sendable, Codable {
         try container.encode(refreshToken, forKey: .refreshToken)
         try container.encode(kind, forKey: .kind)
         try container.encodeIfPresent(account, forKey: .account)
+        try container.encodeIfPresent(signedOutAt, forKey: .signedOutAt)
+        try container.encodeIfPresent(lastUser, forKey: .lastUser)
     }
+
+    /// Whether this record still holds something that opens the host.
+    ///
+    /// A signed-out record is not this, and neither is the old ticket-only shape: both are rows in
+    /// the list that need a password before they connect again, and the picker says so instead of
+    /// dialling them.
+    var hasCredential: Bool {
+        if isAccount { return true }
+        return !refreshToken.isEmpty && !deviceID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// Signed out but kept: the row is on screen and the credential is not.
+    var isSignedOut: Bool { signedOutAt != nil }
+
+    /// The same host with its credential taken out and its row kept.
+    ///
+    /// The address, the kind and the account name survive — everything a list needs and nothing
+    /// that opens a door. `PairingStore` writes this exactly as it writes a live record.
+    func signedOut(at date: Date = Date()) -> PairingAddress {
+        let who = account?.username ?? lastUser
+        return PairingAddress(baseURL: baseURL,
+                              deviceID: "",
+                              refreshToken: "",
+                              kind: kind,
+                              account: nil,
+                              signedOutAt: date,
+                              lastUser: who)
+    }
+
+    /// The canonical origin, which is this host's identity: the key its credential is stored under,
+    /// and the line the picker and the remembered-host list show.
+    var originString: String {
+        if let origin = try? apiOrigin() { return origin.absoluteString }
+        return baseURL
+    }
+
+    /// This record as one row of a saved-host list.
+    var savedRow: SavedHostRow {
+        SavedHostRow(origin: originString,
+                     display: displayHost,
+                     username: account?.username ?? lastUser,
+                     signedIn: hasCredential)
+    }
+
 
     /// Signed in with a username and password rather than paired with a code.
     var isAccount: Bool { kind == .account && account != nil }
@@ -109,8 +174,8 @@ struct PairingAddress: Equatable, Sendable, Codable {
     ///
     /// Distinguished by the absence of a `device_id`, which the host always issues with a refresh
     /// token and never with a ticket (`pair/claim` answers both fields together). Nothing here can
-    /// be exchanged for a token, so the app must ask for a pairing code — once — rather than keep a
-    /// value that mints nothing. An account record is never this shape: it holds a session.
+    /// be exchanged for a token, so the app must ask for a sign-in — once — rather than keep a value
+    /// that mints nothing. An account record is never this shape: it holds a session.
     var isLegacyTicketBearer: Bool { isTicketOnly }
 
     /// The first DNS label: `dune.example.ts.net` → `dunebot`. That is the name the
@@ -264,7 +329,9 @@ struct PairingAddress: Equatable, Sendable, Codable {
                               deviceID: address.sessionID,
                               refreshToken: "",
                               kind: .account,
-                              account: address)
+                              account: address,
+                              signedOutAt: nil,
+                              lastUser: address.username)
     }
 
     /// The socket URL for a connection attempt, minting a ticket first when we can.
@@ -304,38 +371,18 @@ struct PairingAddress: Equatable, Sendable, Codable {
 
     /// An origin from what a person typed, without a token.
     ///
-    /// The sign-in form needs `https://host[:port]` and nothing else: no device id, no ticket. A bare
-    /// host is `https://` (or `http://` for loopback, the one cleartext case the apps allow), and a
-    /// socket scheme is mapped to its HTTP twin so a pasted `wss://…` works as an address.
+    /// One rule for both doors now: `HostAddress.origin(from:)` accepts `host:port`, `http://…` and
+    /// `https://…`, refuses a path, a query or a space with a sentence, and answers the canonical
+    /// origin. What this keeps is the name every call site already uses.
     static func origin(fromHost raw: String) -> URL? {
-        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return nil }
-        if !text.contains("://") {
-            let loopback = text.hasPrefix("localhost")
-                || text.hasPrefix("127.0.0.1")
-                || text.hasPrefix("[::1]")
-                || text.hasPrefix("::1")
-            text = (loopback ? "http://" : "https://") + text
-        }
-        guard var components = URLComponents(string: text),
-              let host = components.host,
-              !host.isEmpty else { return nil }
-        switch (components.scheme ?? "").lowercased() {
-        case "https": components.scheme = "https"
-        case "http": components.scheme = "http"
-        case "wss": components.scheme = "https"
-        case "ws": components.scheme = "http"
-        default: return nil
-        }
-        if components.scheme == "http", !LoopbackHost.isLoopback(host) {
-            // The pairing rule, applied to sign-in: a password over cleartext to a remote host is a
-            // password given away (`docs/ACCOUNTS.md` §4.1).
-            return nil
-        }
-        components.path = ""
-        components.query = nil
-        components.fragment = nil
-        return components.url
+        guard case .success(let origin) = HostAddress.origin(from: raw) else { return nil }
+        return origin
+    }
+
+    /// Why an address was refused, for a form that wants the sentence rather than a nil.
+    static func refusal(fromHost raw: String) -> HostAddress.Refusal? {
+        guard case .failure(let refusal) = HostAddress.origin(from: raw) else { return nil }
+        return refusal
     }
 
     /// Validate what the sheet has, before anything is persisted or dialled.
@@ -381,6 +428,7 @@ struct PairingAddress: Equatable, Sendable, Codable {
                               deviceID: rawDeviceID.trimmingCharacters(in: .whitespacesAndNewlines),
                               refreshToken: token)
     }
+
 }
 
 enum PairingError: LocalizedError, Equatable {

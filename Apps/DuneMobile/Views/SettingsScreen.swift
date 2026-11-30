@@ -18,6 +18,13 @@ struct SettingsScreen: View {
     @ObservedObject private var notifier = MobileReplyNotifier.shared
 
     @State private var showUnpairConfirm = false
+    /// The first step's installation commands, folded away — reachable here for the life of the
+    /// app, because "how do I add another host" arrives months after the first install.
+    @State private var showSetupInstructions = false
+    @State private var copiedCommand: String?
+    /// The connect page, presented by **this** sheet. Settings is itself a sheet on iOS, and a
+    /// second page presented from the root while this one is up would be a sheet nobody can see.
+    @State private var showAddHost = false
     /// Whether the log sheet is up. The log is a tool, not a setting, so it opens from a row and
     /// closes with nothing remembered.
     @State private var showLog = false
@@ -267,6 +274,8 @@ struct SettingsScreen: View {
             connectionSection
             providersSection
             accountsSection
+            savedHostsSection
+            setupInstructionsSection
 
             groupHeader("Account")
             vaultSection
@@ -309,6 +318,12 @@ struct SettingsScreen: View {
             Text(app.store.host?.account != nil
                  ? "The session is revoked on the host (best effort) and forgotten on this phone. Sign in again with your username and password to come back."
                  : "The saved device credential is deleted from this phone. The device stays in the host's list until you revoke it there.")
+        }
+        // **Connect a new server**, and the SIGN IN on a signed-out row: the same connect page,
+        // presented from here so it is never a sheet behind this one.
+        .sheet(isPresented: $showAddHost) {
+            OnboardingScreen(flow: .anotherHost)
+                .duneSheetChrome()
         }
     }
 
@@ -452,6 +467,19 @@ struct SettingsScreen: View {
                 }
                 .duneFocusQuiet()
 
+                // Keeps the host in the saved list, forgets its credential: coming back is a
+                // password rather than an address typed from memory.
+                Button {
+                    if let row = app.savedRows.first(where: { $0.origin == host.baseURL.absoluteString }) {
+                        Task { await app.signOutSavedHost(row) }
+                    }
+                } label: {
+                    Label("Sign out", systemImage: "rectangle.portrait.and.arrow.right")
+                        .font(TypeScale.font(TypeScale.md))
+                        .foregroundStyle(Tokens.accentText)
+                }
+                .duneFocusQuiet()
+
                 Button(role: .destructive) {
                     showUnpairConfirm = true
                 } label: {
@@ -470,6 +498,17 @@ struct SettingsScreen: View {
                 .duneFocusQuiet()
             }
 
+            // The connect page on its own, adding a host beside the first. The host is installed
+            // already, so step one is not repeated.
+            Button {
+                app.connectPrefill = nil
+                showAddHost = true
+            } label: {
+                Label("Connect a new server", systemImage: "plus.rectangle.on.rectangle")
+                    .font(TypeScale.font(TypeScale.md))
+                    .foregroundStyle(Tokens.accentText)
+            }
+            .duneFocusQuiet()
         } header: {
             sectionHeader("Connection")
         } footer: {
@@ -497,6 +536,115 @@ struct SettingsScreen: View {
             }
         }
         .padding(.vertical, 2)
+    }
+
+    // MARK: Saved hosts
+
+    /// Every host this phone knows, signed in or not.
+    ///
+    /// A signed-out row says so in the row itself — `signed out`, in the danger colour — and offers
+    /// the one verb that fixes it. Tapping a signed-in row switches to it through the credential
+    /// path, which is the same move the picker makes.
+    @ViewBuilder
+    private var savedHostsSection: some View {
+        if app.savedRows.count > 1 || app.savedRows.contains(where: { !$0.signedIn }) {
+            Section {
+                ForEach(app.savedRows) { row in
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(spacing: 6) {
+                            Text(row.display)
+                                .font(TypeScale.font(TypeScale.md, weight: .medium))
+                                .foregroundStyle(Tokens.textPrimary)
+                            Text(row.reach.label)
+                                .font(TypeScale.font(TypeScale.caption))
+                                .foregroundStyle(Tokens.textMuted)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(Capsule(style: .continuous).fill(Tokens.control))
+                            Spacer(minLength: 4)
+                            if row.origin == app.store.host?.baseURL.absoluteString {
+                                Text("open")
+                                    .font(TypeScale.font(TypeScale.caption))
+                                    .foregroundStyle(Tokens.accentText)
+                            }
+                        }
+                        Text("\(row.address) · \(row.statusLine)")
+                            .font(TypeScale.font(TypeScale.label))
+                            .foregroundStyle(row.signedIn ? Tokens.textGroupedSecondary : Tokens.danger)
+                            .lineLimit(1)
+
+                        HStack(spacing: 14) {
+                            if row.signedIn {
+                                Button("Sign out") {
+                                    Task { await app.signOutSavedHost(row) }
+                                }
+                                .font(TypeScale.font(TypeScale.label))
+                                .foregroundStyle(Tokens.accentText)
+                                .buttonStyle(.plain)
+                                .duneFocusQuiet()
+                            } else {
+                                Button("Sign in") {
+                                    app.connectPrefill = row
+                                    showAddHost = true
+                                }
+                                .font(TypeScale.font(TypeScale.label))
+                                .foregroundStyle(Tokens.accentText)
+                                .buttonStyle(.plain)
+                                .duneFocusQuiet()
+                            }
+                            if row.origin != app.store.host?.baseURL.absoluteString {
+                                Button("Forget") {
+                                    app.forgetSavedHost(row)
+                                }
+                                .font(TypeScale.font(TypeScale.label))
+                                .foregroundStyle(Tokens.textMuted)
+                                .buttonStyle(.plain)
+                                .duneFocusQuiet()
+                            }
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+            } header: {
+                sectionHeader("Saved hosts")
+            } footer: {
+                Text("Each host keeps its own credential, its own conversations and the bot it had open. Signing in to one does not sign out of the others.")
+                    .font(TypeScale.font(TypeScale.label))
+            }
+        }
+    }
+
+    // MARK: How to set up a host
+
+    /// Step one's instructions, kept where a person looks them up later.
+    @ViewBuilder
+    private var setupInstructionsSection: some View {
+        Section {
+            DisclosureGroup(isExpanded: $showSetupInstructions) {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(OnboardingGuide.installExplainer)
+                        .font(TypeScale.font(TypeScale.label))
+                        .foregroundStyle(Tokens.textGroupedSecondary)
+                    MobileSetupCommandRow(command: OnboardingGuide.composeCommand,
+                                          caption: "Requires Docker.",
+                                          copied: $copiedCommand)
+                    Text(OnboardingGuide.firstOpenNote)
+                        .font(TypeScale.font(TypeScale.label))
+                        .foregroundStyle(Tokens.textGroupedSecondary)
+                    MobileSetupCommandRow(command: OnboardingGuide.setupURL,
+                                          caption: nil,
+                                          copied: $copiedCommand)
+                    Text(OnboardingGuide.tailnetNote)
+                        .font(TypeScale.font(TypeScale.label))
+                        .foregroundStyle(Tokens.textGroupedSecondary)
+                }
+                .padding(.vertical, 4)
+            } label: {
+                Label("Setting up a host", systemImage: "shippingbox")
+                    .font(TypeScale.font(TypeScale.md))
+                    .foregroundStyle(Tokens.textPrimary)
+            }
+        }
     }
 
     /// Only the states the host can actually be in; `.idle` means "we stopped trying", which

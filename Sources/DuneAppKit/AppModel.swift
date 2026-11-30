@@ -547,7 +547,11 @@ public final class AppModel: ObservableObject {
 
     /// The device's copy of what the host already said. Read-through only: the host stays the
     /// authority, so this is consulted when a read fails and refreshed whenever one succeeds.
-    private let diskCache: DuneCacheStore
+    ///
+    /// **Per host.** A phone can hold more than one saved host, and the directory this points at is
+    /// chosen when one is opened: two hosts mean two copies, and a transcript from one can never be
+    /// painted over the other's. `pointCache(at:)` is the one move between them.
+    private var diskCache: DuneCacheStore
     /// The tail of the cache's write chain. Writes are chained rather than merely spawned: two
     /// snapshots fired a moment apart (a resume, then a turn completing) must land in the order the
     /// host produced them, or the older copy would win the race to the file.
@@ -871,6 +875,20 @@ public final class AppModel: ObservableObject {
     public func loadCacheState() async {
         cachePreferences = await diskCache.preferences()
         cacheUsage = await diskCache.usage()
+    }
+
+    /// Point the device cache — and the name the shell calls this host — at one host.
+    ///
+    /// Called when the app switches hosts. Everything already written stays where it is — the old
+    /// host's directory is untouched, and opening that host again reads its own copy — and this
+    /// process reads and writes only the named host's from here. The key is the host's **origin**,
+    /// so two hosts are two directories even when their first label is the same; `name` is the
+    /// display name the banner and About print, which is a different thing and is kept apart.
+    public func pointCache(at host: String, name: String? = nil) {
+        diskCache = DuneCacheStore(host: host)
+        cachePreferences = .standard
+        cacheUsage = CacheUsage()
+        if let name, !name.isEmpty { hostName = name }
     }
 
     /// Turn one section of the cache on or off. Turning it off deletes what it kept, in the store,

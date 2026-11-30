@@ -3,13 +3,11 @@ import DuneKit
 
 /// What the app needs from the bridge's HTTP surface, and nothing more.
 ///
-/// Deliberately not a general HTTP client: pairing, a ticket, the device list, a revoke.
+/// Deliberately not a general HTTP client: a ticket, the device list, a revoke.
 /// The JSON-RPC leg is `GatewayClient`'s job and never passes through here. Every screen
 /// takes this protocol, so previews and the UI can run against `PreviewBridgeService`
 /// with no socket and no loopback server.
 protocol BridgeServiceProtocol: Sendable {
-    /// `POST /v1/pair/claim` — redeems a single-use pairing code for a device row.
-    func claim(code: String, host: String, deviceName: String) async throws -> PairClaim
     /// `POST /v1/token` — credential → a 30-second, single-use websocket ticket, returned as the
     /// URL the gateway transport should open. A device pair posts its two strings; an account
     /// session posts its bearer to the same route.
@@ -20,11 +18,6 @@ protocol BridgeServiceProtocol: Sendable {
     func revoke(deviceID: String, on host: PairedHost, refreshToken: String) async throws
     /// Permanently remove one already-revoked device using a fresh single-use ticket.
     func removeRevoked(deviceID: String, on host: PairedHost, refreshToken: String) async throws
-}
-
-struct PairClaim {
-    let host: PairedHost
-    let refreshToken: String
 }
 
 enum BridgeError: LocalizedError {
@@ -72,26 +65,6 @@ struct LiveBridgeService: BridgeServiceProtocol, @unchecked Sendable {
             configuration.httpAdditionalHeaders = ["Accept": "application/json"]
             self.session = URLSession(configuration: configuration)
         }
-    }
-
-    func claim(code: String, host: String, deviceName: String) async throws -> PairClaim {
-        guard let base = PairedHost.baseURL(fromHost: host) else {
-            throw BridgeError.invalidHost(host)
-        }
-        let publicKey = try DeviceKey.publicKeyBase64()
-        let body = ClaimBody(code: code,
-                             publicKey: publicKey,
-                             deviceName: deviceName,
-                             platform: "ios")
-        let response: ClaimResponse = try await post("v1/pair/claim", base: base, body: body)
-        return PairClaim(host: PairedHost(deviceID: response.deviceID,
-                                          deviceName: deviceName,
-                                          host: PairedHost.displayHost(from: host),
-                                          baseURL: base,
-                                          platform: "ios",
-                                          pairedAt: Date(),
-                                          protocolVersion: response.protocolVersion),
-                         refreshToken: response.refreshToken)
     }
 
     func websocketURL(for host: PairedHost, source: HostCredential.Source) async throws -> URL {
@@ -211,32 +184,6 @@ struct LiveBridgeService: BridgeServiceProtocol, @unchecked Sendable {
 
 // MARK: - Wire shapes
 
-private struct ClaimBody: Encodable {
-    let code: String
-    let publicKey: String
-    let deviceName: String
-    let platform: String
-
-    enum CodingKeys: String, CodingKey {
-        case code
-        case publicKey = "public_key"
-        case deviceName = "device_name"
-        case platform
-    }
-}
-
-private struct ClaimResponse: Decodable {
-    let deviceID: String
-    let refreshToken: String
-    let protocolVersion: Int
-
-    enum CodingKeys: String, CodingKey {
-        case deviceID = "device_id"
-        case refreshToken = "refresh_token"
-        case protocolVersion = "protocol_version"
-    }
-}
-
 private struct TokenBody: Encodable {
     let deviceID: String
     let refreshToken: String
@@ -306,20 +253,6 @@ struct PreviewBridgeService: BridgeServiceProtocol {
                        pairedAt: Date().addingTimeInterval(-86_400 * 3),
                        protocolVersion: 1)
         }
-    }
-
-    func claim(code: String, host: String, deviceName: String) async throws -> PairClaim {
-        guard let base = PairedHost.baseURL(fromHost: host) else {
-            throw BridgeError.invalidHost(host)
-        }
-        let paired = PairedHost(deviceID: "dev-preview",
-                                deviceName: deviceName,
-                                host: PairedHost.displayHost(from: host),
-                                baseURL: base,
-                                platform: "ios",
-                                pairedAt: Date(),
-                                protocolVersion: 1)
-        return PairClaim(host: paired, refreshToken: "preview-refresh-token")
     }
 
     func websocketURL(for host: PairedHost, source: HostCredential.Source) async throws -> URL {

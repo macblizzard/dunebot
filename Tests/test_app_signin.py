@@ -271,8 +271,10 @@ class SignOutCallsLogoutAndClears(unittest.TestCase):
         self.assertIn("deleteKeychain()", PAIRING_STORE)
         self.assertIn("posixPermissions: 0o600", PAIRING_STORE)
         # Phone: Keychain, under its own key, never UserDefaults.
-        save = block(MOBILE_HOST, "func save(host: PairedHost, session: AccountSession)", "func clear()")
-        self.assertIn("secrets.set(data, for: accountTokenKey)", save)
+        save = block(MOBILE_HOST, "func save(host record: PairedHost, session: AccountSession)", "func clear()")
+        # Per host: the session goes under the origin's own Keychain key, never into UserDefaults.
+        self.assertIn("secrets.set(data, for: sessionKey(for: record))", save)
+        self.assertIn("secrets.remove(tokenKey(for: record))", save)
         self.assertNotIn("defaults.set(session.token", save)
         self.assertNotIn("defaults.set(session", save)
 

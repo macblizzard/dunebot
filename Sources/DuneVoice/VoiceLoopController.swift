@@ -56,7 +56,7 @@ public enum VoiceLoopFailure: LocalizedError, Equatable {
         case .notConfigured:
             return "Voice conversation is not configured in this window."
         case .noHost:
-            return "Voice conversation needs a paired host. Pair this device and try again."
+            return "Voice conversation needs a signed-in host. Sign in to the host and try again."
         case .emptyTranscript:
             return "The host heard nothing in that. Try again."
         case .replyTimedOut:

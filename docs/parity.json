@@ -90,13 +90,13 @@
     }
   ],
   "counts": {
-    "WORKS_AS_IS": 57,
+    "WORKS_AS_IS": 55,
     "NEEDS_APP_WORK": 12,
     "NEEDS_DAEMON_WORK": 20,
     "NEEDS_HARNESS_ADAPTER": 3,
     "NEEDS_HOST_CAPABILITY": 5,
     "AT_RISK": 7,
-    "DROP": 0
+    "DROP": 2
   },
   "total": 104,
   "features": [
@@ -121,12 +121,12 @@
       "area": "Onboarding & pairing",
       "feature": "Add a host and pair with a six-digit code",
       "owner": "daemon",
-      "status": "WORKS_AS_IS",
-      "work": "none",
+      "status": "DROP",
+      "work": "retired: the route answers 410; sign in with an account instead",
       "evidence": [
-        "duned/src/routes.rs (pair_start, pair_claim, token)",
-        "Apps/DuneMobile/Views/PairingSheet.swift",
-        "Apps/DuneMac/Pairing/PairingClaim.swift"
+        "duned/src/routes.rs (pairing_removed)",
+        "duned/src/pairing.rs (REMOVED)",
+        "docs/APPS.md"
       ],
       "seam": "",
       "mitigation": ""
@@ -151,13 +151,11 @@
       "area": "Onboarding & pairing",
       "feature": "Pair by QR code (scan on the phone, show on the Mac)",
       "owner": "daemon",
-      "status": "WORKS_AS_IS",
-      "work": "none",
+      "status": "DROP",
+      "work": "retired with pairing; no code is minted, so there is nothing to scan",
       "evidence": [
-        "Apps/DuneMobile/Views/QRScannerView.swift",
-        "Sources/DuneUI/QRCodeView.swift",
-        "Sources/DuneAppKit/PairingLink.swift",
-        "Apps/DuneMobile/Views/PairAnotherDeviceSheet.swift"
+        "duned/src/routes.rs (pairing_removed)",
+        "docs/APPS.md"
       ],
       "seam": "",
       "mitigation": ""
@@ -1650,14 +1648,14 @@
     {
       "id": "web-signin",
       "area": "Web app",
-      "feature": "Sign in from a browser: pairing code, a ?code= link, a paired device, or the host token",
+      "feature": "Sign in from a browser: a username and password, or the host token",
       "owner": "app",
       "status": "WORKS_AS_IS",
       "work": "none",
       "evidence": [
-        "duned/src/web/mod.rs (login_page, login, claim, verify_device)",
-        "duned/src/pairing.rs (the same store POST /v1/pair/claim redeems)",
-        "duned/src/local_token.rs"
+        "duned/src/web/mod.rs (login_page, login)",
+        "duned/src/local_token.rs",
+        "docs/APPS.md"
       ],
       "seam": "",
       "mitigation": ""

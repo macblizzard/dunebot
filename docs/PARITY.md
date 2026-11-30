@@ -28,19 +28,17 @@ Where the owner is `engine`, the **Seam** column names the JSON-RPC method or ro
 
 ## Totals
 
-**104 features.** `WORKS_AS_IS` 57 · `NEEDS_APP_WORK` 12 · `NEEDS_DAEMON_WORK` 20 · `NEEDS_HARNESS_ADAPTER` 3 · `NEEDS_HOST_CAPABILITY` 5 · `AT_RISK` 7
+**104 features.** `WORKS_AS_IS` 55 · `NEEDS_APP_WORK` 12 · `NEEDS_DAEMON_WORK` 20 · `NEEDS_HARNESS_ADAPTER` 3 · `NEEDS_HOST_CAPABILITY` 5 · `AT_RISK` 7 · `DROP` 2
 
 | Status | Count |
 |---|---|
-| `WORKS_AS_IS` | 57 |
+| `WORKS_AS_IS` | 55 |
 | `NEEDS_APP_WORK` | 12 |
 | `NEEDS_DAEMON_WORK` | 20 |
 | `NEEDS_HARNESS_ADAPTER` | 3 |
 | `NEEDS_HOST_CAPABILITY` | 5 |
 | `AT_RISK` | 7 |
-| `DROP` | 0 |
-
-`DROP` has no rows: nothing on this list is being dropped.
+| `DROP` | 2 |
 
 ## Onboarding & pairing
 
@@ -49,9 +47,9 @@ Finding the host, proving you own it, and coming back after a restart.
 | ID | Feature | Owner today | Status | Work required | File evidence |
 |---|---|---|---|---|---|
 | `boot-gate` | Boot screen, launch gate and the reconnecting banner | `app` | `WORKS_AS_IS` | none | Sources/DuneUI/BootScreen.swift; Sources/DuneUI/ConnectionBanner.swift; Sources/DuneAppKit/LaunchGateView.swift; Sources/DuneKit/LaunchReadiness.swift |
-| `pair-code` | Add a host and pair with a six-digit code | `daemon` | `WORKS_AS_IS` | none | duned/src/routes.rs (pair_start, pair_claim, token); Apps/DuneMobile/Views/PairingSheet.swift; Apps/DuneMac/Pairing/PairingClaim.swift |
+| `pair-code` | Add a host and pair with a six-digit code | `daemon` | `DROP` | retired: the route answers 410; sign in with an account instead | duned/src/routes.rs (pairing_removed); duned/src/pairing.rs (REMOVED); docs/APPS.md |
 | `pair-devices` | Device list, revoke a device, unpair | `daemon` | `WORKS_AS_IS` | none | duned/src/routes.rs (devices, revoke, delete_revoked_device); Apps/DuneMac/Views/MacDevicesView.swift; Apps/DuneMac/Pairing/MacDeviceService.swift |
-| `pair-qr` | Pair by QR code (scan on the phone, show on the Mac) | `daemon` | `WORKS_AS_IS` | none | Apps/DuneMobile/Views/QRScannerView.swift; Sources/DuneUI/QRCodeView.swift; Sources/DuneAppKit/PairingLink.swift; Apps/DuneMobile/Views/PairAnotherDeviceSheet.swift |
+| `pair-qr` | Pair by QR code (scan on the phone, show on the Mac) | `daemon` | `DROP` | retired with pairing; no code is minted, so there is nothing to scan | duned/src/routes.rs (pairing_removed); docs/APPS.md |
 | `pair-token` | Advanced: pair with a hand-issued device token and WS URL | `daemon` | `WORKS_AS_IS` | none | Apps/DuneMac/Pairing/BridgeTokenExchange.swift; Apps/DuneMac/Pairing/UnpairedGatewayClient.swift; docs/APPS.md |
 
 ## Bots & identity
@@ -232,7 +230,7 @@ The browser client duned serves at `/app`: the surfaces it has, and the ones it 
 | `web-push` | A notification while the tab is closed, and an unread marker | `daemon` | `NEEDS_DAEMON_WORK` | the watcher pushes to Bark and still polls each profile's engine state.db; a closed tab learns nothing — the browser needs a Web Push subscription the daemon can send to, and a store the watcher can read | duned/src/push.rs (spawn_watcher, state.db); duned/src/web/mod.rs (no service worker, no unread state); duned/src/store.rs (harness_unread exists, unused by push) |
 | `web-routines` | Routines: see, pause, resume and edit a bot's scheduled prompts | `daemon` | `NEEDS_DAEMON_WORK` | no routine store of duned's own exists yet (rows `work-routines`); the web app has no routines surface at all, so a browser user cannot see or edit a schedule | duned/src/routines.rs (cron.manage passthrough); duned/src/web/mod.rs (no routines page); Sources/DuneUI/BotRoutinesSheet.swift |
 | `web-shortcuts` | Keyboard shortcuts beyond Enter-to-send | `app` | `NEEDS_APP_WORK` | the page listens for one key: Enter sends, Shift+Enter is a newline (and IME composing is respected); there is no command palette, no reply jump and no re-recordable table | duned/src/web/assets.rs (the single keydown listener); Sources/DuneKit/ShortcutRegistry.swift; Apps/DuneMac/Palette/CommandPaletteView.swift |
-| `web-signin` | Sign in from a browser: pairing code, a ?code= link, a paired device, or the host token | `app` | `WORKS_AS_IS` | none | duned/src/web/mod.rs (login_page, login, claim, verify_device); duned/src/pairing.rs (the same store POST /v1/pair/claim redeems); duned/src/local_token.rs |
+| `web-signin` | Sign in from a browser: a username and password, or the host token | `app` | `WORKS_AS_IS` | none | duned/src/web/mod.rs (login_page, login); duned/src/local_token.rs; docs/APPS.md |
 | `web-thumbnails` | Pictures drawn inline in the browser, with a cached thumbnail | `app` | `NEEDS_APP_WORK` | the shelf lists name, MIME, size, date and a download link; a picture is never drawn and there is no device cache, so every look is a full download | duned/src/web/mod.rs (attachments_page markup — a table, no img); duned/src/web/store.rs (Shelf); Sources/DuneUI/AttachmentPictureThumbnail.swift |
 | `web-vault` | The Vault pane in the browser: list, rename, replace, delete | `app` | `NEEDS_APP_WORK` | GET/PATCH/DELETE /v1/vault exist and never return a value; the page has no vault surface, so a secret can be answered in a card but never looked at | duned/src/vault.rs (list, edit_item, delete_item); duned/src/main.rs (the routes); duned/src/web/mod.rs (no vault page); Apps/DuneMac/Credentials/VaultPane.swift |
 | `web-voice` | Dictation, hands-free mode and read-aloud in the browser | `app` | `NEEDS_APP_WORK` | duned's voice routes are ready (POST /v1/voice/transcribe, /v1/voice/synthesize); the page has no recorder, no VAD loop, no barge-in and no read-aloud, so a browser user types or nothing | duned/src/voice.rs (transcribe, synthesize); duned/src/main.rs (the two routes); duned/src/web/assets.rs (no MediaRecorder, no Audio, no speech API); Sources/DuneVoice/VoiceLoopController.swift |

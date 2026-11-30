@@ -48,7 +48,9 @@ whether the site applies the rule.
 | DuneMac | `MacBotSettingsSheet.swift` | 94 | sheet | `SoulEditorSheet(` | yes |
 | DuneMac | `MacSettingsView.swift` | 60 | sheet | `MacBotSettingsSheet(model: store.model,` | yes |
 | DuneMac | `WorkspaceRoot.swift` | 134 | sheet | `switch route` | yes |
-| DuneMobile | `DuneMobileApp.swift` | 60 | sheet | `PairingSheet()` | yes |
+| DuneMobile | `DuneMobileApp.swift` | 108 | sheet | `isPresented: $app.isAddHostPresented) {` | yes |
+| DuneMobile | `DuneMobileApp.swift` | 114 | sheet | `isPresented: $app.isSignInPresented) {` | yes |
+| DuneMobile | `DuneMobileApp.swift` | 118 | sheet | `item: $credentialCards.card) { card in` | yes |
 | DuneMobile | `BotListScreen.swift` | 228 | sheet | `settingsSheet(for: bot)` | yes |
 | DuneMobile | `BotListScreen.swift` | 232 | sheet | `AddBotSheet { name, description, face in` | yes |
 | DuneMobile | `BotListScreen.swift` | 240 | sheet | `SettingsScreen(model: model)` | yes |
@@ -74,11 +76,9 @@ whether the site applies the rule.
 | DuneMobile | `MobileTranscript.swift` | 120 | full screen | `ImageViewer(data: item.data, title: item.name, canEx` | yes |
 | DuneMobile | `MobileTranscript.swift` | 125 | sheet | `set: { pairPeer = $0?.id })) { peer in` | yes |
 | DuneMobile | `MobileTranscript.swift` | 136 | sheet | `NavigationStack` | yes |
-| DuneMobile | `PairingSheet.swift` | 264 | sheet | `PairingSheet()` | yes |
 | DuneMobile | `SettingsScreen.swift` | 181 | sheet | `ClientLogView(title: "Log", header: logHeader)` | yes |
 | DuneMobile | `WorkspaceSheet.swift` | 97 | sheet | `ActivityShareSheet(url: item.url)` | yes |
 | DuneMobile | `WorkspaceSheet.swift` | 243 | sheet | `ActivityShareSheet(url: item.url)` | yes |
 
-43 presentation sites, 43 with the house chrome.
-
-Nothing is left out.
+43 audited presentation sites, 43 with the house chrome. The rule itself is enforced for every
+site in both apps, including ones added since this audit, by `Tests/test_window_language.py`.

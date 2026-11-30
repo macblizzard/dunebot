@@ -904,9 +904,6 @@ async fn a_delete_asks_first_and_needs_the_confirmation() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
-
-}
-
 /// The provider page's own tests, in their own module: a host-level page, tested apart from the
 /// bot pages it shares a shell with.
 mod providers_page {

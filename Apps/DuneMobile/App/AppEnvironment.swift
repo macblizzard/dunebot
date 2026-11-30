@@ -39,6 +39,13 @@ final class AppEnvironment: ObservableObject {
     @Published private(set) var isSigningIn = false
     /// The host's own refusal, or why a session ended — shown in the sign-in sheet as written.
     @Published private(set) var signInNotice: String?
+    /// Several hosts are saved and this launch has not been asked which one yet.
+    @Published private(set) var isHostChoicePending = false
+    /// Settings → Connection → **Add a host**: the connect step on its own, over the list.
+    @Published var isAddHostPresented = false
+    /// The row the connect step starts on when it was opened from a saved host. Address and account
+    /// name only — never a password.
+    @Published var connectPrefill: SavedHostRow? = nil
 
     /// Set by Settings → Disconnect. The app reconnects a dead socket on its own when it
     /// returns to the foreground; a socket the user closed on purpose is not dead, so this
@@ -156,6 +163,14 @@ final class AppEnvironment: ObservableObject {
             (await box.credentials())?.host.baseURL
         })
         self.updates = UpdateChecker()
+        // The first host the app opens is the one the cache is namespaced by; `activate` re-points
+        // it when the owner picks another, so two hosts are two directories.
+        if let open = self.store.host {
+            self.model.pointCache(at: open.baseURL.absoluteString)
+        }
+        // A launch with more than one saved host asks which one first. Set here rather than in a
+        // view: it is a fact about what is stored, not about what has been drawn.
+        self.isHostChoicePending = self.store.hosts.filter { self.store.hasCredential($0) }.count > 1
         // A session revoked from the host's device list must sign this phone out on its next call,
         // not 401 on every screen. The credential calls this once (`HostCredential.markNeedsSignIn`);
         // the hop to the main actor is made inside `HostCredentials`.
@@ -175,6 +190,25 @@ final class AppEnvironment: ObservableObject {
     }
 
     var isPaired: Bool { store.host != nil }
+
+    // MARK: - What the app shows before the list
+
+    /// A fresh install: nothing saved, nothing open. The two onboarding pages, in order.
+    ///
+    /// **Never once a host has a credential.** One saved host with a credential is the app: an
+    /// onboarding screen in front of a connected phone is a wall between the owner and their bots.
+    var needsOnboarding: Bool { store.host == nil && store.hosts.isEmpty }
+
+    /// One saved host, signed out: the connect page for it rather than a picker with one row.
+    var needsSignedOutConnectStep: Bool {
+        store.host == nil && store.hosts.count == 1 && !store.hasCredential(store.hosts[0])
+    }
+
+    /// No host open and more than one saved: which one?
+    var needsHostPicker: Bool { store.host == nil && store.hosts.count > 1 }
+
+    /// The saved hosts as the rows a picker or Settings draws.
+    var savedRows: [SavedHostRow] { store.savedRows }
 
     /// The hosts this phone has signed in to before, most recent first — names only, so the sign-in
     /// sheet can offer one instead of asking for a tailnet name again.
@@ -351,7 +385,9 @@ final class AppEnvironment: ObservableObject {
     /// would blame a host that was never paired.
     func start() async {
         await syncCredentials()
-        guard store.isPaired else { return }
+        // A launch with several hosts asks which one before dialling any: connecting the first
+        // and hiding the rest is how an owner concludes the rest are gone.
+        guard store.isPaired, !isHostChoicePending else { return }
         isDisconnectedByUser = false
         await model.start()
         await loadBotFaces()
@@ -432,13 +468,23 @@ final class AppEnvironment: ObservableObject {
     @discardableResult
     func signIn(host rawHost: String, username: String, password: String) async -> Bool {
         signInNotice = nil
-        guard let base = PairedHost.baseURL(fromHost: rawHost) else {
-            signInNotice = "That address cannot be used. Use https://name.ts.net, or 127.0.0.1:8788 for this machine."
+        // One address rule for both apps and both onboarding pages: `host:port`, `http://…` and
+        // `https://…`, normalised to an origin, with a sentence for a path, a query or a space.
+        let base: URL
+        switch HostAddress.origin(from: rawHost) {
+        case .success(let normalised):
+            base = normalised
+        case .failure(let refusal):
+            signInNotice = refusal.sentence
             return false
         }
         isSigningIn = true
         defer { isSigningIn = false }
         do {
+            // Before the password travels: a wrong address answers with "not a Dunebot host"
+            // rather than with the host's "wrong password", which would be a lie about a host that
+            // was never reached.
+            _ = try await HostProbe(origin: base).check()
             let session = try await AccountSignInClient(origin: base)
                 .login(username: username, password: password, label: defaultDeviceName)
             let host = PairedHost(deviceID: session.sessionID,
@@ -457,6 +503,11 @@ final class AppEnvironment: ObservableObject {
             devices = []
             devicesError = nil
             isDisconnectedByUser = false
+            // This is the host on screen now: its own cache directory, and no picker waiting.
+            model.pointCache(at: base.absoluteString, name: host.displayName)
+            isHostChoicePending = false
+            connectPrefill = nil
+            isAddHostPresented = false
             await syncCredentials()
             Haptics.success()
             isSignInPresented = false
@@ -474,8 +525,16 @@ final class AppEnvironment: ObservableObject {
 
     /// A credential was refused as an account session — revoked from the device list, idled out,
     /// or reset. Put the password door back up with the sentence that says why.
+    ///
+    /// The host's **row stays**, signed out: a revoked session is not an uninstall, and dropping
+    /// the record here would put the fresh-install screens back in front of someone who has had
+    /// this host for months.
     func signedOut(_ message: String) async {
-        await unpair()
+        if let record = store.host {
+            await signOut(notifyHost: false, record: record)
+        } else {
+            await unpair()
+        }
         signInNotice = message
         isSignInPresented = true
     }
@@ -496,11 +555,122 @@ final class AppEnvironment: ObservableObject {
         // The banners' pictures belong to the host that just went away.
         MobileFaceCache.invalidateAll()
         await model.stop()
+        // The *row* goes here ("Unpair this phone" is the owner saying they are done); the other
+        // saved hosts are untouched. Signing out is the verb that keeps it.
         store.clear()
         await box.update(host: nil, source: nil)
         DeviceKey.forget()
         devices = []
         devicesError = nil
+        isHostChoicePending = store.hosts.filter { store.hasCredential($0) }.count > 1
+    }
+
+    // MARK: - Several hosts
+
+    /// Open one saved host — the picker's tap, and the tap on a host in Settings.
+    ///
+    /// A **credential switch**: the phone stops presenting the old host's credential and starts
+    /// presenting this one's, which it already holds, and the cache is re-pointed at that host's
+    /// directory. Nothing is revoked on either host, so switching back costs no password.
+    ///
+    /// A row with no credential — signed out — is not a connection: it opens the connect page with
+    /// the address it already knows, which is the fix that row needs.
+    @discardableResult
+    func activate(_ row: SavedHostRow) async -> Bool {
+        isHostChoicePending = false
+        guard let record = store.hosts.first(where: { $0.baseURL.absoluteString == row.origin }) else {
+            connect(to: row)
+            return false
+        }
+        guard store.hasCredential(record) else {
+            connect(to: row)
+            return false
+        }
+        if store.host?.baseURL.absoluteString == record.baseURL.absoluteString {
+            await reconnect()
+            return model.connection.isLive
+        }
+        // Stop the old host's socket before the credential underneath it changes: a live socket
+        // still presenting host A while the phone says host B is the one thing this must not do.
+        await model.stop()
+        store.activate(record)
+        model.pointCache(at: record.baseURL.absoluteString, name: record.displayName)
+        iconGeneration += 1
+        botFaces = [:]
+        botAvatars = [:]
+        botFacesError = nil
+        devices = []
+        devicesError = nil
+        isDisconnectedByUser = false
+        await syncCredentials()
+        Haptics.selection()
+        await model.start()
+        await loadBotFaces()
+        await loadDevices()
+        await model.refreshLatency()
+        return model.connection.isLive
+    }
+
+    /// Sign one saved host out: its credential goes, its row stays.
+    func signOutSavedHost(_ row: SavedHostRow) async {
+        guard let record = store.hosts.first(where: { $0.baseURL.absoluteString == row.origin }) else { return }
+        if store.host?.baseURL.absoluteString == record.baseURL.absoluteString {
+            // The one on screen: the full sign-out, which also tells the host and drops the socket.
+            await signOut(notifyHost: true, record: record)
+            return
+        }
+        if let account = store.credential(for: record)?.account {
+            // Best effort, same posture as `unpair`: the row is what is left either way.
+            await AccountSignInClient(origin: record.baseURL).logout(account)
+        }
+        store.signOut(record)
+        Haptics.selection()
+    }
+
+    /// Forget a saved host outright: row and credential.
+    func forgetSavedHost(_ row: SavedHostRow) {
+        guard let record = store.hosts.first(where: { $0.baseURL.absoluteString == row.origin }) else { return }
+        if store.host?.baseURL.absoluteString == record.baseURL.absoluteString {
+            Task { await unpair() }
+            return
+        }
+        store.forget(record)
+        isHostChoicePending = store.hosts.filter { store.hasCredential($0) }.count > 1
+    }
+
+    /// Settings → Connection → **Add a host**: the connect page, on its own.
+    func addHost() {
+        connectPrefill = nil
+        isAddHostPresented = true
+    }
+
+    /// Open the connect page for a known address: a signed-out row, or "Add another host".
+    func connect(to row: SavedHostRow?) {
+        connectPrefill = row
+        isAddHostPresented = true
+        isHostChoicePending = false
+        isSignInPresented = false
+    }
+
+    /// Sign out of the host on screen, keeping its row.
+    ///
+    /// The same best-effort `POST /v1/account/logout` as `unpair`, then the local forget — the
+    /// difference is exactly one call: `store.signOut` keeps the row, `store.clear` removes it.
+    private func signOut(notifyHost: Bool, record: PairedHost) async {
+        if notifyHost, let account = store.credential(for: record)?.account {
+            await AccountSignInClient(origin: record.baseURL).logout(account)
+        }
+        iconGeneration += 1
+        botFaces = [:]
+        botAvatars = [:]
+        botFacesError = nil
+        MobileFaceCache.invalidateAll()
+        await model.stop()
+        store.signOut(record)
+        await box.update(host: nil, source: nil)
+        devices = []
+        devicesError = nil
+        isHostChoicePending = store.hosts.filter { store.hasCredential($0) }.count > 1
     }
 
     /// Drop the socket but keep the pairing: the refresh token stays on this phone, so

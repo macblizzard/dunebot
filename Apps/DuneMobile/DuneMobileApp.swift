@@ -83,14 +83,34 @@ struct RootView: View {
     @StateObject private var credentialCards = MobileCredentialCenter()
 
     var body: some View {
-        // One screen at the root: the bot list. The floating Bots/Settings pill at the bottom was a
-        // tab bar wearing a pill's clothes — the bots *are* the app, and Settings has a door in the
-        // list's own menu.
-        BotsTab(model: app.model)
-            // The whole tree is re-created on a theme change: every colour is read at draw time,
-            // and a fresh subtree is the one guarantee that none of them kept the old palette.
-            .id(themeID)
+        // Before the list: a fresh install's two pages, a signed-out host's one page, or the picker
+        // when several hosts are saved. Exactly one of these is the app until a host with a
+        // credential is open — and none of them is ever shown to a phone that already has one.
+        Group {
+            if app.needsOnboarding {
+                OnboardingScreen()
+            } else if app.needsSignedOutConnectStep {
+                OnboardingScreen(flow: .anotherHost)
+            } else if app.needsHostPicker || app.isHostChoicePending {
+                HostPickerScreen()
+            } else {
+                // One screen at the root: the bot list. The floating Bots/Settings pill at the
+                // bottom was a tab bar wearing a pill's clothes — the bots *are* the app, and
+                // Settings has a door in the list's own menu.
+                BotsTab(model: app.model)
+                    // The whole tree is re-created on a theme change: every colour is read at draw
+                    // time, and a fresh subtree is the one guarantee that none of them kept the
+                    // old palette.
+                    .id(themeID)
+            }
+        }
             .tint(Tokens.accent)
+            .sheet(isPresented: $app.isAddHostPresented) {
+                OnboardingScreen(flow: .anotherHost)
+                .duneSheetChrome()
+            }
+            // The password door from anywhere else in the app: the same connect page, presented on
+            // its own rather than as part of the two-step flow.
             .sheet(isPresented: $app.isSignInPresented) {
                 AccountSignInSheet()
                 .duneSheetChrome()

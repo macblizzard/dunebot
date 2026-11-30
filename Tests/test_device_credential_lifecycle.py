@@ -281,7 +281,7 @@ class ARefusedRefreshAsksForPairing(unittest.TestCase):
                         "the refusal is checked before any mint is attempted")
 
     def test_the_message_is_one_sentence_and_names_the_cure(self):
-        self.assertIn('"The host no longer accepts this device\'s refresh token. Pair this Mac again', CREDENTIAL)
+        self.assertIn('"The host no longer accepts this device\'s refresh token. Sign in again', CREDENTIAL)
         self.assertIn("public var asksForPairing: Bool {", CREDENTIAL)
 
     def test_the_legacy_record_is_recognised_not_reused(self):

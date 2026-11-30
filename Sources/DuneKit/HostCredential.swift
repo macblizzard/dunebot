@@ -161,9 +161,10 @@ public actor HostCredential {
     /// thrown away while it is still usable — the app mints roughly once every 4½ minutes.
     public static let refreshLeeway: TimeInterval = 30
 
-    /// The sentence a person reads when the durable pair stops working. One wording, everywhere.
+    /// The sentence a person reads when a credential from before the removal stops working. One
+    /// wording, everywhere: the cure is a password, because no new code can be issued.
     public static let rePairMessage =
-        "The host no longer accepts this device's refresh token. Pair this Mac again with a new code from `dunebot pair`."
+        "The host no longer accepts this device's refresh token. Sign in again with your username and password."
 
     /// The sentence a person reads when the host refuses the account session — a revoke from the
     /// device list, the 7-day idle window, `duned user reset`, or an expiry. It names the fix, which
@@ -557,7 +558,7 @@ public actor HostCredential {
 public enum PairingMigration {
     /// What a person reads when the stored record is the old shape.
     public static let legacyMessage =
-        "This Mac's saved pairing holds a one-use ticket, not a device credential. It cannot be refreshed — pair again with a code from `dunebot pair`."
+        "This Mac's saved pairing holds a one-use ticket, not a device credential. It cannot be refreshed — sign in again with your username and password."
 
     /// A ticket is not a device: it has no `device_id`, is opaque, and is not a refresh token. The
     /// two shapes are both base64url, so the record's own field is the only honest test — which is

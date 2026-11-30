@@ -219,10 +219,20 @@ public struct AccountSignInClient: Sendable {
 
     public let origin: URL
     public let session: URLSession
+    /// What a session is called in the host's device list when `login` is not handed a label of its
+    /// own. `nil` lets the host name it. A Mac sets it to the machine's name, because its
+    /// local-computer channel reuses the session and that row is the one to revoke.
+    public let defaultLabel: String?
 
-    public init(origin: URL, session: URLSession = .shared) {
+    public init(origin: URL, session: URLSession = .shared, defaultLabel: String? = nil) {
         self.origin = origin
         self.session = session
+        self.defaultLabel = defaultLabel
+    }
+
+    /// The same client, with the label every session it mints carries.
+    public func labelled(label: String?) -> AccountSignInClient {
+        AccountSignInClient(origin: origin, session: session, defaultLabel: label)
     }
 
     // MARK: Failures
@@ -285,7 +295,7 @@ public struct AccountSignInClient: Sendable {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.httpBody = try JSONEncoder().encode(LoginBody(username: username,
                                                               password: password,
-                                                              label: label))
+                                                              label: label ?? defaultLabel))
 
         let data: Data
         let response: URLResponse
