@@ -960,15 +960,6 @@ public final class AppModel: ObservableObject {
     /// Which path `bot`'s turns take. `.relay` until the host has said otherwise.
     public func turnRoute(for bot: BotID) -> BotTurnRoute { turnRoutes[bot] ?? .relay }
 
-    /// The host serves no engine bots at all — every bot it listed is harness-backed.
-    ///
-    /// The one case where a relay failure is not the connection's: there is nothing on the socket
-    /// this app would use, and `/v1/health` already answered. A mixed host keeps the socket's
-    /// reporting, because its engine bots are down when the socket is.
-    private var servesOnlyHarness: Bool {
-        !bots.isEmpty && bots.allSatisfy { turnRoute(for: $0.id) == .harness }
-    }
-
     /// The frame feed from `botEvents`, consumed for as long as this model lives.
     private var harnessEventTask: Task<Void, Never>?
 
@@ -1155,10 +1146,13 @@ public final class AppModel: ObservableObject {
         // gate on a roster that has not been read yet.
         rosterAnswered = false
         sessionsAnswered = false
+        lastHostReprobeAt = .distantPast
         // **The host first, over HTTP.** `GET /v1/health` is the one route that answers on a host
-        // with no engine, and answering it is what "connected" means now. The relay socket used to
-        // be the gate, and a harness-only host never sends `gateway.ready` — so pairing ended in
-        // "Not connected" over a host that had just answered.
+        // with no engine, and answering it is what "connected" means. The relay socket used to be
+        // the gate, and a harness-only host never sends `gateway.ready` — so pairing ended in
+        // "Not connected" over a host that had just answered. This answer stands for the rest of the
+        // session: `applyRelayState` never writes over it, and only a failed health probe of its own
+        // can take it back.
         hostReachable = await probeHost()
         if hostReachable { connection = .connected }
         // The relay stays for engine bots: their sessions, transcripts and prompts are the socket's.
@@ -1211,6 +1205,86 @@ public final class AppModel: ObservableObject {
             ClientLog.note("health probe failed: \(error.localizedDescription)",
                            level: .warning, category: "connection")
             return false
+        }
+    }
+
+    /// The one place a socket transition may touch the connection.
+    ///
+    /// `GET /v1/health` is the question "is the thing I am paired to there", and a 200 answers it for
+    /// every host — including the ones with no engine, whose relay socket will never open at all.
+    /// `hostReachable` is therefore the authority, and each arm below defers to it: a socket that is
+    /// dialling, backing off or dead is a fact about a *channel*, not about the host, and on a host
+    /// with no engine it is the only thing that socket will ever say.
+    ///
+    /// This used to be a switch that wrote `connection` unconditionally. `.connecting` had no guard
+    /// at all, and the `.reconnecting`/`.failed` guards keyed off `servesOnlyHarness` — a property
+    /// derived from routes that are resolved *after* the socket starts talking, so on launch the
+    /// ladder's first attempts landed while the roster was still unread and latched the app at
+    /// "not connected": a Connect button, an empty chat and a "Reconnecting — attempt 4" banner over
+    /// a host that had already answered health and served its bots. `.open` is the only arm that
+    /// wins over health, because an open wire is itself proof the process is up.
+    private func applyRelayState(_ state: TransportState) {
+        switch state {
+        case .open:
+            hostReachable = true
+            connection = .connected
+        case .connecting:
+            // A dial is not evidence about the host; it speaks only when nothing else has.
+            guard !hostReachable else { return }
+            connection = .connecting
+        case .reconnecting(let attempt):
+            // The line that explains every "it stopped answering": the socket dropped and is being
+            // retried, and how many times. Logged either way — it is the socket's own diary.
+            ClientLog.note("socket reconnecting (attempt \(attempt))", level: .warning, category: "connection")
+            guard !hostReachable else {
+                // Nothing to reconnect *to*: this host answered health, so its bots are served over
+                // HTTP and the ladder is a second channel retrying in the background. Ask the host
+                // once whether that is still true rather than painting a banner nobody can clear.
+                scheduleHostReprobe()
+                return
+            }
+            connection = .reconnecting(attempt: attempt)
+        case .closed, .idle:
+            // A clean close is `disconnect()`'s own doing and carries no claim about the host.
+            break
+        case .failed(let why):
+            ClientLog.note("socket failed: \(why)", level: .error, category: "connection")
+            guard !hostReachable else {
+                // The host answered a moment ago, so this failure is the socket's. Health is what
+                // decides a host that has really gone — and it is the only thing allowed to turn a
+                // working app into a "Not connected" one.
+                scheduleHostReprobe()
+                return
+            }
+            connection = .failed(why)
+        }
+    }
+
+    /// Ask the one question that decides the connection, after the socket has complained.
+    ///
+    /// Only a host that has stopped answering `/v1/health` is unreachable, and a real outage must
+    /// still say so and still offer Retry — that is what this is for. It is not a second poll: one
+    /// probe per `hostReprobeInterval`, so a ladder failing every two seconds cannot put a request
+    /// per attempt on the wire and a live host never sees a state change from it.
+    private static let hostReprobeInterval: TimeInterval = 10
+    private var lastHostReprobeAt = Date.distantPast
+
+    private func scheduleHostReprobe() {
+        guard hostReachable else { return }
+        let now = Date()
+        guard now.timeIntervalSince(lastHostReprobeAt) >= Self.hostReprobeInterval else { return }
+        lastHostReprobeAt = now
+        Task { [weak self] in
+            guard let self else { return }
+            if await self.probeHost() {
+                // Still there: the socket's trouble is the socket's, and nothing on screen changes.
+                return
+            }
+            self.hostReachable = false
+            self.connection = .failed("\(self.hostName) is not answering. Check that it is "
+                                      + "reachable, then try again.")
+            ClientLog.note("host unreachable after a socket failure: \(self.hostName)",
+                           level: .error, category: "connection")
         }
     }
 
@@ -1569,8 +1643,14 @@ public final class AppModel: ObservableObject {
             sessions = loaded
         } catch {
             guard epoch == botEpoch else { return }
-            // A silent gateway must not look like "no sessions" — surface it.
-            connection = .failed("could not load sessions: \(error.localizedDescription)")
+            // A silent gateway must not look like "no sessions" — surface it. But a failed
+            // `session.list` is *the engine's* list, not the connection's: a host with no engine
+            // answers `/v1/health` and simply has nothing on this route, and painting that as
+            // "not connected" is the bug this whole funnel exists to stop. Health decides the
+            // connection; the failure is still logged, and the launch gate still sees it answered.
+            if !hostReachable {
+                connection = .failed("could not load sessions: \(error.localizedDescription)")
+            }
             ClientLog.note("session.list failed for \(bot ?? "no profile"): \(error.localizedDescription)",
                            level: .error, category: "sessions")
         }
@@ -7039,25 +7119,9 @@ public final class AppModel: ObservableObject {
             // paired to and only the explicit press could refresh it — and that press was broken.
             Task { [weak self] in await self?.checkHostUpdate() }
         case .state(let state):
-            switch state {
-            case .open: connection = .connected
-            case .connecting: connection = .connecting
-            case .reconnecting(let n):
-                // The one line that explains every "it stopped answering": the socket dropped and
-                // is being retried, and how many times.
-                ClientLog.note("socket reconnecting (attempt \(n))", level: .warning, category: "connection")
-                // A host that has only harness bots is not "reconnecting": its bots are served over
-                // HTTP, and the socket's ladder is a second channel retrying in the background.
-                guard !(hostReachable && servesOnlyHarness) else { return }
-                connection = .reconnecting(attempt: n)
-            case .closed, .idle: break
-            case .failed(let why):
-                ClientLog.note("socket failed: \(why)", level: .error, category: "connection")
-                // Same rule for the failure: a harness-only host answered `/v1/health`, so the app
-                // is connected and this socket's failure is not the connection's.
-                guard !(hostReachable && servesOnlyHarness) else { return }
-                connection = .failed(why)
-            }
+            // One funnel, and it is not the transport's to decide: `applyRelayState` lets the host's
+            // own `/v1/health` answer outvote every socket transition.
+            applyRelayState(state)
         case .interimMessage(let session, let text, let alreadyStreamed, let key):
             guard session == selectedSessionID else { return }
             // The same seal can be re-sent; the row is identified by its turn and segment.

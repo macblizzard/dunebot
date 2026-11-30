@@ -142,7 +142,10 @@ class TheLaunchIsAConversation(unittest.TestCase):
 
     def test_connecting_is_not_not_connected(self) -> None:
         sidebar = source("Apps", "DuneMac", "Sidebar", "BotSidebarView.swift")
-        self.assertIn('model.connection == .connecting ? "CONNECTING" : "NOT CONNECTED"', sidebar)
+        # The caption claims the host, not a state of the engine's socket: dialling is CONNECTING,
+        # and the alternative is the host not answering — never "not connected" to the engine.
+        self.assertIn('model.connection == .connecting ? "CONNECTING" : "CAN\'T REACH THE HOST"', sidebar)
+        self.assertNotIn('"NOT CONNECTED"', sidebar)
 
 
 class ThePanelIsOnlyVerbs(unittest.TestCase):

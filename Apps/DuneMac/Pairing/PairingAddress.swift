@@ -132,6 +132,17 @@ struct PairingAddress: Equatable, Sendable, Codable {
         return url
     }
 
+    /// The host's web app — the same origin as the socket, at `/app/bots`.
+    ///
+    /// The page that creates a bot, and the only door a host with no engine needs: the daemon serves
+    /// the relay and this app from one process (`duned/src/web/mod.rs`), so the origin is the one
+    /// already paired. `nil` when the address cannot be parsed, and the caller then says the
+    /// sentence without the button rather than offering a broken link.
+    var webAppURL: URL? {
+        guard let origin = try? apiOrigin() else { return nil }
+        return origin.appendingPathComponent("app/bots")
+    }
+
     /// Validate what the sheet has, before anything is persisted or dialled.
     ///
     /// A bare host is accepted (`dunebot.ts.net`); the scheme is then assumed to be `wss`, because a

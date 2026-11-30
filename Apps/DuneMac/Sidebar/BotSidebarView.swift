@@ -718,50 +718,64 @@ struct BotSidebarView: View {
         .padding(.top, 8)
     }
 
-    /// Paired with a host that has not been dialled yet — say so instead of "no bots", which
-    /// would blame the host for a socket that was never opened.
+    /// Paired with a host that has not answered — say so instead of "no bots", which would blame the
+    /// host for a socket that was never opened. The name in every sentence is the **paired host**:
+    /// a host with no engine is a normal host, and its relay socket is not a thing this app needs.
     private var notConnectedState: some View {
         VStack(alignment: .leading, spacing: 8) {
             // A launch that is dialling is not a host that is down: the caption is the difference
-            // between "wait a second" and "go and find your token".
-            SectionCaption(model.connection == .connecting ? "CONNECTING" : "NOT CONNECTED")
+            // between "wait a second" and "go and find your token". `.connecting` now means the host
+            // itself has not answered health yet, never that the engine's socket is still dialling.
+            SectionCaption(model.connection == .connecting ? "CONNECTING" : "CAN'T REACH THE HOST")
                 .padding(.horizontal, 8)
             Text(model.connection == .connecting
-                 ? "Reaching \(store.pairing?.displayHost ?? model.hostName)…"
-                 : "Connect to \(store.pairing?.displayHost ?? model.hostName) to list its bots.")
+                 ? "Reaching \(host)…"
+                 : "\(host) isn't answering. Check that it is reachable, then try again.")
                 .font(TypeScale.font(Tokens.textSM))
                 .foregroundStyle(Tokens.textMuted)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 8)
-            DuneButton("Connect",
-                          systemImage: "bolt.horizontal",
+            DuneButton(model.connection == .connecting ? "Connecting…" : "Try again",
+                          systemImage: "arrow.clockwise",
                           kind: .secondary,
                           size: .small,
                           isBusy: model.connection == .connecting) {
-                Task { await store.connect() }
+                Task { await store.reconnect() }
             }
             .padding(.horizontal, 8)
         }
         .padding(.top, 8)
     }
 
-    /// The host answered `profiles.list` and named no bots. This is a state the user can
-    /// act on, not a failure to retry forever, so it says what happened and offers one
-    /// refresh rather than a spinner.
+    /// The host is paired and reachable. Its name, never the engine's.
+    private var host: String { store.pairing?.displayHost ?? model.hostName }
+
+    /// The host answered and named no bots. This is a state the user can act on — in the host's own
+    /// web app — not a failure to retry forever, so it says what happened and offers one refresh
+    /// rather than a spinner.
     private var noBotsState: some View {
         VStack(alignment: .leading, spacing: 8) {
-            SectionCaption("NO BOTS")
+            SectionCaption("NO BOTS YET")
                 .padding(.horizontal, 8)
-            Text("No bots found on this host.")
+            Text("No bots yet")
                 .font(TypeScale.font(Tokens.textSM, weight: .medium))
                 .foregroundStyle(Tokens.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 8)
-            Text("The gateway answered, but listed no profiles. Check that this host has a Dunebot bot to talk to, then check again.")
+            Text("This host has no bots yet. Create one in \(host)'s web app, then check again.")
                 .font(TypeScale.font(Tokens.textSM))
                 .foregroundStyle(Tokens.textMuted)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 8)
+            if let webApp = store.pairing?.webAppURL {
+                DuneButton("Open the web app",
+                              systemImage: "safari",
+                              kind: .secondary,
+                              size: .small) {
+                    _ = NSWorkspace.shared.open(webApp)
+                }
+                .padding(.horizontal, 8)
+            }
             DuneButton("Check again",
                           systemImage: "arrow.clockwise",
                           kind: .secondary,
@@ -786,7 +800,7 @@ struct BotSidebarView: View {
                 .foregroundStyle(Tokens.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 8)
-            Text("Ask it again — a host that is still starting its gateway will answer on the second try.")
+            Text("Ask it again — a host that is still starting up will answer on the second try.")
                 .font(TypeScale.font(Tokens.textSM))
                 .foregroundStyle(Tokens.textMuted)
                 .fixedSize(horizontal: false, vertical: true)

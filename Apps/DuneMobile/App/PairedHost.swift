@@ -20,6 +20,13 @@ struct PairedHost: Codable, Equatable, Identifiable {
 
     var id: String { deviceID }
 
+    /// The host's web app — the same origin as every bridge call, at `/app/bots`.
+    ///
+    /// The page that creates a bot on a host with no engine. Derived, never guessed: the relay and
+    /// the web app are one process on one origin (`duned/src/web/mod.rs`), and the anchor is only
+    /// drawn when this can be built.
+    var webAppURL: URL? { baseURL.appendingPathComponent("app/bots") }
+
     /// `https://host` in, `wss://host/v1/ws` out. Anything that parsed as http(s) maps to
     /// its socket twin; a bare host gets https unless it is a loopback address, which is
     /// the only case the bridge itself allows in the clear.

@@ -332,6 +332,17 @@ The file is exactly what the CLI writes for itself — a top-level object keyed 
 Our own bookkeeping (the label, the time) lives beside it in `meta.json`, so a field `opencode` does
 not know can never make its parser reject the login.
 
+**Any provider id `opencode` accepts can be configured.** The key of that object *is* the provider
+id, and it is what both the route and the apps store, list and show back — so a provider this build
+has never heard of is a normal case rather than an unsupported one. The picker in the apps and on
+`/app/providers` offers a suggested list (`anthropic`, `openai`, `google`, `github-copilot`,
+`openrouter`, `xai`, `deepseek`, `groq`, `mistral`, `azure`, `opencode-go`), and a field beside it
+takes a free-form id; **the typed id wins** when it differs from the selection
+(`ProviderCatalog.chosen(picked:typed:)`, and `provider_other` over `provider` in the web form). The
+routes check the *shape* of the id, never membership — `credentials::set` writes whatever slug it is
+given and `list` reads back the key that is actually in `auth.json`, which is why the masked row
+shows the id (`opencode-go`) and not a display name that would hide it.
+
 ### Routes
 
 Host-scoped — there is **no bot id in any path**, because the credential is not a bot's. All three sit
@@ -769,6 +780,30 @@ socket exactly as before, and the relay's symbols (`GatewayClientActor`, `Gatewa
 `prompt.submit`, `session.resume`, `image.attach_bytes` / `file.attach`) are untouched for it. The merging rule is what
 makes a mixed host work: neither list replaces the other, and only the roster's bots are
 HTTP-served.
+
+**Connection state comes from host health, not from the engine relay.** `AppModel.start()` asks
+`GET /v1/health` first, and a `200 {"status":"ok"}` sets `connection = .connected` — the same answer
+for a host with an engine and a host with none. From then on `hostReachable` is the authority:
+`applyRelayState(_:)` is the *only* place a `TransportState` may write `connection`, and every arm
+defers to it, so a socket that is dialling, backing off or dead never repaints a host that answered
+as "not connected". `.open` is the one transition that wins over health, because an open wire is
+itself proof the process is up. Two consequences, both deliberate:
+
+* **No reconnect banner on a host with no engine.** The relay ladder still runs (it is a second
+  channel), but its `attempt n` lines stay in the log, not on screen. Nothing in the app offers
+  `Retry` for a host whose roster has already loaded.
+* **A genuinely unreachable host still says so.** Health is the only thing that can take the
+  connection back: when the socket reports `failed`/`reconnecting` while health had answered, one
+  re-probe (at most every 10 s) decides. Health fails → `connection = .failed("<host> is not
+  answering…")`, the banner appears and Retry reconnects. Health answers → nothing changes, because
+  the socket's trouble is the socket's.
+
+A third state is its own message rather than a failure: health ok and the roster empty is
+**"No bots yet — create one in this host's web app"**, with a button to the paired origin at
+`/app/bots` (`PairingAddress.webAppURL`, `PairedHost.webAppURL`). A failed `session.list` is likewise
+the engine's list failing, not the connection's, and no longer paints the app as disconnected when
+the host is answering. Every one of these sentences names the paired host (or "this host"); none
+names the engine.
 
 Two routes this client calls are the daemon's own and must be served for the table above to hold on
 a host with no engine — `GET /v1/bots` and `POST /v1/bots/{bot}/attachments`. A host that answers

@@ -106,12 +106,21 @@ struct ConversationPane: View {
                     }
 
                     // The banner's copy is per transport state; a refused token or a malformed
-                    // ticket response needs the host's own sentence, and the way to fix it.
+                    // ticket response needs the host's own sentence, and the way to fix it. A host
+                    // that has stopped answering is a different fault: pairing again cannot fix an
+                    // unreachable host, so that one gets the retry the sidebar and the pane offer.
                     if case .failed(let why) = model.connection, store.isPaired {
-                        MacInlineNotice(message: why, actionTitle: "Pair host…") {
-                            store.isPairSheetPresented = true
+                        if model.hostReachable {
+                            MacInlineNotice(message: why, actionTitle: "Pair host…") {
+                                store.isPairSheetPresented = true
+                            }
+                            .padding(.horizontal, Geometry.readingInset)
+                        } else {
+                            MacInlineNotice(message: why, actionTitle: "Try again") {
+                                Task { await store.reconnect() }
+                            }
+                            .padding(.horizontal, Geometry.readingInset)
                         }
-                        .padding(.horizontal, Geometry.readingInset)
                     }
 
                     ApprovalInbox(model: model, store: store)
@@ -203,14 +212,38 @@ struct ConversationPane: View {
 private struct ConversationEmptyState: View {
     @ObservedObject var model: AppModel
     @ObservedObject var store: WorkspaceStore
+    @Environment(\.openURL) private var openURL
+
+    /// The host this Mac is paired to — never the engine's name. Every sentence below is about
+    /// *it*, because a host with no engine at all is a normal host now.
+    private var host: String { store.pairing?.displayHost ?? model.hostName }
+
+    /// `true` only when the host itself has stopped answering. `connection` is `.connected` for any
+    /// host that answers `/v1/health`, so an un-live state here is unreachable-or-dialling, never
+    /// "the relay isn't up".
+    private var unreachable: Bool {
+        guard store.isPaired, !model.connection.isLive, !disconnected else { return false }
+        return true
+    }
+
+    /// The person pressed Disconnect. Still paired, deliberately not connected — which is not the
+    /// host failing and must not be reported as one.
+    private var disconnected: Bool {
+        guard store.isPaired else { return false }
+        if case .offline = model.connection { return true }
+        return false
+    }
 
     private var title: String {
         if model.isOpeningConversation {
             return store.botTitle.map { "Opening \($0)…" } ?? "Opening…"
         }
         if !store.isPaired { return "No host paired" }
-        if !model.connection.isLive { return "Not connected" }
-        if model.bots.isEmpty { return "No bots found on this host" }
+        if disconnected { return "Disconnected from \(host)" }
+        if unreachable {
+            return model.connection == .connecting ? "Reaching \(host)…" : "\(host) isn't answering"
+        }
+        if model.bots.isEmpty { return "No bots yet" }
         if model.selectedBotID == nil { return "Pick a bot" }
         guard let name = store.botTitle else { return "No bot selected" }
         return "Start the conversation with \(name)"
@@ -225,11 +258,20 @@ private struct ConversationEmptyState: View {
         if !store.isPaired {
             return "Paste your host's wss:// URL and device token. Nothing leaves this Mac until you do."
         }
-        if !model.connection.isLive {
-            return "Connect to \(store.pairing?.displayHost ?? model.hostName) to load its bots."
+        if disconnected {
+            return "This Mac is still paired with \(host). Connect to read its bots again."
+        }
+        if unreachable {
+            // A real outage still says so, and still offers the retry below — silence over a dead
+            // host would be worse than the banner.
+            return model.connection == .connecting
+                ? "Asking \(host) whether it is up."
+                : "Check that \(host) is reachable on the tailnet, then try again."
         }
         if model.bots.isEmpty {
-            return "The gateway answered, but listed no profiles. Check that this host has a Dunebot bot to talk to, then check again."
+            // The host answered and has nothing to open: a state to act on, in the host's own web
+            // app, not a failure to retry forever.
+            return "This host has no bots yet. Create one in \(host)'s web app, then check again."
         }
         if model.selectedBotID == nil {
             return "Choose a bot in the panel on the left; its conversation opens beside it."
@@ -240,7 +282,9 @@ private struct ConversationEmptyState: View {
     private var icon: String {
         if model.isOpeningConversation { return "ellipsis.bubble" }
         if !store.isPaired { return "link.badge.plus" }
-        if model.connection.isLive && model.bots.isEmpty { return "person.2.slash" }
+        if disconnected { return "bolt.horizontal.circle" }
+        if unreachable { return "antenna.radiowaves.left.and.right.slash" }
+        if model.bots.isEmpty { return "person.2.slash" }
         return "bubble.left.and.bubble.right"
     }
 
@@ -283,15 +327,28 @@ private struct ConversationEmptyState: View {
                 DuneButton("Pair host…", systemImage: "link", kind: .primary, size: .small) {
                     store.isPairSheetPresented = true
                 }
-            } else if !model.connection.isLive {
-                DuneButton("Connect",
-                              systemImage: "bolt.horizontal",
-                              kind: .primary,
-                              size: .small,
-                              isBusy: model.connection == .connecting) {
+            } else if disconnected {
+                DuneButton("Connect", systemImage: "bolt.horizontal", kind: .primary, size: .small) {
                     Task { await store.connect() }
                 }
+            } else if unreachable {
+                // A host that really is down still gets the one action that can fix it. It is the
+                // host being asked again — not the engine's relay — so a host with no engine is
+                // never told to connect to something it does not have.
+                DuneButton("Try again",
+                           systemImage: "arrow.clockwise",
+                           kind: .primary,
+                           size: .small,
+                           isBusy: model.connection == .connecting) {
+                    Task { await store.reconnect() }
+                }
             } else if model.bots.isEmpty {
+                if let webApp = store.pairing?.webAppURL {
+                    DuneButton("Create a bot in the web app",
+                               systemImage: "safari",
+                               kind: .primary,
+                               size: .small) { openURL(webApp) }
+                }
                 DuneButton("Check again", systemImage: "arrow.clockwise", kind: .secondary, size: .small) {
                     Task { await store.loadBots() }
                 }

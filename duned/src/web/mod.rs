@@ -1690,6 +1690,9 @@ const PROVIDERS: &[&str] = &[
     "groq",
     "mistral",
     "azure",
+    // A real `opencode` provider id. The list is a convenience, not a gate: the select beside the
+    // text field only saves what the typed id wins to, and any slug opencode accepts is stored.
+    "opencode-go",
 ];
 
 /// `GET /app/providers` — the host's logins, as masks, with the form that adds one.

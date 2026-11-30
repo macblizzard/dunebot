@@ -174,8 +174,7 @@ struct ProviderCredentialSheet: View {
     @State private var report: ProviderCredentialReport?
 
     private var typedProvider: String {
-        let other = otherProvider.trimmingCharacters(in: .whitespacesAndNewlines)
-        return other.isEmpty ? provider : other
+        ProviderCatalog.chosen(picked: provider, typed: otherProvider)
     }
 
     var body: some View {
@@ -195,6 +194,12 @@ struct ProviderCredentialSheet: View {
                 Text(report.headline)
                     .font(TypeScale.font(TypeScale.caption, weight: .medium))
                     .foregroundStyle(report.configured ? Tokens.accent : Tokens.textPrimary)
+                // The id the host actually stored, verbatim: it is the key in `auth.json`, and a
+                // display name here would hide whether the save landed under `opencode-go` or
+                // something else.
+                Text("\(report.provider) · \(report.mask)")
+                    .font(.system(.caption, design: .monospaced))
+                    .foregroundStyle(Tokens.textMuted)
                 Text(report.message)
                     .font(TypeScale.font(TypeScale.caption))
                     .foregroundStyle(Tokens.textMuted)

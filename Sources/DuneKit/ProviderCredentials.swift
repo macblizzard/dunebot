@@ -152,9 +152,22 @@ public struct ProviderCredentialReport: Sendable, Equatable {
 
 /// The provider ids the sheet offers beside "other". Not an allowlist — the text field takes any
 /// slug, because `opencode` supports providers this build has never heard of.
+///
+/// `opencode-go` is one of them: it is a real provider id `opencode auth login` writes into
+/// `auth.json`, and a picker that only offered the ten original ids left an owner who uses it with
+/// nothing to select. The list is a convenience, never a gate — the daemon stores whatever slug the
+/// driver accepts and never checks membership.
 public enum ProviderCatalog {
     public static let common: [String] = [
         "anthropic", "openai", "google", "github-copilot", "openrouter",
-        "xai", "deepseek", "groq", "mistral", "azure",
+        "xai", "deepseek", "groq", "mistral", "azure", "opencode-go",
     ]
+
+    /// The id a save will use: what the owner typed if they typed anything, otherwise the picker's
+    /// choice. One rule, both sheets, so a typed `opencode-go` is never quietly replaced by
+    /// `anthropic` — the mistake this function exists to make impossible.
+    public static func chosen(picked: String, typed: String) -> String {
+        let other = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        return other.isEmpty ? picked : other
+    }
 }

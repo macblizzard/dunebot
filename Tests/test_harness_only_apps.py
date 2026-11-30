@@ -73,11 +73,26 @@ class TheConnectionIsTheHostNotTheSocket(unittest.TestCase):
         self.assertIn("return", failed)
 
     def test_the_sockets_own_state_does_not_undo_the_hosts_answer(self):
-        """The reconnect ladder fires on a harness-only host; its lines are not the connection."""
+        """The reconnect ladder fires on a harness-only host; its lines are not the connection.
+
+        The rule is now the host's own answer and nothing else: every arm of `applyRelayState`
+        defers to `hostReachable`, with `.open` the one exception (an open wire is proof the process
+        is up). The old guard keyed off `servesOnlyHarness`, which is derived from routes resolved
+        *after* the socket starts talking — so it was false on launch and let the ladder win.
+        """
         state = block(MODEL, "case .state(let state):", "case .interimMessage")
-        self.assertIn("guard !(hostReachable && servesOnlyHarness) else { return }", state)
-        self.assertIn("private var servesOnlyHarness: Bool {", MODEL)
-        self.assertIn("bots.allSatisfy { turnRoute(for: $0.id) == .harness }", MODEL)
+        self.assertIn("applyRelayState(state)", state)
+        self.assertNotIn("connection = .", state, "a socket event may not write the connection here")
+        funnel = block(MODEL, "private func applyRelayState(_ state: TransportState) {",
+                       "/// Ask the one question that decides the connection")
+        for arm, guard in (("case .connecting:", "guard !hostReachable else { return }"),
+                           ("case .reconnecting(let attempt):", "guard !hostReachable else {"),
+                           ("case .failed(let why):", "guard !hostReachable else {")):
+            self.assertIn(guard, block(funnel, arm, "case ."), f"{arm} must defer to host health")
+        self.assertIn("case .open:\n            hostReachable = true\n            connection = .connected", funnel,
+                      "an open wire is proof the process is up, and the one arm that wins")
+        self.assertFalse("private var servesOnlyHarness" in MODEL,
+                         "the route-derived proxy is gone; health is the authority")
 
     def test_a_relay_failure_no_longer_paints_a_dead_host(self):
         start = block(MODEL, "public func start() async {", "/// `GET /v1/health` through the HTTP client's own endpoint.")

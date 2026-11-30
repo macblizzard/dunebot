@@ -172,8 +172,7 @@ struct ProviderCredentialSheet: View {
     @State private var report: ProviderCredentialReport?
 
     private var typedProvider: String {
-        let other = otherProvider.trimmingCharacters(in: .whitespacesAndNewlines)
-        return other.isEmpty ? provider : other
+        ProviderCatalog.chosen(picked: provider, typed: otherProvider)
     }
 
     var body: some View {
@@ -186,7 +185,8 @@ struct ProviderCredentialSheet: View {
                         Text(report.message)
                             .font(TypeScale.font(TypeScale.caption))
                             .foregroundStyle(Tokens.textMuted)
-                        Text(report.mask)
+                        // The id the host stored, verbatim — the key in `auth.json`.
+                        Text("\(report.provider) · \(report.mask)")
                             .font(.system(.caption, design: .monospaced))
                             .foregroundStyle(Tokens.textMuted)
                     } else {
