@@ -272,7 +272,9 @@ class OneBotOnePath(unittest.TestCase):
     def test_a_harness_bot_is_not_sent_to_over_the_relay(self):
         submit = block(MODEL, "private func submitTurn(sid: SessionID, text: String) async throws -> TurnDelivery {",
                        "/// Ask the host which path serves")
-        self.assertIn("guard let bot = selectedBotID, harnessOwns(bot), let events = botEvents else {", submit)
+        # `HostRoute.send` → `.host` is the daemon's own route; the guard names the table, so a
+        # capability cannot be rerouted here without the table saying so.
+        self.assertIn("guard let bot = selectedBotID, case .host = path(for: .send, bot: bot),", submit)
         self.assertIn("return try await client.submit(session: sid, text: text)", submit)
         self.assertIn("_ = try await events.send(bot: bot, text: text)", submit)
         # And a harness bot's transcript is not reconciled through the engine.

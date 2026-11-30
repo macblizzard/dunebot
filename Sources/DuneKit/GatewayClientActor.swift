@@ -333,14 +333,14 @@ public actor GatewayClient: GatewayClientProtocol {
     // MARK: Sessions
 
     public func ping() async throws {
-        let result = try await perform("ping", params: .object([:]), timeout: timeouts.call)
+        let result = try await perform(.ping, params: .object([:]), timeout: timeouts.call)
         guard result?["pong"]?.boolValue == true else {
-            throw GatewayError.malformedResponse(method: "ping")
+            throw GatewayError.malformedResponse(method: EngineRPC.ping.rawValue)
         }
     }
 
     public func listBots() async throws -> [Bot] {
-        let result = try await performRead("profiles.list", params: .object([:]), timeout: timeouts.call)
+        let result = try await performRead(.profilesList, params: .object([:]), timeout: timeouts.call)
         return try GatewayPayloadDecoder.bots(result)
     }
 
@@ -359,7 +359,7 @@ public actor GatewayClient: GatewayClientProtocol {
         if let profile, !profile.isEmpty {
             params["profile"] = .string(profile)
         }
-        let result = try await performRead("session.list", params: .object(params), timeout: timeouts.sessionList)
+        let result = try await performRead(.sessionList, params: .object(params), timeout: timeouts.sessionList)
         return try GatewayPayloadDecoder.sessionSummaries(result)
     }
 
@@ -414,7 +414,7 @@ public actor GatewayClient: GatewayClientProtocol {
         // it is the host's own view of what is live — not an inference from the last answer. Fresh
         // (`freshFor: 0`): a remembered snapshot would miss a session another device just opened, and
         // the sweep would then close somebody's pane.
-        let result = try await performRead("session.active_list", params: .object([:]),
+        let result = try await performRead(.sessionActiveList, params: .object([:]),
                                            timeout: timeouts.call, freshFor: 0)
         return GatewayPayloadDecoder.liveSessionIDs(result)
     }
@@ -424,7 +424,7 @@ public actor GatewayClient: GatewayClientProtocol {
         // not a key there. A session that is already gone is the state this call wants, so the host's
         // 4007 for it is swallowed rather than raised at the caller.
         do {
-            _ = try await perform("session.close", params: .object(["session_id": .string(id)]),
+            _ = try await perform(.sessionClose, params: .object(["session_id": .string(id)]),
                                   timeout: timeouts.call)
         } catch GatewayError.rpc(let rpc) where rpc.code == 4007 || rpc.code == 4001 {
             return
@@ -451,7 +451,7 @@ public actor GatewayClient: GatewayClientProtocol {
         // on this session instead of minting a twin (`methods_session.py` dedupes within 300 s while
         // the session is live).
         if let idempotencyKey, !idempotencyKey.isEmpty { params["idempotency_key"] = .string(idempotencyKey) }
-        let result = try await perform("session.create", params: .object(params), timeout: timeouts.sessionResume)
+        let result = try await perform(.sessionCreate, params: .object(params), timeout: timeouts.sessionResume)
         return try completeCreate(result, profile: profile)
     }
 
@@ -472,7 +472,7 @@ public actor GatewayClient: GatewayClientProtocol {
         ]
         if !profile.isEmpty { params["profile"] = .string(profile) }
         if let idempotencyKey, !idempotencyKey.isEmpty { params["idempotency_key"] = .string(idempotencyKey) }
-        let result = try await perform("session.create", params: .object(params), timeout: timeouts.sessionResume)
+        let result = try await perform(.sessionCreate, params: .object(params), timeout: timeouts.sessionResume)
         return try completeCreate(result, profile: profile)
     }
 
@@ -484,7 +484,7 @@ public actor GatewayClient: GatewayClientProtocol {
     public func canonicalBotChat(forProfile profile: String) async throws -> CanonicalBotChat.HostState {
         var params: [String: JSONValue] = ["include_sessions": .bool(true)]
         if !profile.isEmpty { params["profile"] = .string(profile) }
-        let result = try await perform("profiles.list", params: .object(params), timeout: timeouts.call)
+        let result = try await perform(.profilesList, params: .object(params), timeout: timeouts.call)
         guard let raw = try GatewayPayloadDecoder.canonicalBotChatID(result, profile: profile),
               let id = CanonicalBotChat.usableID(raw)
         else { return .absent }
@@ -499,14 +499,14 @@ public actor GatewayClient: GatewayClientProtocol {
             "title": .string(title)
         ]
         if let profile, !profile.isEmpty { params["profile"] = .string(profile) }
-        _ = try await perform("session.title", params: .object(params), timeout: timeouts.call)
+        _ = try await perform(.sessionTitle, params: .object(params), timeout: timeouts.call)
     }
 
     /// `session.archive` — retire a conversation without deleting its history.
     public func archiveSession(_ session: SessionID, profile: String?) async throws {
         var params: [String: JSONValue] = ["session_id": .string(session)]
         if let profile, !profile.isEmpty { params["profile"] = .string(profile) }
-        _ = try await perform("session.archive", params: .object(params), timeout: timeouts.call)
+        _ = try await perform(.sessionArchive, params: .object(params), timeout: timeouts.call)
     }
 
     /// The same route with `archived: false` — the roll's undo.
@@ -518,7 +518,7 @@ public actor GatewayClient: GatewayClientProtocol {
         var params: [String: JSONValue] = ["session_id": .string(session),
                                            "archived": .bool(false)]
         if let profile, !profile.isEmpty { params["profile"] = .string(profile) }
-        _ = try await perform("session.archive", params: .object(params), timeout: timeouts.call)
+        _ = try await perform(.sessionArchive, params: .object(params), timeout: timeouts.call)
     }
 
     /// `session.set_hidden` — the other half of what frees the canonical title.
@@ -529,7 +529,7 @@ public actor GatewayClient: GatewayClientProtocol {
         var params: [String: JSONValue] = ["session_id": .string(session),
                                            "hidden": .bool(hidden)]
         if let profile, !profile.isEmpty { params["profile"] = .string(profile) }
-        _ = try await perform("session.set_hidden", params: .object(params), timeout: timeouts.call)
+        _ = try await perform(.sessionSetHidden, params: .object(params), timeout: timeouts.call)
     }
 
     /// The canonical row and the host's own count for it: `session.list {title: "Bot Chat"}`.
@@ -544,7 +544,7 @@ public actor GatewayClient: GatewayClientProtocol {
             "limit": .int(1),
         ]
         if !profile.isEmpty { params["profile"] = .string(profile) }
-        let result = try await perform("session.list", params: .object(params), timeout: timeouts.sessionList)
+        let result = try await perform(.sessionList, params: .object(params), timeout: timeouts.sessionList)
         return GatewayPayloadDecoder.botChatRow(result)
     }
 
@@ -556,7 +556,7 @@ public actor GatewayClient: GatewayClientProtocol {
     /// "new chat" open a session that could not be resumed.
     private func completeCreate(_ result: JSONValue?, profile: String?) throws -> SessionID {
         guard let runtimeID = result?["session_id"]?.stringValue else {
-            throw GatewayError.malformedResponse(method: "session.create")
+            throw GatewayError.malformedResponse(method: EngineRPC.sessionCreate.rawValue)
         }
         let storedID = result?["stored_session_id"]?.stringValue ?? runtimeID
         if let profile, !profile.isEmpty { boundProfile = profile }
@@ -581,7 +581,7 @@ public actor GatewayClient: GatewayClientProtocol {
         // explicit profile, so every bot but the default one was refused.
         var params: [String: JSONValue] = ["session_id": .string(id)]
         if let profile, !profile.isEmpty { params["profile"] = .string(profile) }
-        let result = try await performRead("session.history",
+        let result = try await performRead(.sessionHistory,
                                            params: .object(params),
                                            timeout: timeouts.call)
         return try GatewayPayloadDecoder.history(result, limit: limit)
@@ -599,7 +599,7 @@ public actor GatewayClient: GatewayClientProtocol {
             "limit": .int(Int64(limit)),
         ]
         if let profile, !profile.isEmpty { params["profile"] = .string(profile) }
-        let result = try await performRead("session.history",
+        let result = try await performRead(.sessionHistory,
                                            params: .object(params),
                                            timeout: timeouts.call)
         return try GatewayPayloadDecoder.historyPage(result)
@@ -695,6 +695,25 @@ public actor GatewayClient: GatewayClientProtocol {
     public func deleteBot(_ profile: String) async throws {
         guard let sessionPointer else { throw BotAdminUnavailable() }
         try await sessionPointer.deleteBot(profile)
+    }
+
+    /// `POST /v1/bots` — the host's own create, for a bot the daemon owns.
+    ///
+    /// The routing table's `botCreate` (`HostRoute.botCreate`): on a host with no engine this is
+    /// the *only* way to make a bot, and it is the daemon's write either way, so it never touches
+    /// the socket.
+    public func createBot(name: String, persona: String?, driver: String?,
+                          model: String?) async throws -> String {
+        guard let sessionPointer else { throw BotAdminUnavailable() }
+        return try await sessionPointer.createBot(name: name, persona: persona,
+                                                  driver: driver, model: model)
+    }
+
+    /// `PATCH /v1/bots/{bot}` — persona/model/driver of a bot the daemon owns.
+    public func editBot(_ profile: String, persona: String?, model: String?,
+                        driver: String?) async throws {
+        guard let sessionPointer else { throw BotAdminUnavailable() }
+        try await sessionPointer.editBot(profile, persona: persona, model: model, driver: driver)
     }
 
     public func setBotEnabled(_ profile: String, enabled: Bool) async throws {
@@ -1012,7 +1031,7 @@ public actor GatewayClient: GatewayClientProtocol {
     public func submit(session: SessionID, text: String) async throws -> TurnDelivery {
         // `status` comes back streaming / queued / steered / redirected; all four mean the prompt was
         // accepted, and the difference is what the app tells the user happened to their message.
-        let result = try await perform("prompt.submit",
+        let result = try await perform(.promptSubmit,
                                        params: .object(["session_id": .string(addressableID(session)), "text": .string(text)]),
                                        timeout: timeouts.call)
         let status: String
@@ -1024,13 +1043,13 @@ public actor GatewayClient: GatewayClientProtocol {
     }
 
     public func steer(session: SessionID, text: String) async throws {
-        _ = try await perform("session.steer",
+        _ = try await perform(.sessionSteer,
                               params: .object(["session_id": .string(addressableID(session)), "text": .string(text)]),
                               timeout: timeouts.call)
     }
 
     public func interrupt(session: SessionID) async throws {
-        _ = try await perform("session.interrupt",
+        _ = try await perform(.sessionInterrupt,
                               params: .object(["session_id": .string(addressableID(session))]),
                               timeout: timeouts.call)
     }
@@ -1077,7 +1096,7 @@ public actor GatewayClient: GatewayClientProtocol {
             params["confirm_empty_truncate"] = .bool(true)
         }
         do {
-            let result = try await perform("prompt.submit", params: .object(params), timeout: timeouts.call)
+            let result = try await perform(.promptSubmit, params: .object(params), timeout: timeouts.call)
             // After a cut the gateway re-mints row ids for any survivor it had to rewrite; the UI
             // holds the old ones in its cached bubbles.
             if let survivors = result?["survivor_user_row_ids"]?.arrayValue {
@@ -1091,19 +1110,19 @@ public actor GatewayClient: GatewayClientProtocol {
     // MARK: Discovery
 
     public func modelOptions() async throws -> [ModelOption] {
-        let result = try await performRead("model.options", params: .object([:]), timeout: timeouts.call, freshFor: 120)
+        let result = try await performRead(.modelOptions, params: .object([:]), timeout: timeouts.call, freshFor: 120)
         return try GatewayPayloadDecoder.modelOptions(result)
     }
 
     public func modelCatalog() async throws -> ModelCatalog {
-        let result = try await performRead("model.options", params: .object([:]), timeout: timeouts.call, freshFor: 120)
+        let result = try await performRead(.modelOptions, params: .object([:]), timeout: timeouts.call, freshFor: 120)
         return try GatewayPayloadDecoder.modelCatalog(result)
     }
 
     public func modelCatalog(profile: String?) async throws -> ModelCatalog {
         var params: [String: JSONValue] = [:]
         if let profile, !profile.isEmpty { params["profile"] = .string(profile) }
-        let result = try await performRead("model.options", params: .object(params), timeout: timeouts.call, freshFor: 120)
+        let result = try await performRead(.modelOptions, params: .object(params), timeout: timeouts.call, freshFor: 120)
         return try GatewayPayloadDecoder.modelCatalog(result)
     }
 
@@ -1117,14 +1136,14 @@ public actor GatewayClient: GatewayClientProtocol {
             "provider": .string(provider),
         ]
         if confirm { params["confirm_expensive_model"] = .bool(true) }
-        let result = try await perform("profiles.configure", params: .object(params),
+        let result = try await perform(.profilesConfigure, params: .object(params),
                                        timeout: timeouts.sessionResume)
         if result?["confirm_required"]?.boolValue == true {
             let message = result?["confirm_message"]?.stringValue
             return .confirmationRequired(message: message ?? "The host wants confirmation for this model.")
         }
         guard result?["ok"]?.boolValue != false else {
-            throw GatewayError.malformedResponse(method: "profiles.configure")
+            throw GatewayError.malformedResponse(method: EngineRPC.profilesConfigure.rawValue)
         }
         let applied = result?["applied"]?.objectValue
         return .applied(model: applied?["model"]?.stringValue ?? model,
@@ -1137,16 +1156,16 @@ public actor GatewayClient: GatewayClientProtocol {
     /// (with the values the client last saw) would turn a description edit into a model change and
     /// could trip the host's expensive-model confirmation for no reason.
     public func configureDescription(profile: String, description: String) async throws {
-        let result = try await perform("profiles.configure", params: .object([
+        let result = try await perform(.profilesConfigure, params: .object([
             "name": .string(profile),
             "description": .string(description),
         ]), timeout: timeouts.sessionResume)
         if result?["confirm_required"]?.boolValue == true {
             // A description is never an expensive model; if the host asks, something is wrong.
-            throw GatewayError.malformedResponse(method: "profiles.configure")
+            throw GatewayError.malformedResponse(method: EngineRPC.profilesConfigure.rawValue)
         }
         guard result?["ok"]?.boolValue != false else {
-            throw GatewayError.malformedResponse(method: "profiles.configure")
+            throw GatewayError.malformedResponse(method: EngineRPC.profilesConfigure.rawValue)
         }
     }
 
@@ -1162,20 +1181,20 @@ public actor GatewayClient: GatewayClientProtocol {
             params["description"] = .string(description)
         }
         if let soul, !soul.isEmpty { params["soul"] = .string(soul) }
-        let result = try await perform("profiles.create", params: .object(params),
+        let result = try await perform(.profilesCreate, params: .object(params),
                                        timeout: timeouts.sessionResume)
         guard result?["ok"]?.boolValue != false,
               let created = result?["name"]?.stringValue, !created.isEmpty else {
-            throw GatewayError.malformedResponse(method: "profiles.create")
+            throw GatewayError.malformedResponse(method: EngineRPC.profilesCreate.rawValue)
         }
         return created
     }
 
     /// `profiles.describe` — the editor snapshot for one bot.
     public func describeProfile(_ profile: String) async throws -> ProfileDescription {
-        let result = try await performRead("profiles.describe", params: .object(["name": .string(profile)]),
+        let result = try await performRead(.profilesDescribe, params: .object(["name": .string(profile)]),
                                        timeout: timeouts.sessionResume)
-        guard let result else { throw GatewayError.malformedResponse(method: "profiles.describe") }
+        guard let result else { throw GatewayError.malformedResponse(method: EngineRPC.profilesDescribe.rawValue) }
         let skills = (result["skills"]?.arrayValue ?? []).compactMap { entry -> ProfileSkill? in
             guard let name = entry["name"]?.stringValue else { return nil }
             return ProfileSkill(name: name, enabled: entry["enabled"]?.boolValue ?? true)
@@ -1199,22 +1218,22 @@ public actor GatewayClient: GatewayClientProtocol {
 
     /// `profiles.configure`, soul section only.
     public func configureSoul(profile: String, soul: String) async throws {
-        let result = try await perform("profiles.configure", params: .object([
+        let result = try await perform(.profilesConfigure, params: .object([
             "name": .string(profile),
             "soul": .string(soul),
         ]), timeout: timeouts.sessionResume)
         if result?["confirm_required"]?.boolValue == true {
             // A SOUL.md is never an expensive model; if the host asks, something is wrong.
-            throw GatewayError.malformedResponse(method: "profiles.configure")
+            throw GatewayError.malformedResponse(method: EngineRPC.profilesConfigure.rawValue)
         }
         guard result?["ok"]?.boolValue != false else {
-            throw GatewayError.malformedResponse(method: "profiles.configure")
+            throw GatewayError.malformedResponse(method: EngineRPC.profilesConfigure.rawValue)
         }
     }
 
     /// `skills.manage {action: list}` — the bot's real skill index, flattened out of its categories.
     public func availableSkills(profile: String) async throws -> [String] {
-        let result = try await perform("skills.manage", params: .object([
+        let result = try await perform(.skillsManage, params: .object([
             "action": .string("list"),
             "profile": .string(profile),
         ]), timeout: timeouts.sessionResume)
@@ -1238,13 +1257,13 @@ public actor GatewayClient: GatewayClientProtocol {
         var params: [String: JSONValue] = ["name": .string(profile)]
         if let disabledSkills { params["disabled_skills"] = .array(disabledSkills.map { .string($0) }) }
         if let enabledMCPServers { params["enabled_mcp_servers"] = .array(enabledMCPServers.map { .string($0) }) }
-        let result = try await perform("profiles.configure", params: .object(params),
+        let result = try await perform(.profilesConfigure, params: .object(params),
                                        timeout: timeouts.sessionResume)
         if result?["confirm_required"]?.boolValue == true {
-            throw GatewayError.malformedResponse(method: "profiles.configure")
+            throw GatewayError.malformedResponse(method: EngineRPC.profilesConfigure.rawValue)
         }
         guard result?["ok"]?.boolValue != false else {
-            throw GatewayError.malformedResponse(method: "profiles.configure")
+            throw GatewayError.malformedResponse(method: EngineRPC.profilesConfigure.rawValue)
         }
     }
 
@@ -1266,7 +1285,9 @@ public actor GatewayClient: GatewayClientProtocol {
             throw GatewayError.rpc(RPCError(code: -32000, message: "invalid attachment name"))
         }
         let encoded = data.base64EncodedString()
-        let method = isImage ? "image.attach_bytes" : "file.attach"
+        // Two wire names for one capability (`HostRoute.attach` lists both, and the daemon answers
+        // both at `POST /v1/bots/{bot}/attachments`).
+        let rpc = isImage ? EngineRPC.imageAttachBytes : EngineRPC.fileAttach
         var params: [String: JSONValue] = ["session_id": .string(addressableID(session))]
         if isImage {
             params["filename"] = .string(name)
@@ -1275,9 +1296,9 @@ public actor GatewayClient: GatewayClientProtocol {
             params["name"] = .string(name)
             params["data_url"] = .string("data:application/octet-stream;base64," + encoded)
         }
-        let result = try await perform(method, params: .object(params), timeout: timeouts.sessionResume)
+        let result = try await perform(rpc, params: .object(params), timeout: timeouts.sessionResume)
         guard result?["attached"]?.boolValue == true else {
-            throw GatewayError.malformedResponse(method: method)
+            throw GatewayError.malformedResponse(method: rpc.rawValue)
         }
         // Images are queued by the host; only a staged file produces a reference the prompt needs.
         // Either way the reply names where the host put it, which is the name the transcript will
@@ -1294,7 +1315,7 @@ public actor GatewayClient: GatewayClientProtocol {
     /// refused with `4001` even on a healthy socket (the same translation `prompt.submit` needs).
     /// The reply carries no transcript, so the caller re-resumes to see the compacted history.
     public func compress(session: SessionID) async throws {
-        _ = try await perform("session.compress",
+        _ = try await perform(.sessionCompress,
                               params: .object(["session_id": .string(addressableID(session))]),
                               timeout: timeouts.compress)
     }
@@ -1414,7 +1435,7 @@ public actor GatewayClient: GatewayClientProtocol {
     /// approval/clarify/sudo it would otherwise send us and the agent waits out its deadline.
     private func advertiseCapabilities() async throws {
         do {
-            let result = try await perform("client.capabilities",
+            let result = try await perform(.clientCapabilities,
                                            params: .object(["server_requests": .bool(true)]),
                                            timeout: timeouts.call)
             advertised = Set((result?["server_requests"]?.arrayValue ?? []).compactMap { $0.stringValue })
@@ -1584,7 +1605,13 @@ public actor GatewayClient: GatewayClientProtocol {
 
     // MARK: - Calls
 
-    private func perform(_ method: String, params: JSONValue?, timeout: TimeInterval) async throws -> JSONValue? {
+    /// The one place a frame is put on the engine's socket.
+    ///
+    /// `rpc` is a table token, never a string: `EngineRPC` has no public initialiser, so the only
+    /// wire names this client can send are the ones `HostRoute.swift` declares. A capability that
+    /// the table marks `engineOnly` or `unsupportedOnEngineFreeHost` is refused by the caller
+    /// (`HostRoute.path(on:engineServed:)`) before it gets here — see `AppModel.path(for:)`.
+    private func perform(_ rpc: EngineRPC, params: JSONValue?, timeout: TimeInterval) async throws -> JSONValue? {
         // A call made while the socket is coming back waits for that attempt instead of failing:
         // the UI's refresh-on-reconnect would otherwise race the client and surface a spurious
         // "not connected". The reconnect is bounded by its own policy, so this cannot hang forever.
@@ -1594,9 +1621,9 @@ public actor GatewayClient: GatewayClientProtocol {
         guard transport != nil, !isIntentionalDisconnect else { throw GatewayError.notConnected }
         let id = RPCID.int(nextRequestID())
         let signal = OneShotSignal<JSONValue?>()
-        pending[id] = PendingCall(method: method, signal: signal)
+        pending[id] = PendingCall(method: rpc.rawValue, signal: signal)
         let timer = Self.armTimer(seconds: timeout) { [weak self] in
-            await self?.expire(id: id, method: method, seconds: timeout)
+            await self?.expire(id: id, method: rpc.rawValue, seconds: timeout)
         }
         defer { timer?.cancel() }
 
@@ -1604,7 +1631,7 @@ public actor GatewayClient: GatewayClientProtocol {
         // send is still suspended, and a signal created afterwards would drop it.
         async let answer = signal.wait()
         do {
-            try await send(id: id, method: method, params: params)
+            try await send(id: id, method: rpc.rawValue, params: params)
         } catch {
             pending.removeValue(forKey: id)
             signal.settle(.failure(error))
@@ -1612,16 +1639,15 @@ public actor GatewayClient: GatewayClientProtocol {
             throw error
         }
         let value = try await answer
-        if Self.readsExpire(after: method) { reads.removeAll() }
+        if Self.readsExpire(after: rpc) { reads.removeAll() }
         return value
     }
 
     /// The methods whose answer changes what a read would say, so remembering a read across one of
     /// them would be a lie. Kept as a list because the alternative — a `forgetReads()` at every
     /// write's call site — is four places to forget.
-    private static func readsExpire(after method: String) -> Bool {
-        method == "profiles.configure" || method == "profiles.create" || method == "profiles.delete"
-            || method == "model.save_key" || method == "session.compress"
+    private static func readsExpire(after rpc: EngineRPC) -> Bool {
+        rpc == .profilesConfigure || rpc == .profilesCreate || rpc == .sessionCompress
     }
 
     /// One read call, shared with anyone else asking the same thing at the same moment.
@@ -1629,16 +1655,16 @@ public actor GatewayClient: GatewayClientProtocol {
     /// `freshFor` is the exception to "only dedupe": a catalogue that costs the host seconds and
     /// changes when the user changes a model is worth keeping for a couple of minutes. Everything
     /// else is forwarded once per distinct question and never served from an old answer.
-    private func performRead(_ method: String, params: JSONValue?, timeout: TimeInterval,
+    private func performRead(_ rpc: EngineRPC, params: JSONValue?, timeout: TimeInterval,
                              freshFor: TimeInterval = 0) async throws -> JSONValue? {
-        let key = ReadKey(method: method, params: params)
+        let key = ReadKey(method: rpc.rawValue, params: params)
         if let entry = reads[key] {
             if let inFlight = entry.task { return try await inFlight.value }
             if freshFor > 0, Date().timeIntervalSince(entry.at) < freshFor { return entry.value }
         }
         let task = Task<JSONValue?, Error> { [weak self] in
             guard let self else { throw GatewayError.notConnected }
-            return try await self.perform(method, params: params, timeout: timeout)
+            return try await self.perform(rpc, params: params, timeout: timeout)
         }
         reads[key] = ReadFlight(task: task, value: nil, at: Date())
         do {
@@ -1848,7 +1874,7 @@ public actor GatewayClient: GatewayClientProtocol {
     }
 
     private func eventReplay(session: SessionID, lastSeen: Int) async throws -> GatewayPayloadDecoder.EventReplay {
-        let result = try await perform("session.events.since",
+        let result = try await perform(.sessionEventsSince,
                                        params: .object(["session_id": .string(session),
                                                         "last_seen": .int(Int64(lastSeen))]),
                                        timeout: timeouts.call)
@@ -1920,7 +1946,7 @@ public actor GatewayClient: GatewayClientProtocol {
         guard pending.isEmpty, resumeFlights.isEmpty else { return }
         guard Date().timeIntervalSince(lastTrafficAt) >= Self.keepaliveInterval else { return }
         do {
-            _ = try await perform("ping", params: .object([:]), timeout: timeouts.call)
+            _ = try await perform(.ping, params: .object([:]), timeout: timeouts.call)
         } catch {
             // The socket could not carry a four-byte question: it is dead whatever the state box
             // still says. Hand it to the same path a transport failure takes, so the reconnect
@@ -1935,7 +1961,7 @@ public actor GatewayClient: GatewayClientProtocol {
         // A stored id is only resolvable inside its bot on a multiplexed gateway; omitting this is
         // "4007 session not found" even for a session the same socket created a second earlier.
         if let profile, !profile.isEmpty { params["profile"] = .string(profile) }
-        let result = try await perform("session.resume",
+        let result = try await perform(.sessionResume,
                                        params: .object(params),
                                        timeout: timeouts.sessionResume)
         return try GatewayPayloadDecoder.sessionResume(result, requestedID: id)

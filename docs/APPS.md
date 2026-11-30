@@ -179,6 +179,14 @@ so the app recognises it (`PairingAddress.isLegacyTicketBearer`), logs one line,
 instead of dialling it — reusing that ticket as a bearer is exactly the failure it looked like a
 success for one request.
 
+## One table for every route
+
+Which of a capability's two paths the app takes — the daemon's HTTP route or the engine's
+socket — is not decided per screen any more. `docs/APP_ROUTING.md` lists every capability with
+its host route, the engine RPC it used to be, and whether a host with no engine can serve it; the
+table itself is `HostRoute` in `Sources/DuneKit/HostRoute.swift`, and adding a capability there is
+what makes it routable.
+
 ## The model pill
 
 On its own row under the message field, both apps show one pill: the bot's `provider/model` and how full

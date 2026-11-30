@@ -1,0 +1,352 @@
+import Foundation
+
+// MARK: - The wire name
+
+/// One JSON-RPC method name this client can put on the engine's socket.
+///
+/// Constructible only inside this file (`fileprivate init`), which is the whole point: the wire
+/// names live in the table below and nowhere else, so a call site cannot invent one. That is what
+/// makes `grep 'perform("'` a complete answer to "is any engine route still ad-hoc?" — after this
+/// file, there is nothing left to grep for.
+public struct EngineRPC: Hashable, Sendable, CustomStringConvertible {
+    public let rawValue: String
+
+    fileprivate init(_ raw: String) { self.rawValue = raw }
+
+    public var description: String { rawValue }
+}
+
+// MARK: - What the app can ask for
+
+/// Every capability the shells use, in one place, with the two ways to reach it.
+///
+/// The apps grew up on the engine's socket and then learned the daemon's HTTP routes one report at
+/// a time — `profiles.list` here, `session.interrupt` there — so "which path does this feature
+/// take, and what happens on a host with no engine?" had as many answers as there were files. This
+/// table is the one answer:
+///
+/// * `hostRoute` — the daemon route that serves the capability, if one exists (`duned/src/main.rs`
+///   is the authority for the strings; `docs/APP_ROUTING.md` repeats them for readers).
+/// * `engineRPC` — the engine method the app used before there was a host route.
+/// * `support` — whether the capability works on a host whose roster said `harness: true` and whose
+///   engine route was refused.
+///
+/// A new capability is added here first: one case, three switch arms (`hostRoute`, `engineRPC`,
+/// `support`) and one line in `docs/APP_ROUTING.md`. Swift's exhaustiveness check is what makes
+/// "one place" true — a case without an arm does not compile.
+public enum HostRoute: String, CaseIterable, Sendable {
+    // The bot list and its lifecycle.
+    case botsList
+    case botCreate
+    case botEdit
+    case botDelete
+
+    // One bot's conversation.
+    case transcript
+    case send
+    case cancel
+    case answer
+    case attach
+
+    // What a bot remembers.
+    case memoryRead
+    case memoryWrite
+
+    // The host's own logins for its drivers.
+    case providers
+    case credentials
+
+    // The engine's sessions — the list every bot surface is built on, and the lifecycle verbs
+    // that only an engine can carry out.
+    case sessionsList
+    case sessionCreate
+    case sessionArchive
+    case sessionClose
+    case sessionTitle
+    case sessionSteer
+    case sessionCompress
+    case sessionHidden
+
+    // A bot's own features.
+    case skillsManage
+
+    // The handshake.
+    case capabilities
+}
+
+// MARK: - Support
+
+public extension HostRoute {
+
+    /// How a host serves this capability.
+    ///
+    /// The three states are the owner's words, and each one has a *behaviour*, not just a label:
+    /// a `.host` route is used, an `.engineOnly` capability keeps its control (disabled, with the
+    /// reason) on a host that has no engine, and an `unsupportedOnEngineFreeHost` capability is not
+    /// shown there at all — it is not a degraded version of anything, it is a different model of
+    /// what a conversation is.
+    enum Support: String, CaseIterable, Sendable {
+        /// The daemon serves it over HTTP. Preferred for any bot the daemon owns, and the only
+        /// route on a host with no engine.
+        case host
+        /// Only the engine can do it. No host route exists or is planned; on a host with no engine
+        /// the control stays visible and disabled, saying why.
+        case engineOnly
+        /// Only the engine can do it, and it makes no sense on a host with no engine (a second
+        /// conversation, an archive, a compaction of a transcript the daemon owns). Hidden there.
+        case unsupportedOnEngineFreeHost
+    }
+
+    /// Which host this app is pointed at, as far as routing is concerned.
+    enum HostKind: String, CaseIterable, Sendable {
+        /// An engine answered this host's relay socket: every route is available.
+        case withEngine
+        /// The daemon alone: `GET /v1/bots` said `harness: true` and an engine route was refused.
+        case engineFree
+    }
+
+    /// Where a call goes, decided in one place.
+    enum Path: Equatable, Sendable {
+        /// The daemon's HTTP route (the string is the table's own `hostRoute`).
+        case host(String)
+        /// The engine's socket, under the table's own wire name.
+        case engine(EngineRPC)
+        /// Neither: the host cannot serve this, and the caller must say so instead of dialling.
+        case unavailable(String)
+    }
+
+    /// How a shell presents the control for this capability.
+    enum Presentation: Equatable, Sendable {
+        case available
+        /// Offered, greyed out, with this sentence as its explanation.
+        case disabled(reason: String)
+        /// Not offered at all.
+        case hidden
+    }
+}
+
+// MARK: - The table
+
+public extension HostRoute {
+
+    /// The daemon route that serves this capability, or `nil` when only the engine can.
+    ///
+    /// The strings are the daemon's own (`duned/src/main.rs`); `Tests/test_engine_routes.py`
+    /// asserts each one against the router so this table cannot drift from the host it describes.
+    var hostRoute: String? {
+        switch self {
+        case .botsList: return "GET /v1/bots"
+        case .botCreate: return "POST /v1/bots"
+        case .botEdit: return "PATCH /v1/bots/{bot}"
+        case .botDelete: return "DELETE /v1/bots/{bot}"
+        case .transcript: return "GET /v1/bots/{bot}/messages"
+        case .send: return "POST /v1/bots/{bot}/messages"
+        case .cancel: return "POST /v1/bots/{bot}/messages/{turn}/cancel"
+        case .answer: return "POST /v1/bots/{bot}/messages/{turn}/answer"
+        case .attach: return "POST /v1/bots/{bot}/attachments"
+        case .memoryRead: return "GET /v1/bots/{bot}/memory"
+        case .memoryWrite: return "PUT /v1/bots/{bot}/memory/{name}"
+        case .providers: return "GET /v1/harness/providers"
+        case .credentials: return "POST /v1/harness/{driver}/credentials"
+        case .sessionsList: return "GET /v1/bots/{bot}/messages"
+        case .sessionCreate, .sessionArchive, .sessionClose, .sessionTitle,
+             .sessionSteer, .sessionCompress, .sessionHidden,
+             .skillsManage, .capabilities:
+            // Every one of these is the engine's own session/profile machinery. The daemon stores
+            // one transcript per bot and serves it whole; it has no verb for "another session",
+            // "archive this one" or "compact it", and inventing one here would be a route that
+            // quietly did something else.
+            return nil
+        }
+    }
+
+    /// The engine method this capability used before there was a host route.
+    ///
+    /// `nil` where the engine's answer is not an RPC at all (`answer` is the JSON-RPC *response*
+    /// the app sends, `memoryRead`/`memoryWrite`/`providers`/`credentials`/`botDelete` were always
+    /// the bridge's HTTP routes).
+    var engineRPC: EngineRPC? {
+        switch self {
+        case .botsList: return .profilesList
+        case .botCreate: return .profilesCreate
+        case .botEdit: return .profilesConfigure
+        case .botDelete: return nil
+        case .transcript: return .sessionResume
+        case .send: return .promptSubmit
+        case .cancel: return .sessionInterrupt
+        case .answer: return nil
+        case .attach: return .fileAttach
+        case .memoryRead, .memoryWrite, .providers, .credentials: return nil
+        case .sessionsList: return .sessionList
+        case .sessionCreate: return .sessionCreate
+        case .sessionArchive: return .sessionArchive
+        case .sessionClose: return .sessionClose
+        case .sessionTitle: return .sessionTitle
+        case .sessionSteer: return .sessionSteer
+        case .sessionCompress: return .sessionCompress
+        case .sessionHidden: return .sessionSetHidden
+        case .skillsManage: return .skillsManage
+        case .capabilities: return .clientCapabilities
+        }
+    }
+
+    /// Every wire name this capability can speak — one for almost all of them.
+    ///
+    /// A transcript is read by two engine methods (`session.resume` carries it whole,
+    /// `session.history` pages it) and an attachment is two (`file.attach` for a staged file,
+    /// `image.attach_bytes` for a picture), so the table records the whole set and
+    /// `Tests/test_engine_routes.py` checks it against the adapter's call sites.
+    var engineRPCs: [EngineRPC] {
+        switch self {
+        case .transcript: return [.sessionResume, .sessionHistory]
+        case .attach: return [.fileAttach, .imageAttachBytes]
+        default: return engineRPC.map { [$0] } ?? []
+        }
+    }
+
+    /// Whether a person can operate this from a control in the UI (as opposed to plumbing the app
+    /// runs on its own: the handshake, a hidden flag, a steer the composer never sends).
+    var isUserControl: Bool {
+        switch self {
+        case .botsList, .botCreate, .botEdit, .botDelete: return true
+        case .transcript, .send, .cancel, .answer, .attach: return true
+        case .memoryRead, .memoryWrite, .providers, .credentials: return true
+        case .sessionsList: return true
+        case .sessionCreate, .sessionCompress: return true
+        case .sessionArchive, .sessionClose, .sessionTitle, .sessionSteer: return false
+        case .sessionHidden: return false
+        case .skillsManage: return true
+        case .capabilities: return false
+        }
+    }
+
+    var support: Support {
+        switch self {
+        case .botsList, .botCreate, .botEdit, .botDelete,
+             .transcript, .send, .cancel, .answer, .attach,
+             .memoryRead, .memoryWrite, .providers, .credentials,
+             .sessionsList:
+            return .host
+        case .skillsManage, .sessionSteer, .sessionClose, .sessionHidden, .capabilities:
+            // Worth offering on a host that has an engine, and worth explaining on one that does
+            // not: a bot's skill index is a profile file the engine reads.
+            return .engineOnly
+        case .sessionCreate, .sessionArchive, .sessionTitle, .sessionCompress:
+            // A host with no engine stores exactly one transcript per bot and serves it whole.
+            // "New conversation", "archive", "rename", "compact" are not slower there — they are
+            // the wrong shape, so the app does not offer them.
+            return .unsupportedOnEngineFreeHost
+        }
+    }
+
+    /// One short sentence for a control this host cannot serve. Shown as the disabled item's text.
+    var reason: String {
+        switch self {
+        case .sessionCreate, .sessionArchive, .sessionTitle, .sessionCompress:
+            return "This host has no agent engine — it keeps one conversation per bot."
+        case .skillsManage:
+            return "A bot's skills live in the agent engine, and this host has none."
+        case .sessionSteer:
+            return "Steering needs the agent engine."
+        case .sessionClose, .sessionHidden, .capabilities:
+            return "This needs the agent engine."
+        default:
+            return "This host cannot serve that."
+        }
+    }
+
+    /// Where a call to this capability goes, given how the host and the bot are served.
+    ///
+    /// - Parameters:
+    ///   - engine: `.engineFree` for a host whose roster said `harness: true` and whose engine
+    ///     route was refused.
+    ///   - engineServed: whether *this bot* is the engine's (a profile) rather than the daemon's
+    ///     (a harness binding). A host-capability with no engine RPC is the bridge's either way.
+    func path(on engine: HostKind, engineServed: Bool) -> Path {
+        switch support {
+        case .host:
+            guard let route = hostRoute else { return .unavailable(reason) }
+            // The host route is the daemon's; it answers for a harness bot on any host, and for
+            // every bot on a host with no engine. An engine bot keeps the engine's own path for
+            // the capabilities that write profile state — the daemon's PATCH edits a binding, and
+            // an engine bot has none.
+            if engineServed, let rpc = engineRPC { return .engine(rpc) }
+            return .host(route)
+        case .engineOnly, .unsupportedOnEngineFreeHost:
+            guard engine == .withEngine, let rpc = engineRPC else {
+                return .unavailable(reason)
+            }
+            return .engine(rpc)
+        }
+    }
+
+    /// How a shell draws the control for this capability.
+    func presentation(on engine: HostKind) -> Presentation {
+        switch support {
+        case .host:
+            return .available
+        case .engineOnly:
+            guard engine == .engineFree else { return .available }
+            // A control that exists but cannot work here says so; plumbing the app runs on its own
+            // is simply not drawn (there is nothing for a person to press).
+            return isUserControl ? .disabled(reason: reason) : .hidden
+        case .unsupportedOnEngineFreeHost:
+            guard engine == .engineFree else { return .available }
+            // Hidden rather than disabled: the feature is not unavailable here, it is the wrong
+            // model for a host that keeps one conversation per bot.
+            return .hidden
+        }
+    }
+}
+
+// MARK: - The wire names the table knows
+
+public extension EngineRPC {
+    static let ping = EngineRPC("ping")
+    static let profilesList = EngineRPC("profiles.list")
+    static let profilesCreate = EngineRPC("profiles.create")
+    static let profilesConfigure = EngineRPC("profiles.configure")
+    static let profilesDescribe = EngineRPC("profiles.describe")
+    static let sessionList = EngineRPC("session.list")
+    static let sessionActiveList = EngineRPC("session.active_list")
+    static let sessionResume = EngineRPC("session.resume")
+    static let sessionHistory = EngineRPC("session.history")
+    static let sessionEventsSince = EngineRPC("session.events.since")
+    static let sessionCreate = EngineRPC("session.create")
+    static let sessionArchive = EngineRPC("session.archive")
+    static let sessionClose = EngineRPC("session.close")
+    static let sessionTitle = EngineRPC("session.title")
+    static let sessionSteer = EngineRPC("session.steer")
+    static let sessionInterrupt = EngineRPC("session.interrupt")
+    static let sessionCompress = EngineRPC("session.compress")
+    static let sessionSetHidden = EngineRPC("session.set_hidden")
+    static let promptSubmit = EngineRPC("prompt.submit")
+    static let fileAttach = EngineRPC("file.attach")
+    static let imageAttachBytes = EngineRPC("image.attach_bytes")
+    static let modelOptions = EngineRPC("model.options")
+    static let skillsManage = EngineRPC("skills.manage")
+    static let clientCapabilities = EngineRPC("client.capabilities")
+}
+
+// MARK: - Refusing, in words
+
+/// A capability this host cannot serve.
+///
+/// Thrown instead of letting a call reach a socket that is not there, because the two failures read
+/// differently to a person: "not connected" over a host that answered every request until this one
+/// is the bug the routing table exists to end. Anything drawing this says the host's own sentence.
+public struct HostRouteRefusal: Error, Equatable, LocalizedError, Sendable {
+    public let route: HostRoute
+
+    public init(_ route: HostRoute) {
+        self.route = route
+    }
+
+    public var message: String {
+        // `unavailable` on either kind means the same thing to a reader: this capability has no
+        // route on this host.
+        route.reason
+    }
+
+    public var errorDescription: String? { message }
+}

@@ -118,7 +118,7 @@ class TheCount(unittest.TestCase):
         body = function_body(actor, "public func botChatRow(profile: String)")
         self.assertIn('"title": .string(CanonicalBotChat.title)', body)
         self.assertIn('"limit": .int(1)', body)
-        self.assertIn('perform("session.list"', body)
+        self.assertIn("perform(.sessionList", body)
 
     def test_the_display_count_matches_the_rows_the_transcript_paints(self):
         """The query the ceiling trusts, checked against a chat this test builds itself.

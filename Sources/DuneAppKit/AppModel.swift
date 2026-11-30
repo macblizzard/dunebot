@@ -1044,6 +1044,74 @@ public final class AppModel: ObservableObject {
         return harnessRoster.contains { $0.id == bot }
     }
 
+    // MARK: - Which route a capability takes
+
+    /// The host, as `HostRoute` sees it.
+    ///
+    /// `.unknown` reads as `.withEngine`: the engine's answer is not in yet, the socket dial is
+    /// still in flight, and `GatewayClient` parks a call made during a reconnect instead of failing
+    /// it — so guessing "no engine" here would take away features from a host that has one.
+    public var hostKind: HostRoute.HostKind {
+        enginePresence == .absent ? .engineFree : .withEngine
+    }
+
+    /// Whether the engine (rather than the daemon's harness routes) answers for this bot.
+    ///
+    /// The per-bot half of the routing decision: a host route serves a bot the daemon owns, and a
+    /// bot whose profile the engine holds keeps the engine's own path.
+    private func engineServes(_ bot: BotID?) -> Bool {
+        guard enginePresence != .absent else { return false }
+        guard let bot else { return true }
+        return !harnessOwns(bot)
+    }
+
+    /// Where a call for `route` goes, for this host and this bot.
+    ///
+    /// The one decision function. Every engine call site asks it (directly, or through
+    /// `requireRoute`) rather than testing `harnessOwns` or `enginePresence` itself, so a route
+    /// added to `HostRoute` is answered for by the table and nothing else has to learn about it.
+    public func path(for route: HostRoute, bot: BotID? = nil) -> HostRoute.Path {
+        route.path(on: hostKind, engineServed: engineServes(bot ?? selectedBotID))
+    }
+
+    /// Where a *bot-less* question goes: the roster, a create, the host's own driver logins.
+    ///
+    /// No bot is being addressed, so "is this bot the engine's?" has no meaning; what decides is the
+    /// host. On a host with an engine the engine still answers (`profiles.create`), because that is
+    /// the bot shape such a host has.
+    public func hostPath(for route: HostRoute) -> HostRoute.Path {
+        route.path(on: hostKind, engineServed: hostKind == .withEngine)
+    }
+
+    /// Whether `route` can be used right now, for the selected bot.
+    ///
+    /// The shells gate controls on this; `requireRoute` is the same question asked by a call site
+    /// that is about to make the call anyway.
+    public func isAvailable(_ route: HostRoute, bot: BotID? = nil) -> Bool {
+        if case .unavailable = path(for: route, bot: bot) { return false }
+        return true
+    }
+
+    /// How a shell should draw the control for `route` on this host.
+    public func presentation(of route: HostRoute) -> HostRoute.Presentation {
+        route.presentation(on: hostKind)
+    }
+
+    /// One short sentence for a capability this host cannot serve, or `nil` when it can.
+    public func unavailableReason(_ route: HostRoute) -> String? {
+        if case .unavailable(let reason) = path(for: route) { return reason }
+        return nil
+    }
+
+    /// Refuse before dialling: the typed error a route with no path throws.
+    ///
+    /// `HostRouteRefusal` rather than `notConnected`, because the two read differently to a person:
+    /// "the connection dropped" over a host that answered every other request is the bug the
+    /// routing table exists to end.
+    private func requireRoute(_ route: HostRoute, bot: BotID? = nil) throws {
+        if case .unavailable = path(for: route, bot: bot) { throw HostRouteRefusal(route) }
+    }
+
     /// The frame feed from `botEvents`, consumed for as long as this model lives.
     private var harnessEventTask: Task<Void, Never>?
 
@@ -3871,7 +3939,9 @@ public final class AppModel: ObservableObject {
         if (daemonBot || enginePresence == .absent), botEvents == nil {
             throw BotEventsError.notHarnessBacked
         }
-        guard let bot = selectedBotID, harnessOwns(bot), let events = botEvents else {
+        // The table's answer, not a second opinion (`HostRoute.send`).
+        guard let bot = selectedBotID, case .host = path(for: .send, bot: bot),
+              let events = botEvents else {
             return try await client.submit(session: sid, text: text)
         }
         // Subscribe **before** the prompt. The daemon publishes a turn's frames to whoever is
@@ -4162,10 +4232,12 @@ public final class AppModel: ObservableObject {
     /// The list is reloaded *before* selecting so the new row exists in the sidebar by the
     /// time the conversation pane switches to it.
     public func newSession(model: String? = nil, provider: String? = nil) async {
-        // A harness bot has one conversation, stored by the host. `session.create` is the engine's,
-        // and minting a second chat would be a conversation nothing can ever fill.
-        if let bot = selectedBotID, harnessOwns(bot) {
-            lastSendError = "This bot has one conversation — there is nothing to create."
+        // A capability this host cannot serve says so before anything is dialled. On a host with
+        // no engine (and for a harness bot on any host) `session.create` is not slow or missing —
+        // it is the wrong model: one bot is one conversation, stored by the daemon.
+        if case .unavailable(let why) = path(for: .sessionCreate, bot: selectedBotID) {
+            lastSendError = why
+            announceNote(why)
             return
         }
         sessionsLoading = true
@@ -4904,6 +4976,13 @@ public final class AppModel: ObservableObject {
 
     public func resetConversation() async {
         guard let bot = selectedBotID else { return }
+        // Reset is `session.archive` + `session.title` + `session.create` — three engine verbs. A
+        // host that keeps one stored conversation per bot cannot retire and re-mint it, so the verb
+        // is not offered there (`HostRoute` marks all three `.unsupportedOnEngineFreeHost`).
+        if case .unavailable(let why) = path(for: .sessionCreate, bot: bot) {
+            announceNote(why)
+            return
+        }
         let retired = Self.defaults.string(forKey: Self.endlessKey(bot))
         resetEndlessSession(for: bot)
         // Retire on the host *before* opening again: an archived Bot Chat stops being the canonical
@@ -5334,6 +5413,14 @@ public final class AppModel: ObservableObject {
     /// transcript to whatever the host decided to keep.
     public func compressNow() async {
         guard !isCompressing else { return }
+        // `session.compress` is the engine's verb on the engine's transcript. A host with no engine
+        // stores the conversation whole and has no compaction to ask for, so the control is not
+        // offered (`HostRoute.sessionCompress` → `.hidden`) and a stray call says why instead of
+        // opening a socket that is not there.
+        if case .unavailable(let why) = path(for: .sessionCompress) {
+            announceNote(why)
+            return
+        }
         // Set the guard before the first await. The old order left a window where a second tap —
         // a double-click, or a retry while the first was still opening the session — saw
         // `isCompressing == false` again and started a second compaction on the same conversation.
@@ -6555,6 +6642,15 @@ public final class AppModel: ObservableObject {
     @discardableResult
     public func configureModel(botID: String, model: String, provider: String,
                                confirm: Bool) async throws -> ProfileModelChange {
+        // A bot the daemon owns has no profile: its model is the `model` key in its binding, and
+        // `PATCH /v1/bots/{bot}` is the route that writes it (`HostRoute.botEdit`).
+        if case .host = path(for: .botEdit, bot: botID) {
+            try await client.editBot(botID, persona: nil, model: model, driver: nil)
+            if botID == selectedBotID { await loadModelLabel() }
+            // The daemon has no expensive-model confirmation: it stores the pin and the next turn
+            // either runs or the driver's own login says no.
+            return .applied(model: model, provider: provider)
+        }
         let change = try await client.configureModel(profile: botID, model: model,
                                                       provider: provider, confirm: confirm)
         if case .applied = change, botID == selectedBotID {
@@ -6570,7 +6666,13 @@ public final class AppModel: ObservableObject {
     /// which is also what makes the text sync to other devices.
     public func configureDescription(botID: String, description: String) async throws {
         let text = description.trimmingCharacters(in: .whitespacesAndNewlines)
-        try await client.configureDescription(profile: botID, description: text)
+        // The daemon calls it a persona and stores it in the bot's binding; the engine calls it a
+        // description on the profile. One capability, two routes (`HostRoute.botEdit`).
+        if case .host = path(for: .botEdit, bot: botID) {
+            try await client.editBot(botID, persona: text, model: nil, driver: nil)
+        } else {
+            try await client.configureDescription(profile: botID, description: text)
+        }
         if let index = bots.firstIndex(where: { $0.id == botID }) {
             bots[index] = bots[index].withDescription(text)
         }
@@ -6597,11 +6699,26 @@ public final class AppModel: ObservableObject {
     public func addBot(name: String, description: String, soul: String) async throws -> String {
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedDescription = description.trimmingCharacters(in: .whitespacesAndNewlines)
-        let created = try await client.createProfile(
-            name: trimmedName.lowercased().replacingOccurrences(of: " ", with: "-"),
-            description: trimmedDescription.isEmpty ? nil : trimmedDescription,
-            soul: soul.isEmpty ? nil : soul
-        )
+        let id = trimmedName.lowercased().replacingOccurrences(of: " ", with: "-")
+        // There is no bot yet, so this is a host-level question, not a per-bot one:
+        // `HostRoute.botCreate` sends it to `POST /v1/bots` on a host with no engine (the only way
+        // such a host can gain a bot) and to `profiles.create` where an engine still mints profiles.
+        let created: String
+        switch hostPath(for: .botCreate) {
+        case .host:
+            created = try await client.createBot(
+                name: id,
+                persona: trimmedDescription.isEmpty ? nil : trimmedDescription,
+                driver: nil,
+                model: nil
+            )
+        case .engine, .unavailable:
+            created = try await client.createProfile(
+                name: id,
+                description: trimmedDescription.isEmpty ? nil : trimmedDescription,
+                soul: soul.isEmpty ? nil : soul
+            )
+        }
         await loadBots()
         await refreshDisabledBots()
         return created
@@ -6636,8 +6753,14 @@ public final class AppModel: ObservableObject {
     }
 
     /// Every skill this host offers this bot, flattened — what the Skills panel lists.
+    ///
+    /// `skills.manage` is the engine's: a skill is a file in a profile the engine reads. A host with
+    /// no engine has none, so the panel says so (`HostRoute.skillsManage` is `.engineOnly`, and its
+    /// presentation there is a disabled control with this sentence) rather than the list coming back
+    /// as "no skills" over a bot that has dozens.
     public func availableSkills(_ profile: String) async throws -> [String] {
-        try await client.availableSkills(profile: profile)
+        try requireRoute(.skillsManage, bot: profile)
+        return try await client.availableSkills(profile: profile)
     }
 
     /// Turn one skill on or off for a bot.

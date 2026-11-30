@@ -78,17 +78,24 @@ struct MacBotPanel: View {
                     }
 
                     panel {
-                        // The verb keeps its row while it runs: a row that vanishes mid-compaction
-                        // reads as "it never started", and the host takes 74–163 s on a real run.
-                        row(model.isCompressing ? "Compacting…" : "Compact conversation",
-                            icon: model.isCompressing ? "hourglass" : "rectangle.compress.vertical",
-                            detail: model.isCompressing ? "working" : nil,
-                            detailTone: Tokens.textDim,
-                            isBusy: model.isCompressing,
-                            isDisabled: !model.canActOnConversation || model.isCompressing) {
-                            Task { await model.compressNow() }
+                        // `session.compress` is the engine's verb on the engine's transcript. A
+                        // host with no engine compaction has nothing to press: the row is not
+                        // drawn there at all (`HostRoute.sessionCompress` is
+                        // `.unsupportedOnEngineFreeHost`), rather than sitting disabled forever.
+                        if model.isAvailable(.sessionCompress) {
+                            // The verb keeps its row while it runs: a row that vanishes
+                            // mid-compaction reads as "it never started", and the host takes
+                            // 74–163 s on a real run.
+                            row(model.isCompressing ? "Compacting…" : "Compact conversation",
+                                icon: model.isCompressing ? "hourglass" : "rectangle.compress.vertical",
+                                detail: model.isCompressing ? "working" : nil,
+                                detailTone: Tokens.textDim,
+                                isBusy: model.isCompressing,
+                                isDisabled: !model.canActOnConversation || model.isCompressing) {
+                                Task { await model.compressNow() }
+                            }
+                            rowDivider
                         }
-                        rowDivider
                         row("Mark all as read", icon: "checkmark.circle",
                             isDisabled: !model.hasAnyUnread) {
                             model.markAllRead()

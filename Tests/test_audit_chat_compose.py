@@ -106,9 +106,15 @@ class BareSlashCommandTests(unittest.TestCase):
         self.assertIn("nativeActions?.contains(exact.action) ?? true", send_body)
 
     def test_both_shells_declare_exactly_what_runCommand_answers(self) -> None:
-        self.assertIn("nativeActions: [.help, .newSession, .resetConversation, .compact,\n"
-                      "                                     .model, .reasoning]", MAC_BAR)
-        self.assertIn("nativeActions: [.help, .newSession, .resetConversation, .compact]", PHONE)
+        # Both shells declare the same native set, and both ask the routing table which of those
+        # verbs this host can actually serve (`HostCommandGate`): a host with no engine keeps one
+        # conversation per bot, so `/new`, `/reset` and `/compact` are not offered there.
+        self.assertIn("HostCommandGate.allowed([.help, .newSession, .resetConversation,", MAC_BAR)
+        self.assertIn(".compact, .model, .reasoning],", MAC_BAR)
+        self.assertIn("presentation: model.presentation)", MAC_BAR)
+        self.assertIn("HostCommandGate.allowed([.help, .newSession, .resetConversation,", PHONE)
+        self.assertIn(".compact],", PHONE)
+        self.assertIn("presentation: model.presentation)", PHONE)
 
 
 class PagedHalfDeleteTests(unittest.TestCase):

@@ -179,8 +179,13 @@ class QuickLookOnTheMac(unittest.TestCase):
 
 class NothingWasRegressed(unittest.TestCase):
     def test_images_still_travel_the_way_they_did(self) -> None:
-        self.assertIn('"image.attach_bytes"', ATTACH_RPC)
-        self.assertIn('"file.attach"', ATTACH_RPC)
+        # The wire names live in the routing table now (`HostRoute.attach`); the adapter sends
+        # them by token, so an attachment cannot be spelled differently in two places.
+        self.assertIn("EngineRPC.imageAttachBytes", ATTACH_RPC)
+        self.assertIn("EngineRPC.fileAttach", ATTACH_RPC)
+        table = read(KIT / "HostRoute.swift")
+        self.assertIn('static let imageAttachBytes = EngineRPC("image.attach_bytes")', table)
+        self.assertIn('static let fileAttach = EngineRPC("file.attach")', table)
         # The send still caches the host's reply the same way, only keyed by the reference's
         # fingerprint now (`AttachmentLocation.cacheKey`, see test_attachment_references.py).
         model = read(KIT / ".." / "DuneAppKit" / "AppModel.swift")
@@ -188,7 +193,7 @@ class NothingWasRegressed(unittest.TestCase):
         self.assertIn("AttachmentLocation.reference(profile: sendProfile, path: $0)", model)
 
     def test_the_phone_still_sends_a_file_as_a_data_url_over_the_same_rpc(self) -> None:
-        self.assertIn('return ("file.attach"', PAYLOAD)
+        self.assertIn("return (EngineRPC.fileAttach.rawValue", PAYLOAD)
         self.assertIn('"data:application/octet-stream;base64,"', PAYLOAD)
 
     def test_nothing_writes_a_selected_file_into_the_repository(self) -> None:

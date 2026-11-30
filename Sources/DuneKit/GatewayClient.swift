@@ -483,7 +483,25 @@ public protocol GatewayClientProtocol: AnyObject, Sendable {
 
     /// Create a bot (`profiles.create`) — the one gateway call that writes a new profile: its name,
     /// its description and its SOUL.md. Returns the name the host actually created.
+    ///
+    /// The engine's route. A host with no engine serves the same capability at `POST /v1/bots`
+    /// (`HostRoute.botCreate`), which is `createBot` below.
     func createProfile(name: String, description: String?, soul: String?) async throws -> String
+
+    /// `POST /v1/bots` — create a bot on a host that has no engine profiles.
+    ///
+    /// `persona` is what the daemon writes into the bot's binding file (the engine calls the same
+    /// text a description/SOUL); `driver` and `model` are the harness driver and the model it was
+    /// pinned to. Returns the id the host created. Defaulted to a refusal, so a client with no
+    /// bridge cannot report a bot that does not exist.
+    func createBot(name: String, persona: String?, driver: String?, model: String?) async throws -> String
+
+    /// `PATCH /v1/bots/{bot}` — edit a bot the daemon owns: persona, model, driver.
+    ///
+    /// `nil` means "leave it alone", which is why every field is optional: the daemon reads an
+    /// absent key as no change and an explicit `null` as "clear it". The engine's equivalent is the
+    /// section-limited `profiles.configure`.
+    func editBot(_ profile: String, persona: String?, model: String?, driver: String?) async throws
 
     /// Everything the bot editor needs for one bot (`profiles.describe`): the SOUL text, the
     /// description the host stores, and the model pin.
@@ -586,6 +604,18 @@ extension GatewayClientProtocol {
     public func deleteBot(_ profile: String) async throws { throw BotAdminUnavailable() }
     public func setBotEnabled(_ profile: String, enabled: Bool) async throws { throw BotAdminUnavailable() }
     public func disabledBots() async throws -> Set<String> { [] }
+
+    /// A client with no bridge cannot create a bot the daemon would own: failing loudly beats
+    /// opening a conversation with a bot that was never written.
+    public func createBot(name: String, persona: String?, driver: String?, model: String?) async throws -> String {
+        _ = (name, persona, driver, model)
+        throw BotAdminUnavailable()
+    }
+
+    public func editBot(_ profile: String, persona: String?, model: String?, driver: String?) async throws {
+        _ = (profile, persona, model, driver)
+        throw BotAdminUnavailable()
+    }
 
     /// A client with no bridge has no schedule to read: failing loudly beats an empty list over a
     /// bot that runs every night.
