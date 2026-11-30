@@ -1,3 +1,4 @@
+import DuneKit
 import Foundation
 
 // MARK: - Paired host
@@ -28,7 +29,7 @@ struct PairedHost: Codable, Equatable, Identifiable {
         var protocolVersion: Int
     }
 
-    let deviceID: String
+    var deviceID: String
     var deviceName: String
     /// Display host, e.g. `dune.example.ts.net` — never includes a scheme.
     var host: String
