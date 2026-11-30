@@ -85,8 +85,8 @@ struct MacDeviceService {
             MacPairedDevice(deviceID: row.sessionID,
                             name: row.name,
                             platform: row.paired ? "paired device" : "account sign-in",
-                            createdAt: row.createdAt?.timeIntervalSince1970,
-                            lastSeenAt: row.lastUsedAt?.timeIntervalSince1970,
+                            createdAt: row.createdAt,
+                            lastSeenAt: row.lastUsedAt,
                             revoked: row.revokedAt != nil || !row.live)
         }
     }

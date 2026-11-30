@@ -41,7 +41,7 @@ struct AccountSignInSheet: View {
                 VStack(alignment: .leading, spacing: 14) {
                     rememberedHosts
                     fields
-                    footnote
+                    Text(footnote)
                     if let message = errorText ?? store.signInNotice {
                         errorRow(message)
                     }
