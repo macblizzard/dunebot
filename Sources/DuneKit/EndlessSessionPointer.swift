@@ -249,6 +249,16 @@ public protocol BotSessionPointerStore: Sendable {
     func renameIntegration(slug: String, accountID: String, alias: String) async throws
     /// `POST /v1/integrations/{slug}/disconnect`
     func disconnectIntegration(slug: String, accountID: String?) async throws
+    /// `GET /v1/integrations/{name}` — the integration's own key, as a mask and its source.
+    ///
+    /// `name` is `composio` or `tailscale`; these are host-level keys, not per-bot and not
+    /// per-service, so the path carries no bot.
+    func integrationKey(_ name: String) async throws -> IntegrationKeyState
+    /// `POST /v1/integrations/{name}` — store a key. The value travels in this body and nowhere
+    /// else, and the answer is the mask, never the value.
+    func setIntegrationKey(_ name: String, key: String) async throws -> IntegrationKeyState
+    /// `DELETE /v1/integrations/{name}` — remove the stored key (an env key is untouched).
+    func deleteIntegrationKey(_ name: String) async throws -> IntegrationKeyState
 
     /// `GET /v1/search?q=…` — findings inside every bot's conversation, newest first.
     func searchTranscripts(_ query: String, limit: Int, offset: Int) async throws -> BotSearchPage
@@ -435,6 +445,23 @@ public extension BotSessionPointerStore {
     }
 
     func disconnectIntegration(slug: String, accountID: String?) async throws {
+        throw BotAdminUnavailable()
+    }
+
+    // The two integration keys. A store that predates these routes must say so rather than answer
+    // "not set" — which would draw a save field over a key the host already holds.
+    func integrationKey(_ name: String) async throws -> IntegrationKeyState {
+        _ = name
+        throw BotAdminUnavailable()
+    }
+
+    func setIntegrationKey(_ name: String, key: String) async throws -> IntegrationKeyState {
+        _ = (name, key)
+        throw BotAdminUnavailable()
+    }
+
+    func deleteIntegrationKey(_ name: String) async throws -> IntegrationKeyState {
+        _ = name
         throw BotAdminUnavailable()
     }
 
@@ -796,7 +823,10 @@ enum Failure: Error, Equatable, LocalizedError {
             .appendingPathComponent("v1")
             .appendingPathComponent("bots")
             .appendingPathComponent(profile)
-        url = try Self.encoded(url, profile: profile)
+        // The bot is the **last** segment here, not `<profile>/<verb>`: `encoded` replaces the last
+        // two segments (it exists for `…/{profile}/purge`), so using it here built
+        // `PATCH /v1/{bot}/{bot}` — a route no host has, answered 404.
+        url = try Self.profileTail(url, profile: profile)
         var body: [String: Any] = [:]
         if let persona { body["persona"] = persona }
         if let model { body["model"] = model }
@@ -815,10 +845,25 @@ enum Failure: Error, Equatable, LocalizedError {
         guard let http = response as? HTTPURLResponse else { throw Failure.notHTTP }
         guard (200..<300).contains(http.statusCode) else {
             // The bot's own sentence: a `409` while a turn is running is worth showing, because the
-            // edit really did not apply.
-            throw BotEventsError.hostRefused(status: http.statusCode,
-                                             detail: Self.detail(from: data) ?? "")
+            // edit really did not apply. A 404 with no body is named by route and bot instead of
+            // arriving as a bare "the host refused the request (404)" that says neither.
+            throw BotEventsError.hostRefused(
+                status: http.statusCode,
+                detail: Self.refusal(method: "PATCH", path: "/v1/bots/\(profile)",
+                                     status: http.statusCode, detail: Self.detail(from: data)))
         }
+    }
+
+    /// The host's own sentence, prefixed with the route and the bot it was about.
+    ///
+    /// A refusal used to reach the owner as "the host refused the request (404)" — which names
+    /// neither the route nor the bot, so there was nothing to check and nothing to report. The
+    /// route here is the URL this client actually called, bot included.
+    static func refusal(method: String, path: String, status: Int, detail: String?) -> String {
+        let route = "\(method) \(path)"
+        let sentence = detail?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !sentence.isEmpty { return "\(route): \(sentence)" }
+        return "\(route) was refused (\(status)) — this host has no such route for this bot"
     }
 
     /// `POST /v1/bots/{profile}/state`.
@@ -1317,6 +1362,46 @@ enum Failure: Error, Equatable, LocalizedError {
         try IntegrationsState.from(try await bridgeGET("v1/integrations", timeout: 20))
     }
 
+    /// `GET /v1/integrations/{name}` — one integration key as the host sees it: a mask, the source
+    /// in force and the file it would be written to. No value, on any answer.
+    public func integrationKey(_ name: String) async throws -> IntegrationKeyState {
+        let clean = try Self.integrationName(name)
+        return try IntegrationKeyState.from(
+            try await bridgeGET("v1/integrations/\(clean)", timeout: 20))
+    }
+
+    /// `POST /v1/integrations/{name}` — store the key the owner typed.
+    ///
+    /// The body is `{"key": …}` and nothing else: not a URL, not a header, not a log line. The
+    /// answer is the host's mask and source, which is what the card redraws from.
+    public func setIntegrationKey(_ name: String, key: String) async throws -> IntegrationKeyState {
+        let clean = try Self.integrationName(name)
+        let value = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else {
+            throw Failure.rejected(status: 422, detail: "a key is required")
+        }
+        let data = try await bridgePOST("v1/integrations/\(clean)", body: ["key": value], timeout: 30)
+        return try IntegrationKeyState.from(data)
+    }
+
+    /// `DELETE /v1/integrations/{name}` — remove the stored key. An environment key is a different
+    /// layer and is left alone, which is why the answer's `source` may still say `environment`.
+    public func deleteIntegrationKey(_ name: String) async throws -> IntegrationKeyState {
+        let clean = try Self.integrationName(name)
+        return try IntegrationKeyState.from(
+            try await bridgeDELETE("v1/integrations/\(clean)", timeout: 20))
+    }
+
+    /// The two integration ids the host serves, or the refusal for anything else. The path is built
+    /// from this and the host validates it again — this is not the check, the route is.
+    private static func integrationName(_ name: String) throws -> String {
+        let clean = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard clean == "composio" || clean == "tailscale" else {
+            throw Failure.rejected(status: 422, detail: "this host has no such integration")
+        }
+        return clean
+    }
+
     /// `POST /v1/integrations/{slug}/connect`. Returns the hosted page the app opens in a browser.
     public func connectIntegration(slug: String, alias: String?) async throws -> String {
         let name = try Self.pathComponent(slug)
@@ -1457,7 +1542,28 @@ enum Failure: Error, Equatable, LocalizedError {
         return escaped
     }
 
-    /// Percent-encode the profile segment: the path is built from a name the user typed.
+    /// Replace the **last** path segment with the escaped bot name (`…/v1/bots/<bot>`, no verb).
+    ///
+    /// The sibling of `encoded`, which replaces the last *two* segments and so only fits a route
+    /// that ends in `<profile>/<verb>`. Using that one for `PATCH /v1/bots/{bot}` produced
+    /// `/v1/<bot>/<bot>` and a 404 the owner saw as "the host refused the request (404)".
+    private static func profileTail(_ url: URL, profile: String) throws -> URL {
+        guard let escaped = profile.addingPercentEncoding(withAllowedCharacters: URLPath.componentAllowed),
+              var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            throw Failure.noProfile
+        }
+        var parts = components.path
+            .split(separator: "/", omittingEmptySubsequences: false)
+            .map(String.init)
+        guard let last = parts.last, !last.isEmpty else { throw Failure.noProfile }
+        parts[parts.count - 1] = escaped
+        components.path = parts.joined(separator: "/")
+        guard let rebuilt = components.url else { throw Failure.noProfile }
+        return rebuilt
+    }
+
+    /// Percent-encode the profile segment of a `<profile>/<verb>` tail: the path is built from a
+    /// name the user typed, and this replaces the last **two** segments.
     private static func encoded(_ url: URL, profile: String) throws -> URL {
         guard let escaped = profile.addingPercentEncoding(withAllowedCharacters: URLPath.componentAllowed),
               var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else {

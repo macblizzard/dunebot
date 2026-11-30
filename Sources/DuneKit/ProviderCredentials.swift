@@ -62,6 +62,11 @@ public struct ProviderDriver: Sendable, Equatable, Identifiable {
     /// The CLI is installed on the host (`PATH`), so a save can be checked immediately.
     public let installed: Bool
     public let supported: Bool
+    /// Whether this driver queues a second prompt mid-turn (`Capabilities::session_steer` on the
+    /// host). The composer offers **Send as correction** only when this is true, and offers
+    /// **Cancel and send** — which works everywhere — when it is false. An older host does not send
+    /// the field; absent reads as `false`, the safe answer.
+    public let canSteer: Bool
     /// Where the file lives on the host. Not a secret; the operator's next question.
     public let path: String
     public let credentials: [ProviderCredential]
@@ -69,11 +74,13 @@ public struct ProviderDriver: Sendable, Equatable, Identifiable {
     public var id: String { driver }
 
     public init(driver: String, displayName: String, installed: Bool, supported: Bool,
-                path: String = "", credentials: [ProviderCredential] = []) {
+                canSteer: Bool = false, path: String = "",
+                credentials: [ProviderCredential] = []) {
         self.driver = driver
         self.displayName = displayName
         self.installed = installed
         self.supported = supported
+        self.canSteer = canSteer
         self.path = path
         self.credentials = credentials
     }
@@ -89,6 +96,7 @@ public struct ProviderDriver: Sendable, Equatable, Identifiable {
                               displayName: name,
                               installed: (row["installed"] as? Bool) ?? false,
                               supported: (row["supported"] as? Bool) ?? false,
+                              canSteer: (row["steer"] as? Bool) ?? false,
                               path: (row["path"] as? String) ?? "",
                               credentials: credentials)
     }

@@ -27,15 +27,48 @@ struct IntegrationsTab: View {
     @State private var keyFields: [IntegrationKeyField] = []
     @State private var keyValues: [String: String] = [:]
 
+    /// The two host-level keys this panel owns: what the host says about each, and what is being
+    /// typed into an unset one. The typed value is never stored here after a save — the host answers
+    /// with a mask, and the field is cleared.
+    @State private var keys: [String: IntegrationKeyState] = [:]
+    @State private var keyDrafts: [String: String] = [:]
+    @State private var keyBusy: String?
+    @State private var keyAnswer: String?
+
     private let columns = [GridItem(.adaptive(minimum: 232), spacing: 12)]
+
+    /// The two keys, in the order the cards draw them.
+    private struct KeyEntry: Identifiable {
+        let name: String
+        let title: String
+        let icon: String
+        let blurb: String
+        var id: String { name }
+    }
+
+    private static let keyEntries = [
+        KeyEntry(name: "composio", title: "Composio key", icon: "puzzlepiece.extension",
+                 blurb: "One project key for this host — it powers the services below (Gmail, "
+                      + "Calendar, Drive, Cloudflare, Vercel)."),
+        KeyEntry(name: "tailscale", title: "Tailscale API key", icon: "network",
+                 blurb: "Lets this host read and manage your tailnet's devices for the network "
+                      + "features that come later. Stored now; nothing uses it yet."),
+    ]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             header
 
+            // The two keys the app itself can set. Above the services because a missing Composio
+            // key is the reason they are all unavailable, and the fix belongs on this screen.
+            keyGrid
+
+            if let keyAnswer {
+                notice(keyAnswer)
+            }
+
             if let state, !state.configured {
-                notice("No Composio key on this host yet. Put one in /etc/dune/composio.key "
-                       + "or COMPOSIO_API_KEY, then press Refresh.")
+                notice("No Composio key on this host yet — add one above, then press Refresh.")
             }
 
             // The grid scrolls; the header and the footer stay put. Twelve services at this card height do
@@ -79,7 +112,10 @@ struct IntegrationsTab: View {
         }
         .padding(20)
         .frame(minWidth: 560, alignment: .leading)
-        .task { await refresh() }
+        .task {
+            await refresh()
+            await loadKeys()
+        }
         .sheet(item: $keyService) { service in
             keySheet(service)
         }
@@ -94,6 +130,126 @@ struct IntegrationsTab: View {
                 .font(.callout)
                 .foregroundStyle(Tokens.textMuted)
                 .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    // MARK: - The two keys
+
+    /// The two host-level keys, each a card: a secure field while unset, the host's mask and a
+    /// Remove once set. Nothing typed here is kept by the app — the host answers with a mask, and
+    /// that answer is what the card redraws from.
+    private var keyGrid: some View {
+        LazyVGrid(columns: columns, alignment: .leading, spacing: 12) {
+            ForEach(Self.keyEntries) { entry in
+                keyCard(entry)
+            }
+        }
+    }
+
+    private func keyCard(_ entry: KeyEntry) -> some View {
+        let state = keys[entry.name]
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: entry.icon)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Tokens.textSecondary)
+                Text(entry.title)
+                    .font(.body.weight(.medium))
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                if let state, state.configured {
+                    Text(state.mask ?? "••••")
+                        .font(Tokens.mono)
+                        .foregroundStyle(Tokens.textMuted)
+                }
+            }
+
+            Text(entry.blurb)
+                .font(.caption)
+                .foregroundStyle(Tokens.textMuted)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if let state, state.configured {
+                Text(state.sourceSentence)
+                    .font(.caption2)
+                    .foregroundStyle(Tokens.textMuted)
+                HStack(spacing: 8) {
+                    Text(state.path)
+                        .font(.caption2)
+                        .foregroundStyle(Tokens.textMuted)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer(minLength: 4)
+                    Button("Remove") { Task { await removeKey(entry) } }
+                        .buttonStyle(.link)
+                        .font(.caption2)
+                        .disabled(keyBusy != nil)
+                        .duneFocusQuiet()
+                }
+            } else {
+                SecureField("Paste the key", text: Binding(
+                    get: { keyDrafts[entry.name] ?? "" },
+                    set: { keyDrafts[entry.name] = $0 }
+                ))
+                .textFieldStyle(.roundedBorder)
+                .font(.caption)
+                .onSubmit { Task { await saveKey(entry) } }
+                HStack {
+                    Spacer(minLength: 0)
+                    Button(keyBusy == entry.name ? "Saving…" : "Save") {
+                        Task { await saveKey(entry) }
+                    }
+                    .controlSize(.small)
+                    .disabled(keyBusy != nil || (keyDrafts[entry.name] ?? "").isEmpty)
+                    .duneFocusQuiet()
+                }
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background(Tokens.surface, in: RoundedRectangle(cornerRadius: Tokens.radiusGrouped))
+    }
+
+    /// Read both keys' status. A host older than these routes answers 404, which leaves the card in
+    /// its "not set" shape with the typed field — the same thing a host with no key says.
+    private func loadKeys() async {
+        for entry in Self.keyEntries {
+            if let state = try? await store.model.integrationKey(entry.name) {
+                keys[entry.name] = state
+            }
+        }
+    }
+
+    private func saveKey(_ entry: KeyEntry) async {
+        let typed = (keyDrafts[entry.name] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !typed.isEmpty else { return }
+        keyBusy = entry.name
+        defer { keyBusy = nil }
+        do {
+            let state = try await store.model.setIntegrationKey(entry.name, key: typed)
+            keys[entry.name] = state
+            keyDrafts[entry.name] = ""
+            keyAnswer = "\(state.label): saved \(state.mask ?? "••••") — "
+                + "\(state.sourceSentence.lowercased())."
+            // The services below are answered by the Composio key, so a save re-reads them.
+            await refresh()
+        } catch {
+            keyAnswer = "\(entry.title) was not saved: \(error.localizedDescription)"
+        }
+    }
+
+    private func removeKey(_ entry: KeyEntry) async {
+        keyBusy = entry.name
+        defer { keyBusy = nil }
+        do {
+            let state = try await store.model.removeIntegrationKey(entry.name)
+            keys[entry.name] = state
+            keyAnswer = state.configured
+                ? "\(state.label): the stored key was removed — \(state.sourceSentence.lowercased()) is still in force."
+                : "\(state.label): the key was removed."
+            await refresh()
+        } catch {
+            keyAnswer = "\(entry.title): \(error.localizedDescription)"
         }
     }
 

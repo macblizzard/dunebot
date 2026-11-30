@@ -100,6 +100,11 @@ pub const EVENTS: &[&str] = &[
     // field here a key could travel in, and the callers pass only names.
     "harness.credential_set",
     "harness.credential_removed",
+    // The two integration keys (Composio, Tailscale). `method` is the integration's name and
+    // `reason` is the source that won (`stored`, `environment`, `env-file`, …) — there is no field
+    // a key could travel in, because the callers pass names only.
+    "integrations.key_set",
+    "integrations.key_removed",
     "browser.connected",
     "browser.disconnected",
     "pair.invite",

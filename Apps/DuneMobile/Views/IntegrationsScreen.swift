@@ -25,6 +25,13 @@ struct IntegrationsScreen: View {
     @State private var keyFields: [IntegrationKeyField] = []
     @State private var keyValues: [String: String] = [:]
 
+    /// The two host-level keys this screen can set: the host's status for each, what is being typed
+    /// into an unset one, and the host's answer after a save. The typed value is cleared on success.
+    @State private var keys: [String: IntegrationKeyState] = [:]
+    @State private var keyDrafts: [String: String] = [:]
+    @State private var keyBusy: String?
+    @State private var keyAnswer: String?
+
     private let columns = [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)]
 
     var body: some View {
@@ -36,9 +43,21 @@ struct IntegrationsScreen: View {
                     .foregroundStyle(Tokens.textMuted)
                     .fixedSize(horizontal: false, vertical: true)
 
+                // The two keys the app itself can set, above the services they enable.
+                keysSection
+
+                if let keyAnswer {
+                    Text(keyAnswer)
+                        .font(.caption)
+                        .foregroundStyle(Tokens.textMuted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(10)
+                        .background(Tokens.surface, in: RoundedRectangle(cornerRadius: 10))
+                }
+
                 if let state {
                     if !state.configured {
-                        Text("No Composio key on this host yet. Add one in /etc/dune/composio.key, then pull to refresh.")
+                        Text("No Composio key on this host yet — add one above, then pull to refresh.")
                             .font(.caption)
                             .foregroundStyle(.orange)
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -91,8 +110,153 @@ struct IntegrationsScreen: View {
         }
         .navigationTitle("Integrations")
         .navigationBarTitleDisplayMode(.inline)
-        .refreshable { await refresh() }
-        .task { await refresh() }
+        .refreshable {
+            await refresh()
+            await loadKeys()
+        }
+        .task {
+            await refresh()
+            await loadKeys()
+        }
+    }
+
+    // MARK: - The two keys
+
+    /// The two host-level keys as cards: a secure field while unset, the host's mask and a Remove
+    /// once set, and the host's own answer after a save.
+    private var keysSection: some View {
+        VStack(spacing: 12) {
+            ForEach(Self.keyEntries) { entry in
+                keyCard(entry)
+            }
+        }
+    }
+
+    private struct KeyEntry: Identifiable {
+        let name: String
+        let title: String
+        let icon: String
+        let blurb: String
+        var id: String { name }
+    }
+
+    private static let keyEntries = [
+        KeyEntry(name: "composio", title: "Composio key", icon: "puzzlepiece.extension",
+                 blurb: "One project key for this host — it powers the services below (Gmail, "
+                      + "Calendar, Drive, Cloudflare, Vercel)."),
+        KeyEntry(name: "tailscale", title: "Tailscale API key", icon: "network",
+                 blurb: "Lets this host read and manage your tailnet's devices for the network "
+                      + "features that come later. Stored now; nothing uses it yet."),
+    ]
+
+    private func keyCard(_ entry: KeyEntry) -> some View {
+        let state = keys[entry.name]
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Image(systemName: entry.icon)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Tokens.textSecondary)
+                Text(entry.title)
+                    .font(TypeScale.font(TypeScale.md, weight: .medium))
+                    .foregroundStyle(Tokens.textPrimary)
+                Spacer(minLength: 0)
+                if let state, state.configured {
+                    Text(state.mask ?? "••••")
+                        .font(.system(size: TypeScale.caption, design: .monospaced))
+                        .foregroundStyle(Tokens.textMuted)
+                }
+            }
+
+            Text(entry.blurb)
+                .font(TypeScale.font(TypeScale.label))
+                .foregroundStyle(Tokens.textMuted)
+                .fixedSize(horizontal: false, vertical: true)
+
+            if let state, state.configured {
+                Text(state.sourceSentence)
+                    .font(TypeScale.font(TypeScale.caption))
+                    .foregroundStyle(Tokens.textMuted)
+                HStack(spacing: 8) {
+                    Text(state.path)
+                        .font(.system(size: TypeScale.label, design: .monospaced))
+                        .foregroundStyle(Tokens.textMuted)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer(minLength: 4)
+                    Button("Remove") {
+                        Haptics.selection()
+                        Task { await removeKey(entry) }
+                    }
+                    .buttonStyle(.plain)
+                    .font(TypeScale.font(TypeScale.label, weight: .semibold))
+                    .foregroundStyle(Tokens.accentText)
+                    .disabled(keyBusy != nil)
+                    .duneFocusQuiet()
+                }
+            } else {
+                SecureField("Paste the key", text: Binding(
+                    get: { keyDrafts[entry.name] ?? "" },
+                    set: { keyDrafts[entry.name] = $0 }
+                ))
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .font(.system(size: TypeScale.sm, design: .monospaced))
+                .padding(10)
+                .background(Tokens.canvas, in: RoundedRectangle(cornerRadius: 8))
+                Button(keyBusy == entry.name ? "Saving…" : "Save key") {
+                    Haptics.selection()
+                    Task { await saveKey(entry) }
+                }
+                .buttonStyle(.plain)
+                .font(TypeScale.font(TypeScale.sm, weight: .semibold))
+                .foregroundStyle((keyDrafts[entry.name] ?? "").isEmpty ? Tokens.textDim : Tokens.accentText)
+                .disabled(keyBusy != nil || (keyDrafts[entry.name] ?? "").isEmpty)
+                .duneFocusQuiet()
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Tokens.surface, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func loadKeys() async {
+        for entry in Self.keyEntries {
+            if let state = try? await model.integrationKey(entry.name) {
+                keys[entry.name] = state
+            }
+        }
+    }
+
+    private func saveKey(_ entry: KeyEntry) async {
+        let typed = (keyDrafts[entry.name] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !typed.isEmpty else { return }
+        keyBusy = entry.name
+        defer { keyBusy = nil }
+        do {
+            let state = try await model.setIntegrationKey(entry.name, key: typed)
+            keys[entry.name] = state
+            keyDrafts[entry.name] = ""
+            keyAnswer = "\(state.label): saved \(state.mask ?? "••••") — "
+                + "\(state.sourceSentence.lowercased())."
+            await refresh()
+        } catch {
+            keyAnswer = "\(entry.title) was not saved: \(error.localizedDescription)"
+        }
+    }
+
+    private func removeKey(_ entry: KeyEntry) async {
+        keyBusy = entry.name
+        defer { keyBusy = nil }
+        do {
+            let state = try await model.removeIntegrationKey(entry.name)
+            keys[entry.name] = state
+            keyAnswer = state.configured
+                ? "\(state.label): the stored key was removed — \(state.sourceSentence.lowercased()) is still in force."
+                : "\(state.label): the key was removed."
+            await refresh()
+        } catch {
+            keyAnswer = "\(entry.title): \(error.localizedDescription)"
+        }
     }
 
     private func keySheet(_ service: IntegrationService) -> some View {

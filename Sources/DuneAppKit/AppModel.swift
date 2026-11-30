@@ -3833,7 +3833,11 @@ public final class AppModel: ObservableObject {
         // the host's answer — `202` or the 501 sentence — is what the owner sees.
         if isStreaming, !text.isEmpty, pendingAttachments.isEmpty,
            let bot = selectedBotID, let turn = await liveHostTurn(for: bot) {
-            offerSteer(text, turnID: turn)
+            // Which offer is honest is the host's answer: its driver table says whether this CLI
+            // queues a second prompt. Read once per session, and only when a turn is busy — the
+            // ordinary send pays nothing for it.
+            if steerableDrivers.isEmpty { await refreshSteerCapability() }
+            offerSteer(text, turnID: turn, steerable: canSteer(bot))
             return
         }
         // Claim the turn **synchronously**, before the first await. The edit below (and the
@@ -5233,22 +5237,54 @@ public final class AppModel: ObservableObject {
     /// A message typed into a turn that is still running, waiting for the owner to say whether it
     /// is a **correction** to that turn or an ordinary message after it.
     ///
-    /// This is the honest shape of steering on a host: the app cannot know whether the bot's driver
-    /// queues a second prompt (ACP has no steering notification), so it asks the host — and a
-    /// driver that answers `501` gets its sentence shown while the words stay in the composer.
+    /// `steerable` is the host's answer, not the app's assumption: `GET /v1/harness/providers`
+    /// reports each driver's `session_steer`, and only a driver that queues a second prompt gets a
+    /// **Send as correction** button. Every other driver gets **Cancel and send**, which cancels the
+    /// running turn and sends the words as an ordinary message — a control that always works, in
+    /// place of one the host would answer `501`.
     public struct SteerOffer: Identifiable, Equatable, Sendable {
         public let id: UUID
         public let turnID: String
         public let text: String
+        /// Whether this bot's driver takes a correction mid-turn. False means the composer offers
+        /// cancel-and-send instead, and never draws the correction button.
+        public let steerable: Bool
 
-        public init(turnID: String, text: String) {
+        public init(turnID: String, text: String, steerable: Bool = false) {
             self.id = UUID()
             self.turnID = turnID
             self.text = text
+            self.steerable = steerable
         }
     }
 
     @Published public var steerOffer: SteerOffer?
+
+    /// The drivers on this host that queue a second prompt mid-turn — `steer` on
+    /// `GET /v1/harness/providers`, which is the host's own driver table.
+    ///
+    /// Empty until that list has been read, and empty when it cannot be read. Both read the same
+    /// way on purpose: the composer then offers **Cancel and send**, which works on every driver,
+    /// rather than a correction the host may refuse.
+    @Published public private(set) var steerableDrivers: Set<String> = []
+
+    /// Read (or re-read) which drivers can steer. One host-scoped call, no bot id in the path — the
+    /// capability is the harness's, exactly like the login beside it.
+    public func refreshSteerCapability() async {
+        guard let events = botEvents else {
+            steerableDrivers = []
+            return
+        }
+        if let drivers = try? await events.providerCredentials() {
+            steerableDrivers = Set(drivers.filter { $0.canSteer }.map { $0.driver })
+        }
+    }
+
+    /// Whether the driver serving `bot` takes a correction mid-turn.
+    public func canSteer(_ bot: BotID?) -> Bool {
+        guard let bot, let row = harnessRoster.first(where: { $0.id == bot }) else { return false }
+        return steerableDrivers.contains(row.harness)
+    }
 
     /// Whether `bot`'s instructions are the daemon's (`GET|PUT /v1/bots/{bot}/instructions`)
     /// rather than a profile file the engine reads (`skills.manage`).
@@ -5414,12 +5450,13 @@ public final class AppModel: ObservableObject {
         return await events.turnID(for: bot)
     }
 
-    /// Offer a typed message as a correction to the running turn.
+    /// Offer a typed message as a correction to the running turn, or — when this bot's driver
+    /// cannot take one — as **Cancel and send**.
     ///
     /// Called by `send()` when a turn is in flight. The words are held here and the composer is
     /// cleared; declining puts them back, so nothing is lost either way.
-    public func offerSteer(_ text: String, turnID: String) {
-        steerOffer = SteerOffer(turnID: turnID, text: text)
+    public func offerSteer(_ text: String, turnID: String, steerable: Bool) {
+        steerOffer = SteerOffer(turnID: turnID, text: text, steerable: steerable)
         draft = ""
     }
 
@@ -5452,12 +5489,72 @@ public final class AppModel: ObservableObject {
             announceNote("Correction sent into the turn that is running")
             lastSendError = nil
         } catch {
+            // A driver the probe said could steer answered `501` anyway — the probe is the host's
+            // table, and a table can be wrong about a CLI. Rather than print the 501 paragraph as a
+            // surprise, the same offer turns into the one control that always works.
+            if Self.isSteerUnsupported(error) {
+                steerOffer = SteerOffer(turnID: offer.turnID, text: offer.text, steerable: false)
+                lastSendError = nil
+                announceNote("This bot's driver cannot take a mid-turn correction — cancel the turn "
+                             + "and send instead?")
+                ClientLog.note("steer answered 501; offering cancel-and-send",
+                               level: .info, category: "send")
+                return
+            }
             let why = Self.retireReason(error)
             lastSendError = why
             announceNote(why)
             draft = offer.text
             ClientLog.note("steer refused: \(why)", level: .warning, category: "send")
         }
+    }
+
+    /// `501 steer_unsupported`, in either shape the client can raise it: the host's own sentence.
+    static func isSteerUnsupported(_ error: Error) -> Bool {
+        guard let refusal = error as? BotEventsError else { return false }
+        switch refusal {
+        case .hostRefused(let status, _), .rejected(let status, _):
+            return status == 501
+        default:
+            return false
+        }
+    }
+
+    /// "Cancel and send" — stop the running turn, then send the words as an ordinary message.
+    ///
+    /// The one offer that works on every driver: the cancel is
+    /// `POST /v1/bots/{bot}/messages/{turn}/cancel` (the same call the Stop button makes), and the
+    /// send that follows is the ordinary one. The turn's own `turn.idle` clears `isStreaming`; this
+    /// waits for it (bounded, two seconds) instead of racing the send into a `409 turn_running`.
+    public func confirmCancelAndSend() async {
+        guard let offer = steerOffer else { return }
+        steerOffer = nil
+        guard let bot = selectedBotID, let events = botEvents else {
+            draft = offer.text
+            return
+        }
+        do {
+            _ = try await events.cancel(bot: bot, turnID: offer.turnID)
+        } catch {
+            // A turn that already ended is not a failure: the send below is still the right thing.
+            ClientLog.note("cancel before send: \(error.localizedDescription)",
+                           level: .info, category: "send")
+        }
+        var waited = 0
+        while isStreaming && waited < 40 {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            waited += 1
+        }
+        guard !isStreaming else {
+            // The cancel was accepted but the turn has not left the screen yet. Sending now would be
+            // the `409 turn_running` this path exists to avoid, so the words go back in the field
+            // and the next Send is an ordinary one.
+            draft = offer.text
+            lastSendError = "The turn is still stopping — send again in a moment."
+            return
+        }
+        draft = offer.text
+        await send()
     }
 
     /// "Send after this turn" — decline the correction and keep the words.
@@ -6895,6 +6992,26 @@ public final class AppModel: ObservableObject {
     /// The Integrations screen's data (docs/INTEGRATIONS.md).
     public func integrations() async throws -> IntegrationsState {
         try await client.integrations()
+    }
+
+    /// `GET /v1/integrations/{name}` — the Composio or Tailscale key, as a mask plus the source
+    /// that is in force. There is no method here that returns a key, because the host has none.
+    public func integrationKey(_ name: String) async throws -> IntegrationKeyState {
+        try await client.integrationKey(name)
+    }
+
+    /// `POST /v1/integrations/{name}` — store a key typed into the Integrations panel. The answer
+    /// is the host's own mask and source, which is what the card redraws from.
+    @discardableResult
+    public func setIntegrationKey(_ name: String, key: String) async throws -> IntegrationKeyState {
+        try await client.setIntegrationKey(name, key: key)
+    }
+
+    /// `DELETE /v1/integrations/{name}` — remove the stored key. An environment key is a different
+    /// layer and stays, which the answer's `source` still states.
+    @discardableResult
+    public func removeIntegrationKey(_ name: String) async throws -> IntegrationKeyState {
+        try await client.deleteIntegrationKey(name)
     }
 
     /// What a key-based service asks for, as Composio declares it.

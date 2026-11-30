@@ -904,6 +904,23 @@ public actor GatewayClient: GatewayClientProtocol {
         return try await sessionPointer.integrations()
     }
 
+    /// `GET /v1/integrations/{name}` — a mask and the source in force; never the key.
+    public func integrationKey(_ name: String) async throws -> IntegrationKeyState {
+        guard let sessionPointer else { throw BotAdminUnavailable() }
+        return try await sessionPointer.integrationKey(name)
+    }
+
+    /// `POST /v1/integrations/{name}` — the value goes in the body and comes back only as a mask.
+    public func setIntegrationKey(_ name: String, key: String) async throws -> IntegrationKeyState {
+        guard let sessionPointer else { throw BotAdminUnavailable() }
+        return try await sessionPointer.setIntegrationKey(name, key: key)
+    }
+
+    public func deleteIntegrationKey(_ name: String) async throws -> IntegrationKeyState {
+        guard let sessionPointer else { throw BotAdminUnavailable() }
+        return try await sessionPointer.deleteIntegrationKey(name)
+    }
+
     public func connectIntegration(slug: String, alias: String?) async throws -> String {
         guard let sessionPointer else { throw BotAdminUnavailable() }
         return try await sessionPointer.connectIntegration(slug: slug, alias: alias)

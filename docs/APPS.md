@@ -410,6 +410,16 @@ A row's **⋯** menu appears on hover, on selection and from the keyboard, and r
 is hidden — a long bot name gets the width instead. Hovering a row also wakes its avatar for a small
 hop, so a list of bots reads as alive before you open any of them.
 
+## Settings: a sidebar, not a tab strip
+
+Settings, opened with ⌘, is a vertical sidebar of sections with icons, in four groups — **Conversations**
+(Chat, Bots, Approvals), **Host** (Providers, Integrations, Computer, Connection), **Account** (Vault,
+Appearance, Notifications, Caching) and **This Mac** (Shortcuts, About). The selected row carries the
+brand accent; the sidebar scrolls and the window resizes, so no pane is ever pushed behind an overflow
+chevron the way the old thirteen-tab bar did. The phone's Settings screen is the same four groups as
+headings over the same sections, in the same order — a list to scroll, not a shelf of unrelated rows.
+Nothing moved out of Settings: every pane that existed before is one click away in its group.
+
 ## Keyboard shortcuts
 
 Settings → **Shortcuts** (Mac) is one list of every keyboard action in the app, under four headings —

@@ -183,7 +183,9 @@ class OnePane(unittest.TestCase):
     def test_the_settings_window_carries_the_pane(self) -> None:
         settings = read(SETTINGS)
         self.assertIn("ShortcutsSettingsTab(center: store.shortcuts)", settings)
-        self.assertIn('Label("Shortcuts", systemImage: "keyboard")', settings)
+        # The pane is a sidebar row now, not a tab: the case carries its own icon and title.
+        self.assertIn('case .shortcuts: return "Shortcuts"', settings)
+        self.assertIn('case .shortcuts: return "keyboard"', settings)
 
     def test_the_recorder_cancels_on_escape_and_clears_on_backspace(self) -> None:
         recorder = read(RECORDER)

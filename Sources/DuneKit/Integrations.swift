@@ -59,6 +59,52 @@ public struct IntegrationKeyFields: Codable, Sendable {
     public let fields: [IntegrationKeyField]
 }
 
+/// One integration key — Composio's project key or a Tailscale API key — as the host reports it.
+///
+/// There is deliberately no field that can hold the key. `mask` is `••••` plus the last four
+/// characters (and only for a key of 12 or more), `source` names the layer in force (`stored` when
+/// it was typed into an app, `environment`, `env-file`, `legacy-file`, or `none`), and `configured`
+/// is whether any layer has a key at all. `path` is where a key saved from an app is written.
+public struct IntegrationKeyState: Codable, Sendable, Equatable {
+    public let name: String
+    public let label: String
+    /// What the key will be used for, in the host's own sentence — the card prints it.
+    public let purpose: String
+    public let configured: Bool
+    public let mask: String?
+    public let source: String
+    public let path: String
+    /// `DELETE` answers whether the file was there; every other verb omits it.
+    public let removed: Bool?
+
+    public init(name: String, label: String, purpose: String, configured: Bool,
+                mask: String?, source: String, path: String, removed: Bool? = nil) {
+        self.name = name
+        self.label = label
+        self.purpose = purpose
+        self.configured = configured
+        self.mask = mask
+        self.source = source
+        self.path = path
+        self.removed = removed
+    }
+
+    public static func from(_ data: Data) throws -> IntegrationKeyState {
+        try JSONDecoder().decode(IntegrationKeyState.self, from: data)
+    }
+
+    /// How the card says where a configured key came from, in a person's words.
+    public var sourceSentence: String {
+        switch source {
+        case "stored": return "Saved from this app"
+        case "environment": return "From the host's environment"
+        case "env-file": return "From the host's .env"
+        case "legacy-file": return "From the old key file"
+        default: return "Not set"
+        }
+    }
+}
+
 /// `GET /v1/integrations` — what the screen renders, and whether this host can connect anything at all.
 public struct IntegrationsState: Codable, Sendable {
     public let configured: Bool

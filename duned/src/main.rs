@@ -43,6 +43,7 @@ mod harness_turn;
 mod history;
 mod host_env;
 mod integrations;
+mod integration_keys;
 mod instructions;
 mod local_computers;
 mod local_token;
@@ -735,6 +736,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/v1/integrations/{slug}/disconnect", post(integrations::disconnect))
         .route("/v1/integrations/{slug}/key-fields", get(integrations::key_fields))
         .route("/v1/integrations/{slug}/key-connect", post(integrations::key_connect))
+        // The two integration keys the owner types into an app. Written 0600 under the state
+        // directory, answered only as a mask plus the source in force, and audited by name. See
+        // integrations.rs and docs/INTEGRATIONS.md.
+        .route(
+            "/v1/integrations/composio",
+            get(integrations::composio_key_get)
+                .post(integrations::composio_key_set)
+                .delete(integrations::composio_key_delete),
+        )
+        .route(
+            "/v1/integrations/tailscale",
+            get(integrations::tailscale_key_get)
+                .post(integrations::tailscale_key_set)
+                .delete(integrations::tailscale_key_delete),
+        )
         .route("/v1/genui/session", post(genui::mint))
         .route("/v1/genui/host", get(genui::host))
         .route("/v1/genui/plugin.js", get(genui::plugin_bundle))

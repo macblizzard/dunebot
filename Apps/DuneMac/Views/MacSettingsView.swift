@@ -23,74 +23,23 @@ struct MacSettingsView: View {
     /// fight over the same presentation slot.
     @State private var botForSettings: Bot?
 
+    /// Which pane the sidebar has selected. The list is `SettingsSection.allCases`, so the sidebar
+    /// and the switch below cannot disagree about what exists.
+    @State private var section: SettingsSection = .chat
+
     var body: some View {
-        TabView {
-            ChatSettingsTab(store: store)
-                .tabItem { Label("Chat", systemImage: "bubble.left.and.bubble.right") }
-
-            BotsSettingsTab(store: store, botForSettings: $botForSettings)
-                .tabItem { Label("Bots", systemImage: "person.2") }
-
-            // One switch for every bot's approval policy. Next to Bots because it is about what the
-            // bots may *do*, not about who they are.
-            ApprovalSettingsTab(store: store)
-                .tabItem { Label("Approvals", systemImage: "checkmark.shield") }
-
-            // The owner's own accounts. Next to Approvals because both answer "what may the bots do",
-            // and both are the owner's decision rather than a per-bot setting.
-            IntegrationsTab(store: store)
-                .tabItem { Label("Integrations", systemImage: "link.badge.plus") }
-
-            // The host's vault, by name — what the bots may use and the owner may remove. Next to
-            // Integrations because both are the owner's own credentials; separate because this one
-            // lists secrets that are never shown, only named.
-            VaultSettingsTab(store: store)
-                .tabItem { Label("Vault", systemImage: "lock.shield") }
-
-            // The harness logins: one per driver for the whole host, typed once here instead of in a
-            // shell on a box the owner may never open. Next to Vault because both are the owner's own
-            // credentials, and separate because these are the *harness's*, shared by every bot.
-            ProvidersSettingsTab(store: store)
-                .tabItem { Label("Providers", systemImage: "key.horizontal") }
-
-            // The Mac as a local computer. Same pattern as the other native clients: a toggle in
-            // settings, no inbound port and no SSH.
-            LocalComputerSettingsView(store: store)
-                .tabItem { Label("Computer", systemImage: "desktopcomputer") }
-
-            ConnectionSettingsTab(store: store,
-                                  openDevices: { openWindow(id: "paired-devices") })
-                .tabItem { Label("Connection", systemImage: "bolt.horizontal") }
-
-            AppearanceSettingsTab()
-                .tabItem { Label("Appearance", systemImage: "circle.lefthalf.filled") }
-
-            // Next to Appearance because both answer "how does this app behave on this Mac",
-            // and separate from Chat because the *permission* is the system's, not the chat's.
-            NotificationsSettingsTab(store: store)
-                .tabItem { Label("Notifications", systemImage: "bell") }
-
-            // What this Mac keeps, with real byte counts and the switches that govern them. Last
-            // before About, because storage is something a user looks for rather than tunes daily.
-            CachingSettingsTab(store: store)
-                .tabItem { Label("Caching", systemImage: "internaldrive") }
-
-            // The keyboard: every action the app answers to, with the combination it holds now and
-            // a field to change it. A Mac feature end to end — it edits the menu bar — so it sits
-            // beside About at the end rather than in the middle of the chat preferences. The phone
-            // has no such pane, and needs none: it has no hardware keyboard to bind.
-            ShortcutsSettingsTab(center: store.shortcuts)
-                .tabItem { Label("Shortcuts", systemImage: "keyboard") }
-
-            // Last: a version number is something a user goes looking for, and it reports the
-            // build CI stamped rather than anything this file could guess.
-            AboutSettingsTab(store: store, checkForUpdates: checkForUpdates)
-                .tabItem { Label("About", systemImage: "info.circle") }
+        // A vertical sidebar, not a tab strip. Thirteen panes in a horizontal bar pushed the last
+        // ones behind a disclosure control — a settings window whose contents depended on its width.
+        // The sidebar scrolls, the window resizes, and every pane is one click away at any size.
+        HStack(spacing: 0) {
+            sidebar
+            Rectangle()
+                .fill(Tokens.borderGrouped)
+                .frame(width: 1)
+            detail
+                .frame(minWidth: 460, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        // Twelve tabs now (Chat, Bots, Approvals, Integrations, Vault, Computer, Connection,
-        // Appearance, Notifications, Caching, Shortcuts, About): the bar pushes the last tab behind a
-        // chevron when the window is too narrow.
-        .frame(width: 820, height: 500)
+        .frame(minWidth: 820, minHeight: 500)
         .background(Tokens.canvas)
         // Settings is a separate window, so it carries its own direction: the window title, the tab
         // bar, section headers and the small buttons are drawn by AppKit and were staying dark on a
@@ -114,6 +63,184 @@ struct MacSettingsView: View {
         // rows and the settings sheet it opens would otherwise draw the old shape face for a bot
         // that has an avatar. Same library, same source: the store the window already observes.
         .environment(\.botAvatars, BotAvatarLibrary(avatars: store.botAvatars))
+    }
+}
+
+// MARK: - The settings model
+
+/// Every pane in this window, with its group, its title and its icon.
+///
+/// One list, in three places at once: the sidebar draws it, `detail` switches on it (exhaustively,
+/// so a pane cannot be added without a view), and the selection is one of its cases. A pane is
+/// therefore reachable by construction — no bar can hide a pane and no case can be forgotten.
+enum SettingsSection: String, CaseIterable, Identifiable {
+    case chat, bots, approvals
+    case providers, integrations, computer, connection
+    case vault, appearance, notifications, caching
+    case shortcuts, about
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .chat: return "Chat"
+        case .bots: return "Bots"
+        case .approvals: return "Approvals"
+        case .providers: return "Providers"
+        case .integrations: return "Integrations"
+        case .computer: return "Computer"
+        case .connection: return "Connection"
+        case .vault: return "Vault"
+        case .appearance: return "Appearance"
+        case .notifications: return "Notifications"
+        case .caching: return "Caching"
+        case .shortcuts: return "Shortcuts"
+        case .about: return "About"
+        }
+    }
+
+    var icon: String {
+        switch self {
+        case .chat: return "bubble.left.and.bubble.right"
+        case .bots: return "person.2"
+        case .approvals: return "checkmark.shield"
+        case .providers: return "key.horizontal"
+        case .integrations: return "link.badge.plus"
+        case .computer: return "desktopcomputer"
+        case .connection: return "bolt.horizontal"
+        case .vault: return "lock.shield"
+        case .appearance: return "circle.lefthalf.filled"
+        case .notifications: return "bell"
+        case .caching: return "internaldrive"
+        case .shortcuts: return "keyboard"
+        case .about: return "info.circle"
+        }
+    }
+
+    var group: SettingsGroup {
+        switch self {
+        case .chat, .bots, .approvals: return .conversations
+        case .providers, .integrations, .computer, .connection: return .host
+        case .vault, .appearance, .notifications, .caching: return .account
+        case .shortcuts, .about: return .thisMac
+        }
+    }
+}
+
+/// The headings the sidebar groups its rows under. The order of the cases is the order on screen.
+enum SettingsGroup: String, CaseIterable, Identifiable {
+    case conversations = "Conversations"
+    case host = "Host"
+    case account = "Account"
+    case thisMac = "This Mac"
+
+    var id: String { rawValue }
+}
+
+// MARK: - The sidebar
+
+extension MacSettingsView {
+
+    var sidebar: some View {
+        ScrollView(.vertical) {
+            VStack(alignment: .leading, spacing: 2) {
+                ForEach(SettingsGroup.allCases) { group in
+                    Text(group.rawValue.uppercased())
+                        .font(.system(size: 10, weight: .semibold))
+                        .tracking(0.7)
+                        .foregroundStyle(Tokens.textMuted)
+                        .padding(.horizontal, 14)
+                        .padding(.top, 14)
+                        .padding(.bottom, 4)
+
+                    ForEach(SettingsSection.allCases.filter { $0.group == group }) { item in
+                        sidebarRow(item)
+                    }
+                }
+            }
+            .padding(.bottom, 12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(width: 200)
+        .background(Tokens.surface)
+    }
+
+    /// One row: icon and label, the selected one marked with the brand accent — a soft wash behind
+    /// it and an ember rule at its leading edge, so the mark survives a theme whose accent is pale.
+    private func sidebarRow(_ item: SettingsSection) -> some View {
+        let selected = item == section
+        return Button {
+            section = item
+        } label: {
+            HStack(spacing: 9) {
+                Image(systemName: item.icon)
+                    .font(.system(size: 12, weight: .medium))
+                    .frame(width: 17, alignment: .center)
+                Text(item.title)
+                    .font(TypeScale.font(Tokens.textSM, weight: selected ? .semibold : .regular))
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(selected ? Tokens.accentText : Tokens.textSecondary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(selected ? Tokens.accentSoft : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 7))
+            .overlay(alignment: .leading) {
+                if selected {
+                    RoundedRectangle(cornerRadius: 1.5)
+                        .fill(Tokens.accent)
+                        .frame(width: 3, height: 14)
+                        .padding(.leading, 2)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 8)
+        .accessibilityAddTraits(selected ? [.isSelected] : [])
+        .duneFocusQuiet()
+    }
+
+    /// The selected pane. The `switch` is exhaustive on purpose: a new case without a view is a
+    /// compile error, not a blank window.
+    @ViewBuilder
+    var detail: some View {
+        switch section {
+        case .chat:
+            ChatSettingsTab(store: store)
+        case .bots:
+            BotsSettingsTab(store: store, botForSettings: $botForSettings)
+        case .approvals:
+            // One switch for every bot's approval policy: about what the bots may *do*.
+            ApprovalSettingsTab(store: store)
+        case .providers:
+            // The harness logins: one per driver for the whole host.
+            ProvidersSettingsTab(store: store)
+        case .integrations:
+            // The owner's own accounts and the two host-level keys that enable them.
+            IntegrationsTab(store: store)
+        case .computer:
+            // The Mac as a local computer: a toggle, no inbound port, no SSH.
+            LocalComputerSettingsView(store: store)
+        case .connection:
+            ConnectionSettingsTab(store: store,
+                                  openDevices: { openWindow(id: "paired-devices") })
+        case .vault:
+            // The host's vault, by name — secrets that are never shown, only named.
+            VaultSettingsTab(store: store)
+        case .appearance:
+            AppearanceSettingsTab()
+        case .notifications:
+            // The *permission* is the system's, not the chat's, so it lives beside Appearance.
+            NotificationsSettingsTab(store: store)
+        case .caching:
+            CachingSettingsTab(store: store)
+        case .shortcuts:
+            ShortcutsSettingsTab(center: store.shortcuts)
+        case .about:
+            AboutSettingsTab(store: store, checkForUpdates: checkForUpdates)
+        }
     }
 }
 

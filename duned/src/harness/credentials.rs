@@ -148,6 +148,10 @@ pub struct DriverView {
     pub installed: bool,
     /// The driver has a credential file this host can write at all.
     pub supported: bool,
+    /// Whether this driver queues a second prompt mid-turn — `Capabilities::session_steer`. The
+    /// apps read it to decide between offering a correction and offering cancel-and-send, instead
+    /// of offering a correction this driver can only refuse with `501`.
+    pub steer: bool,
     pub path: String,
     pub providers: Vec<Entry>,
 }
@@ -426,6 +430,7 @@ pub fn list(dune_home: &Path, path_env: Option<&std::ffi::OsStr>) -> Result<Vec<
             display_name: driver.display_name.to_string(),
             installed: crate::bot_admin::program_installed(driver.program, path_env),
             supported,
+            steer: driver.capabilities.session_steer,
             path: credentials_path(dune_home, driver.id).to_string_lossy().to_string(),
             providers,
         });

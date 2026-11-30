@@ -264,6 +264,10 @@ pub(crate) fn router_with(web: Arc<Web>) -> Router {
         .route("/app/bots/{bot}/attachments/{id}", get(download_attachment))
         .route("/app/providers", get(providers_page).post(set_provider))
         .route("/app/providers/delete", post(delete_provider))
+        // The two integration keys, on the same page as the harness logins: one form to set, one
+        // press to remove. The value is posted once and never written back into the markup.
+        .route("/app/integrations/{name}", post(set_integration_key))
+        .route("/app/integrations/{name}/delete", post(delete_integration_key))
         .route("/app/cards", get(cards_page))
         .route("/app/cards/{id}/answer", post(card_answer))
         .route("/app/cards/{id}/cancel", post(card_cancel))
@@ -1730,6 +1734,7 @@ fn providers_page_body(web: &Web, session: &Session, notice: Option<(StatusCode,
                         div class="notice bad" { (message) }
                     }
                 }
+                (integration_cards(web, session))
                 section class="card" {
                     h2 { "The harness login" }
                     p class="meta" {
@@ -1830,6 +1835,142 @@ fn providers_page_body(web: &Web, session: &Session, notice: Option<(StatusCode,
         },
     ));
     (status, body).into_response()
+}
+
+/// The two integration keys, as cards on the providers page: a secure field when unset, a mask and
+/// a Remove when set. Same rule as the harness logins — the value is posted once and never written
+/// back into the markup.
+fn integration_cards(web: &Web, session: &Session) -> Markup {
+    html! {
+        @for entry in crate::integration_keys::INTEGRATIONS {
+            (integration_card(web, session, entry))
+        }
+    }
+}
+
+fn integration_card(
+    web: &Web,
+    session: &Session,
+    entry: &'static crate::integration_keys::Integration,
+) -> Markup {
+    let status = crate::integration_keys::status(&web.app, entry.id);
+    html! {
+        section class="card" id={ "integration-" (entry.id) } {
+            h2 { (entry.label) }
+            p class="meta" { (entry.purpose) }
+            @if let Some(status) = &status {
+                @if status.configured {
+                    p class="meta" {
+                        "Saved key " code { (status.mask.clone().unwrap_or_else(|| "••••".to_string())) }
+                        " · source " code { (status.source) }
+                    }
+                    p class="meta" {
+                        "Stored on this host at " code { (status.path) }
+                        ", owner-only. It is never shown again."
+                    }
+                    form method="post" action={ "/app/integrations/" (entry.id) "/delete" } class="inline" {
+                        input type="hidden" name="_csrf" value=(session.csrf);
+                        button type="submit" class="signout" { "Remove" }
+                    }
+                } @else {
+                    form method="post" action={ "/app/integrations/" (entry.id) } autocomplete="off" {
+                        input type="hidden" name="_csrf" value=(session.csrf);
+                        label class="field" {
+                            span { "API key" }
+                            // The only place the value exists in this page: a password field,
+                            // posted once, never echoed into the markup.
+                            input type="password" name="key" required autocomplete="new-password"
+                                  spellcheck="false" placeholder="paste the key";
+                        }
+                        button type="submit" { "Save key" }
+                    }
+                    p class="meta" {
+                        "Written to " code { (status.path) } ", owner-only, and read by this host only."
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// `POST /app/integrations/{name}` — store one integration key from the browser. Same store the
+/// JSON route writes, so the two can never disagree about where a key lives.
+async fn set_integration_key(
+    State(web): State<Arc<Web>>,
+    headers: HeaderMap,
+    Path(name): Path<String>,
+    Form(form): Form<HashMap<String, String>>,
+) -> Response {
+    let session = page_or_login!(&web, &headers, "%2Fapp%2Fproviders");
+    if !csrf_ok(&session, &form) {
+        return csrf_failure();
+    }
+    let key = form.get("key").map(String::as_str).unwrap_or("");
+    match crate::integration_keys::set(&web.app, &name, key) {
+        Ok(status) => {
+            web.audit(&session, "integrations.key_set", &name, "stored", status.source);
+            providers_page_body(
+                &web,
+                &session,
+                Some((
+                    StatusCode::OK,
+                    format!(
+                        "{}: saved {} (source {}).",
+                        status.id,
+                        status.mask.clone().unwrap_or_else(|| "••••".to_string()),
+                        status.source
+                    ),
+                )),
+            )
+        }
+        Err(error) => {
+            web.audit(&session, "integrations.key_set", &name, "refused", error.code);
+            providers_page_body(
+                &web,
+                &session,
+                Some((
+                    StatusCode::from_u16(error.status).unwrap_or(StatusCode::BAD_REQUEST),
+                    error.message,
+                )),
+            )
+        }
+    }
+}
+
+/// `POST /app/integrations/{name}/delete` — remove the stored key.
+async fn delete_integration_key(
+    State(web): State<Arc<Web>>,
+    headers: HeaderMap,
+    Path(name): Path<String>,
+    Form(form): Form<HashMap<String, String>>,
+) -> Response {
+    let session = page_or_login!(&web, &headers, "%2Fapp%2Fproviders");
+    if !csrf_ok(&session, &form) {
+        return csrf_failure();
+    }
+    match crate::integration_keys::remove(&web.app, &name) {
+        Ok(removed) => {
+            web.audit(&session, "integrations.key_removed", &name,
+                      if removed { "removed" } else { "missing" }, "all");
+            let message = if removed {
+                format!("{name}: the stored key was removed.")
+            } else {
+                format!("{name}: no key was stored.")
+            };
+            providers_page_body(&web, &session, Some((StatusCode::OK, message)))
+        }
+        Err(error) => {
+            web.audit(&session, "integrations.key_removed", &name, "refused", error.code);
+            providers_page_body(
+                &web,
+                &session,
+                Some((
+                    StatusCode::from_u16(error.status).unwrap_or(StatusCode::BAD_REQUEST),
+                    error.message,
+                )),
+            )
+        }
+    }
 }
 
 /// `POST /app/providers` — the form. Same implementation the API calls, so the page cannot accept a

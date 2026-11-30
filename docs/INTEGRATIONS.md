@@ -10,9 +10,10 @@ host holds only the key. No account, no relay, no service of ours in the path.
 
 ## How it works
 
-1. You paste your Composio project key into Dunebot — once, on the host. It is stored at
-   `/etc/dune/composio.key` with `0600` permissions, not in a unit file, because a key in a systemd unit is
-   visible to anyone who can run `systemctl show`.
+1. You paste your Composio project key into **Settings → Integrations** — the *Composio key* card, on the
+   Mac, the phone or the web app. It is written `0600` at `<state>/integrations/composio.key` (under `/data`
+   in the container), in a `0700` folder, and never in a unit file: a key in a systemd unit is visible to
+   anyone who can run `systemctl show`. See [The two integration keys](#the-two-integration-keys).
 2. You press **Connect** on a service. Dunebot asks Composio for a fresh connection, and you finish the consent
    on Google's own page.
 3. The bot gets a *tool*, not a password. It calls the service; it never sees a token.
@@ -96,16 +97,73 @@ hands it straight to the sign-in flow, so you are asked only for your password.
 ## Where your data lives
 
 - **Tokens** — on the Composio side, under your project key. Dunebot stores the key, not the tokens.
-- **The key** — `/etc/dune/composio.key`, `0600`, on the host that runs `duned`.
+- **The key** — `<state>/integrations/composio.key`, `0600`, on the host that runs `duned`.
 - **Account names** — in `duned`'s state, alongside the connection ids. They are labels, not
   credentials.
 - **Mail, calendars, files** — never copied into Dunebot. The bot reads them when it acts, through Composio.
+
+## The two integration keys
+
+Two host-level keys are typed into the Integrations panel rather than kept in a shell:
+
+| Card | Stored at | What it is for |
+|---|---|---|
+| Composio key | `<state>/integrations/composio.key` | The project key that powers every service card above |
+| Tailscale API key | `<state>/integrations/tailscale.key` | Reading and managing your tailnet's devices — for the network features that come later. Nothing uses it yet. |
+
+Both are written the same way: `0600` from the moment the file exists, in a `0700` folder, one line, and
+never read back. The card shows `••••` plus the last four characters (only for a key of 12 or more), the
+**source** that is in force, and the path. Nothing else about the value ever leaves the host — not in an
+answer, not in a log line, and not in the audit, which records the integration's *name* and the outcome.
+
+### Which source wins
+
+The routes resolve a key in this order, and the card's "source" line names the one that won:
+
+1. `stored` — the file above, written by **Save** in an app.
+2. `environment` — `DUNE_COMPOSIO_API_KEY` (Composio) or `TAILSCALE_API_KEY` (Tailscale) in the host's
+   process environment, and for Composio also the older `COMPOSIO_API_KEY`.
+3. `env-file` — the same names in the host's `.env` (`DUNE_HOME/.env`).
+4. `legacy-file` — Composio only: `/etc/dune/composio.key`, the path the screen used to point at.
+5. `none` — no layer has a key.
+
+A host configured the old way therefore keeps working with no migration: the card reads
+`From the host's environment` (or `From the old key file`) and the services stay live. Saving a key from an
+app adds the `stored` layer, which wins; **Remove** deletes only that file, so the environment key is back in
+force — which is why the card can still say a key is configured after a remove.
+
+### Rotating a key
+
+1. Create the new key in the service's own dashboard (Composio → project settings; Tailscale → **Settings →
+   Keys**).
+2. **Settings → Integrations**, press **Remove** on the card, then paste the new key into the field and
+   **Save**. The card answers with the new mask and source.
+3. Press **Refresh** so the service cards re-read Composio with the new project key.
+
+If the key lives in the environment instead, change it there and restart `duned`; the card's source flips to
+`environment` on the next read. Removing the stored file is enough to fall back to it — no restart needed to
+switch *from* a stored key.
+
+### The routes
+
+```text
+GET    /v1/integrations/composio            → {name,label,purpose,configured,mask,source,path}
+POST   /v1/integrations/composio    {key}   → the same shape after the write
+DELETE /v1/integrations/composio            → {…, removed}
+GET|POST|DELETE /v1/integrations/tailscale  — identical
+```
+
+All six are behind the device gate (an `Authorization` header carrying the device's bearer token), like
+every other `/v1` route, and the web app reaches them through its own session + CSRF form on the providers
+page.
 
 ## Troubleshooting
 
 - **"could not reach the host"** on the phone — the pairing is stale; re-pair from the Mac app.
 - **A card says Connected but the bot gets nothing** — the account is `INITIALIZING`, or the key lacks that
   toolkit on your Composio plan. Check the Composio dashboard.
+- **The key card says "From the host's environment" and Remove does nothing** — the stored file is gone and
+  the environment is supplying the key. Change it in the environment (and restart `duned`) to rotate it.
 - **Two accounts, wrong one used** — rename them. The bot acts on the name you gave, so an unnamed pair is
   ambiguous by construction.
 

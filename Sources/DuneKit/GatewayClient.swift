@@ -385,6 +385,11 @@ public protocol GatewayClientProtocol: AnyObject, Sendable {
     func connectIntegrationWithKey(slug: String, values: [String: String]) async throws
     func renameIntegration(slug: String, accountID: String, alias: String) async throws
     func disconnectIntegration(slug: String, accountID: String?) async throws
+    /// `GET|POST|DELETE /v1/integrations/{name}` — the Composio and Tailscale keys. Masked reads,
+    /// a value only on the way in, and a delete that leaves an environment key untouched.
+    func integrationKey(_ name: String) async throws -> IntegrationKeyState
+    func setIntegrationKey(_ name: String, key: String) async throws -> IntegrationKeyState
+    func deleteIntegrationKey(_ name: String) async throws -> IntegrationKeyState
 
     /// Findings inside every bot's conversation (`GET /v1/search`). Names are the list's business;
     /// a phrase a person remembers is this.
@@ -696,6 +701,15 @@ extension GatewayClientProtocol {
         throw BotAdminUnavailable()
     }
     public func disconnectIntegration(slug: String, accountID: String?) async throws {
+        throw BotAdminUnavailable()
+    }
+    public func integrationKey(_ name: String) async throws -> IntegrationKeyState {
+        throw BotAdminUnavailable()
+    }
+    public func setIntegrationKey(_ name: String, key: String) async throws -> IntegrationKeyState {
+        throw BotAdminUnavailable()
+    }
+    public func deleteIntegrationKey(_ name: String) async throws -> IntegrationKeyState {
         throw BotAdminUnavailable()
     }
     public func searchTranscripts(_ query: String, limit: Int, offset: Int) async throws -> BotSearchPage {

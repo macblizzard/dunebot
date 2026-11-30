@@ -238,23 +238,43 @@ struct SettingsScreen: View {
         }
     }
 
+    /// One group's heading. The list's own section headers name the *content* ("Bots", "Storage");
+    /// this names the group those sections sit in, so the four groups read as four groups.
+    private func groupHeader(_ title: String) -> some View {
+        Text(title.uppercased())
+            .font(TypeScale.font(TypeScale.label, weight: .semibold))
+            .foregroundStyle(Tokens.textGroupedSecondary)
+            .listRowBackground(Color.clear)
+            .listRowInsets(EdgeInsets(top: 20, leading: 4, bottom: 2, trailing: 4))
+    }
+
     private func openNotificationSettings() {
         guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
         UIApplication.shared.open(url)
     }
 
     var body: some View {
+        // The same four groups the Mac's settings sidebar draws, in the same order. The phone has no
+        // sidebar, so each group is a heading over the sections that belong to it: conversations,
+        // the host, the owner's account, and this device — not one flat scroll of fourteen rows.
         List {
-            connectionSection
+            groupHeader("Conversations")
+            chatSection
+            rosterSection
             approvalsSection
-            accountsSection
+
+            groupHeader("Host")
+            connectionSection
             providersSection
+            accountsSection
+
+            groupHeader("Account")
             vaultSection
             appearanceSection
-            storageSection
-            rosterSection
             notificationsSection
-            chatSection
+            storageSection
+
+            groupHeader("This phone")
             devicesSection
             diagnosticsSection
             updateSection

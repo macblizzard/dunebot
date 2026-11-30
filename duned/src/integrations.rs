@@ -17,13 +17,18 @@
 //! POST /v1/integrations/run                  {tool_slug, arguments, account_id?}
 //! GET  /v1/integrations/{slug}/key-fields    -> {slug, fields:[{name,label,required,secret}]}
 //! POST /v1/integrations/{slug}/key-connect   {values} -> {ok, account_id, status}
+//! GET|POST|DELETE /v1/integrations/composio   -> the project key, masked (see `integration_keys`)
+//! GET|POST|DELETE /v1/integrations/tailscale  -> a tailnet API key, masked
 //! ```
 //!
 //! `connected` is derived from the account list rather than trusted from Composio, and **every** active
 //! account is returned: showing only the first made a second Gmail invisible and made Disconnect revoke
 //! whichever it happened to find.
 //!
-//! The key lives in `$DUNE_HOME/.env` (`DUNE_COMPOSIO_API_KEY`) — never the production managed env.
+//! The key is resolved by `integration_keys`: one written from an app under
+//! `<state>/integrations/composio.key` wins, then `DUNE_COMPOSIO_API_KEY` (or the older
+//! `COMPOSIO_API_KEY`), then the host's `.env`, then the old `/etc/dune/composio.key` path. The
+//! status answer names which one is in force and never the value.
 
 use crate::routes::{require_device, AppState};
 use axum::extract::{Path, State};
@@ -31,7 +36,6 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
-use std::path::Path as FsPath;
 use std::sync::{Arc, OnceLock};
 
 type Fail = (StatusCode, Json<Value>);
@@ -66,6 +70,18 @@ struct Composio {
     client: reqwest::Client,
 }
 
+/// One HTTP client for every Composio call. Cheap to clone (it is an `Arc` inside) and useless to
+/// rebuild per request.
+fn client() -> &'static reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(TIMEOUT_SECS))
+            .build()
+            .unwrap_or_default()
+    })
+}
+
 fn env_or_file(name: &str, text: &str) -> String {
     if let Ok(v) = std::env::var(name) {
         if !v.trim().is_empty() {
@@ -86,22 +102,25 @@ fn env_or_file(name: &str, text: &str) -> String {
     String::new()
 }
 
-fn composio(st: &AppState) -> &'static Composio {
-    static CLIENT: OnceLock<Composio> = OnceLock::new();
-    CLIENT.get_or_init(|| {
-        // `host_env` owns the location: `DUNE_HOME/.env` first, then the engine home's own, then
-        // its parent. A missing file is an empty text, which `env_or_file` already models.
-        let env_text = crate::host_env::read_text(&st.engine_home);
-        let user = env_or_file("DUNE_COMPOSIO_USER_ID", &env_text);
-        Composio {
-            key: env_or_file("DUNE_COMPOSIO_API_KEY", &env_text),
-            user: if user.is_empty() { DEFAULT_USER.to_string() } else { user },
-            client: reqwest::Client::builder()
-                .timeout(std::time::Duration::from_secs(TIMEOUT_SECS))
-                .build()
-                .unwrap_or_default(),
-        }
-    })
+/// The Composio client for the key **in force right now**.
+///
+/// This used to be a `OnceLock`, which froze whichever key existed at the first call — a key typed
+/// into the Integrations panel afterwards never took effect until the daemon restarted, and a key
+/// removed kept being used. The resolution itself lives in `integration_keys` (`stored` →
+/// `environment` → `.env` → the old `/etc/dune/composio.key`) and names the source that won.
+fn composio(st: &AppState) -> Composio {
+    let key = crate::integration_keys::resolve(st, crate::integration_keys::COMPOSIO)
+        .map(|(value, _)| value)
+        .unwrap_or_default();
+    // `host_env` owns the location: `DUNE_HOME/.env` first, then the engine home's own, then its
+    // parent. A missing file is an empty text, which `env_or_file` already models.
+    let env_text = crate::host_env::read_text(&st.engine_home);
+    let user = env_or_file("DUNE_COMPOSIO_USER_ID", &env_text);
+    Composio {
+        key,
+        user: if user.is_empty() { DEFAULT_USER.to_string() } else { user },
+        client: client().clone(),
+    }
 }
 
 impl Composio {
@@ -577,12 +596,6 @@ pub async fn run(
         .map_err(|e| bad(StatusCode::CONFLICT, e))
 }
 
-/// Kept for callers that resolve the key file path themselves (the bridge uses /etc/dune).
-#[allow(dead_code)]
-fn key_file() -> &'static FsPath {
-    FsPath::new("/etc/dune/composio.key")
-}
-
 // ---------------------------------------------------------------------------------------------
 // Key-based integrations: the services whose connection is a pasted key, not a redirect.
 // ---------------------------------------------------------------------------------------------
@@ -669,6 +682,165 @@ pub async fn key_connect(
             Err(bad(StatusCode::BAD_GATEWAY, e))
         }
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The two integration keys: Composio and Tailscale
+// ---------------------------------------------------------------------------------------------
+//
+// ```text
+// GET    /v1/integrations/composio    → {name,label,purpose,configured,mask,source,path}
+// POST   /v1/integrations/composio    {key} → the same shape, after the write
+// DELETE /v1/integrations/composio    → {…, removed:bool}
+// GET|POST|DELETE /v1/integrations/tailscale   — identical
+// ```
+//
+// The value arrives in a body, is written `0600` under `<state>/integrations/<name>.key`, and is
+// answered only as a mask plus the name of the source in force (`stored`, `environment`,
+// `env-file`, `legacy-file`, `none`). No answer, log line or audit record carries the key: the
+// audit fields are the integration's *name* and the outcome. Behind `require_device`, like the
+// provider login routes.
+
+#[derive(Deserialize)]
+pub struct IntegrationKeyBody {
+    #[serde(default)]
+    pub key: String,
+}
+
+fn key_fail(error: crate::integration_keys::KeyError) -> Fail {
+    (
+        StatusCode::from_u16(error.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+        Json(json!({"detail": error.message, "code": error.code})),
+    )
+}
+
+fn key_json(status: &crate::integration_keys::Status) -> Value {
+    let entry = crate::integration_keys::find(status.id);
+    json!({
+        "name": status.id,
+        "label": entry.map(|e| e.label).unwrap_or(status.id),
+        "purpose": entry.map(|e| e.purpose).unwrap_or(""),
+        "configured": status.configured,
+        "mask": status.mask,
+        "source": status.source,
+        "path": status.path,
+    })
+}
+
+fn key_audit(st: &AppState, caller: &str, event: &str, name: &str, outcome: &str, reason: &str) {
+    use crate::audit::Event;
+    if crate::integration_keys::find(name).is_none() {
+        return;
+    }
+    st.audit.emit(
+        event,
+        Event {
+            device: Some(caller),
+            method: Some(name),
+            outcome: Some(outcome),
+            reason: Some(reason),
+            ..Default::default()
+        },
+    );
+}
+
+async fn key_status(st: &AppState, headers: &HeaderMap, name: &str) -> Result<Json<Value>, Fail> {
+    require_device(st, headers)?;
+    let status = crate::integration_keys::status(st, name)
+        .ok_or_else(|| bad(StatusCode::NOT_FOUND, "this host has no such integration"))?;
+    Ok(Json(key_json(&status)))
+}
+
+async fn key_store(
+    st: &AppState,
+    headers: &HeaderMap,
+    name: &str,
+    body: &[u8],
+) -> Result<Json<Value>, Fail> {
+    let caller = require_device(st, headers)?;
+    // A fixed sentence rather than the parser's: a body that is not JSON may carry a key in the part
+    // serde quotes, and this route never repeats what it was sent.
+    let parsed: IntegrationKeyBody = serde_json::from_slice(body).map_err(|_| {
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({
+                "detail": "body must be a JSON object with `key`",
+                "code": "invalid_body",
+            })),
+        )
+    })?;
+    match crate::integration_keys::set(st, name, &parsed.key) {
+        Ok(status) => {
+            key_audit(st, &caller, "integrations.key_set", name, "stored", status.source);
+            Ok(Json(key_json(&status)))
+        }
+        Err(error) => {
+            key_audit(st, &caller, "integrations.key_set", name, "refused", error.code);
+            Err(key_fail(error))
+        }
+    }
+}
+
+async fn key_remove(st: &AppState, headers: &HeaderMap, name: &str) -> Result<Json<Value>, Fail> {
+    let caller = require_device(st, headers)?;
+    match crate::integration_keys::remove(st, name) {
+        Ok(removed) => {
+            key_audit(st, &caller, "integrations.key_removed", name,
+                      if removed { "removed" } else { "missing" }, "all");
+            let status = crate::integration_keys::status(st, name);
+            let mut body = status.as_ref().map(key_json).unwrap_or_else(|| json!({"name": name}));
+            body["removed"] = json!(removed);
+            Ok(Json(body))
+        }
+        Err(error) => {
+            key_audit(st, &caller, "integrations.key_removed", name, "refused", error.code);
+            Err(key_fail(error))
+        }
+    }
+}
+
+pub async fn composio_key_get(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, Fail> {
+    key_status(&st, &headers, crate::integration_keys::COMPOSIO).await
+}
+
+pub async fn composio_key_set(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Result<Json<Value>, Fail> {
+    key_store(&st, &headers, crate::integration_keys::COMPOSIO, &body).await
+}
+
+pub async fn composio_key_delete(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, Fail> {
+    key_remove(&st, &headers, crate::integration_keys::COMPOSIO).await
+}
+
+pub async fn tailscale_key_get(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, Fail> {
+    key_status(&st, &headers, crate::integration_keys::TAILSCALE).await
+}
+
+pub async fn tailscale_key_set(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Result<Json<Value>, Fail> {
+    key_store(&st, &headers, crate::integration_keys::TAILSCALE, &body).await
+}
+
+pub async fn tailscale_key_delete(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, Fail> {
+    key_remove(&st, &headers, crate::integration_keys::TAILSCALE).await
 }
 
 #[cfg(test)]

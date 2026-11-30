@@ -239,13 +239,16 @@ class ResetShowsTheEmptyConversationWithoutARefresh(unittest.TestCase):
 
 
 class SteerIsOfferedAndItsAnswerIsShown(unittest.TestCase):
-    def test_a_second_send_offers_a_correction(self) -> None:
+    def test_a_second_send_offers_a_correction_or_cancel_and_send(self) -> None:
         send = body(MODEL_SRC, "public func send() async {", "\n    }")
         self.assertIn("let turn = await liveHostTurn(for: bot)", send)
-        self.assertIn("offerSteer(text, turnID: turn)", send)
+        # The offer carries the host's own answer about the driver, so a driver that cannot steer
+        # is offered Cancel and send instead of a correction it would refuse.
+        self.assertIn("offerSteer(text, turnID: turn, steerable: canSteer(bot))", send)
         # Offered, not submitted: the words are held and the composer cleared.
-        offer = body(MODEL_SRC, "public func offerSteer(_ text: String, turnID: String)", "\n    }")
-        self.assertIn("steerOffer = SteerOffer(turnID: turnID, text: text)", offer)
+        offer = body(MODEL_SRC, "public func offerSteer(_ text: String, turnID: String, steerable: Bool)",
+                     "\n    }")
+        self.assertIn("steerOffer = SteerOffer(turnID: turnID, text: text, steerable: steerable)", offer)
         self.assertIn('draft = ""', offer)
 
     def test_the_turn_id_comes_from_the_host_not_from_memory(self) -> None:
@@ -253,13 +256,17 @@ class SteerIsOfferedAndItsAnswerIsShown(unittest.TestCase):
         self.assertIn("case .host = path(for: .sessionSteer, bot: bot)", live)
         self.assertIn("await events.turnID(for: bot)", live)
 
-    def test_202_re_reads_and_501_keeps_the_words(self) -> None:
+    def test_202_re_reads_and_a_501_falls_back_to_cancel_and_send(self) -> None:
         confirm = body(MODEL_SRC, "public func confirmSteer() async {", "\n    }")
         self.assertIn("try await events.steer(bot: bot, turnID: offer.turnID, text: offer.text)",
                       confirm)
         # 202 — said and recorded — so the host's own row is what the read finds.
         self.assertIn("await refreshHarnessTranscript(bot)", confirm)
-        # 501 (and every other refusal): the sentence, and the text back in the composer.
+        # 501 is the probe being wrong, not a paragraph to show: the same offer becomes
+        # cancel-and-send, which works on every driver.
+        self.assertIn("if Self.isSteerUnsupported(error) {", confirm)
+        self.assertIn("steerable: false", confirm)
+        # Every other refusal still puts the words back where they were.
         self.assertIn("draft = offer.text", confirm)
         self.assertIn("lastSendError = why", confirm)
 
