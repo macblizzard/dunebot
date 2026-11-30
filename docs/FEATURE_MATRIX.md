@@ -1,0 +1,347 @@
+# The feature matrix: every surface, and the route behind it
+
+This is the inventory the routing tables do not give you. `docs/APP_ROUTING.md` and
+`Sources/DuneKit/HostRoute.swift` answer "which path does *this capability* take"; they say nothing
+about **which features exist**, which is how a subsystem could own a channel of its own — a socket,
+a card, a file drop — and be fixed only after the owner hit it. Three did: the local-computer
+channel, the secure-entry card answer, and the install that puts a bot's instructions on disk.
+
+Every user-facing feature in the two native apps, and every page of the web app, is one row here.
+A row names:
+
+| column | meaning |
+| --- | --- |
+| **Feature** | the thing the owner sees or presses, in their words |
+| **App trigger** | the file that draws it, and the control |
+| **Transport** | how it reaches the host (see the vocabulary below) |
+| **Host route** | the `duned` route(s) that serve it, or `MISSING` |
+| **State** | whether it works, and on which host |
+
+## How to read this
+
+**The transports.** Seven, and each one has its own way of failing:
+
+* `bridge HTTP` — a `duned` route, device ticket in `Authorization`. Works on every host. The
+  route is the file named in the row: `duned/src/<module>.rs`, matched against the router in
+  `duned/src/main.rs`.
+* `bridge HTTP → engine` — a `duned` route that exists but **proxies the agent engine's JSON-RPC**
+  (`cron.manage`, `session.close`, `model.options`, …). The path is real and the app is right to
+  call it; on a host with no engine it answers `502`/`503` and nothing else can. These are the rows
+  that *look* served and are not.
+* `gateway RPC` — the engine socket (`/v1/ws` relay → `profiles.*`, `session.*`, `skills.*`). There
+  is no host route at all. `HostRoute` decides whether the control is drawn; if it is drawn on a
+  host with no engine, the feature is broken by definition.
+* `local-computer channel` — the Mac dials `GET /v1/local-computers/ws` and the **host** sends
+  frames down it (`execute`, `observe`, `act`, `file`, `browser`, `resume`). The app is the server
+  here; the failure mode is a frame type one end knows and the other does not.
+* `card answer` — the secure-entry path: a card is created, polled from `GET
+  /v1/credentials/cards`, and answered with `POST …/answer`. Separate from approvals on purpose
+  (an approval is a `server_request` on the turn; a card is a document), which is exactly why it went
+  unaudited.
+* `web (server-rendered)` — a page from `duned/src/web/mod.rs` at `/app`. Checked against *that*
+  router, not `main.rs`.
+* `client-only` — no host involvement at all (a preference in `UserDefaults`, a Sparkle update, a
+  panel). Listed so the inventory is closed, and so a new one is a deliberate choice rather than an
+  omission.
+
+**The states.**
+
+* `host` — served by `duned` itself, on any host, engine or not.
+* `engineOnly` — needs the agent engine. Either the app calls the socket directly (`gateway RPC`),
+  or the host route exists but only proxies the engine (`bridge HTTP → engine`). The control is
+  drawn and refused with a sentence; nothing hangs.
+* `MISSING` — nothing the owner can reach serves the feature, in one of three ways: there is no
+  route at all; a route exists but cannot do the thing (a proxy with no engine behind it, an
+  installer writing the wrong directories); or the route is served and no surface calls it
+  (the browser's four absent pages). The row says which, what it would take, and the branch that
+  owns it when one does.
+* `impossible-in-browser` — the surface cannot exist in a browser at all (a macOS panel, a Live
+  Activity, a home-screen widget). Not a gap, a fact.
+* `client-only` — the work never leaves the device. There is no route by design, and the guard
+  asserts these rows name none.
+
+**Reading a `MISSING` row.** The route column may still name a route — the install row does, because
+`POST /v1/local-computers/skill` exists and writes to the wrong directories. What makes the row
+`MISSING` is that the feature the owner pressed does not happen. A reader who wants the short list
+can grep for `| MISSING`.
+
+## Connect, pair, sign in
+
+| Feature | App trigger | Transport | Host route | State |
+| --- | --- | --- | --- | --- |
+| Sign in with an account (username + password) | `Apps/DuneMac/Pairing/AccountSignInSheet.swift`, `Apps/DuneMobile/Views/AccountSignInSheet.swift` — Sign in | bridge HTTP | `POST /v1/account/login` | host |
+| Who am I / sign out | same sheets — account row, Sign out | bridge HTTP | `GET /v1/account/session`, `POST /v1/account/logout` | host |
+| This account's sessions, and revoking one | `Apps/DuneMac/Views/MacDevicesView.swift`, `Apps/DuneMobile/Views/SettingsScreen.swift` (DevicesScreen) — Revoke | bridge HTTP | `GET /v1/account/sessions`, `DELETE /v1/account/sessions/{session_id}` | host |
+| Pair a host with a code | `Apps/DuneMac/Pairing/PairHostSheet.swift`, `Apps/DuneMobile/Views/PairingSheet.swift` — six digits | bridge HTTP | `GET /v1/pair/host`, `POST /v1/pair/claim` | host |
+| Pair by scanning a QR / opening a link | `Apps/DuneMobile/Views/QRScannerView.swift`, `Apps/DuneMac/Pairing/ConnectServerSheet.swift` — Scan, Connect | bridge HTTP | `POST /v1/pair/claim`, `GET /v1/pair/host` | host |
+| Mint an invite for another device | `Apps/DuneMac/Pairing/MacPairAnotherSheet.swift`, `Apps/DuneMobile/Views/PairAnotherDeviceSheet.swift` — Pair another device | bridge HTTP | `POST /v1/pair/start` | host |
+| Exchange the device credential for a session | `Sources/DuneKit/HostCredential.swift`, `Apps/DuneMac/Pairing/PairingStore.swift` — on every launch | bridge HTTP | `POST /v1/token` | host |
+| The live connection (relay socket) | `Sources/DuneAppKit/AppModel.swift` (`start()`), `Sources/DuneKit/GatewayClientActor.swift` | bridge HTTP (WebSocket) | `GET /v1/ws` | host |
+| Connection banner, retry, health | `Sources/DuneUI/ConnectionBanner.swift`, `Apps/DuneMobile/App/AppEnvironment.swift` — Retry | bridge HTTP | `GET /v1/health` | host |
+| Paired devices: list, revoke, forget a revoked row | `Apps/DuneMac/Views/MacDevicesView.swift`, `Apps/DuneMobile/Views/SettingsScreen.swift` | bridge HTTP | `GET /v1/devices`, `DELETE /v1/devices/{device_id}`, `DELETE /v1/devices/{device_id}/revoked` | host |
+
+## The bot roster
+
+| Feature | App trigger | Transport | Host route | State |
+| --- | --- | --- | --- | --- |
+| The bot list (name, face, live marker, model) | `Apps/DuneMac/Sidebar/BotSidebarView.swift`, `Apps/DuneMobile/Views/BotListScreen.swift` | bridge HTTP | `GET /v1/bots` | host |
+| Each row's newest line and unread count | `Sources/DuneKit/EndlessSessionPointer.swift` (`previews`), both lists | bridge HTTP | `GET /v1/bots/previews` | host |
+| A bot that is switched off, and switching it back on | `Apps/DuneMac/Sidebar/BotRowMenu.swift`, `Apps/DuneMobile/Views/BotListScreen.swift` — Turn off | bridge HTTP | `GET /v1/bots/disabled`, `POST /v1/bots/{profile}/state` | host |
+| Add a bot | `Sources/DuneUI/BotAdminViews.swift` (`AddBotSheet`), `Apps/DuneMobile/Views/BotListScreen.swift` — New bot | bridge HTTP | `POST /v1/bots` | host |
+| Read one bot's settings | `Apps/DuneMac/Views/MacBotSettingsSheet.swift`, `Apps/DuneMobile/Views/BotSettingsDoor.swift` | bridge HTTP | `GET /v1/bots/{profile}` | host |
+| Rename a bot, change its description, persona or driver | same sheets — the name and description fields | bridge HTTP | `PATCH /v1/bots/{profile}` | host |
+| Delete a bot | same sheets — Delete bot | bridge HTTP | `DELETE /v1/bots/{profile}` | host |
+| Purge a bot's archived profile from disk | *no app surface* — operator only | bridge HTTP | `POST /v1/bots/{profile}/purge` | host |
+| Categories: create, rename, delete, reorder, file a bot | `Apps/DuneMac/Sidebar/SidebarBotList.swift`, `Apps/DuneMobile/Views/BotListScreen.swift` — the category menu | bridge HTTP | `GET /v1/bot-categories`, `PATCH /v1/bot-categories/{category}`, `PUT /v1/bot-categories/order`, `PUT /v1/bots/{profile}/category` | host |
+| A bot's face (the drawn avatar, shared by every device) | `Apps/DuneMac/Views/MacBotIconPicker.swift`, `Apps/DuneMobile/Views/BotIconPicker.swift` — the face grid | bridge HTTP | `GET /v1/bot-icons`, `PUT /v1/bot-icons/{bot}` | host |
+| Search inside every bot's conversation | `Apps/DuneMac/Sidebar/BotSidebarView.swift` (search field), `Apps/DuneMobile/Views/BotListScreen.swift` — Search | bridge HTTP | `GET /v1/search` | engineOnly — the route scans `profiles/*/state.db`; a host with no profiles has nothing to scan and host-owned history is not in it |
+| Pin, hide, mute a bot; mark read | `Apps/DuneMac/Sidebar/BotRowMenu.swift`, `Apps/DuneMobile/Views/BotListScreen.swift` | client-only | — | client-only |
+
+## The conversation
+
+| Feature | App trigger | Transport | Host route | State |
+| --- | --- | --- | --- | --- |
+| Open a bot's transcript | `Apps/DuneMac/Workspace/MacBotPanel.swift`, `Apps/DuneMobile/Views/ConversationScreen.swift` | bridge HTTP | `GET /v1/bots/{profile}/messages` | host |
+| Watch a turn stream in | `Sources/DuneKit/BotEventsClient.swift` — the event stream | bridge HTTP (SSE) | `GET /v1/bots/{profile}/events` | host |
+| Is a turn running, and which one | `Apps/DuneMac/Conversation/MacComposerBar.swift`, `Apps/DuneMobile/Views/ConversationScreen.swift` — Stop, Send as correction | bridge HTTP | `GET /v1/bots/{profile}/turn` | host |
+| Open the bot's harness before the owner types | `Sources/DuneAppKit/AppModel.swift` (`prewarmSelectedConversation`) | bridge HTTP | `POST /v1/bots/{profile}/prewarm` | host |
+| Send a message | `Sources/DuneUI/Composer.swift`, `Apps/DuneMac/Conversation/MacComposerBar.swift`, `Apps/DuneMobile/Views/ConversationScreen.swift` — Send | bridge HTTP | `POST /v1/bots/{profile}/messages` | host |
+| Stop a running turn | both composers — Stop | bridge HTTP | `POST /v1/bots/{profile}/messages/{turn_id}/cancel` | host |
+| Send as correction (steer the live turn) | both composers — the correction offer | bridge HTTP | `POST /v1/bots/{profile}/messages/{turn_id}/steer` | host |
+| Answer an approval or an owner question | `Apps/DuneMac/Conversation/ApprovalRequestView.swift`, `Apps/DuneMac/Views/MacClarifyCard.swift`, `Apps/DuneMobile/Views/MobileApproval.swift` | bridge HTTP | `POST /v1/bots/{profile}/messages/{turn_id}/answer` | host |
+| Attach a file or picture to a turn | `Apps/DuneMac/Conversation/MacAttachmentMenu.swift`, `Apps/DuneMobile/Views/AttachmentMenu.swift` | bridge HTTP | `POST /v1/bots/{profile}/attachments` | host |
+| Edit and resend, delete a message | `Apps/DuneMac/Conversation/MessageContextMenu.swift`, `Apps/DuneMobile/Views/ConversationScreen.swift` — Edit, Delete | bridge HTTP → engine | `POST /v1/messages/delete`, `POST /v1/messages/truncate` | engineOnly — both routes ask the engine's live registry first and answer `503 engine_unavailable` without one |
+| React to a message (quick row, context menu) | `Sources/DuneUI/QuickReactionRow.swift`, `Apps/DuneMac/Conversation/MessageContextMenu.swift` | bridge HTTP | `GET /v1/reactions`, `PUT /v1/reactions` | host |
+| Quote a message in the next send | `Sources/DuneKit/ExpandedLongRows.swift` (`reply`), both transcripts | client-only | — | client-only |
+| Start a new conversation (`/new`, Reset chat) | `Apps/DuneMac/Conversation/ConversationHeader.swift`, `Apps/DuneMobile/Views/ConversationScreen.swift` | bridge HTTP | `POST /v1/bots/{profile}/conversation/reset` | host |
+| Name the conversation / hide it | `Apps/DuneMac/Conversation/ConversationHeader.swift` (inline field), `Apps/DuneMobile/Views/ConversationScreen.swift` (name sheet) | bridge HTTP | `PATCH /v1/bots/{profile}/conversation` | host |
+| Archive the conversation | `Apps/DuneMac/Workspace/MacBotPanel.swift`, `Apps/DuneMobile/Views/ConversationScreen.swift` — Archive | bridge HTTP | `POST /v1/bots/{profile}/conversation/archive` | host |
+| The archive, read-only | `Sources/DuneUI/ConversationAdmin.swift` (`ArchivedConversationList`) | bridge HTTP | `GET /v1/bots/{profile}/conversation/archived` | host |
+| Compact the conversation (`/compact`) | `Apps/DuneMac/Conversation/MacComposerBar.swift`, `Apps/DuneMobile/Views/ConversationScreen.swift` | bridge HTTP | `POST /v1/bots/{profile}/conversation/compress` | host |
+| The conversation two devices agree on | `Sources/DuneKit/EndlessSessionPointer.swift` — on open and on reset | bridge HTTP | `GET /v1/bots/{profile}/session` | host |
+| What one bot said to another (reply attribution) | `Apps/DuneMac/Conversation/TranscriptScroll.swift`, `Apps/DuneMobile/Views/MobileTranscript.swift` — the from-bot chip | bridge HTTP | `GET /v1/bot-transfers` | host |
+| A `card.v1` document inside a message | `Sources/DuneCards/CardView.swift` via `Sources/DuneUI/GenUICard.swift` (`GenUICardsResolver`) | bridge HTTP | `GET /v1/cards/{card_id}` | host |
+| A GenUI surface inside a message | `Sources/DuneUI/GenUICard.swift` — the embedded web view | bridge HTTP | `POST /v1/genui/session`, `GET /v1/genui/host`, `GET /v1/genui/plugin.js`, `GET /v1/genui/assets/{name}` | host |
+| A GenUI block and the state it saves | `Tools/genui` bundle served into `GenUICard` | bridge HTTP | `GET /v1/genui/blocks/{block_id}`, `GET /v1/genui/blocks/{block_id}/state` | host |
+| The bot's own note (the Notes sheet) | `Sources/DuneUI/BotNotesSheet.swift`, `Apps/DuneMobile/Views/ConversationScreen.swift` | bridge HTTP | `GET /v1/bots/{profile}/notes` | host |
+| The bot's file workspace (Library) | `Apps/DuneMac/Workspace/MacWorkspaceSheet.swift`, `Sources/DuneKit/WorkspaceBrowser.swift` | bridge HTTP | `GET /v1/workspace/{profile}`, `GET /v1/workspace/{profile}/file` | host |
+| A picture or file in the transcript | `Sources/DuneUI/AttachmentPictureThumbnail.swift`, `Sources/DuneUI/AttachmentFileRow.swift` | bridge HTTP | `GET /v1/attachments/{attachment_id}`, `GET /v1/attachments`, `GET /v1/attachments/{profile}/{name}` | host |
+| Upload a file the transcript will reference | `Sources/DuneKit/MessageAttachments.swift`, `Sources/DuneKit/AttachmentFiles.swift` | bridge HTTP | `POST /v1/attachments` | host |
+| Remove an attachment | `Apps/DuneMac/Conversation/MacAttachmentQuickLook.swift` — Delete | bridge HTTP | `DELETE /v1/attachments/{attachment_id}` | host |
+| The bot reads a PDF, deck or sheet | `duned/assets/agent-skills/office-files` (the bot, not the app) | bridge HTTP | `POST /v1/office/extract` | host |
+
+## A bot's settings
+
+| Feature | App trigger | Transport | Host route | State |
+| --- | --- | --- | --- | --- |
+| The soul / persona editor | `Apps/DuneMac/Views/MacBotSettingsSheet.swift`, `Apps/DuneMobile/Views/BotSettingsDoor.swift`, `Apps/DuneMobile/Views/ConversationScreen.swift` (`/soul`) | bridge HTTP | `GET /v1/bots/{profile}/instructions`, `GET /v1/bots/{profile}/instructions/{name}` | host |
+| Save the soul | same sheets — Save | bridge HTTP | `PUT /v1/bots/{profile}/instructions`, `PUT /v1/bots/{profile}/instructions/{name}` | host |
+| The memory pane (what the bot remembers) | `Sources/DuneUI/BotMemorySheet.swift`, `Sources/DuneUI/BotMemoryEditor.swift` | bridge HTTP | `GET /v1/bots/{profile}/memory`, `GET /v1/bots/{profile}/memory/{name}` | host |
+| Save a memory document | same pane — Save | bridge HTTP | `PUT /v1/bots/{profile}/memory/{name}` | host |
+| The model the open bot answers with (the composer's chip) | `Sources/DuneUI/ComposerModelPill.swift`, `Apps/DuneMac/Conversation/MacComposerBar.swift` | bridge HTTP | `GET /v1/bots` | host — a host-owned bot's pin is its binding's `model`, in the roster row |
+| The model sheet: the catalogue to choose from | `Apps/DuneMac/Views/MacModelSheet.swift`, `Apps/DuneMobile/Views/BotModelSheet.swift` | bridge HTTP → engine | `GET /v1/providers` | engineOnly — derived from the engine's `model.options` |
+| Pin a provider + model for an engine profile | same sheets — the pin | gateway RPC (`profiles.configure`) | MISSING | engineOnly |
+| Pin a model for a host-owned bot | same sheet, on a bot the daemon owns — the pin | bridge HTTP | `PATCH /v1/bots/{profile}` | host — the binding's `model`, read by the next turn |
+| Effort level and the vision/aux model | same sheets — the effort picker | bridge HTTP | `GET /v1/bots/{profile}/model-settings` | engineOnly — the handler reads and writes `<engine>/profiles/<bot>/config.yaml` and answers `404 no such bot` for a host-owned bot, so the picker cannot serve one |
+| One bot's pinned model, read back by the host | *no app surface* — the apps read the roster instead | bridge HTTP → engine | `GET /v1/bots/{profile}/model` | engineOnly — a `profiles.describe` proxy |
+| Pin through the host route | *no app surface* — the apps pin through `PATCH` or the socket | bridge HTTP → engine | `POST /v1/bots/{profile}/model` | engineOnly — a `profiles.configure` proxy, and it never consults a binding |
+| Skills this bot has, and switching one off | `Apps/DuneMac/Workspace/MacBotToolsSheet.swift`, `Apps/DuneMobile/Views/BotToolsSheet.swift` | gateway RPC (`skills.manage`, `profiles.configure`) | MISSING | engineOnly — a skill is a file in an engine profile; the sheet says so and disables the list |
+| MCP servers, on and off | same sheet — the MCP section | gateway RPC (`profiles.configure`) | MISSING | engineOnly |
+| The bot's named instruction documents (host bot's Tools sheet) | same sheet, on a host-owned bot | bridge HTTP | `GET /v1/bots/{profile}/instructions`, `PUT /v1/bots/{profile}/instructions/{name}` | host |
+| Routines: see, create, pause, resume | `Apps/DuneMac/Workspace/MacBotRoutinesSheet.swift`, `Sources/DuneUI/RoutineEditorSheet.swift` | bridge HTTP → engine | `GET /v1/bots/{profile}/routines`, `POST /v1/bots/{profile}/routines`, `POST /v1/bots/{profile}/routines/{job_id}/state` | engineOnly — `duned` translates the engine's `cron.manage`; it owns no scheduler |
+| Delete a routine | *no app surface* — the route has no client verb | bridge HTTP → engine | `DELETE /v1/bots/{profile}/routines/{job_id}` | engineOnly |
+| The soul every new bot starts from | `Apps/DuneMac/Views/MacSettingsView.swift` (Bots tab), `Apps/DuneMobile/Views/SettingsScreen.swift` | bridge HTTP | `GET /v1/bot-defaults`, `PUT /v1/bot-defaults/soul` | host |
+| Harness logins: one key per driver for the whole host | `Apps/DuneMac/Views/ProvidersSettingsTab.swift`, `Apps/DuneMobile/Views/ProviderLoginsScreen.swift` | bridge HTTP | `GET /v1/harness/providers`, `POST /v1/harness/{driver}/credentials`, `DELETE /v1/harness/{driver}/credentials/{provider}` | host |
+| Approvals: one policy for every bot | `Apps/DuneMac/Views/ApprovalSettingsTab.swift`, `Apps/DuneMobile/Views/SettingsScreen.swift` | bridge HTTP | `GET /v1/bots/approvals` | host |
+| Set the approval policy | same tabs — the mode picker | bridge HTTP | `PUT /v1/bots/approvals` | host |
+
+## Secure entry: cards and the vault
+
+| Feature | App trigger | Transport | Host route | State |
+| --- | --- | --- | --- | --- |
+| A bot asks for a password or code; the owner answers a masked card | `Apps/DuneMac/Credentials/CredentialCards.swift`, `Apps/DuneMobile/Views/MobileCredentialCard.swift` | card answer | `GET /v1/credentials/cards`, `GET /v1/credentials/cards/{card_id}` | host |
+| Submit the answer | same sheets — Send | card answer | `POST /v1/credentials/cards/{card_id}/answer` | host |
+| Dismiss a card | same sheets — Cancel | card answer | `POST /v1/credentials/cards/{card_id}/cancel` | host |
+| The bot reads the answer it asked for | `duned/assets/agent-skills/agent-cards` (the bot's script) | card answer | `POST /v1/credentials/cards/{card_id}/consume` | host |
+| The Vault pane: names, labels, dates — never a value | `Apps/DuneMac/Credentials/VaultPane.swift`, `Apps/DuneMobile/Views/VaultScreen.swift` | bridge HTTP | `GET /v1/vault` | host |
+| Rename a vault item, or replace its value | `Apps/DuneMac/Credentials/VaultEditSheet.swift`, `Apps/DuneMobile/Views/VaultEditSheet.swift` — Save | bridge HTTP | `PATCH /v1/vault/{*name}` | host |
+| Delete a vault item | both Vault panes — Delete | bridge HTTP | `DELETE /v1/vault/{*name}` | host |
+| Add a secret to the vault | both Vault panes — Add — creates a `store` card and answers it | card answer | `POST /v1/credentials/cards` | host |
+| A bot signs in to a site in the browser (the extension fills it) | `browser-extension/`, `duned/src/browser.rs` | bridge HTTP | `POST /v1/browser/act`, `GET /v1/browser/targets`, `GET /v1/browser/ws` | host |
+
+## The local computer (this Mac, serving the bot)
+
+| Feature | App trigger | Transport | Host route | State |
+| --- | --- | --- | --- | --- |
+| The switch that lets a bot use this Mac | `Apps/DuneMac/Views/LocalComputerSettingsView.swift` — Computer-use | local-computer channel | `GET /v1/local-computers`, `GET /v1/local-computers/ws` | host |
+| The row that says whether the instructions are installed | `Apps/DuneMac/Views/LocalComputerSettingsView.swift` — the status row | bridge HTTP | `GET /v1/local-computers/skill` | host |
+| Install the instructions that make a bot able to reach this Mac | same view — Install | bridge HTTP | `POST /v1/local-computers/skill` (writes `profiles/*/skills` and the shared root only) | MISSING — a host-owned bot lives in `<dune>/bots/<id>/harness` and is never a target, so a harness-only host reports *installed* and no bot received anything (owner: fix/local-computer-vault-install) |
+| Revoke this Mac / allow it again | same view — the trash button, the switch going back on | bridge HTTP | `DELETE /v1/local-computers/{device_id}`, `POST /v1/local-computers/{device_id}/enable` | host |
+| A bot runs a command on this Mac | `Apps/DuneMac/LocalComputer/ComputerActions.swift` via the channel — `execute` frame | local-computer channel | `POST /v1/local-computers/{device_id}/execute` | host |
+| …and watches its output as it runs | `Apps/DuneMac/LocalComputer/ProgressReporter.swift` — `progress` frames | local-computer channel | `POST /v1/local-computers/{device_id}/execute-stream` | host |
+| A bot looks at the screen | `Apps/DuneMac/LocalComputer/ComputerObserver.swift` — `observe` frame | local-computer channel | `POST /v1/local-computers/{device_id}/observe` | host |
+| A bot clicks and types | `Apps/DuneMac/LocalComputer/ComputerTakeover.swift` — `act` frame | local-computer channel | `POST /v1/local-computers/{device_id}/act` | host |
+| A bot reads or writes a file here | `Apps/DuneMac/LocalComputer/ComputerFiles.swift` — `file` frame | local-computer channel | `POST /v1/local-computers/{device_id}/file` | host |
+| A bot drives a browser here | `Apps/DuneMac/LocalComputer/ComputerBrowser.swift` — `browser` frame | local-computer channel | `POST /v1/local-computers/{device_id}/browser` | host |
+| Control handed back after a takeover | `Apps/DuneMac/LocalComputer/ComputerTakeover.swift` — `resume` frame | local-computer channel | `POST /v1/local-computers/{device_id}/resume` | host |
+| What the Mac's permissions allow (Accessibility, Screen Recording) | `Apps/DuneMac/LocalComputer/ComputerPermissions.swift` | client-only | — | client-only |
+
+## The bot's computer (a screen on the host)
+
+| Feature | App trigger | Transport | Host route | State |
+| --- | --- | --- | --- | --- |
+| The bot's desktop pane, with its status | `Sources/DuneUI/BotComputerPane.swift` | bridge HTTP → engine | `GET /v1/display/status`, `GET /v1/display/thumbnail` | engineOnly — the daemon's `DisplayHub` dials the engine's display socket; only `DUNE_DISPLAY_BACKEND=container` (the macOS default when Docker is present) serves a desktop without one |
+| Start or stop the bot's desktop | same pane, `Apps/DuneMac/Views/ComputerControlMenu.swift` | bridge HTTP → engine | `POST /v1/display/start`, `POST /v1/display/stop` | engineOnly — same hub, same condition |
+| Watch the screen live | `Sources/DuneKit/BotComputerViewer.swift`, `Sources/DuneUI/BotComputerWebView.swift` | bridge HTTP → engine | `POST /v1/display/observe`, `GET /v1/display/ws` | engineOnly — the viewer socket is spliced to the engine's RFB socket |
+| Take over / hand back | `Sources/DuneUI/BotComputerPane.swift` — the take-over switch | bridge HTTP → engine | `POST /v1/display/lease` | engineOnly — `display.lease.acquire` is the engine's |
+
+## Voice
+
+| Feature | App trigger | Transport | Host route | State |
+| --- | --- | --- | --- | --- |
+| Dictate a message | `Apps/DuneMac/Conversation/MacVoiceController.swift`, `Sources/DuneVoice/VoiceLoopController.swift`, `Apps/DuneMobile/Networking/VoiceService.swift` — the mic | bridge HTTP | `POST /v1/voice/transcribe` | host |
+| Read an answer aloud | `Apps/DuneMac/Support/SpeechReader.swift`, `Sources/DuneVoice/VoiceAudio.swift` | bridge HTTP | `POST /v1/voice/synthesize` | host |
+| Hands-free loop (VAD, barge-in) | `Sources/DuneVoice/VoiceLoopController.swift` | client-only | — | client-only |
+
+## Notifications
+
+| Feature | App trigger | Transport | Host route | State |
+| --- | --- | --- | --- | --- |
+| Register this device's banner relay | `Apps/DuneMac/Views/NotificationsSettingsTab.swift`, `Apps/DuneMobile/Views/SettingsScreen.swift` — Reply notifications | bridge HTTP | `POST /v1/push/register` | host |
+| Which bot is on screen (so its own reply is not bannered) | `Apps/DuneMac/Conversation/ConversationPane.swift`, `Apps/DuneMobile/Views/ConversationScreen.swift` | bridge HTTP | `POST /v1/push/presence` | host |
+| Send a test banner | `Sources/DuneUI/PushRelaySettings.swift` — Send test | bridge HTTP | `POST /v1/push/test` | host |
+| The face a banner shows | `Sources/DuneUI/PushIcon.swift` — drawn avatars, uploaded | bridge HTTP | `GET /v1/push/icon/{bot}`, `PUT /v1/push/icon/{bot}` | host |
+| Mute one bot, or all banners | `Apps/DuneMac/Views/NotificationsSettingsTab.swift`, `Apps/DuneMobile/Views/SettingsScreen.swift` — Quiet bots | client-only | — | client-only |
+| The banner itself (UNUserNotificationCenter) | `Apps/DuneMac/Support/ReplyNotifier.swift`, `Apps/DuneMobile/App/ReplyNotifications.swift` | client-only | — | client-only |
+
+## Pets and Live Activity
+
+| Feature | App trigger | Transport | Host route | State |
+| --- | --- | --- | --- | --- |
+| The desktop pet, and its balloon | `Apps/DuneMac/Pets/DesktopPetController.swift`, `Apps/DuneMac/Pets/PetBalloonView.swift` | client-only | — | client-only |
+| Ask the pet's bot a question and get one answer | `Apps/DuneMac/Pets/PetBalloonView.swift` (Send) → `AppModel.askBot` | bridge HTTP → engine | `POST /v1/bots/{profile}/ask` | engineOnly — `bot_message::run_ask` delivers over the engine socket (`session.resume`/`create`/`prompt.submit`); a host-owned bot 502s |
+| Which bots wear a pet, its size and place | `Apps/DuneMac/Pets/PetSettings.swift` | client-only | — | client-only |
+| A turn on the lock screen / Dynamic Island | `Apps/DuneLiveActivity/DuneTurnLiveActivity.swift`, `Apps/DuneMobile/Views/LiveActivityCoordinator.swift` | client-only | — | client-only |
+
+## Group chats
+
+| Feature | App trigger | Transport | Host route | State |
+| --- | --- | --- | --- | --- |
+| The room list, and opening a room | `Sources/DuneUI/GroupChatViews.swift` (`GroupChatsSheet`), `Apps/DuneMac/Sidebar/BotSidebarView.swift` | bridge HTTP → engine | `GET /v1/rooms` | engineOnly — `rooms.rs` translates the engine's `groups.list`; `duned` hosts no rooms of its own |
+| Start a room with 2–6 bots | `Sources/DuneUI/GroupChatViews.swift` (`StartGroupChatSheet`) | bridge HTTP → engine | `POST /v1/rooms` | engineOnly — `groups.create` |
+| Say something in a room | `Sources/DuneUI/GroupChatViews.swift` (`RoomChatView`) — Send | bridge HTTP → engine | `POST /v1/rooms/{room_id}/send` | engineOnly — `groups.send`; the bots' answers are the engine's turns |
+| A room's log, paging back | same view — the log | bridge HTTP → engine | `GET /v1/rooms/{room_id}/log` | engineOnly — `groups.log` |
+| Rename a room | `Apps/DuneMac/Workspace/WorkspaceRoot.swift`, `Apps/DuneMobile/Views/BotListScreen.swift` — Rename | bridge HTTP → engine | `POST /v1/rooms/{room_id}/rename` | engineOnly — `groups.rename` |
+| Disband a room | same menus — Disband | bridge HTTP → engine | `POST /v1/rooms/{room_id}/disband` | engineOnly — `groups.disband` |
+
+## Backup, import, update, logs
+
+| Feature | App trigger | Transport | Host route | State |
+| --- | --- | --- | --- | --- |
+| Export every bot's config as JSON | `Sources/DuneUI/BotSettingsPanes.swift` (`BackupPane`), `Apps/DuneMobile/Views/SettingsScreen.swift` | bridge HTTP | `GET /v1/backup` | host |
+| Export a zip to hand to another host | same pane — Export archive | bridge HTTP | `GET /v1/backup.zip` | host |
+| The import instructions (what another platform's export must look like) | same pane — Import | bridge HTTP | `GET /v1/backup/import-prompt` | host |
+| Preview an import, then apply it | `Sources/DuneKit/BotImport.swift`, both Settings screens | bridge HTTP | `POST /v1/backup/import` | host |
+| Restore a JSON backup | `Sources/DuneUI/BotSettingsPanes.swift` (`BackupPane`) | bridge HTTP | `POST /v1/backup/restore` | host — bots, personas and documents restore without an engine; a backup's routines need `cron.manage` and are skipped when it is absent |
+| The host has a newer version; install it | `Sources/DuneUI/HostUpdateRow.swift`, `Apps/DuneMac/Views/AboutSettingsTab.swift`, `Apps/DuneMobile/Views/UpdatePrompt.swift` | bridge HTTP | `GET /v1/update`, `POST /v1/update` | host |
+| Upload this device's log as a file on the host | `Sources/DuneUI/ClientLogView.swift`, `Sources/DuneKit/ClientLogUpload.swift` — Send log | bridge HTTP | `POST /v1/client-logs` | host |
+| The app's own update (Sparkle / App Store) | `Sources/DuneAppKit/Updates/UpdateChecker.swift` | client-only | — | client-only |
+
+## Machine-local settings
+
+| Feature | App trigger | Transport | Host route | State |
+| --- | --- | --- | --- | --- |
+| What the chat draws (reasoning, tool cards, chat ceiling) | `Apps/DuneMac/Views/MacSettingsView.swift` (Chat), `Apps/DuneMobile/Views/SettingsScreen.swift` | client-only | — | client-only |
+| Appearance and theme | `Apps/DuneMac/Views/AppearanceSettingsTab.swift`, `Sources/DuneUI/ThemePicker.swift` | client-only | — | client-only |
+| Caching: what this device keeps, and clearing it | `Apps/DuneMac/Views/CachingSettingsTab.swift`, `Apps/DuneMobile/Views/CachingSettingsScreen.swift` | client-only | — | client-only |
+| Keyboard shortcuts | `Apps/DuneMac/Views/ShortcutsSettingsTab.swift`, `Apps/DuneMac/Shortcuts/ShortcutCenter.swift` | client-only | — | client-only |
+| Launch at login | `Apps/DuneMac/Support/LaunchAtLogin.swift` | client-only | — | client-only |
+| About, version, build stamp | `Apps/DuneMac/Views/AboutSettingsTab.swift` | client-only | — | client-only |
+
+## The web app (`/app`)
+
+| Feature | App trigger | Transport | Host route | State |
+| --- | --- | --- | --- | --- |
+| Sign in from a browser (code, `?code=` link, paired device, host token) | `duned/src/web/mod.rs` (`login_page`, `login`, `claim`) | web (server-rendered) | `GET /app/login`, `POST /app/login`, `GET /` | host |
+| Sign out | `duned/src/web/mod.rs` (`logout`) | web (server-rendered) | `POST /app/logout` | host |
+| The bot list | `duned/src/web/mod.rs` (`bot_list`) | web (server-rendered) | `GET /app/bots`, `GET /app` | host |
+| Create a bot, and delete one (with a confirm page) | `duned/src/web/mod.rs` (`create_bot`, `delete_bot`) | web (server-rendered) | `POST /app/bots`, `GET /app/bots/{bot}/delete`, `POST /app/bots/{bot}/delete` | host |
+| A bot's conversation, and older pages of it | `duned/src/web/mod.rs` (`conversation`, `?before=`) | web (server-rendered) | `GET /app/bots/{bot}` | host |
+| Send from the page | `duned/src/web/mod.rs` (`send`), `duned/src/web/assets.rs` | web (server-rendered) | `POST /app/bots/{bot}/send` | host |
+| Watch the reply stream in | `duned/src/web/assets.rs` (one `EventSource`) | web (server-rendered) | `GET /app/bots/{bot}/events/{turn_id}` | host |
+| An approval or owner question as a form | `duned/src/web/mod.rs` (`approval_form`, `approval_answer`) | web (server-rendered) | `GET /app/bots/{bot}/approvals/{key}`, `POST /app/bots/{bot}/approvals/{key}` | host |
+| Upload, list and download a bot's attachments | `duned/src/web/mod.rs` (`attachments_page`, `upload_attachment`, `download_attachment`) | web (server-rendered) | `GET /app/bots/{bot}/attachments`, `POST /app/bots/{bot}/attachments`, `GET /app/bots/{bot}/attachments/{id}` | host |
+| Answer a credential or clarify card in the browser | `duned/src/web/mod.rs` (`cards_page`, `card_answer`, `card_cancel`) | web (server-rendered) | `GET /app/cards`, `POST /app/cards/{id}/answer`, `POST /app/cards/{id}/cancel` | host |
+| Harness provider logins from the browser | `duned/src/web/mod.rs` (`providers_page`, `set_provider`, `delete_provider`) | web (server-rendered) | `GET /app/providers`, `POST /app/providers`, `POST /app/providers/delete` | host |
+| The page's embedded CSS, script and mark | `duned/src/web/assets.rs` | web (server-rendered) | `GET /app/assets/{file}` | host |
+| The vault in the browser | *no page* — the routes exist | web (server-rendered) | MISSING | MISSING — `/v1/vault` is served; the browser has no surface for it (docs/WEB-APP.md `web-vault`) |
+| Dictation and read-aloud in the browser | *no page* — the routes exist | web (server-rendered) | MISSING | MISSING — `/v1/voice/*` is served; the page has no recorder or player (`web-voice`) |
+| The bot's computer in the browser | *no page* — the routes exist | web (server-rendered) | MISSING | MISSING — `/v1/display/*` is served; the page draws no viewer (`web-computer`) |
+| Pictures inline in the browser | *no markup* — the shelf is a table | web (server-rendered) | MISSING | MISSING — `duned/src/web/mod.rs` lists name/MIME/size; no `<img>` (`web-thumbnails`) |
+| A pet on the browser's wallpaper | — | web (server-rendered) | — | impossible-in-browser |
+| A Live Activity from a browser tab | — | web (server-rendered) | — | impossible-in-browser |
+
+## Plumbing that is not a feature
+
+| Feature | App trigger | Transport | Host route | State |
+| --- | --- | --- | --- | --- |
+| The engine handshake (`client.capabilities`, `ping`) | `Sources/DuneKit/GatewayClientActor.swift` (`advertiseCapabilities`) | gateway RPC | MISSING | engineOnly — no host route by definition; hidden, not disabled |
+| An engine server request (`theme.pick`, `tour`, `setup_beat`) | `Apps/DuneMac/Support/ServerRequestPresentation.swift`, `Apps/DuneMac/Views/MacUnknownRequestCard.swift` | gateway RPC | MISSING | engineOnly |
+| A bot's harness login, read by every bot on the host | `Sources/DuneKit/HostCredential.swift`, `duned/src/harness/credentials.rs` | bridge HTTP | `GET /v1/harness/providers` | host |
+| An operator drops a message into a bot's conversation | *no app surface* — `duned bot message` | bridge HTTP | `POST /v1/bots/{profile}/message` | host |
+| An integration's tools, listed for the app | `Apps/DuneMac/Views/IntegrationsTab.swift` | bridge HTTP | `GET /v1/integrations` | host |
+| A bot runs one of your connected integrations | `duned/assets/agent-skills/integrations` (the bot) | bridge HTTP | `POST /v1/integrations/run` | host |
+| Connect an integration (hosted sign-in, or an API key) | `Apps/DuneMac/Views/IntegrationsTab.swift`, `Apps/DuneMobile/Views/IntegrationsScreen.swift` — Connect | bridge HTTP | `POST /v1/integrations/{slug}/connect`, `POST /v1/integrations/{slug}/key-connect`, `GET /v1/integrations/{slug}/key-fields`, `GET /v1/integrations/{slug}/tools` | host |
+| Rename or disconnect one account of an integration | same tabs — the account row | bridge HTTP | `POST /v1/integrations/{slug}/alias`, `POST /v1/integrations/{slug}/disconnect` | host |
+
+## What the audit found
+
+Written down here because the rows alone do not say it:
+
+* **No call is a path or verb typo.** All 46 route literals `EndlessSessionPointer` sends were
+  matched verb-for-verb against the router, and every literal `/v1` path in either app resolves to
+  a route `main.rs` registers. The failures below are not typos; they are routes that answer on a
+  host the feature is not running on.
+* **Eight subsystems are served by a route that cannot serve them.** They look hosted and are not:
+  routines (`cron.manage`), message edit/delete (`session.close`), search (`profiles/*/state.db`),
+  group chats (every `groups.*` verb), the bot's computer (the engine's display hub, unless the
+  container backend is on), the model catalogue and pin (`model.options`, `profiles.configure`), the
+  effort/vision picker (a profile's `config.yaml`), and the pet's ask (`session.*` over the
+  socket). Each is a row above, marked `engineOnly`,
+  because "the route exists" and "the feature works" are different facts, and the owner has been
+  told the first while hitting the second.
+* **The ninth is `MISSING` in the strict sense**: the install of a bot's instructions never
+  reaches a host-owned bot. `skills::targets` enumerates `profiles/*` and the shared root; a harness bot lives
+  in `<dune>/bots/<id>/harness`. A harness-only host therefore reports *installed* with nothing
+  installed — the shape of bug this file exists to stop.
+* **`docs/WEB-APP.md`'s parity table is behind the code.** It says the browser has no bot
+  administration and no provider logins; `duned/src/web/mod.rs` serves both (`POST /app/bots`,
+  `/app/bots/{bot}/delete`, `/app/providers`). The web rows above are read from the router, not from
+  that table.
+
+## How to add a feature
+
+The rule is one commit, both ends, and the row:
+
+1. **Decide the transport first**, and write the row before the code. If the answer is "the engine
+   socket", the feature is `engineOnly` and the app must draw it disabled on a host with no engine —
+   `HostRoute` is where that sentence lives. If the answer is "a new `duned` route", the route and
+   its handler are part of the same commit as the control that calls it.
+2. **Add the capability to `Sources/DuneKit/HostRoute.swift`** (a case, three switch arms) and its
+   row to `docs/APP_ROUTING.md`; `Tests/test_engine_routes.py` compares the two in both directions.
+3. **Add the route to `duned/src/main.rs`** — the router there is the only route table; a handler
+   nobody routed is a handler nobody can reach, and a route with no matrix row fails
+   `Tests/test_feature_matrix.py`.
+4. **Add the row here**, naming the app file that draws it and every route it calls. If the route
+   exists but the capability behind it does not (a proxy to an engine, a writer that ignores half
+   its targets), the row says `MISSING` and the state cell names what it would take.
+5. **If the feature owns a channel of its own** — a socket, a card, a frame type — put the
+   cross-end assertion in `Tests/test_feature_matrix.py` beside the three that exist: the
+   local-computer frame list, the card-answer write, and the skill-install target list. A channel
+   is exactly where the two ends drift, because neither compiler sees the other.
+
+**What the guard cannot see.** It reads sources, because Swift does not build on every host that
+runs the suite. It proves a route exists, that a `host` row names one, that a `gateway RPC` row is
+not claimed as `host`, and that the three channels agree frame-for-frame and file-for-file. It
+cannot prove a handler does what its doc comment says — for that, the row's evidence is the handler
+it names, and the reader follows it.
