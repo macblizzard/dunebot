@@ -234,7 +234,7 @@ struct MacVoiceService {
         if let mint = freshTicket {
             ticket = try await mint()
         } else {
-            ticket = try await address.mintedTicket()
+            ticket = try await address.socketTicket()
         }
 
         var request = URLRequest(url: origin.appendingPathComponent(path))

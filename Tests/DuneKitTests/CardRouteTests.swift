@@ -31,7 +31,7 @@ final class CardRouteTests: XCTestCase {
         // A literal that cannot fail; the assertions below would say so loudly if it did. Held in a
         // local so the `@Sendable` endpoint closure captures a URL, not this test case.
         let baseURL = URL(string: "https://host.example") ?? URL(fileURLWithPath: "/")
-        return BridgeBotSessionPointer(endpoint: { (baseURL: baseURL, ticket: "ticket-1") },
+        return BridgeBotSessionPointer(endpoint: { (baseURL: baseURL, bearer: "ticket-1") },
                                        session: URLSession(configuration: configuration))
     }
 

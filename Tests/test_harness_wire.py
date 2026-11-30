@@ -221,8 +221,11 @@ class TheDeltasRenderFromTheEventsStream(unittest.TestCase):
         self.assertIn("await self?.run(bot: bot, generation: gen)", redial)
         self.assertNotIn("webSocket", redial)
         read = function(CLIENT, "private func read(bot: String, generation gen: Int) async throws {")
-        self.assertIn("try await eventsURL(bot: bot)", read,
+        self.assertIn("try Self.eventsURL(bot: bot, base: endpoint.baseURL)", read,
                       "the re-dial is the same `GET /v1/bots/{bot}/events`")
+        # And that same route is dialled with the credential, not bare: a stream without a bearer is
+        # a 401 the pump used to swallow on its backoff ladder.
+        self.assertIn("endpoint.credential.openStream(request)", read)
         # The model's silence handler re-dials the stream for a harness bot before it ever reaches
         # the socket read.
         silence = function(MODEL, "func noteWireSilence() async {")
@@ -238,8 +241,8 @@ class TheDeltasRenderFromTheEventsStream(unittest.TestCase):
         cancel = function(CLIENT, "public func cancel(bot: String, turnID: String) async throws -> Bool {")
         self.assertIn("Self.cancelURL(bot: name, turnID: turnID, base: endpoint.baseURL)", cancel)
         self.assertIn('tail: ["messages", turn, "cancel"]', CLIENT)
-        self.assertIn('request.setValue("Bearer \\(endpoint.ticket)", forHTTPHeaderField: "Authorization")',
-                      cancel)
+        self.assertIn("perform(request, via: endpoint)", cancel,
+                      "the bearer is attached by the credential, never by a ticket")
 
 
 class NoRelayWhenTheHostHasNoEngine(unittest.TestCase):

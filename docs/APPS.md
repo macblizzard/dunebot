@@ -140,6 +140,45 @@ reason — the app stops dialling the relay, schedules no reconnect, and skips t
 (`rooms.list`, `bots.categories`, `profiles.list`, `session.list`) quietly, once, and remembers
 that host for the next launch.
 
+## The credential: pair once, then refresh
+
+Two credentials live on a paired device, and they are not interchangeable. What is durable is the
+pair `POST /v1/pair/claim` answers:
+
+```text
+POST /v1/pair/claim  {"code": …}  →  {"device_id": …, "refresh_token": …, "protocol_version": 1}
+```
+
+`device_id` and `refresh_token` are stored together (Keychain, or the `0600` file an unsigned build
+falls back to) and are the whole of the pairing. Everything else is minted from them:
+
+```text
+POST /v1/token  {"device_id": …, "refresh_token": …}
+  →  {"access_token": …, "ws_ticket": …, "expires_in": 300}
+```
+
+- **`access_token`** — 300 seconds, and the only thing an HTTP route accepts (`require_device`).
+  `HostCredential` mints one if it has none, refreshes when `expires_in` is within 30 s of running
+  out, and on a 401/403 refreshes **once** and retries the same request exactly once. One instance
+  per host, shared by every client, so a screen full of reads spends one token rather than one per
+  call.
+- **`ws_ticket`** — 30 seconds, single-use, and good for **one socket upgrade** (`/v1/ws`, the local
+  computer, and the two voice routes, which consume tickets by contract). It is never an API bearer:
+  a ticket sent to a route is spent by that request, and the next call with it is a 401. No client
+  writes an `Authorization` header by hand — `HostCredential` attaches the access token — so a ticket
+  cannot reach an API route by accident.
+
+If the refresh itself is refused (401/403), the pair is gone: revoked, rotated, or a host that was
+re-initialised. The app marks the host as **needing pairing**, says so in one sentence, and stops
+asking — it does not retry, and it does not fall back to the socket. Pair again with a fresh code
+from `dunebot pair`; a proxy's 502 is not that case, and is retried normally.
+
+**A record from the old shape asks for a pairing.** Builds before 0.1.709 stored a one-use ticket
+where the refresh token belongs (a record with no `device_id`). It cannot be exchanged for a token,
+so the app recognises it (`PairingAddress.isLegacyTicketBearer`), logs one line, and asks for a code
+instead of dialling it — reusing that ticket as a bearer is exactly the failure it looked like a
+success for one request.
+
 ## The model pill
 
 On its own row under the message field, both apps show one pill: the bot's `provider/model` and how full

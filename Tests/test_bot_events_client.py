@@ -102,10 +102,17 @@ class TheStreamClientExists(unittest.TestCase):
     def test_it_subscribes_to_the_route_the_daemon_serves(self):
         self.assertIn('url(bot: bot, base: base, tail: ["events"])', CLIENT)
         self.assertIn('"text/event-stream"', CLIENT)
-        self.assertIn("session.bytes(for: request)", CLIENT)
-        # The bearer every other bridge call uses.
-        self.assertIn('setValue("Bearer \\(endpoint.ticket)", forHTTPHeaderField: "Authorization")',
-                      CLIENT)
+        # Read as a stream, byte by byte, through the credential that attaches the access token: a
+        # `data(for:)` here would buffer the whole body and hold every delta until the turn ended.
+        self.assertIn("endpoint.credential.openStream(request)", CLIENT)
+        self.assertIn("for try await byte in bytes {", CLIENT)
+        self.assertNotIn("session.bytes(for: request)", CLIENT,
+                         "the stream goes through the credential, which attaches the bearer")
+        # No client in this file writes an Authorization header itself: the credential does, and a
+        # ticket is never one of its values.
+        self.assertNotIn('"Bearer \\(endpoint.ticket)"', CLIENT)
+        credential = (ROOT / "Sources" / "DuneKit" / "HostCredential.swift").read_text(encoding="utf-8")
+        self.assertIn('authorized.setValue("Bearer \\(bearer)"', credential)
         # The events route the daemon actually registers.
         self.assertIn('.route("/v1/bots/{profile}/events", get(harness_turn::events))', ROUTES)
 
@@ -179,7 +186,7 @@ class TheAnswerUsesTheTurnThatAsked(unittest.TestCase):
         self.assertIn('"/v1/bots/{profile}/messages/{turn_id}/answer"', ROUTES)
 
     def test_the_turn_id_is_only_ever_the_one_message_start_announced(self):
-        deliver = block(CLIENT, "private func deliver(_ frame: BotEventFrame) {",
+        deliver = block(CLIENT, "private func deliver(_ frame: BotEventFrame, openedAt: Date) {",
                         "private func eventsURL(bot: String) async throws -> URL {")
         self.assertIn('if frame.event == "message.start"', deliver)
         self.assertIn("liveTurnIDs[bot] = turn", deliver)

@@ -500,7 +500,8 @@ extension BotSessionPointerStore {
     }
 }
 
-/// The real pointer: one HTTP request, one freshly minted single-use ticket.
+/// The real pointer: one HTTP request with the device's access token (300 s, refreshed by
+/// `HostCredential`) — a ticket is a socket's, not a bearer's.
 ///
 /// Same credential shape as `VoiceService` and `BotIconService` on the app side — the caller
 /// resolves *where* the bridge is and *what* ticket to present at request time, because a ticket
@@ -510,7 +511,7 @@ extension BotSessionPointerStore {
 public struct BridgeBotSessionPointer: BotSessionPointerStore {
 
     /// Everything one request needs, resolved per request.
-    public typealias Endpoint = @Sendable () async throws -> (baseURL: URL, ticket: String)
+    public typealias Endpoint = @Sendable () async throws -> (baseURL: URL, bearer: String)
 
 
 enum Failure: Error, Equatable, LocalizedError {
@@ -548,7 +549,7 @@ enum Failure: Error, Equatable, LocalizedError {
         request.httpMethod = "GET"
         request.timeoutInterval = 8
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("Bearer \(endpoint.ticket)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(endpoint.bearer)", forHTTPHeaderField: "Authorization")
 
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw Failure.notHTTP }
@@ -577,7 +578,7 @@ enum Failure: Error, Equatable, LocalizedError {
         request.timeoutInterval = 8
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("Bearer \(endpoint.ticket)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(endpoint.bearer)", forHTTPHeaderField: "Authorization")
         // Explicit `null` clears the pointer; the key is always present so the bridge never has to
         // guess whether an absent field meant "leave it alone".
         let body: [String: Any] = ["stored_session_id": storedSessionID.map { $0 as Any } ?? NSNull()]
@@ -612,7 +613,7 @@ enum Failure: Error, Equatable, LocalizedError {
         request.httpMethod = "GET"
         request.timeoutInterval = 8
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("Bearer \(endpoint.ticket)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(endpoint.bearer)", forHTTPHeaderField: "Authorization")
 
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw Failure.notHTTP }
@@ -638,7 +639,7 @@ enum Failure: Error, Equatable, LocalizedError {
         request.timeoutInterval = 8
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("Bearer \(endpoint.ticket)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(endpoint.bearer)", forHTTPHeaderField: "Authorization")
         request.httpBody = try? JSONSerialization.data(withJSONObject: ["since": marks])
 
         let (data, response) = try await session.data(for: request)
@@ -668,7 +669,7 @@ enum Failure: Error, Equatable, LocalizedError {
         request.httpMethod = "POST"
         request.timeoutInterval = 120
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("Bearer \(endpoint.ticket)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(endpoint.bearer)", forHTTPHeaderField: "Authorization")
         request.httpBody = Data("{}".utf8)
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
 
@@ -692,7 +693,7 @@ enum Failure: Error, Equatable, LocalizedError {
         request.httpMethod = "POST"
         request.timeoutInterval = 60
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("Bearer \(endpoint.ticket)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(endpoint.bearer)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONSerialization.data(withJSONObject: ["enabled": enabled])
 
@@ -714,7 +715,7 @@ enum Failure: Error, Equatable, LocalizedError {
         request.httpMethod = "GET"
         request.timeoutInterval = 8
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("Bearer \(endpoint.ticket)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(endpoint.bearer)", forHTTPHeaderField: "Authorization")
 
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw Failure.notHTTP }
@@ -727,7 +728,7 @@ enum Failure: Error, Equatable, LocalizedError {
 
     /// `POST /v1/bots/{profile}/ask` — the pet's whole conversation model.
     ///
-    /// One request, one freshly minted ticket, and a socket timeout longer than the host's own: the
+    /// One request with the device's access token, and a socket timeout longer than the host's own: the
     /// host holds the question until the bot's turn ends (or its timeout), and a client that gave up
     /// first would report "unreachable" about a bot that was working the whole time.
     public func ask(profile: String, question: String,
@@ -739,7 +740,7 @@ enum Failure: Error, Equatable, LocalizedError {
         request.timeoutInterval = timeout + 15
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("Bearer \(endpoint.ticket)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(endpoint.bearer)", forHTTPHeaderField: "Authorization")
         request.httpBody = try BotAsk.body(question: question, from: from, timeout: timeout)
 
         let (data, response) = try await session.data(for: request)
@@ -791,7 +792,7 @@ enum Failure: Error, Equatable, LocalizedError {
         request.httpMethod = "GET"
         request.timeoutInterval = 8
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("Bearer \(endpoint.ticket)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(endpoint.bearer)", forHTTPHeaderField: "Authorization")
 
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else {
@@ -1340,7 +1341,7 @@ enum Failure: Error, Equatable, LocalizedError {
         request.httpMethod = "GET"
         request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("Bearer \(endpoint.ticket)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(endpoint.bearer)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw Failure.notHTTP }
         guard (200..<300).contains(http.statusCode) else {
@@ -1358,7 +1359,7 @@ enum Failure: Error, Equatable, LocalizedError {
         request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("Bearer \(endpoint.ticket)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(endpoint.bearer)", forHTTPHeaderField: "Authorization")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw Failure.notHTTP }
@@ -1378,7 +1379,7 @@ enum Failure: Error, Equatable, LocalizedError {
         request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue(contentType, forHTTPHeaderField: "Content-Type")
-        request.setValue("Bearer \(endpoint.ticket)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(endpoint.bearer)", forHTTPHeaderField: "Authorization")
         request.httpBody = body
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw Failure.notHTTP }
@@ -1395,7 +1396,7 @@ enum Failure: Error, Equatable, LocalizedError {
         request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("Bearer \(endpoint.ticket)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(endpoint.bearer)", forHTTPHeaderField: "Authorization")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw Failure.notHTTP }
@@ -1414,7 +1415,7 @@ enum Failure: Error, Equatable, LocalizedError {
         request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("Bearer \(endpoint.ticket)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(endpoint.bearer)", forHTTPHeaderField: "Authorization")
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw Failure.notHTTP }
@@ -1432,7 +1433,7 @@ enum Failure: Error, Equatable, LocalizedError {
         request.httpMethod = "DELETE"
         request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("Bearer \(endpoint.ticket)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(endpoint.bearer)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw Failure.notHTTP }
         guard (200..<300).contains(http.statusCode) else {

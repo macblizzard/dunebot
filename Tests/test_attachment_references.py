@@ -191,7 +191,8 @@ class TheClientAsksTheRoute(unittest.TestCase):
         self.assertIn('URLQueryItem(name: "path", value: path)', source)
 
     def test_every_request_presents_the_device_ticket(self) -> None:
-        self.assertIn('request.setValue("Bearer \\(resolved.ticket)"', read(FILES))
+        self.assertIn('request.setValue("Bearer \\(resolved.bearer)"', read(FILES))
+        self.assertNotIn("ws_ticket", read(FILES), "a ticket is never the API bearer")
 
     def test_a_missing_file_is_a_404_and_becomes_the_quiet_state(self) -> None:
         self.assertIn("if http.statusCode == 404 { throw AttachmentFetchError.notReady }",

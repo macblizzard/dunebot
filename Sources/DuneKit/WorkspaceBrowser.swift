@@ -71,10 +71,10 @@ public enum WorkspaceError: Error, Equatable, LocalizedError {
 
 /// The workspace half of the bridge: the list, and the bytes of one document.
 ///
-/// Same ticket rule as the computer and the icons — every request mints its own single-use ticket,
+/// Same credential as the computer and the icons — every request carries the device's access token,
 /// because the bridge spends it on that one call.
 public struct WorkspaceClient: Sendable {
-    public typealias Endpoint = @Sendable () async throws -> (baseURL: URL, ticket: String)
+    public typealias Endpoint = @Sendable () async throws -> (baseURL: URL, bearer: String)
 
     private let endpoint: Endpoint
     private let session: URLSession
@@ -97,7 +97,7 @@ public struct WorkspaceClient: Sendable {
         var request = URLRequest(url: url)
         request.timeoutInterval = 15
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("Bearer \(resolved.ticket)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(resolved.bearer)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw WorkspaceError.notHTTP }
         guard (200..<300).contains(http.statusCode) else {
@@ -116,7 +116,7 @@ public struct WorkspaceClient: Sendable {
         guard let url = components?.url else { throw WorkspaceError.notHTTP }
         var request = URLRequest(url: url)
         request.timeoutInterval = 30
-        request.setValue("Bearer \(resolved.ticket)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(resolved.bearer)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw WorkspaceError.notHTTP }
         guard (200..<300).contains(http.statusCode) else {

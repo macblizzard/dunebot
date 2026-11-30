@@ -12,7 +12,7 @@ import FoundationNetworking
 /// **Plain bearer HTTP, not the socket.** The relay is the busiest thing in this program: a large
 /// transcript streaming over it must not be able to delay, reorder or drop a log upload, and an upload
 /// must not occupy a relay slot while a chat is open. This posts to `POST /v1/client-logs` over
-/// `URLSession`, minting its own single-use ticket exactly like `HostUpdateClient` and
+/// `URLSession`, presenting the access token exactly like `HostUpdateClient` and
 /// `AttachmentFileClient`, so a busy socket cannot block it and a failed upload cannot disturb one.
 ///
 /// **Nothing is sent that a copy would not have written.** The payload's `text` is the very string the
@@ -125,9 +125,9 @@ public enum ClientLogUploadError: Error, Equatable, LocalizedError {
     }
 }
 
-/// The upload itself. One request, one ticket, one file.
+/// The upload itself. One request, one file, the device's access token.
 public struct ClientLogUploadClient: Sendable {
-    public typealias Endpoint = @Sendable () async throws -> (baseURL: URL, ticket: String)
+    public typealias Endpoint = @Sendable () async throws -> (baseURL: URL, bearer: String)
 
     /// The host's own ceiling (`MAX_LOG_BYTES` in `duned/src/client_logs.rs`). Both ends apply it:
     /// this one so an oversized log is refused without uploading it, the host's so the ceiling does
@@ -161,7 +161,7 @@ public struct ClientLogUploadClient: Sendable {
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         // A bearer, minted for this one request. Not `Authorization` on a socket handshake: the point
         // of this route is that it does not queue behind the relay.
-        request.setValue("Bearer \(prepared.ticket)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(prepared.bearer)", forHTTPHeaderField: "Authorization")
         request.httpBody = try Self.encodedBody(of: payload)
 
         let (data, response): (Data, URLResponse)

@@ -213,9 +213,11 @@ enum ReplyBackgroundRefresh {
         guard enabled else { return true }
 
         do {
-            let ticket = try await BotIconService.mintTicket(baseURL: host.baseURL,
-                                                             deviceID: host.deviceID,
-                                                             refreshToken: token)
+            // The access token, not a ticket: this is a POST to `/v1/bots/previews`, and a
+            // one-use ticket is spent by the request that carries it.
+            let bearer = try await BotIconService.bearer(baseURL: host.baseURL,
+                                                         deviceID: host.deviceID,
+                                                         refreshToken: token)
             // What this device has read (`lastRead`) and what it has already announced
             // (`notified`) are two different facts: opening a chat moves the first, posting a
             // banner moves the second, and only the second is written from here.
@@ -227,7 +229,7 @@ enum ReplyBackgroundRefresh {
             var request = URLRequest(url: host.baseURL.appendingPathComponent("v1/bots/previews"))
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            request.setValue("Bearer \(ticket)", forHTTPHeaderField: "Authorization")
+            request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
             request.httpBody = try JSONSerialization.data(withJSONObject: ["since": readMarks])
 
             let (data, response) = try await URLSession.shared.data(for: request)

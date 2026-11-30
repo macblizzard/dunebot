@@ -344,12 +344,13 @@ public enum AttachmentFetchError: Error, LocalizedError, Equatable, Sendable {
 
 /// The bytes of one attachment, over the device bearer.
 ///
-/// Same ticket rule as the workspace, computer and icon clients: every request mints its own
-/// single-use ticket, because the host spends it on that one call. This is the file half of the
+/// Same credential as the workspace, computer and icon clients: the endpoint closure answers the
+/// device's **access token** (300 s, refreshed by `HostCredential`) — never a one-use ticket, which
+/// the host would spend on that one call. This is the file half of the
 /// client the transcript's pictures already use — the route for an upload is byte-for-byte
 /// `GET /v1/attachments/{profile}/{name}`.
 public struct AttachmentFileClient: Sendable {
-    public typealias Endpoint = @Sendable () async throws -> (baseURL: URL, ticket: String)
+    public typealias Endpoint = @Sendable () async throws -> (baseURL: URL, bearer: String)
 
     /// A document someone asked to open, not a file store: the same ceiling the workspace viewer
     /// applies, so a 60 MB scan over a tailnet is refused before it is pulled into memory.
@@ -400,7 +401,7 @@ public struct AttachmentFileClient: Sendable {
 
         var request = URLRequest(url: url)
         request.timeoutInterval = 30
-        request.setValue("Bearer \(resolved.ticket)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(resolved.bearer)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw AttachmentFetchError.notHTTP }
         if http.statusCode == 404 { throw AttachmentFetchError.notReady }

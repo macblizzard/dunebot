@@ -61,8 +61,9 @@ class GatewayReadTests(unittest.TestCase):
         self.assertIn('URLQueryItem(name: "message", value: message)', route)
         self.assertLess(route.index('name: "session"'), route.index('name: "message"'),
                         "the documented order is session, then message")
-        # Same credential shape as its neighbours: one ticket per request, on the Authorization header.
-        self.assertIn('request.setValue("Bearer \\(endpoint.ticket)"', route)
+        # Same credential shape as its neighbours: the device's access token, on the Authorization
+        # header — a 300-second token refreshed by `HostCredential`, not a one-use ticket.
+        self.assertIn('request.setValue("Bearer \\(endpoint.bearer)"', route)
         # The id is checked before a path is built, so a caller that skipped the parser cannot
         # reshape the URL into another route.
         self.assertIn("CardFetchError.isValidID(id)", route)

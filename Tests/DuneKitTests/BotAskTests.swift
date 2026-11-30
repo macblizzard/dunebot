@@ -32,7 +32,7 @@ final class BotAskTests: XCTestCase {
         return BridgeBotSessionPointer(endpoint: { [weak self] in
             guard let self else { throw BotAskError.unreachable }
             self.issuedTickets += 1
-            return (baseURL: base, ticket: "ticket-\(self.issuedTickets)")
+            return (baseURL: base, bearer: "ticket-\(self.issuedTickets)")
         }, session: stubbedSession())
     }
 

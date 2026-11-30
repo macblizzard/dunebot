@@ -145,7 +145,8 @@ class TheBytesComeOverTheBearer(unittest.TestCase):
         self.assertIn('URLQueryItem(name: "path", value: path)', FILES)
 
     def test_every_request_presents_the_device_ticket(self) -> None:
-        self.assertIn('request.setValue("Bearer \\(resolved.ticket)", forHTTPHeaderField: "Authorization")', FILES)
+        self.assertIn('request.setValue("Bearer \\(resolved.bearer)", forHTTPHeaderField: "Authorization")', FILES)
+        self.assertNotIn("ws_ticket", FILES, "a ticket is never the API bearer")
 
     def test_a_missing_file_is_a_404_not_an_empty_200(self) -> None:
         self.assertIn("if http.statusCode == 404 { throw AttachmentFetchError.notReady }", FILES)

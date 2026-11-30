@@ -152,10 +152,10 @@ public enum HostUpdateError: Error, Equatable, LocalizedError {
     }
 }
 
-/// The two calls. One freshly minted ticket per request, exactly like `BotComputerClient`: the host
-/// spends a ticket on the request that carries it.
+/// The two calls. The device's access token on each, exactly like `BotComputerClient`: 300 s,
+/// refreshed by `HostCredential`, and never the socket's one-use ticket.
 public struct HostUpdateClient: Sendable {
-    public typealias Endpoint = @Sendable () async throws -> (baseURL: URL, ticket: String)
+    public typealias Endpoint = @Sendable () async throws -> (baseURL: URL, bearer: String)
 
     private let endpoint: Endpoint
     private let session: URLSession
@@ -180,13 +180,13 @@ public struct HostUpdateClient: Sendable {
         request.httpMethod = "GET"
         request.timeoutInterval = 15
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("Bearer \(prepared.ticket)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(prepared.bearer)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else {
-            Self.trace(refresh: refresh, url: url, ticket: prepared.ticket, outcome: "not HTTP")
+            Self.trace(refresh: refresh, url: url, ticket: prepared.bearer, outcome: "not HTTP")
             throw HostUpdateError.notHTTP
         }
-        Self.trace(refresh: refresh, url: url, ticket: prepared.ticket, outcome: "\(http.statusCode)")
+        Self.trace(refresh: refresh, url: url, ticket: prepared.bearer, outcome: "\(http.statusCode)")
         guard (200..<300).contains(http.statusCode) else {
             throw HostUpdateError.rejected(status: http.statusCode, detail: Self.detail(from: data))
         }
@@ -209,7 +209,7 @@ public struct HostUpdateClient: Sendable {
         return components.url ?? path
     }
 
-    /// The trace line. Never the ticket itself — only whether one was attached.
+    /// The trace line. Never the token itself — only whether one was attached.
     ///
     /// A quiet success on a background check writes nothing: launch, reconnect and the two-second
     /// install poll would otherwise fill the log with the same line. A press always writes one.
@@ -229,7 +229,7 @@ public struct HostUpdateClient: Sendable {
         request.httpMethod = "POST"
         request.timeoutInterval = 20
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("Bearer \(prepared.ticket)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(prepared.bearer)", forHTTPHeaderField: "Authorization")
         request.httpBody = Data("{}".utf8)
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         let (data, response) = try await session.data(for: request)

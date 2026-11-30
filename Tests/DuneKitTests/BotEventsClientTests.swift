@@ -228,7 +228,10 @@ final class BotEventsClientTests: XCTestCase {
     /// a source: not the send reply, not a previous turn, not a global.
     func testNoTurnHasBeenAnnouncedUntilAStartFrameArrives() async {
         let client = BotEventsClient(endpoint: {
-            (baseURL: URL(string: "https://host.ts.net")!, ticket: "t")
+            HostEndpoint(baseURL: URL(string: "https://host.ts.net")!,
+                         credential: .seeded(origin: URL(string: "https://host.ts.net")!,
+                                             accessToken: "t",
+                                             expiresIn: 300))
         })
         let turn = await client.turnID(for: "aria")
         XCTAssertNil(turn, "nothing has started, so nothing can be answered")

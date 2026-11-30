@@ -3,19 +3,20 @@ import Foundation
 import FoundationNetworking
 #endif
 
-/// Mints the short-lived WebSocket ticket the bridge's relay demands.
+/// Mints the short-lived WebSocket ticket a **socket** upgrade demands.
 ///
-/// The relay redeems a ticket **before** the upgrade, and a ticket is single-use and lives
-/// 30 s (`Bridge/README.md`, "WebSocket relay"). A client that keeps one in its pocket can
-/// therefore connect exactly once — so every connection mints a fresh one from the device's
-/// refresh token:
+/// The relay redeems a ticket before the upgrade, and a ticket is single-use and lives 30 s
+/// (`duned/src/main.rs`: `TICKET_TTL_SECONDS`). A client that keeps one in its pocket can therefore
+/// connect exactly once — so every connection mints a fresh one from the device's refresh token:
 ///
 ///     POST /v1/token  {"device_id": …, "refresh_token": …}
 ///       → 200 {"access_token": …, "ws_ticket": …, "expires_in": …}
 ///
-/// That contract is `Bridge/dune_bridge/app.py` (`token()`), not a guess. Nothing else in
-/// the app talks HTTP: this is the only non-socket request, and it happens only when the
-/// user connects.
+/// This type reads **only** `ws_ticket`, on purpose: `access_token` — the same response's other
+/// half, good for 300 s and for every HTTP route — is `HostCredential`'s to hold and refresh. The
+/// two must not be interchangeable here, because a ticket sent to an API route is spent by that
+/// request and worthless afterwards, which is exactly how the app used to lose a call five minutes
+/// into a session.
 struct BridgeTokenExchange: Sendable {
     /// `https://host[:port]` — the same origin as the socket, with the WS scheme swapped.
     let origin: URL

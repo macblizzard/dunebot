@@ -18,7 +18,13 @@ struct MacPairedDevice: Decodable, Identifiable {
     }
 }
 
-/// Every management request consumes a fresh single-use ticket, just like iOS.
+/// Every management request authenticates with the device's **access token**, minted from the
+/// refresh token and valid for 300 s (`HostCredential`).
+///
+/// It used to authenticate with a freshly minted `ws_ticket`: a 30-second, single-use value that the
+/// host redeems for one socket upgrade. A ticket sent as a bearer works exactly once, so a screen
+/// that read the list twice failed the second time — and a ticket-only pairing, which has no refresh
+/// token at all, was told the thing this type now says itself.
 struct MacDeviceService {
     let address: PairingAddress
     let session: URLSession
@@ -34,7 +40,7 @@ struct MacDeviceService {
 
         var errorDescription: String? {
             switch self {
-            case .devicePairingRequired: return "Device management requires a device ID and refresh token, not a one-use ticket."
+            case .devicePairingRequired: return "Device management needs this device's refresh token. Pair this Mac again."
             case .malformedResponse: return "The host returned an unexpected response."
             case .rejected(let status, let detail):
                 if status == 401 { return "Authentication failed. Pair this Mac again." }
@@ -60,17 +66,15 @@ struct MacDeviceService {
     private func request(components: [String], method: String) async throws -> Data {
         guard !address.isTicketOnly else { throw Failure.devicePairingRequired }
         let origin = try address.apiOrigin()
-        var tokenRequest = URLRequest(url: origin.appendingPathComponent("v1/token"))
-        tokenRequest.httpMethod = "POST"
-        tokenRequest.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        tokenRequest.httpBody = try JSONSerialization.data(withJSONObject: ["device_id": address.deviceID, "refresh_token": address.token])
-        let tokenData = try await send(tokenRequest)
-        guard let object = try? JSONSerialization.jsonObject(with: tokenData) as? [String: Any],
-              let ticket = object["ws_ticket"] as? String, !ticket.isEmpty else { throw Failure.malformedResponse }
+        // One access token for the whole call, minted from the durable pair and refreshed by the
+        // credential when it is close to its 300-second end. A `ws_ticket` would be good for exactly
+        // this one request and dead for the next one.
+        let credential = try address.credential(session: session)
+        let bearer = try await credential.bearer()
         let url = components.reduce(origin) { $0.appendingPathComponent($1) }
         var request = URLRequest(url: url)
         request.httpMethod = method
-        request.setValue("Bearer \(ticket)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
         return try await send(request)
     }
 

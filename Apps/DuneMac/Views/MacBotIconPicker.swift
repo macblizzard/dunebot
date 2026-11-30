@@ -46,9 +46,13 @@ struct MacBotIconService {
 
     private func request(url: URL, method: String, body: Data? = nil) async throws -> Data {
         guard !address.isTicketOnly else { throw Failure.devicePairingRequired }
+        // The device's access token (300 s), not a one-use ticket: two icon calls in a session are
+        // two requests, and the second one with a spent ticket is a 401.
+        let credential = try address.credential()
+        let bearer = try await credential.bearer()
         var request = URLRequest(url: url)
         request.httpMethod = method
-        request.setValue("Bearer \(try await address.mintedTicket())", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = body
         let (data, response) = try await URLSession.shared.data(for: request)

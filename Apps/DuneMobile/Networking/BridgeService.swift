@@ -124,14 +124,11 @@ struct LiveBridgeService: BridgeServiceProtocol, @unchecked Sendable {
 
     func removeRevoked(deviceID: String, on host: PairedHost, refreshToken: String) async throws {
         do {
-            let body = TokenBody(deviceID: host.deviceID, refreshToken: refreshToken)
-            let ticket: TokenResponse = try await post("v1/token", base: host.baseURL, body: body)
             let url = host.baseURL.appendingPathComponent("v1/devices")
                 .appendingPathComponent(deviceID).appendingPathComponent("revoked")
             var request = URLRequest(url: url)
             request.httpMethod = "DELETE"
-            request.setValue("Bearer \(ticket.wsTicket)", forHTTPHeaderField: "Authorization")
-            _ = try await send(request)
+            _ = try await authenticatedRequest(request, host: host, refreshToken: refreshToken)
         } catch BridgeError.http(status: 401, message: _) {
             throw BridgeError.http(status: 401, message: "Authentication failed. Reconnect or pair this phone again.")
         } catch BridgeError.http(status: 409, message: let detail) {
@@ -141,13 +138,25 @@ struct LiveBridgeService: BridgeServiceProtocol, @unchecked Sendable {
 
     private func authenticatedRequest(_ path: String, host: PairedHost, refreshToken: String,
                                       method: String = "GET") async throws -> Data {
+        var request = URLRequest(url: host.baseURL.appendingPathComponent(path))
+        request.httpMethod = method
+        return try await authenticatedRequest(request, host: host, refreshToken: refreshToken)
+    }
+
+    /// One authenticated call: `POST /v1/token` for the **access token**, then the request.
+    ///
+    /// The token is what `require_device` verifies for 300 seconds. This used to take `ws_ticket`
+    /// from the same response — a 30-second, single-use value the host redeems for one socket
+    /// upgrade — so a second management call in the same screen was a 401 and the phone said
+    /// "reconnect or pair again" over a credential that had simply been spent.
+    private func authenticatedRequest(_ request: URLRequest, host: PairedHost,
+                                      refreshToken: String) async throws -> Data {
         do {
             let body = TokenBody(deviceID: host.deviceID, refreshToken: refreshToken)
-            let ticket: TokenResponse = try await post("v1/token", base: host.baseURL, body: body)
-            var request = URLRequest(url: host.baseURL.appendingPathComponent(path))
-            request.httpMethod = method
-            request.setValue("Bearer \(ticket.wsTicket)", forHTTPHeaderField: "Authorization")
-            return try await send(request)
+            let token: AccessTokenResponse = try await post("v1/token", base: host.baseURL, body: body)
+            var authorized = request
+            authorized.setValue("Bearer \(token.accessToken)", forHTTPHeaderField: "Authorization")
+            return try await send(authorized)
         } catch BridgeError.http(status: 401, message: _) {
             throw BridgeError.http(status: 401, message: "Authentication failed. Reconnect or pair this phone again.")
         }
@@ -228,6 +237,16 @@ private struct TokenBody: Encodable {
     }
 }
 
+/// `access_token` — the 300-second bearer every HTTP route takes.
+private struct AccessTokenResponse: Decodable {
+    let accessToken: String
+
+    enum CodingKeys: String, CodingKey {
+        case accessToken = "access_token"
+    }
+}
+
+/// `ws_ticket` — a 30-second, single-use credential for one socket upgrade, and nothing else.
 private struct TokenResponse: Decodable {
     let wsTicket: String
 

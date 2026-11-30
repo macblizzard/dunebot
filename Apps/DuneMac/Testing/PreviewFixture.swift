@@ -95,7 +95,7 @@ enum UITestFixture {
         let store = WorkspaceStore(model: AppModel(client: client, hostName: hostName),
                                    pairing: PairingAddress(baseURL: "wss://dunebot-fixture.invalid",
                                                            deviceID: "",
-                                                           token: "fixture-only"))
+                                                           refreshToken: "fixture-only"))
         cachedStore = store
         return store
     }

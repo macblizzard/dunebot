@@ -120,13 +120,14 @@ public struct GenUICards: Sendable {
         components.queryItems = [URLQueryItem(name: "bot", value: bot)]
         guard let url = components.url else { throw GenUICardsError.malformedURL }
 
-        // One ticket, used here and nowhere else: the session is what the page holds.
-        let ticket = try await BridgeTicket.exchange(origin: origin, deviceID: deviceID,
-                                                     refreshToken: refreshToken)
+        // The device's access token (300 s), not a ticket: this is a POST to `/v1/genui/session`,
+        // and a one-use ticket here would be spent by this request and dead for the page's next one.
+        let bearer = try await BridgeTicket.accessToken(origin: origin, deviceID: deviceID,
+                                                        refreshToken: refreshToken)
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.timeoutInterval = 15
-        request.setValue("Bearer " + ticket, forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer " + bearer, forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
@@ -157,7 +158,27 @@ public enum GenUICardsError: LocalizedError {
 /// Duplicated from the Mac's `BridgeTokenExchange` on purpose: that one lives in the Mac target and
 /// is not visible to the phone, and this is the whole contract (a body, a bearer, a `ws_ticket`).
 enum BridgeTicket {
-    static func exchange(origin: URL, deviceID: String, refreshToken: String) async throws -> String {
+    /// `POST /v1/token` → the **access token** for one API request (`expires_in` is 300 s).
+    static func accessToken(origin: URL, deviceID: String, refreshToken: String) async throws -> String {
+        let object = try await exchange(origin: origin, deviceID: deviceID, refreshToken: refreshToken)
+        guard let token = object["access_token"] as? String, !token.isEmpty else {
+            throw GenUICardsError.malformedResponse
+        }
+        return token
+    }
+
+    /// `POST /v1/token` → a one-use `ws_ticket`. For a socket upgrade, never an API bearer.
+    static func ticket(origin: URL, deviceID: String, refreshToken: String) async throws -> String {
+        let object = try await exchange(origin: origin, deviceID: deviceID, refreshToken: refreshToken)
+        guard let ticket = object["ws_ticket"] as? String, !ticket.isEmpty else {
+            throw GenUICardsError.malformedResponse
+        }
+        return ticket
+    }
+
+    /// The exchange itself: the parsed body, so each caller takes only the half it needs.
+    private static func exchange(origin: URL, deviceID: String,
+                                 refreshToken: String) async throws -> [String: Any] {
         var request = URLRequest(url: origin.appendingPathComponent("v1/token"))
         request.httpMethod = "POST"
         request.timeoutInterval = 15
@@ -170,11 +191,10 @@ enum BridgeTicket {
         guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
             throw GenUICardsError.refused
         }
-        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let ticket = object["ws_ticket"] as? String, !ticket.isEmpty else {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw GenUICardsError.malformedResponse
         }
-        return ticket
+        return object
     }
 }
 

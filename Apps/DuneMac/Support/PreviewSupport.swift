@@ -34,5 +34,5 @@ enum PreviewWorkspace {
     /// A pairing that looks real and opens no socket.
     static let address = PairingAddress(baseURL: "wss://dune.example.ts.net",
                                         deviceID: "preview-device",
-                                        token: "preview-refresh")
+                                        refreshToken: "preview-refresh")
 }

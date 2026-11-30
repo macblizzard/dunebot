@@ -28,6 +28,12 @@ final class WorkspaceStore: ObservableObject {
     /// The per-window model. Replaced when the host changes; never mutated from outside.
     @Published private(set) var model: AppModel
     @Published private(set) var pairing: PairingAddress? = nil
+    /// This window's HTTP credential: `device_id` + `refresh_token`, and the 300-second access
+    /// token minted from them. One per host, shared by every client — see `makeModel`.
+    @Published private(set) var credential: HostCredential? = nil
+    /// The sentence to show when the durable pair is gone (a refused refresh, or a saved record
+    /// from the old shape). Nil while the pairing is usable.
+    @Published private(set) var credentialRefusal: String? = nil
     /// Where this Mac's pairing is kept — Keychain, or the 0600 file an unsigned build falls back to.
     /// Settings reads it, because a build that cannot use the Keychain should say so rather than
     /// leave the next relaunch looking like a lost pairing.
@@ -240,8 +246,19 @@ final class WorkspaceStore: ObservableObject {
         if let saved = store.savedAddress() {
             pairing = saved
             pairingStorage = store.storage
-            model = WorkspaceStore.makeModel(for: saved)
+            // The migration. A record written before the credential split holds a one-use ticket
+            // where the refresh token belongs: it can be shown and cleared, but it cannot mint
+            // anything, so it is *not* reused as a bearer — the window asks for a code once.
+            let restored = try? saved.credential()
+            credential = restored
+            credentialRefusal = restored == nil ? PairingMigration.legacyMessage : nil
+            model = WorkspaceStore.makeModel(for: saved, credential: restored)
             ClientLog.note("pairing restored from \(store.storage?.rawValue ?? "unknown")", category: "pairing")
+            if restored == nil {
+                ClientLog.note("the saved pairing has no refresh token (a one-use ticket was stored as "
+                               + "the credential) — asking for a pairing code once instead of dialling it",
+                               level: .warning, category: "pairing")
+            }
         } else {
             model = AppModel(client: UnpairedGatewayClient(), hostName: "dunebot")
         }
@@ -526,7 +543,10 @@ final class WorkspaceStore: ObservableObject {
         clearBotFaces()
         stopLatencyLoop()
         pairing = address
-        model = WorkspaceStore.makeModel(for: address)
+        let fresh = try? address.credential()
+        credential = fresh
+        credentialRefusal = fresh == nil ? PairingMigration.legacyMessage : nil
+        model = WorkspaceStore.makeModel(for: address, credential: fresh)
         drafts.removeAll()
         connectAttempted = false
         isPairSheetPresented = false
@@ -568,6 +588,8 @@ final class WorkspaceStore: ObservableObject {
         pairingStore.clear()
         pairingStorage = nil
         pairing = nil
+        credential = nil
+        credentialRefusal = nil
         model = AppModel(client: UnpairedGatewayClient(), hostName: "dunebot")
         drafts.removeAll()
         connectAttempted = false
@@ -1248,25 +1270,30 @@ final class WorkspaceStore: ObservableObject {
         }
     }
 
-    /// The Bot Computer client: one ticket per request, resolved against the host paired *now*.
+    /// The Bot Computer client: the window's access token, resolved against the host paired *now*.
     var computer: BotComputerClient {
         BotComputerClient(endpoint: { [weak self] in
             guard let address = await MainActor.run(body: { self?.pairing }) else {
                 throw MacDeviceService.Failure.devicePairingRequired
             }
-            guard !address.isTicketOnly else { throw MacDeviceService.Failure.devicePairingRequired }
-            return (try address.apiOrigin(), try await address.mintedTicket())
+            guard let credential = await MainActor.run(body: { self?.credential }) else {
+                throw HostCredential.Failure.needsPairing(PairingMigration.legacyMessage)
+            }
+            return (try address.apiOrigin(), try await credential.bearer())
         })
     }
 
-    /// The workspace client: same minted-ticket-per-request rule as the computer.
+    /// The workspace client: same credential as the computer — a 300-second access token, not a
+    /// one-use ticket.
     var workspace: WorkspaceClient {
         WorkspaceClient(endpoint: { [weak self] in
             guard let address = await MainActor.run(body: { self?.pairing }) else {
                 throw MacDeviceService.Failure.devicePairingRequired
             }
-            guard !address.isTicketOnly else { throw MacDeviceService.Failure.devicePairingRequired }
-            return (try address.apiOrigin(), try await address.mintedTicket())
+            guard let credential = await MainActor.run(body: { self?.credential }) else {
+                throw HostCredential.Failure.needsPairing(PairingMigration.legacyMessage)
+            }
+            return (try address.apiOrigin(), try await credential.bearer())
         })
     }
 
@@ -1364,12 +1391,30 @@ final class WorkspaceStore: ObservableObject {
         return true
     }
 
-    /// The one place a real socket is built.
+    /// The one place a real socket is built, and the one place this window's credential is.
     ///
-    /// The transport factory is async and runs once per connection attempt, which is exactly
-    /// what the ticket flow needs: **each** attempt mints a fresh single-use ticket, so a
-    /// reconnect after a drop does not replay a burned one.
-    private static func makeModel(for address: PairingAddress) -> AppModel {
+    /// Two credentials with two lifetimes, and this is where they are separated:
+    ///
+    /// * **the socket ticket** — 30 s, single-use, minted per connection attempt by
+    ///   `address.socketURL()`, because a reconnect must not replay a burned one;
+    /// * **the device access token** — 300 s, refreshed by `HostCredential`, and the only thing any
+    ///   HTTP route in this window ever presents.
+    ///
+    /// One `HostCredential` per host, shared by every client built here: the roster read, the turn
+    /// stream, the transcript, an upload and the updater all authenticate with the same live token,
+    /// so a token is minted once every few minutes instead of a ticket per request. That shared
+    /// instance is also what remembers a refused refresh — see `credentialRefusal`.
+    private static func makeModel(for address: PairingAddress,
+                                  credential: HostCredential?) -> AppModel {
+        // `nil` for a legacy record (a one-use ticket where the refresh token belongs): every
+        // closure below then answers "pair this Mac again" instead of sending a spent credential.
+        // Every HTTP client's one door: the origin, and a bearer that is minted or refreshed now.
+        let api: @Sendable () async throws -> (baseURL: URL, bearer: String) = {
+            guard let credential else {
+                throw HostCredential.Failure.needsPairing(PairingMigration.legacyMessage)
+            }
+            return (try address.apiOrigin(), try await credential.bearer())
+        }
         let client = GatewayClient(
             makeTransport: {
                 let socketURL = try await address.socketURL()
@@ -1377,43 +1422,32 @@ final class WorkspaceStore: ObservableObject {
                 return transport.bridge()
             },
             // The bot's conversation pointer lives on the bridge, so this Mac and the phone open
-            // the same stored session. Resolved per request: every bridge call needs its own
-            // single-use ticket, and a ticket-only pairing has no refresh token to mint one from.
-            sessionPointer: BridgeBotSessionPointer(endpoint: {
-                guard !address.isTicketOnly else { throw MacDeviceService.Failure.devicePairingRequired }
-                let ticket = try await address.mintedTicket()
-                return (try address.apiOrigin(), ticket)
-            }))
+            // the same stored session. Over HTTP like every other bridge call, so it presents the
+            // device's access token — never the socket's ticket.
+            sessionPointer: BridgeBotSessionPointer(endpoint: api))
         let model = AppModel(client: client, hostName: address.displayHost)
-        // The host's own updater: the same one-ticket-per-request rule as the computer and the
-        // workspace clients, against whatever host this window is paired to now.
-        model.hostUpdateClient = HostUpdateClient(endpoint: {
-            guard !address.isTicketOnly else { throw MacDeviceService.Failure.devicePairingRequired }
-            return (try address.apiOrigin(), try await address.mintedTicket())
-        })
+        // The host's own updater: the same access token as the computer and the workspace clients,
+        // against whatever host this window is paired to now.
+        model.hostUpdateClient = HostUpdateClient(endpoint: api)
         // Attachment bytes — the PDF, Word file or spreadsheet a bubble names — over the same
-        // one-ticket-per-request rule. Without it a file row is a name and nothing to open.
-        model.attachmentClient = AttachmentFileClient(endpoint: {
-            guard !address.isTicketOnly else { throw MacDeviceService.Failure.devicePairingRequired }
-            return (try address.apiOrigin(), try await address.mintedTicket())
-        })
+        // credential. Without it a file row is a name and nothing to open.
+        model.attachmentClient = AttachmentFileClient(endpoint: api)
         // The log, saved on the host: the same plain bearer POST the phone uses, so a busy relay
         // socket is not in its path.
-        model.clientLogUploader = ClientLogUploadClient(endpoint: {
-            guard !address.isTicketOnly else { throw MacDeviceService.Failure.devicePairingRequired }
-            return (try address.apiOrigin(), try await address.mintedTicket())
-        })
+        model.clientLogUploader = ClientLogUploadClient(endpoint: api)
         // The daemon's turn stream: a bot that runs on the harness is sent to over HTTP and its
-        // reply and approval cards arrive on `GET /v1/bots/{bot}/events`. The bearer is minted per
-        // request, like every other bridge call, because a ticket is spent by exactly one request.
+        // reply and approval cards arrive on `GET /v1/bots/{bot}/events`. It takes the credential
+        // itself, not a bearer string, because the stream is the one call that lives for minutes:
+        // it must be able to refresh mid-flight and re-dial once rather than hold a token that
+        // expires while the turn is still running.
         //
-        // `origin` is the one route that takes no ticket: `GET /v1/health` answers to anyone, so
-        // the connection probe still works when this Mac holds only a one-use pairing ticket (which
-        // cannot mint) — that pairing is what printed "Device management requires a device ID and
-        // refresh token" over a host that was answering health.
+        // `origin` is still the plain origin: `GET /v1/health` answers to anyone, so the connection
+        // probe works even when this window holds nothing mintable.
         model.botEvents = BotEventsClient(endpoint: {
-            guard !address.isTicketOnly else { throw MacDeviceService.Failure.devicePairingRequired }
-            return (try address.apiOrigin(), try await address.mintedTicket())
+            guard let credential else {
+                throw HostCredential.Failure.needsPairing(PairingMigration.legacyMessage)
+            }
+            return HostEndpoint(baseURL: try address.apiOrigin(), credential: credential)
         }, origin: {
             try? address.apiOrigin()
         })

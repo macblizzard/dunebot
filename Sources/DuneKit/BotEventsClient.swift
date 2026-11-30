@@ -334,6 +334,23 @@ public struct HarnessTurn: Sendable, Equatable {
 
 // MARK: - The client
 
+/// Where a host is and the credential that speaks for this device: what `BotEventsClient.Endpoint`
+/// answers.
+///
+/// Two fields, and neither is a ticket: the origin to build a route against, and the
+/// `HostCredential` that mints the 300-second access token each request carries. The credential is
+/// shared by every client this app builds for one host, so a token is minted once and refreshed on
+/// the host's own schedule rather than per call site.
+public struct HostEndpoint: Sendable {
+    public let baseURL: URL
+    public let credential: HostCredential
+
+    public init(baseURL: URL, credential: HostCredential) {
+        self.baseURL = baseURL
+        self.credential = credential
+    }
+}
+
 /// The daemon's HTTP turn path, as a client: a server-sent event stream in, a message out, an
 /// answer back.
 ///
@@ -359,20 +376,27 @@ public struct HarnessTurn: Sendable, Equatable {
 /// framing. Cancellation is the task's cancellation — `stop()` cancels the pump, which tears down
 /// the connection the same way the socket's `disconnect()` does.
 public actor BotEventsClient {
-    /// One freshly minted single-use ticket per request, exactly like `BotComputerClient` and
-    /// `BridgeBotSessionPointer`: a subscription is re-dialled with a new ticket, never a spent one.
-    public typealias Endpoint = @Sendable () async throws -> (baseURL: URL, ticket: String)
+    /// Where the host is and the credential that speaks for this device.
+    ///
+    /// **Not a ticket.** This endpoint used to answer a freshly minted 30-second single-use
+    /// `ws_ticket` per request, which worked only because `require_device` also redeems tickets: a
+    /// value that expired in half a minute and was spent by the request that carried it. It now
+    /// answers the host's origin plus a `HostCredential`, which mints a 300-second access token and
+    /// refreshes it before it dies (see `HostCredential`). No call in this file writes an
+    /// `Authorization` header itself — `HostCredential.send`/`openStream` attach the bearer, which is
+    /// what makes "a ticket is never a bearer" a property of the type rather than of each call site.
+    public typealias Endpoint = @Sendable () async throws -> HostEndpoint
     /// Injected so the reconnect ladder can be tested without waiting on a clock.
     public typealias Sleeper = @Sendable (TimeInterval) async throws -> Void
 
     private let endpoint: Endpoint
     /// The host's origin, with no credential in it.
     ///
-    /// The health route takes none, and the endpoint closure *mints a ticket* — which a host that
-    /// only ever handed out a one-use pairing ticket cannot do. Reading health through the minting
-    /// closure made a healthy host report `device management requires a device ID and refresh token`
-    /// on the connection probe, so the one route that needs no credential is the one route that
-    /// asks for none.
+    /// The health route takes none, and the endpoint closure *resolves the device credential* —
+    /// which a host that only ever handed out a one-use pairing ticket cannot do. Reading health
+    /// through that closure made a healthy host report `device management requires a device ID and
+    /// refresh token` on the connection probe, so the one route that needs no credential is the one
+    /// route that asks for none.
     private let origin: @Sendable () async -> URL?
     private let session: URLSession
     private let sleep: Sleeper
@@ -396,6 +420,12 @@ public actor BotEventsClient {
     private var liveTurnIDs: [String: String] = [:]
     /// Bot → what the host answered about which path serves it. Asked once, then remembered.
     private var routes: [String: BotTurnRoute] = [:]
+    /// Frames decoded on the current dial — zero is what earns the 20-second line.
+    private var streamFrames = 0
+    /// When `message.start` named a turn, and when its first delta landed. Only used for the
+    /// latency line: the words themselves need neither.
+    private var turnStartedAt: Date?
+    private var firstDeltaAt: Date?
 
     public init(endpoint: @escaping Endpoint,
                 origin: @escaping @Sendable () async -> URL? = { nil },
@@ -419,6 +449,11 @@ public actor BotEventsClient {
     /// turns, and `KeepAlive` is the only thing on it. Five minutes of no bytes at all is a dead
     /// connection, and re-dialling is cheaper than holding one that will never speak again.
     public static let streamIdleTimeout: TimeInterval = 300
+
+    /// How long a stream may carry **nothing at all** before the log says so, while the turn keeps
+    /// its working state. Not a timeout: an answer that has not started talking yet is ordinary, and
+    /// the only fault this names is silence with a route that is reading it.
+    public static let quietStreamThreshold: TimeInterval = 20
 
     /// `harness-<bot>` — the transcript session the daemon files a bot's turns under when its driver
     /// cannot resume one (`harness_turn::transcript_session`). Used only when the app has no
@@ -627,7 +662,8 @@ public actor BotEventsClient {
     }
 
     private func read(bot: String, generation gen: Int) async throws {
-        var request = URLRequest(url: try await eventsURL(bot: bot))
+        let endpoint = try await endpoint()
+        var request = URLRequest(url: try Self.eventsURL(bot: bot, base: endpoint.baseURL))
         request.httpMethod = "GET"
         request.timeoutInterval = Self.streamIdleTimeout
         request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
@@ -639,15 +675,37 @@ public actor BotEventsClient {
             request.setValue(resumeID, forHTTPHeaderField: "Last-Event-ID")
         }
 
-        let (bytes, response) = try await session.bytes(for: request)
-        guard let http = response as? HTTPURLResponse else { throw BotEventsError.notHTTP }
+        // **The dial carries the access token.** `openStream` attaches it and re-dials once after a
+        // refresh, exactly like `send`. This is where a harness turn's words arrive, so a stream
+        // dialled without a credential is a turn that shows nothing at all — the daemon answers
+        // `require_device` with 401 and publishes no frame, however long the app waits.
+        let openedAt = Date()
+        let (bytes, http) = try await endpoint.credential.openStream(request)
         guard http.statusCode == 200 else {
+            // Named, once per dial: a refused stream used to loop invisibly up the backoff ladder,
+            // and the only sign of it in the log was a silence attributed to the socket.
+            ClientLog.note("GET /v1/bots/\(bot)/events answered \(http.statusCode) — the turn stream is not open",
+                           level: .warning, category: "session")
             throw BotEventsError.rejected(status: http.statusCode, detail: nil)
         }
+        streamFrames = 0
+        ClientLog.note("turn stream open: GET /v1/bots/\(bot)/events, HTTP 200 after "
+                       + "\(Self.milliseconds(since: openedAt, to: Date())) ms (incremental bytes, not a buffered body)",
+                       category: "session")
+        // One line, twenty seconds in, if nothing at all has landed. The working state stays up:
+        // a stream that has said nothing yet has not failed, and the route it is reading is named so
+        // the next report does not have to guess which transport was quiet.
+        let watchdog = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(Self.quietStreamThreshold * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            await self?.noteQuietStream(bot: bot)
+        }
+        defer { watchdog.cancel() }
 
         var parser = SSEFrameParser()
         // Bytes, not `.lines`: the blank line is what dispatches a frame, and a line reader that
-        // dropped empty lines would hold every event until the socket closed.
+        // dropped empty lines would hold every event until the socket closed. Bytes, not `data(for:)`
+        // — buffering the body would hold every delta until the turn ended.
         var line = Data()
         for try await byte in bytes {
             if Task.isCancelled || gen != generation { return }
@@ -657,7 +715,7 @@ public actor BotEventsClient {
                         retryHint = Double(hint) / 1000
                     }
                     if let id = parser.lastEventID { resumeID = id }
-                    deliver(frame)
+                    deliver(frame, openedAt: openedAt)
                 }
                 line.removeAll(keepingCapacity: true)
             } else {
@@ -667,8 +725,30 @@ public actor BotEventsClient {
         if let id = parser.lastEventID { resumeID = id }
     }
 
+    /// The 20-second line a stream with nothing on it earns — once, and only when it has carried
+    /// nothing at all.
+    private func noteQuietStream(bot: String) {
+        guard subscribed == bot, streamFrames == 0 else { return }
+        ClientLog.note("GET /v1/bots/\(bot)/events has carried nothing for "
+                       + "\(Int(Self.quietStreamThreshold))s — the turn is still working; reading the same "
+                       + "events route (no socket fallback)",
+                       level: .info, category: "session")
+    }
+
     /// One frame, into the model's own vocabulary.
-    private func deliver(_ frame: BotEventFrame) {
+    private func deliver(_ frame: BotEventFrame, openedAt: Date) {
+        streamFrames += 1
+        // First-frame latency, in the log and out loud: "the reply took minutes" and "the reply
+        // arrived in 90 ms and the app drew it late" are different bugs, and only this number tells
+        // them apart. A delta is what puts words on screen, so the delta is what is timed.
+        if frame.event == "message.delta", firstDeltaAt == nil {
+            firstDeltaAt = Date()
+            let from = turnStartedAt ?? openedAt
+            ClientLog.note("first delta for \(subscribed ?? "?") after "
+                           + "\(Self.milliseconds(since: from, to: Date())) ms"
+                           + (turnStartedAt == nil ? " (from the stream opening)" : " (from message.start)"),
+                           category: "session")
+        }
         // The turn id an answer is posted under comes from here and nowhere else.
         if frame.event == "message.start",
            let payload = BotEventDecoder.payload(frame),
@@ -676,12 +756,16 @@ public actor BotEventsClient {
            !turn.isEmpty,
            let bot = subscribed {
             liveTurnIDs[bot] = turn
+            turnStartedAt = Date()
+            firstDeltaAt = nil
         }
         // A turn that has ended cannot have a live id: keeping one would make the next stream that
         // drops believe a turn is still open and publish a completion over a finished bubble.
         if frame.event == "message.done" || frame.event == "error" || frame.event == "turn.idle",
            let bot = subscribed {
             liveTurnIDs.removeValue(forKey: bot)
+            turnStartedAt = nil
+            firstDeltaAt = nil
         }
         guard let events = BotEventDecoder.events(frame: frame, session: attribution) else {
             hub.yield(.unknown(type: frame.event, payload: BotEventDecoder.payload(frame) ?? .null))
@@ -690,9 +774,8 @@ public actor BotEventsClient {
         for event in events { hub.yield(event) }
     }
 
-    private func eventsURL(bot: String) async throws -> URL {
-        let endpoint = try await endpoint()
-        return try Self.eventsURL(bot: bot, base: endpoint.baseURL)
+    private static func milliseconds(since start: Date, to end: Date) -> Int {
+        max(0, Int(end.timeIntervalSince(start) * 1000))
     }
 
     // MARK: Sending a turn
@@ -713,10 +796,9 @@ public actor BotEventsClient {
         request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("Bearer \(endpoint.ticket)", forHTTPHeaderField: "Authorization")
         request.httpBody = try JSONSerialization.data(withJSONObject: ["text": text])
 
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await perform(request, via: endpoint)
         guard let http = response as? HTTPURLResponse else { throw BotEventsError.notHTTP }
         switch http.statusCode {
         case 200..<300:
@@ -758,13 +840,12 @@ public actor BotEventsClient {
         post.timeoutInterval = timeout
         post.setValue("application/json", forHTTPHeaderField: "Content-Type")
         post.setValue("application/json", forHTTPHeaderField: "Accept")
-        post.setValue("Bearer \(endpoint.ticket)", forHTTPHeaderField: "Authorization")
         post.httpBody = try JSONSerialization.data(withJSONObject: [
             "id": request.description,
             "result": try Self.object(result),
         ])
 
-        let (data, response) = try await session.data(for: post)
+        let (data, response) = try await perform(post, via: endpoint)
         guard let http = response as? HTTPURLResponse else { throw BotEventsError.notHTTP }
         switch http.statusCode {
         case 200..<300:
@@ -780,14 +861,24 @@ public actor BotEventsClient {
         }
     }
 
+    /// One authenticated read, bearer attached by the credential.
     private func send(_ method: HTTPVerb, url: URL) async throws -> (Data, URLResponse) {
         let endpoint = try await endpoint()
         var request = URLRequest(url: url)
         request.httpMethod = method.rawValue
         request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("Bearer \(endpoint.ticket)", forHTTPHeaderField: "Authorization")
-        return try await session.data(for: request)
+        return try await perform(request, via: endpoint)
+    }
+
+    /// The one place a request leaves this client.
+    ///
+    /// `HostCredential.send` attaches the access token, refreshes **once** on a 401/403 and retries
+    /// the same request once; a refused refresh surfaces as `HostCredential.Failure.needsPairing`,
+    /// whose `localizedDescription` is the sentence the window shows.
+    private func perform(_ request: URLRequest, via endpoint: HostEndpoint) async throws -> (Data, URLResponse) {
+        let answer = try await endpoint.credential.send(request)
+        return (answer.data, answer.http)
     }
 
     /// `JSONSerialization` writes `Any`, and a `JSONValue` has to become that. Numbers, strings and
@@ -998,11 +1089,12 @@ extension BotEventsClient {
     /// that waited for it showed "Not connected" over a host that was answering this route all
     /// along.
     ///
-    /// The route is deliberately not read through `endpoint()`: that closure mints a ticket, and a
-    /// pairing that is a one-use ticket (or a device whose token has been revoked) throws there —
+    /// The route is deliberately not read through `endpoint()`: that closure resolves the device
+    /// credential, and a pairing that is a one-use ticket (or a device whose token has been revoked)
+    /// throws there —
     /// which surfaced as `device management requires a device ID and refresh token, not a one-use
     /// ticket` on the *health probe*, over a host that answers this route to anyone. `origin` is the
-    /// plain origin; only when this client was built without one does the minting closure supply it.
+    /// plain origin; only when this client was built without one does the endpoint closure supply it.
     public func health() async throws -> Bool {
         let base: URL
         if let known = await origin() {
@@ -1015,7 +1107,7 @@ extension BotEventsClient {
         request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         // No `Authorization`: the daemon's `health` says only that the service is alive, and the
-        // ticket this client holds is good for one upgrade elsewhere.
+        // credential this client holds is spent by the routes that need one.
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw BotEventsError.notHTTP }
         guard http.statusCode == 200 else {
@@ -1062,8 +1154,7 @@ extension BotEventsClient {
         request.httpMethod = "GET"
         request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("Bearer \(endpoint.ticket)", forHTTPHeaderField: "Authorization")
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await perform(request, via: endpoint)
         guard let http = response as? HTTPURLResponse else { throw BotEventsError.notHTTP }
         switch http.statusCode {
         case 200..<300:
@@ -1145,8 +1236,7 @@ extension BotEventsClient {
         request.httpMethod = "GET"
         request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("Bearer \(endpoint.ticket)", forHTTPHeaderField: "Authorization")
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await perform(request, via: endpoint)
         guard let http = response as? HTTPURLResponse else { throw BotEventsError.notHTTP }
         switch http.statusCode {
         case 200..<300:
@@ -1203,9 +1293,8 @@ extension BotEventsClient {
         request.httpMethod = "POST"
         request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("Bearer \(endpoint.ticket)", forHTTPHeaderField: "Authorization")
         request.httpBody = Data("{}".utf8)
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await perform(request, via: endpoint)
         guard let http = response as? HTTPURLResponse else { throw BotEventsError.notHTTP }
         switch http.statusCode {
         case 200..<300:
@@ -1256,8 +1345,7 @@ extension BotEventsClient {
         request.httpMethod = "GET"
         request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("Bearer \(endpoint.ticket)", forHTTPHeaderField: "Authorization")
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await perform(request, via: endpoint)
         guard let http = response as? HTTPURLResponse else { throw BotEventsError.notHTTP }
         switch http.statusCode {
         case 200..<300:
@@ -1289,7 +1377,6 @@ extension BotEventsClient {
         request.timeoutInterval = max(timeout, 45)
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("Bearer \(endpoint.ticket)", forHTTPHeaderField: "Authorization")
         var body: [String: Any] = ["provider": provider, "key": key]
         if let label, !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             body["label"] = label
@@ -1297,7 +1384,7 @@ extension BotEventsClient {
         if replace { body["replace"] = true }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await perform(request, via: endpoint)
         guard let http = response as? HTTPURLResponse else { throw BotEventsError.notHTTP }
         switch http.statusCode {
         case 200..<300:
@@ -1328,8 +1415,7 @@ extension BotEventsClient {
         request.httpMethod = "DELETE"
         request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("Bearer \(endpoint.ticket)", forHTTPHeaderField: "Authorization")
-        let (data, response) = try await session.data(for: request)
+        let (data, response) = try await perform(request, via: endpoint)
         guard let http = response as? HTTPURLResponse else { throw BotEventsError.notHTTP }
         switch http.statusCode {
         case 200..<300:
@@ -1368,10 +1454,9 @@ extension BotEventsClient {
         request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue(name, forHTTPHeaderField: "x-dune-filename")
-        request.setValue("Bearer \(endpoint.ticket)", forHTTPHeaderField: "Authorization")
         request.httpBody = data
 
-        let (body, response) = try await session.data(for: request)
+        let (body, response) = try await perform(request, via: endpoint)
         guard let http = response as? HTTPURLResponse else { throw BotEventsError.notHTTP }
         switch http.statusCode {
         case 200..<300:

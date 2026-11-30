@@ -60,6 +60,9 @@ final class AppEnvironment: ObservableObject {
 
     private let bridge: BridgeServiceProtocol
     private let box: CredentialBox
+    /// One credential per host: the 300-second access token is minted once and refreshed here, so
+    /// no call site mints its own — and a refused refresh is remembered once, not per screen.
+    private let credentials: HostCredentials
 
     // No default-argument values here on purpose: a default argument is evaluated in a
     // nonisolated context, and both `HostStore()` and `LiveBridgeService()` are
@@ -73,6 +76,9 @@ final class AppEnvironment: ObservableObject {
         self.bridge = bridge
 
         let box = CredentialBox()
+        // A local first, like `box`: the closures below capture it, and a property read would be a
+        // `self` capture before this object is fully initialised.
+        let credentials = HostCredentials()
         let resolvedClient: GatewayClientProtocol
         if let client {
             resolvedClient = client
@@ -87,78 +93,80 @@ final class AppEnvironment: ObservableObject {
                     return GatewayTransport(urlProvider: { url }).bridge()
                 },
                 // The one pointer both devices share, read/written over the bridge's HTTP surface
-                // with a freshly minted single-use ticket (same shape as `BotIconService`). It is
-                // resolved per request because the ticket is spent by exactly one call and the
-                // paired host can change; a failure just means this phone uses its local cache.
+                // with this device's access token — one credential for the host, refreshed in
+                // place, resolved per request because the paired host can change; a failure just
+                // means this phone uses its local cache.
                 sessionPointer: BridgeBotSessionPointer(endpoint: {
-                    guard let credentials = await box.credentials() else { throw BridgeError.noHost }
-                    let ticket = try await BotIconService.mintTicket(baseURL: credentials.host.baseURL,
-                                                                     deviceID: credentials.host.deviceID,
-                                                                     refreshToken: credentials.token)
-                    return (credentials.host.baseURL, ticket)
+                    guard let creds = await box.credentials() else { throw BridgeError.noHost }
+                    let credential = await credentials.credential(origin: creds.host.baseURL,
+                                                                  pair: .init(deviceID: creds.host.deviceID,
+                                                                              refreshToken: creds.token))
+                    return (creds.host.baseURL, try await credential.bearer())
                 }))
         }
         self.box = box
+        self.credentials = credentials
         self.model = AppModel(client: resolvedClient, hostName: store.host?.host ?? "dunebot")
-        // The host's own updater: one freshly minted ticket per call, resolved against whatever host
-        // is paired right now — the same shape as the icon and preview calls.
+        // The host's own updater: the device's access token, resolved against whatever host is
+        // paired right now — the same credential as the icon and preview calls.
         self.model.hostUpdateClient = HostUpdateClient(endpoint: {
-            guard let credentials = await box.credentials() else { throw BridgeError.noHost }
-            let ticket = try await BotIconService.mintTicket(baseURL: credentials.host.baseURL,
-                                                              deviceID: credentials.host.deviceID,
-                                                              refreshToken: credentials.token)
-            return (credentials.host.baseURL, ticket)
+            guard let creds = await box.credentials() else { throw BridgeError.noHost }
+            let credential = await credentials.credential(origin: creds.host.baseURL,
+                                                          pair: .init(deviceID: creds.host.deviceID,
+                                                                      refreshToken: creds.token))
+            return (creds.host.baseURL, try await credential.bearer())
         })
         // Faces before the wire: the icons are the bot list's own look, and waiting for a round
         // trip meant every launch greeted the user with initials for a second or two.
         self.botFaces = Self.cachedBotFaces(host: store.host)
-        // Same ticket shape as the icon and preview calls: one freshly minted single-use ticket per
-        // request, resolved against whatever host is paired right now.
+        // Same credential as the icon and preview calls: the access token from the one credential
+        // this environment keeps per host, resolved against whatever host is paired right now.
         self.computer = BotComputerClient(endpoint: {
-            guard let credentials = await box.credentials() else { throw BridgeError.noHost }
-            let ticket = try await BotIconService.mintTicket(baseURL: credentials.host.baseURL,
-                                                             deviceID: credentials.host.deviceID,
-                                                             refreshToken: credentials.token)
-            return (credentials.host.baseURL, ticket)
+            guard let creds = await box.credentials() else { throw BridgeError.noHost }
+            let credential = await credentials.credential(origin: creds.host.baseURL,
+                                                          pair: .init(deviceID: creds.host.deviceID,
+                                                                      refreshToken: creds.token))
+            return (creds.host.baseURL, try await credential.bearer())
         })
         self.workspace = WorkspaceClient(endpoint: {
-            guard let credentials = await box.credentials() else { throw BridgeError.noHost }
-            let ticket = try await BotIconService.mintTicket(baseURL: credentials.host.baseURL,
-                                                             deviceID: credentials.host.deviceID,
-                                                             refreshToken: credentials.token)
-            return (credentials.host.baseURL, ticket)
+            guard let creds = await box.credentials() else { throw BridgeError.noHost }
+            let credential = await credentials.credential(origin: creds.host.baseURL,
+                                                          pair: .init(deviceID: creds.host.deviceID,
+                                                                      refreshToken: creds.token))
+            return (creds.host.baseURL, try await credential.bearer())
         })
         // The log, saved where it can be read: a plain bearer POST, never the relay socket, so a
         // streaming conversation cannot stand in front of it.
         self.model.clientLogUploader = ClientLogUploadClient(endpoint: {
-            guard let credentials = await box.credentials() else { throw BridgeError.noHost }
-            let ticket = try await BotIconService.mintTicket(baseURL: credentials.host.baseURL,
-                                                             deviceID: credentials.host.deviceID,
-                                                             refreshToken: credentials.token)
-            return (credentials.host.baseURL, ticket)
+            guard let creds = await box.credentials() else { throw BridgeError.noHost }
+            let credential = await credentials.credential(origin: creds.host.baseURL,
+                                                          pair: .init(deviceID: creds.host.deviceID,
+                                                                      refreshToken: creds.token))
+            return (creds.host.baseURL, try await credential.bearer())
         })
         // Attachment bytes: the PDF, Word file or spreadsheet a bubble names, fetched over the same
-        // `GET /v1/attachments/{profile}/{name}` route and one-ticket-per-request bearer the
-        // pictures already travel on.
+        // `GET /v1/attachments/{profile}/{name}` route and the same device access token the pictures
+        // already travel on.
         self.model.attachmentClient = AttachmentFileClient(endpoint: {
-            guard let credentials = await box.credentials() else { throw BridgeError.noHost }
-            let ticket = try await BotIconService.mintTicket(baseURL: credentials.host.baseURL,
-                                                             deviceID: credentials.host.deviceID,
-                                                             refreshToken: credentials.token)
-            return (credentials.host.baseURL, ticket)
+            guard let creds = await box.credentials() else { throw BridgeError.noHost }
+            let credential = await credentials.credential(origin: creds.host.baseURL,
+                                                          pair: .init(deviceID: creds.host.deviceID,
+                                                                      refreshToken: creds.token))
+            return (creds.host.baseURL, try await credential.bearer())
         })
         // The daemon's turn stream: a bot that runs on the harness is sent to over HTTP and its
-        // reply and approval cards arrive on `GET /v1/bots/{bot}/events`. Resolved per request for
-        // the same reason as the rest — a subscription re-dials with a fresh single-use ticket.
+        // reply and approval cards arrive on `GET /v1/bots/{bot}/events`. It takes the credential
+        // itself, not a bearer string, because the stream is the one call that lives for minutes:
+        // it has to be able to attach a fresh token at dial time and re-dial once after a refresh.
         //
-        // `origin` is the one route that takes no ticket: `GET /v1/health` answers to anyone, so
+        // `origin` is the one route that takes no credential: `GET /v1/health` answers to anyone, so
         // the connection probe must not depend on minting one.
         self.model.botEvents = BotEventsClient(endpoint: {
-            guard let credentials = await box.credentials() else { throw BridgeError.noHost }
-            let ticket = try await BotIconService.mintTicket(baseURL: credentials.host.baseURL,
-                                                             deviceID: credentials.host.deviceID,
-                                                             refreshToken: credentials.token)
-            return (credentials.host.baseURL, ticket)
+            guard let creds = await box.credentials() else { throw BridgeError.noHost }
+            let credential = await credentials.credential(origin: creds.host.baseURL,
+                                                          pair: .init(deviceID: creds.host.deviceID,
+                                                                      refreshToken: creds.token))
+            return HostEndpoint(baseURL: creds.host.baseURL, credential: credential)
         }, origin: {
             (await box.credentials())?.host.baseURL
         })
@@ -206,8 +214,8 @@ final class AppEnvironment: ObservableObject {
 
     private func iconService() throws -> (PairedHost, BotIconService) {
         guard let host = store.host, let token = store.refreshToken else { throw BridgeError.noHost }
-        return (host, BotIconService(baseURL: host.baseURL, freshTicket: {
-            try await BotIconService.mintTicket(baseURL: host.baseURL, deviceID: host.deviceID, refreshToken: token)
+        return (host, BotIconService(baseURL: host.baseURL, freshBearer: {
+            try await BotIconService.bearer(baseURL: host.baseURL, deviceID: host.deviceID, refreshToken: token)
         }))
     }
 
@@ -321,8 +329,9 @@ final class AppEnvironment: ObservableObject {
     ///
     /// Built from the *current* pairing, so a re-pair or a host switch cannot leave the
     /// controller talking to the old host; each request then mints its own single-use
-    /// ticket inside `VoiceService`. Unpaired means `.unavailable`, which reports itself
-    /// instead of guessing a host.
+    /// ticket inside `VoiceService` — the voice routes consume tickets by contract
+    /// (`duned/src/voice.rs::device_from_ticket`), which is the only place a ticket is a bearer.
+    /// Unpaired means `.unavailable`, which reports itself instead of guessing a host.
     func makeVoiceTransport() -> VoiceTransport {
         guard let host = store.host, let token = store.refreshToken else { return .unavailable }
         let service = VoiceService(baseURL: host.baseURL, freshTicket: {

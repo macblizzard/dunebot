@@ -71,11 +71,14 @@ class OneModalAtATime(unittest.TestCase):
                      "store.routinesBot = nil"):
             self.assertIn(flag, setter)
 
-    def test_the_workspace_client_mints_a_ticket_per_request(self) -> None:
+    def test_the_workspace_client_presents_the_device_access_token(self) -> None:
         store = read(STORE)
         block = store.split("var workspace: WorkspaceClient", 1)[1].split("func toggleComputerPanel", 1)[0]
-        self.assertIn("mintedTicket()", block)
-        self.assertIn("isTicketOnly", block)
+        # The window's one credential, refreshed in place: a ticket would be spent by the first call
+        # and dead for the second.
+        self.assertIn("self?.credential", block)
+        self.assertIn("credential.bearer()", block)
+        self.assertNotIn("mintedTicket()", block)
 
 
 class TheViewersStayHonest(unittest.TestCase):

@@ -40,11 +40,17 @@ class TheMenuOffersIt(unittest.TestCase):
         self.assertIn("WorkspaceSheet(bot: bot, client: app.workspace)", read(SCREEN))
         self.assertIn("let workspace: WorkspaceClient", read(ENV))
 
-    def test_the_client_mints_a_ticket_per_request(self) -> None:
-        # The bridge spends a ticket on one call; sharing one reads as a revoked device.
+    def test_the_client_presents_the_device_access_token(self) -> None:
+        # A ticket is spent by the one call that carries it; the access token is good for 300 s and
+        # is refreshed once, by the one credential every client in this file shares.
         env = read(ENV)
         self.assertIn("self.workspace = WorkspaceClient(endpoint:", env)
-        self.assertIn("BotIconService.mintTicket", env.split("self.workspace = WorkspaceClient", 1)[1][:400])
+        workspace = env.split("self.workspace = WorkspaceClient", 1)[1][:600]
+        # The device's access token from the one shared credential — not a one-use ticket, which a
+        # second call in the same screen would present already spent.
+        self.assertIn("credentials.credential(", workspace)
+        self.assertIn("credential.bearer()", workspace)
+        self.assertNotIn("mintTicket", workspace)
 
 
 class ItSpeaksTheRouteTheBridgeServes(unittest.TestCase):

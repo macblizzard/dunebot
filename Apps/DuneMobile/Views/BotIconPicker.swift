@@ -3,11 +3,15 @@ import SwiftUI
 import DuneUI
 import DuneKit
 
-/// One request consumes one freshly minted bridge ticket. Never pass a ticket
-/// already used for a websocket, or put credentials in the URL.
+/// Every icon call presents the device's **access token** — 300 seconds, refreshed by the caller —
+/// and never a `ws_ticket`: a ticket is single-use and 30 seconds long, so a second icon request
+/// with one is a 401. The ticket minter below is kept for the one route that consumes tickets by
+/// contract (`/v1/voice/*`), and for nothing else.
 struct BotIconService {
     let baseURL: URL
-    let freshTicket: () async throws -> String
+    /// Mints (or refreshes) the access token for the next request. Named for what it returns: this
+    /// used to be `freshTicket`, and that name is how a ticket ended up as a bearer.
+    let freshBearer: () async throws -> String
     var session: URLSession = .shared
 
     /// `faces` carries the stored `#RRGGBB::shape_N`; `shape`/`color` are what a host that has not
@@ -26,23 +30,45 @@ struct BotIconService {
         let device_id: String
         let refresh_token: String
     }
-    private struct TokenResponse: Decodable { let ws_ticket: String }
+    /// `access_token` only. `ws_ticket` is deliberately not decoded here: this type's job is the
+    /// API bearer, and a response that could also hand back a ticket is how the two got confused.
+    private struct AccessTokenResponse: Decodable {
+        let accessToken: String
+        enum CodingKeys: String, CodingKey { case accessToken = "access_token" }
+    }
+    private struct TicketResponse: Decodable { let ws_ticket: String }
     private struct HTTPFailure: LocalizedError {
         let operation: String
         let status: Int
         var errorDescription: String? { "\(operation) failed (HTTP \(status))." }
     }
 
-    /// Obtain a separate one-use ticket for this request using Keychain credentials.
+    /// `POST /v1/token` → the **access token** for an API request (`expires_in` is 300 s).
+    static func bearer(baseURL: URL, deviceID: String, refreshToken: String) async throws -> String {
+        let data = try await exchange(baseURL: baseURL, deviceID: deviceID, refreshToken: refreshToken,
+                                      operation: "Token request")
+        return try JSONDecoder().decode(AccessTokenResponse.self, from: data).accessToken
+    }
+
+    /// `POST /v1/token` → a one-use `ws_ticket`, for the voice routes only.
     static func mintTicket(baseURL: URL, deviceID: String, refreshToken: String) async throws -> String {
+        let data = try await exchange(baseURL: baseURL, deviceID: deviceID, refreshToken: refreshToken,
+                                      operation: "Ticket request")
+        return try JSONDecoder().decode(TicketResponse.self, from: data).ws_ticket
+    }
+
+    private static func exchange(baseURL: URL, deviceID: String, refreshToken: String,
+                                 operation: String) async throws -> Data {
         var request = URLRequest(url: baseURL.appendingPathComponent("v1/token"))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(TokenRequest(device_id: deviceID, refresh_token: refreshToken))
         let (data, response) = try await URLSession.shared.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-        guard (200..<300).contains(http.statusCode) else { throw HTTPFailure(operation: "Ticket request", status: http.statusCode) }
-        return try JSONDecoder().decode(TokenResponse.self, from: data).ws_ticket
+        guard (200..<300).contains(http.statusCode) else {
+            throw HTTPFailure(operation: operation, status: http.statusCode)
+        }
+        return data
     }
     private struct Change: Encodable {
         /// The stored `#RRGGBB::shape_N`. `nil` clears the face on the host.
@@ -56,7 +82,7 @@ struct BotIconService {
     private func request(_ url: URL, method: String, body: Data? = nil) async throws -> Data {
         var request = URLRequest(url: url)
         request.httpMethod = method
-        request.setValue("Bearer \(try await freshTicket())", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(try await freshBearer())", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = body
         let (data, response) = try await session.data(for: request)

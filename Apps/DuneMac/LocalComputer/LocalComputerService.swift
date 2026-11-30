@@ -257,16 +257,28 @@ final class LocalComputerService: ObservableObject {
         loop = Task { await connectionLoop(address: address, generation: generation) }
     }
 
+    /// One credential for this process: the local-computer **routes** are HTTP, so they present the
+    /// device's access token (300 s, refreshed by `HostCredential`). A `ws_ticket` here would be
+    /// spent by the call that carried it — the socket is the only thing a ticket is for.
+    private static let credentials = HostCredentials()
+
+    private static func bearer(for address: PairingAddress) async throws -> String {
+        let credential = await credentials.credential(origin: try address.apiOrigin(),
+                                                      pair: .init(deviceID: address.deviceID,
+                                                                  refreshToken: address.refreshToken))
+        return try await credential.bearer()
+    }
+
     /// Revoke this Mac on the host, not just locally. The bridge closes the live socket and refuses
     /// the next one until the toggle is turned on again.
     func revoke(address: PairingAddress?) async {
         setEnabled(false, address: nil)
         guard let address, !address.isTicketOnly,
-              let ticket = try? await address.mintedTicket(),
+              let bearer = try? await Self.bearer(for: address),
               let origin = try? address.apiOrigin() else { return }
         var request = URLRequest(url: origin.appendingPathComponent("v1/local-computers/\(address.deviceID)"))
         request.httpMethod = "DELETE"
-        request.setValue("Bearer \(ticket)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
         _ = try? await URLSession.shared.data(for: request)
     }
 
@@ -275,15 +287,15 @@ final class LocalComputerService: ObservableObject {
     /// The trash button revokes this Mac on the host, and the switch used to do nothing about it:
     /// turning it back on re-dialled into a rejected handshake forever. Removing a computer is a
     /// decision about that moment; turning the switch on is the opposite decision, and the host
-    /// has a route for it — the same per-call ticket as the revoke.
+    /// has a route for it — the same access token as the revoke.
     func allow(address: PairingAddress?) async {
         guard let address, !address.isTicketOnly,
-              let ticket = try? await address.mintedTicket(),
+              let bearer = try? await Self.bearer(for: address),
               let origin = try? address.apiOrigin() else { return }
         var request = URLRequest(
             url: origin.appendingPathComponent("v1/local-computers/\(address.deviceID)/enable"))
         request.httpMethod = "POST"
-        request.setValue("Bearer \(ticket)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
         _ = try? await URLSession.shared.data(for: request)
     }
 
@@ -401,14 +413,15 @@ final class LocalComputerService: ObservableObject {
         return "Some instructions could not be read: " + errors.joined(separator: "; ") + "."
     }
 
-    /// Both skill routes take the same per-call ticket the revoke uses; there is no long-lived token.
+    /// Both skill routes take the same access token the revoke uses: one credential for the host,
+    /// refreshed in place, so a second press in the same minute is not a spent credential.
     private func skillRequest(method: String, address: PairingAddress?) async -> URLRequest? {
         guard let address, !address.isTicketOnly,
-              let ticket = try? await address.mintedTicket(),
+              let bearer = try? await Self.bearer(for: address),
               let origin = try? address.apiOrigin() else { return nil }
         var request = URLRequest(url: origin.appendingPathComponent("v1/local-computers/skill"))
         request.httpMethod = method
-        request.setValue("Bearer \(ticket)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
         return request
     }
 
@@ -494,7 +507,7 @@ final class LocalComputerService: ObservableObject {
     }
 
     private func connectOnce(address: PairingAddress) async throws {
-        let ticket = try await address.mintedTicket()
+        let ticket = try await address.socketTicket()
         let url = try address.localComputerSocketURL(ticket: ticket)
         // The default URLSession request timeout is 60 s. A socket that only waits for a command can
         // hit it while a two-minute Xcode build is running, which used to kill an in-flight call.

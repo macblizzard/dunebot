@@ -34,7 +34,7 @@ final class RoomAdminTests: XCTestCase {
         return BridgeBotSessionPointer(endpoint: { [weak self] in
             guard let self else { throw BridgeBotSessionPointer.Failure.noProfile }
             self.issuedTickets += 1
-            return (baseURL: base, ticket: "ticket-\(self.issuedTickets)")
+            return (baseURL: base, bearer: "ticket-\(self.issuedTickets)")
         }, session: session)
     }
 

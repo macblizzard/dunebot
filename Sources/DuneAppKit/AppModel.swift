@@ -1493,7 +1493,7 @@ public final class AppModel: ObservableObject {
     /// spinner that never resolves. Two very different causes produce it — the host stopped talking,
     /// or this app stopped drawing what it received — and only the wire's own silence tells them
     /// apart. Nothing recorded it, so the next report was as shapeless as the first.
-    private static let silenceThreshold: TimeInterval = 45
+    private static let silenceThreshold: TimeInterval = 20
 
     private var lastWireEventAt = Date()
     private var lastWireEventLabel = "none yet"
@@ -1534,6 +1534,24 @@ public final class AppModel: ObservableObject {
         guard isStreaming || !runningSessions.isEmpty else { return }
         let quiet = Date().timeIntervalSince(lastWireEventAt)
         guard quiet >= Self.silenceThreshold else { return }
+        // **A harness bot's turn is not on the socket.** Its words arrive on
+        // `GET /v1/bots/{bot}/events`, so this clock — which counts socket frames — reads a stream
+        // that is answering perfectly as "no socket event for 52s" and blames the wrong wire. The
+        // events client keeps its own silence (`BotEventsClient.quietStreamThreshold`, 20 s, naming
+        // the route); here the route is only *re-read*, on the same transport, and the working state
+        // stays up because a turn that has not started talking is not a turn that failed.
+        if let bot = selectedBotID, harnessOwns(bot), let events = botEvents {
+            if !silenceReported {
+                silenceReported = true
+                ClientLog.note("no frame on GET /v1/bots/\(bot)/events for \(Int(quiet))s while a turn runs "
+                               + "— the turn is still working; re-reading that route (no socket fallback)",
+                               level: .info, category: "session")
+            }
+            guard !sending, !silenceReadBack else { return }
+            silenceReadBack = true
+            await events.redial()
+            return
+        }
         if !silenceReported {
             silenceReported = true
             ClientLog.note("no socket event for \(Int(quiet))s while a turn runs "
@@ -1545,15 +1563,6 @@ public final class AppModel: ObservableObject {
         // `silenceReadBack` is cleared by the next frame, so the *next* stall may ask again.
         guard !isCompressing, !sending, !silenceReadBack, let sid = selectedSessionID else { return }
         silenceReadBack = true
-        // A harness bot's turn is a stream, not a socket: the correction is one more dial of the
-        // *events* route, never a read over the relay and never a poll of whether the turn is over.
-        if let bot = selectedBotID, harnessOwns(bot), let events = botEvents {
-            ClientLog.note("the turn stream has been quiet for \(Int(quiet))s with \(sid) on screen: "
-                           + "re-dialling the events route (not the socket)",
-                           level: .info, category: "session")
-            await events.redial()
-            return
-        }
         ClientLog.note("the wire has been quiet for \(Int(quiet))s with \(sid) on screen: "
                        + "asking the host whether the turn is over",
                        level: .info, category: "session")
@@ -7545,6 +7554,12 @@ public final class AppModel: ObservableObject {
             }
             // The conversation on screen: unchanged, banner and all.
             lastSendError = message
+            // The turn named by the error is over — the host said so. Clearing the working state
+            // here is what stops a failure leaving a spinner over a turn nothing is running any
+            // more (the socket closes, and the next frame is the *next* turn's).
+            isStreaming = false
+            runningSessions.remove(named)
+            reasoningText = ""
             ClientLog.note("host reported an error: \(message)", level: .error, category: "gateway")
         case .unknown:
             break

@@ -102,12 +102,13 @@ public enum BotComputerError: Error, Equatable, LocalizedError {
 
 /// The Bot Computer half of the bridge: `/v1/display/*` plus the WebSocket the viewer dials.
 ///
-/// Every HTTP call mints its **own** single-use ticket (the endpoint closure), because the bridge
-/// spends it on that one request — sharing one across calls is the bug that reads as a revoked
-/// device. The socket is different: it carries the ticket `observe` returned, in the query string,
+/// Every HTTP call presents the device's **access token** (the endpoint closure, refreshed by
+/// `HostCredential`). A `ws_ticket` here is the old bug that reads as a revoked device: the host
+/// spends it on one request, so the second call in a screen was a 401. The socket is different: it
+/// carries the ticket `observe` returned, in the query string,
 /// because noVNC owns its `WebSocket` and cannot set a header.
 public struct BotComputerClient: Sendable {
-    public typealias Endpoint = @Sendable () async throws -> (baseURL: URL, ticket: String)
+    public typealias Endpoint = @Sendable () async throws -> (baseURL: URL, bearer: String)
 
     private let endpoint: Endpoint
     private let session: URLSession
@@ -220,7 +221,7 @@ public struct BotComputerClient: Sendable {
         request.httpMethod = method
         request.timeoutInterval = method == "GET" ? 12 : 30
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("Bearer \(endpoint.ticket)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(endpoint.bearer)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw BotComputerError.notHTTP }
         guard (200..<300).contains(http.statusCode) else {
@@ -245,7 +246,7 @@ public struct BotComputerClient: Sendable {
         request.timeoutInterval = 30
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("Bearer \(prepared.ticket)", forHTTPHeaderField: "Authorization")
+        request.setValue("Bearer \(prepared.bearer)", forHTTPHeaderField: "Authorization")
         request.httpBody = encoded
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw BotComputerError.notHTTP }
@@ -255,9 +256,9 @@ public struct BotComputerClient: Sendable {
         return try Self.decode(data)
     }
 
-    private func prepare(_ path: String) async throws -> (url: URL, ticket: String) {
+    private func prepare(_ path: String) async throws -> (url: URL, bearer: String) {
         let endpoint = try await endpoint()
-        return (endpoint.baseURL.appendingPathComponent(path), endpoint.ticket)
+        return (endpoint.baseURL.appendingPathComponent(path), endpoint.bearer)
     }
 
     private static func decode<T: Decodable>(_ data: Data) throws -> T {

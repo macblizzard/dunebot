@@ -119,7 +119,7 @@ class TheUploadIsOneTapOneFile(unittest.TestCase):
         # The whole point of the route: a busy relay cannot delay it, and it cannot take a slot.
         self.assertIn('request.httpMethod = "POST"', self.client)
         self.assertIn("v1/client-logs", self.client)
-        self.assertIn('request.setValue("Bearer \\(prepared.ticket)", forHTTPHeaderField: "Authorization")',
+        self.assertIn('request.setValue("Bearer \\(prepared.bearer)", forHTTPHeaderField: "Authorization")',
                       self.client)
         self.assertIn("session.data(for: request)", self.client)
         # The relay's own vocabulary: a socket, a frame, a send over the gateway transport.

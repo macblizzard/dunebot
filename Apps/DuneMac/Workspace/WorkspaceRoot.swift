@@ -387,7 +387,7 @@ struct WorkspaceRoot: View {
         let bot = store.model.selectedBotID ?? ""
         guard let pairing = store.pairing, !pairing.isTicketOnly,
               let origin = try? pairing.apiOrigin() else { return .unavailable }
-        let cards = GenUICards(origin: origin, deviceID: pairing.deviceID, refreshToken: pairing.token)
+        let cards = GenUICards(origin: origin, deviceID: pairing.deviceID, refreshToken: pairing.refreshToken)
         return GenUICardsResolver(bot: bot,
                                   url: { block in
                                       let palette = await MainActor.run { GenUIPalette.current }
