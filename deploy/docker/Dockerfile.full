@@ -56,12 +56,12 @@ RUN cargo rustc --release --locked --target-dir /build --bin duned -- -C relocat
 FROM alpine:3.22 AS harness
 
 ARG TARGETARCH
-ARG OPENCODE_VERSION=1.19.6
+ARG OPENCODE_VERSION=2.4.3
 # sha256 of the upstream release assets, from the GitHub release's own asset digest:
-#   opencode-linux-x64-musl.tar.gz   (v1.19.6)
-#   opencode-linux-arm64-musl.tar.gz (v1.19.6)
-ARG OPENCODE_SHA256_X64=2a22da39d0b69681272f4daeb51316244eda5c3d606d9e507d61bbf5c1b868a2
-ARG OPENCODE_SHA256_ARM64=45407388777dfc1894591c9727c169f202ad92c75757038950630a0fbb12ca97
+#   opencode-linux-x64-musl.tar.gz   (v2.4.3)
+#   opencode-linux-arm64-musl.tar.gz (v2.4.3)
+ARG OPENCODE_SHA256_X64=c20fcaac71aec0b6d34c474f5679406862e4cd6dd307a10a2fc8f59b229ac09f
+ARG OPENCODE_SHA256_ARM64=25523be398c27925efb7265a1834e8544eec9f95ebbf33583ed268f81f726979
 
 # The musl build of opencode is dynamically linked, but only against musl's libc and libstdc++ —
 # `readelf -d` lists exactly those two. curl is for the download; libstdc++ is so the version check
@@ -92,8 +92,8 @@ RUN set -eu; \
 FROM alpine:3.22
 
 ARG TARGETARCH
-ARG DUNED_VERSION=0.9.1
-ARG OPENCODE_VERSION=1.19.6
+ARG DUNED_VERSION=0.10.0
+ARG OPENCODE_VERSION=2.4.3
 
 LABEL org.opencontainers.image.title="duned + opencode" \
       org.opencontainers.image.description="Dunebot host service plus the opencode ACP harness: one container that can run a bot end to end. Rust daemon, single-binary harness, no Python, no Node." \

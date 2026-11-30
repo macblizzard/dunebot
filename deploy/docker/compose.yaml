@@ -64,7 +64,7 @@ services:
     #     dockerfile: deploy/docker/Dockerfile.full
     #     args:
     #       DUNED_VERSION: "0.9.1"
-    #       OPENCODE_VERSION: "1.19.6"
+    #       OPENCODE_VERSION: "2.4.3"
     #
     # The full image also needs the model provider's credentials in the volume (`/data/.env`) or in
     # `environment:`; see "Adding a harness" in the README.

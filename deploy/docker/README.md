@@ -17,8 +17,8 @@ Two tags:
 * **`slim`** — `duned` only, on `distroless/static`. **19 MB on disk, 4.8 MB to pull.** Use it when the
   engine and the harness already run somewhere you trust (this is the normal Dunebot shape: the engine
   on your Mac, `duned` in a container on a small always-on box).
-* **`full`** — `duned` + the first harness, `opencode`, on `alpine`. **357 MB on disk, 93 MB to pull**,
-  and 213 MB of that is the harness's own single binary. Use it when you want the container to be the
+* **`full`** — `duned` + the first harness, `opencode`, on `alpine`. **461 MB on disk, 120 MB to pull**,
+  and 262 MB of that is the harness's own single binary. Use it when you want the container to be the
   *whole* host: a bot that can read a repo, run a command and answer, with nothing on the machine
   underneath it.
 
@@ -198,10 +198,10 @@ CI; see "Building"). "On disk" is what `docker images` reports; "to pull" is the
 | Tag | Base (on disk) | `docker images` size | Compressed (pull) | Notes |
 |---|---|---|---|---|
 | `slim` | `gcr.io/distroless/static-debian12:nonroot` (6.2 MB) | **19 MB** | **4.8 MB** | one static binary: `duned` 0.10.0, 8.5 MB stripped |
-| `full` | `docker.io/library/alpine:3.22` (12.9 MB) | **357 MB** | **93 MB** | + `opencode` 1.19.6 (musl, 213 MB single binary) + `bash`, `git`, `libstdc++`, `tini` |
+| `full` | `docker.io/library/alpine:3.22` (12.9 MB) | **461 MB** | **120 MB** | + `opencode` 2.4.3 (musl, 262 MB single binary) + `bash`, `git`, `libstdc++`, `tini` |
 
-The `full` size is the harness: `opencode` ships one self-contained executable, and 213 MB of the
-357 MB is exactly that file. Dropping `git` and `bash` would save ~25 MB and cost a bot the ability to
+The `full` size is the harness: `opencode` ships one self-contained executable, and 262 MB of the
+461 MB is exactly that file. Dropping `git` and `bash` would save ~25 MB and cost a bot the ability to
 read a repository or run a command, so they stay.
 
 Limits, so nobody is surprised:
