@@ -205,12 +205,15 @@ private struct ConversationEmptyState: View {
     @ObservedObject var store: WorkspaceStore
 
     private var title: String {
-        if model.isOpeningConversation { return "Opening \(store.botTitle)…" }
+        if model.isOpeningConversation {
+            return store.botTitle.map { "Opening \($0)…" } ?? "Opening…"
+        }
         if !store.isPaired { return "No host paired" }
         if !model.connection.isLive { return "Not connected" }
         if model.bots.isEmpty { return "No bots found on this host" }
         if model.selectedBotID == nil { return "Pick a bot" }
-        return "Start the conversation with \(store.botTitle)"
+        guard let name = store.botTitle else { return "No bot selected" }
+        return "Start the conversation with \(name)"
     }
 
     private var subtitle: String {

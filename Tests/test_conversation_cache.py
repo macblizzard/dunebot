@@ -50,7 +50,9 @@ class ThePaneDoesNotLie(unittest.TestCase):
     def test_an_opening_conversation_says_so(self) -> None:
         self.assertIn("isOpeningConversation", MODEL)
         pane = (ROOT / "Apps" / "DuneMac" / "Conversation" / "ConversationPane.swift").read_text(encoding="utf-8")
-        self.assertIn('if model.isOpeningConversation { return "Opening \\(store.botTitle)…" }', pane)
+        # The title names the bot when there is one, and says nothing about a bot when there is
+        # not — the host's name was the placeholder the owner reported.
+        self.assertIn('return store.botTitle.map { "Opening \\($0)…" } ?? "Opening…"', pane)
         self.assertIn("Resuming the conversation you already have", pane)
 
     def test_the_flag_clears_when_the_call_returns(self) -> None:

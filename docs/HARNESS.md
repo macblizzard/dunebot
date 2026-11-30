@@ -547,12 +547,47 @@ other device, withdrawn after its ask timeout, or never this turn's — so the r
 composer says **"that request is no longer waiting"**; it is not an error, and nothing is sent to
 the agent. A real transport failure keeps the card and shows the banner, as before.
 
+### A harness bot needs no engine
+
+Everything above assumes a turn exists. The rest of the app used to assume an **engine** existed
+too: the bot list, the connection chip, the open, the interrupt and the attach call all spoke the
+relay socket, so a host running harness bots only (`relay: engine unreachable at
+ws://127.0.0.1:9121`) showed no bots, borrowed the host's name as a bot name, said "Not connected",
+and answered every action with "There was a bad response from the server". None of that needed an
+engine. What each surface uses now:
+
+| Surface | Before | Now, for a harness bot |
+|---|---|---|
+| Connection | `gateway.ready` on the relay | `GET /v1/health` answering `200 {"status":"ok"}`. The socket is a second channel; its failure is logged, not painted. |
+| Bot list | `profiles.list` only | `GET /v1/bots` merged with `profiles.list`: engine order kept, harness-only bots appended, the binding supplying `harness`, `model`, `persona`, `last`, `unread`. |
+| Which transport | guessed from the reply | `GET /v1/bots/{bot}/turn` (`200` harness / `404` engine), primed by the roster and remembered per bot. |
+| Open | `session.resume` | `GET /v1/bots/{bot}/messages` (the daemon's stored transcript) + `GET /v1/bots/{bot}/events`. |
+| Send | `prompt.submit` | `POST /v1/bots/{bot}/messages`. |
+| Interrupt | `session.interrupt` | `POST /v1/bots/{bot}/messages/{turn_id}/cancel`, with the id `message.start` announced; `404 no running turn` and `409` are **quiet** — the turn had already stopped, which is not an error. |
+| Attachments | `image.attach_bytes` / `file.attach` (engine RPC) | `POST /v1/bots/{bot}/attachments`, which stores the bytes in the bot's own `profiles/<bot>/images|attachments` and answers with the `@image:` / `@file:` reference this module's parser resolves. The prompt then carries the reference, exactly as a stored engine message does. |
+| Persona / model | `profiles.describe` / `model.options` | the binding, through the roster. `AppModel.describeBot` composes a `ProfileDescription` from it, and the model chip reads `Bot.model`. |
+| Unread + preview | `bots.previews` (engine state.db) | the roster's `last`/`unread`, counted against this device's read marks (`?since=bot:seconds,…`). The 25 s sweep reads the roster when the relay is not up. |
+| Paging | `session.history` | `GET /v1/bots/{bot}/messages?before=<id>`. |
+
+`AppModel.turnRoute(for:)` is still the single switch: a bot whose route is `.relay` goes down the
+socket exactly as before, and the relay's symbols (`GatewayClientActor`, `GatewayTransport`,
+`prompt.submit`, `session.resume`, `image.attach_bytes` / `file.attach`) are untouched for it. The merging rule is what
+makes a mixed host work: neither list replaces the other, and only the roster's bots are
+HTTP-served.
+
+Two routes this client calls are the daemon's own and must be served for the table above to hold on
+a host with no engine — `GET /v1/bots` and `POST /v1/bots/{bot}/attachments`. A host that answers
+`404` for them is an older daemon: the engine's list stands alone (no invented bots), and an
+attachment send says why instead of posting a reference the host cannot resolve.
+
 ### What is deliberately not here
 
-The apps still open a conversation with `session.resume`, which a harness bot has no engine session
-for. This slice delivers a live turn (stream, cards, answers); reading a harness bot's *past*
-transcript means calling `GET /v1/bots/{bot}/messages`, which the panes do not call yet. Until they
-do, a harness bot's pane draws what its stream draws this launch.
+Reading a harness bot's transcript is `GET /v1/bots/{bot}/messages`, and the panes call it on open
+and for "load earlier" (`before=<id>`). What a harness pane still does not have is the engine's
+conversation cache: a cold open reads the host's newest page, so the first frame is the round trip
+rather than a snapshot from the previous launch. Editing a sent message (`truncate`) and minting a
+second session are engine features and are refused with a sentence on a harness bot rather than
+failing halfway.
 
 ## What this slice does not do (yet)
 
