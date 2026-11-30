@@ -956,7 +956,9 @@ final class WorkspaceStore: ObservableObject {
             systemImage: "rectangle.compress.vertical",
             shortcut: nil,
             group: .chat,
-            isEnabled: model.canActOnConversation,
+            // A host with no engine has no `session.compress`; the command stays in the list (it is
+            // a menu of everything the app knows) and says why it cannot run.
+            isEnabled: model.canActOnConversation && model.isAvailable(.sessionCompress),
             run: { [weak self] in
                 guard let self else { return }
                 Task { await self.model.compressNow() }
@@ -984,7 +986,9 @@ final class WorkspaceStore: ObservableObject {
             systemImage: "arrow.counterclockwise",
             shortcut: nil,
             group: .chat,
-            isEnabled: model.canActOnConversation,
+            // Reset is `session.archive` + `session.title` + `session.create`: all three belong to
+            // the engine, so a host that keeps one stored conversation per bot does not offer it.
+            isEnabled: model.canActOnConversation && model.isAvailable(.sessionCreate),
             run: { [weak self] in self?.isResetConfirmationPresented = true }))
 
         // One door, not six: the palette carries a single "Theme switcher" and opens *itself* in

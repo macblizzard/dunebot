@@ -180,13 +180,15 @@ class IdenticalReadsShareOneFlight(unittest.TestCase):
         self.assertIn("if let inFlight = entry.task { return try await inFlight.value }", CLIENT)
 
     def test_the_catalogue_is_the_one_that_ages(self) -> None:
-        self.assertIn('performRead("model.options"', CLIENT)
+        self.assertIn("performRead(.modelOptions", CLIENT)
         self.assertIn("freshFor: 120", CLIENT,
                       "1-4 s of host work, unchanged until the model changes")
 
     def test_a_write_drops_what_it_invalidates(self) -> None:
         body = CLIENT.split("private static func readsExpire", 1)[1].split("\n    }", 1)[0]
-        for method in ('"profiles.configure"', '"model.save_key"', '"session.compress"'):
+        # The writes this client actually sends, named as the table's tokens: a literal wire name
+        # here would be a second place that knows what `profiles.configure` is called.
+        for method in (".profilesConfigure", ".profilesCreate", ".sessionCompress"):
             self.assertIn(method, body,
                           "a remembered catalogue must not outlive the change that invalidated it")
 

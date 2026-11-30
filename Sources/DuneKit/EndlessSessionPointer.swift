@@ -111,6 +111,18 @@ public protocol BotSessionPointerStore: Sendable {
     /// route must fail loudly rather than pretend a bot was deleted.
     func deleteBot(_ profile: String) async throws
 
+    /// `POST /v1/bots` — create a bot the daemon owns (a harness binding, not an engine profile).
+    ///
+    /// The one capability that used to exist only on the engine: a host with no engine could list
+    /// its bots and never add one. Defaulted to a refusal, so a store that predates the route says
+    /// so instead of the app opening a conversation with a bot that was never written.
+    func createBot(name: String, persona: String?, driver: String?, model: String?) async throws -> String
+
+    /// `PATCH /v1/bots/{profile}` — edit the persona, model or driver of a bot the daemon owns.
+    ///
+    /// `nil` leaves a field alone (the daemon's `PATCH` reads an absent key as no change).
+    func editBot(_ profile: String, persona: String?, model: String?, driver: String?) async throws
+
     /// `POST /v1/bots/{profile}/state` — turn a bot off (its schedules paused) or back on.
     func setBotEnabled(_ profile: String, enabled: Bool) async throws
 
@@ -487,6 +499,19 @@ public struct BotAdminUnavailable: LocalizedError {
 extension BotSessionPointerStore {
     public func previews() async throws -> [String: BotConversationPreview] { [:] }
 
+    /// A store that cannot create a bot on the host must not pretend it did.
+    public func createBot(name: String, persona: String?, driver: String?,
+                          model: String?) async throws -> String {
+        _ = (name, persona, driver, model)
+        throw BotAdminUnavailable()
+    }
+
+    public func editBot(_ profile: String, persona: String?, model: String?,
+                        driver: String?) async throws {
+        _ = (profile, persona, model, driver)
+        throw BotAdminUnavailable()
+    }
+
     public func previews(since marks: [String: Double]) async throws -> BotPreviewFeed {
         BotPreviewFeed(previews: try await previews())
     }
@@ -672,6 +697,80 @@ enum Failure: Error, Equatable, LocalizedError {
         request.setValue("Bearer \(endpoint.bearer)", forHTTPHeaderField: "Authorization")
         request.httpBody = Data("{}".utf8)
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw Failure.notHTTP }
+        guard (200..<300).contains(http.statusCode) else {
+            throw Failure.rejected(status: http.statusCode, detail: Self.detail(from: data))
+        }
+    }
+
+    /// `POST /v1/bots` — create a bot the daemon owns.
+    ///
+    /// The body is the daemon's `NewBot` (`duned/src/bot_admin.rs`): `name` plus whichever of
+    /// `persona`, `harness` and `model` were named. A field that was not named is *absent*, not
+    /// null, so the host applies its own default (the first installed driver, no model pin) rather
+    /// than writing "" into a binding.
+    public func createBot(name: String, persona: String?, driver: String?,
+                          model: String?) async throws -> String {
+        let endpoint = try await endpoint()
+        let url = endpoint.baseURL
+            .appendingPathComponent("v1")
+            .appendingPathComponent("bots")
+        var body: [String: Any] = ["name": name]
+        if let persona, !persona.isEmpty { body["persona"] = persona }
+        if let driver, !driver.isEmpty { body["harness"] = driver }
+        if let model, !model.isEmpty { body["model"] = model }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        // A create writes a binding and a home, and may probe the driver on PATH; it is not a
+        // 200-ms read.
+        request.timeoutInterval = 60
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(endpoint.bearer)", forHTTPHeaderField: "Authorization")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw Failure.notHTTP }
+        guard (200..<300).contains(http.statusCode) else {
+            // 409 is "that name is taken" and 422 is "that name/model/driver is not one" — both
+            // arrive as a sentence written for a person, and that sentence is what the sheet shows.
+            throw Failure.rejected(status: http.statusCode, detail: Self.detail(from: data))
+        }
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let created = (object["bot"] as? String) ?? (object["name"] as? String),
+              !created.isEmpty
+        else { throw Failure.malformedResponse }
+        return created
+    }
+
+    /// `PATCH /v1/bots/{profile}` — persona, model or driver.
+    ///
+    /// Only the named fields are sent: the daemon treats an absent key as "leave it alone", so
+    /// sending the values this app last saw would turn a persona edit into a model change.
+    public func editBot(_ profile: String, persona: String?, model: String?,
+                        driver: String?) async throws {
+        let endpoint = try await endpoint()
+        var url = endpoint.baseURL
+            .appendingPathComponent("v1")
+            .appendingPathComponent("bots")
+            .appendingPathComponent(profile)
+        url = try Self.encoded(url, profile: profile)
+        var body: [String: Any] = [:]
+        if let persona { body["persona"] = persona }
+        if let model { body["model"] = model }
+        if let driver { body["harness"] = driver }
+        guard !body.isEmpty else { return }
+
+        var request = URLRequest(url: url)
+        request.httpMethod = "PATCH"
+        request.timeoutInterval = 60
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(endpoint.bearer)", forHTTPHeaderField: "Authorization")
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw Failure.notHTTP }

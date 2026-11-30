@@ -227,6 +227,8 @@ struct ConversationScreen: View {
                         if enabled { lastSpokenEntryID = lastAssistantReply?.id }
                     },
                     onReset: { closeDrawer(); showResetConfirm = true },
+                    // Memberwise order: this sits between `onReset` and `onClose`.
+                    canReset: model.isAvailable(.sessionCreate),
                     onClose: { closeDrawer() })
                     // Rises from the bottom: the page belongs to this chat, and one that slid in
                     // from the side read as a panel someone had pushed into it.
@@ -1273,7 +1275,11 @@ struct ConversationScreen: View {
                      // Exactly what `runCommand` answers, and nothing more: `/status`, `/memory`,
                      // and this screen's `/model` and `/reasoning` are not native here, so they
                      // fall through and are sent to the host rather than dead-looping in the field.
-                     nativeActions: [.help, .newSession, .resetConversation, .compact],
+                     // The same gate as the Mac: a verb the host cannot serve is not in the
+                     // menu (`HostRoute` decides, `HostCommandGate` filters).
+                     nativeActions: HostCommandGate.allowed([.help, .newSession, .resetConversation,
+                                                             .compact],
+                                                            presentation: model.presentation),
                      // The caret belongs to this screen, so the tap that arrives before the
                      // conversation has opened can be honoured the moment it has.
                      focus: $composerFocused)

@@ -64,7 +64,8 @@ class AnIdleSocketIsKeptWarm(unittest.TestCase):
         self.assertLess(interval, 900, "the measured closes were at ~15 minutes of silence")
 
     def test_the_tick_asks_the_cheapest_question(self):
-        self.assertIn('perform("ping"', KEEPALIVE,
+        # The wire name is the table's (`EngineRPC.ping`), so the tick cannot invent a method.
+        self.assertIn("perform(.ping", KEEPALIVE,
                       "`ping` is the gateway's no-database method")
         self.assertIn("guard case .open = stateBox.current, sawReady else { return }", KEEPALIVE)
         self.assertIn("Date().timeIntervalSince(lastTrafficAt) >= Self.keepaliveInterval",

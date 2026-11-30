@@ -205,6 +205,14 @@ when the host's stamp is newer than the stamp of the rows on screen, and a secon
 is in flight is dropped rather than queued. A re-read keeps the reader's place — it never jumps the
 transcript to the newest message — so a catch-up is invisible unless it has something to show.
 
+## One table for every route
+
+Which of a capability's two paths the app takes — the daemon's HTTP route or the engine's
+socket — is not decided per screen any more. `docs/APP_ROUTING.md` lists every capability with
+its host route, the engine RPC it used to be, and whether a host with no engine can serve it; the
+table itself is `HostRoute` in `Sources/DuneKit/HostRoute.swift`, and adding a capability there is
+what makes it routable.
+
 ## The model pill
 
 On its own row under the message field, both apps show one pill: the bot's `provider/model` and how full

@@ -120,7 +120,9 @@ class TheHarnessSendNeverTouchesTheSocket(unittest.TestCase):
 
     def test_the_socket_write_is_the_relay_branch_and_nothing_else(self) -> None:
         self.assertTrue(self.submit, "submitTurn is how a turn leaves the app")
-        guard = "guard let bot = selectedBotID, harnessOwns(bot), let events = botEvents else {"
+        # The branch is the routing table's answer (`HostRoute.send`), not a second test of
+        # `harnessOwns`: `.host` is exactly "this bot's turns are the daemon's" here.
+        guard = "guard let bot = selectedBotID, case .host = path(for: .send, bot: bot),"
         self.assertIn(guard, self.submit)
         head, tail = self.submit.split(guard, 1)
         relay_branch, harness_branch = tail.split("}\n", 1)
@@ -138,7 +140,7 @@ class TheHarnessSendNeverTouchesTheSocket(unittest.TestCase):
     def test_the_socket_call_is_prompt_submit_on_the_relay(self) -> None:
         # What "writing a turn to the socket" means, so the sentence above is checkable.
         submit = function(RELAY, "public func submit(session: SessionID, text: String) async throws -> TurnDelivery {")
-        self.assertIn('perform("prompt.submit"', submit)
+        self.assertIn("perform(.promptSubmit", submit)
 
     def test_a_harness_bot_with_no_http_client_is_refused_not_sent_over_the_socket(self) -> None:
         refusal = ("if (daemonBot || enginePresence == .absent), botEvents == nil {\n"

@@ -1,3 +1,4 @@
+import DuneKit
 import Foundation
 
 /// Encodes the byte-only subset of the gateway's attachment RPCs. The caller must
@@ -30,6 +31,8 @@ struct AttachmentPayload {
         }
     }
 
+    /// The wire name comes from the routing table (`HostRoute.attach` speaks both), so the phone
+    /// and the socket cannot disagree about what an attachment is called.
     func request(sessionID: String) throws -> (method: String, params: [String: String]) {
         guard !data.isEmpty else { throw Failure.empty }
         guard data.count <= Self.maximumBytes else { throw Failure.tooLarge }
@@ -38,10 +41,11 @@ struct AttachmentPayload {
         guard AttachmentName.sanitized(name) == name else { throw Failure.invalidName }
         let encoded = data.base64EncodedString()
         if isImage {
-            return ("image.attach_bytes", ["session_id": sessionID, "filename": name, "content_base64": encoded])
+            return (EngineRPC.imageAttachBytes.rawValue,
+                    ["session_id": sessionID, "filename": name, "content_base64": encoded])
         }
-        return ("file.attach", ["session_id": sessionID, "name": name,
-                                "data_url": "data:application/octet-stream;base64," + encoded])
+        return (EngineRPC.fileAttach.rawValue, ["session_id": sessionID, "name": name,
+                                               "data_url": "data:application/octet-stream;base64," + encoded])
     }
 
     /// `file.attach` returns an @file reference; it must be included in the next

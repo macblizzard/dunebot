@@ -324,9 +324,17 @@ class TheRelayPathStillWorksForEngineBots(unittest.TestCase):
         self.assertIn("public actor GatewayTransport", TRANSPORT)
         self.assertIn("URLSessionWebSocketTask", TRANSPORT)
         self.assertIn("public actor GatewayClient: GatewayClientProtocol", RELAY)
+        # The engine path is untouched, and its wire names now come from the routing table: the
+        # adapter sends `EngineRPC` tokens, and the table is what spells them.
+        for token in ("promptSubmit", "sessionResume", "imageAttachBytes", "fileAttach",
+                      "sessionInterrupt", "sessionHistory", "profilesList", "modelOptions"):
+            called = re.search(rf"perform(?:Read)?\(\.{token}\b", RELAY) or \
+                     re.search(rf"EngineRPC\.{token}\b", RELAY)
+            self.assertTrue(called, f"{token} is still the engine path")
+        table = (ROOT / "Sources" / "DuneKit" / "HostRoute.swift").read_text(encoding="utf-8")
         for symbol in ("prompt.submit", "session.resume", "image.attach_bytes", "file.attach",
                        "session.interrupt", "session.history", "profiles.list", "model.options"):
-            self.assertIn(f'"{symbol}"', RELAY, f"{symbol} is still the engine path")
+            self.assertIn(f'EngineRPC("{symbol}")', table, f"{symbol} is still a wire name")
         self.assertIn("public func submit(session: SessionID, text: String) async throws -> TurnDelivery", RELAY)
         self.assertIn("public func listBots() async throws -> [Bot]", RELAY)
         self.assertIn("public func listSessions(limit: Int, profile: String?, includeHidden: Bool) async throws -> [SessionSummary]", RELAY)
@@ -343,7 +351,7 @@ class TheRelayPathStillWorksForEngineBots(unittest.TestCase):
         self.assertIn("public func turnRoute(for bot: BotID) -> BotTurnRoute { turnRoutes[bot] ?? .relay }", MODEL)
         submit = block(MODEL, "private func submitTurn(sid: SessionID, text: String) async throws -> TurnDelivery {",
                        "/// Ask the host which path serves")
-        self.assertIn("guard let bot = selectedBotID, harnessOwns(bot), let events = botEvents else {", submit)
+        self.assertIn("guard let bot = selectedBotID, case .host = path(for: .send, bot: bot),", submit)
         self.assertIn("return try await client.submit(session: sid, text: text)", submit)
         self.assertIn("_ = try await events.send(bot: bot, text: text)", submit)
 

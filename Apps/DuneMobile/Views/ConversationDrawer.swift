@@ -43,6 +43,9 @@ struct ConversationDrawer: View {
     let onMarkAllRead: () -> Void
     let onSpeakChange: (Bool) -> Void
     let onReset: () -> Void
+    /// Whether the host can retire and re-mint this bot's conversation (`HostRoute.sessionCreate`).
+    /// Defaulted true so a preview or a fixture draws the page it always drew.
+    var canReset: Bool = true
     let onClose: () -> Void
 
     /// The drawer's content outgrew one screen when the Model row arrived, so its ScrollView now owns
@@ -207,9 +210,13 @@ struct ConversationDrawer: View {
             // badges), and the third belongs beside the microphone that records, not in a list of
             // things a page can do.
 
-            panel {
-                row("Reset chat", systemImage: "arrow.counterclockwise",
-                    tone: Tokens.danger, run: onReset)
+            // A host with no engine keeps one stored conversation per bot: there is nothing to
+            // retire and nothing to re-mint, so the verb is not drawn there.
+            if canReset {
+                panel {
+                    row("Reset chat", systemImage: "arrow.counterclockwise",
+                        tone: Tokens.danger, run: onReset)
+                }
             }
         }
     }

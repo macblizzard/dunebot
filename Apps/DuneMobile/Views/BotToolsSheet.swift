@@ -50,6 +50,16 @@ struct BotToolsSheet: View {
     @State private var isLoading = true
 
     private var skills: [ProfileSkill] { description?.skills ?? [] }
+
+    /// What an empty list means here. On a host with no engine it is not "nothing installed" — a
+    /// bot's skills are the engine's own index (`HostRoute.skillsManage` is `.engineOnly`), so the
+    /// honest sentence is the table's reason instead of an empty shelf.
+    private var emptySentence: String {
+        if kind == .skills, let why = model.unavailableReason(.skillsManage) { return why }
+        return kind == .skills
+            ? "\(bot.displayName) has no skills of its own yet."
+            : "\(bot.displayName) has no MCP servers configured."
+    }
     private var servers: [ProfileMCPServer] { description?.mcpServers ?? [] }
 
     private var isEmpty: Bool {
@@ -75,9 +85,7 @@ struct BotToolsSheet: View {
                     ContentUnavailableView {
                         Label("Nothing installed", systemImage: kind.symbol)
                     } description: {
-                        Text(kind == .skills
-                             ? "\(bot.displayName) has no skills of its own yet."
-                             : "\(bot.displayName) has no MCP servers configured.")
+                        Text(emptySentence)
                     }
                 } else {
                     list
@@ -213,7 +221,9 @@ struct BotToolsSheet: View {
         failure = nil
         do {
             var described = try await model.describeBot(bot.id)
-            if kind == .skills {
+            // The hub's index is the engine's; with none, the bot's own folder is all there is and
+            // `emptySentence` says why it is empty.
+            if kind == .skills, model.isAvailable(.skillsManage) {
                 // `profiles.describe` only knows the skills sitting in the bot's own folder — one or
                 // two on this host. The full index is the hub's list, which the host has already
                 // filtered by what is disabled and by what this platform can run.

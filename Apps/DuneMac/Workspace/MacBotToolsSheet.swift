@@ -37,6 +37,11 @@ struct MacBotToolsSheet: View {
     @State private var isLoading = true
     @State private var query = ""
 
+    /// Why this list is short, when the host is the reason (`HostRoute.skillsManage`).
+    private var notice: String? {
+        kind == .skills ? model.unavailableReason(.skillsManage) : nil
+    }
+
     private var filteredSkills: [ProfileSkill] {
         let all = described?.skills ?? []
         guard !query.isEmpty else { return all }
@@ -62,6 +67,14 @@ struct MacBotToolsSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             header
+            if let notice {
+                Text(notice)
+                    .font(TypeScale.font(TypeScale.sm))
+                    .foregroundStyle(Tokens.textSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 8)
+            }
             Divider()
             if isLoading {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -227,7 +240,10 @@ struct MacBotToolsSheet: View {
         failure = nil
         do {
             var current = try await model.describeBot(bot.id)
-            if kind == .skills {
+            // `skills.manage` is the engine's index; a host with no engine has none, and its reason
+            // is drawn under the header instead of a list that would silently be the bot's own
+            // folder only.
+            if kind == .skills, model.isAvailable(.skillsManage) {
                 // `profiles.describe` only knows the bot's own folder; the hub's list is the real index.
                 let available = Set(try await model.availableSkills(bot.id))
                 var merged = current.skills
