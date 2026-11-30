@@ -1,0 +1,523 @@
+//! One turn, running in the host, streamed to browsers.
+//!
+//! The web app does not speak the engine's JSON-RPC: a turn here is `harness::run_turn_with`, the same
+//! code `duned harness run` uses. Requests from the harness — an ACP `session/request_permission`, or
+//! the `ask_owner` tool — go through the same [`crate::harness::owner::OwnerHub`] the HTTP turn route
+//! uses, so both surfaces ask the owner identically; this module only draws the hub's requests as a
+//! form. Events are published to a broadcast channel and kept in a bounded per-turn log, so a page
+//! that connects a moment after the send — or reloads halfway through — still sees the whole turn
+//! from its start.
+//!
+//! One turn per bot at a time. Two prompts racing into one harness child is not a queue the child
+//! understands; it is two interleaved sessions in one process. `POST /send` answers 409 while a turn
+//! is live, which is a sentence the owner can act on.
+//!
+//! The approval wait is `owner::ask_timeout()` — one knob for both surfaces, so a browser tab and a
+//! native app are never told different things about the same request.
+
+use crate::harness::owner::{OwnerEvent, OwnerHub};
+use crate::harness::{self, binding, Approver};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use tokio::sync::broadcast;
+
+use super::store::Transcript;
+
+/// How many events one turn keeps for a late subscriber. A turn that emits more than this has its
+/// oldest events dropped; the stream then starts at whatever is retained. Small enough that a hundred
+/// turns cannot grow the daemon's heap without bound.
+pub const EVENT_LOG_CAP: usize = 2_000;
+/// How many finished turns the registry keeps, so `?turn=` from a page opened a moment ago still
+/// resolves. Done turns are pruned oldest-first.
+pub const TURN_RETENTION: usize = 24;
+
+#[derive(Debug, Clone)]
+pub struct Approval {
+    pub key: String,
+    pub title: String,
+    pub kind: String,
+    pub options: Vec<(String, String)>,
+    /// The option id the owner chose, or `None` while it is still open.
+    pub answered: Option<String>,
+}
+
+#[derive(Default)]
+pub struct TurnState {
+    pub log: Vec<Value>,
+    pub next_n: u64,
+    pub approvals: Vec<Approval>,
+    pub assistant: String,
+    pub done: bool,
+    pub error: Option<String>,
+    pub stop_reason: Option<String>,
+}
+
+pub struct Turn {
+    pub id: String,
+    pub bot: String,
+    pub events: broadcast::Sender<Value>,
+    pub state: Mutex<TurnState>,
+    pub started: f64,
+    /// Read without the lock by the send path: "is this bot busy" must not queue behind a turn that
+    /// is publishing an event.
+    pub finished: AtomicBool,
+    /// The turn's owner channel: the same store the HTTP route uses. The sink below turns its
+    /// requests into the `approval` event this page already draws, and the form's answer is routed
+    /// back through `OwnerHub::answer` by the request's own id.
+    pub hub: Arc<OwnerHub>,
+}
+
+impl Turn {
+    fn new(id: String, bot: String) -> Self {
+        let (events, _) = broadcast::channel(512);
+        Self {
+            id,
+            bot,
+            events,
+            state: Mutex::new(TurnState::default()),
+            started: super::store::now(),
+            finished: AtomicBool::new(false),
+            hub: OwnerHub::new(),
+        }
+    }
+
+    /// Stamp, keep and publish one event. `n` is the only ordering a subscriber needs: the replay
+    /// sends the log, the live stream skips anything at or below the last `n` it emitted.
+    pub fn publish(&self, mut event: Value) {
+        let mut state = self.state.lock().unwrap();
+        state.next_n += 1;
+        let n = state.next_n;
+        if let Some(object) = event.as_object_mut() {
+            object.insert("n".to_string(), json!(n));
+        }
+        state.log.push(event.clone());
+        if state.log.len() > EVENT_LOG_CAP {
+            let drop = state.log.len() - EVENT_LOG_CAP;
+            state.log.drain(0..drop);
+        }
+        drop(state);
+        let _ = self.events.send(event);
+    }
+
+    pub fn snapshot(&self) -> (Vec<Value>, bool) {
+        let state = self.state.lock().unwrap();
+        (state.log.clone(), state.done)
+    }
+
+    pub fn approvals(&self) -> Vec<(String, String, String, Vec<(String, String)>)> {
+        let state = self.state.lock().unwrap();
+        state
+            .approvals
+            .iter()
+            .filter(|a| a.answered.is_none())
+            .map(|a| (a.key.clone(), a.title.clone(), a.kind.clone(), a.options.clone()))
+            .collect()
+    }
+
+    pub fn approval(&self, key: &str) -> Option<Approval> {
+        let state = self.state.lock().unwrap();
+        state.approvals.iter().find(|a| a.key == key).cloned()
+    }
+
+    /// The owner's answer to one request. Returns the option, or `None` when the request was already
+    /// answered, timed out, or never existed — three outcomes the page shows the same way, because
+    /// the form it came from is stale in all three.
+    pub fn answer(&self, key: &str, option: String) -> Option<String> {
+        {
+            let state = self.state.lock().unwrap();
+            // Only an option this request actually offered. A form post is a string from a browser,
+            // and the request's own list is the only authority on what may be answered.
+            if !state
+                .approvals
+                .iter()
+                .find(|a| a.key == key)
+                .map(|a| a.options.iter().any(|(id, _)| *id == option))
+                .unwrap_or(false)
+            {
+                return None;
+            }
+        }
+        // The shared store is the one owner of the waiter. `optionId` is what the form posted, so
+        // the permission bridge can map it back to the agent's own option rather than guessing from
+        // a choice token.
+        if !self.hub.answer(
+            key,
+            json!({ "choice": option, "optionId": option }),
+        ) {
+            // Answered already, withdrawn after its timeout, or never this turn's: the form the
+            // owner is looking at is stale, and a stale form must not look like consent.
+            return None;
+        }
+        let mut state = self.state.lock().unwrap();
+        if let Some(approval) = state.approvals.iter_mut().find(|a| a.key == key) {
+            approval.answered = Some(option.clone());
+        }
+        Some(option)
+    }
+
+    fn close_approval(&self, key: &str, outcome: &str) {
+        let mut state = self.state.lock().unwrap();
+        if let Some(approval) = state.approvals.iter_mut().find(|a| a.key == key) {
+            if approval.answered.is_none() {
+                approval.answered = Some(outcome.to_string());
+            }
+        }
+    }
+}
+
+/// The card labels for a request's buttons. The agent's own options win (`acp_options`) because the
+/// form posts their exact `optionId`; `ask_owner` cards carry `choices`, whose token is both the
+/// button's value and — when it has no friendlier name — its label.
+fn card_options(params: &Value) -> Vec<(String, String)> {
+    if let Some(list) = params.get("acp_options").and_then(Value::as_array) {
+        let pairs: Vec<(String, String)> = list
+            .iter()
+            .filter_map(|o| {
+                Some((
+                    o.get("optionId")?.as_str()?.to_string(),
+                    o.get("name").and_then(Value::as_str).unwrap_or("").to_string(),
+                ))
+            })
+            .collect();
+        if !pairs.is_empty() {
+            return pairs;
+        }
+    }
+    params
+        .get("choices")
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(Value::as_str)
+                .map(|token| (token.to_string(), choice_label(token).to_string()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn choice_label(token: &str) -> &str {
+    match token {
+        "once" => "Allow once",
+        "always" => "Always allow",
+        "deny" => "Deny",
+        other => other,
+    }
+}
+
+/// Point a turn's owner hub at this page: every request becomes the `approval` event the UI already
+/// draws, and a withdrawal becomes `approval_expired`. Holding only a `Weak<Turn>` keeps the hub's
+/// sink from keeping the turn alive — the cycle the old oneshot map did not have.
+fn attach_owner_ui(turn: &Arc<Turn>) {
+    let weak = Arc::downgrade(turn);
+    turn.hub.attach(Arc::new(move |event: &OwnerEvent| {
+        let Some(turn) = weak.upgrade() else { return };
+        match event {
+            OwnerEvent::Request { id, method, params } => {
+                let title = params
+                    .get("prompt")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .to_string();
+                let options = card_options(params);
+                {
+                    let mut state = turn.state.lock().unwrap();
+                    state.approvals.push(Approval {
+                        key: id.clone(),
+                        title: title.clone(),
+                        kind: method.clone(),
+                        options: options.clone(),
+                        answered: None,
+                    });
+                }
+                turn.publish(json!({
+                    "type": "approval",
+                    "key": id,
+                    "title": title,
+                    "kind": method,
+                    "toolCallId": params.get("tool_call_id").cloned().unwrap_or(Value::Null),
+                    "options": options.iter().map(|(id, name)| json!({"optionId": id, "name": name})).collect::<Vec<_>>(),
+                }));
+            }
+            OwnerEvent::Cancelled { id, method, reason } => {
+                turn.close_approval(id, "withdrawn");
+                turn.publish(json!({
+                    "type": "approval_expired",
+                    "key": id,
+                    "method": method,
+                    "reason": reason,
+                }));
+            }
+        }
+    }));
+}
+
+/// [`Approver`] over the turn's owner hub: ACP `session/request_permission` goes down the same path
+/// as `ask_owner`, so the browser and the HTTP route ask the owner in exactly the same way.
+pub struct Approvals {
+    hub: Arc<OwnerHub>,
+}
+
+impl Approver for Approvals {
+    fn decide(
+        &self,
+        request: harness::acp::PermissionRequest,
+    ) -> futures_util::future::BoxFuture<'static, Option<String>> {
+        let hub = Arc::clone(&self.hub);
+        Box::pin(async move { hub.ask_permission(&request).await })
+    }
+}
+
+pub struct Registry {
+    pub home: std::path::PathBuf,
+    turns: Mutex<HashMap<String, Arc<Turn>>>,
+    active: Mutex<HashMap<String, String>>,
+    seq: AtomicU64,
+}
+
+impl Registry {
+    pub fn new(home: std::path::PathBuf) -> Self {
+        Self {
+            home,
+            turns: Mutex::new(HashMap::new()),
+            active: Mutex::new(HashMap::new()),
+            seq: AtomicU64::new(1),
+        }
+    }
+
+    pub fn get(&self, id: &str) -> Option<Arc<Turn>> {
+        self.turns.lock().unwrap().get(id).cloned()
+    }
+
+    /// The bots with a turn in flight — what the bot list marks live.
+    pub fn active_bots(&self) -> Vec<String> {
+        let active = self.active.lock().unwrap();
+        let turns = self.turns.lock().unwrap();
+        active
+            .iter()
+            .filter(|(_, id)| turns.get(*id).map(|t| !t.finished.load(Ordering::SeqCst)).unwrap_or(false))
+            .map(|(bot, _)| bot.clone())
+            .collect()
+    }
+
+    pub fn active_turn(&self, bot: &str) -> Option<Arc<Turn>> {
+        let active = self.active.lock().unwrap();
+        active.get(bot).and_then(|id| self.turns.lock().unwrap().get(id).cloned())
+    }
+
+    /// Start a turn. Refused with a sentence while the bot is already mid-turn.
+    pub fn start(self: &Arc<Self>, bot: &str, prompt: &str) -> Result<Arc<Turn>, String> {
+        {
+            let active = self.active.lock().unwrap();
+            if let Some(id) = active.get(bot) {
+                if let Some(turn) = self.turns.lock().unwrap().get(id) {
+                    if !turn.finished.load(Ordering::SeqCst) {
+                        return Err(format!("{bot} is still answering the previous message"));
+                    }
+                }
+            }
+        }
+
+        let id = crate::auth::random_token(12);
+        let turn = Arc::new(Turn::new(id.clone(), bot.to_string()));
+        // Wired before the turn is spawned, so the harness's first request cannot race the sink.
+        attach_owner_ui(&turn);
+        {
+            let mut turns = self.turns.lock().unwrap();
+            turns.insert(id.clone(), Arc::clone(&turn));
+            // Oldest finished turns go first; a live one is never evicted.
+            while turns.len() > TURN_RETENTION {
+                let doomed = turns
+                    .values()
+                    .filter(|t| t.finished.load(Ordering::SeqCst))
+                    .min_by(|a, b| a.started.partial_cmp(&b.started).unwrap_or(std::cmp::Ordering::Equal))
+                    .map(|t| t.id.clone());
+                match doomed {
+                    Some(doomed) => {
+                        turns.remove(&doomed);
+                    }
+                    None => break,
+                }
+            }
+        }
+        self.active.lock().unwrap().insert(bot.to_string(), id.clone());
+        self.seq.fetch_add(1, Ordering::Relaxed);
+
+        let registry = Arc::clone(self);
+        let turn_for_task = Arc::clone(&turn);
+        let bot_for_task = bot.to_string();
+        let prompt = prompt.to_string();
+        tokio::spawn(async move {
+            run(registry, turn_for_task, bot_for_task, prompt).await;
+        });
+        Ok(turn)
+    }
+}
+
+async fn run(registry: Arc<Registry>, turn: Arc<Turn>, bot: String, prompt: String) {
+    let transcript = Transcript::in_home(&registry.home);
+    let bound = match binding::load(&registry.home, &bot) {
+        Ok(bound) => bound,
+        Err(error) => {
+            finish_with_error(&turn, &transcript, &bot, error.message);
+            return;
+        }
+    };
+    let approver = Approvals { hub: Arc::clone(&turn.hub) };
+
+    // The emit closure owns nothing but the turn: every event is stamped, logged and broadcast, and
+    // assistant text is accumulated here rather than re-parsed from the log afterwards.
+    let mut emit = {
+        let turn = Arc::clone(&turn);
+        move |mut event: Value| {
+            // `drive` emits its own `turn_done` when the agent's prompt resolves — before the child
+            // is torn down and, for this caller, before the answer is written. A page that stopped
+            // reading there would reload into a conversation missing the message it just watched.
+            // So the harness's event is renamed and this layer publishes the terminal one *after*
+            // the record exists. `duned harness run` still prints `turn_done`: it has no record.
+            if event.get("type").and_then(Value::as_str) == Some("turn_done") {
+                event["type"] = json!("harness_done");
+            }
+            if event.get("type").and_then(Value::as_str) == Some("update") {
+                let kind = event.get("kind").and_then(Value::as_str).unwrap_or("");
+                if kind == "agent_message_chunk" {
+                    if let Some(text) = event.get("text").and_then(Value::as_str) {
+                        let mut state = turn.state.lock().unwrap();
+                        state.assistant.push_str(text);
+                    }
+                }
+            }
+            turn.publish(event);
+        }
+    };
+
+    // What this path actually has, and nothing invented: the browser sends a prompt and nothing
+    // else, so the attachment list is empty (any `@image:` reference the prompt itself names is
+    // still parsed by `drive`), and the engine home is derived from the web home because `serve`
+    // does not hand this slice one. The turn context is the default — one turn, one session, no
+    // resume id, no cancel switch — and the approver is the browser: a permission request becomes
+    // the form below instead of a policy choice nobody saw.
+    match harness::run_turn_with(
+        &bound,
+        &prompt,
+        &[],
+        &registry.home.join("engine"),
+        &harness::TurnContext::default(),
+        &mut emit,
+        Some(&approver),
+    )
+    .await {
+        Ok(outcome) => {
+            let text = {
+                let state = turn.state.lock().unwrap();
+                state.assistant.clone()
+            };
+            if !text.trim().is_empty() {
+                if let Err(e) = transcript.append(&bot, "assistant", &text, Some(&turn.id), Vec::new()) {
+                    eprintln!("web: could not record the answer for {bot}: {e}");
+                }
+            }
+            {
+                let mut state = turn.state.lock().unwrap();
+                state.done = true;
+                state.stop_reason = Some(outcome.stop_reason.clone());
+            }
+            turn.publish(json!({
+                "type": "turn_done",
+                "turn": turn.id,
+                "bot": bot,
+                "stopReason": outcome.stop_reason,
+                "updates": outcome.updates,
+                "permissionRequests": outcome.permission_requests,
+            }));
+            turn.finished.store(true, Ordering::SeqCst);
+        }
+        Err(error) => {
+            let text = {
+                let state = turn.state.lock().unwrap();
+                state.assistant.clone()
+            };
+            // Whatever the agent did say before it failed is kept: a partial answer is still the
+            // answer, and throwing it away would hide where the turn actually stopped.
+            if !text.trim().is_empty() {
+                let _ = transcript.append(&bot, "assistant", &text, Some(&turn.id), Vec::new());
+            }
+            finish_with_error(&turn, &transcript, &bot, error.message);
+        }
+    }
+    let mut active = registry.active.lock().unwrap();
+    if active.get(&bot).map(String::as_str) == Some(turn.id.as_str()) {
+        active.remove(&bot);
+    }
+}
+
+fn finish_with_error(turn: &Arc<Turn>, transcript: &Transcript, bot: &str, message: String) {
+    {
+        let mut state = turn.state.lock().unwrap();
+        state.done = true;
+        state.error = Some(message.clone());
+    }
+    let _ = transcript.append(bot, "error", &message, Some(&turn.id), Vec::new());
+    turn.publish(json!({"type": "error", "turn": turn.id, "message": message}));
+    turn.finished.store(true, Ordering::SeqCst);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn events_are_stamped_in_order_and_a_snapshot_is_what_a_late_subscriber_gets() {
+        let turn = Turn::new("t1".into(), "aria".into());
+        turn.publish(json!({"type": "update", "text": "a"}));
+        turn.publish(json!({"type": "update", "text": "b"}));
+        let (log, done) = turn.snapshot();
+        assert_eq!(log.len(), 2);
+        assert_eq!(log[0]["n"], json!(1));
+        assert_eq!(log[1]["n"], json!(2));
+        assert!(!done);
+    }
+
+    #[test]
+    fn the_event_log_is_bounded() {
+        let turn = Turn::new("t2".into(), "aria".into());
+        for i in 0..(EVENT_LOG_CAP + 25) {
+            turn.publish(json!({"type": "update", "i": i}));
+        }
+        let (log, _) = turn.snapshot();
+        assert_eq!(log.len(), EVENT_LOG_CAP);
+        assert_eq!(log.last().unwrap()["i"], json!(EVENT_LOG_CAP + 24));
+    }
+
+    #[tokio::test]
+    async fn the_form_answers_the_shared_request_store_once() {
+        use std::time::Duration;
+        let turn = Arc::new(Turn::new("t3".into(), "aria".into()));
+        attach_owner_ui(&turn);
+
+        // A real ask through the hub, exactly as `ask_owner` or a permission bridge would file it.
+        let hub = Arc::clone(&turn.hub);
+        let asked = tokio::spawn(async move { hub.ask("approval", "write note.txt", None, None).await });
+        for _ in 0..200 {
+            if !turn.approvals().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let approvals = turn.approvals();
+        let (key, title, kind, options) = approvals.first().expect("the card the page draws").clone();
+        assert_eq!(title, "write note.txt");
+        assert_eq!(kind, "approval");
+        assert_eq!(options, vec![("once".to_string(), "Allow once".to_string()), ("deny".to_string(), "Deny".to_string())]);
+
+        // The form posts the option id; the answer reaches the waiting harness call.
+        assert_eq!(turn.answer(&key, "once".into()), Some("once".into()));
+        let result = asked.await.expect("task").expect("answered");
+        assert_eq!(result["answer"]["choice"], "once");
+
+        // A second post of the same form is the same stale card: refused, not answered again.
+        assert_eq!(turn.answer(&key, "once".into()), None);
+        assert!(turn.approvals().is_empty(), "an answered request stops being offered");
+    }
+}

@@ -14,11 +14,18 @@ is ignored.
 """
 
 import json
+import os
+import re
 import sys
+import time
 import urllib.error
 import urllib.request
 
 PROTOCOL_VERSION = 1
+
+# The integration tests drive one child three ways: a normal turn (the default), one that answers
+# `session/cancel` (FAKE_ACP_MODE=hang), and one that dies mid-turn (FAKE_ACP_MODE=die).
+MODE = os.environ.get("FAKE_ACP_MODE", "turn").strip().lower()
 
 
 def log(message):
@@ -201,12 +208,60 @@ def ask_owner_scenario(session_id, server):
         "prompt": "this one hangs",
     }, timeout=60)
     chunk("ask4: " + timed["content"][0]["text"])
+def prompt_kinds(params):
+    """The block types the frame actually carried, in order."""
+    return ",".join(
+        (block.get("type") or "?") for block in (params.get("prompt") or [])
+    )
+
+
+def attachment_paths(text):
+    """The paths the fallback notice names: `- <name> at <path> (<mime>, <size> bytes)`."""
+    return re.findall(r"- \S+ at (\S+) \(", text)
 
 
 def handle_prompt(message_id, params, state):
     session_id = params.get("sessionId")
     text = prompt_text(params)
     chunk(session_id, "fake: starting: " + text)
+    # What actually arrived, so a test can prove the blocks reached the session/prompt frame:
+    # the types in order, and for a picture its mime and the base64 length (never the data).
+    chunk(session_id, "blocks: " + prompt_kinds(params))
+    for block in params.get("prompt") or []:
+        if block.get("type") == "image":
+            chunk(
+                session_id,
+                "image: %s %s b64chars"
+                % (block.get("mimeType", "?"), len(block.get("data", ""))),
+            )
+
+    if MODE == "die":
+        # The worst behaviour a harness can have: a child that stops existing mid-turn. The FIRST
+        # turn dies (a marker in the session's cwd proves it happened); a later turn runs
+        # normally, which is how the route proves "the next send respawns".
+        marker = os.path.join(str(state.get("cwd") or "."), ".died_once")
+        if not os.path.exists(marker):
+            with open(marker, "w") as handle:
+                handle.write("this child died here\n")
+            log("dying mid-turn")
+            os._exit(1)
+
+    if MODE == "hang":
+        # One chunk, then nothing: the turn only ends when `session/cancel` arrives (answered
+        # with the stopReason the protocol requires) or stdin closes.
+        while True:
+            message = read_message()
+            if message is None:
+                log("stdin closed mid-turn")
+                os._exit(1)
+            if message.get("method") == "session/cancel":
+                log("cancelled")
+                send({
+                    "jsonrpc": "2.0",
+                    "id": message_id,
+                    "result": {"stopReason": "cancelled"},
+                })
+                return
 
     # A non-text update, so the gateway has to pass an unmodelled shape through untouched.
     update(
@@ -231,6 +286,19 @@ def handle_prompt(message_id, params, state):
             # A traversal must be refused by the server, and the agent must be told so, not crashed.
             refused = mcp_call(server, "fs_read", {"path": "../bruno/workspace/secret.txt"})
             chunk(session_id, "escape: " + ("refused" if refused.get("isError") else "ALLOWED"))
+            # The text-fallback path: the notice named each attachment and its path, so the
+            # agent reads it back in base64 mode, exactly as the notice tells it to.
+            for path in attachment_paths(text):
+                try:
+                    read = mcp_call(server, "fs_read", {"path": path, "mode": "base64"})
+                    payload = json.loads(mcp_text(read))
+                    chunk(
+                        session_id,
+                        "attached: %s base64len=%d"
+                        % (path.rsplit("/", 1)[-1], len(payload.get("base64", ""))),
+                    )
+                except (urllib.error.URLError, RuntimeError, ValueError) as error:
+                    chunk(session_id, "attached: %s failed: %s" % (path, error))
         except (urllib.error.URLError, RuntimeError, ValueError) as error:
             chunk(session_id, "mcp failed: %s" % error)
 
@@ -314,8 +382,10 @@ def main():
                         "protocolVersion": PROTOCOL_VERSION,
                         "agentCapabilities": {
                             "loadSession": False,
+                            # FAKE_ACP_IMAGE=1 advertises image support, so a test can prove
+                            # what the gateway does with a driver that negotiates picture blocks.
                             "promptCapabilities": {
-                                "image": False,
+                                "image": bool(int(os.environ.get("FAKE_ACP_IMAGE", "0"))),
                                 "audio": False,
                                 "embeddedContext": False,
                             },
@@ -332,6 +402,7 @@ def main():
         elif method == "session/new":
             params = message.get("params") or {}
             state["mcp"] = params.get("mcpServers") or []
+            state["cwd"] = params.get("cwd")
             state["session"] = "fake-session-1"
             log("session/new cwd=%s mcp=%d" % (params.get("cwd"), len(state["mcp"])))
             send(

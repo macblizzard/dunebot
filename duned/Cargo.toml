@@ -10,7 +10,7 @@ name = "duned"
 path = "src/main.rs"
 
 [dependencies]
-axum = { version = "0.8", features = ["ws"] }
+axum = { version = "0.8", features = ["ws", "multipart"] }
 # `process` supervises the harness child (spawn, pipes, SIGTERM/SIGKILL); `io-util` is the
 # newline framing over its stdio; `sync` is the request-correlation channels. Nothing in the engine
 # path gained a dependency: these are features of a crate already here.
@@ -29,7 +29,7 @@ urlencoding = "2"
 rusqlite = { version = "0.43", features = ["bundled"] }
 rand = "0.8"
 base64 = "0.22"
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "multipart"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "multipart", "stream"] }
 sha2 = "0.10"
 # Only for DEFLATE: the import route reads zip archives produced by other tools, whose entries are
 # deflated (the bridge's own build_archive uses ZIP_DEFLATED). A hand-rolled inflate is a far larger
@@ -47,6 +47,11 @@ qrcode = { version = "0.14", default-features = false }
 lopdf = { version = "0.47", default-features = false }
 zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
 quick-xml = "0.42"
+# The web UI (`src/web/`) is compiled into this binary: `maud` is a proc-macro that turns
+# `html! { … }` into Rust string-building code, so there is no template file to read at run time and
+# no template engine in the image. It has no runtime of its own — the published binary gains markup
+# construction, not an interpreter. See docs/WEB-APP.md for why this beat a WASM SPA.
+maud = "0.27"
 
 [dev-dependencies]
 # Decodes the QR the tests render, so "scannable" is asserted rather than assumed. Pure Rust (a port

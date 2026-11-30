@@ -70,6 +70,8 @@ ENGINE = {
         "detects the engine's own `gateway run` argv and reads its home variable from /proc",
     "duned/src/attachment_refs.rs":
         "engine profile paths (`~/.hermes/profiles/…`) in the attachment-reference parser's cases",
+    "duned/src/harness/images.rs":
+        "engine profile paths (`~/.hermes/profiles/…`) in the same stored-reference shapes the attachment parser reads",
     "duned/src/preflight.rs":
         "refuses a state directory that is really an engine home, and says which one it found",
     "duned/src/host_env.rs": "looks for the `.env` beside the engine home and inside DUNE_HOME",

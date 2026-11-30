@@ -47,11 +47,13 @@ negotiated capabilities, exit non-zero if that fails. Run it before trusting `ru
 | `model_config` | the binding named a model the driver reads from a file | `path` |
 | `initialized` | after ACP `initialize` | `driver`, `protocolVersion`, `agent{name,version}`, `capabilities{mcp.http,systemPrompt,loadSession}` |
 | `binding` | after `initialize`, before the session | `bot`, `harness`, `model`, `config` (the binding file path), `fromDefault`, `workspace` |
-| `session` | after `session/new` | `sessionId`, `bot` |
+| `session` | after the session exists (loaded or new) | `sessionId`, `bot`, `resumed` (`true` when `session/load` produced it), `contextChars` (only when transcript rows were injected into a fresh session) |
+| `attachments` | when the turn carries attachments, before the prompt is sent | `route` (`image_blocks` or `text_fallback`), `reason` (the sentence the route decision made), `negotiatedImage`, `tableImages`, `items[{name,path,mime,bytes,outcome,reason}]` |
 | `update` | every `session/update` | `sessionId`, `kind` (e.g. `agent_message_chunk`), `text` when it is text, `update` (the raw object) |
-| `permission` | every `session/request_permission` | `sessionId`, `toolCallId`, `title`, `kind`, `decision` (option id, or `null` = cancelled) |
-| `server_request` | every owner question (`ask_owner`, and permissions when an owner is attached) | `id` (`srq-…`), `method` (the card kind), `params` — the exact JSON-RPC frame the apps answer |
+| `permission` | every `session/request_permission` | `sessionId`, `toolCallId`, `title`, `kind`, `decision` (option id, or `null` = cancelled), `decidedBy` (`default` when nobody is watching, `owner` when an `Approver` answered) |
+| `server_request` | every owner question (`ask_owner`, and permissions when an owner is attached) | `jsonrpc`, `id` (`srq-…`), `method` (the card kind), `params` — the exact JSON-RPC request frame the apps answer |
 | `request.cancel` | an owner request that expired or was withdrawn | `id`, `method`, `reason` — no payload |
+| `cancel` | the caller's cancel switch was seen, once | `sessionId`, `reason` (`requested`) |
 | `notification` | any other agent notification | `method`, `params` |
 | `agent_closed` | the child's stdout closed | `reason` |
 | `lagged` | an event subscriber fell behind | `skipped` |
@@ -90,16 +92,28 @@ can draw.
 **It blocks.** The tool call does not return until the owner answers or the wait expires. The
 request crosses to the app as the same JSON-RPC frame the engine's requests use — id `srq-<12 hex>`,
 `method` = the kind, `params` = `{prompt, command, detail?, choices?, allow_once, allow_permanent}`
-(the field names the cards read, with the same array in both `choices` and `options`). On the
-turn's own event stream the frame arrives as:
+(the field names the cards read, with the same array in both `choices` and `options`). `OwnerEvent::frame`
+builds it once for every surface, so no two surfaces can drift. On the HTTP turn's event stream
+(`GET /v1/bots/{bot}/events`, SSE) the `server_request` event carries exactly that frame:
 
 ```
-{"type":"server_request","id":"srq-9f2c1a4b77e0","method":"approval","params":{…}}
+event: server_request
+data: {"jsonrpc":"2.0","id":"srq-9f2c1a4b77e0","method":"approval","params":{…}}
 ```
 
-A socket layer forwards `id`/`method`/`params` verbatim. The app answers exactly as it answers an
-engine request — `{"choice": "once"|"always"|"deny"}` or `{"answers": {field: value}}` — and the
-answer is routed back to the waiting call by request id:
+A relay-style socket forwards `id`/`method`/`params` verbatim; an HTTP app posts the answer to
+`POST /v1/bots/{bot}/messages/{turn_id}/answer` (device-authenticated, the same credential as
+`…/cancel`) with the JSON-RPC response it already sends the engine:
+
+```
+{"id": "srq-9f2c1a4b77e0", "result": {"choice": "once"}}
+```
+
+The body's `result` is the app's own answer shape — `{"choice": "once"|"always"|"deny"}` or
+`{"answers": {field: value}}` — and is passed to the turn's owner hub untouched. `200` means the
+waiting call has it; `409 request_not_waiting` means the card is stale (answered, withdrawn, or
+never this turn's) — a stale card must never read as consent. The answer is routed back to the
+waiting call by request id:
 
 | owner said | the harness reads |
 |---|---|
@@ -118,12 +132,21 @@ entry is removed, and the turn token is untouched.
 A **second** ask while one is pending is parked beside the first, not deadlocked and not refused:
 both cards appear and either can be answered first. After `MAX_PENDING_ASKS` (8) unanswered asks the
 tool fails immediately instead of queueing forever. The wait is `DUNE_HARNESS_ASK_TIMEOUT` seconds
-(default 300, capped at 3600) — the same five-minute budget the engine gives a clarify.
+(default 300, capped at 3600) — the same five-minute budget the engine gives a clarify, and the same
+one the browser app uses, because it is read from `owner::ask_timeout()` in both places.
 
-A headless run (`duned harness run` with no UI) attaches no owner, so `ask_owner` is **refused
-immediately** with `no owner is attached to this turn` rather than surfacing a card nobody can
-answer. A UI layer calls `OwnerHub::attach(sink)` on the turn's hub; the sink receives the
-`Request`/`Cancelled` events above and routes answers back with `OwnerHub::answer(id, result)`.
+### Which surfaces can answer
+
+| surface | can answer? | how |
+|---|---|---|
+| `POST /v1/bots/{bot}/messages` (HTTP turn route) | **yes** | the turn's `OwnerHub` is attached and its sink publishes `server_request` / `request.cancel` on `GET …/events`; the app posts `…/messages/{turn_id}/answer` |
+| Browser app (`/app`) | **yes** | its turns use the same `OwnerHub`; a request becomes the approval form at `/app/bots/{bot}/approvals/{id}`, and the form post goes through `OwnerHub::answer` |
+| `duned harness run` (CLI) | **no** | no owner is attached, so `ask_owner` is refused immediately with `no owner is attached to this turn`; permission requests keep the narrowest allow |
+
+Both answering surfaces share one store, one id shape and one timeout: the only difference is how the
+card is drawn. A caller that builds its own turn attaches a sink with `OwnerHub::attach(sink)` and
+routes answers back with `OwnerHub::answer(id, result)`; `harness::OwnerApprover` is what bridges ACP
+`session/request_permission` into the same hub when the caller supplies no other `Approver`.
 
 ### The secret rule
 
@@ -201,6 +224,54 @@ driver `x` cannot receive mcpServers on session/new; host tools would be unreach
 Those two invariants are hard errors, not warnings: without them the harness is a process that cannot
 do the one thing the gateway exists for.
 
+## Images the model can see
+
+A picture a device attaches is stored **on the host**, and the stored message carries a *reference*
+to it — `@image:<path>` on its own line, or a `📎 @file:<path> (mime, size)` line inside the engine's
+`📎 … — Attached Context —` block. `Sources/DuneKit/MessageAttachments.swift` is the Swift parser for
+that shape; `duned/src/harness/images.rs` is the gateway's parser for the same shape. `run` accepts
+both the references already inside the prompt text and explicit `--attach PATH` flags (repeatable),
+and decides per turn:
+
+**The negotiation decides.** ACP `initialize` says what the agent accepts
+(`promptCapabilities.image`); the driver table claims what we believe (`Capabilities.images`). When
+the two disagree the **negotiation wins** and the `attachments` event says so: a stale table must
+not stop the model from seeing a picture, and an agent that negotiated `promptCapabilities.image`
+`false` gets text no matter what the table claims. (OpenCode 2.4.2 negotiates `prompt.image=true`,
+so the table's `images:false` there is stale evidence waiting for a probe to correct it — the
+negotiation is the only thing that outranks the table.)
+
+**The `image_blocks` route** (negotiated `true`):
+
+* each picture becomes one ACP content block — `{"type": "image", "data": "<base64>",
+  "mimeType": …}` — sent after the request text in the same `session/prompt` frame;
+* a whitelist: png, jpeg, heic, heif, webp — and the bytes must *be* the claimed type. The magic is
+  checked (PNG signature, JPEG `FF D8 FF`, WebP `RIFF…WEBP`, HEIC/HEIF `ftyp` brand), so a binary
+  named `.png` is refused rather than sent to the model as `image/png`;
+* caps: at most **4 images per turn**, at most **8 MiB each** (the upload route's own cap), and
+  **24 MiB total** across the turn's images;
+* every refusal is a text line appended to the prompt — `[attachment not sent: <name> — <reason>;
+  the file is at <path>, readable with fs_read in "base64" mode]` — covering too large, wrong type,
+  missing file, over the per-turn count, over the budget. Never a crash, never a silent drop;
+* the file is also granted to `fs_read` (base64 mode) for that turn, so the agent can still process
+  a picture it was refused as a block.
+
+**The `text_fallback` route** (negotiated `false`): no pretending. One short text block is
+**prepended**, naming every attachment and its host path, and every file is granted to `fs_read` in
+`base64` mode — the agent can decode, convert or read the picture, it just does not receive the
+pixels in-band. Which route ran, and why, is on the `attachments` event.
+
+**What is deliberately not done.** No EXIF re-encode: stripping metadata means re-encoding, which
+needs an image codec crate — a larger dependency than this whole slice, for a transformation that
+risks corrupting a picture we cannot verify afterwards. The original bytes are forwarded, and the
+size cap bounds the exposure instead. A document (`@file:` of a PDF, XLSX, …) is never sent as an
+image block even on the image route: it is refused with a reason and exposed through `fs_read`.
+
+**The honest limit.** A harness without image support can still *work with* a picture — read its
+bytes, decode them, shell out to a converter — but it cannot *see* it: the model's context receives
+text about the file, not the pixels. Whether a driver truly accepts blocks is the negotiation's
+answer, not an assumption; `duned harness probe <driver>` prints what it negotiated.
+
 ## Per-bot binding
 
 ```
@@ -238,7 +309,7 @@ an unknown method is `-32601`.
 |---|---|---|
 | `host_time` | — | `now_unix`, `now_iso8601` (host zone), `utc_offset_minutes`, `host` |
 | `fs_list` | `path` (default `.`), `depth` 1–3 | `path`, `entries[{name,path,kind,size}]` (`kind`: `file`/`dir`/`symlink`), `truncated` (cap 500) |
-| `fs_read` | `path`, `max_bytes` 1–1 MiB (default 64 KiB) | `path`, `size`, `bytes_read`, `truncated`, `is_binary`, `text` |
+| `fs_read` | `path`, `mode` (`text` default, `bytes`, `base64`), `max_bytes` 1 MiB cap (default 64 KiB; binary modes default 1 MiB, cap 8 MiB) | `path`, `size`, `bytes_read`, `truncated`, `is_binary`, plus `text` (text mode), `bytes` (bytes mode) or `base64` (base64 mode) |
 | `shell_exec` | `argv` (1–64 strings, each ≤ 4 KiB), `timeout_ms` ≤ 120 s (default 10 s) | `exit_code`, `stdout`, `stderr`, `truncated{stdout,stderr}`, `timed_out`, `duration_ms` |
 | `bot_state` | — | `bot`, `driver`, `model`, `workspace`, `harness_home`, `turn_active` |
 | `ask_owner` | `kind`, `prompt`, `options?`, `detail?` | blocks until the owner answers — see *Asking the owner* |
@@ -258,6 +329,13 @@ and retry.
    simpler to keep right than checking where each one leads; `fs_list` reports a link as `kind:
    "symlink"` and does not descend it;
 5. as the last word, `canonicalize` + `starts_with(root)`.
+
+The one exception is exact: an **absolute** path is served only when it canonicalizes to one of the
+turn's granted attachment files (`Grant.attachments`) — the files the owner attached and the prompt
+named — and never through a symlink. The grant is per file, not a pass, so `/etc/hostname` is refused
+even while a granted `/srv/dune/profiles/cody/images/upload_a.png` is served. Binary modes refuse
+an over-cap read instead of truncating it: half a picture is not a picture, and the error says how to
+raise `max_bytes`.
 
 ### `shell_exec` is argv, never a string
 
@@ -299,8 +377,9 @@ of enforcing a policy.
 |---|---|
 | `duned/src/harness/acp.rs` | ACP v1 client: framing, id correlation, notifications, typed `initialize`, updates, permission events, timeouts, SIGTERM→SIGKILL |
 | `duned/src/harness/drivers.rs` | the driver table and its validation |
-| `duned/src/harness/mcp_host.rs` | loopback MCP server, token store, the seven tools, path confinement |
+| `duned/src/harness/mcp_host.rs` | loopback MCP server, token store, the seven tools (`host_time`, `fs_list`, `fs_read`, `shell_exec`, `bot_state`, `ask_owner`, `use_secret`), path confinement |
 | `duned/src/harness/owner.rs` | the owner channel: `ask_owner`'s blocking, queueing, timeout, grants and the secret rule |
+| `duned/src/harness/images.rs` | attachments on a turn: reference parsing, caps, refusals, image blocks or the text notice |
 | `duned/src/harness/binding.rs` | per-bot binding, per-bot home, model merge |
 | `duned/src/harness/mod.rs` | `probe`, `run_turn`, `duned harness …` |
 | `duned/tests/harness.rs` | integration tests through the real binary |
@@ -321,16 +400,92 @@ docker run --rm -v "$PWD":/repo -w /repo/duned \
   rust:1-slim sh -c 'apt-get update -qq && apt-get install -y -qq python3 && cargo test'
 ```
 
+## The turn pipeline (HTTP surface)
+
+The gateway above is reachable without a CLI: `duned serve` runs the same turn for any bot that
+carries a binding, on the same routes the apps already call.
+
+```
+POST /v1/bots/BOTID/messages {"text": …}
+  │ 422 bad text · 409 disabled · 409 turn_running (one turn per bot)
+  ├─ no binding.json → prompt.submit proxied to the engine (the engine path, unchanged)
+  └─ binding.json    → 200 {bot, turn_id, session_id:"harness-BOTID", status:"accepted"}
+      binding::load → model merged into the driver's config
+      user row persisted · assistant row opened (id known while deltas stream)
+      harness::run_turn_with — persona prepended, context injected when the session is new
+      assistant row closed · message.done | error
+      bot released → the next send respawns
+```
+
+* `POST /v1/bots/{bot}/messages` — send. The body is the `prompt.submit` shape the apps already
+  send (`text`, optional `session_id`); the reply names what to watch.
+* `GET /v1/bots/{bot}/messages?before=&limit=` — the transcript, paged. Same three names a
+  `session.history` reply carries (`messages`, `cursor`, `total`); `cursor` is the oldest id on
+  the page, `null` at the beginning.
+* `POST /v1/bots/{bot}/messages/{turn_id}/cancel` — end the running turn: `session/cancel`, then
+  the kill ladder (SIGTERM, 5 s, SIGKILL) if the agent does not settle. Cancelling a bot that is
+  not answering is 404, not a fiction of success.
+* `GET /v1/bots/{bot}/events` — the turn stream, **server-sent events**, one `event:` name per
+  contract line:
+
+| `event:` | when | payload fields |
+|---|---|---|
+| `message.start` | the turn was claimed | `bot`, `turn_id` |
+| `message.delta` | every `agent_message_chunk` | `bot`, `turn_id`, `session_id`, `text` |
+| `tool.update` | every `tool_call` / `tool_call_update` | `bot`, `turn_id`, `tool_call_id`, `title`, `kind`, `status` |
+| `approval` | every permission request (auto-answered with the narrowest allow) | `bot`, `turn_id`, `tool_call_id`, `title`, `kind`, `decision` |
+| `cancel` | the switch was pulled | `bot`, `turn_id`, `reason` |
+| `message.done` | the turn ended | `bot`, `turn_id`, `session_id`, `message_id`, `text`, `stop_reason` |
+| `error` | the turn failed | `bot`, `turn_id`, `code`, `message` |
+| `turn.idle` | the bot is free again | `bot`, `turn_id` |
+
+Events are published while a subscriber is attached; the transcript is the durable copy, so a
+stream attached late re-reads `GET …/messages`.
+
+### The transcript is the daemon's
+
+The harness child holds no database. Every row — the user's words, the assistant's own words — is
+written to `bridge.db` (`harness_messages`), and **history, paging, the bot list's previews and
+the unread counts read that table** for a harness-backed bot. A conversation therefore survives an
+engine swap and never touches the engine's SQLite. The engine-backed branches of those routes are
+byte for byte what they were: the binding file is the opt-in, one bot at a time, and a bot without
+one keeps `prompt.submit` proxied exactly as the relay delivers it.
+
+### Session continuity, and the persona
+
+* The driver advertises `loadSession` → the last turn's ACP session id is stored per bot and
+  offered to `session/load`; the agent's reply decides, and a refused load falls back to a fresh
+  session rather than losing the turn. The transcript session is then the agent's own id.
+* It does not (opencode today) → every turn is a new child and a new session, so the transcript is
+  grouped under one stable id per bot (`harness-<bot>`), and the newest 20 rows are injected ahead
+  of the user's text as labelled context. The choice is visible in the stream: the internal
+  `session` event carries `resumed: true|false` and `contextChars`.
+* The persona travels in the prompt (prepended — `systemPrompt` is not advertised, see the driver
+  table) and so does the context. Neither is ever written as a transcript row: a row holds either
+  the user's actual words or the assistant's actual words, so the conversation the apps draw never
+  shows a fake user message carrying instructions.
+
+### Controls and failure modes
+
+* **One turn per bot.** The running table answers `409 turn_running` for a second send; another
+  bot's slot is its own.
+* **A turn timeout.** The `DUNE_HARNESS_TURN_TIMEOUT` knob, plus the init/session steps, under one
+  whole-turn ceiling: a wedged child ends in an `error` event and an idle bot.
+* **A child that dies mid-turn** surfaces `error` (`harness_closed`), keeps whatever partial text
+  it streamed, marks the bot idle, and the next send spawns a fresh child. The integration test
+  (`tests/harness_turn.rs`) drives all of this against the fake ACP child.
+* `GET /v1/bots/{bot}/turn` reports `running` and the turn id — the heartbeat a client can poll
+  instead of holding the stream.
+
 ## What this slice does not do (yet)
 
-* **Session continuity.** Every `run` is a new session; `loadSession` is `false` in the table and the
-  gateway never calls `session/load`.
-* **A UI for permissions.** The CLI auto-answers; the event carries the id a UI would answer with.
-  The owner machinery itself is in (`owner.rs`): attach a sink to the turn's `OwnerHub` and both
-  `ask_owner` and `session/request_permission` become answerable app cards — see *Asking the
-  owner*.
-* **Images, audio, embedded resources.** Prompt blocks are text only, and the client advertises no
-  filesystem or terminal capability to the agent.
+* **`duned harness run` continuity.** The CLI's `run` is still one turn, one session; continuity
+  (session/load or injected context) belongs to the HTTP turn pipeline above.
+* **A CLI approver.** `duned harness run` has nobody watching, so it attaches no owner: `ask_owner`
+  is refused immediately and a permission request gets the narrowest allow the agent offered. The
+  surfaces that *can* answer are the HTTP turn route and the browser app (see *Asking the owner*).
+* **Audio and embedded resources.** Prompt blocks are text and (when the agent negotiated them)
+  images; the client still advertises no filesystem or terminal capability to the agent.
 * **Model selection over ACP.** opencode reads it from its config file (merged, see above); `omp` is
   left to its own profile.
 * **A real login.** A turn that needs a provider credential cannot be verified without one; `probe`

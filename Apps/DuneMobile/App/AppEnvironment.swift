@@ -440,6 +440,61 @@ final class AppEnvironment: ObservableObject {
         }
     }
 
+    /// Connect with an address and a token instead of a code.
+    ///
+    /// The second source for the same record `pair(code:host:deviceName:)` creates: a `PairedHost`
+    /// in `HostStore` over the Keychain's refresh token. It exists so a server that prints no code —
+    /// a container found on the local network — is reachable from this phone at all; the code path
+    /// itself is untouched.
+    ///
+    /// The caller has already had the address checked against `/v1/health` by
+    /// `ServerConnectModel.validated()`, which is why the only checks left here are the ones
+    /// `PairedHost` itself insists on. The protocol version the health answer carried is recorded on
+    /// the pairing, so About can print a real number.
+    ///
+    /// Returns `false` with `pairingError` set when the address is unusable or the token is empty.
+    @discardableResult
+    func connectManually(address rawAddress: String,
+                         deviceID rawDeviceID: String,
+                         token rawToken: String,
+                         protocolVersion: Int = 0) async -> Bool {
+        guard let base = PairedHost.baseURL(fromHost: rawAddress) else {
+            pairingError = "That address cannot be used. Use https://name.ts.net, or 127.0.0.1:8788 for this machine."
+            return false
+        }
+        let token = rawToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty else {
+            pairingError = "Paste the device token from the server."
+            return false
+        }
+        let deviceID = rawDeviceID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let host = PairedHost(deviceID: deviceID,
+                              deviceName: defaultDeviceName,
+                              host: base.host ?? rawAddress,
+                              baseURL: base,
+                              platform: "ios",
+                              pairedAt: Date(),
+                              protocolVersion: protocolVersion)
+
+        isPairing = true
+        pairingError = nil
+        defer { isPairing = false }
+
+        store.save(host: host, refreshToken: token)
+        iconGeneration += 1
+        botFaces = [:]
+        botAvatars = [:]
+        botFacesError = nil
+        await box.update(host: host, token: token)
+        Haptics.success()
+        isDisconnectedByUser = false
+        await model.start()
+        await loadBotFaces()
+        await loadDevices()
+        await model.refreshLatency()
+        return true
+    }
+
     func unpair() async {
         iconGeneration += 1
         botFaces = [:]

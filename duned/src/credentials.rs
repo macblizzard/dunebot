@@ -165,7 +165,18 @@ pub async fn list_cards(
     headers: HeaderMap,
 ) -> Result<Json<Value>, Fail> {
     require_device(&st, &headers)?;
-    let cards = load(&st);
+    // `{"cards": [...]}`, not a bare array: the app casts the root to a dictionary and reads
+    // `root["cards"]`, so a bare array decoded as "no cards" no matter how many were pending.
+    Ok(Json(json!({ "cards": pending(&st) })))
+}
+
+/// The pending cards, soonest to expire first, with no answer on any of them.
+///
+/// Split out from [`list_cards`] so the web app renders the same set the apps get, through the same
+/// rules, without re-implementing the "still pending and not expired" filter. The route adds auth;
+/// this adds nothing.
+pub(crate) fn pending(st: &AppState) -> Vec<Value> {
+    let cards = load(st);
     let mut out: Vec<Value> = cards
         .values()
         .filter(|c| c.get("state").and_then(|s| s.as_str()) == Some("pending"))
@@ -177,9 +188,7 @@ pub async fn list_cards(
         let key = |v: &Value| v.get("expires_at").and_then(|x| x.as_f64()).unwrap_or(0.0);
         key(a).partial_cmp(&key(b)).unwrap_or(std::cmp::Ordering::Equal)
     });
-    // `{"cards": [...]}`, not a bare array: the app casts the root to a dictionary and reads
-    // `root["cards"]`, so a bare array decoded as "no cards" no matter how many were pending.
-    Ok(Json(json!({ "cards": out })))
+    out
 }
 
 pub async fn get_card(
@@ -188,14 +197,19 @@ pub async fn get_card(
     Path(card_id): Path<String>,
 ) -> Result<Json<Value>, Fail> {
     require_device(&st, &headers)?;
-    let cards = load(&st);
-    let Some(card) = cards.get(&card_id) else {
-        return Err(bad(StatusCode::NOT_FOUND, "no such card"));
+    one(&st, &card_id).map(Json).map_err(|(status, message)| bad(status, message))
+}
+
+/// One card, as the app may see it — never its answer.
+pub(crate) fn one(st: &AppState, card_id: &str) -> Result<Value, (StatusCode, String)> {
+    let cards = load(st);
+    let Some(card) = cards.get(card_id) else {
+        return Err((StatusCode::NOT_FOUND, "no such card".to_string()));
     };
     if expired(card) && card.get("state").and_then(|s| s.as_str()) == Some("pending") {
-        return Err(bad(StatusCode::GONE, "that request has expired"));
+        return Err((StatusCode::GONE, "that request has expired".to_string()));
     }
-    Ok(Json(view(card)))
+    Ok(view(card))
 }
 
 #[derive(Deserialize)]
@@ -328,19 +342,36 @@ pub async fn answer_card(
     Json(body): Json<AnswerCard>,
 ) -> Result<Json<Value>, Fail> {
     let device = require_device(&st, &headers)?;
-    let mut cards = load(&st);
-    let Some(card) = cards.get_mut(&card_id) else {
-        return Err(bad(StatusCode::NOT_FOUND, "no such card"));
+    answer(&st, &device, &card_id, body.values)
+        .map(Json)
+        .map_err(|(status, message)| bad(status, message))
+}
+
+/// Record an answer against one card. `values_in` is what the owner submitted, fielded by the card's
+/// own field list.
+///
+/// Split out from [`answer_card`] so the web app's form submits through exactly this path — the same
+/// expiry check, the same field filter, the same vault write for a `store` card, the same audit
+/// record — and the only difference between the two callers is where the values came from.
+pub(crate) fn answer(
+    st: &Arc<AppState>,
+    device: &str,
+    card_id: &str,
+    values_in: Map<String, Value>,
+) -> Result<Value, (StatusCode, String)> {
+    let mut cards = load(st);
+    let Some(card) = cards.get_mut(card_id) else {
+        return Err((StatusCode::NOT_FOUND, "no such card".to_string()));
     };
     match card.get("state").and_then(|s| s.as_str()) {
         Some("pending") => {}
         Some("answered") | Some("consumed") => {
-            return Err(bad(StatusCode::CONFLICT, "that request was already answered"))
+            return Err((StatusCode::CONFLICT, "that request was already answered".to_string()))
         }
-        _ => return Err(bad(StatusCode::CONFLICT, "that request is no longer open")),
+        _ => return Err((StatusCode::CONFLICT, "that request is no longer open".to_string())),
     }
     if expired(card) {
-        return Err(bad(StatusCode::GONE, "that request has expired"));
+        return Err((StatusCode::GONE, "that request has expired".to_string()));
     }
 
     // Only the fields the card asked for, as strings.
@@ -351,7 +382,7 @@ pub async fn answer_card(
         .unwrap_or_default();
     let mut values = Map::new();
     for field in wanted {
-        if let Some(value) = body.values.get(&field) {
+        if let Some(value) = values_in.get(&field) {
             let text = value.as_str().map(str::to_string).unwrap_or_else(|| value.to_string());
             if !text.is_empty() {
                 values.insert(field, json!(text));
@@ -359,7 +390,7 @@ pub async fn answer_card(
         }
     }
     if values.is_empty() {
-        return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "no answers for that request"));
+        return Err((StatusCode::UNPROCESSABLE_ENTITY, "no answers for that request".to_string()));
     }
     // A value is a line, not an upload. Refused here, before anything is remembered anywhere, and the
     // message says the limit rather than quoting what was typed.
@@ -367,7 +398,7 @@ pub async fn answer_card(
         .values()
         .any(|v| v.as_str().map(|t| t.len()).unwrap_or(0) > crate::secrets::MAX_VALUE_BYTES)
     {
-        return Err(bad(
+        return Err((
             StatusCode::PAYLOAD_TOO_LARGE,
             format!("one value is larger than {} bytes", crate::secrets::MAX_VALUE_BYTES),
         ));
@@ -387,12 +418,12 @@ pub async fn answer_card(
                 .clone()
                 .unwrap_or_else(|| crate::secrets::name_for(&site, field));
             let text = value.as_str().unwrap_or_default();
-            crate::secrets::put(&st, &name, text)
-                .map_err(|why| bad(StatusCode::UNPROCESSABLE_ENTITY, why))?;
+            crate::secrets::put(st, &name, text)
+                .map_err(|why| (StatusCode::UNPROCESSABLE_ENTITY, why))?;
             // The row the owner's Vault pane draws: where it is for, what asked for it, and when —
             // the card's own scalars, never the answer. Written after the value lands, so an index
             // record without a secret cannot appear.
-            crate::vault::note_stored(&st, &name, &kind, &site, &note);
+            crate::vault::note_stored(st, &name, &kind, &site, &note);
             stored.push(json!({ "field": field, "name": name }));
         }
         card["stored"] = json!(stored);
@@ -405,14 +436,14 @@ pub async fn answer_card(
     // The record is taken from the card as it now stands, and the audit helper reads only the
     // site/kind — `values` is present on it and still goes nowhere.
     let record = card.clone();
-    save(&st, cards);
+    save(st, cards);
     if store {
-        audit(&st, "credentials.stored", &device, &record, "stored");
+        audit(st, "credentials.stored", device, &record, "stored");
     } else {
-        audit(&st, "credentials.answered", &device, &record, "answered");
+        audit(st, "credentials.answered", device, &record, "answered");
     }
     // The answer is acknowledged by state only; it is never echoed back.
-    Ok(Json(json!({ "id": card_id, "state": "answered" })))
+    Ok(json!({ "id": card_id, "state": "answered" }))
 }
 
 pub async fn cancel_card(
@@ -421,16 +452,28 @@ pub async fn cancel_card(
     Path(card_id): Path<String>,
 ) -> Result<Json<Value>, Fail> {
     let device = require_device(&st, &headers)?;
-    let mut cards = load(&st);
-    let Some(card) = cards.get_mut(&card_id) else {
-        return Err(bad(StatusCode::NOT_FOUND, "no such card"));
+    cancel(&st, &device, &card_id)
+        .map(Json)
+        .map_err(|(status, message)| bad(status, message))
+}
+
+/// Withdraw one card, so a prompt the owner is not going to answer stops being drawn. The web app's
+/// dismiss button goes through here, for the same reason its answer form goes through [`answer`].
+pub(crate) fn cancel(
+    st: &Arc<AppState>,
+    device: &str,
+    card_id: &str,
+) -> Result<Value, (StatusCode, String)> {
+    let mut cards = load(st);
+    let Some(card) = cards.get_mut(card_id) else {
+        return Err((StatusCode::NOT_FOUND, "no such card".to_string()));
     };
     card["state"] = json!("cancelled");
     card["values"] = Value::Null;
     let record = card.clone();
-    save(&st, cards);
-    audit(&st, "credentials.cancelled", &device, &record, "cancelled");
-    Ok(Json(json!({"id": card_id, "state": "cancelled"})))
+    save(st, cards);
+    audit(st, "credentials.cancelled", device, &record, "cancelled");
+    Ok(json!({"id": card_id, "state": "cancelled"}))
 }
 
 pub async fn consume_card(

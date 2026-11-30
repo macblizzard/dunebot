@@ -35,6 +35,7 @@ mod gateway_guard;
 mod office;
 mod genui;
 mod harness;
+mod harness_turn;
 mod history;
 mod host_env;
 mod integrations;
@@ -64,6 +65,7 @@ mod store;
 mod update;
 mod vault;
 mod voice;
+mod web;
 mod workspace;
 
 use axum::routing::{delete, get, post};
@@ -215,8 +217,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         // The harness gateway runs in the foreground and exits: it binds an ephemeral loopback port for
         // its own MCP server and never the service's, so it cannot collide with a running `duned`.
         cli::Command::Harness(command) => {
-            let home = state_home();
-            std::process::exit(harness::run_cli(&home, command).await);
+            // The engine home matters here too: a stored `@image:`/`@file:` reference is resolved
+            // into the bot's own profile folders, which live there.
+            let (home, engine_home) = cli::resolve_paths();
+            std::process::exit(harness::run_cli(&home, &engine_home, command).await);
         }
         cli::Command::Serve | cli::Command::GatewayCheck => {}
     }
@@ -495,6 +499,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
 
         .route(
+            "/v1/bots/{profile}/messages",
+            // The turn pipeline: a user message becomes an ACP turn when the bot carries a harness
+            // binding, and is proxied to the engine when it does not. See harness_turn.rs.
+            post(harness_turn::post_message).get(harness_turn::get_messages),
+        )
+        .route(
+            "/v1/bots/{profile}/messages/{turn_id}/cancel",
+            post(harness_turn::cancel_turn),
+        )
+        .route(
+            "/v1/bots/{profile}/messages/{turn_id}/answer",
+            // The owner's answer to a `server_request` the turn asked (`ask_owner`, or a bridged
+            // ACP permission): the JSON-RPC response the apps already send the engine.
+            post(harness_turn::answer_request),
+        )
+        .route("/v1/bots/{profile}/events", get(harness_turn::events))
+        .route("/v1/bots/{profile}/turn", get(harness_turn::turn_status))
+        .route(
             "/v1/bots/{profile}/session",
             // The shared pointer two paired devices agree on. An unknown bot answers 200/null,
             // never 404: "no conversation yet" is a normal answer.
@@ -717,6 +739,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             audit::log_http,
         ))
         .with_state(Arc::clone(&state));
+
+    // The web app is a second state (`web::Web`) on the same listener, so it is merged after the API
+    // router has been turned into a state-free `Router<()>`. Same origin, same cookie scope: `/app`
+    // reads what `/v1` owns. See docs/WEB-APP.md.
+    let app = app.merge(web::router(Arc::clone(&state), home.clone()));
 
     let addr: SocketAddr = format!("{bind}:{port}").parse()?;
     // Bound before the main listener prints READY: a service that boots with the sign-in channel

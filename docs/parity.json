@@ -84,11 +84,11 @@
     }
   ],
   "counts": {
-    "WORKS_AS_IS": 40,
+    "WORKS_AS_IS": 41,
     "NEEDS_DAEMON_WORK": 24,
     "NEEDS_HARNESS_ADAPTER": 7,
     "NEEDS_HOST_CAPABILITY": 5,
-    "AT_RISK": 12,
+    "AT_RISK": 11,
     "DROP": 0
   },
   "total": 88,
@@ -729,16 +729,18 @@
       "id": "att-vision",
       "area": "Attachments & documents",
       "feature": "A picture the model can actually see",
-      "owner": "engine",
-      "status": "AT_RISK",
-      "work": "both drivers report images:false and the gateway sends text blocks only, so the model never receives pixels",
+      "owner": "daemon",
+      "status": "WORKS_AS_IS",
+      "work": "none",
       "evidence": [
-        "duned/src/harness/drivers.rs (Capabilities.images)",
-        "docs/HARNESS.md (\"Images, audio, embedded resources\")",
-        "Sources/DuneKit/ImageTranscoding.swift"
+        "duned/src/harness/images.rs",
+        "duned/src/harness/mod.rs (the attachments event)",
+        "duned/src/harness/mcp_host.rs (fs_read bytes/base64)",
+        "duned/tests/fixtures/fake_acp.py",
+        "docs/HARNESS.md (Images the model can see)"
       ],
-      "seam": "image.attach_bytes (a host path the app must never reach directly)",
-      "mitigation": "OCR the picture on the host into the prompt (lossy, no layout), or wait for a driver that negotiates ACP image content blocks — probe reports it the day one does"
+      "seam": "",
+      "mitigation": ""
     },
     {
       "id": "card-a2ui",

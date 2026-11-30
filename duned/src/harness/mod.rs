@@ -12,23 +12,35 @@
 //!   `session/request_permission` as an answerable event.
 //! * [`drivers`] — the driver table. One struct entry per harness; the table is data, and a test proves
 //!   a new entry needs no other code change.
-//! * [`mcp_host`] — the loopback MCP server with the per-turn token and the five host tools.
+//! * [`mcp_host`] — the loopback MCP server with the per-turn token and the seven host tools.
+//! * [`owner`] — the owner channel: `ask_owner`'s blocking wait, the app-visible request frame, the
+//!   one-time secret grants and the timeout that withdraws a card nobody answered.
+//! * [`images`] — the attachments a turn carries: the `@image:`/`@file:` references the apps already
+//!   send (and `--attach` paths) becoming ACP image content blocks, or an honest text notice when
+//!   the agent did not negotiate images.
 //! * [`binding`] — which harness/model/persona a bot runs, and the per-bot home that isolates its login.
 //!
 //! A turn is: binding → MCP host on `127.0.0.1:0` → spawn the driver with the bot's `HOME` → ACP
-//! `initialize` → `session/new` carrying the MCP server and its token → `session/prompt` while events
-//! stream out → revoke the token → SIGTERM the child. Every step that can fail says what failed in one
-//! sentence, because the operator's next action is almost always to read that sentence.
+//! `initialize` → `session/load` when the caller offered a resume id and the agent advertised
+//! `loadSession`, otherwise `session/new` carrying the MCP server, its token and (when it was asked
+//! for) the persona → `session/prompt` with the turn's content blocks (text, plus images when the
+//! agent negotiated them) while events stream out → revoke the token → SIGTERM the child. The
+//! caller's [`TurnContext`] carries the injected context, the resume id, a cancel switch and a
+//! ceiling over the whole turn; an [`Approver`], when attached, answers permission requests instead
+//! of the default allow. Every step that can fail says what failed in one sentence, because the
+//! operator's next action is almost always to read that sentence.
 
 pub mod acp;
 pub mod binding;
 pub mod drivers;
+pub mod images;
 pub mod mcp_host;
 pub mod owner;
 
 use crate::cli::HarnessCommand;
 use serde_json::{json, Value};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -39,6 +51,54 @@ pub const INIT_TIMEOUT: Duration = Duration::from_secs(30);
 pub const SESSION_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long `probe` waits for `initialize` before calling the harness broken.
 pub const PROBE_TIMEOUT: Duration = Duration::from_secs(45);
+/// How long the agent has to settle its prompt after `session/cancel` before the kill ladder takes
+/// over (`shutdown` is SIGTERM, 5 s, SIGKILL). A cancel must not be able to leave a bot wedged.
+pub const CANCEL_GRACE: Duration = Duration::from_secs(5);
+/// How often the turn loop looks at the cancel flag. Polling, because ACP v1 has no inbound
+/// notification a client sends while a prompt is in flight.
+pub const CANCEL_POLL: Duration = Duration::from_millis(200);
+/// The context a fresh session is injected with: at most this many transcript rows.
+pub const CONTEXT_MESSAGES: i64 = 20;
+
+/// The cancel switch for one turn. `false` until something calls [`CancelFlag::trigger`]; the turn
+/// polls it, so the cost is one atomic load per tick.
+#[derive(Clone, Default)]
+pub struct CancelFlag(Arc<AtomicBool>);
+
+impl CancelFlag {
+    pub fn trigger(&self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+    pub fn cancelled(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+impl std::fmt::Debug for CancelFlag {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "CancelFlag(cancelled={})", self.cancelled())
+    }
+}
+
+/// What a turn carries beyond its prompt.
+#[derive(Clone, Default)]
+pub struct TurnContext {
+    /// Transcript rows (already formatted) to inject when the session is new: the conversation the
+    /// bot's previous sessions had. Empty when the agent `session/load`s instead.
+    pub context: String,
+    /// The ACP session id to reuse, when the previous turn's driver supports `loadSession`.
+    pub resume: Option<String>,
+    pub cancel: CancelFlag,
+    /// A ceiling over the whole turn (not just the prompt): a wedged `initialize` or `session/new`
+    /// must not hold the bot busy forever either.
+    pub hard_deadline: Option<Duration>,
+    /// The turn's owner channel. Nobody attached → `ask_owner` is refused immediately and a
+    /// permission request keeps the caller's approver (or the narrowest allow). A UI layer attaches
+    /// its sink to this hub before the turn starts; the same hub then routes the app's answer back to
+    /// the waiting call — for `ask_owner`, and for `session/request_permission` when no other
+    /// [`Approver`] was supplied.
+    pub owner: Option<Arc<owner::OwnerHub>>,
+}
 
 #[derive(Debug, Clone)]
 pub struct HarnessError {
@@ -169,7 +229,7 @@ impl ProbeReport {
     }
 }
 
-fn turn_timeout() -> Duration {
+pub fn turn_timeout() -> Duration {
     std::env::var("DUNE_HARNESS_TURN_TIMEOUT")
         .ok()
         .and_then(|v| v.trim().parse::<u64>().ok())
@@ -260,22 +320,64 @@ pub struct TurnOutcome {
     pub permission_requests: u64,
 }
 
-/// Run one turn end to end. `emit` is called with each JSON event as it happens — the CLI prints them
-/// as JSON lines; a UI layer would forward them to a socket.
+/// Somebody who can answer a permission request while a turn is in flight.
 ///
-/// `owner` is the turn's owner channel (`owner.rs`). The caller decides whether *anybody* can answer
-/// it: a headless run passes a fresh hub with no sink, and then `ask_owner` is refused immediately
-/// and `session/request_permission` is auto-answered the narrowest way, exactly as before. A UI
-/// layer attaches its sink to the hub first, and the same hub routes the app's answer back to the
-/// waiting `ask_owner` call.
+/// The CLI has nobody watching, so `run_turn` answers with the narrowest allow the agent offered. A
+/// UI does have somebody watching — the web app renders the request as a form — so the same turn
+/// loop asks this instead. `decide` returns the `optionId` to answer with, and `None` means
+/// "cancelled": the agent gets a real answer either way, which is the property that keeps a turn
+/// from stalling on a question nobody saw.
+///
+/// It is a boxed future rather than an async trait so the trait object stays object-safe without
+/// another dependency (`dyn Approver` is what the turn loop holds).
+pub trait Approver: Send + Sync {
+    fn decide(
+        &self,
+        request: acp::PermissionRequest,
+    ) -> futures_util::future::BoxFuture<'static, Option<String>>;
+}
+
+/// Run one turn end to end with the CLI's defaults: no injected context, no session to resume, no
+/// cancel switch, no ceiling beyond the prompt clock, and no approver — the CLI has nobody watching,
+/// so permission requests get the narrowest allow the agent offered. `emit` is called with each JSON
+/// event as it happens.
 ///
 /// Cleanup is guaranteed on every path: the token is ended after `drive` returns (success or not), the
 /// child gets SIGTERM→SIGKILL, and the listener is closed.
 pub async fn run_turn(
     bot: &binding::BoundBot,
     prompt: &str,
-    emit: Arc<dyn Fn(Value) + Send + Sync>,
-    owner: Arc<owner::OwnerHub>,
+    attached: &[String],
+    engine_home: &Path,
+    // `Send`: the route layer runs a turn as its own task, so the emitter crosses await points.
+    emit: &mut (dyn FnMut(Value) + Send),
+) -> Result<TurnOutcome, HarnessError> {
+    run_turn_with(
+        bot,
+        prompt,
+        attached,
+        engine_home,
+        &TurnContext::default(),
+        emit,
+        None,
+    )
+    .await
+}
+
+/// One turn with every knob a caller can turn: the [`TurnContext`] (injected context, a session to
+/// resume, a cancel switch, a hard ceiling), the attachments the prompt names plus the caller's own
+/// `--attach` paths, the engine home the attachment planner reads profiles from, and an [`Approver`]
+/// when a human (or a UI standing in for one) is watching. `run_turn` is this with none of them —
+/// the CLI's shape, unchanged.
+pub async fn run_turn_with(
+    bot: &binding::BoundBot,
+    prompt: &str,
+    attached: &[String],
+    engine_home: &Path,
+    ctx: &TurnContext,
+    // `Send`: the route layer runs a turn as its own task, so the emitter crosses await points.
+    emit: &mut (dyn FnMut(Value) + Send),
+    approver: Option<&dyn Approver>,
 ) -> Result<TurnOutcome, HarnessError> {
     bot.prepare()
         .map_err(|e| HarnessError::new("workspace", format!("{}: {e}", bot.workspace.display())))?;
@@ -286,6 +388,22 @@ pub async fn run_turn(
         // would silently use a different model than the binding says.
         Err(e) => return Err(e.into()),
     }
+
+    // The owner channel is the turn's, whether or not anyone attached a sink: `ask_owner` files its
+    // answer here, and a caller with no approver of its own gets permission requests bridged into
+    // this same store (OwnerApprover). A hub with no sink refuses `ask_owner` immediately instead of
+    // surfacing a card nobody can answer.
+    let owner = ctx.owner.clone().unwrap_or_else(owner::OwnerHub::new);
+    // Only when the caller did not bring its own approver (the browser app does): an attached owner
+    // answers `session/request_permission` through the same app-visible card, and an unattached one
+    // leaves the CLI's narrowest-allow behaviour untouched.
+    let owner_approver = owner
+        .is_attached()
+        .then(|| owner::OwnerApprover(Arc::clone(&owner)));
+    let approver = match approver {
+        Some(approver) => Some(approver),
+        None => owner_approver.as_ref().map(|a| a as &dyn Approver),
+    };
 
     let host = mcp_host::McpHost::start_with_owner(mcp_host::TokenStore::new(), Arc::clone(&owner))
         .await
@@ -308,30 +426,42 @@ pub async fn run_turn(
         }
     };
 
-    let result = drive(&client, bot, prompt, &host, emit, &owner).await;
+    let result = drive(
+        &client,
+        bot,
+        prompt,
+        attached,
+        engine_home,
+        ctx,
+        &host,
+        emit,
+        approver,
+    )
+    .await;
 
     // Order matters: `drive` drops the turn token on every exit path (including its own errors), then
     // the listener closes, then the child gets its signal. A retry arriving mid-shutdown therefore finds
     // a dead token rather than a live one.
     host.shutdown().await;
+    // The kill ladder, on every exit path: SIGTERM, 5 s, SIGKILL (`acp::AcpClient::shutdown`). A
+    // cancelled or timed-out turn reaches it through the same line as a finished one, so a wedged
+    // child cannot outlive the turn.
     let _ = client.shutdown().await;
     result
 }
 
-/// The turn proper. Kept separate so `run_turn` can clean up whatever happens here.
+/// The turn proper. Kept separate so `run_turn_with` can clean up whatever happens here.
 async fn drive(
     client: &acp::AcpClient,
     bot: &binding::BoundBot,
     prompt: &str,
+    attached: &[String],
+    engine_home: &Path,
+    ctx: &TurnContext,
     host: &mcp_host::McpHost,
-    emit: Arc<dyn Fn(Value) + Send + Sync>,
-    owner: &Arc<owner::OwnerHub>,
+    emit: &mut (dyn FnMut(Value) + Send),
+    approver: Option<&dyn Approver>,
 ) -> Result<TurnOutcome, HarnessError> {
-    // The caller attached the sink before calling, if anyone can answer this turn (`owner.attach`).
-    // Its two frames are the JSON-RPC request the apps already render and the `request.cancel`
-    // withdrawal — a sink that forwards them to the turn's event stream makes a socket layer
-    // forward them verbatim. A headless run attaches nothing, so `ask_owner` is refused instead of
-    // surfacing a card nobody can answer, and permissions keep the narrowest-allow auto-answer.
     // Subscribe before `session/new`: an agent may emit an update the moment a session exists, and a
     // late subscriber loses it.
     let mut events = client.events();
@@ -373,6 +503,34 @@ async fn drive(
         "workspace": bot.workspace.to_string_lossy(),
     }));
 
+    // The attachments this turn carries: the references the stored message already names, plus the
+    // explicit `--attach` paths the caller added. Reference lines are host bookkeeping the model
+    // should not read twice, so they come out of the text that is sent.
+    let (cleaned, references) = images::parse_references(prompt);
+    let mut attachments = references;
+    attachments.extend(attached.iter().map(|path| images::Attachment::from_path(path)));
+    let route = images::ImageRoute::decide(
+        bot.driver.capabilities.images,
+        initialized.agent_capabilities.prompt_capabilities.image,
+    );
+    let plan = images::plan(
+        &attachments,
+        &route,
+        &engine_home.join("profiles"),
+        &bot.bot_id,
+    );
+    if !attachments.is_empty() {
+        // Which route was taken, and why — recorded on the event, never hidden in a comment.
+        emit(json!({
+            "type": "attachments",
+            "route": plan.route_name,
+            "reason": plan.route_reason,
+            "negotiatedImage": route.negotiated,
+            "tableImages": route.claimed,
+            "items": plan.items,
+        }));
+    }
+
     // One token, one bot, one turn. It is minted here — after the child exists, immediately before the
     // frame that carries it — and dropped on every exit path below.
     let grant = mcp_host::Grant {
@@ -382,6 +540,9 @@ async fn drive(
         workspace: bot.workspace.clone(),
         harness_home: bot.harness_home.clone(),
         issued: std::time::Instant::now(),
+        // Whatever resolved to a real file is readable through fs_read this turn, in base64 mode,
+        // whichever route the images took.
+        attachments: plan.granted_paths.clone(),
     };
     let token = host.store().issue(grant);
     let mcp_servers = json!([{
@@ -398,10 +559,57 @@ async fn drive(
     let send_system_prompt = persona.is_some()
         && (initialized.agent_capabilities.accepts_system_prompt() || bot.driver.capabilities.system_prompt);
     let system_prompt = if send_system_prompt { persona } else { None };
-    let prompt_text = match (persona, send_system_prompt) {
-        (Some(persona), false) => format!("{persona}\n\n---\n\n{prompt}"),
-        _ => prompt.to_string(),
+    // Session continuity. `ctx.resume` is only honoured when the agent actually advertised
+    // `loadSession` (or the driver table claims it): an ACP agent that never advertised the
+    // capability answers `session/load` with a validation error, and a turn lost to that is worse
+    // than a conversation that starts fresh. When there is no id to reuse — every turn of the first
+    // slice — the session is new, and the caller's context rows are prepended so the bot can still
+    // answer "where were we".
+    let loadable = initialized.agent_capabilities.load_session || bot.driver.capabilities.session_load;
+    let resumed = match ctx.resume.as_deref() {
+        Some(id) if loadable && !id.is_empty() => match client
+            .session_load(&bot.workspace, mcp_servers.clone(), id, SESSION_TIMEOUT)
+            .await
+        {
+            Ok(loaded) => Some(loaded.session_id),
+            Err(_) => None, // fall through to a fresh session, with context
+        },
+        _ => None,
     };
+
+    // What the agent reads, in one order: the persona (when it cannot be a system prompt), the
+    // carried-over conversation (only into a NEW session — a loaded session holds its own history,
+    // and re-sending it would double the context), then this turn's own words. Persona and context
+    // are instructions in the prompt; the transcript the caller stores records only what the user
+    // actually said and what the bot actually answered.
+    //
+    // This turn's own words are `cleaned`: the `@image:`/`@file:` reference lines are host
+    // bookkeeping, and the attachments they name already travel as image blocks or as the fallback
+    // notice, so the model must not be handed them a second time in the text.
+    let context = if resumed.is_none() { ctx.context.as_str() } else { "" };
+    let mut prompt_text = String::new();
+    if let (Some(persona), false) = (persona, send_system_prompt) {
+        prompt_text.push_str(persona);
+        prompt_text.push_str("\n\n---\n\n");
+    }
+    if !context.is_empty() {
+        prompt_text.push_str(context);
+        prompt_text.push_str("\n\n---\n\n");
+    }
+    prompt_text.push_str(&cleaned);
+
+    // The turn's content blocks: the request text first, then the image blocks the agent
+    // negotiated, then one text block per refusal. The text fallback prepends its notice, so the
+    // agent reads the attachments it may fetch through fs_read before the request that needs them.
+    let mut blocks: Vec<Value> = Vec::new();
+    if let Some(notice) = &plan.notice {
+        blocks.push(json!({"type": "text", "text": notice}));
+    }
+    blocks.push(json!({"type": "text", "text": prompt_text}));
+    blocks.extend(plan.image_blocks.iter().cloned());
+    if !plan.refusals.is_empty() {
+        blocks.push(json!({"type": "text", "text": plan.refusals.join("\n")}));
+    }
 
     if client.is_closed() {
         return Err(HarnessError::new(
@@ -410,10 +618,24 @@ async fn drive(
         ));
     }
 
-    let session_id = client
-        .session_new(&bot.workspace, mcp_servers, system_prompt, SESSION_TIMEOUT)
-        .await?;
-    emit(json!({"type": "session", "sessionId": session_id, "bot": bot.bot_id}));
+    let session_id = match resumed {
+        Some(ref id) => id.clone(),
+        None => client
+            .session_new(&bot.workspace, mcp_servers, system_prompt, SESSION_TIMEOUT)
+            .await?,
+    };
+    // One `session` event per turn: `resumed` says which path produced the id, and `contextChars`
+    // is present only when transcript rows were injected into a fresh session.
+    let mut session_event = json!({
+        "type": "session",
+        "sessionId": session_id,
+        "bot": bot.bot_id,
+        "resumed": resumed.is_some(),
+    });
+    if !context.is_empty() {
+        session_event["contextChars"] = json!(context.len());
+    }
+    emit(session_event);
 
     let mut updates = 0u64;
     let mut permission_requests = 0u64;
@@ -421,16 +643,32 @@ async fn drive(
     // The prompt future borrows the session id for the life of the turn; the clone is so the id can
     // still be moved into the outcome afterwards.
     let prompt_session = session_id.clone();
-    let mut prompt_future = Box::pin(client.session_prompt(&prompt_session, &prompt_text, timeout));
-    let stop_reason = loop {
+    let mut prompt_future = Box::pin(client.session_prompt(&prompt_session, &blocks, timeout));
+    // Cancel handling, one flag and two stages: the first tick the caller's switch is seen fires
+    // `session/cancel` (the ACP way, a notification — the agent answers the in-flight prompt with
+    // `stopReason: "cancelled"`), and the deadline is the arm that ends the wait without the agent's
+    // cooperation. `shutdown` (SIGTERM → 5 s → SIGKILL) is the same exit line every other failure
+    // takes, so a stuck child cannot outlive a cancelled turn.
+    let mut cancelled = false;
+    let mut cancel_deadline: Option<tokio::time::Instant> = None;
+    // The hard ceiling over the whole turn, covering `initialize` and `session/new` too. `None` is
+    // the CLI's shape: the prompt timeout above is the only clock.
+    let hard_deadline = ctx
+        .hard_deadline
+        .map(|d| tokio::time::Instant::now() + d);
+    // The loop ends with either the agent's stop reason or the first error. Both paths fall through
+    // to the same drain below: a child that says something and then dies (or is cancelled) has
+    // already put those words on the event queue, and dropping them would lose the partial answer
+    // the transcript is supposed to keep.
+    let stopped: Result<String, HarnessError> = loop {
         tokio::select! {
             reply = &mut prompt_future => match reply {
-                Ok(reason) => break reason,
+                Ok(reason) => break Ok(reason),
                 Err(acp::AcpError::Timeout { .. }) => {
                     // The clock ran out here; say so at the agent too, so it is not left mid-turn with a
                     // live model socket until the child is killed.
                     let _ = client.session_cancel(&session_id);
-                    return Err(HarnessError::new(
+                    break Err(HarnessError::new(
                         "harness_timeout",
                         format!(
                             "the turn did not finish within {}s; sent `session/cancel`",
@@ -438,7 +676,41 @@ async fn drive(
                         ),
                     ));
                 }
-                Err(other) => return Err(other.into()),
+                Err(other) => break Err(other.into()),
+            },
+            _ = tokio::time::sleep(CANCEL_POLL) => {
+                if let Some(deadline) = cancel_deadline {
+                    if tokio::time::Instant::now() >= deadline {
+                        break Err(HarnessError::new(
+                            "harness_cancelled",
+                            format!(
+                                "the agent did not end the turn within {}s of `session/cancel`",
+                                CANCEL_GRACE.as_secs()
+                            ),
+                        ));
+                    }
+                    continue;
+                }
+                if !cancelled && ctx.cancel.cancelled() {
+                    cancelled = true;
+                    let _ = client.session_cancel(&session_id);
+                    emit(json!({"type": "cancel", "sessionId": session_id, "reason": "requested"}));
+                    cancel_deadline = Some(tokio::time::Instant::now() + CANCEL_GRACE);
+                }
+            },
+            _ = async {
+                match hard_deadline {
+                    Some(deadline) => tokio::time::sleep_until(deadline).await,
+                    None => std::future::pending::<()>().await,
+                }
+            } => {
+                break Err(HarnessError::new(
+                    "harness_timeout",
+                    format!(
+                        "the turn did not finish within {}s (whole-turn ceiling)",
+                        ctx.hard_deadline.map(|d| d.as_secs()).unwrap_or(0)
+                    ),
+                ));
             },
             event = events.recv() => match event {
                 Ok(acp::Event::Update { session_id, update }) => {
@@ -453,21 +725,32 @@ async fn drive(
                 }
                 Ok(acp::Event::Permission { id, request }) => {
                     permission_requests += 1;
-                    // Two ways to answer, one per run mode. With an owner attached, the request
-                    // becomes the same approval card the apps already render and the owner's
-                    // allow-once / allow-always / deny choice maps back to the option the agent
-                    // itself offered (`owner::ask_permission`); a withdrawn or timed-out card is
-                    // `cancelled` for the agent — never a deny invented by the gateway. Without an
-                    // owner, nobody is watching a CLI turn, so the narrowest allow the agent
-                    // offered is still the answer. Either way the client exposes the request id,
-                    // so a UI layer can always answer the ACP request directly instead.
-                    let choice = if owner.is_attached() {
-                        match owner.ask_permission(&request).await {
-                            Some(option) => Some(option),
-                            None => None,
+                    // With a UI attached the request is the UI's to answer: it is emitted in full
+                    // (options included) and the turn waits for that answer. Without one nobody is
+                    // watching, so the gateway answers with the narrowest allow the agent offered.
+                    let (choice, decided_by) = match approver {
+                        Some(approver) => {
+                            let options: Vec<Value> = request
+                                .options
+                                .iter()
+                                .map(|o| {
+                                    json!({"optionId": o.option_id, "name": o.name, "kind": o.kind})
+                                })
+                                .collect();
+                            emit(json!({
+                                "type": "approval_request",
+                                "sessionId": request.session_id,
+                                "toolCallId": request.tool_call.tool_call_id,
+                                "title": request.tool_call.title,
+                                "kind": request.tool_call.kind,
+                                "options": options,
+                            }));
+                            (approver.decide(request.clone()).await, "owner")
                         }
-                    } else {
-                        request.default_option().map(|o| o.option_id.clone())
+                        None => (
+                            request.default_option().map(|o| o.option_id.clone()),
+                            "default",
+                        ),
                     };
                     client.answer_permission(&id, choice.as_deref())?;
                     emit(json!({
@@ -477,6 +760,7 @@ async fn drive(
                         "title": request.tool_call.title,
                         "kind": request.tool_call.kind,
                         "decision": choice,
+                        "decidedBy": decided_by,
                     }));
                 }
                 Ok(acp::Event::Notification { method, params }) => {
@@ -491,13 +775,56 @@ async fn drive(
                     emit(json!({"type": "lagged", "skipped": skipped}));
                 }
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-                    return Err(acp::AcpError::Closed.into())
+                    break Err(acp::AcpError::Closed.into())
                 }
             },
         }
     };
 
     token.end();
+    // The agent's reply can be parsed in the same poll as its last `session/update` frames, and
+    // `select!` is free to take the reply first — leaving those updates queued and unread. A CLI that
+    // prints as it goes loses them silently; a UI that stops at `turn_done` would reload into a
+    // conversation whose last sentence is missing. So whatever is already queued is emitted here,
+    // in order, before the turn is declared finished — or, when the loop ended in an error, before
+    // that error is returned (a child that died mid-sentence still said that sentence).
+    while let Ok(event) = events.try_recv() {
+        match event {
+            acp::Event::Update { session_id, update } => {
+                updates += 1;
+                emit(json!({
+                    "type": "update",
+                    "sessionId": session_id,
+                    "kind": update.kind,
+                    "text": update.text(),
+                    "update": update.raw,
+                }));
+            }
+            acp::Event::Permission { id, request } => {
+                // The prompt is already answered, so nothing is waiting on this one. Answering with
+                // the narrowest allow keeps the child from blocking on a request nobody can see.
+                permission_requests += 1;
+                let choice = request.default_option().map(|o| o.option_id.clone());
+                client.answer_permission(&id, choice.as_deref())?;
+                emit(json!({
+                    "type": "permission",
+                    "sessionId": request.session_id,
+                    "toolCallId": request.tool_call.tool_call_id,
+                    "title": request.tool_call.title,
+                    "kind": request.tool_call.kind,
+                    "decision": choice,
+                    "decidedBy": "default",
+                }));
+            }
+            acp::Event::Notification { method, params } => {
+                emit(json!({"type": "notification", "method": method, "params": params}))
+            }
+            acp::Event::Closed { reason } => emit(json!({"type": "agent_closed", "reason": reason})),
+        }
+    }
+    // Only a finished turn has a stop reason to report; an errored one has already had its queued
+    // words emitted above, and the caller turns the error into its own event.
+    let stop_reason = stopped?;
     emit(json!({
         "type": "turn_done",
         "sessionId": session_id,
@@ -515,7 +842,7 @@ async fn drive(
 
 /// `duned harness …`. Returns the process exit code, so `main` stays a one-liner and the CLI's error
 /// contract (non-zero on failure) lives in one place.
-pub async fn run_cli(dune_home: &Path, command: HarnessCommand) -> i32 {
+pub async fn run_cli(dune_home: &Path, engine_home: &Path, command: HarnessCommand) -> i32 {
     match command {
         HarnessCommand::Probe { driver, json: as_json } => match probe(&driver, dune_home).await {
             Ok(report) => {
@@ -534,7 +861,7 @@ pub async fn run_cli(dune_home: &Path, command: HarnessCommand) -> i32 {
                 1
             }
         },
-        HarnessCommand::Run { bot_id, prompt, driver } => {
+        HarnessCommand::Run { bot_id, prompt, attachments, driver } => {
             let mut bot = match binding::load(dune_home, &bot_id) {
                 Ok(bot) => bot,
                 Err(error) => {
@@ -570,13 +897,10 @@ pub async fn run_cli(dune_home: &Path, command: HarnessCommand) -> i32 {
                     bot.binding.harness
                 );
             }
-            // Headless: one hub, no sink, so `ask_owner` is refused fast and permissions keep the
-            // narrowest-allow auto-answer. A UI layer would attach its sink to the hub first.
-            let owner = owner::OwnerHub::new();
-            let emit: Arc<dyn Fn(Value) + Send + Sync> = Arc::new(|event: Value| {
+            let mut emit = |event: Value| {
                 println!("{event}");
-            });
-            match run_turn(&bot, &prompt, emit, owner).await {
+            };
+            match run_turn(&bot, &prompt, &attachments, engine_home, &mut emit).await {
                 Ok(outcome) => {
                     eprintln!(
                         "duned harness run: {} finished ({}, {} updates, {} permission requests, session {})",
@@ -602,7 +926,6 @@ pub async fn run_cli(dune_home: &Path, command: HarnessCommand) -> i32 {
 mod tests {
     use super::*;
     use std::path::PathBuf;
-    use std::sync::Mutex as StdMutex;
 
     fn scratch(tag: &str) -> PathBuf {
         let nanos = std::time::SystemTime::now()
@@ -666,183 +989,5 @@ mod tests {
         // other tests: a bogus value must fall back to the default rather than 0 seconds.
         assert_eq!(turn_timeout(), DEFAULT_TURN_TIMEOUT.max(turn_timeout()));
         assert!(turn_timeout() >= Duration::from_secs(1));
-    }
-
-    /// A full integration turn against the fake ACP child, with the owner attached: the child calls
-    /// `ask_owner` through the real loopback MCP server, the test plays the owner's device, and the
-    /// answers — and the one request nobody answers — come back to the waiting calls. Requires
-    /// `python3` (and the fixture), like the binary integration test in `duned/tests/harness.rs`.
-    #[tokio::test]
-    async fn a_fake_acp_child_that_asks_the_owner_gets_the_answers_back() {
-        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/fake_acp.py");
-        let python_ok = std::process::Command::new("python3")
-            .arg("--version")
-            .output()
-            .map(|o| o.status.success())
-            .unwrap_or(false);
-        if !python_ok || !fixture.exists() {
-            eprintln!("skipping: python3 (or the fixture) is not available for the fake ACP child");
-            return;
-        }
-        std::env::set_var("DUNE_HARNESS_ASK_TIMEOUT", "2");
-
-        let home = scratch("ask-owner");
-        let bot_dir = home.join("bots/aria/harness");
-        std::fs::create_dir_all(bot_dir.join("workspace")).expect("bot dirs");
-        std::fs::write(bot_dir.join("workspace/note.txt"), "hi").unwrap();
-        let bot = binding::load(&home, "aria").expect("binding");
-        bot.prepare().expect("prepare");
-
-        let owner = owner::OwnerHub::new();
-
-        // The owner's device: records what crossed to the app and answers the cards a decisive
-        // owner answers — including the approval card the ACP permission bridge produces.
-        let events: Arc<StdMutex<Vec<Value>>> = Arc::new(StdMutex::new(Vec::new()));
-        let recorded = Arc::clone(&events);
-        let answers: Arc<StdMutex<std::collections::HashMap<String, Value>>> = {
-            let mut map = std::collections::HashMap::new();
-            map.insert(
-                "delete the build directory".to_string(),
-                json!({"choice": "once"}),
-            );
-            // A deny is an answer the route must deliver, not a failure of it.
-            map.insert("which database?".to_string(), json!({"choice": "deny"}));
-            // A typed secret: the value crosses to the hub, never to the harness.
-            map.insert(
-                "the deploy needs the vault code".to_string(),
-                json!({"answers": {"password": "s3cr3t-OWNED-VALUE"}}),
-            );
-            // The agent's own permission options: allow-always is honoured as that option.
-            map.insert("write note.txt".to_string(), json!({"choice": "always"}));
-            // `this one hangs` is deliberately absent: nobody answers it, and the turn must
-            // continue afterwards instead of wedging.
-            Arc::new(StdMutex::new(map))
-        };
-        let answerer_hub = Arc::clone(&owner);
-        owner.attach(Arc::new(move |event| {
-            match event {
-                owner::OwnerEvent::Request { id, method, params } => {
-                    recorded.lock().unwrap().push(json!({
-                        "type": "server_request",
-                        "id": id,
-                        "method": method,
-                        "params": params,
-                    }));
-                    // The card is on screen; the owner answers it now, as an app would.
-                    let prompt = params["prompt"].as_str().unwrap_or_default().to_string();
-                    if let Some(answer) = answers.lock().unwrap().get(&prompt) {
-                        answerer_hub.answer(id, answer.clone());
-                    }
-                }
-                owner::OwnerEvent::Cancelled { id, method, reason } => {
-                    recorded.lock().unwrap().push(json!({
-                        "type": "request.cancel",
-                        "id": id,
-                        "method": method,
-                        "reason": reason,
-                    }));
-                }
-            }
-        }));
-
-        let host = mcp_host::McpHost::start_with_owner(mcp_host::TokenStore::new(), Arc::clone(&owner))
-            .await
-            .expect("mcp host");
-        let client = acp::AcpClient::spawn(
-            "python3",
-            &[fixture.to_string_lossy().to_string(), "acp".to_string()],
-            &bot.driver.home_env(&bot.harness_home),
-            &bot.workspace,
-        )
-        .expect("fake acp child");
-
-        let seen: Arc<StdMutex<Vec<Value>>> = Arc::new(StdMutex::new(Vec::new()));
-        let sink = Arc::clone(&seen);
-        let emit: Arc<dyn Fn(Value) + Send + Sync> = Arc::new(move |event: Value| {
-            sink.lock().unwrap().push(event);
-        });
-
-        let outcome = drive(&client, &bot, "ASK_OWNER please", &host, emit, &owner).await;
-        let _ = client.shutdown().await;
-        host.shutdown().await;
-
-        let outcome = outcome.expect("the turn completed despite the unanswered request");
-        assert_eq!(outcome.stop_reason, "end_turn", "{outcome:?}");
-
-        let updates: String = seen.lock().unwrap().iter()
-            .filter(|e| e["type"] == "update")
-            .filter_map(|e| e["text"].as_str())
-            .collect::<Vec<_>>()
-            .join("\n");
-
-        // One assertion per chunk the fake child reported, so a failure names exactly which
-        // exchange broke. `text` is only the "never leaks" whole-stream check.
-        let text = updates.clone();
-
-        // 1. The approval card carried the harness's prompt and the app's own default choices.
-        assert!(text.contains("ask1: "), "{text}");
-        assert!(text.contains(r#""choice": "once"#), "allow-once did not come back: {text}");
-
-        // 2. The deny answer is a delivered `denied: true`, not an error.
-        assert!(text.contains("ask2: "), "{text}");
-        assert!(text.contains(r#""denied": true"#), "deny was not a delivered answer: {text}");
-
-        // 3. The secret came back as a handle; the value never appears anywhere the harness reads.
-        assert!(text.contains(r#""handle": "srq-"#), "no handle: {text}");
-        assert!(!text.contains("s3cr3t-OWNED-VALUE"), "the secret leaked into the harness: {text}");
-        // `use_secret` ran the argv with the value in the child's environment; the child printed it
-        // and the gateway redacted it before the harness could read the result.
-        assert!(
-            text.contains(r#""value_redacted": true"#),
-            "the echo was not redacted: {text}"
-        );
-        assert!(text.contains("used:[«owner secret»]"), "{text}");
-        // A second spend of the same handle is refused.
-        assert!(text.contains("use2: "), "{text}");
-        assert!(text.contains("already-spent handle"), "{text}");
-
-        // 4. The unanswered request was refused after the bounded wait, and the turn went on.
-        assert!(text.contains("ask4: "), "{text}");
-        assert!(text.contains("did not answer"), "{text}");
-
-        // What crossed to the app: the requests, in order, with the ids the app would answer.
-        let app_events = events.lock().unwrap().clone();
-        let requests: Vec<&Value> = app_events.iter().filter(|e| e["type"] == "server_request").collect();
-        assert_eq!(requests.len(), 4, "app-visible requests: {app_events:?}");
-        assert_eq!(requests[0]["method"], "approval");
-        assert_eq!(requests[0]["params"]["prompt"], "delete the build directory");
-        assert_eq!(requests[0]["params"]["choices"], json!(["once", "deny"]));
-        assert_eq!(requests[1]["method"], "clarify");
-        assert_eq!(requests[1]["params"]["choices"], json!(["staging", "production"]));
-        assert_eq!(requests[2]["method"], "secret");
-        assert!(requests[2]["params"]["prompt"].is_string());
-        assert_eq!(requests[3]["method"], "approval");
-        assert_eq!(requests[3]["params"]["prompt"], "this one hangs");
-        // Every card had an id in the engine's own shape, and the withdrawal names it.
-        for request in &requests {
-            assert!(request["id"].as_str().unwrap().starts_with("srq-"), "{request}");
-        }
-        let cancels: Vec<&Value> = app_events.iter().filter(|e| e["type"] == "request.cancel").collect();
-        assert_eq!(cancels.len(), 1, "{app_events:?}");
-        assert_eq!(cancels[0]["method"], "approval");
-        assert_eq!(cancels[0]["id"], requests[3]["id"]);
-        assert!(cancels[0]["reason"].as_str().unwrap().contains("timed out"));
-
-        // 5. The agent's own `session/request_permission` became the same approval card, and the
-        // allow-always answer mapped back to the agent's own option id.
-        let all = seen.lock().unwrap().clone();
-        let permissions: Vec<&Value> = all.iter()
-            .filter(|e| e["type"] == "permission")
-            .collect();
-        assert_eq!(permissions.len(), 1, "{permissions:?}");
-        assert_eq!(permissions[0]["decision"], "always");
-        assert!(updates.contains("permission: always"), "{updates}");
-
-        // And nothing asked for leaked into the process-level event stream either.
-        let raw = format!("{:?}", seen.lock().unwrap());
-        assert!(!raw.contains("s3cr3t-OWNED-VALUE"), "the secret leaked into the turn events");
-
-        std::fs::remove_dir_all(&home).ok();
     }
 }

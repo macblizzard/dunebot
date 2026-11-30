@@ -1,0 +1,166 @@
+//! The web app's static bytes, compiled into the binary.
+//!
+//! `include_str!` rather than a directory served from disk: the image is one file, so an asset that
+//! could be missing at run time is a failure mode with no upside. The CSS and the mark are ordinary
+//! files in `duned/assets/web/` so they are reviewable and diffable; the script is a Rust string for
+//! one reason — `Tests/test_rust_first.py` treats every `.js` file in the tree as an interpreter
+//! shipped on the runtime path, and the right answer is not to widen that allowlist for code that
+//! runs in the browser. Inlining it here keeps the guard's globs honest.
+
+pub const CSS: &str = include_str!("../../assets/web/app.css");
+pub const MARK: &str = include_str!("../../assets/web/mark.svg");
+
+/// The whole client script. No framework, no build step: an EventSource for the turn, a fetch for an
+/// approval card that arrives mid-turn, and a textarea that submits on Enter.
+pub const JS: &str = r#""use strict";
+(function () {
+  var thread = document.getElementById("thread");
+
+  function el(tag, cls) {
+    var node = document.createElement(tag);
+    if (cls) node.className = cls;
+    return node;
+  }
+
+  function atBottom(container) {
+    return container.scrollHeight - container.scrollTop - container.clientHeight < 160;
+  }
+
+  function scrollToEnd() {
+    window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
+  }
+
+  function notice(text, bad) {
+    var box = document.createElement("div");
+    box.className = "notice" + (bad ? " bad" : "");
+    box.textContent = text;
+    var main = document.querySelector(".thread");
+    if (main && main.parentNode) main.parentNode.insertBefore(box, main);
+  }
+
+  function approvalCard(bot, key) {
+    return fetch("/app/bots/" + encodeURIComponent(bot) + "/approvals/" + encodeURIComponent(key), {
+      credentials: "same-origin",
+      headers: { Accept: "text/html" }
+    }).then(function (response) {
+      if (!response.ok) throw new Error("that request is no longer waiting");
+      return response.text();
+    }).then(function (html) {
+      var holder = document.getElementById("approvals");
+      if (!holder) return;
+      if (document.getElementById("approval-" + key)) return;
+      var slot = el("div");
+      slot.innerHTML = html;
+      holder.appendChild(slot);
+    }).catch(function (error) {
+      notice(error.message, true);
+    });
+  }
+
+  if (thread) {
+    var bot = thread.getAttribute("data-bot");
+    var turn = thread.getAttribute("data-turn");
+    scrollToEnd();
+
+    var bubble = document.getElementById("stream-bubble");
+    if (turn) {
+      var source = new EventSource("/app/bots/" + encodeURIComponent(bot) + "/events/" + encodeURIComponent(turn), { withCredentials: true });
+      var finished = false;
+
+      var finish = function () {
+        if (finished) return;
+        finished = true;
+        source.close();
+        // The conversation is the record: reload it rather than trusting anything the stream built.
+        window.setTimeout(function () { window.location.replace("/app/bots/" + encodeURIComponent(bot)); }, 250);
+      };
+
+      source.addEventListener("turn", function (message) {
+        var event;
+        try { event = JSON.parse(message.data); } catch (error) { return; }
+        var keep = atBottom(document.scrollingElement || document.documentElement);
+
+        if (event.type === "update" && event.kind === "agent_message_chunk" && event.text && bubble) {
+          bubble.appendChild(document.createTextNode(event.text));
+          if (keep) scrollToEnd();
+        } else if (event.type === "approval") {
+          approvalCard(bot, event.key);
+        } else if (event.type === "approval_expired") {
+          notice("An approval request expired unanswered; the turn was told no.", true);
+          var stale = document.getElementById("approval-" + event.key);
+          if (stale && stale.parentNode) stale.parentNode.removeChild(stale);
+        } else if (event.type === "error") {
+          notice(event.message || "The turn failed.", true);
+          finish();
+        } else if (event.type === "turn_done") {
+          finish();
+        }
+      });
+
+      source.onerror = function () {
+        if (finished) return;
+        if (source.readyState === EventSource.CLOSED) {
+          notice("The stream closed before the turn finished. Reload to see where it stopped.", true);
+          finished = true;
+        }
+      };
+    }
+
+    var composer = document.getElementById("composer");
+    if (composer) {
+      var box = composer.querySelector("textarea");
+      if (box) {
+        var grow = function () {
+          box.style.height = "auto";
+          box.style.height = Math.min(box.scrollHeight, window.innerHeight * 0.4) + "px";
+        };
+        box.addEventListener("input", grow);
+        box.addEventListener("keydown", function (event) {
+          if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+            event.preventDefault();
+            composer.requestSubmit();
+          }
+        });
+        grow();
+      }
+    }
+  }
+})();
+"#;
+
+/// `(bytes, content-type)` for one asset name, or `None` for anything not in the table.
+pub fn get(name: &str) -> Option<(&'static str, &'static str)> {
+    match name {
+        "app.css" => Some((CSS, "text/css; charset=utf-8")),
+        "app.js" => Some((JS, "text/javascript; charset=utf-8")),
+        "mark.svg" => Some((MARK, "image/svg+xml")),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nothing_served_reaches_another_host() {
+        // The promise is "no CDN". A stylesheet or script that names an absolute URL would break it,
+        // and so would a font, an image or a fetch in the script.
+        for (name, body) in [("app.css", CSS), ("app.js", JS)] {
+            for needle in ["http://", "https://", "//fonts.", "@import", "url(http"] {
+                assert!(
+                    !body.contains(needle),
+                    "{name} contains {needle:?}: an asset must not reach another host"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn the_script_is_served_as_javascript_and_the_mark_as_svg() {
+        assert_eq!(get("app.js").unwrap().1, "text/javascript; charset=utf-8");
+        assert_eq!(get("mark.svg").unwrap().1, "image/svg+xml");
+        assert!(get("../etc/passwd").is_none());
+        assert!(MARK.contains("<svg"));
+    }
+}

@@ -423,6 +423,17 @@ struct SettingsScreen: View {
                 }
                 .duneFocusQuiet()
             }
+
+            // The other door, paired or not: a container on this network, or a server reached by
+            // name and token. Same record as the code path, different source.
+            NavigationLink {
+                ConnectServerScreen()
+            } label: {
+                Label("Connect to a server…", systemImage: "network")
+                    .font(TypeScale.font(TypeScale.md))
+                    .foregroundStyle(Tokens.accentText)
+            }
+            .duneFocusQuiet()
         } header: {
             sectionHeader("Connection")
         } footer: {

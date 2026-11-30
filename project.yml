@@ -109,6 +109,18 @@ targets:
         # Both the microphone button (one message, transcribed) and the hands-free conversation
         # read the input device, so the sentence names both.
         NSMicrophoneUsageDescription: "Listen while you talk, so Dunebot can answer out loud and keep listening. Audio is transcribed by your own host and not stored on this device."
+        # Local network: the Mac app browses Bonjour for a container or a server on the same
+        # LAN. macOS asks once for local-network access, and the Bonjour service types have to be
+        # declared or the search answers nothing at all — silently.
+        NSLocalNetworkUsageDescription: "Find a Dunebot server on your local network so you can connect without typing its address."
+        NSBonjourServices:
+          - _dunebot._tcp
+          - _http._tcp
+        # The loopback bridge is plain HTTP on this machine (`127.0.0.1:8788`), and a discovered
+        # server is checked over HTTP on loopback. Local networking is the narrow exemption App
+        # Transport Security needs for it; a remote host stays TLS-only in `PairingAddress`.
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
         # The composer's Photos button opens the system photo picker. The picker runs out of
         # process and reads nothing itself, but the string is the key macOS looks up before it
         # hands a library item over, and its absence is a termination rather than a prompt.
@@ -206,6 +218,16 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         ITSAppUsesNonExemptEncryption: false
         NSLocalNetworkUsageDescription: "Dunebot connects to your own host over your private network."
+        # Settings → Connect to a server browses Bonjour for a container on the same LAN. iOS answers
+        # a search for an undeclared type with nothing at all, so these are the two types the app
+        # browses and they must match `DunebotServerBrowser`.
+        NSBonjourServices:
+          - _dunebot._tcp
+          - _http._tcp
+        # The health check against a loopback bridge is plain HTTP. Local networking is the narrow
+        # exemption; a remote host stays TLS-only (`PairedHost.baseURL`).
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
         # Required the moment the QR scanner asks for the camera: iOS terminates the app
         # on first capture input without this string, so pairing would look like a crash.
         NSCameraUsageDescription: "Scan the pairing code shown by your host to connect this device, and take photos to attach to a message."

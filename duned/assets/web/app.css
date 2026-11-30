@@ -1,0 +1,227 @@
+/* The web app's whole stylesheet. Served by `duned` from `/app/assets/app.css`; no CDN, no second
+   stylesheet pulled in, no web font. Type falls back to the system UI face, which is the face the
+   apps' Inter resolves to when
+   it is not installed, and mono to the platform's mono — a font file would be 100+ KB to add nothing
+   a phone cannot already draw.
+
+   Colour tokens are the brand's, copied from `docs/brand/tokens.css` (the same values as
+   `docs/brand/tokens.json`). Nothing here invents a colour. */
+
+:root {
+  --db-night: #0B1020;
+  --db-dusk: #1B2440;
+  --db-surface: #0E1426;
+  --db-sand: #E3B77F;
+  --db-sandLight: #F8E3C0;
+  --db-sandDeep: #B87A44;
+  --db-ember: #E07A3F;
+  --db-emberHot: #F0904A;
+  --db-emberDeep: #C4551F;
+  --db-cream: #F5EFE6;
+  --db-mute: #8C7A63;
+  --db-blocked: #C0392B;
+
+  --radius: 14px;
+  --rail: 264px;
+  --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+}
+
+body {
+  background: var(--db-night);
+  color: var(--db-cream);
+  font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  -webkit-text-size-adjust: 100%;
+}
+
+a { color: var(--db-sand); text-decoration: none; }
+a:hover { color: var(--db-sandLight); }
+
+code, .mono, .meta { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace; }
+.meta { color: var(--db-mute); font-size: 12px; }
+
+/* ---- shell ---------------------------------------------------------------- */
+
+.shell {
+  display: grid;
+  grid-template-columns: var(--rail) 1fr;
+  min-height: 100dvh;
+}
+
+.rail {
+  background: var(--db-surface);
+  border-right: 1px solid var(--db-dusk);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.brandrow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 16px 16px 12px;
+  border-bottom: 1px solid var(--db-dusk);
+}
+.brandrow img { width: 30px; height: 30px; border-radius: 8px; display: block; }
+.brandrow .word { font-weight: 600; letter-spacing: -0.02em; }
+.brandrow .host { margin-left: auto; }
+
+.bots { list-style: none; margin: 0; padding: 8px; overflow-y: auto; flex: 1; }
+.bots a {
+  display: flex; align-items: center; gap: 10px;
+  padding: 10px 12px; border-radius: 10px; color: var(--db-cream);
+}
+.bots a:hover { background: rgba(227, 183, 127, 0.08); }
+.bots a[aria-current="page"] { background: rgba(227, 183, 127, 0.14); }
+.bots .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bots .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--db-mute); flex: none; }
+.bots .dot.live { background: var(--db-emberHot); }
+
+.railfoot {
+  border-top: 1px solid var(--db-dusk);
+  padding: 10px 12px;
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+}
+.railfoot .meta { flex: 1; }
+
+.main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+
+.topbar {
+  display: flex; align-items: center; gap: 12px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--db-dusk);
+  position: sticky; top: 0; z-index: 5;
+  background: rgba(11, 16, 32, 0.92);
+  backdrop-filter: blur(8px);
+}
+.topbar h1 { font-size: 17px; margin: 0; font-weight: 600; letter-spacing: -0.01em; }
+.topbar .spacer { flex: 1; }
+
+.page { padding: 20px; max-width: 860px; width: 100%; margin: 0 auto; }
+
+/* ---- conversation --------------------------------------------------------- */
+
+.thread { padding: 20px 20px 8px; max-width: 860px; width: 100%; margin: 0 auto; }
+
+.msg { margin: 0 0 18px; display: flex; flex-direction: column; gap: 6px; }
+.msg .who { font-size: 12px; color: var(--db-mute); }
+.msg .bubble {
+  white-space: pre-wrap; overflow-wrap: anywhere;
+  padding: 12px 14px; border-radius: var(--radius);
+  background: var(--db-surface);
+  border: 1px solid var(--db-dusk);
+}
+.msg.user { align-items: flex-end; }
+.msg.user .bubble { background: rgba(227, 183, 127, 0.12); border-color: rgba(227, 183, 127, 0.28); }
+.msg.error .bubble { border-color: var(--db-blocked); color: #F0B8B0; }
+.msg .chips { display: flex; gap: 6px; flex-wrap: wrap; }
+
+.stream .bubble::after { content: "▍"; color: var(--db-ember); animation: blink 1.1s steps(2, start) infinite; }
+.stream .bubble:not(:empty)::after { margin-left: 2px; }
+@keyframes blink { to { visibility: hidden; } }
+
+.older { display: flex; justify-content: center; padding: 4px 0 18px; }
+
+/* ---- composer ------------------------------------------------------------- */
+
+.composer {
+  border-top: 1px solid var(--db-dusk);
+  background: var(--db-night);
+  padding: 12px 20px 18px;
+  position: sticky; bottom: 0;
+}
+.composer form { max-width: 860px; margin: 0 auto; display: flex; gap: 10px; align-items: flex-end; }
+textarea {
+  flex: 1; resize: none; min-height: 48px; max-height: 40vh;
+  background: var(--db-surface); color: var(--db-cream);
+  border: 1px solid var(--db-dusk); border-radius: 12px;
+  padding: 12px 14px; font: inherit;
+}
+textarea:focus, input:focus { outline: 2px solid rgba(224, 122, 63, 0.55); outline-offset: 1px; }
+
+button, .button {
+  background: var(--db-ember); color: #241005;
+  border: 0; border-radius: 10px; padding: 11px 16px;
+  font: inherit; font-weight: 600; cursor: pointer;
+  transition: background 0.18s var(--ease), transform 0.18s var(--ease);
+}
+button:hover { background: var(--db-emberHot); }
+button:active { transform: translateY(1px); }
+button[disabled] { background: var(--db-dusk); color: var(--db-mute); cursor: not-allowed; }
+button.ghost { background: transparent; color: var(--db-sand); border: 1px solid var(--db-dusk); }
+button.ghost:hover { border-color: var(--db-sand); }
+button.danger { background: transparent; color: var(--db-blocked); border: 1px solid var(--db-blocked); }
+
+/* ---- cards, forms, notices ------------------------------------------------ */
+
+.card {
+  background: var(--db-surface);
+  border: 1px solid var(--db-dusk);
+  border-radius: var(--radius);
+  padding: 16px;
+  margin: 0 0 14px;
+}
+.card h2 { font-size: 15px; margin: 0 0 4px; }
+.card p { margin: 0 0 10px; }
+.card .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+
+label.field { display: block; margin: 0 0 10px; }
+label.field span { display: block; font-size: 13px; color: var(--db-mute); margin-bottom: 4px; }
+input[type="text"], input[type="password"], input[type="url"] {
+  width: 100%; padding: 11px 12px; font: inherit;
+  background: var(--db-night); color: var(--db-cream);
+  border: 1px solid var(--db-dusk); border-radius: 10px;
+}
+input[type="file"] { color: var(--db-cream); }
+
+.notice {
+  border: 1px solid var(--db-dusk); border-left: 3px solid var(--db-ember);
+  background: rgba(224, 122, 63, 0.08);
+  padding: 12px 14px; border-radius: 10px; margin: 0 0 16px;
+}
+.notice.bad { border-left-color: var(--db-blocked); background: rgba(192, 57, 43, 0.1); }
+
+.empty { color: var(--db-mute); text-align: center; padding: 48px 20px; }
+
+.title { font-size: 20px; margin: 0 0 6px; }
+.pad { padding: 8px 12px; display: block; }
+.inline { margin: 0; }
+button.small { padding: 6px 10px; }
+.bots a.navlink.active { background: rgba(227, 183, 127, 0.16); }
+
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid var(--db-dusk); vertical-align: top; }
+th { color: var(--db-mute); font-weight: 500; font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; }
+
+/* ---- login ---------------------------------------------------------------- */
+
+.login {
+  min-height: 100dvh; display: grid; place-items: center; padding: 24px;
+}
+.login .card { width: min(420px, 100%); }
+.login img.mark { width: 56px; height: 56px; border-radius: 12px; display: block; margin-bottom: 14px; }
+
+/* ---- phone ---------------------------------------------------------------- */
+
+@media (max-width: 760px) {
+  .shell { grid-template-columns: 1fr; }
+  .rail { border-right: 0; border-bottom: 1px solid var(--db-dusk); }
+  .bots { display: flex; gap: 6px; overflow-x: auto; padding: 8px 10px; }
+  .bots li { flex: none; }
+  .bots a { padding: 8px 10px; background: var(--db-surface); border: 1px solid var(--db-dusk); }
+  .railfoot { padding: 8px 10px; }
+  .topbar, .page, .thread, .composer { padding-left: 14px; padding-right: 14px; }
+  .composer { padding-bottom: max(14px, env(safe-area-inset-bottom)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { animation: none !important; transition: none !important; }
+}

@@ -116,6 +116,49 @@ pub enum OwnerEvent {
 /// The app side of one turn. `None` means nobody is listening: a headless run.
 pub type OwnerSink = Arc<dyn Fn(&OwnerEvent) + Send + Sync>;
 
+impl OwnerEvent {
+    /// The frame an app already knows how to answer, built in one place so no surface can drift:
+    /// a JSON-RPC request (`jsonrpc:"2.0"`, `id` in the engine's `srq-…` shape, `method` = the card
+    /// kind, `params` = what the card renders), exactly what the relay forwards for an engine turn.
+    /// A withdrawal is `request.cancel`, which the apps treat as "gone", never as consent.
+    pub fn frame(&self) -> Value {
+        match self {
+            Self::Request { id, method, params } => json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "method": method,
+                "params": params,
+            }),
+            Self::Cancelled { id, method, reason } => json!({
+                "id": id,
+                "method": method,
+                "reason": reason,
+            }),
+        }
+    }
+}
+
+/// [`crate::harness::Approver`] over an [`OwnerHub`]: the ACP `session/request_permission` path and
+/// the `ask_owner` tool then share one store, one card vocabulary and one set of answers. An
+/// unattached hub keeps the headless behaviour (the narrowest allow) rather than waiting for an
+/// owner who will never come.
+pub struct OwnerApprover(pub Arc<OwnerHub>);
+
+impl crate::harness::Approver for OwnerApprover {
+    fn decide(
+        &self,
+        request: PermissionRequest,
+    ) -> futures_util::future::BoxFuture<'static, Option<String>> {
+        let hub = Arc::clone(&self.0);
+        Box::pin(async move {
+            if !hub.is_attached() {
+                return request.default_option().map(|o| o.option_id.clone());
+            }
+            hub.ask_permission(&request).await
+        })
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Grants: what the owner typed, kept where the harness cannot read it
 // ---------------------------------------------------------------------------------------------
@@ -393,6 +436,13 @@ impl OwnerHub {
             "tool": request.tool_call.title,
             "tool_call_id": request.tool_call.tool_call_id,
             "choices": choices,
+            // The agent's own buttons, so a surface that renders forms (the browser) posts the exact
+            // optionId instead of translating a choice token back into one.
+            "acp_options": request
+                .options
+                .iter()
+                .map(|o| json!({"optionId": o.option_id, "name": o.name, "kind": o.kind}))
+                .collect::<Vec<_>>(),
             "allow_once": choices.contains(&"once".to_string()),
             "allow_permanent": choices.contains(&"always".to_string()),
         });
@@ -509,10 +559,25 @@ fn permission_choices(request: &PermissionRequest) -> Vec<String> {
     choices
 }
 
-/// The owner's `{"choice": …}` answer becomes the ACP option the agent offered. An unrecognised
-/// choice is a refusal to allow, never an allow: the client must not widen the agent's permissions
-/// by guessing.
+/// The owner's answer becomes the ACP option the agent offered. An unrecognised choice is a refusal
+/// to allow, never an allow: the client must not widen the agent's permissions by guessing.
+///
+/// `optionId` wins when the app sent one: the browser's approval form posts the exact `optionId` it
+/// rendered, and matching it byte for byte is the only mapping that cannot silently pick a different
+/// permission than the button the owner pressed. The choice tokens (`once`/`always`/`deny`) are the
+/// native apps' vocabulary, mapped onto the agent's `kind`s.
 fn map_choice_to_option(request: &PermissionRequest, answer: &Value) -> Option<String> {
+    if let Some(option_id) = answer.get("optionId").and_then(Value::as_str) {
+        if let Some(option) = request.options.iter().find(|o| o.option_id == option_id) {
+            return Some(option.option_id.clone());
+        }
+        // An option id this request never offered is not an answer to this request.
+        return request
+            .options
+            .iter()
+            .find(|o| o.kind.starts_with("reject"))
+            .map(|o| o.option_id.clone());
+    }
     let choice = answer.get("choice").and_then(Value::as_str).unwrap_or("deny");
     match choice {
         "once" | "session" => request

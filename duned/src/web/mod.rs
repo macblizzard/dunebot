@@ -1,0 +1,1461 @@
+//! The web app: the same product in a browser, served by `duned` itself.
+//!
+//! Everything here is compiled into the daemon. There is no build step in the image beyond
+//! `cargo build`, no `node_modules`, no template file read at run time, and no request to any host
+//! but the one that served the page: `maud` expands the markup at compile time and the CSS, JS and
+//! mark are `include_str!`-embedded, served from `/app/assets/…` by this process.
+//!
+//! ## Shape
+//!
+//! * `/` redirects to `/app`; `/app` to `/app/bots`, or to the login page when there is no session.
+//! * A **session** is a cookie this process minted after the owner proved they hold a pairing secret.
+//!   The secret is the code `duned pair` printed (redeemed through the same `pairing` store the apps
+//!   use), the host's local token, or an already-paired device's `device_id` + refresh token. No new
+//!   credential type exists: what is new is only that a browser may hold the result in a cookie.
+//! * Every state-changing form carries the session's CSRF token and is refused without it.
+//! * A turn runs in this process (`harness::run_turn_with`) and streams to the page over SSE. A
+//!   permission request becomes a real form; the turn waits for the answer.
+//!
+//! ## What is deliberately not here
+//!
+//! Read `docs/WEB-APP.md`. The short version: this slice talks to the **harness** path, not the
+//! engine's JSON-RPC session protocol, so it owns its own transcript and does not join the native
+//! apps' conversation. It answers the *harness's* owner requests (`ask_owner` — approval, clarify,
+//! secret, sudo, vault.code, terminal.read) through the shared `harness::owner::OwnerHub`; the
+//! engine's own server requests never reach it, because it is not on the relay.
+
+mod assets;
+mod store;
+mod turn;
+
+pub use store::Message;
+
+use crate::credentials;
+use crate::harness::binding;
+use crate::routes::{self, AppState};
+use axum::extract::{ConnectInfo, Multipart, Path, Query, State};
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::sse::{Event, KeepAlive, Sse};
+use axum::response::{Html, IntoResponse, Redirect, Response};
+use axum::routing::{get, post};
+use axum::{Form, Router};
+use maud::{html, Markup, DOCTYPE};
+use serde::Deserialize;
+use serde_json::{json, Map, Value};
+use std::collections::{HashMap, VecDeque};
+use std::net::SocketAddr;
+use std::path::{Path as FsPath, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+pub const COOKIE: &str = "dune_web";
+pub const SESSION_TTL_SECONDS: f64 = 7.0 * 24.0 * 3600.0;
+/// A browser session is a person, not a fleet: a handful is plenty, and a bound keeps a caller from
+/// growing this map with login spam.
+const MAX_SESSIONS: usize = 48;
+pub const MAX_MESSAGE_CHARS: usize = 24_000;
+
+pub struct Session {
+    pub device: String,
+    pub csrf: String,
+    pub created: f64,
+}
+
+pub struct Web {
+    pub app: Arc<AppState>,
+    /// `$DUNE_HOME` — where the harness bindings (`bots/`) and this app's own records live.
+    pub home: PathBuf,
+    sessions: Mutex<HashMap<String, Session>>,
+    pub turns: Arc<turn::Registry>,
+    pub transcript: store::Transcript,
+    pub shelf: store::Shelf,
+}
+
+impl Web {
+    pub fn new(app: Arc<AppState>, home: PathBuf) -> Arc<Self> {
+        Arc::new(Self {
+            turns: Arc::new(turn::Registry::new(home.clone())),
+            transcript: store::Transcript::in_home(&home),
+            shelf: store::Shelf::in_home(&home),
+            home,
+            app,
+            sessions: Mutex::new(HashMap::new()),
+        })
+    }
+
+    fn open_session(&self, device: String) -> (String, Session) {
+        let sid = crate::auth::random_token(24);
+        let session = Session {
+            device,
+            csrf: crate::auth::random_token(18),
+            created: store::now(),
+        };
+        let for_map = Session {
+            device: session.device.clone(),
+            csrf: session.csrf.clone(),
+            created: session.created,
+        };
+        let mut sessions = self.sessions.lock().unwrap();
+        let now = store::now();
+        sessions.retain(|_, s| now - s.created < SESSION_TTL_SECONDS);
+        while sessions.len() >= MAX_SESSIONS {
+            // Oldest out. A person with 48 open browsers is not the case this bounds.
+            let oldest = sessions
+                .iter()
+                .min_by(|a, b| a.1.created.partial_cmp(&b.1.created).unwrap_or(std::cmp::Ordering::Equal))
+                .map(|(k, _)| k.clone());
+            match oldest {
+                Some(k) => {
+                    sessions.remove(&k);
+                }
+                None => break,
+            }
+        }
+        sessions.insert(sid.clone(), for_map);
+        (sid, session)
+    }
+
+    fn session(&self, headers: &HeaderMap) -> Option<(String, Session)> {
+        let sid = cookie_value(headers, COOKIE)?;
+        let mut sessions = self.sessions.lock().unwrap();
+        let now = store::now();
+        sessions.retain(|_, s| now - s.created < SESSION_TTL_SECONDS);
+        let session = sessions.get(&sid)?;
+        Some((
+            sid,
+            Session {
+                device: session.device.clone(),
+                csrf: session.csrf.clone(),
+                created: session.created,
+            },
+        ))
+    }
+
+    fn close_session(&self, sid: &str) {
+        self.sessions.lock().unwrap().remove(sid);
+    }
+}
+
+fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
+    let raw = headers.get(header::COOKIE)?.to_str().ok()?;
+    raw.split(';')
+        .filter_map(|part| part.trim().split_once('='))
+        .find(|(key, _)| *key == name)
+        .map(|(_, value)| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
+fn cookie_header(sid: &str) -> String {
+    format!("{COOKIE}={sid}; Path=/; HttpOnly; SameSite=Strict; Max-Age={}", SESSION_TTL_SECONDS as u64)
+}
+
+/// Where a sign-in may land: a path this app serves, never another origin and never a scheme. A
+/// `next` that is anything else falls back to the bot list, so the login page cannot be turned into
+/// an open redirect.
+fn safe_next(next: Option<&str>) -> String {
+    match next {
+        Some(path)
+            if path.starts_with("/app")
+                && !path.starts_with("//")
+                && !path.contains("\\")
+                && !path.contains("://") =>
+        {
+            path.to_string()
+        }
+        _ => "/app/bots".to_string(),
+    }
+}
+
+/// Constant-time comparison for the CSRF token: length first (which is public), then every byte
+/// accumulated, so a wrong token cannot be found a character at a time by timing the answer.
+fn same_token(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() || a.is_empty() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.iter().zip(b.iter()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+fn is_terminal(event: &Value) -> bool {
+    matches!(event.get("type").and_then(Value::as_str), Some("turn_done") | Some("error"))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Router
+// ---------------------------------------------------------------------------------------------
+
+pub fn router(app: Arc<AppState>, home: PathBuf) -> Router {
+    router_with(Web::new(app, home))
+}
+
+/// The same routes around an existing [`Web`], so a test can hold the session map and the turn
+/// registry it is about to drive instead of reaching back through the router's state.
+pub(crate) fn router_with(web: Arc<Web>) -> Router {
+    Router::new()
+        .route("/", get(root))
+        .route("/app", get(app_root))
+        .route("/app/login", get(login_page).post(login))
+        .route("/app/logout", post(logout))
+        .route("/app/bots", get(bot_list))
+        .route("/app/bots/{bot}", get(conversation))
+        .route("/app/bots/{bot}/send", post(send))
+        .route("/app/bots/{bot}/events/{turn_id}", get(events))
+        .route("/app/bots/{bot}/approvals/{key}", get(approval_form).post(approval_answer))
+        .route(
+            "/app/bots/{bot}/attachments",
+            get(attachments_page).post(upload_attachment),
+        )
+        .route("/app/bots/{bot}/attachments/{id}", get(download_attachment))
+        .route("/app/cards", get(cards_page))
+        .route("/app/cards/{id}/answer", post(card_answer))
+        .route("/app/cards/{id}/cancel", post(card_cancel))
+        .route("/app/assets/{file}", get(asset))
+        .layer(axum::middleware::from_fn(headers_layer))
+        .with_state(web)
+}
+
+#[cfg(test)]
+mod tests;
+
+/// Security headers on every page this app serves. The CSP is the machine-checked version of "no
+/// CDN": nothing may load, fetch or post anywhere but this origin. `frame-ancestors 'none'` plus
+/// `X-Frame-Options` keeps the conversation out of somebody else's frame.
+async fn headers_layer(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    let mut response = next.run(req).await;
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        header::HeaderValue::from_static(
+            "default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; \
+             connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+        ),
+    );
+    headers.insert("X-Frame-Options", header::HeaderValue::from_static("DENY"));
+    headers.insert("X-Content-Type-Options", header::HeaderValue::from_static("nosniff"));
+    headers.insert(header::REFERRER_POLICY, header::HeaderValue::from_static("no-referrer"));
+    response
+}
+
+// ---------------------------------------------------------------------------------------------
+// Auth plumbing
+// ---------------------------------------------------------------------------------------------
+
+enum Gate {
+    Ok(String, Session),
+    /// A page request with no session: send the browser to the login form.
+    Anonymous,
+}
+
+fn gate(web: &Web, headers: &HeaderMap) -> Gate {
+    match web.session(headers) {
+        Some((sid, session)) => Gate::Ok(sid, session),
+        None => Gate::Anonymous,
+    }
+}
+
+/// A page. Anonymous callers are redirected, never shown a shell.
+macro_rules! page_or_login {
+    ($web:expr, $headers:expr, $next:expr) => {
+        match gate($web, $headers) {
+            Gate::Ok(_sid, session) => session,
+            Gate::Anonymous => return Redirect::to(&format!("/app/login?next={}", $next)).into_response(),
+        }
+    };
+}
+
+fn forbidden(message: &str) -> Response {
+    (
+        StatusCode::UNAUTHORIZED,
+        Html(shell_plain("Not signed in", html! {
+            div class="notice bad" { (message) }
+            p { a href="/app/login" { "Sign in" } }
+        })),
+    )
+        .into_response()
+}
+
+fn csrf_ok(session: &Session, form: &HashMap<String, String>) -> bool {
+    form.get("_csrf").map(|t| same_token(t, &session.csrf)).unwrap_or(false)
+}
+
+fn csrf_failure() -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        Html(shell_plain("That form was stale", html! {
+            div class="notice bad" {
+                "This form did not carry the page's session token. Reload the page and try again."
+            }
+            p { a href="/app/bots" { "Back to bots" } }
+        })),
+    )
+        .into_response()
+}
+
+// ---------------------------------------------------------------------------------------------
+// Entry points and login
+// ---------------------------------------------------------------------------------------------
+
+async fn root() -> Redirect {
+    Redirect::to("/app")
+}
+
+#[derive(Deserialize)]
+struct EntryQuery {
+    #[serde(default)]
+    code: Option<String>,
+    /// Alias for `code`, so a link that calls it a token still works.
+    #[serde(default)]
+    token: Option<String>,
+    #[serde(default)]
+    next: Option<String>,
+    /// What the login page prints when a one-click `?code=` did not work. It is the sentence the
+    /// claim produced, not a code, so it is safe in a URL.
+    #[serde(default)]
+    error: Option<String>,
+}
+
+/// `/app` — the one entry point. With `?code=` it establishes the session first, which is what makes
+/// a link from `duned pair` a single click.
+async fn app_root(
+    State(web): State<Arc<Web>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Query(query): Query<EntryQuery>,
+) -> Response {
+    if matches!(gate(&web, &headers), Gate::Ok(..)) {
+        return Redirect::to("/app/bots").into_response();
+    }
+    let code = query.code.or(query.token).map(|c| c.trim().to_string()).filter(|c| !c.is_empty());
+    match code {
+        Some(code) => {
+            match claim(&web, &code, Some(peer.ip().to_string()), None) {
+                Ok(device) => {
+                    let target = safe_next(query.next.as_deref());
+                    let (sid, _session) = web.open_session(device);
+                    let mut response = Redirect::to(&target).into_response();
+                    if let Ok(value) = header::HeaderValue::from_str(&cookie_header(&sid)) {
+                        response.headers_mut().append(header::SET_COOKIE, value);
+                    }
+                    response
+                }
+                Err(message) => {
+                    let target = format!("/app/login?error={}", urlencoding::encode(&message));
+                    Redirect::to(&target).into_response()
+                }
+            }
+        }
+        None => Redirect::to("/app/login").into_response(),
+    }
+}
+
+async fn login_page(
+    State(web): State<Arc<Web>>,
+    Query(query): Query<EntryQuery>,
+    headers: HeaderMap,
+) -> Response {
+    if matches!(gate(&web, &headers), Gate::Ok(..)) {
+        return Redirect::to("/app/bots").into_response();
+    }
+    let error = query.error.as_deref().filter(|e| !e.trim().is_empty());
+    Html(shell_plain_with(
+        "Sign in",
+        None,
+        html! {
+            section class="card" {
+                img class="mark" src="/app/assets/mark.svg" alt="" width="56" height="56";
+                h1 class="title" { "Dunebot" }
+                p class="meta" {
+                    "This browser is served by the host itself. Sign in with a pairing code, or with
+                     a device that is already paired."
+                }
+                @if let Some(message) = error {
+                    div class="notice bad" { (message) }
+                }
+                form method="post" action="/app/login" {
+                    input type="hidden" name="mode" value="code";
+                    input type="hidden" name="next" value=(safe_next(query.next.as_deref()));
+                    label class="field" {
+                        span { "Pairing code" }
+                        input type="text" name="code" inputmode="numeric" autocomplete="one-time-code"
+                              placeholder="123456" required autofocus;
+                    }
+                    button type="submit" { "Use code" }
+                }
+            }
+            section class="card" {
+                h2 { "Already paired" }
+                p class="meta" { "The device id and refresh token are in the pairing response the app kept." }
+                form method="post" action="/app/login" {
+                    input type="hidden" name="mode" value="device";
+                    input type="hidden" name="next" value=(safe_next(query.next.as_deref()));
+                    label class="field" {
+                        span { "Device id" }
+                        input type="text" name="device" autocomplete="off";
+                    }
+                    label class="field" {
+                        span { "Refresh token" }
+                        input type="password" name="refresh" autocomplete="off";
+                    }
+                    button type="submit" class="ghost" { "Sign in" }
+                }
+            }
+            p class="meta" { "Mint a code on the host with " code { "duned pair" } "." }
+        },
+    ))
+    .into_response()
+}
+
+async fn login(
+    State(web): State<Arc<Web>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Form(form): Form<HashMap<String, String>>,
+) -> Response {
+    let mode = form.get("mode").map(String::as_str).unwrap_or("code");
+    let result = if mode == "device" {
+        let device = form.get("device").map(|s| s.trim().to_string()).unwrap_or_default();
+        let refresh = form.get("refresh").map(|s| s.trim().to_string()).unwrap_or_default();
+        if device.is_empty() || refresh.is_empty() {
+            Err("a device id and a refresh token are both needed".to_string())
+        } else {
+            verify_device(&web, &device, &refresh)
+        }
+    } else {
+        let code = form.get("code").map(|s| s.trim().to_string()).unwrap_or_default();
+        if code.is_empty() {
+            Err("that code is not valid or has expired".to_string())
+        } else {
+            claim(&web, &code, Some(peer.ip().to_string()), Some(headers.clone()))
+        }
+    };
+
+    match result {
+        Ok(device) => {
+            let target = safe_next(form.get("next").map(String::as_str));
+            let (sid, _session) = web.open_session(device);
+            let mut response = Redirect::to(&target).into_response();
+            if let Ok(value) = header::HeaderValue::from_str(&cookie_header(&sid)) {
+                response.headers_mut().append(header::SET_COOKIE, value);
+            }
+            response
+        }
+        Err(message) => (
+            StatusCode::UNAUTHORIZED,
+            Html(shell_plain_with(
+                "Sign in",
+                None,
+                html! {
+                    section class="card" {
+                        img class="mark" src="/app/assets/mark.svg" alt="" width="56" height="56";
+                        h1 class="title" { "Dunebot" }
+                        div class="notice bad" { (message) }
+                        form method="post" action="/app/login" {
+                            input type="hidden" name="mode" value="code";
+                            label class="field" {
+                                span { "Pairing code" }
+                                input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" autofocus;
+                            }
+                            button type="submit" { "Use code" }
+                        }
+                        p class="meta" { "Codes are minted on the host with " code { "duned pair" } " and last ten minutes." }
+                    }
+                },
+            )),
+        )
+            .into_response(),
+    }
+}
+
+/// Prove a pairing secret and answer the principal it belongs to.
+///
+/// Three ways in, all of them existing credentials:
+/// * the host's own local token (`<state>/local.token`) — the same bearer on-host scripts send;
+/// * a pairing code, redeemed through `pairing::redeem` and registered as a device, which is what
+///   `POST /v1/pair/claim` does for an app;
+/// * a paired device's id + refresh token, checked with `store::verify_refresh`.
+fn claim(
+    web: &Web,
+    secret: &str,
+    peer: Option<String>,
+    headers: Option<HeaderMap>,
+) -> Result<String, String> {
+    if web.app.local_token.matches(secret) {
+        return Ok(crate::local_token::LOCAL_PRINCIPAL.to_string());
+    }
+
+    // A 6-digit code is guessable, so the same fixed-window limiter the app-facing claim route uses
+    // applies here. The CLI token above is not rate limited: it is 256 bits.
+    if let Some(ip) = peer.as_deref() {
+        if let Err(retry_after) = web.app.limiter.check(ip) {
+            return Err(format!("too many attempts; try again in {retry_after}s"));
+        }
+    }
+    let _ = headers;
+
+    if !web.app.pairing.redeem(secret) {
+        return Err("that code is not valid or has expired".to_string());
+    }
+    if web.app.store.count_active() >= routes::MAX_DEVICES {
+        return Err("this host already has the maximum number of paired devices".to_string());
+    }
+    let device_id = crate::auth::random_token(12);
+    let refresh = crate::auth::random_token(32);
+    // The registry stores a device's public key as an opaque identifier; a browser has no keypair, so
+    // this is a random device secret of the same length, never used for any cryptography.
+    let key_material = crate::auth::random_token(32);
+    let hashed = crate::auth::hash_refresh(&web.app.salt, &refresh);
+    web.app
+        .store
+        .add_device(&device_id, "Web", "web", &key_material, &hashed);
+    Ok(device_id)
+}
+
+fn verify_device(web: &Web, device_id: &str, refresh: &str) -> Result<String, String> {
+    let hashed = crate::auth::hash_refresh(&web.app.salt, refresh);
+    match web.app.store.verify_refresh(device_id, &hashed) {
+        Some(device) if !device.revoked => Ok(device.device_id),
+        Some(_) => Err("that device has been revoked".to_string()),
+        None => Err("that device id and token do not match".to_string()),
+    }
+}
+
+async fn logout(State(web): State<Arc<Web>>, headers: HeaderMap, Form(form): Form<HashMap<String, String>>) -> Response {
+    let session = match gate(&web, &headers) {
+        Gate::Ok(_, session) => session,
+        Gate::Anonymous => return Redirect::to("/app/login").into_response(),
+    };
+    if !csrf_ok(&session, &form) {
+        return csrf_failure();
+    }
+    if let Some((sid, _)) = web.session(&headers) {
+        web.close_session(&sid);
+    }
+    let mut response = Redirect::to("/app/login").into_response();
+    response.headers_mut().append(
+        header::SET_COOKIE,
+        header::HeaderValue::from_static("dune_web=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0"),
+    );
+    response
+}
+
+// ---------------------------------------------------------------------------------------------
+// Bots
+// ---------------------------------------------------------------------------------------------
+
+pub struct BotRow {
+    pub id: String,
+    pub harness: String,
+    pub model: Option<String>,
+    pub live: bool,
+    /// A binding file exists. Without one the bot still runs the default harness, and the list says
+    /// so rather than pretending the default was chosen.
+    pub bound: bool,
+    pub problem: Option<String>,
+}
+
+/// Every bot this host can run: `$DUNE_HOME/bots/<id>` (harness bindings) plus the engine's own
+/// `profiles/<id>`. A name that is not a valid bot id is skipped — it would become a path segment.
+pub fn bots(web: &Web) -> Vec<BotRow> {
+    let mut ids: Vec<String> = Vec::new();
+    let push_dir = |dir: &FsPath, ids: &mut Vec<String>| {
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                if !entry.path().is_dir() {
+                    continue;
+                }
+                if let Some(name) = entry.file_name().to_str() {
+                    if binding::valid_bot_id(name) && !ids.iter().any(|id| id == name) {
+                        ids.push(name.to_string());
+                    }
+                }
+            }
+        }
+    };
+    push_dir(&web.home.join("bots"), &mut ids);
+    push_dir(&web.app.engine_home.join("profiles"), &mut ids);
+    ids.sort();
+
+    let live = web
+        .turns
+        .active_bots();
+    ids.iter()
+        .map(|id| {
+            let bound = web.home.join("bots").join(id).join("harness").join(binding::BINDING_FILE).is_file();
+            match binding::load(&web.home, id) {
+                Ok(bot) => BotRow {
+                    id: id.clone(),
+                    harness: bot.driver.id.to_string(),
+                    model: bot.binding.model.clone(),
+                    live: live.contains(id),
+                    bound,
+                    problem: None,
+                },
+                Err(error) => BotRow {
+                    id: id.clone(),
+                    harness: "—".to_string(),
+                    model: None,
+                    live: live.contains(id),
+                    bound,
+                    problem: Some(error.message),
+                },
+            }
+        })
+        .collect()
+}
+
+fn find_bot(web: &Web, id: &str) -> Option<BotRow> {
+    bots(web).into_iter().find(|b| b.id == id)
+}
+
+async fn bot_list(State(web): State<Arc<Web>>, headers: HeaderMap) -> Response {
+    let session = page_or_login!(&web, &headers, "%2Fapp%2Fbots");
+    let rows = bots(&web);
+    Html(shell(
+        &web,
+        &session,
+        "Bots",
+        None,
+        html! {
+            div class="topbar" {
+                h1 { "Bots" }
+                span class="spacer" {}
+                a class="button ghost" href="/app/cards" { "Requests" }
+            }
+            div class="page" {
+                @if rows.is_empty() {
+                    div class="empty" {
+                        p { "No bots on this host yet." }
+                        p class="meta" {
+                            "A bot is a directory under " code { "bots/" } " with a harness binding, or a
+                             profile in the engine home. " code { "duned harness probe opencode" }
+                            " checks that the harness itself is installed."
+                        }
+                    }
+                } @else {
+                    table {
+                        thead { tr { th { "Bot" } th { "Harness" } th { "Model" } } }
+                        tbody {
+                            @for row in &rows {
+                                tr {
+                                    td {
+                                        a href={ "/app/bots/" (row.id) } { (row.id) }
+                                        @if row.live { span class="dot live" title="answering" {} }
+                                        @if !row.bound { span class="meta" { " default" } }
+                                    }
+                                    td class="mono" { (row.harness) }
+                                    td class="mono meta" { (row.model.as_deref().unwrap_or("driver default")) }
+                                }
+                                @if let Some(problem) = &row.problem {
+                                    tr { td colspan="3" class="notice bad" { (problem) } }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+    ))
+    .into_response()
+}
+
+// ---------------------------------------------------------------------------------------------
+// Conversation
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+struct ConversationQuery {
+    #[serde(default)]
+    before: Option<u64>,
+    #[serde(default)]
+    turn: Option<String>,
+}
+
+async fn conversation(
+    State(web): State<Arc<Web>>,
+    Path(bot): Path<String>,
+    Query(query): Query<ConversationQuery>,
+    headers: HeaderMap,
+) -> Response {
+    let session = page_or_login!(&web, &headers, &urlencoding::encode(&format!("/app/bots/{bot}")));
+    let Some(row) = find_bot(&web, &bot) else {
+        return not_found(&format!("There is no bot called `{bot}` on this host."));
+    };
+    let page = web.transcript.page(&bot, query.before, store::PAGE);
+    let active = match query.turn.as_deref().and_then(|id| web.turns.get(id)).or_else(|| web.turns.active_turn(&bot)) {
+        Some(turn) if !turn.state.lock().unwrap().done => Some(turn),
+        _ => None,
+    };
+    let approvals = active.as_ref().map(|t| t.approvals()).unwrap_or_default();
+    let attachment_rows = web.shelf.list(&bot);
+
+    Html(shell(
+        &web,
+        &session,
+        &bot,
+        Some(&bot),
+        html! {
+            div class="topbar" {
+                h1 { (bot) }
+                span class="meta" { (row.harness) }
+                span class="spacer" {}
+                a class="button ghost" href={ "/app/bots/" (bot) "/attachments" } {
+                    "Attachments" @if !attachment_rows.is_empty() { " (" (attachment_rows.len()) ")" }
+                }
+            }
+            div class="page" {
+                @if let Some(problem) = &row.problem {
+                    div class="notice bad" { (problem) }
+                }
+            }
+            div id="approvals" {
+                @for (key, title, kind, options) in &approvals {
+                    (approval_markup(&session, &bot, key, title, kind, options))
+                }
+            }
+            div class="thread" id="thread" data-bot=(bot) data-turn=(active.as_ref().map(|t| t.id.clone()).unwrap_or_default()) {
+                @if page.older_before.is_some() {
+                    div class="older" {
+                        a href={ "/app/bots/" (bot) "?before=" (page.older_before.unwrap()) } { "Older messages" }
+                    }
+                }
+                @if page.items.is_empty() {
+                    div class="empty" { p { "No messages yet. Say something." } }
+                }
+                @for message in &page.items {
+                    (message_markup(&bot, message))
+                }
+                @if active.is_some() {
+                    div class="msg assistant stream" id="stream" {
+                        div class="who" { (bot) " · answering" }
+                        div class="bubble" id="stream-bubble" {}
+                    }
+                }
+            }
+            div class="composer" {
+                @if active.is_some() {
+                    form method="post" action={ "/app/bots/" (bot) "/send" } {
+                        input type="hidden" name="_csrf" value=(session.csrf);
+                        textarea name="text" placeholder="Wait for the current answer to finish…" disabled {}
+                        button type="submit" disabled { "Send" }
+                    }
+                } @else {
+                    form method="post" action={ "/app/bots/" (bot) "/send" } id="composer" {
+                        input type="hidden" name="_csrf" value=(session.csrf);
+                        textarea name="text" placeholder=(format!("Message {bot}…")) required autofocus {}
+                        button type="submit" { "Send" }
+                    }
+                }
+                @if !attachment_rows.is_empty() {
+                    details {
+                        summary class="meta" { "Attach from this bot's shelf" }
+                        div class="chips" {
+                            @for a in attachment_rows.iter().take(12) {
+                                label class="meta" {
+                                    input type="checkbox" name={ "attach_" (a.id) } form="composer";
+                                    " " (a.name)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+    ))
+    .into_response()
+}
+
+fn message_markup(bot: &str, message: &Message) -> Markup {
+    let who = match message.role.as_str() {
+        "user" => "you".to_string(),
+        "error" => "error".to_string(),
+        _ => bot.to_string(),
+    };
+    html! {
+        div class={ "msg " (message.role) } {
+            div class="who" { (who) " · " (stamp(message.at)) }
+            div class="bubble" { (message.text) }
+            @if !message.attachments.is_empty() {
+                div class="chips" {
+                    @for name in &message.attachments { span class="meta" { "📎 " (name) } }
+                }
+            }
+        }
+    }
+}
+
+fn approval_markup(session: &Session, bot: &str, key: &str, title: &str, kind: &str, options: &[(String, String)]) -> Markup {
+    html! {
+        div class="card" id={ "approval-" (key) } {
+            h2 { "Approval needed" }
+            p { (title) }
+            p class="meta" { "The bot is paused until you answer. Tool kind: " (kind) }
+            form method="post" action={ "/app/bots/" (bot) "/approvals/" (key) } {
+                input type="hidden" name="_csrf" value=(session.csrf);
+                div class="row" {
+                    @for (id, name) in options {
+                        button type="submit" name="option" value=(id) { (name) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+async fn send(
+    State(web): State<Arc<Web>>,
+    Path(bot): Path<String>,
+    headers: HeaderMap,
+    Form(form): Form<HashMap<String, String>>,
+) -> Response {
+    let session = match gate(&web, &headers) {
+        Gate::Ok(_, session) => session,
+        Gate::Anonymous => return forbidden("Sign in before sending a message."),
+    };
+    if !csrf_ok(&session, &form) {
+        return csrf_failure();
+    }
+    if find_bot(&web, &bot).is_none() {
+        return not_found(&format!("There is no bot called `{bot}` on this host."));
+    }
+    let text = form.get("text").map(|t| t.trim().to_string()).unwrap_or_default();
+    if text.is_empty() {
+        return Redirect::to(&format!("/app/bots/{bot}")).into_response();
+    }
+    if text.chars().count() > MAX_MESSAGE_CHARS {
+        return problem(&format!("A message is at most {MAX_MESSAGE_CHARS} characters."));
+    }
+
+    // Attachments are named, not inlined: the transcript keeps the label and the shelf keeps the
+    // bytes. Passing them to the harness as content blocks is a documented gap, not a silent one.
+    let shelves: Vec<store::Attachment> = web.shelf.list(&bot);
+    let attached: Vec<String> = shelves
+        .iter()
+        .filter(|a| form.contains_key(&format!("attach_{}", a.id)))
+        .map(|a| a.name.clone())
+        .collect();
+
+    match web.turns.start(&bot, &text) {
+        Ok(turn) => {
+            let _ = web.transcript.append(&bot, "user", &text, Some(&turn.id), attached);
+            Redirect::to(&format!("/app/bots/{bot}?turn={}", turn.id)).into_response()
+        }
+        Err(message) => problem(&message),
+    }
+}
+
+/// SSE. The log is replayed first and the live channel continues from where it stopped, so a page
+/// opened after `POST /send` (or reloaded mid-turn) sees the whole turn rather than its tail.
+async fn events(
+    State(web): State<Arc<Web>>,
+    Path((bot, turn_id)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    if !matches!(gate(&web, &headers), Gate::Ok(..)) {
+        return forbidden("Sign in to follow a turn.");
+    }
+    let Some(turn) = web.turns.get(&turn_id) else {
+        return not_found("That turn is no longer on this host.");
+    };
+    if turn.bot != bot {
+        return not_found("That turn belongs to a different bot.");
+    }
+
+    let receiver = turn.events.subscribe();
+    let (backlog, done) = turn.snapshot();
+    let last = backlog.last().and_then(|v| v["n"].as_u64()).unwrap_or(0);
+    let state = StreamState {
+        backlog: backlog.into_iter().collect(),
+        receiver,
+        last,
+        done,
+    };
+
+    let stream = futures_util::stream::unfold(state, |mut state| async move {
+        loop {
+            if let Some(event) = state.backlog.pop_front() {
+                if let Some(n) = event.get("n").and_then(Value::as_u64) {
+                    state.last = n;
+                }
+                let terminal = is_terminal(&event);
+                let item = Ok::<_, std::convert::Infallible>(
+                    Event::default().event("turn").data(event.to_string()),
+                );
+                if terminal {
+                    state.done = true;
+                }
+                return Some((item, state));
+            }
+            if state.done {
+                return None;
+            }
+            match state.receiver.recv().await {
+                Ok(event) => {
+                    let n = event.get("n").and_then(Value::as_u64).unwrap_or(0);
+                    if n <= state.last {
+                        continue;
+                    }
+                    state.backlog.push_back(event);
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
+                    state
+                        .backlog
+                        .push_back(json!({"type": "lagged", "skipped": skipped}));
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
+            }
+        }
+    });
+
+    let mut response = Sse::new(stream)
+        .keep_alive(KeepAlive::new().interval(Duration::from_secs(15)))
+        .into_response();
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
+    response
+        .headers_mut()
+        .insert("X-Accel-Buffering", header::HeaderValue::from_static("no"));
+    response
+}
+
+struct StreamState {
+    backlog: VecDeque<Value>,
+    receiver: tokio::sync::broadcast::Receiver<Value>,
+    last: u64,
+    done: bool,
+}
+
+async fn approval_form(State(web): State<Arc<Web>>, Path((bot, key)): Path<(String, String)>, headers: HeaderMap) -> Response {
+    let session = match gate(&web, &headers) {
+        Gate::Ok(_, session) => session,
+        Gate::Anonymous => return forbidden("Sign in to answer."),
+    };
+    let Some(turn) = web.turns.active_turn(&bot) else {
+        return not_found("That request is no longer waiting.");
+    };
+    let Some(approval) = turn.approval(&key) else {
+        return not_found("That request is no longer waiting.");
+    };
+    if approval.answered.is_some() {
+        return Html(html! { div class="card meta" { "That request was already answered." } }.into_string()).into_response();
+    }
+    Html(approval_markup(&session, &bot, &key, &approval.title, &approval.kind, &approval.options).into_string()).into_response()
+}
+
+async fn approval_answer(
+    State(web): State<Arc<Web>>,
+    Path((bot, key)): Path<(String, String)>,
+    headers: HeaderMap,
+    Form(form): Form<HashMap<String, String>>,
+) -> Response {
+    let session = match gate(&web, &headers) {
+        Gate::Ok(_, session) => session,
+        Gate::Anonymous => return forbidden("Sign in to answer."),
+    };
+    if !csrf_ok(&session, &form) {
+        return csrf_failure();
+    }
+    let Some(option) = form.get("option").filter(|o| !o.is_empty()).cloned() else {
+        return problem("Pick one of the options the bot offered.");
+    };
+    let Some(turn) = web.turns.active_turn(&bot) else {
+        return problem("That request is no longer waiting — the turn has finished.");
+    };
+    match turn.answer(&key, option) {
+        Some(_) => Redirect::to(&format!("/app/bots/{bot}")).into_response(),
+        None => problem("That request was already answered or has expired."),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Attachments
+// ---------------------------------------------------------------------------------------------
+
+async fn attachments_page(State(web): State<Arc<Web>>, Path(bot): Path<String>, headers: HeaderMap) -> Response {
+    let session = page_or_login!(&web, &headers, &urlencoding::encode(&format!("/app/bots/{bot}/attachments")));
+    if find_bot(&web, &bot).is_none() {
+        return not_found(&format!("There is no bot called `{bot}` on this host."));
+    }
+    let rows = web.shelf.list(&bot);
+    Html(shell(
+        &web,
+        &session,
+        &format!("{bot} attachments"),
+        Some(&bot),
+        html! {
+            div class="topbar" {
+                a class="button ghost" href={ "/app/bots/" (bot) } { "Conversation" }
+                h1 { "Attachments" }
+            }
+            div class="page" {
+                section class="card" {
+                    h2 { "Add a file" }
+                    p class="meta" {
+                        "Stored on this host under the bot's own shelf. Up to "
+                        (store::MAX_ATTACHMENT_BYTES / (1024 * 1024)) " MB."
+                    }
+                    form method="post" action={ "/app/bots/" (bot) "/attachments" } enctype="multipart/form-data" {
+                        input type="hidden" name="_csrf" value=(session.csrf);
+                        label class="field" { span { "File" } input type="file" name="file" required; }
+                        button type="submit" { "Upload" }
+                    }
+                }
+                @if rows.is_empty() {
+                    div class="empty" { p { "Nothing on this bot's shelf yet." } }
+                } @else {
+                    table {
+                        thead { tr { th { "Name" } th { "Size" } th { "Added" } th {} } }
+                        tbody {
+                            @for a in &rows {
+                                tr {
+                                    td {
+                                        a href={ "/app/bots/" (bot) "/attachments/" (a.id) } { (a.name) }
+                                        div class="meta" { (a.mime) }
+                                    }
+                                    td class="meta" { (human_bytes(a.bytes)) }
+                                    td class="meta" { (stamp(a.at)) }
+                                    td { a class="meta" href={ "/app/bots/" (bot) "/attachments/" (a.id) } { "Download" } }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+    ))
+    .into_response()
+}
+
+fn human_bytes(bytes: u64) -> String {
+    match bytes {
+        0..=1023 => format!("{bytes} B"),
+        1024..=1_048_575 => format!("{:.1} KB", bytes as f64 / 1024.0),
+        _ => format!("{:.1} MB", bytes as f64 / 1_048_576.0),
+    }
+}
+
+async fn upload_attachment(
+    State(web): State<Arc<Web>>,
+    Path(bot): Path<String>,
+    headers: HeaderMap,
+    mut multipart: Multipart,
+) -> Response {
+    let session = match gate(&web, &headers) {
+        Gate::Ok(_, session) => session,
+        Gate::Anonymous => return forbidden("Sign in to upload."),
+    };
+    if find_bot(&web, &bot).is_none() {
+        return not_found(&format!("There is no bot called `{bot}` on this host."));
+    }
+
+    let mut csrf: Option<String> = None;
+    let mut uploaded: Option<(String, String, Vec<u8>)> = None;
+    loop {
+        let field = match multipart.next_field().await {
+            Ok(Some(field)) => field,
+            Ok(None) => break,
+            Err(e) => return problem(&format!("That upload could not be read: {e}")),
+        };
+        let name = field.name().unwrap_or("").to_string();
+        if name == "_csrf" {
+            csrf = field.text().await.ok();
+            continue;
+        }
+        if name != "file" {
+            continue;
+        }
+        if uploaded.is_some() {
+            return problem("One file per upload.");
+        }
+        let filename = field.file_name().unwrap_or("attachment").to_string();
+        let mime = field.content_type().unwrap_or("application/octet-stream").to_string();
+        match field.bytes().await {
+            Ok(bytes) if bytes.len() <= store::MAX_ATTACHMENT_BYTES => {
+                uploaded = Some((filename, mime, bytes.to_vec()))
+            }
+            Ok(_) => {
+                return problem(&format!(
+                    "That file is larger than {} MB.",
+                    store::MAX_ATTACHMENT_BYTES / (1024 * 1024)
+                ))
+            }
+            Err(e) => return problem(&format!("That upload was cut short: {e}")),
+        }
+    }
+
+    // CSRF is checked after the body is read because multipart ordering puts the file wherever it
+    // likes; the session is already required above, so this is the second lock, not the only one.
+    let form = HashMap::from([("_csrf".to_string(), csrf.unwrap_or_default())]);
+    if !csrf_ok(&session, &form) {
+        return csrf_failure();
+    }
+    let Some((filename, mime, bytes)) = uploaded else {
+        return problem("No file was attached.");
+    };
+    match web.shelf.add(&bot, &filename, &mime, &bytes) {
+        Ok(_record) => Redirect::to(&format!("/app/bots/{bot}/attachments")).into_response(),
+        Err(e) => problem(&format!("The file could not be stored: {e}")),
+    }
+}
+
+async fn download_attachment(
+    State(web): State<Arc<Web>>,
+    Path((bot, id)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    if !matches!(gate(&web, &headers), Gate::Ok(..)) {
+        return forbidden("Sign in to download.");
+    }
+    let Some((path, record)) = web.shelf.get(&bot, &id) else {
+        return not_found("That attachment is not on this bot's shelf.");
+    };
+    let Ok(bytes) = std::fs::read(&path) else {
+        return not_found("That attachment could not be read.");
+    };
+    // A header value is ASCII by definition. The name is a label a browser shows, so a non-ASCII
+    // character becomes `_` rather than a 500 from a header that cannot be encoded.
+    let ascii: String = record
+        .name
+        .chars()
+        .map(|c| if c.is_ascii_graphic() && c != '"' && c != '\\' { c } else { '_' })
+        .collect();
+    let disposition = format!("attachment; filename=\"{ascii}\"");
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, record.mime.clone()),
+            (header::CONTENT_DISPOSITION, disposition),
+            (header::CONTENT_LENGTH, bytes.len().to_string()),
+        ],
+        bytes,
+    )
+        .into_response()
+}
+
+// ---------------------------------------------------------------------------------------------
+// Credential cards: secure entry and clarify
+// ---------------------------------------------------------------------------------------------
+
+async fn cards_page(State(web): State<Arc<Web>>, headers: HeaderMap) -> Response {
+    let session = page_or_login!(&web, &headers, "%2Fapp%2Fcards");
+    let cards = credentials::pending(&web.app);
+    Html(shell(
+        &web,
+        &session,
+        "Requests",
+        None,
+        html! {
+            div class="topbar" { h1 { "Requests" } }
+            div class="page" {
+                @if cards.is_empty() {
+                    div class="empty" {
+                        p { "Nothing is waiting for you." }
+                        p class="meta" {
+                            "A bot asks through the same credential card the apps answer: a login, a
+                             secret to store, or a question with options."
+                        }
+                    }
+                }
+                @for card in &cards { (card_markup(&session, card)) }
+            }
+        },
+    ))
+    .into_response()
+}
+
+fn field_is_masked(card: &Value, field: &str) -> bool {
+    card.get("masked")
+        .and_then(Value::as_array)
+        .map(|masked| masked.iter().any(|m| m.as_str() == Some(field)))
+        .unwrap_or(false)
+}
+
+fn card_markup(session: &Session, card: &Value) -> Markup {
+    let id = card.get("id").and_then(Value::as_str).unwrap_or("");
+    let site = card.get("site").and_then(Value::as_str).unwrap_or("");
+    let kind = card.get("kind").and_then(Value::as_str).unwrap_or("login");
+    let note = card.get("note").and_then(Value::as_str).unwrap_or("");
+    let asked_by = card.get("asked_by").and_then(Value::as_str).unwrap_or("");
+    let fields: Vec<String> = card
+        .get("fields")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+        .unwrap_or_default();
+    let options: Vec<String> = card
+        .get("options")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+        .unwrap_or_default();
+    let submit = card.get("submit").and_then(Value::as_str).unwrap_or("Send");
+    let clarify = kind == "clarify" && !options.is_empty();
+
+    html! {
+        section class="card" {
+            h2 { (site) }
+            p { (note) }
+            p class="meta" {
+                @if asked_by.is_empty() { "asked by a bot" } @else { "asked by " (asked_by) }
+                " · " (kind)
+            }
+            form method="post" action={ "/app/cards/" (id) "/answer" } {
+                input type="hidden" name="_csrf" value=(session.csrf);
+                @if clarify {
+                    div class="row" {
+                        @for option in &options {
+                            button type="submit" name=(fields.first().cloned().unwrap_or_else(|| "choice".to_string())) value=(option) { (option) }
+                        }
+                    }
+                } @else {
+                    @for field in &fields {
+                        label class="field" {
+                            span { (field) }
+                            @if field_is_masked(card, field) {
+                                input type="password" name={ "field:" (field) } autocomplete="off" required;
+                            } @else {
+                                input type="text" name={ "field:" (field) } autocomplete="off" required;
+                            }
+                        }
+                    }
+                    div class="row" {
+                        button type="submit" { (submit) }
+                        button type="submit" class="ghost" formaction={ "/app/cards/" (id) "/cancel" } formnovalidate { "Dismiss" }
+                    }
+                }
+            }
+        }
+    }
+}
+
+async fn card_answer(
+    State(web): State<Arc<Web>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Form(form): Form<HashMap<String, String>>,
+) -> Response {
+    let session = match gate(&web, &headers) {
+        Gate::Ok(_, session) => session,
+        Gate::Anonymous => return forbidden("Sign in to answer."),
+    };
+    if !csrf_ok(&session, &form) {
+        return csrf_failure();
+    }
+    let card = match credentials::one(&web.app, &id) {
+        Ok(card) => card,
+        Err((status, message)) => return fail(status, &message),
+    };
+    let fields: Vec<String> = card
+        .get("fields")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+        .unwrap_or_default();
+    let mut values = Map::new();
+    for field in &fields {
+        let value = form
+            .get(field)
+            .or_else(|| form.get(&format!("field:{field}")))
+            .map(|v| v.trim().to_string())
+            .unwrap_or_default();
+        if !value.is_empty() {
+            values.insert(field.clone(), json!(value));
+        }
+    }
+    if values.is_empty() {
+        return problem("Nothing was filled in.");
+    }
+    match credentials::answer(&web.app, &session.device, &id, values) {
+        Ok(_) => Redirect::to("/app/cards").into_response(),
+        Err((status, message)) => fail(status, &message),
+    }
+}
+
+async fn card_cancel(
+    State(web): State<Arc<Web>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Form(form): Form<HashMap<String, String>>,
+) -> Response {
+    let session = match gate(&web, &headers) {
+        Gate::Ok(_, session) => session,
+        Gate::Anonymous => return forbidden("Sign in to answer."),
+    };
+    if !csrf_ok(&session, &form) {
+        return csrf_failure();
+    }
+    match credentials::cancel(&web.app, &session.device, &id) {
+        Ok(_) => Redirect::to("/app/cards").into_response(),
+        Err((status, message)) => fail(status, &message),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Assets
+// ---------------------------------------------------------------------------------------------
+
+async fn asset(Path(file): Path<String>) -> Response {
+    let (body, mime) = match assets::get(&file) {
+        Some(found) => found,
+        None => return (StatusCode::NOT_FOUND, "no such asset").into_response(),
+    };
+    (
+        StatusCode::OK,
+        [
+            (header::CONTENT_TYPE, mime.to_string()),
+            // The URL carries the crate version (`?v=`), so a build's asset never changes under it.
+            (header::CACHE_CONTROL, "public, max-age=31536000, immutable".to_string()),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+// ---------------------------------------------------------------------------------------------
+// Pages
+// ---------------------------------------------------------------------------------------------
+
+fn nav(web: &Web, session: &Session, active: Option<&str>) -> Markup {
+    let rows = bots(web);
+    html! {
+        aside class="rail" {
+            div class="brandrow" {
+                img src="/app/assets/mark.svg" alt="" width="30" height="30";
+                span class="word" { "Dunebot" }
+                span class="host meta" title="device" { (truncate(&session.device, 10)) }
+            }
+            ul class="bots" {
+                @for row in &rows {
+                    li {
+                        a href={ "/app/bots/" (row.id) }
+                          class=(if active == Some(row.id.as_str()) { "navlink active" } else { "navlink" }) {
+                            span class=(if row.live { "dot live" } else { "dot" }) {}
+                            span class="name" { (row.id) }
+                        }
+                    }
+                }
+                @if rows.is_empty() {
+                    li { span class="meta pad" { "No bots" } }
+                }
+            }
+            div class="railfoot" {
+                a class="meta" href="/app/bots" { "All bots" }
+                a class="meta" href="/app/cards" { "Requests" }
+                form method="post" action="/app/logout" class="inline" {
+                    input type="hidden" name="_csrf" value=(session.csrf);
+                    button type="submit" class="ghost small" { "Sign out" }
+                }
+            }
+        }
+    }
+}
+
+fn truncate(value: &str, len: usize) -> String {
+    value.chars().take(len).collect()
+}
+
+/// `YYYY-MM-DD HH:MM` in UTC, from the epoch seconds a record stores. Hand-rolled for the same
+/// reason the QR is: a date-formatting crate is a dependency for arithmetic that fits in twenty lines.
+pub fn stamp(at: f64) -> String {
+    if at <= 0.0 {
+        return "—".to_string();
+    }
+    let seconds = at.floor() as i64;
+    let days = seconds.div_euclid(86_400);
+    let rem = seconds.rem_euclid(86_400);
+    let (year, month, day) = civil_from_days(days);
+    format!(
+        "{year:04}-{month:02}-{day:02} {:02}:{:02}",
+        rem / 3600,
+        (rem % 3600) / 60
+    )
+}
+
+/// Howard Hinnant's `civil_from_days`: days since 1970-01-01 to a proleptic Gregorian date.
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+fn shell(web: &Web, session: &Session, title: &str, active: Option<&str>, body: Markup) -> String {
+    let markup = html! {
+        (DOCTYPE)
+        html lang="en" {
+            head {
+                meta charset="utf-8";
+                meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover";
+                meta name="color-scheme" content="dark";
+                title { (title) " · Dunebot" }
+                link rel="icon" type="image/svg+xml" href="/app/assets/mark.svg";
+                link rel="stylesheet" href={ "/app/assets/app.css?v=" (env!("CARGO_PKG_VERSION")) };
+                script src={ "/app/assets/app.js?v=" (env!("CARGO_PKG_VERSION")) } defer {}
+            }
+            body {
+                div class="shell" {
+                    (nav(web, session, active))
+                    main class="main" { (body) }
+                }
+            }
+        }
+    };
+    markup.into_string()
+}
+
+fn shell_plain(title: &str, body: Markup) -> String {
+    shell_plain_with(title, None, body)
+}
+
+fn shell_plain_with(title: &str, _active: Option<&str>, body: Markup) -> String {
+    html! {
+        (DOCTYPE)
+        html lang="en" {
+            head {
+                meta charset="utf-8";
+                meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover";
+                meta name="color-scheme" content="dark";
+                title { (title) " · Dunebot" }
+                link rel="icon" type="image/svg+xml" href="/app/assets/mark.svg";
+                link rel="stylesheet" href={ "/app/assets/app.css?v=" (env!("CARGO_PKG_VERSION")) };
+                script src={ "/app/assets/app.js?v=" (env!("CARGO_PKG_VERSION")) } defer {}
+            }
+            body {
+                div class="login" { (body) }
+            }
+        }
+    }
+    .into_string()
+}
+
+fn not_found(message: &str) -> Response {
+    fail(StatusCode::NOT_FOUND, message)
+}
+
+fn problem(message: &str) -> Response {
+    fail(StatusCode::BAD_REQUEST, message)
+}
+
+fn fail(status: StatusCode, message: &str) -> Response {
+    (
+        status,
+        Html(shell_plain(
+            "Not available",
+            html! {
+                section class="card" {
+                    h1 class="title" { "Not available" }
+                    div class="notice bad" { (message) }
+                    p { a href="/app/bots" { "Back to bots" } }
+                }
+            },
+        )),
+    )
+        .into_response()
+}

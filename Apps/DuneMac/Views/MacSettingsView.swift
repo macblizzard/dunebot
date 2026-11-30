@@ -329,6 +329,8 @@ private struct ConnectionSettingsTab: View {
     let openDevices: () -> Void
 
     @State private var confirmingUnpair = false
+    /// The server sheet: a local container found by Bonjour, or one addressed by hand.
+    @State private var showConnectServer = false
 
     private var host: String { store.pairing?.displayHost ?? store.model.hostName }
 
@@ -374,6 +376,12 @@ private struct ConnectionSettingsTab: View {
                     store.isPairSheetPresented = true
                 }
                 .duneFocusQuiet()
+                // The other door: a container on this network, or a server reached by name and
+                // token. Same record, different source — the sheet reuses `store.pair`.
+                Button("Connect to a server…") {
+                    showConnectServer = true
+                }
+                .duneFocusQuiet()
                 Button("Manage Paired Devices…", action: openDevices)
                     .disabled(!store.isPaired)
                     .duneFocusQuiet()
@@ -387,6 +395,10 @@ private struct ConnectionSettingsTab: View {
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
         .background(Tokens.canvas)
+        .sheet(isPresented: $showConnectServer) {
+            ConnectServerSheet(store: store)
+                .duneSheetChrome()
+        }
         .confirmationDialog("Unpair this Mac?",
                             isPresented: $confirmingUnpair,
                             titleVisibility: .visible) {

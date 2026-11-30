@@ -72,7 +72,14 @@ fn path_with(shim_dir: &Path) -> String {
 /// Everything duned reads is set or cleared here, so a developer's own `DUNE_*` exports cannot make a
 /// test pass or fail for the wrong reason.
 fn duned(home: &Path, path: &str, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_duned"))
+    duned_env(home, path, args, &[])
+}
+
+/// `duned` with extra environment, which reaches the fake ACP child it spawns (the child inherits
+/// this process's environment). This is how a test flips what the fake negotiates.
+fn duned_env(home: &Path, path: &str, args: &[&str], extra: &[(&str, &str)]) -> Output {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_duned"));
+    command
         .args(args)
         .env_clear()
         .env("HOME", home)
@@ -80,9 +87,11 @@ fn duned(home: &Path, path: &str, args: &[&str]) -> Output {
         .env("DUNED_ENGINE_HOME", home.join("engine"))
         .env("DUNED_PORT", free_port().to_string())
         .env("DUNE_HARNESS_TURN_TIMEOUT", "60")
-        .env("PATH", path)
-        .output()
-        .expect("run duned")
+        .env("PATH", path);
+    for (key, value) in extra {
+        command.env(key, value);
+    }
+    command.output().expect("run duned")
 }
 
 fn json_lines(stdout: &[u8]) -> Vec<Value> {
@@ -199,6 +208,136 @@ fn a_full_turn_runs_against_a_fake_acp_child_with_host_tools() {
 
     // The child is gone: nothing holds the bot's harness directory.
     fs::remove_dir_all(&home).ok();
+}
+
+
+/// A minimal *real* PNG (signature + IHDR + IEND), so the gateway's magic check accepts it.
+const PNG_BYTES: &[u8] = &[
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44,
+    0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F,
+    0x15, 0xC4, 0x89, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+];
+
+#[test]
+fn attachments_become_image_blocks_when_the_agent_negotiates_them() {
+    let home = scratch("image-route");
+    let shim = home.join("shim");
+    if !fake_opencode(&shim) {
+        eprintln!("skipping: python3 (or the fixture) is not available for the fake ACP child");
+        fs::remove_dir_all(&home).ok();
+        return;
+    }
+    write_binding(&home, "aria", r#"{"harness":"opencode","model":null}"#);
+    // The picture the turn carries: outside the workspace, as a host attachment is.
+    fs::create_dir_all(home.join("pictures")).expect("pictures");
+    fs::write(home.join("pictures/chart.png"), PNG_BYTES).expect("png");
+    let png = home.join("pictures/chart.png");
+    let expected_b64_len = data_encoding_length(PNG_BYTES.len());
+
+    let out = duned_env(
+        &home,
+        &path_with(&shim),
+        &[
+            "harness", "run", "aria", "--prompt", "what is in this chart?", "--attach",
+            png.to_str().expect("png path"),
+        ],
+        &[("FAKE_ACP_IMAGE", "1")],
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert_eq!(out.status.code(), Some(0), "stdout:\n{stdout}\nstderr:\n{stderr}");
+
+    let events = json_lines(&out.stdout);
+    let attachments = of_type(&events, "attachments");
+    assert_eq!(attachments.len(), 1, "{events:?}");
+    assert_eq!(attachments[0]["route"], "image_blocks", "{:?}", attachments[0]);
+    assert_eq!(attachments[0]["negotiatedImage"], true);
+    assert_eq!(attachments[0]["items"][0]["outcome"], "image_block");
+    assert_eq!(attachments[0]["items"][0]["mime"], "image/png");
+
+    // The block actually reached the session/prompt frame: the fake echoes what arrived.
+    let text = all_update_text(&events);
+    assert!(text.contains("blocks: text,image"), "{text}");
+    assert!(
+        text.contains(&format!("image: image/png {expected_b64_len} b64chars")),
+        "the picture's bytes did not arrive whole: {text}"
+    );
+    // And the request text is still there, first.
+    assert!(text.contains("what is in this chart?"), "{text}");
+
+    fs::remove_dir_all(&home).ok();
+}
+
+#[test]
+fn attachments_travel_as_text_when_the_agent_did_not_negotiate_images() {
+    let home = scratch("fallback-route");
+    let shim = home.join("shim");
+    if !fake_opencode(&shim) {
+        eprintln!("skipping: python3 (or the fixture) is not available for the fake ACP child");
+        fs::remove_dir_all(&home).ok();
+        return;
+    }
+    write_binding(&home, "aria", r#"{"harness":"opencode","model":null}"#);
+    fs::create_dir_all(home.join("pictures")).expect("pictures");
+    fs::write(home.join("pictures/chart.png"), PNG_BYTES).expect("png");
+    let png = home.join("pictures/chart.png");
+    let missing = home.join("pictures/absent.png");
+    let expected_b64_len = data_encoding_length(PNG_BYTES.len());
+
+    let out = duned(
+        &home,
+        &path_with(&shim),
+        &[
+            "harness", "run", "aria", "--prompt", "look at this", "--attach",
+            png.to_str().expect("png path"), "--attach", missing.to_str().expect("path"),
+        ],
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert_eq!(out.status.code(), Some(0), "a refused attachment is not a failed turn:\n{stdout}\n{stderr}");
+
+    let events = json_lines(&out.stdout);
+    let attachments = of_type(&events, "attachments");
+    assert_eq!(attachments.len(), 1, "{events:?}");
+    assert_eq!(attachments[0]["route"], "text_fallback");
+    assert_eq!(attachments[0]["negotiatedImage"], false);
+    let items = attachments[0]["items"].as_array().expect("items");
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0]["outcome"], "text_notice");
+    assert_eq!(items[1]["outcome"], "refused");
+    assert!(
+        items[1]["reason"].as_str().unwrap_or_default().contains("missing"),
+        "{items:?}"
+    );
+
+    let text = all_update_text(&events);
+    // No pretending: the frame carried text only.
+    assert!(text.contains("blocks: text,text"), "{text}");
+    // The notice names the file and its host path…
+    assert!(
+        text.contains(&format!("- chart.png at {}", png.display())),
+        "{text}"
+    );
+    assert!(text.contains("did not negotiate image blocks"), "{text}");
+    // …and the agent actually pulled the bytes back through fs_read in base64 mode.
+    assert!(
+        text.contains(&format!("attached: chart.png base64len={expected_b64_len}")),
+        "the attachment was not readable through the host tool: {text}"
+    );
+    // The missing one is named with its reason, and never silently dropped.
+    assert!(
+        text.contains("absent.png") && text.contains("not sent: missing"),
+        "{text}"
+    );
+    // The request text still ran.
+    assert!(text.contains("look at this"), "{text}");
+
+    fs::remove_dir_all(&home).ok();
+}
+
+/// The base64 length of `n` bytes, the way the standard alphabet pads it.
+fn data_encoding_length(n: usize) -> usize {
+    ((n + 2) / 3) * 4
 }
 
 #[test]
