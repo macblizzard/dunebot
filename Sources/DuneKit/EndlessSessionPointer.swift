@@ -711,6 +711,10 @@ enum Failure: Error, Equatable, LocalizedError {
     /// `persona`, `harness` and `model` were named. A field that was not named is *absent*, not
     /// null, so the host applies its own default (the first installed driver, no model pin) rather
     /// than writing "" into a binding.
+    ///
+    /// This is the one writer of the route the routing table calls `botCreate`, and a `409`/`422`
+    /// arrives as `BotEventsError.hostRefused` — the host's own sentence, which the create sheet
+    /// prints verbatim.
     public func createBot(name: String, persona: String?, driver: String?,
                           model: String?) async throws -> String {
         let endpoint = try await endpoint()
@@ -735,9 +739,11 @@ enum Failure: Error, Equatable, LocalizedError {
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw Failure.notHTTP }
         guard (200..<300).contains(http.statusCode) else {
-            // 409 is "that name is taken" and 422 is "that name/model/driver is not one" — both
-            // arrive as a sentence written for a person, and that sentence is what the sheet shows.
-            throw Failure.rejected(status: http.statusCode, detail: Self.detail(from: data))
+            // A `409` (that name is taken) or `422` (a name/model/driver the host will not take) is
+            // a sentence written for a person, and the create sheet prints it verbatim — so it is
+            // the bot-lifecycle refusal, not the pointer's "shared conversation" one.
+            throw BotEventsError.hostRefused(status: http.statusCode,
+                                             detail: Self.detail(from: data) ?? "")
         }
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let created = (object["bot"] as? String) ?? (object["name"] as? String),
@@ -775,7 +781,10 @@ enum Failure: Error, Equatable, LocalizedError {
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw Failure.notHTTP }
         guard (200..<300).contains(http.statusCode) else {
-            throw Failure.rejected(status: http.statusCode, detail: Self.detail(from: data))
+            // The bot's own sentence: a `409` while a turn is running is worth showing, because the
+            // edit really did not apply.
+            throw BotEventsError.hostRefused(status: http.statusCode,
+                                             detail: Self.detail(from: data) ?? "")
         }
     }
 

@@ -6721,22 +6721,18 @@ public final class AppModel: ObservableObject {
     /// which is also what makes the text sync to other devices.
     ///
     /// A harness bot's description **is** its binding's persona, and the host's own route is
-    /// `PATCH /v1/bots/{bot}`. `profiles.configure` is the engine's, and reaching for it here is the
-    /// same mistake the Add bot sheet made: on a host with no engine it can only answer
-    /// `not connected`, so an edit was offered and then refused.
+    /// `PATCH /v1/bots/{bot}` (`HostRoute.botEdit`). `profiles.configure` is the engine's, and
+    /// reaching for it here is the same mistake the Add bot sheet made: on a host with no engine it
+    /// can only answer `not connected`, so an edit was offered and then refused.
     public func configureDescription(botID: String, description: String) async throws {
         let text = description.trimmingCharacters(in: .whitespacesAndNewlines)
-        if harnessOwns(botID), let events = botEvents {
-            let row = try await events.editBot(botID, persona: .some(text.isEmpty ? nil : text))
-            if let index = harnessRoster.firstIndex(where: { $0.id == botID }) {
-                harnessRoster[index] = row
-            }
-            if let index = bots.firstIndex(where: { $0.id == botID }) {
-                bots[index] = bots[index].withDescription(text)
-            }
-            return
+        // The daemon calls it a persona and stores it in the bot's binding; the engine calls it a
+        // description on the profile. One capability, two routes — and the table picks.
+        if case .host = path(for: .botEdit, bot: botID) {
+            try await client.editBot(botID, persona: text, model: nil, driver: nil)
+        } else {
+            try await client.configureDescription(profile: botID, description: text)
         }
-        try await client.configureDescription(profile: botID, description: text)
         if let index = bots.firstIndex(where: { $0.id == botID }) {
             bots[index] = bots[index].withDescription(text)
         }
@@ -6756,15 +6752,17 @@ public final class AppModel: ObservableObject {
 
     /// Create a bot and return the name it created.
     ///
-    /// **The host's own route first, and it needs no socket.** `POST /v1/bots` writes one binding and
-    /// one home (`duned/src/bot_admin.rs`) and answers with or without an engine, so a containerised
-    /// host can make a bot from the app at all. `profiles.create` is the *engine's* route: it goes
-    /// over the relay, and on a host with no engine that socket is never dialled — so the sheet used
-    /// to sit under a red `not connected` and Create did nothing, which was the whole report.
+    /// **The routing table decides.** `HostRoute.botCreate` is `.host`, and its route is
+    /// `POST /v1/bots` — one binding and one home (`duned/src/bot_admin.rs`), answered with or
+    /// without an engine, so a containerised host can make a bot from the app at all.
+    /// `profiles.create` is the *engine's* route: it goes over the relay, and on a host with no
+    /// engine that socket is never dialled — so the sheet used to sit under a red `not connected`
+    /// and Create did nothing, which was the whole report.
     ///
-    /// The order is therefore: no engine → the host route; an engine → the engine's route, with the
-    /// host route as the answer when the socket is down (the gate is whether the host answers, not
-    /// whether a relay socket happens to be open).
+    /// A host with no engine therefore takes the host route structurally (that is the answer
+    /// `hostPath(for:)` gives it), and an engine host's `profiles.create` still falls back to the
+    /// same route when the relay is down: the gate is whether the host answers, not whether a
+    /// socket happens to be open.
     ///
     /// `description` is the host's `persona` (the binding is where a harness bot's persona lives), and
     /// `driver`/`model` are named only when the caller has a preference. Left nil, the host picks the
@@ -6779,40 +6777,48 @@ public final class AppModel: ObservableObject {
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedDescription = description.trimmingCharacters(in: .whitespacesAndNewlines)
         let slug = trimmedName.lowercased().replacingOccurrences(of: " ", with: "-")
-        if botEvents != nil, enginePresence == .absent {
+        // There is no bot yet, so this is a host-level question rather than a per-bot one: the
+        // table's `botCreate` sends it to `POST /v1/bots` on a host with no engine (the only way
+        // such a host can gain a bot) and to `profiles.create` where an engine still mints profiles.
+        switch hostPath(for: .botCreate) {
+        case .host:
             return try await createBotOnHost(slug, persona: trimmedDescription,
                                              driver: driver, model: model)
-        }
-        do {
-            let created = try await client.createProfile(
-                name: slug,
-                description: trimmedDescription.isEmpty ? nil : trimmedDescription,
-                soul: soul.isEmpty ? nil : soul
-            )
-            await loadBots()
-            await refreshDisabledBots()
-            return created
-        } catch {
-            // The socket is the channel, not the gate. A host whose relay is down (or which never
-            // had one) still answers `POST /v1/bots`, and refusing here is what made Create look
-            // broken on a perfectly healthy host.
-            guard botEvents != nil, Self.meansNoEngine(error.localizedDescription)
-                    || Self.meansNotConnected(error) else { throw error }
-            return try await createBotOnHost(slug, persona: trimmedDescription,
-                                             driver: driver, model: model)
+        case .engine:
+            do {
+                let created = try await client.createProfile(
+                    name: slug,
+                    description: trimmedDescription.isEmpty ? nil : trimmedDescription,
+                    soul: soul.isEmpty ? nil : soul
+                )
+                await loadBots()
+                await refreshDisabledBots()
+                return created
+            } catch {
+                // The socket is the channel, not the gate. A host whose relay is down (or which
+                // never had one) still answers `POST /v1/bots`, and refusing here is what made
+                // Create look broken on a perfectly healthy host.
+                guard Self.meansNoEngine(error.localizedDescription)
+                        || Self.meansNotConnected(error) else { throw error }
+                return try await createBotOnHost(slug, persona: trimmedDescription,
+                                                 driver: driver, model: model)
+            }
+        case .unavailable:
+            // `botCreate` is `.host`, so a host that cannot serve it has said why in the table's
+            // own sentence; the sheet prints it rather than a socket error.
+            throw HostRouteRefusal(.botCreate)
         }
     }
 
-    /// `POST /v1/bots`, then make the answer visible: the roster, the bot list and the route.
+    /// `POST /v1/bots` through the client that owns the route, then make the answer visible.
     ///
-    /// A create is a *write the host answered with the bot*, so the app paints that answer rather than
-    /// re-listing: the row is in the sidebar in the same turn the sheet closes, with no refresh button
-    /// and no second round trip to race. `turnRoutes` is set from the same answer, because a bot the
-    /// host created is a harness bot — and `rememberRoute` stops the next send from asking
-    /// `GET /v1/bots/{bot}/turn` a question this launch already knows.
+    /// `client.createBot` is the seam the routing table names (`HostRoute.botCreate`): the bridge
+    /// pointer posts the daemon's `NewBot` body with the device's access token and answers the bot's
+    /// name, so no call site here composes a URL or a header. The row the app paints afterwards is
+    /// the host's own roster row — one read in the same turn the sheet closes, so nothing the reader
+    /// does can race it, and nothing is invented from the sheet's fields.
     private func createBotOnHost(_ name: String, persona: String, driver: String?,
                                  model: String?) async throws -> String {
-        guard let events = botEvents else { throw BotEventsError.notHarnessBacked }
         // Naming the driver explicitly is what the route asks for, and `??`'s autoclosure cannot
         // carry an `await`, so the fallback is spelled out.
         let chosen: String?
@@ -6821,12 +6827,12 @@ public final class AppModel: ObservableObject {
         } else {
             chosen = await firstInstalledDriver()
         }
-        let row = try await events.createBot(name: name,
-                                             persona: persona.isEmpty ? nil : persona,
-                                             driver: chosen,
-                                             model: model)
-        await adoptHostBot(row)
-        return row.id
+        let created = try await client.createBot(name: name,
+                                                 persona: persona.isEmpty ? nil : persona,
+                                                 driver: chosen,
+                                                 model: model)
+        await adoptHostBot(id: created)
+        return created
     }
 
     /// The driver a fresh bot will run: the first one the host can actually execute.
@@ -6843,28 +6849,19 @@ public final class AppModel: ObservableObject {
 
     /// Paint a bot the host just created, and open it.
     ///
-    /// Three writes, in this order and all of them published: the roster row (what every other surface
-    /// reads), the merged bot list (the sidebar), and the turn route (what a send consults). The open
-    /// is a normal open — the conversation is empty because the bot is new, and the first prompt is
-    /// the ordinary `POST /v1/bots/{bot}/messages`.
-    private func adoptHostBot(_ row: HarnessBot) async {
-        turnRoutes[row.id] = .harness
-        await botEvents?.rememberRoute(.harness, for: row.id)
-        if let index = harnessRoster.firstIndex(where: { $0.id == row.id }) {
-            harnessRoster[index] = row
-        } else {
-            harnessRoster.append(row)
-        }
-        bots = Self.mergeBots(engine: bots, harness: [row])
-        botPreviews[row.id] = nil
-        unreadCounts[row.id] = 0
-        unreadBots.remove(row.id)
-        await selectBot(row.id)
-        // Then open it, through the same door a row tap uses: `harness-<bot>` becomes the session on
-        // screen, the stream is subscribed *before* the first prompt can be sent, and the pane shows
-        // the empty conversation rather than the "pick a conversation" state. `GET /v1/bots/{bot}/messages`
-        // answers `200` with no rows for a bot that has never spoken, so this is one read, not a 404.
-        await openNow(row.id)
+    /// The route's answer is the bot's own name, and the row that goes on screen is the host's own
+    /// roster row for it: one `GET /v1/bots` in the same turn the sheet closes, so the list draws
+    /// what the host wrote instead of a second copy of the sheet's fields. Three writes, in this
+    /// order and all of them published: the turn route (what a send consults), the roster and the
+    /// list (what every other surface reads), and the selection. The open is a normal open — the
+    /// conversation is empty because the bot is new, and the first prompt is the ordinary
+    /// `POST /v1/bots/{bot}/messages`, so the stream is subscribed before anything can be sent.
+    private func adoptHostBot(id: String) async {
+        turnRoutes[id] = .harness
+        await botEvents?.rememberRoute(.harness, for: id)
+        await loadBots()
+        await selectBot(id)
+        await openNow(id)
     }
 
     /// `POST /v1/bots/{profile}/ask` — one question to a bot, answered in the same turn.

@@ -17,8 +17,17 @@ Two owner reports against 0.1.708 on a containerised host that has no engine:
 
 Swift does not build on this host, so these are source-level guards on the wiring: the route, the
 body, the error that reaches the sheet, the published writes a pane observes, and the refresh doors.
-What they cannot prove is that `POST /v1/bots` really writes a binding — that is the Rust suite's
-(`duned/tests/bot_create.rs`, `duned/src/bot_admin.rs`).
+
+**Which decision is asserted, after the routing table.** This file used to pin `addBot`'s own
+`enginePresence == .absent` shortcut and `BotEventsClient`'s second copy of `POST /v1/bots`. Both were
+superseded by `HostRoute` (`Sources/DuneKit/HostRoute.swift`, `Tests/test_engine_routes.py`): the
+table is now the one place that says where a create goes, and `GatewayClient.createBot` →
+`BridgeBotSessionPointer` is the one writer of the route. The guarantees this file exists for are
+unchanged and are asserted against the surviving mechanism — a host with no engine still cannot
+reach the engine route, the create still posts the sheet's fields to the host's own bots route, the
+host's `409`/`422` sentence still reaches the sheet, and the new bot is still on screen and open
+without the reader refreshing. What they cannot prove is that `POST /v1/bots` really writes a
+binding — that is the Rust suite's (`duned/tests/bot_create.rs`, `duned/src/bot_admin.rs`).
 """
 
 from __future__ import annotations
@@ -29,6 +38,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CLIENT = (ROOT / "Sources" / "DuneKit" / "BotEventsClient.swift").read_text(encoding="utf-8")
+POINTER = (ROOT / "Sources" / "DuneKit" / "EndlessSessionPointer.swift").read_text(encoding="utf-8")
 MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
 ADMIN_VIEWS = (ROOT / "Sources" / "DuneUI" / "BotAdminViews.swift").read_text(encoding="utf-8")
 MAC_SCROLL = (ROOT / "Apps" / "DuneMac" / "Conversation" / "TranscriptScroll.swift").read_text(
@@ -60,7 +70,10 @@ ADDBOT = block(MODEL, "public func addBot(name: String, description: String, sou
                "// MARK: - One bot's SOUL")
 CREATE_ON_HOST = block(MODEL, "private func createBotOnHost(", "private func firstInstalledDriver")
 ADOPT = block(MODEL, "private func adoptHostBot(", "/// `POST /v1/bots/{profile}/ask`")
-CREATE_REQUEST = block(CLIENT, "public func createBot(", "public func editBot(")
+# The one writer of `POST /v1/bots`: the bridge pointer behind `GatewayClient.createBot`, which is
+# what the routing table's `botCreate` names.
+CREATE_REQUEST = block(POINTER, "public func createBot(name: String, persona: String?,",
+                       "/// `PATCH /v1/bots/{profile}`")
 RECONCILE = block(MODEL, "private func reconcileOpenChatWithHost(",
                   "/// One re-read of the conversation on screen")
 REFRESH_OPEN = block(MODEL, "public func refreshOpenConversation(",
@@ -71,14 +84,17 @@ class AddBotPostsToTheHostRoute(unittest.TestCase):
     """`POST /v1/bots`, with the fields the sheet collected."""
 
     def test_the_client_has_a_create_that_posts_to_the_hosts_bots_route(self):
-        self.assertTrue(CREATE_REQUEST, "BotEventsClient.createBot is gone")
-        self.assertIn("Self.botsURL(base: endpoint.baseURL)", CREATE_REQUEST)
-        self.assertIn(".post", CREATE_REQUEST)
+        self.assertTrue(CREATE_REQUEST, "the bot-create route is gone from the bridge pointer")
+        self.assertIn('appendingPathComponent("bots")', CREATE_REQUEST)
+        self.assertIn('request.httpMethod = "POST"', CREATE_REQUEST)
+        # …and the model reaches it through the client, not a URL of its own.
+        self.assertIn("try await client.createBot(", MODEL)
+        self.assertNotIn("appendingPathComponent(\"bots\")", MODEL)
 
     def test_the_body_is_the_sheets_fields_and_the_driver_it_will_run(self):
         body = flat(CREATE_REQUEST)
         # Name, and the description as the binding's persona.
-        self.assertIn('var body: [String: Any] = ["name": bot]', body)
+        self.assertIn('var body: [String: Any] = ["name": name]', body)
         self.assertIn('body["persona"] = persona', body)
         # The driver (`harness` is the binding's own field name) and the model it will use.
         self.assertIn('body["harness"] = driver', body)
@@ -99,18 +115,26 @@ class AddBotPostsToTheHostRoute(unittest.TestCase):
 class AddBotDoesNotRequireASocket(unittest.TestCase):
     """The gate is whether the host answers, not whether a relay socket is open."""
 
-    def test_an_engine_free_host_never_reaches_the_engine_route(self):
+    def test_the_table_decides_and_the_host_route_comes_first(self):
         body = flat(ADDBOT)
-        engine_free = 'if botEvents != nil, enginePresence == .absent { return try await createBotOnHost(slug, persona: trimmedDescription, driver: driver, model: model) }'
-        self.assertIn(engine_free, body, "the engine-free host must take the host route first")
-        # …and that branch precedes the engine call, or it is decoration.
-        self.assertLess(body.index(engine_free), body.index("client.createProfile"))
+        # The one decision, and the arm that needs no socket is the first one: a host that has no
+        # engine is answered by `hostPath(for: .botCreate)` itself, so there is no `enginePresence`
+        # shortcut left to drift out of step with the table.
+        self.assertIn("switch hostPath(for: .botCreate) { case .host: return try await createBotOnHost(", body,
+                      "the engine-free host must take the host route first")
+        self.assertNotIn("enginePresence == .absent", body,
+                         "a second routing decision beside the table is the ad-hoc path it replaced")
+        # …and the `.host` arm precedes the engine call, or it is decoration.
+        self.assertLess(body.index("case .host:"), body.index("client.createProfile"))
 
     def test_a_dead_socket_falls_back_to_the_host_route(self):
         body = flat(ADDBOT)
-        self.assertIn("guard botEvents != nil, Self.meansNoEngine(error.localizedDescription)", body)
+        self.assertIn("guard Self.meansNoEngine(error.localizedDescription)", body)
         self.assertIn("Self.meansNotConnected(error)", body)
         self.assertIn("return try await createBotOnHost(slug, persona: trimmedDescription", body)
+        # The fallback is inside the `.engine` arm — a failure of the channel, not a routing rule.
+        self.assertGreater(body.rindex("return try await createBotOnHost(slug, persona: trimmedDescription"),
+                           body.index("case .engine:"))
         # "not connected" is recognised as the socket's absence, not as a failed create.
         helper = block(MODEL, "static func meansNotConnected(", "/// Whether a bot is served")
         self.assertIn("gateway == .notConnected", helper)
@@ -130,11 +154,14 @@ class TheHostsValidationReachesTheSheet(unittest.TestCase):
     """A 409 or a 422 is the host's sentence, not a swallowed failure."""
 
     def test_the_client_throws_the_hosts_detail_and_status(self):
+        # The create/edit route's refusal is the bot-lifecycle one: `BotEventsError.hostRefused`
+        # carries the host's sentence verbatim (`duned/src/bot_admin.rs` answers `{detail, code}`),
+        # so the sheet can print a duplicate name as the host wrote it.
         self.assertIn("case hostRefused(status: Int, detail: String)",
                       flat(CLIENT))
-        lifecycle = block(CLIENT, "private func lifecycle(", "// MARK: Transcript")
-        self.assertIn("BotEventsError.hostRefused(status: http.statusCode,", flat(lifecycle))
-        self.assertIn("detail: Self.detail(from: data) ?? \"\"", flat(lifecycle))
+        self.assertIn("throw BotEventsError.hostRefused(status: http.statusCode,",
+                      flat(CREATE_REQUEST))
+        self.assertIn('detail: Self.detail(from: data) ?? ""', flat(CREATE_REQUEST))
 
     def test_the_hosts_sentence_is_the_error_description(self):
         message = block(CLIENT, "public var message: String {", "public var errorDescription")
@@ -155,20 +182,25 @@ class TheHostsValidationReachesTheSheet(unittest.TestCase):
 
 
 class ANewBotAppearsWithoutARefresh(unittest.TestCase):
-    """The create's own answer paints the row; nothing waits for a re-list."""
+    """The create's own answer paints the row; nothing waits for a re-list or a reader's pull."""
 
     def test_the_answer_is_adopted_into_the_published_list_and_route(self):
         body = flat(ADOPT)
-        self.assertIn("turnRoutes[row.id] = .harness", body)
-        self.assertIn("await botEvents?.rememberRoute(.harness, for: row.id)", body)
-        self.assertIn("bots = Self.mergeBots(engine: bots, harness: [row])", body)
-        self.assertIn("harnessRoster.append(row)", body)
+        self.assertIn("turnRoutes[id] = .harness", body)
+        self.assertIn("await botEvents?.rememberRoute(.harness, for: id)", body)
+        # The row is the host's own roster row for the bot it just wrote — one read in the same turn
+        # the sheet closes, so the list draws what the host stored, not a copy of the sheet's fields.
+        self.assertIn("await loadBots()", body)
+        self.assertNotIn("harnessRoster.append(", body, "the roster read is the row, not a guess")
         # …and it opens, so the first prompt has a conversation to go into and a subscribed stream.
-        self.assertIn("await selectBot(row.id)", body)
-        self.assertIn("await openNow(row.id)", body)
+        self.assertIn("await selectBot(id)", body)
+        self.assertIn("await openNow(id)", body)
 
     def test_add_bot_returns_the_id_the_host_made(self):
-        self.assertIn("return row.id", flat(CREATE_ON_HOST))
+        body = flat(CREATE_ON_HOST)
+        self.assertIn("let created = try await client.createBot(", body)
+        self.assertIn("await adoptHostBot(id: created)", body)
+        self.assertIn("return created", body)
 
     def test_the_pane_holds_no_private_copy_of_the_list(self):
         # Both shells draw `model.bots`, which is `@Published`, so the adopted row is on screen on the
@@ -300,8 +332,11 @@ class TheEngineOnlyVerbsAreNotOffered(unittest.TestCase):
         configure = block(MODEL, "public func configureDescription(botID: String",
                           "// MARK: Managing bots")
         body = flat(configure)
-        self.assertIn("if harnessOwns(botID), let events = botEvents {", body)
-        self.assertIn("try await events.editBot(botID, persona: .some(", body)
+        # The route, not the socket: `botEdit` is `.host` for a bot the daemon owns, and a persona is
+        # the binding's field — so the PATCH is the table's path and `profiles.configure` is not.
+        self.assertIn("if case .host = path(for: .botEdit, bot: botID) {", body)
+        self.assertIn("try await client.editBot(botID, persona: text, model: nil, driver: nil)", body)
+        self.assertIn("try await client.configureDescription(profile: botID, description: text)", body)
 
 
 if __name__ == "__main__":

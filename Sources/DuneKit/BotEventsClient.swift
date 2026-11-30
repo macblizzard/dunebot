@@ -896,21 +896,6 @@ public actor BotEventsClient {
         return (answer.data, answer.http)
     }
 
-    /// A write with a JSON body: the same bearer and timeout every other route uses, plus the
-    /// `Content-Type` a body needs. `POST /v1/bots` and `PATCH /v1/bots/{bot}` are the two callers.
-    private func send(_ method: HTTPVerb, url: URL,
-                      body: [String: Any]) async throws -> (Data, URLResponse) {
-        let endpoint = try await endpoint()
-        var request = URLRequest(url: url)
-        request.httpMethod = method.rawValue
-        request.timeoutInterval = timeout
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("Bearer \(endpoint.ticket)", forHTTPHeaderField: "Authorization")
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        return try await session.data(for: request)
-    }
-
     /// `JSONSerialization` writes `Any`, and a `JSONValue` has to become that. Numbers, strings and
     /// arrays keep their own shape — the caller's answer is passed through, never reshaped: the
     /// daemon reads the fields it knows and refuses a body that is not an object.
@@ -1250,7 +1235,7 @@ extension BotEventsClient {
         routes.removeValue(forKey: bot.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
-    // MARK: Creating, editing and deleting a bot on the host
+    // MARK: Deleting a bot on the host
 
     /// `/v1/bots/{bot}` — one bot's settings (the same shape the roster's rows and the create answer
     /// use: `{bot, harness, model, persona, …}`, `duned/src/bot_admin.rs`).
@@ -1259,70 +1244,17 @@ extension BotEventsClient {
             .appendingPathComponent(bot.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
-    /// `POST /v1/bots` — make a bot on a host that may have no engine at all.
-    ///
-    /// `name` is the only required field; `persona` is the sheet's description, `driver` the binding's
-    /// `harness` (the daemon accepts both spellings), and `model` the driver's model pin. Leaving the
-    /// driver out is a real answer — the host picks the first driver whose program it can execute —
-    /// which is why this is `String?` and not a defaulted string: an app must not invent a driver the
-    /// host cannot run.
-    ///
-    /// Throws `.hostRefused(status:detail:)` with the route's own sentence for a `409`/`422`, so the
-    /// sheet can print exactly what the host said.
-    @discardableResult
-    public func createBot(name: String, persona: String? = nil, driver: String? = nil,
-                          model: String? = nil) async throws -> HarnessBot {
-        let bot = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !bot.isEmpty else { throw BotEventsError.noBot }
-        var body: [String: Any] = ["name": bot]
-        if let persona = persona.flatMap(Self.nonEmpty) { body["persona"] = persona }
-        if let driver = driver.flatMap(Self.nonEmpty) { body["harness"] = driver }
-        if let model = model.flatMap(Self.nonEmpty) { body["model"] = model }
-        let endpoint = try await endpoint()
-        let row = try await lifecycle(.post,
-                                      url: Self.botsURL(base: endpoint.baseURL),
-                                      body: body,
-                                      ok: Set([200, 201]))
-        rememberRoute(.harness, for: bot)
-        return row
-    }
-
-    /// `PATCH /v1/bots/{bot}` — change a bot's persona, model or driver.
-    ///
-    /// Absent keys are left alone and an explicit `null` clears (`{"model": null}` returns the bot to
-    /// "the driver decides"), so each argument here is a tri-state: `nil` is "leave it", `.some(nil)`
-    /// is "clear it". The route refuses while a turn is running (`409`), which arrives as
-    /// `.hostRefused` and is worth showing: the edit really did not apply.
-    @discardableResult
-    public func editBot(_ bot: String, persona: String?? = nil, model: String?? = nil,
-                        driver: String? = nil) async throws -> HarnessBot {
-        let name = bot.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { throw BotEventsError.noBot }
-        var body: [String: Any] = [:]
-        switch persona {
-        case .some(.some(let text)): body["persona"] = text
-        case .some(.none): body["persona"] = NSNull()
-        case .none: break
-        }
-        switch model {
-        case .some(.some(let text)): body["model"] = text
-        case .some(.none): body["model"] = NSNull()
-        case .none: break
-        }
-        if let driver = driver.flatMap(Self.nonEmpty) { body["harness"] = driver }
-        let endpoint = try await endpoint()
-        let row = try await lifecycle(.patch,
-                                      url: Self.botURL(bot: name, base: endpoint.baseURL),
-                                      body: body,
-                                      ok: Set([200]))
-        return row
-    }
-
     /// `DELETE /v1/bots/{bot}` — remove the bot, its home and its history from the host.
     ///
     /// The route answers `200 {bot, deleted, home, messages_removed}` and `409` while the bot is
     /// answering a turn. The route is deliberately not reached for an engine profile: that has its own
     /// purge, with the archive.
+    ///
+    /// Create and edit are **not** here: they are the routing table's `botCreate`/`botEdit`, and the
+    /// client that owns them is `GatewayClient` → `BridgeBotSessionPointer.createBot`/`editBot`. This
+    /// file used to spell them a second time, with its own `Authorization` header, which is how a
+    /// spent `ws_ticket` became an API bearer (`Tests/test_device_credential_lifecycle.py`). One
+    /// route, one writer.
     public func deleteHostBot(_ bot: String) async throws {
         let name = bot.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { throw BotEventsError.noBot }
@@ -1337,25 +1269,6 @@ extension BotEventsClient {
             throw BotEventsError.hostRefused(status: http.statusCode,
                                              detail: Self.detail(from: data) ?? "")
         }
-    }
-
-    /// One lifecycle call: the request, the status the route promises, and the bot it answered with.
-    ///
-    /// The body is `[String: Any]` rather than a Codable mirror of `NewBot`/`BotEdit` on purpose: the
-    /// two routes take a handful of optional strings with different serde rules, and a second
-    /// definition of them in Swift is a second place for the two to drift.
-    private func lifecycle(_ method: HTTPVerb, url: URL, body: [String: Any],
-                           ok: Set<Int>) async throws -> HarnessBot {
-        let (data, response) = try await send(method, url: url, body: body)
-        guard let http = response as? HTTPURLResponse else { throw BotEventsError.notHTTP }
-        guard ok.contains(http.statusCode) else {
-            throw BotEventsError.hostRefused(status: http.statusCode,
-                                             detail: Self.detail(from: data) ?? "")
-        }
-        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let row = Self.harnessBot(object)
-        else { throw BotEventsError.malformedResponse }
-        return row
     }
 
     // MARK: Transcript
