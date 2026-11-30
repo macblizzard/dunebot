@@ -556,3 +556,136 @@ async fn a_next_that_leaves_the_app_is_not_followed_after_signing_in() {
     assert_eq!(response.headers()["location"], "/app/bots");
     std::fs::remove_dir_all(&dir).ok();
 }
+
+// ---------------------------------------------------------------------------------------------
+// Layout: the shapes the owner asked for, pinned so a later change cannot quietly undo them.
+// ---------------------------------------------------------------------------------------------
+
+/// The anchor tag that owns `href="<path>"`, so a test can ask what classes it carries without
+/// depending on attribute order.
+fn anchor_for(path: &str, body: &str) -> String {
+    let href = format!("href=\"{path}\"");
+    let start = body.find(&href).unwrap_or_else(|| panic!("no link to {path} on the page"));
+    let open = body[..start].rfind('<').expect("tag start");
+    let close = start + body[start..].find('>').expect("tag end");
+    body[open..close].to_string()
+}
+
+/// The composer parses as one row: the shelf control, the field and Send sit inside the same
+/// `.composer-row` inside the form that posts the message, and nothing else is in it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_composer_is_one_row_and_the_shelf_control_lives_inside_it() {
+    let (mut browser, web, app, dir) = boot("composer-row").await;
+    seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
+    web.shelf.add("aria", "note.txt", "text/plain", b"notes").expect("shelf");
+    browser.sign_in_with_code(&app).await;
+
+    let body = browser.get("/app/bots/aria").send().await.expect("page").text().await.expect("body");
+
+    let form_start = body.find("id=\"composer\"").expect("the composer form");
+    let form_open = body[..form_start].rfind("<form").expect("form open");
+    let form_close = form_start + body[form_start..].find("</form>").expect("the form closes");
+    let form = &body[form_open..form_close];
+    assert!(form.contains("action=\"/app/bots/aria/send\""), "the composer posts the message: {form}");
+    assert!(form.contains("name=\"text\""), "the composer owns the field: {form}");
+    assert!(form.contains("Attachments"), "the shelf control is inside the composer form");
+    assert!(form.contains("class=\"attach\""), "the shelf control is a quiet control, not a header button");
+
+    let row_start = form.find("class=\"composer-row\"").expect("one row");
+    let row = &form[row_start..];
+    let field = row.find("name=\"text\"").expect("the field is in the row");
+    let attach = row.find("class=\"attach\"").expect("the shelf control is in the row");
+    let send = row.find("type=\"submit\"").expect("Send is in the row");
+    assert!(attach < field && field < send, "shelf, field and Send are one row: {row}");
+
+    // The header no longer carries a filled Attachments button: that was the thing being moved.
+    let header_start = body.find("class=\"topbar\"").expect("a chat header");
+    let header = &body[header_start..body[header_start..].find("</header>").expect("header ends") + header_start];
+    assert!(!header.contains("Attachments"), "Attachments left the chat header: {header}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Both destinations are tabs, in one place on every page, and exactly the current one is filled.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_two_destinations_are_tabs_and_the_current_one_is_marked() {
+    let (mut browser, _web, app, dir) = boot("tabs").await;
+    seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
+    browser.sign_in_with_code(&app).await;
+
+    let bots = browser.get("/app/bots").send().await.expect("page").text().await.expect("body");
+    let bots_tab = anchor_for("/app/bots", &bots);
+    let cards_tab = anchor_for("/app/cards", &bots);
+    assert!(bots.contains("class=\"tabs\""), "the tabs are one control, not two loose words");
+    assert!(bots_tab.contains("tab active"), "All bots is the current tab on the bot list: {bots_tab}");
+    assert!(bots_tab.contains("aria-current=\"page\""), "{bots_tab}");
+    assert!(!cards_tab.contains("active"), "Requests is not filled on the bot list: {cards_tab}");
+    assert!(bots.contains("class=\"signout\""), "signing out is a quiet secondary action");
+
+    // The same control, the same place, with the other tab filled.
+    let conversation = browser.get("/app/bots/aria").send().await.expect("page").text().await.expect("body");
+    assert!(anchor_for("/app/bots", &conversation).contains("tab active"), "a conversation is still Bots");
+
+    let cards = browser.get("/app/cards").send().await.expect("page").text().await.expect("body");
+    assert!(anchor_for("/app/cards", &cards).contains("tab active"), "Requests is the current tab there");
+    assert!(!anchor_for("/app/bots", &cards).contains("active"), "All bots is quiet on Requests");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A failed turn is drawn as a failure row with its detail folded away, never as a message.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_failed_turn_is_a_failure_row_and_not_a_bubble() {
+    let (mut browser, web, app, dir) = boot("failure-row").await;
+    seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
+    browser.sign_in_with_code(&app).await;
+    web.transcript
+        .append("aria", "error", "the harness exited with status 3", None, vec![])
+        .expect("append");
+
+    let body = browser.get("/app/bots/aria").send().await.expect("page").text().await.expect("body");
+    assert!(body.contains("class=\"failure\""), "an error gets its own class: {body}");
+    assert!(body.contains("role=\"alert\""), "a failure announces itself");
+    assert!(body.contains("Turn failed"), "the row says what happened");
+    assert!(body.contains("<details"), "the reason is behind a fold");
+    assert!(body.contains("<summary>details</summary>"));
+    assert!(body.contains("the harness exited with status 3"), "the detail is kept, just folded");
+    assert!(!body.contains("class=\"msg error\""), "a failure must not be styled as a message");
+    no_duplicate_attributes("/app/bots/aria", &body);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Every timestamp carries the stored value, so the browser can show local time and nothing the
+/// host recorded is lost.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_timestamp_carries_its_stored_value_for_the_browser_to_localise() {
+    let (mut browser, web, app, dir) = boot("stamps").await;
+    seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
+    browser.sign_in_with_code(&app).await;
+    let message = web.transcript.append("aria", "user", "hello there", None, vec![]).expect("append");
+    web.shelf.add("aria", "note.txt", "text/plain", b"notes").expect("shelf");
+
+    let epoch = message.at.floor() as i64;
+    let body = browser.get("/app/bots/aria").send().await.expect("page").text().await.expect("body");
+    assert!(body.contains("<time class=\"stamp\""), "a stamp is a machine-readable time element");
+    assert!(body.contains(&format!("data-at=\"{epoch}\"")), "the stored epoch is on the element");
+    assert!(body.contains("datetime=\""), "ISO 8601 is there for a machine");
+    assert!(body.contains(" UTC</time>"), "before script runs the text is honest about its zone");
+
+    // The page's own script is what turns that into the reader's clock: no inline script, because
+    // the CSP is `script-src 'self'`.
+    assert!(assets::JS.contains("time[data-at]"), "the script finds the stamps");
+    assert!(assets::JS.contains("toLocaleString"), "the script renders them in the local zone");
+    assert!(assets::JS.contains("chat-body"), "the script scrolls the transcript, not the page");
+
+    // The attachment table carries the same shape.
+    let shelf_page = browser
+        .get("/app/bots/aria/attachments")
+        .send()
+        .await
+        .expect("page")
+        .text()
+        .await
+        .expect("body");
+    assert!(shelf_page.contains("<time class=\"stamp\""), "the shelf stamps localise too");
+    std::fs::remove_dir_all(&dir).ok();
+}
+

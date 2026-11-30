@@ -1,11 +1,19 @@
 /* The web app's whole stylesheet. Served by `duned` from `/app/assets/app.css`; no CDN, no second
    stylesheet pulled in, no web font. Type falls back to the system UI face, which is the face the
-   apps' Inter resolves to when
-   it is not installed, and mono to the platform's mono — a font file would be 100+ KB to add nothing
-   a phone cannot already draw.
+   apps' Inter resolves to when it is not installed, and mono to the platform's mono — a font file
+   would be 100+ KB to add nothing a phone cannot already draw.
 
    Colour tokens are the brand's, copied from `docs/brand/tokens.css` (the same values as
-   `docs/brand/tokens.json`). Nothing here invents a colour. */
+   `docs/brand/tokens.json`). Nothing here invents a colour.
+
+   One derived token, `--db-quiet`: brand `sandDeep` (#B87A44), used for every secondary label.
+   `mute` (#8C7A63) measures 4.58:1 on night and 4.43:1 on surface — under the 4.9:1 the brand
+   guide claims for it, and thin at 12 px. sandDeep is 5.32:1 on night and 5.15:1 on surface, so
+   labels, column headers and the passive controls clear the bar without leaving the palette.
+   A second, `--db-soft`: cream at 72 %, which lands on #B3B1AF — 8.9:1 on night, 8.7:1 on surface
+   — for the text a reader actually scans in passing (sender, timestamp, harness). Quiet text never
+   sits on `dusk` (sandDeep there is 4.30:1); the tab strip that needs one uses night with a
+   hairline instead. */
 
 :root {
   --db-night: #0B1020;
@@ -20,8 +28,12 @@
   --db-cream: #F5EFE6;
   --db-mute: #8C7A63;
   --db-blocked: #C0392B;
+  --db-quiet: var(--db-sandDeep);
+  /* cream at 72 %: the scan-in-passing tier, 8.9:1 on night and 8.7:1 on surface. */
+  --db-soft: rgba(245, 239, 230, 0.72);
 
   --radius: 14px;
+  --control: 44px;
   --rail: 264px;
   --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
   color-scheme: dark;
@@ -43,16 +55,28 @@ body {
 
 a { color: var(--db-sand); text-decoration: none; }
 a:hover { color: var(--db-sandLight); }
+a:focus-visible, button:focus-visible, summary:focus-visible {
+  outline: 2px solid rgba(224, 122, 63, 0.55); outline-offset: 2px;
+}
 
-code, .mono, .meta { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace; }
-.meta { color: var(--db-mute); font-size: 12px; }
+code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace; }
+.meta {
+  color: var(--db-quiet); font-size: 12px;
+  font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace;
+}
+/* A stamp is a `<time>` with the stored epoch on it; the script rewrites the text, UTC to local. */
+.stamp { color: var(--db-soft); font-size: 12px; font-variant-numeric: tabular-nums; }
 
 /* ---- shell ---------------------------------------------------------------- */
 
+/* One frame, the height of the viewport: the rail and the page chrome stay put and only the region
+   marked as a scroller moves. Nothing is `sticky`, so no transcript can push the composer off the
+   bottom of a phone. */
 .shell {
   display: grid;
-  grid-template-columns: var(--rail) 1fr;
-  min-height: 100dvh;
+  grid-template-columns: var(--rail) minmax(0, 1fr);
+  height: 100dvh;
+  overflow: hidden;
 }
 
 .rail {
@@ -69,83 +93,195 @@ code, .mono, .meta { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono"
   gap: 10px;
   padding: 16px 16px 12px;
   border-bottom: 1px solid var(--db-dusk);
+  flex: none;
 }
 .brandrow img { width: 30px; height: 30px; border-radius: 8px; display: block; }
 .brandrow .word { font-weight: 600; letter-spacing: -0.02em; }
 .brandrow .host { margin-left: auto; }
 
-.bots { list-style: none; margin: 0; padding: 8px; overflow-y: auto; flex: 1; }
+.bots { list-style: none; margin: 0; padding: 8px; overflow-y: auto; flex: 1 1 auto; min-height: 0; }
 .bots a {
   display: flex; align-items: center; gap: 10px;
   padding: 10px 12px; border-radius: 10px; color: var(--db-cream);
 }
 .bots a:hover { background: rgba(227, 183, 127, 0.08); }
-.bots a[aria-current="page"] { background: rgba(227, 183, 127, 0.14); }
+.bots a.active, .bots a[aria-current="page"] { background: rgba(227, 183, 127, 0.14); }
 .bots .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bots .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--db-mute); flex: none; }
 .bots .dot.live { background: var(--db-emberHot); }
 
 .railfoot {
   border-top: 1px solid var(--db-dusk);
-  padding: 10px 12px;
-  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 10px;
+  display: flex; flex-direction: column; gap: 6px;
+  flex: none;
 }
-.railfoot .meta { flex: 1; }
+.railfoot form { margin: 0; }
 
-.main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+/* The two ways through the app, as a segmented control rather than two loose words: the section
+   you are in is filled, the other is quiet. */
+.tabs {
+  display: flex; gap: 4px;
+  padding: 3px;
+  background: var(--db-night);
+  border: 1px solid var(--db-dusk);
+  border-radius: 11px;
+}
+.tab {
+  flex: 1 1 0; text-align: center;
+  padding: 7px 6px;
+  border-radius: 8px;
+  font-size: 13px; font-weight: 500;
+  color: var(--db-cream); opacity: 0.7;
+  transition: color 0.18s var(--ease), background 0.18s var(--ease), opacity 0.18s var(--ease);
+}
+.tab:hover { opacity: 1; }
+.tab.active, .tab[aria-current="page"] {
+  background: rgba(227, 183, 127, 0.14);
+  color: var(--db-cream); opacity: 1;
+  box-shadow: inset 0 0 0 1px rgba(227, 183, 127, 0.30);
+}
+
+/* Signing out is not a third destination. It is a text button under the tabs. */
+.signout {
+  align-self: flex-start;
+  background: none; border: 0; padding: 4px 2px;
+  color: var(--db-cream); opacity: 0.62;
+  font: inherit; font-size: 12px; font-weight: 500;
+  cursor: pointer;
+}
+.signout:hover { background: none; opacity: 1; color: var(--db-cream); text-decoration: underline; }
+
+.main {
+  display: flex; flex-direction: column;
+  min-width: 0; min-height: 0;
+  overflow: hidden;
+}
 
 .topbar {
-  display: flex; align-items: center; gap: 12px;
-  padding: 14px 20px;
+  display: flex; align-items: center; gap: 10px;
+  padding: 12px 20px;
   border-bottom: 1px solid var(--db-dusk);
-  position: sticky; top: 0; z-index: 5;
-  background: rgba(11, 16, 32, 0.92);
-  backdrop-filter: blur(8px);
+  background: var(--db-night);
+  flex: none;
 }
 .topbar h1 { font-size: 17px; margin: 0; font-weight: 600; letter-spacing: -0.01em; }
 .topbar .spacer { flex: 1; }
 
-.page { padding: 20px; max-width: 860px; width: 100%; margin: 0 auto; }
+/* A bot's harness is a fact beside its name, not a second title. */
+.pill {
+  display: inline-flex; align-items: center;
+  padding: 2px 9px;
+  border: 1px solid var(--db-dusk);
+  border-radius: 999px;
+  background: var(--db-surface);
+  color: var(--db-soft);
+  font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace;
+  font-size: 12px; line-height: 1.6;
+}
+
+.page {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto;
+  padding: 20px;
+  width: 100%; max-width: 860px; margin: 0 auto;
+}
 
 /* ---- conversation --------------------------------------------------------- */
 
-.thread { padding: 20px 20px 8px; max-width: 860px; width: 100%; margin: 0 auto; }
+/* The transcript is the scroller; the header and the composer are its fixed ends. The gutter is
+   reserved on both sides so a scrollbar cannot shift the message column away from the composer
+   below it. */
+.chat-body {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  scrollbar-gutter: stable both-edges;
+}
 
-.msg { margin: 0 0 18px; display: flex; flex-direction: column; gap: 6px; }
-.msg .who { font-size: 12px; color: var(--db-mute); }
+.chat-inner { max-width: 860px; margin: 0 auto; padding: 16px 20px 8px; }
+
+.thread { display: flex; flex-direction: column; }
+
+.msg { margin: 0 0 14px; display: flex; flex-direction: column; gap: 4px; }
+.msg .who {
+  display: flex; align-items: baseline; gap: 8px;
+  font-size: 12px; color: var(--db-soft);
+}
+.msg .stamp { color: var(--db-soft); font-variant-numeric: tabular-nums; }
 .msg .bubble {
   white-space: pre-wrap; overflow-wrap: anywhere;
-  padding: 12px 14px; border-radius: var(--radius);
+  max-width: 78ch;
+  padding: 11px 14px; border-radius: var(--radius);
   background: var(--db-surface);
   border: 1px solid var(--db-dusk);
 }
 .msg.user { align-items: flex-end; }
 .msg.user .bubble { background: rgba(227, 183, 127, 0.12); border-color: rgba(227, 183, 127, 0.28); }
-.msg.error .bubble { border-color: var(--db-blocked); color: #F0B8B0; }
 .msg .chips { display: flex; gap: 6px; flex-wrap: wrap; }
 
 .stream .bubble::after { content: "▍"; color: var(--db-ember); animation: blink 1.1s steps(2, start) infinite; }
 .stream .bubble:not(:empty)::after { margin-left: 2px; }
 @keyframes blink { to { visibility: hidden; } }
 
-.older { display: flex; justify-content: center; padding: 4px 0 18px; }
+/* A turn that failed is not something the bot said. It is a rule down the page, a label, and the
+   reason folded away until somebody wants it. */
+.failure {
+  margin: 0 0 14px;
+  padding: 9px 12px 9px 14px;
+  border-left: 3px solid var(--db-ember);
+  background: rgba(224, 122, 63, 0.07);
+  border-radius: 0 10px 10px 0;
+}
+.failure-head { display: flex; align-items: baseline; gap: 10px; }
+.failure-label { color: var(--db-ember); font-size: 13px; font-weight: 600; }
+.failure .stamp { color: var(--db-soft); font-size: 12px; }
+.failure details { margin-top: 4px; }
+.failure summary { cursor: pointer; font-size: 12px; color: var(--db-soft); }
+.failure summary:hover { color: var(--db-cream); }
+.failure pre {
+  margin: 8px 0 0;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+  font-size: 12px; line-height: 1.55;
+  color: var(--db-cream);
+}
+
+.older { display: flex; justify-content: center; padding: 0 0 14px; }
 
 /* ---- composer ------------------------------------------------------------- */
 
 .composer {
   border-top: 1px solid var(--db-dusk);
   background: var(--db-night);
-  padding: 12px 20px 18px;
-  position: sticky; bottom: 0;
+  padding: 10px 20px 14px;
+  flex: none;
 }
-.composer form { max-width: 860px; margin: 0 auto; display: flex; gap: 10px; align-items: flex-end; }
-textarea {
-  flex: 1; resize: none; min-height: 48px; max-height: 40vh;
+.composer form { display: block; max-width: 860px; margin: 0 auto; }
+.composer-row { display: flex; align-items: flex-end; gap: 8px; }
+
+.composer-row textarea {
+  flex: 1 1 auto; min-width: 0;
+  height: var(--control); min-height: var(--control); max-height: 40vh;
+  resize: none; overflow-y: hidden;
   background: var(--db-surface); color: var(--db-cream);
   border: 1px solid var(--db-dusk); border-radius: 12px;
-  padding: 12px 14px; font: inherit;
+  /* 10 + 22 + 10 + 2 border = 44: one line of text sits centred in the control, placeholder
+     included, and the box grows by whole lines from there. */
+  padding: 10px 13px; line-height: 22px;
+  font: inherit;
 }
-textarea:focus, input:focus { outline: 2px solid rgba(224, 122, 63, 0.55); outline-offset: 1px; }
+.composer-row textarea::placeholder { color: var(--db-quiet); }
+.composer-row textarea:focus, input:focus { outline: 2px solid rgba(224, 122, 63, 0.55); outline-offset: 1px; }
+
+/* Attachments belong to the composer, not the header: a quiet square control on the same row. */
+.attach {
+  flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: var(--control); height: var(--control);
+  border: 1px solid var(--db-dusk); border-radius: 12px;
+  color: var(--db-quiet);
+  font-size: 17px; line-height: 1;
+  transition: color 0.18s var(--ease), border-color 0.18s var(--ease);
+}
+.attach:hover { color: var(--db-sand); border-color: var(--db-sand); }
+.attach .clip { width: 18px; height: 18px; display: block; pointer-events: none; }
 
 button, .button {
   background: var(--db-ember); color: #241005;
@@ -159,6 +295,21 @@ button[disabled] { background: var(--db-dusk); color: var(--db-mute); cursor: no
 button.ghost { background: transparent; color: var(--db-sand); border: 1px solid var(--db-dusk); }
 button.ghost:hover { border-color: var(--db-sand); }
 button.danger { background: transparent; color: var(--db-blocked); border: 1px solid var(--db-blocked); }
+
+/* Send is the height of the row, so the single-line composer is one clean line. */
+.composer-row button[type="submit"] {
+  flex: none;
+  height: var(--control); padding: 0 20px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 12px;
+}
+
+/* The shelf, when a bot has one, unfolds under the row rather than in front of it. */
+.shelf { margin: 8px 0 0; }
+.shelf summary { cursor: pointer; color: var(--db-quiet); font-size: 12px; }
+.shelf summary:hover { color: var(--db-cream); }
+.shelf .chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 0 0; }
+.shelf .chips label { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--db-quiet); }
 
 /* ---- cards, forms, notices ------------------------------------------------ */
 
@@ -174,12 +325,13 @@ button.danger { background: transparent; color: var(--db-blocked); border: 1px s
 .card .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 
 label.field { display: block; margin: 0 0 10px; }
-label.field span { display: block; font-size: 13px; color: var(--db-mute); margin-bottom: 4px; }
+label.field span { display: block; font-size: 13px; color: var(--db-quiet); margin-bottom: 4px; }
 input[type="text"], input[type="password"], input[type="url"] {
   width: 100%; padding: 11px 12px; font: inherit;
   background: var(--db-night); color: var(--db-cream);
   border: 1px solid var(--db-dusk); border-radius: 10px;
 }
+input[type="text"]::placeholder, input[type="password"]::placeholder { color: var(--db-quiet); }
 input[type="file"] { color: var(--db-cream); }
 
 .notice {
@@ -189,17 +341,17 @@ input[type="file"] { color: var(--db-cream); }
 }
 .notice.bad { border-left-color: var(--db-blocked); background: rgba(192, 57, 43, 0.1); }
 
-.empty { color: var(--db-mute); text-align: center; padding: 48px 20px; }
+.empty { color: var(--db-quiet); text-align: center; padding: 32px 16px; }
 
 .title { font-size: 20px; margin: 0 0 6px; }
 .pad { padding: 8px 12px; display: block; }
 .inline { margin: 0; }
 button.small { padding: 6px 10px; }
-.bots a.navlink.active { background: rgba(227, 183, 127, 0.16); }
 
 table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid var(--db-dusk); vertical-align: top; }
-th { color: var(--db-mute); font-weight: 500; font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; }
+th { color: var(--db-quiet); font-weight: 500; font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; }
+td.meta { color: var(--db-quiet); }
 
 /* ---- login ---------------------------------------------------------------- */
 
@@ -212,14 +364,24 @@ th { color: var(--db-mute); font-weight: 500; font-size: 12px; text-transform: u
 /* ---- phone ---------------------------------------------------------------- */
 
 @media (max-width: 760px) {
-  .shell { grid-template-columns: 1fr; }
+  .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .rail { border-right: 0; border-bottom: 1px solid var(--db-dusk); }
-  .bots { display: flex; gap: 6px; overflow-x: auto; padding: 8px 10px; }
+  .brandrow { padding: 9px 12px 8px; }
+  .brandrow img { width: 26px; height: 26px; border-radius: 7px; }
+  .bots { display: flex; gap: 6px; overflow-x: auto; padding: 6px 10px; flex: none; }
   .bots li { flex: none; }
-  .bots a { padding: 8px 10px; background: var(--db-surface); border: 1px solid var(--db-dusk); }
-  .railfoot { padding: 8px 10px; }
-  .topbar, .page, .thread, .composer { padding-left: 14px; padding-right: 14px; }
-  .composer { padding-bottom: max(14px, env(safe-area-inset-bottom)); }
+  .bots a { padding: 7px 10px; background: var(--db-surface); border: 1px solid var(--db-dusk); }
+  .bots a.active, .bots a[aria-current="page"] {
+    background: rgba(227, 183, 127, 0.16);
+    border-color: rgba(227, 183, 127, 0.45);
+  }
+  .railfoot { flex-direction: row; align-items: center; gap: 10px; padding: 6px 10px 8px; }
+  .tabs { flex: 1 1 auto; }
+  .signout { align-self: center; white-space: nowrap; }
+  .topbar { padding: 9px 14px; }
+  .chat-inner, .page { padding-left: 14px; padding-right: 14px; }
+  .chat-inner { padding-top: 12px; }
+  .composer { padding-left: 14px; padding-right: 14px; padding-bottom: max(12px, env(safe-area-inset-bottom)); }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -619,11 +619,11 @@ async fn bot_list(State(web): State<Arc<Web>>, headers: HeaderMap) -> Response {
         &session,
         "Bots",
         None,
+        Section::Bots,
         html! {
             div class="topbar" {
                 h1 { "Bots" }
                 span class="spacer" {}
-                a class="button ghost" href="/app/cards" { "Requests" }
             }
             div class="page" {
                 @if rows.is_empty() {
@@ -697,86 +697,119 @@ async fn conversation(
         &session,
         &bot,
         Some(&bot),
+        Section::Bots,
         html! {
-            div class="topbar" {
+            // One title, and the harness as a quiet fact beside it. Nothing is said twice.
+            header class="topbar" {
                 h1 { (bot) }
-                span class="meta" { (row.harness) }
+                span class="pill" title="harness" { (row.harness) }
                 span class="spacer" {}
-                a class="button ghost" href={ "/app/bots/" (bot) "/attachments" } {
-                    "Attachments" @if !attachment_rows.is_empty() { " (" (attachment_rows.len()) ")" }
-                }
             }
-            div class="page" {
-                @if let Some(problem) = &row.problem {
-                    div class="notice bad" { (problem) }
-                }
-            }
-            div id="approvals" {
-                @for (key, title, kind, options) in &approvals {
-                    (approval_markup(&session, &bot, key, title, kind, options))
-                }
-            }
-            div class="thread" id="thread" data-bot=(bot) data-turn=(active.as_ref().map(|t| t.id.clone()).unwrap_or_default()) {
-                @if page.older_before.is_some() {
-                    div class="older" {
-                        a href={ "/app/bots/" (bot) "?before=" (page.older_before.unwrap()) } { "Older messages" }
+            // The transcript scrolls inside this region and nothing else does, so a long
+            // conversation never moves the composer.
+            div class="chat-body" id="chat-body" {
+                div class="chat-inner" {
+                    @if let Some(problem) = &row.problem {
+                        div class="notice bad" { (problem) }
+                    }
+                    div id="approvals" {
+                        @for (key, title, kind, options) in &approvals {
+                            (approval_markup(&session, &bot, key, title, kind, options))
+                        }
+                    }
+                    div class="thread" id="thread" data-bot=(bot) data-turn=(active.as_ref().map(|t| t.id.clone()).unwrap_or_default()) {
+                        @if page.older_before.is_some() {
+                            div class="older" {
+                                a href={ "/app/bots/" (bot) "?before=" (page.older_before.unwrap()) } { "Older messages" }
+                            }
+                        }
+                        @if page.items.is_empty() {
+                            div class="empty" { p { "No messages yet. Say something." } }
+                        }
+                        @for message in &page.items {
+                            (message_markup(&bot, message))
+                        }
+                        @if active.is_some() {
+                            div class="msg assistant stream" id="stream" {
+                                div class="who" { "Answering…" }
+                                div class="bubble" id="stream-bubble" {}
+                            }
+                        }
                     }
                 }
-                @if page.items.is_empty() {
-                    div class="empty" { p { "No messages yet. Say something." } }
-                }
-                @for message in &page.items {
-                    (message_markup(&bot, message))
-                }
-                @if active.is_some() {
-                    div class="msg assistant stream" id="stream" {
-                        div class="who" { (bot) " · answering" }
-                        div class="bubble" id="stream-bubble" {}
-                    }
-                }
             }
-            div class="composer" {
-                @if active.is_some() {
-                    form method="post" action={ "/app/bots/" (bot) "/send" } {
-                        input type="hidden" name="_csrf" value=(session.csrf);
-                        textarea name="text" placeholder="Wait for the current answer to finish…" disabled {}
-                        button type="submit" disabled { "Send" }
+            (composer_markup(&session, &bot, active.is_some(), &attachment_rows))
+        },
+    ))
+    .into_response()
+}
+
+/// The paperclip beside the composer. Inline because the app ships no icon font and the CSP allows
+/// no second origin; `currentColor` keeps it in the control's own colour.
+const CLIP: &str = r#"<svg class="clip" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.4 11.1l-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"/></svg>"#;
+
+/// The composer: one row, one baseline. The shelf control is part of the form and the send button
+/// is the height of the row, so nothing sits above or below the line the message is typed on.
+fn composer_markup(session: &Session, bot: &str, busy: bool, shelf: &[store::Attachment]) -> Markup {
+    html! {
+        div class="composer" {
+            form method="post" action={ "/app/bots/" (bot) "/send" } id="composer" class="composer-form" {
+                input type="hidden" name="_csrf" value=(session.csrf);
+                div class="composer-row" {
+                    a class="attach" href={ "/app/bots/" (bot) "/attachments" }
+                      aria-label=(if shelf.is_empty() { "Attachments".to_string() } else { format!("Attachments, {}", shelf.len()) })
+                      title=(if shelf.is_empty() { "Attachments".to_string() } else { format!("Attachments ({})", shelf.len()) }) {
+                        (maud::PreEscaped(CLIP))
                     }
-                } @else {
-                    form method="post" action={ "/app/bots/" (bot) "/send" } id="composer" {
-                        input type="hidden" name="_csrf" value=(session.csrf);
-                        textarea name="text" placeholder=(format!("Message {bot}…")) required autofocus {}
-                        button type="submit" { "Send" }
+                    @if busy {
+                        textarea name="text" rows="1" placeholder="Wait for the current answer to finish…" disabled {}
+                    } @else {
+                        textarea name="text" rows="1" placeholder=(format!("Message {bot}…")) required autofocus {}
                     }
+                    button type="submit" disabled[busy] { "Send" }
                 }
-                @if !attachment_rows.is_empty() {
-                    details {
-                        summary class="meta" { "Attach from this bot's shelf" }
+                @if !shelf.is_empty() {
+                    details class="shelf" {
+                        summary { "Attach from this bot's shelf" }
                         div class="chips" {
-                            @for a in attachment_rows.iter().take(12) {
-                                label class="meta" {
-                                    input type="checkbox" name={ "attach_" (a.id) } form="composer";
-                                    " " (a.name)
+                            @for a in shelf.iter().take(12) {
+                                label {
+                                    input type="checkbox" name={ "attach_" (a.id) };
+                                    (a.name)
                                 }
                             }
                         }
                     }
                 }
             }
-        },
-    ))
-    .into_response()
+        }
+    }
 }
 
 fn message_markup(bot: &str, message: &Message) -> Markup {
-    let who = match message.role.as_str() {
-        "user" => "you".to_string(),
-        "error" => "error".to_string(),
-        _ => bot.to_string(),
-    };
+    // A failed turn is the run failing, not the bot talking. It gets a rule and a fold, never a
+    // bubble: a reader must be able to tell "the bot said this" from "the turn stopped".
+    if message.role == "error" {
+        return html! {
+            div class="failure" role="alert" {
+                div class="failure-head" {
+                    span class="failure-label" { "Turn failed" }
+                    (stamp_markup(message.at))
+                }
+                details {
+                    summary { "details" }
+                    pre class="mono" { (message.text) }
+                }
+            }
+        };
+    }
+    let who = if message.role == "user" { "you" } else { bot };
     html! {
         div class={ "msg " (message.role) } {
-            div class="who" { (who) " · " (stamp(message.at)) }
+            div class="who" {
+                span { (who) }
+                (stamp_markup(message.at))
+            }
             div class="bubble" { (message.text) }
             @if !message.attachments.is_empty() {
                 div class="chips" {
@@ -1007,6 +1040,7 @@ async fn attachments_page(State(web): State<Arc<Web>>, Path(bot): Path<String>, 
         &session,
         &format!("{bot} attachments"),
         Some(&bot),
+        Section::Bots,
         html! {
             div class="topbar" {
                 a class="button ghost" href={ "/app/bots/" (bot) } { "Conversation" }
@@ -1038,7 +1072,7 @@ async fn attachments_page(State(web): State<Arc<Web>>, Path(bot): Path<String>, 
                                         div class="meta" { (a.mime) }
                                     }
                                     td class="meta" { (human_bytes(a.bytes)) }
-                                    td class="meta" { (stamp(a.at)) }
+                                    td { (stamp_markup(a.at)) }
                                     td { a class="meta" href={ "/app/bots/" (bot) "/attachments/" (a.id) } { "Download" } }
                                 }
                             }
@@ -1169,6 +1203,7 @@ async fn cards_page(State(web): State<Arc<Web>>, headers: HeaderMap) -> Response
         &session,
         "Requests",
         None,
+        Section::Requests,
         html! {
             div class="topbar" { h1 { "Requests" } }
             div class="page" {
@@ -1337,8 +1372,18 @@ async fn asset(Path(file): Path<String>) -> Response {
 // Pages
 // ---------------------------------------------------------------------------------------------
 
-fn nav(web: &Web, session: &Session, active: Option<&str>) -> Markup {
+/// Which of the two tabs is the current one. Passed by the handler, never guessed from a URL, so a
+/// page cannot light the wrong tab.
+#[derive(Clone, Copy, PartialEq)]
+enum Section {
+    Bots,
+    Requests,
+}
+
+fn nav(web: &Web, session: &Session, active: Option<&str>, section: Section) -> Markup {
     let rows = bots(web);
+    let bots_tab = if section == Section::Bots { "tab active" } else { "tab" };
+    let cards_tab = if section == Section::Requests { "tab active" } else { "tab" };
     html! {
         aside class="rail" {
             div class="brandrow" {
@@ -1350,7 +1395,8 @@ fn nav(web: &Web, session: &Session, active: Option<&str>) -> Markup {
                 @for row in &rows {
                     li {
                         a href={ "/app/bots/" (row.id) }
-                          class=(if active == Some(row.id.as_str()) { "navlink active" } else { "navlink" }) {
+                          class=(if active == Some(row.id.as_str()) { "navlink active" } else { "navlink" })
+                          aria-current=(if active == Some(row.id.as_str()) { "page" } else { "false" }) {
                             span class=(if row.live { "dot live" } else { "dot" }) {}
                             span class="name" { (row.id) }
                         }
@@ -1361,11 +1407,17 @@ fn nav(web: &Web, session: &Session, active: Option<&str>) -> Markup {
                 }
             }
             div class="railfoot" {
-                a class="meta" href="/app/bots" { "All bots" }
-                a class="meta" href="/app/cards" { "Requests" }
+                // Two destinations, drawn as tabs so the current one is obvious at a glance.
+                nav class="tabs" aria-label="Sections" {
+                    a href="/app/bots" class=(bots_tab)
+                      aria-current=(if section == Section::Bots { "page" } else { "false" }) { "All bots" }
+                    a href="/app/cards" class=(cards_tab)
+                      aria-current=(if section == Section::Requests { "page" } else { "false" }) { "Requests" }
+                }
+                // Signing out ends the session; it is not a third place to be.
                 form method="post" action="/app/logout" class="inline" {
                     input type="hidden" name="_csrf" value=(session.csrf);
-                    button type="submit" class="ghost small" { "Sign out" }
+                    button type="submit" class="signout" { "Sign out" }
                 }
             }
         }
@@ -1377,20 +1429,46 @@ fn truncate(value: &str, len: usize) -> String {
 }
 
 /// `YYYY-MM-DD HH:MM` in UTC, from the epoch seconds a record stores. Hand-rolled for the same
-/// reason the QR is: a date-formatting crate is a dependency for arithmetic that fits in twenty lines.
+/// reason the QR is: a date-formatting crate is a dependency for arithmetic that fits in twenty
+/// lines.
 pub fn stamp(at: f64) -> String {
+    match broken_down(at) {
+        Some((year, month, day, hour, minute, _)) => {
+            format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}")
+        }
+        None => "—".to_string(),
+    }
+}
+
+/// A stamp as the page carries it: the server's UTC reading, plus `data-at` (the stored epoch
+/// seconds) and `datetime` (the same value in ISO 8601) so the script can rewrite the visible text
+/// in the reader's own zone without losing what the record actually says. With script off, or
+/// before it runs, the text says UTC and is telling the truth.
+fn stamp_markup(at: f64) -> Markup {
+    match broken_down(at) {
+        Some((year, month, day, hour, minute, second)) => {
+            let iso = format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z");
+            html! {
+                time class="stamp" datetime=(iso) data-at=(format!("{}", at.floor() as i64)) {
+                    (stamp(at)) " UTC"
+                }
+            }
+        }
+        None => html! { span class="stamp" { "—" } },
+    }
+}
+
+/// `(year, month, day, hour, minute, second)` in UTC for an epoch reading, or `None` for the zero
+/// a record carries when it was never stamped.
+fn broken_down(at: f64) -> Option<(i64, u32, u32, i64, i64, i64)> {
     if at <= 0.0 {
-        return "—".to_string();
+        return None;
     }
     let seconds = at.floor() as i64;
     let days = seconds.div_euclid(86_400);
     let rem = seconds.rem_euclid(86_400);
     let (year, month, day) = civil_from_days(days);
-    format!(
-        "{year:04}-{month:02}-{day:02} {:02}:{:02}",
-        rem / 3600,
-        (rem % 3600) / 60
-    )
+    Some((year, month, day, rem / 3600, (rem % 3600) / 60, rem % 60))
 }
 
 /// Howard Hinnant's `civil_from_days`: days since 1970-01-01 to a proleptic Gregorian date.
@@ -1407,7 +1485,7 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
-fn shell(web: &Web, session: &Session, title: &str, active: Option<&str>, body: Markup) -> String {
+fn shell(web: &Web, session: &Session, title: &str, active: Option<&str>, section: Section, body: Markup) -> String {
     let markup = html! {
         (DOCTYPE)
         html lang="en" {
@@ -1422,7 +1500,7 @@ fn shell(web: &Web, session: &Session, title: &str, active: Option<&str>, body: 
             }
             body {
                 div class="shell" {
-                    (nav(web, session, active))
+                    (nav(web, session, active, section))
                     main class="main" { (body) }
                 }
             }
