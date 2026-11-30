@@ -608,6 +608,11 @@ final class WorkspaceStore: ObservableObject {
         pairingStorage = pairingStore.save(address)
         clearBotFaces()
         stopLatencyLoop()
+        // The model built for the *previous* pairing keeps sweeping and keeps failing with the old
+        // credential's answer (the reported "one-use ticket" loop after a successful sign-in). Stop
+        // it before a new one replaces it.
+        let previous = model
+        Task { await previous.stop() }
         pairing = address
         let fresh = try? address.credential()
         credential = fresh
