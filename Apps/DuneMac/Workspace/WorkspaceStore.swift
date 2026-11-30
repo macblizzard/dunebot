@@ -267,10 +267,13 @@ final class WorkspaceStore: ObservableObject {
     init() {
         let store = PairingStore()
         knownHosts = store.savedKnownHosts()
-        savedHosts = store.savedAddresses()
+        let addresses = store.savedAddresses()
+        savedHosts = addresses
         // Two homes and no question asked is the app opening the wrong one: a launch with more than
-        // one saved host starts on the picker, whichever host happens to sort first.
-        isHostChoicePending = savedHosts.filter(\.hasCredential).count > 1
+        // one saved host starts on the picker, whichever host happens to sort first. Read from the
+        // local, not `self.savedHosts`: in an initialiser that property is not in scope until every
+        // stored property is set, and one set further down would fail to compile.
+        isHostChoicePending = addresses.filter(\.hasCredential).count > 1
         if let saved = store.savedAddress() {
             pairing = saved
             pairingStorage = store.storage
