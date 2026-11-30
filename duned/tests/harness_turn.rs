@@ -642,3 +642,146 @@ fn an_owner_request_crosses_http_and_the_answer_reaches_the_harness() {
     );
     assert_eq!(status, 409, "a stale answer is refused: {reply}");
 }
+
+// ---------------------------------------------------------------------------------------------
+// Reasoning is a stream of its own
+// ---------------------------------------------------------------------------------------------
+
+/// The fake child's own marker for a thought chunk. A reply that contains it is a reply carrying
+/// the model's reasoning, which is the leak this suite exists to catch.
+const THOUGHT_MARKER: &str = "THOUGHT-";
+
+fn event_text(events: &[(String, Value)], name: &str) -> String {
+    events
+        .iter()
+        .filter(|(event, _)| event == name)
+        .map(|(_, value)| value["text"].as_str().unwrap_or(""))
+        .collect::<Vec<_>>()
+        .join("")
+}
+
+/// A driver that interleaves `agent_thought_chunk` with `agent_message_chunk` and `tool_call*`: the
+/// reasoning gets its own event, and the answer — the deltas, `message.done`, the stored transcript
+/// and the roster preview — is exactly the assistant text, with no reasoning folded in.
+#[test]
+fn reasoning_streams_beside_the_answer_and_never_into_it() {
+    let (server, home) = serve("thought", "thought");
+    let server = server;
+    write_binding(&home, "aria", r#"{"harness":"opencode","persona":"be brief"}"#);
+    let rx = open_stream(server.addr, "aria", &server.token);
+
+    let (status, accepted) = request(
+        server.addr,
+        "POST",
+        "/v1/bots/aria/messages",
+        &server.token,
+        Some(&serde_json::json!({"text": "count to five"})),
+    );
+    assert_eq!(status, 200, "the send is accepted: {accepted}");
+
+    let (seen, done) = wait_turn_done(&rx);
+
+    // 1. No delta carries reasoning, and the deltas together are the answer the child sent.
+    let deltas = event_text(&seen, "message.delta");
+    assert!(
+        !deltas.contains(THOUGHT_MARKER),
+        "reasoning was streamed as the reply: {deltas:?}"
+    );
+    assert_eq!(deltas, "1, 2, 3, 4, 5", "the answer, chunk for chunk: {seen:?}");
+
+    // 2. The reasoning is still visible — on its own event, not hidden and not the answer.
+    let thoughts = event_text(&seen, "message.thought");
+    assert!(thoughts.contains("THOUGHT-ONE"), "no reasoning streamed: {seen:?}");
+    assert!(thoughts.contains("THOUGHT-TWO"), "{thoughts}");
+    assert!(thoughts.contains("THOUGHT-THREE"), "{thoughts}");
+
+    // 3. The turn's final text is exactly what the model said, with no coalescing.
+    assert_eq!(done["stop_reason"], "end_turn", "{done}");
+    assert_eq!(done["text"], "1, 2, 3, 4, 5", "the completion is the answer: {done}");
+
+    // 4. The transcript the apps load holds the user's words and the answer, nothing else.
+    let (status, page) = request(server.addr, "GET", "/v1/bots/aria/messages", &server.token, None);
+    assert_eq!(status, 200, "{page}");
+    assert_eq!(page["total"], 2, "one user row, one assistant row: {page}");
+    let rows = page["messages"].as_array().expect("messages");
+    assert_eq!(rows[0]["role"], "user");
+    assert_eq!(rows[0]["text"], "count to five");
+    assert_eq!(rows[1]["role"], "assistant");
+    assert_eq!(rows[1]["text"], "1, 2, 3, 4, 5", "the stored answer: {page}");
+    assert!(
+        !page.to_string().contains(THOUGHT_MARKER),
+        "reasoning reached the stored transcript: {page}"
+    );
+
+    // 5. The roster's `last` line is the answer too — never the reasoning.
+    let (status, previews) = request(server.addr, "GET", "/v1/bots/previews", &server.token, None);
+    assert_eq!(status, 200, "{previews}");
+    let last = &previews["previews"]["aria"];
+    assert_eq!(last["role"], "assistant", "{previews}");
+    assert_eq!(last["text"], "1, 2, 3, 4, 5", "the roster preview: {previews}");
+    assert!(
+        !previews.to_string().contains(THOUGHT_MARKER),
+        "reasoning reached the roster preview: {previews}"
+    );
+}
+
+/// A turn that only thinks: no `agent_message_chunk` at all before `end_turn`. There is no answer to
+/// report, so the turn says so (an `error`), the empty assistant row is withdrawn, and the reasoning
+/// is never promoted into a reply.
+#[test]
+fn a_thought_only_turn_is_reported_as_no_reply_not_as_an_answer() {
+    let (server, home) = serve("thought-only", "thought-only");
+    let server = server;
+    write_binding(&home, "aria", r#"{"harness":"opencode"}"#);
+    let rx = open_stream(server.addr, "aria", &server.token);
+
+    let (status, accepted) = request(
+        server.addr,
+        "POST",
+        "/v1/bots/aria/messages",
+        &server.token,
+        Some(&serde_json::json!({"text": "count to five"})),
+    );
+    assert_eq!(status, 200, "the send is accepted: {accepted}");
+
+    let (seen, done) = wait_turn_done(&rx);
+    let names: Vec<&str> = seen.iter().map(|(name, _)| name.as_str()).collect();
+
+    // 1. The child did think, and that reasoning streamed on its own event.
+    assert!(event_text(&seen, "message.thought").contains("THOUGHT-ONLY-1"), "{seen:?}");
+    // 2. It was never the reply: no delta, and no `message.done` claiming one.
+    assert_eq!(event_text(&seen, "message.delta"), "", "no answer was sent: {seen:?}");
+    assert!(!names.contains(&"message.done"), "an empty turn has no completion: {names:?}");
+    // 3. The turn reported the truth instead.
+    assert_eq!(done["code"], "harness_no_reply", "{done}");
+    assert!(
+        !done.to_string().contains(THOUGHT_MARKER),
+        "reasoning was reported as the answer's error text: {done}"
+    );
+
+    // 4. No empty assistant row survives: the transcript is the user's message and nothing else.
+    let (status, page) = request(server.addr, "GET", "/v1/bots/aria/messages", &server.token, None);
+    assert_eq!(status, 200, "{page}");
+    assert_eq!(page["total"], 1, "the empty answer was withdrawn: {page}");
+    assert_eq!(page["messages"][0]["role"], "user");
+    assert!(!page.to_string().contains(THOUGHT_MARKER), "{page}");
+
+    // 5. The roster's `last` falls back to the user's own line, never to the reasoning.
+    let (status, previews) = request(server.addr, "GET", "/v1/bots/previews", &server.token, None);
+    assert_eq!(status, 200, "{previews}");
+    assert_eq!(previews["previews"]["aria"]["role"], "user", "{previews}");
+    assert!(
+        !previews.to_string().contains(THOUGHT_MARKER),
+        "reasoning reached the roster preview: {previews}"
+    );
+
+    // 6. The bot is idle: the refused answer released it, so the next send is accepted.
+    let (status, again) = request(
+        server.addr,
+        "POST",
+        "/v1/bots/aria/messages",
+        &server.token,
+        Some(&serde_json::json!({"text": "still there?"})),
+    );
+    assert_eq!(status, 200, "a no-reply turn releases the bot: {again}");
+}

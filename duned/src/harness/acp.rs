@@ -223,7 +223,23 @@ pub struct SessionUpdate {
 }
 
 impl SessionUpdate {
+    /// The ACP `sessionUpdate` discriminator for the agent's own answer.
+    pub const ASSISTANT_TEXT: &'static str = "agent_message_chunk";
+    /// …and for its internal reasoning, which is a *separate* stream and never the answer.
+    /// (`agent_thought` is the v2 whole-message upsert for the same channel; it is classified with
+    /// the chunk so a driver that sends the full message cannot land in the reply either.)
+    pub const THOUGHT: &'static str = "agent_thought_chunk";
+    pub const THOUGHT_MESSAGE: &'static str = "agent_thought";
+    pub const TOOL_CALL: &'static str = "tool_call";
+    /// ACP has no separate `tool_result` variant: the result of a call — its status and output — is
+    /// carried by the update that follows the call, so this is the tool-result channel.
+    pub const TOOL_RESULT: &'static str = "tool_call_update";
+    pub const PLAN: &'static str = "plan";
+
     /// The text of a `*_message_chunk` / `*_thought_chunk`, if this update is one.
+    ///
+    /// Both chunk kinds carry text, so this alone cannot tell the answer from the reasoning: pair
+    /// it with [`SessionUpdate::class`], which is what every consumer does.
     pub fn text(&self) -> Option<&str> {
         self.content
             .as_ref()
@@ -231,6 +247,41 @@ impl SessionUpdate {
             .and_then(|c| c.get("text"))
             .and_then(Value::as_str)
     }
+
+    /// What this update *is*, from its own discriminator — never inferred from whether a `content`
+    /// block happens to carry text. An unknown kind is [`UpdateClass::Other`], reported on the
+    /// `update` event but never as the assistant's words.
+    pub fn class(&self) -> UpdateClass {
+        match self.kind.as_str() {
+            Self::ASSISTANT_TEXT => UpdateClass::AssistantText,
+            Self::THOUGHT | Self::THOUGHT_MESSAGE => UpdateClass::Thought,
+            Self::TOOL_CALL => UpdateClass::ToolCall,
+            Self::TOOL_RESULT => UpdateClass::ToolResult,
+            Self::PLAN => UpdateClass::Plan,
+            _ => UpdateClass::Other,
+        }
+    }
+}
+
+/// The `session/update` kinds this gateway distinguishes, and where each one goes.
+///
+/// ACP has no `error` session update: a failed turn arrives as a JSON-RPC error reply or a closed
+/// child, which [`crate::harness`] already reports as its own `error` event. Everything not named
+/// here is `Other` — kept on the raw `update` object, never on the reply.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdateClass {
+    /// `agent_message_chunk` — the agent's answer, the only source of `message.delta`.
+    AssistantText,
+    /// `agent_thought_chunk` (and the v2 `agent_thought`) — internal reasoning, `message.thought`.
+    Thought,
+    /// `tool_call` — a call starting.
+    ToolCall,
+    /// `tool_call_update` — that call's progress and result.
+    ToolResult,
+    /// `plan` — the agent's own task list; no app draws it, so it stays on `update`.
+    Plan,
+    /// A kind this build does not model (a later schema, an agent's own extension).
+    Other,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -865,6 +916,28 @@ mod tests {
         .expect("unknown variant");
         assert_eq!(update.kind, "some_future_update");
         assert!(update.text().is_none());
+        assert_eq!(update.class(), UpdateClass::Other);
+    }
+
+    #[test]
+    fn every_kind_the_driver_sends_is_classified_by_its_discriminator() {
+        let parse = |kind: &str| {
+            serde_json::from_value::<SessionUpdate>(json!({
+                "sessionUpdate": kind,
+                "content": {"type": "text", "text": "same words either way"},
+            }))
+            .expect("an update")
+        };
+        // The two chunk kinds are indistinguishable by their content — only the discriminator
+        // separates the answer from the reasoning.
+        assert_eq!(parse("agent_message_chunk").class(), UpdateClass::AssistantText);
+        assert_eq!(parse("agent_thought_chunk").class(), UpdateClass::Thought);
+        assert_eq!(parse("agent_thought").class(), UpdateClass::Thought);
+        assert_eq!(parse("tool_call").class(), UpdateClass::ToolCall);
+        assert_eq!(parse("tool_call_update").class(), UpdateClass::ToolResult);
+        assert_eq!(parse("plan").class(), UpdateClass::Plan);
+        assert_eq!(parse("user_message_chunk").class(), UpdateClass::Other);
+        assert_eq!(parse("").class(), UpdateClass::Other);
     }
 
     #[test]

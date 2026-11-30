@@ -28,14 +28,14 @@ Where the owner is `engine`, the **Seam** column names the JSON-RPC method or ro
 
 ## Totals
 
-**104 features.** `WORKS_AS_IS` 56 · `NEEDS_APP_WORK` 12 · `NEEDS_DAEMON_WORK` 20 · `NEEDS_HARNESS_ADAPTER` 4 · `NEEDS_HOST_CAPABILITY` 5 · `AT_RISK` 7
+**104 features.** `WORKS_AS_IS` 57 · `NEEDS_APP_WORK` 12 · `NEEDS_DAEMON_WORK` 20 · `NEEDS_HARNESS_ADAPTER` 3 · `NEEDS_HOST_CAPABILITY` 5 · `AT_RISK` 7
 
 | Status | Count |
 |---|---|
-| `WORKS_AS_IS` | 56 |
+| `WORKS_AS_IS` | 57 |
 | `NEEDS_APP_WORK` | 12 |
 | `NEEDS_DAEMON_WORK` | 20 |
-| `NEEDS_HARNESS_ADAPTER` | 4 |
+| `NEEDS_HARNESS_ADAPTER` | 3 |
 | `NEEDS_HOST_CAPABILITY` | 5 |
 | `AT_RISK` | 7 |
 | `DROP` | 0 |
@@ -89,7 +89,7 @@ One conversation: how a turn arrives, how it is drawn, and how it is kept.
 | `chat-session-verbs` | /compress, /branch, /undo, /context as composer commands | `engine` | `AT_RISK` | these are engine session surgery; ACP exposes no compress, branch, undo or usage call, and a harness turn is one child per prompt **Mitigation:** drop from the catalogue or forward as text for a harness that honours it; compaction becomes the harness's own policy, so /compress at best reports what it did | Sources/DuneUI/DuneCommandCatalogue.swift; Sources/DuneAppKit/AppModel.swift; duned/src/relay.rs CLIENT_METHODS; duned/src/harness/mod.rs |
 | `chat-steer` | Send while the bot is busy — steer, queue or redirect the running turn | `engine` | `AT_RISK` | ACP v1 has no mid-turn injection: a prompt is one frame and the turn ends on its own, and the harness turn route refuses a second send with 409 turn_running rather than queueing it **Mitigation:** queue in duned and submit as the next prompt — that loses steer and redirect, and today nothing is even queued (the second send is refused); steer proper needs a harness that accepts input mid-turn | Sources/DuneUI/Composer.swift; Sources/DuneAppKit/AppModel.swift (steer, submitTurn → .unknown); duned/src/harness_turn.rs (claim, turn_running); duned/src/harness/mod.rs |
 | `chat-streaming` | A reply that streams in as it is written | `daemon` | `WORKS_AS_IS` | none | duned/src/harness_turn.rs (post_message, events — one turn per bot, message.delta); duned/src/harness/mod.rs (run_turn_with); Sources/DuneKit/BotEventsClient.swift; Sources/DuneAppKit/AppModel.swift (submitTurn, observeHarnessEvents) |
-| `chat-thinking` | Thinking / reasoning deltas, folded under the reply | `engine` | `NEEDS_HARNESS_ADAPTER` | no driver has been seen to send an agent_thought_chunk; when one does, the turn puts its text on the update event and harness_turn publishes that as message.delta — so reasoning would land in the reply rather than a folded reasoning.delta | duned/src/harness/mod.rs (the update event carries update.text() for any text chunk); duned/src/harness_turn.rs (kind is only consulted for tool_call*); duned/src/harness/acp.rs; Sources/DuneKit/GatewayEventDecoder.swift |
+| `chat-thinking` | Thinking / reasoning deltas, folded under the reply | `daemon` | `WORKS_AS_IS` | none | duned/src/harness/acp.rs (SessionUpdate::class — agent_thought_chunk vs agent_message_chunk, by discriminator); duned/src/harness/mod.rs (update_event: thought text on `thought`, never `text`); duned/src/harness_turn.rs (message.thought, never accumulated); Sources/DuneKit/BotEventsClient.swift (message.thought → .thinkingDelta); Sources/DuneAppKit/AppModel.swift (thinkingDelta → reasoningText, a reasoning row beside the answer); duned/tests/harness_turn.rs (reasoning_streams_beside_the_answer_and_never_into_it); docs/HARNESS.md (Where each session/update goes) |
 | `chat-todo-strip` | The agent's task checklist, pinned above the composer | `engine` | `NEEDS_HARNESS_ADAPTER` | TodoBoard parses a {todos:[…]} tool payload; opencode's todo tool must be mapped to that exact shape | Sources/DuneUI/TaskChecklistView.swift; Sources/DuneKit/TodoBoard.swift; duned/src/harness/mcp_host.rs (tool list) |
 | `chat-tool-cards` | Tool call cards, grouped into one collapsible run | `daemon` | `WORKS_AS_IS` | none | duned/src/harness_turn.rs (tool.update from every tool_call* update); duned/src/harness/mod.rs (update events); Sources/DuneKit/BotEventsClient.swift (BotEventDecoder — tool.update → .tool); Sources/DuneUI/ToolCard.swift; Sources/DuneUI/ToolRunGroup.swift |
 | `chat-transcript-store` | The transcript itself: kept, reopened and shared by both apps | `app` | `NEEDS_APP_WORK` | duned's own harness_messages table stores a harness bot's turns and GET /v1/bots/{bot}/messages serves them paged; the apps still reopen a conversation with session.resume, so a harness bot's history never reaches them | duned/src/store.rs (harness_messages, append_harness_message, harness_page); duned/src/harness_turn.rs (get_messages); Apps/DuneAppKit/AppModel.swift |
@@ -239,7 +239,7 @@ The browser client duned serves at `/app`: the surfaces it has, and the ones it 
 
 ## Appendix: the engine seam, in one list
 
-18 features are engine-owned today. Each rides a JSON-RPC method (or an engine→app server request) that must be re-implemented in duned, mapped onto ACP, or retired — this is the worklist a harness adapter is measured against.
+17 features are engine-owned today. Each rides a JSON-RPC method (or an engine→app server request) that must be re-implemented in duned, mapped onto ACP, or retired — this is the worklist a harness adapter is measured against.
 
 | Feature | Status | Seam |
 |---|---|---|
@@ -247,7 +247,6 @@ The browser client duned serves at `/app`: the surfaces it has, and the ones it 
 | `bot-sessions-sheet` | `NEEDS_DAEMON_WORK` | session.list, session.active_list, session.archive, session.close, session.title |
 | `chat-session-verbs` | `AT_RISK` | session.compress, session.branch, session.undo, session.usage |
 | `chat-steer` | `AT_RISK` | prompt.submit busy policy, session.steer |
-| `chat-thinking` | `NEEDS_HARNESS_ADAPTER` | reasoning.delta, thinking.delta |
 | `chat-todo-strip` | `NEEDS_HARNESS_ADAPTER` | the engine's todo_list tool, read back out of the transcript |
 | `comp-model-pill` | `NEEDS_DAEMON_WORK` | model.options, profiles.configure (model pin) |
 | `comp-slash` | `NEEDS_DAEMON_WORK` | commands.catalog, complete.slash, complete.path |

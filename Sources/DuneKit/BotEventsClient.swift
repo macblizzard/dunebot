@@ -221,6 +221,14 @@ public enum BotEventDecoder {
             guard let text = body["text"]?.stringValue, !text.isEmpty else { return [] }
             return [.messageDelta(session: session, text: text)]
 
+        case "message.thought":
+            // The model's reasoning, on a stream named for what it is: the daemon publishes an ACP
+            // `agent_thought_chunk` as `message.thought` and never as `message.delta`, so reasoning
+            // cannot land in the answer bubble. It goes exactly where the relay's `reasoning.delta`
+            // goes — `.thinkingDelta`, folded under the reply.
+            guard let text = body["text"]?.stringValue, !text.isEmpty else { return [] }
+            return [.thinkingDelta(session: session, text: text)]
+
         case "message.done":
             // `text` is the daemon's final assistant row — the same words the deltas built, so a
             // completion that carries none still finalises with what the bubble already shows

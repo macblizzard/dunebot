@@ -323,6 +323,42 @@ pub struct TurnOutcome {
     pub permission_requests: u64,
 }
 
+/// One `session/update` as an `update` event: its classification (`kind`), its text **only when it
+/// is the assistant's own words**, its `thought` only when it is the agent's reasoning, and the raw
+/// object for everything else.
+///
+/// This is the single place the answer and the reasoning are told apart, and it is told apart by the
+/// discriminator (see [`acp::SessionUpdate::class`]) — never by "the frame happened to carry text".
+/// A caller that reads `text` gets the reply; a caller that wants the reasoning reads `thought`, and
+/// nothing in the turn ever accumulates that into the answer.
+pub fn update_event(session_id: &str, update: &acp::SessionUpdate) -> Value {
+    let mut event = json!({
+        "type": "update",
+        "sessionId": session_id,
+        "kind": update.kind,
+        "update": update.raw,
+    });
+    match update.class() {
+        acp::UpdateClass::AssistantText => {
+            if let Some(text) = update.text() {
+                event["text"] = json!(text);
+            }
+        }
+        acp::UpdateClass::Thought => {
+            if let Some(text) = update.text() {
+                event["thought"] = json!(text);
+            }
+        }
+        // A tool call, its result, a plan and anything this build does not model carry no `text`:
+        // the caller reads them from `kind` and the raw `update`, and none of them is a reply.
+        acp::UpdateClass::ToolCall
+        | acp::UpdateClass::ToolResult
+        | acp::UpdateClass::Plan
+        | acp::UpdateClass::Other => {}
+    }
+    event
+}
+
 /// Somebody who can answer a permission request while a turn is in flight.
 ///
 /// The CLI has nobody watching, so `run_turn` answers with the narrowest allow the agent offered. A
@@ -718,13 +754,7 @@ async fn drive(
             event = events.recv() => match event {
                 Ok(acp::Event::Update { session_id, update }) => {
                     updates += 1;
-                    emit(json!({
-                        "type": "update",
-                        "sessionId": session_id,
-                        "kind": update.kind,
-                        "text": update.text(),
-                        "update": update.raw,
-                    }));
+                    emit(update_event(&session_id, &update));
                 }
                 Ok(acp::Event::Permission { id, request }) => {
                     permission_requests += 1;
@@ -795,13 +825,7 @@ async fn drive(
         match event {
             acp::Event::Update { session_id, update } => {
                 updates += 1;
-                emit(json!({
-                    "type": "update",
-                    "sessionId": session_id,
-                    "kind": update.kind,
-                    "text": update.text(),
-                    "update": update.raw,
-                }));
+                emit(update_event(&session_id, &update));
             }
             acp::Event::Permission { id, request } => {
                 // The prompt is already answered, so nothing is waiting on this one. Answering with
@@ -992,5 +1016,40 @@ mod tests {
         // other tests: a bogus value must fall back to the default rather than 0 seconds.
         assert_eq!(turn_timeout(), DEFAULT_TURN_TIMEOUT.max(turn_timeout()));
         assert!(turn_timeout() >= Duration::from_secs(1));
+    }
+
+    fn update(kind: &str, text: &str) -> acp::SessionUpdate {
+        serde_json::from_value(json!({
+            "sessionUpdate": kind,
+            "content": {"type": "text", "text": text},
+        }))
+        .expect("an update")
+    }
+
+    #[test]
+    fn only_the_answer_chunk_carries_text_on_the_update_event() {
+        // The reasoning chunk is text too — that is exactly the trap. It goes to `thought`, and
+        // `text` stays absent, so a consumer that publishes `text` cannot publish reasoning.
+        let event = update_event("s", &update(acp::SessionUpdate::THOUGHT, "thinking…"));
+        assert_eq!(event["kind"], "agent_thought_chunk");
+        assert_eq!(event["thought"], "thinking…");
+        assert!(event.get("text").is_none(), "reasoning landed in `text`: {event}");
+
+        let event = update_event("s", &update(acp::SessionUpdate::ASSISTANT_TEXT, "1, 2, 3"));
+        assert_eq!(event["text"], "1, 2, 3");
+        assert!(event.get("thought").is_none(), "{event}");
+
+        // A tool call, a plan and an unknown kind: no text, no thought, still an `update`.
+        for kind in [
+            acp::SessionUpdate::TOOL_CALL,
+            acp::SessionUpdate::TOOL_RESULT,
+            acp::SessionUpdate::PLAN,
+            "some_future_update",
+        ] {
+            let event = update_event("s", &update(kind, "not the answer"));
+            assert_eq!(event["kind"], kind);
+            assert!(event.get("text").is_none(), "{kind} carried text: {event}");
+            assert!(event.get("thought").is_none(), "{kind} carried thought: {event}");
+        }
     }
 }

@@ -13,9 +13,11 @@
 //!   (`store::harness_messages`). History, paging, previews and unread counts read that table, so
 //!   a harness bot's conversation survives an engine swap and never touches the engine at all.
 //! * **The event names are the contract.** A client reads `message.start`, `message.delta`,
-//!   `tool.update`, `server_request`, `request.cancel`, `approval`, `message.done`, `cancel`,
-//!   `error` and `turn.idle` on the SSE stream (`GET /v1/bots/{bot}/events`) — one name per thing
-//!   the app already reacts to, nothing invented per turn.
+//!   `message.thought`, `tool.update`, `server_request`, `request.cancel`, `approval`,
+//!   `message.done`, `cancel`, `error` and `turn.idle` on the SSE stream
+//!   (`GET /v1/bots/{bot}/events`) — one name per thing the app already reacts to, nothing invented
+//!   per turn. `message.delta` is the answer and only the answer; `message.thought` is the model's
+//!   reasoning, on a stream of its own, and it is never written to the transcript.
 //!
 //! ## Asking the owner
 //!
@@ -39,7 +41,7 @@
 //!       transcript session id minted / resumed  (see "Session continuity")
 //!       user row persisted · assistant row opened (id known while deltas stream)
 //!       harness::run_turn_with — persona prepended, context injected when the session is new
-//!         update → message.delta / tool.update / approval
+//!         update → message.delta (answer only) / message.thought (reasoning) / tool.update / approval
 //!       assistant row closed · message.done | error
 //!       bot removed from the running table → the next send respawns
 //! ```
@@ -359,40 +361,69 @@ async fn drive_turn(st: Arc<AppState>, input: TurnInput) {
         let kind = event.get("type").and_then(Value::as_str).unwrap_or("");
         match kind {
             "update" => {
-                let text = event.get("text").and_then(Value::as_str).unwrap_or("");
-                if !text.is_empty() {
-                    if let Ok(mut words) = publisher_words.lock() {
-                        words.push_str(text);
-                    }
-                    hub().publish(
-                        &emit_bot,
-                        "message.delta",
-                        &json!({
-                            "bot": emit_bot, "turn_id": emit_turn,
-                            "session_id": emit_session, "text": text,
-                        }),
-                    );
-                    return;
-                }
-                // The gateway tells us the update's kind on the event itself (`kind`, the same
-                // `sessionUpdate` value); `update` is only the flattened extras, so reading the
-                // kind out of it would never match a tool call.
+                // The update's own discriminator decides where it goes — never "it carried text".
+                // `agent_message_chunk` is the answer: it accumulates into the row this turn
+                // writes and streams as `message.delta`. `agent_thought_chunk` is the model
+                // thinking out loud: it gets its own event and is never accumulated, so it cannot
+                // reach the transcript, the preview or the final text.
                 let session_update = event.get("kind").and_then(Value::as_str).unwrap_or("");
-                let raw = event.get("update");
-                if !session_update.starts_with("tool_call") {
-                    return;
+                match session_update {
+                    harness::acp::SessionUpdate::ASSISTANT_TEXT => {
+                        let text = event.get("text").and_then(Value::as_str).unwrap_or("");
+                        if text.is_empty() {
+                            return;
+                        }
+                        if let Ok(mut words) = publisher_words.lock() {
+                            words.push_str(text);
+                        }
+                        hub().publish(
+                            &emit_bot,
+                            "message.delta",
+                            &json!({
+                                "bot": emit_bot, "turn_id": emit_turn,
+                                "session_id": emit_session, "text": text,
+                            }),
+                        );
+                    }
+                    harness::acp::SessionUpdate::THOUGHT
+                    | harness::acp::SessionUpdate::THOUGHT_MESSAGE => {
+                        let thought = event.get("thought").and_then(Value::as_str).unwrap_or("");
+                        if thought.is_empty() {
+                            return;
+                        }
+                        // Its own stream, named for what it is: a reader that draws an answer
+                        // reads `message.delta` and never this. Same `text` field as a delta so
+                        // the apps' existing thinking renderer (`.thinkingDelta`) can take it.
+                        hub().publish(
+                            &emit_bot,
+                            "message.thought",
+                            &json!({
+                                "bot": emit_bot, "turn_id": emit_turn,
+                                "session_id": emit_session, "text": thought,
+                            }),
+                        );
+                    }
+                    other if other.starts_with(harness::acp::SessionUpdate::TOOL_CALL) => {
+                        // `tool_call` and `tool_call_update` (`TOOL_RESULT`) both land here.
+                        // `update` is only the flattened extras, so the kind comes from the event.
+                        let raw = event.get("update");
+                        hub().publish(
+                            &emit_bot,
+                            "tool.update",
+                            &json!({
+                                "bot": emit_bot, "turn_id": emit_turn,
+                                "tool_call_id": raw.and_then(|r| r.get("toolCallId")).and_then(Value::as_str).unwrap_or(""),
+                                "title": raw.and_then(|r| r.get("title")).and_then(Value::as_str).unwrap_or(""),
+                                "kind": raw.and_then(|r| r.get("kind")).and_then(Value::as_str).unwrap_or(""),
+                                "status": raw.and_then(|r| r.get("status")).and_then(Value::as_str).unwrap_or(""),
+                            }),
+                        );
+                    }
+                    // A plan is the agent's own task list and no app draws it; a kind this build
+                    // does not model is reported on `update` for a reader that knows it. Neither is
+                    // the assistant's words, so neither becomes a delta.
+                    _ => {}
                 }
-                hub().publish(
-                    &emit_bot,
-                    "tool.update",
-                    &json!({
-                        "bot": emit_bot, "turn_id": emit_turn,
-                        "tool_call_id": raw.and_then(|r| r.get("toolCallId")).and_then(Value::as_str).unwrap_or(""),
-                        "title": raw.and_then(|r| r.get("title")).and_then(Value::as_str).unwrap_or(""),
-                        "kind": raw.and_then(|r| r.get("kind")).and_then(Value::as_str).unwrap_or(""),
-                        "status": raw.and_then(|r| r.get("status")).and_then(Value::as_str).unwrap_or(""),
-                    }),
-                );
             }
             "permission" => {
                 hub().publish(
@@ -466,27 +497,43 @@ async fn drive_turn(st: Arc<AppState>, input: TurnInput) {
     match outcome {
         Ok(outcome) => {
             let text = words.lock().map(|w| w.clone()).unwrap_or_default();
-            st.store.finish_harness_message(&bot, assistant_id, &text);
-            // Only a load-capable driver keeps a resumable id across processes; the rest are
-            // recorded for the record (`session` events), not for continuity.
-            if loadable {
-                st.store.set_doc(
-                    &harness_session_key(&bot),
-                    &json!({"session_id": outcome.session_id, "driver": bound.driver.id}),
+            // A turn that ended without one `agent_message_chunk` said nothing: reasoning is a
+            // separate stream and is never promoted into the answer, so there is no reply to
+            // report. Writing the empty row would have the app draw a blank bubble as if the bot
+            // had answered, so the row goes and the turn says what actually happened. A cancelled
+            // turn is reported as cancelled — that is already an honest sentence.
+            let answered = !text.is_empty() || outcome.stop_reason == "cancelled";
+            if !answered {
+                st.store.remove_harness_message(&bot, assistant_id);
+                fail(
+                    &bot,
+                    &turn_id,
+                    "harness_no_reply",
+                    "the harness ended the turn without sending any answer text",
                 );
+            } else {
+                st.store.finish_harness_message(&bot, assistant_id, &text);
+                // Only a load-capable driver keeps a resumable id across processes; the rest are
+                // recorded for the record (`session` events), not for continuity.
+                if loadable {
+                    st.store.set_doc(
+                        &harness_session_key(&bot),
+                        &json!({"session_id": outcome.session_id, "driver": bound.driver.id}),
+                    );
+                }
+                hub().publish(
+                    &bot,
+                    "message.done",
+                    &json!({
+                        "bot": bot, "turn_id": turn_id, "session_id": session,
+                        "message_id": assistant_id, "text": text,
+                        "stop_reason": outcome.stop_reason,
+                        "updates": outcome.updates,
+                        "permission_requests": outcome.permission_requests,
+                    }),
+                );
+                hub().publish(&bot, "turn.idle", &json!({"bot": bot, "turn_id": turn_id}));
             }
-            hub().publish(
-                &bot,
-                "message.done",
-                &json!({
-                    "bot": bot, "turn_id": turn_id, "session_id": session,
-                    "message_id": assistant_id, "text": text,
-                    "stop_reason": outcome.stop_reason,
-                    "updates": outcome.updates,
-                    "permission_requests": outcome.permission_requests,
-                }),
-            );
-            hub().publish(&bot, "turn.idle", &json!({"bot": bot, "turn_id": turn_id}));
         }
         Err(error) => {
             // The partial words stay: a turn that died mid-answer still shows what it said.

@@ -49,7 +49,7 @@ negotiated capabilities, exit non-zero if that fails. Run it before trusting `ru
 | `binding` | after `initialize`, before the session | `bot`, `harness`, `model`, `config` (the binding file path), `fromDefault`, `workspace` |
 | `session` | after the session exists (loaded or new) | `sessionId`, `bot`, `resumed` (`true` when `session/load` produced it), `contextChars` (only when transcript rows were injected into a fresh session) |
 | `attachments` | when the turn carries attachments, before the prompt is sent | `route` (`image_blocks` or `text_fallback`), `reason` (the sentence the route decision made), `negotiatedImage`, `tableImages`, `items[{name,path,mime,bytes,outcome,reason}]` |
-| `update` | every `session/update` | `sessionId`, `kind` (e.g. `agent_message_chunk`), `text` when it is text, `update` (the raw object) |
+| `update` | every `session/update` | `sessionId`, `kind` (e.g. `agent_message_chunk`), `text` when it is the assistant's text, `thought` when it is `agent_thought_chunk`, `update` (the raw object) |
 | `permission` | every `session/request_permission` | `sessionId`, `toolCallId`, `title`, `kind`, `decision` (option id, or `null` = cancelled), `decidedBy` (`default` when nobody is watching, `owner` when an `Approver` answered) |
 | `server_request` | every owner question (`ask_owner`, and permissions when an owner is attached) | `jsonrpc`, `id` (`srq-…`), `method` (the card kind), `params` — the exact JSON-RPC request frame the apps answer |
 | `request.cancel` | an owner request that expired or was withdrawn | `id`, `method`, `reason` — no payload |
@@ -637,16 +637,36 @@ POST /v1/bots/BOTID/messages {"text": …}
 | `event:` | when | payload fields |
 |---|---|---|
 | `message.start` | the turn was claimed | `bot`, `turn_id` |
-| `message.delta` | every `agent_message_chunk` | `bot`, `turn_id`, `session_id`, `text` |
+| `message.delta` | every `agent_message_chunk` — the answer, and only the answer | `bot`, `turn_id`, `session_id`, `text` |
+| `message.thought` | every `agent_thought_chunk` — the model's reasoning, never the answer | `bot`, `turn_id`, `session_id`, `text` |
 | `tool.update` | every `tool_call` / `tool_call_update` | `bot`, `turn_id`, `tool_call_id`, `title`, `kind`, `status` |
 | `approval` | every permission request (auto-answered with the narrowest allow) | `bot`, `turn_id`, `tool_call_id`, `title`, `kind`, `decision` |
 | `cancel` | the switch was pulled | `bot`, `turn_id`, `reason` |
 | `message.done` | the turn ended | `bot`, `turn_id`, `session_id`, `message_id`, `text`, `stop_reason` |
-| `error` | the turn failed | `bot`, `turn_id`, `code`, `message` |
+| `error` | the turn failed (including `harness_no_reply`: it ended without an answer) | `bot`, `turn_id`, `code`, `message` |
 | `turn.idle` | the bot is free again | `bot`, `turn_id` |
 
 Events are published while a subscriber is attached; the transcript is the durable copy, so a
 stream attached late re-reads `GET …/messages`.
+
+### Where each `session/update` goes
+
+Every `session/update` the ACP driver sends is classified by its own `sessionUpdate`
+discriminator — never by whether it happens to carry a `content` block with text — and only
+`agent_message_chunk` becomes the reply. `agent_message_chunk` (the assistant's own words) is
+accumulated into the turn's assistant row and streamed as `message.delta`; `agent_thought_chunk`
+(and its v2 whole-message form `agent_thought`) is the model's reasoning: it streams as
+`message.thought`, is never accumulated, and so never reaches `message.done`, the stored
+transcript or the roster preview — the apps fold it under the reply as `.thinkingDelta`, the same
+destination the relay's `reasoning.delta` has. `tool_call` and `tool_call_update` (ACP has no
+separate result variant; the result travels on the update that follows the call) become
+`tool.update`. `plan` is the agent's own task list: it stays on the internal `update` event and no
+app draws it. Anything else — `user_message_chunk`, a later schema's variants, an agent's own
+extension — is `Other`: reported on `update` for a reader that knows it, never published as an
+answer. ACP has no `error` session update at all: a failed turn is a JSON-RPC error reply or a
+closed child, which is the `error` event. A turn that ends having sent no `agent_message_chunk`
+has no answer to report, so it ends as `error` (`harness_no_reply`) with the empty assistant row
+withdrawn, rather than writing a blank bubble.
 
 ### The transcript is the daemon's
 

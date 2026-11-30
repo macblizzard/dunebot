@@ -70,6 +70,22 @@ def chunk(session_id, text):
     )
 
 
+def thought(session_id, text):
+    """The agent's internal reasoning: ACP's own `agent_thought_chunk`, a stream of its own.
+
+    Shaped as opencode's adapter actually sends it — `{sessionUpdate, messageId, content}` — so the
+    extra field proves an unmodelled key rides along without changing what the chunk *is*.
+    """
+    update(
+        session_id,
+        {
+            "sessionUpdate": "agent_thought_chunk",
+            "messageId": "fake-thought-msg-1",
+            "content": {"type": "text", "text": text},
+        },
+    )
+
+
 def mcp_call(server, name, arguments):
     """One tools/call against the gateway's loopback MCP server."""
     headers = {
@@ -223,6 +239,48 @@ def attachment_paths(text):
 def handle_prompt(message_id, params, state):
     session_id = params.get("sessionId")
     text = prompt_text(params)
+
+    # The thought-leak scenarios. A driver interleaves its reasoning with its answer and its tool
+    # calls, and the gateway must keep them apart: neither mode sends anything but
+    # `agent_message_chunk` on the reply stream.
+    if MODE == "thought-only":
+        # Reasoning and nothing else, then a normal end to the turn. A gateway that treats a text
+        # chunk as the answer by default would publish this as the bot's reply.
+        thought(session_id, "THOUGHT-ONLY-1: the user says count to five.")
+        thought(session_id, "THOUGHT-ONLY-2: I will not answer, to prove reasoning is not promoted.")
+        send({"jsonrpc": "2.0", "id": message_id, "result": {"stopReason": "end_turn"}})
+        return
+
+    if MODE == "thought":
+        # Reasoning, answer, a tool call, more reasoning, more answer, the result, one last thought:
+        # the exact interleaving the leak came from, with a marker in every thought chunk so a test
+        # can say "this text is nowhere in the reply".
+        thought(session_id, "THOUGHT-ONE: the user says count to five. ")
+        chunk(session_id, "1, 2, ")
+        update(
+            session_id,
+            {
+                "sessionUpdate": "tool_call",
+                "toolCallId": "fake-thought-1",
+                "title": "fake count",
+                "kind": "read",
+                "status": "pending",
+            },
+        )
+        thought(session_id, "THOUGHT-TWO: no tool was needed for this. ")
+        chunk(session_id, "3, 4, 5")
+        update(
+            session_id,
+            {
+                "sessionUpdate": "tool_call_update",
+                "toolCallId": "fake-thought-1",
+                "status": "completed",
+            },
+        )
+        thought(session_id, "THOUGHT-THREE: that is the whole answer.")
+        send({"jsonrpc": "2.0", "id": message_id, "result": {"stopReason": "end_turn"}})
+        return
+
     chunk(session_id, "fake: starting: " + text)
     # What actually arrived, so a test can prove the blocks reached the session/prompt frame:
     # the types in order, and for a picture its mime and the base64 length (never the data).

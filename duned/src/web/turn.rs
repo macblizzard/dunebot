@@ -404,7 +404,9 @@ async fn run(registry: Arc<Registry>, turn: Arc<Turn>, bot: String, prompt: Stri
             }
             if event.get("type").and_then(Value::as_str) == Some("update") {
                 let kind = event.get("kind").and_then(Value::as_str).unwrap_or("");
-                if kind == "agent_message_chunk" {
+                // The answer only. A `agent_thought_chunk` is the model thinking, and the page
+                // reads it (if at all) from `message.thought`; it must not be appended here.
+                if kind == harness::acp::SessionUpdate::ASSISTANT_TEXT {
                     if let Some(text) = event.get("text").and_then(Value::as_str) {
                         let mut state = turn.state.lock().unwrap();
                         state.assistant.push_str(text);
