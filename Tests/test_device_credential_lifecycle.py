@@ -289,13 +289,20 @@ class ARefusedRefreshAsksForPairing(unittest.TestCase):
         # Stored, saved and looked up by the new names, which is the persistence contract.
         self.assertIn("try container.encode(refreshToken, forKey: .refreshToken)", ADDRESS)
         restore = block(STORE, "if let saved = store.savedAddress() {", "} else {")
+        # `makeCredential(for:)` is the same call with one addition: the closure that signs the app
+        # out when an **account** session is refused. A legacy ticket record still answers nil here,
+        # which is what this test is about (`credentialRefusal` below).
         self.assertIn("let restored = try? saved.credential()", restore)
-        self.assertIn("credentialRefusal = restored == nil ? PairingMigration.legacyMessage : nil", restore)
+        self.assertIn("credentialRefusal = restored == nil && !saved.isAccount ? PairingMigration.legacyMessage : nil",
+                      restore)
         self.assertIn("asking for a pairing code once instead of dialling it", restore)
 
     def test_a_legacy_record_cannot_produce_a_credential(self):
-        credential = block(ADDRESS, "func credential(session: URLSession = .shared) throws -> HostCredential {",
-                           "/// The socket URL for a connection attempt")
+        # The account case is checked first (it holds a session, not a pair); a ticket-only record
+        # falls through to the guard that refuses it.
+        credential = block(ADDRESS, "func credential(session: URLSession = .shared)",
+                           "/// The source this record")
+        self.assertIn("if let account {", credential)
         self.assertIn("guard !isTicketOnly, !refreshToken.isEmpty else {", credential)
         self.assertIn("throw HostCredential.Failure.needsPairing(PairingMigration.legacyMessage)", credential)
 

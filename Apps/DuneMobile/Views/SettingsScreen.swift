@@ -448,6 +448,17 @@ struct SettingsScreen: View {
                 .duneFocusQuiet()
             }
 
+            // The other door: an account on the host, no code needed. Same record as the code
+            // path, different source — `AppEnvironment.signIn` writes the `PairedHost`.
+            Button {
+                app.isSignInPresented = true
+            } label: {
+                Label("Sign in with an account…", systemImage: "person.crop.circle")
+                    .font(TypeScale.font(TypeScale.md))
+                    .foregroundStyle(Tokens.accentText)
+            }
+            .duneFocusQuiet()
+
             // The other door, paired or not: a container on this network, or a server reached by
             // name and token. Same record as the code path, different source.
             NavigationLink {

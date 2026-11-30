@@ -716,6 +716,12 @@ struct BotSidebarView: View {
                 store.isPairSheetPresented = true
             }
             .padding(.horizontal, 8)
+            // A host with an account does not need a code printed on it: the same empty state offers
+            // the password door, rather than sending a person who has no code to find one.
+            TextButton("Sign in with an account instead") {
+                store.isSignInSheetPresented = true
+            }
+            .padding(.horizontal, 8)
         }
         .padding(.top, 8)
     }

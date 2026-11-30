@@ -83,11 +83,24 @@ public struct GenUICards: Sendable {
     public let origin: URL
     public let deviceID: String
     public let refreshToken: String
+    /// The account session, when this phone signed in with a password. `nil` for a pairing — the
+    /// device pair is then the credential, and a card session is minted from it.
+    public let account: AccountSession?
 
     public init(origin: URL, deviceID: String, refreshToken: String) {
         self.origin = origin
         self.deviceID = deviceID
         self.refreshToken = refreshToken
+        self.account = nil
+    }
+
+    /// The same cards from either credential: an account session is already a bearer, so nothing is
+    /// minted for it (`docs/ACCOUNTS.md` §6 — the same routes a device token opens).
+    public init(origin: URL, source: HostCredential.Source) {
+        self.origin = origin
+        self.deviceID = source.identity
+        self.refreshToken = source.pair?.refreshToken ?? ""
+        self.account = source.account
     }
 
     /// A session good for two minutes, cached per bot so a transcript full of cards mints one.
@@ -122,8 +135,14 @@ public struct GenUICards: Sendable {
 
         // The device's access token (300 s), not a ticket: this is a POST to `/v1/genui/session`,
         // and a one-use ticket here would be spent by this request and dead for the page's next one.
-        let bearer = try await BridgeTicket.accessToken(origin: origin, deviceID: deviceID,
+        // An account session needs no exchange: its token is the bearer those same routes take.
+        let bearer: String
+        if let account {
+            bearer = account.token
+        } else {
+            bearer = try await BridgeTicket.accessToken(origin: origin, deviceID: deviceID,
                                                         refreshToken: refreshToken)
+        }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.timeoutInterval = 15

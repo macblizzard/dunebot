@@ -362,8 +362,10 @@ private struct ConnectionSettingsTab: View {
                 // Where it is kept matters on an unsigned build: the Keychain can refuse, and then the
                 // pairing lives in a user-only file. Saying which one is why a relaunch is predictable.
                 Text(store.isPaired
-                     ? "Disconnecting closes the socket but keeps this Mac paired. \(store.pairingStorageDescription ?? "")"
-                     : "Nothing is paired yet. Pair with the bridge running on your Dunebot host.")
+                     ? (store.pairing?.isAccount == true
+                        ? "Signed in with an account, not a code. \(store.pairingStorageDescription ?? "")"
+                        : "Disconnecting closes the socket but keeps this Mac paired. \(store.pairingStorageDescription ?? "")")
+                     : "Nothing is paired yet. Pair with a code, or sign in with an account on the host.")
                     .font(TypeScale.font(TypeScale.caption))
                     .foregroundStyle(Tokens.textMuted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -382,6 +384,12 @@ private struct ConnectionSettingsTab: View {
                     store.isPairSheetPresented = true
                 }
                 .duneFocusQuiet()
+                // The second door: an account on the host, no code needed. Offered here as well as
+                // inside the pairing sheet, because this is the list of ways in.
+                Button("Sign in with an account…") {
+                    store.isSignInSheetPresented = true
+                }
+                .duneFocusQuiet()
                 // The other door: a container on this network, or a server reached by name and
                 // token. Same record, different source — the sheet reuses `store.pair`.
                 Button("Connect to a server…") {
@@ -392,7 +400,8 @@ private struct ConnectionSettingsTab: View {
                     .disabled(!store.isPaired)
                     .duneFocusQuiet()
                 if store.isPaired {
-                    Button("Unpair this Mac…", role: .destructive) { confirmingUnpair = true }
+                    Button(store.pairing?.isAccount == true ? "Sign out…" : "Unpair this Mac…",
+                           role: .destructive) { confirmingUnpair = true }
                     .duneFocusQuiet()
                 }
             }
@@ -405,15 +414,18 @@ private struct ConnectionSettingsTab: View {
             ConnectServerSheet(store: store)
                 .duneSheetChrome()
         }
-        .confirmationDialog("Unpair this Mac?",
+        .confirmationDialog(store.pairing?.isAccount == true ? "Sign out?" : "Unpair this Mac?",
                             isPresented: $confirmingUnpair,
                             titleVisibility: .visible) {
-            Button("Unpair", role: .destructive) { Task { await store.unpair() } }
+            Button(store.pairing?.isAccount == true ? "Sign out" : "Unpair",
+                   role: .destructive) { Task { await store.unpair() } }
             .duneFocusQuiet()
             Button("Cancel", role: .cancel) {}
             .duneFocusQuiet()
         } message: {
-            Text("The refresh token is deleted from this Mac. The device stays in the host's list until you revoke it there.")
+            Text(store.pairing?.isAccount == true
+                 ? "The session is revoked on the host (the logout route, best effort) and forgotten on this Mac. Sign in again with your username and password to come back."
+                 : "The refresh token is deleted from this Mac. The device stays in the host's list until you revoke it there.")
         }
     }
 

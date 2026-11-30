@@ -40,6 +40,13 @@ final class AppEnvironment: ObservableObject {
     @Published private(set) var isPairing = false
     @Published private(set) var pairingError: String?
 
+    /// The username + password sheet. The other door into a host, reachable from `PairingSheet`
+    /// ("Sign in instead") and from a phone with no host at all.
+    @Published var isSignInPresented = false
+    @Published private(set) var isSigningIn = false
+    /// The host's own refusal, or why a session ended — shown in the sign-in sheet as written.
+    @Published private(set) var signInNotice: String?
+
     /// Set by Settings → Disconnect. The app reconnects a dead socket on its own when it
     /// returns to the foreground; a socket the user closed on purpose is not dead, so this
     /// keeps the scene-phase retry from silently undoing that choice.
@@ -85,11 +92,10 @@ final class AppEnvironment: ObservableObject {
         } else {
             resolvedClient = GatewayClient(
                 makeTransport: { [box, bridge] in
-                    guard let credentials = await box.credentials() else {
+                    guard let creds = await box.credentials() else {
                         throw BridgeError.noHost
                     }
-                    let url = try await bridge.websocketURL(for: credentials.host,
-                                                            refreshToken: credentials.token)
+                    let url = try await bridge.websocketURL(for: creds.host, source: creds.source)
                     return GatewayTransport(urlProvider: { url }).bridge()
                 },
                 // The one pointer both devices share, read/written over the bridge's HTTP surface
@@ -98,9 +104,7 @@ final class AppEnvironment: ObservableObject {
                 // means this phone uses its local cache.
                 sessionPointer: BridgeBotSessionPointer(endpoint: {
                     guard let creds = await box.credentials() else { throw BridgeError.noHost }
-                    let credential = await credentials.credential(origin: creds.host.baseURL,
-                                                                  pair: .init(deviceID: creds.host.deviceID,
-                                                                              refreshToken: creds.token))
+                    let credential = await credentials.credential(origin: creds.host.baseURL, source: creds.source)
                     return (creds.host.baseURL, try await credential.bearer())
                 }))
         }
@@ -111,9 +115,7 @@ final class AppEnvironment: ObservableObject {
         // paired right now — the same credential as the icon and preview calls.
         self.model.hostUpdateClient = HostUpdateClient(endpoint: {
             guard let creds = await box.credentials() else { throw BridgeError.noHost }
-            let credential = await credentials.credential(origin: creds.host.baseURL,
-                                                          pair: .init(deviceID: creds.host.deviceID,
-                                                                      refreshToken: creds.token))
+            let credential = await credentials.credential(origin: creds.host.baseURL, source: creds.source)
             return (creds.host.baseURL, try await credential.bearer())
         })
         // Faces before the wire: the icons are the bot list's own look, and waiting for a round
@@ -123,25 +125,19 @@ final class AppEnvironment: ObservableObject {
         // this environment keeps per host, resolved against whatever host is paired right now.
         self.computer = BotComputerClient(endpoint: {
             guard let creds = await box.credentials() else { throw BridgeError.noHost }
-            let credential = await credentials.credential(origin: creds.host.baseURL,
-                                                          pair: .init(deviceID: creds.host.deviceID,
-                                                                      refreshToken: creds.token))
+            let credential = await credentials.credential(origin: creds.host.baseURL, source: creds.source)
             return (creds.host.baseURL, try await credential.bearer())
         })
         self.workspace = WorkspaceClient(endpoint: {
             guard let creds = await box.credentials() else { throw BridgeError.noHost }
-            let credential = await credentials.credential(origin: creds.host.baseURL,
-                                                          pair: .init(deviceID: creds.host.deviceID,
-                                                                      refreshToken: creds.token))
+            let credential = await credentials.credential(origin: creds.host.baseURL, source: creds.source)
             return (creds.host.baseURL, try await credential.bearer())
         })
         // The log, saved where it can be read: a plain bearer POST, never the relay socket, so a
         // streaming conversation cannot stand in front of it.
         self.model.clientLogUploader = ClientLogUploadClient(endpoint: {
             guard let creds = await box.credentials() else { throw BridgeError.noHost }
-            let credential = await credentials.credential(origin: creds.host.baseURL,
-                                                          pair: .init(deviceID: creds.host.deviceID,
-                                                                      refreshToken: creds.token))
+            let credential = await credentials.credential(origin: creds.host.baseURL, source: creds.source)
             return (creds.host.baseURL, try await credential.bearer())
         })
         // Attachment bytes: the PDF, Word file or spreadsheet a bubble names, fetched over the same
@@ -149,9 +145,7 @@ final class AppEnvironment: ObservableObject {
         // already travel on.
         self.model.attachmentClient = AttachmentFileClient(endpoint: {
             guard let creds = await box.credentials() else { throw BridgeError.noHost }
-            let credential = await credentials.credential(origin: creds.host.baseURL,
-                                                          pair: .init(deviceID: creds.host.deviceID,
-                                                                      refreshToken: creds.token))
+            let credential = await credentials.credential(origin: creds.host.baseURL, source: creds.source)
             return (creds.host.baseURL, try await credential.bearer())
         })
         // The daemon's turn stream: a bot that runs on the harness is sent to over HTTP and its
@@ -163,14 +157,20 @@ final class AppEnvironment: ObservableObject {
         // the connection probe must not depend on minting one.
         self.model.botEvents = BotEventsClient(endpoint: {
             guard let creds = await box.credentials() else { throw BridgeError.noHost }
-            let credential = await credentials.credential(origin: creds.host.baseURL,
-                                                          pair: .init(deviceID: creds.host.deviceID,
-                                                                      refreshToken: creds.token))
+            let credential = await credentials.credential(origin: creds.host.baseURL, source: creds.source)
             return HostEndpoint(baseURL: creds.host.baseURL, credential: credential)
         }, origin: {
             (await box.credentials())?.host.baseURL
         })
         self.updates = UpdateChecker()
+        // A session revoked from the host's device list must sign this phone out on its next call,
+        // not 401 on every screen. The credential calls this once (`HostCredential.markNeedsSignIn`);
+        // the hop to the main actor is made inside `HostCredentials`.
+        Task { @MainActor [weak self] in
+            await credentials.setSignOutHandler { [weak self] message in
+                Task { @MainActor in await self?.signedOut(message) }
+            }
+        }
     }
 
     // MARK: - Derived
@@ -182,6 +182,10 @@ final class AppEnvironment: ObservableObject {
     }
 
     var isPaired: Bool { store.host != nil }
+
+    /// The hosts this phone has signed in to before, most recent first — names only, so the sign-in
+    /// sheet can offer one instead of asking for a tailnet name again.
+    var knownHosts: KnownHosts { store.knownHosts }
 
     /// What the banner and the pill are allowed to say. An unpaired app is `.idle`, never
     /// "offline" — there is no host to be offline from.
@@ -213,9 +217,9 @@ final class AppEnvironment: ObservableObject {
     }
 
     private func iconService() throws -> (PairedHost, BotIconService) {
-        guard let host = store.host, let token = store.refreshToken else { throw BridgeError.noHost }
+        guard let host = store.host, let source = store.credentialSource else { throw BridgeError.noHost }
         return (host, BotIconService(baseURL: host.baseURL, freshBearer: {
-            try await BotIconService.bearer(baseURL: host.baseURL, deviceID: host.deviceID, refreshToken: token)
+            try await BotIconService.bearer(baseURL: host.baseURL, source: source)
         }))
     }
 
@@ -260,7 +264,7 @@ final class AppEnvironment: ObservableObject {
         // in red over a list that then loaded perfectly (reported 2026-11-17, with a screenshot): the
         // host was about to be there. Waiting is the whole fix — the paired/host-change observers call
         // this again — and a real failure still reaches `botFacesError`.
-        guard store.isPaired, store.host != nil, store.refreshToken != nil, !isDisconnectedByUser else {
+        guard store.isPaired, store.host != nil, store.credentialSource != nil, !isDisconnectedByUser else {
             return
         }
         do {
@@ -333,11 +337,9 @@ final class AppEnvironment: ObservableObject {
     /// (`duned/src/voice.rs::device_from_ticket`), which is the only place a ticket is a bearer.
     /// Unpaired means `.unavailable`, which reports itself instead of guessing a host.
     func makeVoiceTransport() -> VoiceTransport {
-        guard let host = store.host, let token = store.refreshToken else { return .unavailable }
+        guard let host = store.host, let source = store.credentialSource else { return .unavailable }
         let service = VoiceService(baseURL: host.baseURL, freshTicket: {
-            try await BotIconService.mintTicket(baseURL: host.baseURL,
-                                                deviceID: host.deviceID,
-                                                refreshToken: token)
+            try await BotIconService.mintTicket(baseURL: host.baseURL, source: source)
         })
         return VoiceTransport(
             transcribe: { audio, mimeType in
@@ -418,7 +420,7 @@ final class AppEnvironment: ObservableObject {
     /// The transport reads credentials at connect time, so they are mirrored here before
     /// every connect; this is also the retry path for a first connect that failed.
     func syncCredentials() async {
-        await box.update(host: store.host, token: store.refreshToken)
+        await box.update(host: store.host, source: store.credentialSource)
     }
 
     // MARK: - Pairing
@@ -445,11 +447,12 @@ final class AppEnvironment: ObservableObject {
                                                host: host,
                                                deviceName: deviceName.isEmpty ? defaultDeviceName : deviceName)
             store.save(host: claim.host, refreshToken: claim.refreshToken)
+            store.rememberHost(origin: claim.host.baseURL)
             iconGeneration += 1
             botFaces = [:]
             botAvatars = [:]
             botFacesError = nil
-            await box.update(host: claim.host, token: claim.refreshToken)
+            await box.update(host: store.host, source: store.credentialSource)
             Haptics.success()
             isDisconnectedByUser = false
             await model.start()
@@ -509,7 +512,7 @@ final class AppEnvironment: ObservableObject {
         botFaces = [:]
         botAvatars = [:]
         botFacesError = nil
-        await box.update(host: host, token: token)
+        await box.update(host: store.host, source: store.credentialSource)
         Haptics.success()
         isDisconnectedByUser = false
         await model.start()
@@ -519,7 +522,80 @@ final class AppEnvironment: ObservableObject {
         return true
     }
 
+
+    // MARK: - Signing in
+
+    /// Sign in with a username and password instead of a code.
+    ///
+    /// The record this writes is the same one `pair(code:host:deviceName:)` writes — a `PairedHost`
+    /// with its credential in the Keychain — except the credential is an account session under its
+    /// own key. Everything after it is unchanged: `box` carries the source, every client asks for a
+    /// bearer the same way, and the roster, a conversation and the settings cannot tell the two
+    /// apart.
+    ///
+    /// The password is an argument and a request body. It is not stored on this type, not logged,
+    /// and the refusal shown is the host's own `detail` verbatim (`accounts.rs` answers
+    /// "incorrect username or password", or a throttle with `retry_after`).
+    @discardableResult
+    func signIn(host rawHost: String, username: String, password: String) async -> Bool {
+        signInNotice = nil
+        guard let base = PairedHost.baseURL(fromHost: rawHost) else {
+            signInNotice = "That address cannot be used. Use https://name.ts.net, or 127.0.0.1:8788 for this machine."
+            return false
+        }
+        isSigningIn = true
+        defer { isSigningIn = false }
+        do {
+            let session = try await AccountSignInClient(origin: base)
+                .login(username: username, password: password, label: defaultDeviceName)
+            let host = PairedHost(deviceID: session.sessionID,
+                                  deviceName: defaultDeviceName,
+                                  host: base.host ?? rawHost,
+                                  baseURL: base,
+                                  platform: "ios",
+                                  pairedAt: Date(),
+                                  protocolVersion: session.protocolVersion)
+            store.save(host: host, session: session)
+            store.rememberHost(origin: base)
+            iconGeneration += 1
+            botFaces = [:]
+            botAvatars = [:]
+            botFacesError = nil
+            devices = []
+            devicesError = nil
+            isDisconnectedByUser = false
+            await syncCredentials()
+            Haptics.success()
+            isSignInPresented = false
+            await model.start()
+            await loadBotFaces()
+            await loadDevices()
+            await model.refreshLatency()
+            return true
+        } catch {
+            signInNotice = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            Haptics.error()
+            return false
+        }
+    }
+
+    /// A credential was refused as an account session — revoked from the device list, idled out,
+    /// or reset. Put the password door back up with the sentence that says why.
+    func signedOut(_ message: String) async {
+        await unpair()
+        signInNotice = message
+        isSignInPresented = true
+    }
+
     func unpair() async {
+        // Signing out of an account tells the host first, best effort: `POST /v1/account/logout`
+        // revokes the session row, which is what removes it from the device list. A host that is
+        // asleep, a session already expired, or no network must not keep a credential on this phone,
+        // so the local clear happens either way. A device pairing has no equivalent route.
+        if let host = store.host,
+           let account = store.credentialSource?.account {
+            await AccountSignInClient(origin: host.baseURL).logout(account)
+        }
         iconGeneration += 1
         botFaces = [:]
         botAvatars = [:]
@@ -528,7 +604,7 @@ final class AppEnvironment: ObservableObject {
         MobileFaceCache.invalidateAll()
         await model.stop()
         store.clear()
-        await box.update(host: nil, token: nil)
+        await box.update(host: nil, source: nil)
         DeviceKey.forget()
         devices = []
         devicesError = nil
@@ -550,10 +626,14 @@ final class AppEnvironment: ObservableObject {
         pairingError = nil
     }
 
+    func dismissSignInNotice() {
+        signInNotice = nil
+    }
+
     // MARK: - Devices
 
     func loadDevices() async {
-        guard let host = store.host, let token = store.refreshToken else {
+        guard let host = store.host, let source = store.credentialSource else {
             devices = []
             devicesError = "Cannot load devices: this phone is not paired."
             return
@@ -562,7 +642,23 @@ final class AppEnvironment: ObservableObject {
         devicesError = nil
         defer { devicesLoading = false }
         do {
-            devices = try await bridge.devices(for: host, refreshToken: token)
+            switch source {
+            case .device(let pair):
+                devices = try await bridge.devices(for: host, refreshToken: pair.refreshToken)
+            case .account(let account):
+                // A signed-in phone has no `devices` row; the host's device list is the sessions
+                // list, which holds both kinds (`docs/ACCOUNTS.md` §2). One list in Settings.
+                devices = try await AccountSignInClient(origin: host.baseURL)
+                    .sessions(account)
+                    .map { row in
+                        PairedDevice(deviceID: row.sessionID,
+                                     name: row.name,
+                                     platform: row.paired ? "paired device" : "account sign-in",
+                                     createdAt: row.createdAt,
+                                     lastSeenAt: row.lastUsedAt,
+                                     revoked: row.revokedAt != nil || !row.live)
+                    }
+            }
         } catch {
             // Keep the last list: a stale device list beats an empty one with a scary
             // error, and Settings shows the error above it.
@@ -571,21 +667,35 @@ final class AppEnvironment: ObservableObject {
     }
 
     func revoke(_ device: PairedDevice) async {
-        guard let host = store.host, let token = store.refreshToken else {
+        guard let host = store.host, let source = store.credentialSource else {
             devicesError = "Cannot revoke the device: this phone is not paired."
             return
         }
         devicesError = nil
         do {
-            try await bridge.revoke(deviceID: device.deviceID, on: host, refreshToken: token)
+            switch source {
+            case .device(let pair):
+                try await bridge.revoke(deviceID: device.deviceID, on: host, refreshToken: pair.refreshToken)
+            case .account(let account):
+                // The sessions route revokes a paired device and a password session alike; it is
+                // the same row a pairing code writes (`accounts::record_paired_session`).
+                try await AccountSignInClient(origin: host.baseURL)
+                    .revoke(sessionID: device.deviceID, account: account)
+            }
             if let index = devices.firstIndex(where: { $0.deviceID == device.deviceID }) {
                 devices[index].revoked = true
             }
             Haptics.success()
             if device.deviceID == host.deviceID {
                 // Revoking the phone you are holding ends its own session: drop the
-                // credentials rather than pretending the next request will work.
+                // credentials rather than pretending the next request will work, and say why the
+                // password door is back up.
+                let account = source.account != nil
                 await unpair()
+                if account {
+                    signInNotice = HostCredential.reSignInMessage
+                    isSignInPresented = true
+                }
             }
         } catch {
             devicesError = message(for: error)
@@ -599,15 +709,21 @@ final class AppEnvironment: ObservableObject {
             devicesError = "Only revoked devices can be removed. Refresh the list and try again."
             return
         }
-        guard let host = store.host, let token = store.refreshToken else {
+        guard let host = store.host, let source = store.credentialSource else {
             devicesError = "Cannot remove the device: this phone is not paired."
+            return
+        }
+        guard case .device(let pair) = source else {
+            // `DELETE /v1/account/sessions/{id}/revoked` does not exist: a revoked session is a
+            // tombstone the sessions list already shows, not a row to purge.
+            devicesError = "A revoked sign-in stays in the host's list; there is nothing to remove."
             return
         }
         removingDevice = true
         defer { removingDevice = false }
         devicesError = nil
         do {
-            try await bridge.removeRevoked(deviceID: current.deviceID, on: host, refreshToken: token)
+            try await bridge.removeRevoked(deviceID: current.deviceID, on: host, refreshToken: pair.refreshToken)
             await loadDevices()
             if let error = devicesError {
                 devicesError = "Device removed, but the list could not refresh: \(error)"
@@ -640,11 +756,11 @@ final class AppEnvironment: ObservableObject {
     /// card session. Nil-safe on purpose — an unpaired phone draws a note, not a broken webview.
     @MainActor
     func genUICards(for bot: String) -> GenUICardsResolver {
-        guard let host = store.host, let token = store.refreshToken, !token.isEmpty,
+        guard let host = store.host, let source = store.credentialSource,
               let origin = URLComponents(url: host.baseURL, resolvingAgainstBaseURL: false)?.url else {
             return .unavailable
         }
-        let cards = GenUICards(origin: origin, deviceID: host.deviceID, refreshToken: token)
+        let cards = GenUICards(origin: origin, source: source)
         return GenUICardsResolver(bot: bot,
                                   url: { block in
                                       let palette = await MainActor.run { GenUIPalette.current }

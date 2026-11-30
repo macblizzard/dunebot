@@ -142,6 +142,42 @@ that host for the next launch.
 
 ## The credential: pair once, then refresh
 
+There are **two ways into a host**, and one credential path on the device.
+
+| Way in | What you do | What is stored | What it is good for |
+|---|---|---|---|
+| **Pair** | a code from `dunebot pair` (QR on a phone, digits on the Mac) | `device_id` + `refresh_token`, in the Keychain — or the `0600` `pairing.json` file an unsigned Mac falls back to | LAN and first contact; a device the host issues a row to |
+| **Sign in** | the host's address, your username and your password (`POST /v1/account/login`) | the account **session token** and its id, in the same Keychain item (Mac: the same `pairing.json`) — and the username, which is not a secret | from anywhere the host is reachable, with no code minted on the machine in front of you |
+
+Both write **one record per host** (`PairingAddress` on the Mac, `PairedHost` + Keychain on the
+phone), and both hand the app the same `HostCredential` — a `.device` source or an `.account`
+source. Nothing above the credential layer can tell them apart: the roster, a conversation, the
+providers, the settings and the device list are the same code.
+
+**Signing in.** The sign-in screen is reachable from the pairing sheet (**Sign in instead**) and from
+an app with no host. It asks for the host, a username and a password, offers the hosts this device has
+used before (a list of **names** — `KnownHosts` has no field a token could be written into), and
+shows the host's own refusal sentence verbatim: `401 incorrect username or password`, or `429` with
+its `retry_after`. The password is a request body and nothing else — it is not stored, not logged,
+and not repeated in the error. On success the session is stored exactly as a pairing is, and the app
+connects with it.
+
+**An account session is a bearer, not a pair.** `require_device` checks it with
+`accounts::authenticate` on the same routes a device's access token opens, so `HostCredential`
+presents the token as-is: no `/v1/token` exchange, no 300-second refresh. It lives **30 days
+absolute / 7 days idle** (the idle clock moves on every request, which is why the app does not
+enforce it locally — it would sign a working session out). A 401/403 is therefore not "mint again":
+it is the session being **revoked** (from the host's device list, or `duned user reset`) or having
+idled out. The app says so in one sentence and **signs out**, putting the sign-in screen up with that
+sentence — it does not 401 on every screen. A session also appears in the host's device list
+(`GET /v1/account/sessions`, the same list a pairing code writes a row into) and a revoke there ends
+this app's access on its next call.
+
+**Signing out** calls `POST /v1/account/logout` (best effort — a host that is asleep or a session
+already gone must not keep a credential on the device) and then forgets the stored record. A device
+pairing is **unpaired**, not logged out: it has no logout route, and its refresh token is not a
+bearer.
+
 Two credentials live on a paired device, and they are not interchangeable. What is durable is the
 pair `POST /v1/pair/claim` answers:
 
