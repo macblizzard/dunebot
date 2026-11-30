@@ -40,8 +40,8 @@ Two honest notes on the LAN row. The published port speaks **plain HTTP**: on lo
 right default (the machine itself is the boundary), but it means everything on that TCP socket is
 readable by whatever can reach it. To put it on your LAN, publish one interface instead of loopback
 (`-p 192.168.1.10:8788:8788` with `docker run`, or edit `ports:` in `compose.yaml`) and know what
-that buys everyone on that network: they can reach the sign-in page, redeem a pairing code they can
-see, and read `/v1/health`. It stays as safe as your LAN. If the devices that should reach the host
+that buys everyone on that network: they can reach the sign-in page, try passwords against it, and
+read `/v1/health`. On a LAN-only host the password is the whole perimeter. It stays as safe as your LAN. If the devices that should reach the host
 are on different networks, or you want it gone from the LAN entirely, that is exactly what the
 tailnet profile is for — and Tailscale stays optional; nothing in the default install needs it.
 
@@ -218,9 +218,9 @@ once a certificate exists, so `docker compose ps` tells you when the name is act
 If the hostname `dunebot` is **taken** in your tailnet, Tailscale registers the node under a
 variant (`dunebot-1`), and the certificate follows that name. Read the real name with
 `docker exec dunebot-tailscale tailscale status --json | grep DNSName`, then set
-`DUNED_PUBLIC_HOST=dunebot-1.<your-tailnet>.ts.net` so `duned pair` prints a clickable link, and
-re-run. Pairing itself works either way: mint a code with `docker exec duned duned pair`, open
-`https://<the real name>/app` and type the code.
+`DUNED_PUBLIC_HOST=dunebot-1.<your-tailnet>.ts.net` so the sign-in page and the app agree on the
+address, then re-run. Either way you enter with the account you created:
+`docker exec duned duned user add <name>`, then sign in at `https://<the real name>/app`.
 
 ### Rotate the key
 
