@@ -417,7 +417,9 @@ pub async fn login(
     headers: HeaderMap,
     Json(body): Json<LoginRequest>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    if let Err(retry_after) = st.accounts.ip_gate(&peer.ip().to_string()) {
+    // The client address, which behind the tailscale sidecar is the one the sidecar forwarded —
+    // otherwise every tailnet device would share one password-guessing budget (`routes::client_key`).
+    if let Err(retry_after) = st.accounts.ip_gate(&crate::routes::client_key(&peer, &headers)) {
         return Err(throttled(retry_after));
     }
     let may_create = crate::routes::is_loopback(&peer) && !crate::routes::proxied(&headers)

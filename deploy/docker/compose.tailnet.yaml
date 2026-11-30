@@ -1,0 +1,108 @@
+# Tailnet profile — an **overlay** on `compose.yaml`, never a replacement for it.
+#
+#   cd deploy/docker
+#   TS_AUTHKEY=tskey-auth-… docker compose -f compose.yaml -f compose.tailnet.yaml up -d
+#
+# What it changes, and all it changes:
+#
+#   * `duned` publishes **no host port**. The `!reset` on `ports` removes the loopback publish the
+#     base file has, so the process is reachable only from the compose network — and the only member
+#     of that network that speaks to it is the Tailscale sidecar.
+#   * a `tailscale/tailscale` sidecar joins your tailnet, gets its own TLS certificate for
+#     `<TS_HOSTNAME>.<your-tailnet>.ts.net`, and proxies `https://…` to `http://duned:8788`
+#     using the serve config in `tailscale/serve.json` (applied by the sidecar on start).
+#
+# The base file is untouched by this: `docker compose up -d` (no `-f compose.tailnet.yaml`) still
+# publishes `127.0.0.1:8788`, needs no tailnet and no auth key. Delete this file and nothing about
+# that install changes.
+#
+# One variable is required: **TS_AUTHKEY**. Without it the whole project refuses to start
+# (see the `:?` below) instead of coming up half-built with a sidecar that never joins.
+
+services:
+  duned:
+    # No host port at all — not loopback, not anything. `!reset` deletes the list from the base file
+    # (compose without it would *append* to the base list instead of replacing it).
+    ports: !reset []
+
+    environment:
+      # The image sets DUNED_ALLOW_NON_LOOPBACK=1 for the published-port install. Here the boundary
+      # is the sidecar, so that blanket opt-in is switched off and the narrower one takes its place.
+      DUNED_ALLOW_NON_LOOPBACK: "0"
+      # Reachable on the container's own interface (which is what a sibling container dials)…
+      DUNED_BIND: 0.0.0.0
+      # …because the only peer is the sidecar: this both permits the bind and trusts the sidecar's
+      # X-Forwarded-For for the rate limiters and the pairing path (`routes::client_key`). Unset in
+      # every other profile, where it changes nothing.
+      DUNED_TRUST_PROXY: tailscale
+      # What the apps dial. `TS_HOSTNAME` alone resolves inside the tailnet via MagicDNS; set
+      # DUNED_PUBLIC_HOST to the full `<name>.<tailnet>.ts.net` if you want `duned pair` to print a
+      # clickable link (the certificate is issued for the FQDN, not for the short name).
+      DUNED_PUBLIC_HOST: ${DUNED_PUBLIC_HOST:-${TS_HOSTNAME:-dunebot}}
+
+  tailscale:
+    image: tailscale/tailscale:${TAILSCALE_VERSION:-v1.104.7}
+    container_name: dunebot-tailscale
+    restart: unless-stopped
+
+    environment:
+      # The one thing you set. Create it at https://login.tailscale.com/admin/settings/keys —
+      # reusable (this profile logs in once and keeps state), and tagged if your ACLs expect tags.
+      # `:?` makes a missing key a refusal of the whole project, not a half-up stack: compose prints
+      # the sentence below and starts nothing.
+      TS_AUTHKEY: ${TS_AUTHKEY:?Set TS_AUTHKEY to a tailnet auth key (Tailscale admin console, Settings then Keys) and run again}
+
+      # Log in only when the state volume says we are not. This is what lets a single-use key work
+      # and what keeps a restart from needing the key again.
+      TS_AUTH_ONCE: "true"
+
+      # The name the tailnet sees: https://<TS_HOSTNAME>.<your-tailnet>.ts.net
+      TS_HOSTNAME: ${TS_HOSTNAME:-dunebot}
+
+      # Durable by default: a named volume holds the node key, so the node, its IP and its
+      # certificate survive `docker compose down` / `up`.
+      TS_STATE_DIR: /var/lib/tailscale
+
+      # Userspace networking: no /dev/net/tun, no NET_ADMIN, no kernel route on the host. `serve`
+      # terminates the tailnet connection inside tailscaled and dials the target as an ordinary
+      # container-network client, which is why it can reach `duned` by service name.
+      TS_USERSPACE: "true"
+
+      # Applied once tailscaled is up, and re-applied whenever the file changes. ${TS_CERT_DOMAIN}
+      # in that file is replaced with this node's FQDN by containerboot before it is applied.
+      TS_SERVE_CONFIG: /config/serve.json
+
+      # /readyz answers 200 only when the node has a tailnet IP *and* the serve config is applied
+      # *and* a TLS certificate exists for the HTTPS service — so `docker compose ps` says
+      # "healthy" only when https://<host>.<tailnet>.ts.net would actually work.
+      TS_ENABLE_HEALTH_CHECK: "true"
+      TS_LOCAL_ADDR_PORT: 127.0.0.1:9002
+
+      # Extra `tailscale up` flags, e.g. --advertise-tags=tag:server. Empty is the normal case.
+      TS_EXTRA_ARGS: ${TS_EXTRA_ARGS:-}
+
+      # Ephemeral (the node is removed from the tailnet when this container stops): generate the
+      # auth key with "Ephemeral" ticked in the admin console — that is the whole switch, the file
+      # does not change. With an OAuth client secret instead of a key, append `?ephemeral=true`.
+
+    volumes:
+      - tailscale-state:/var/lib/tailscale
+      # The serve config is a read-only mount, not a build step: it is the file in this directory.
+      - ./tailscale:/config:ro
+
+    depends_on:
+      duned:
+        condition: service_healthy
+
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9002/readyz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 60s
+
+volumes:
+  # The node's identity: private node key, tailnet IP, and the certificate cache. Losing it means a
+  # new node with a new IP and a new certificate — not a new hostname, because the hostname is
+  # TS_HOSTNAME. Remove it deliberately (`docker compose down -v`), never by accident.
+  tailscale-state:
