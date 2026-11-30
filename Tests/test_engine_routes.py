@@ -209,30 +209,38 @@ class TheTableIsData(unittest.TestCase):
 
     def test_a_sentence_exists_for_every_refusal(self) -> None:
         # `reason` has a `default:` arm for the capabilities that are always available; what
-        # matters is that the two refusal states have their own words.
+        # matters is that the refusal states have their own words.
         reason = block(strip_comments(TABLE), "var reason: String {", "\n    }")
         self.assertIn("default:", reason)
-        self.assertIn("keeps one conversation per bot", TABLE)
         self.assertIn("live in the agent engine", TABLE)
+        self.assertIn("Steering needs a turn that is running", TABLE)
 
     def test_each_support_state_is_used_and_says_what_it_means(self) -> None:
         states = support_states()
-        for state in ("host", "engineOnly", "unsupportedOnEngineFreeHost"):
+        for state in ("host", "engineOnly"):
             self.assertIn(state, states.values(),
                           f"`{state}` is a state the app can take; the table must exercise it")
         self.assertEqual(states.get("botCreate"), "host")
-        self.assertEqual(states.get("sessionCreate"), "unsupportedOnEngineFreeHost")
-        self.assertEqual(states.get("skillsManage"), "engineOnly")
+        # The conversation's verbs are the host's now: the daemon serves them from its own store.
+        for case in ("sessionCreate", "sessionArchive", "sessionTitle", "sessionCompress",
+                     "sessionHidden", "sessionSteer", "skillsManage"):
+            self.assertEqual(states.get(case), "host", f"`{case}` should be served by the host")
+        # The wrong-shape state is still declared, and nothing is in it: a capability that drifted
+        # back into it would be hidden on an engine-free host over a route that exists.
+        declared = block(strip_comments(TABLE), "enum Support:", "}")
+        self.assertIn("case unsupportedOnEngineFreeHost", declared,
+                      "the state is declared for the next capability with no equivalent")
+        self.assertEqual({case for case, state in states.items()
+                          if state == "unsupportedOnEngineFreeHost"},
+                         set(),
+                         "no capability is the wrong shape any more — the host serves them")
 
     def test_the_engine_only_set_is_the_one_the_report_found(self) -> None:
         states = support_states()
-        self.assertEqual({case for case, state in states.items()
-                          if state == "unsupportedOnEngineFreeHost"},
-                         {"sessionCreate", "sessionArchive", "sessionTitle", "sessionCompress"},
-                         "the engine's session lifecycle is the set with no host equivalent")
+        # Only the two that are frames on a socket: closing a session, and the handshake.
         self.assertEqual({case for case, state in states.items() if state == "engineOnly"},
-                         {"sessionClose", "sessionSteer", "sessionHidden", "skillsManage",
-                          "capabilities"})
+                         {"sessionClose", "capabilities"},
+                         "everything else is the daemon's own route")
 
     def test_every_host_capability_but_the_bridge_only_ones_records_its_rpc(self) -> None:
         routes = host_routes()
@@ -319,6 +327,18 @@ class TheTableMatchesTheDocumentation(unittest.TestCase):
                          "a capability the doc does not list")
         self.assertEqual([name for name in rows if name not in set(enum_cases())], [],
                          "a documented capability the table does not have")
+
+    def test_the_docs_table_names_every_conversation_verb_and_its_route(self) -> None:
+        rows = docs_rows()
+        table = host_routes()
+        for case in ("sessionCreate", "sessionArchive", "sessionTitle", "sessionCompress",
+                     "sessionHidden", "sessionSteer", "skillsManage"):
+            with self.subTest(case=case):
+                self.assertIn(case, rows, "the docs table does not list the capability")
+                self.assertEqual(rows[case]["support"], "host")
+                # The doc names the route the daemon serves, spelled the way the daemon spells it.
+                self.assertIn(table[case].split(" ", 1)[1], DOC_SRC,
+                              f"the doc does not name {table[case]}")
 
     def test_the_docs_state_the_same_support_as_the_table(self) -> None:
         rows = docs_rows()
@@ -418,11 +438,17 @@ class TheShellsAskTheTable(unittest.TestCase):
 
     def test_the_model_refuses_before_it_dials(self) -> None:
         for anchor in ("public func newSession(model: String? = nil, provider: String? = nil) async {",
-                       "public func compressNow() async {",
-                       "public func resetConversation() async {"):
+                       "public func compressNow() async {"):
             entry = body(MODEL_SRC, anchor)
             self.assertIn("if case .unavailable(let why) = path(for:", entry,
                           f"{anchor.partition('(')[0]} must ask the table before it dials")
+        # Reset asks the same question with a switch, because it now has three answers: unavailable,
+        # the host's route, or the engine's three verbs.
+        reset = body(MODEL_SRC, "public func resetConversation() async {")
+        self.assertIn("switch path(for: .sessionCreate, bot: bot)", reset)
+        self.assertIn("case .unavailable(let why):", reset)
+        self.assertIn("case .host:", reset)
+        self.assertIn("case .engine:", reset)
 
     def test_the_host_route_writes_are_wired(self) -> None:
         # The two capabilities that had no HTTP write path at all before this.

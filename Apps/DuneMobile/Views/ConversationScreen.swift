@@ -30,6 +30,11 @@ struct ConversationScreen: View {
     @State private var isOpening = true
     @State private var showApprovalSheet = false
     @State private var showResetConfirm = false
+    /// The conversation's own name, edited in a sheet — the same field the Mac draws inline.
+    @State private var showRename = false
+    @State private var renameDraft = ""
+    /// The archive, read-only: what a reset or an archive kept.
+    @State private var showArchive = false
     @State private var showComputer = false
     @State private var showWorkspace = false
     /// The model sheet: provider, model, effort and the aux/vision model, from the drawer's Model row.
@@ -227,13 +232,34 @@ struct ConversationScreen: View {
                         if enabled { lastSpokenEntryID = lastAssistantReply?.id }
                     },
                     onReset: { closeDrawer(); showResetConfirm = true },
-                    // Memberwise order: this sits between `onReset` and `onClose`.
+                    // Memberwise order: these sit between `onReset`/`canReset` and `onClose`.
                     canReset: model.isAvailable(.sessionCreate),
+                    conversationTitle: model.hostConversationTitle,
+                    canTitle: model.isAvailable(.sessionTitle),
+                    canArchive: model.isAvailable(.sessionArchive),
+                    archivedCount: model.archivedConversations.count,
+                    onRename: {
+                        closeDrawer()
+                        renameDraft = model.hostConversationTitle ?? ""
+                        showRename = true
+                    },
+                    onArchive: {
+                        closeDrawer()
+                        Task { await model.archiveConversation() }
+                    },
+                    onArchivedList: {
+                        closeDrawer()
+                        Task { await model.loadArchivedConversations() }
+                        showArchive = true
+                    },
                     onClose: { closeDrawer() })
                     // Rises from the bottom: the page belongs to this chat, and one that slid in
                     // from the side read as a panel someone had pushed into it.
                     .transition(.move(edge: .bottom))
                     .zIndex(2)
+                    // The archive count on the page is the host's, read when the page opens: a
+                    // reset on another device must show up here without the page being rebuilt.
+                    .onAppear { Task { await model.loadArchivedConversations() } }
             }
         }
         // The pill and the composer, floating over the transcript rather than framing it.
@@ -446,6 +472,35 @@ struct ConversationScreen: View {
         }
         .sheet(isPresented: $showApprovalSheet) {
             MobileApprovalSheet(model: model, request: model.pendingRequests.first)
+            .duneSheetChrome()
+        }
+        .sheet(isPresented: $showRename) {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Name this conversation")
+                    .font(TypeScale.font(TypeScale.md, weight: .semibold))
+                    .foregroundStyle(Tokens.textPrimary)
+                ConversationRenameField(draft: $renameDraft) {
+                    Task {
+                        let name = renameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                        await model.renameConversation(name.isEmpty ? nil : name)
+                        showRename = false
+                    }
+                } onCancel: {
+                    showRename = false
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(18)
+            .presentationDetents([.height(190)])
+            .background(Tokens.canvas)
+            .duneSheetChrome()
+        }
+        .sheet(isPresented: $showArchive) {
+            ArchivedConversationList(rows: model.archivedConversations,
+                                     problem: model.archivedProblem) {
+                Task { await model.loadArchivedConversations() }
+            }
+            .presentationDetents([.medium, .large])
             .duneSheetChrome()
         }
         .confirmationDialog("Reset this conversation?",
@@ -1183,6 +1238,42 @@ struct ConversationScreen: View {
                 sendErrorBar(error)
             }
 
+            // A message typed into a turn that is still running. The app does not decide whether
+            // this bot's driver takes a correction mid-turn — the host does
+            // (`POST …/messages/{turn}/steer`): `202` records it, `501 steer_unsupported` says it
+            // did not, in a sentence. The words stay here until the owner picks one.
+            if let offer = model.steerOffer {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("This turn is still running — send this as a correction?")
+                        .font(TypeScale.font(TypeScale.caption))
+                        .foregroundStyle(Tokens.accentText)
+                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(spacing: 10) {
+                        Button("Send as correction") {
+                            Haptics.selection()
+                            Task { await model.confirmSteer() }
+                        }
+                        .buttonStyle(.plain)
+                        .font(TypeScale.font(TypeScale.sm, weight: .semibold))
+                        .foregroundStyle(Tokens.accentText)
+                        .duneFocusQuiet()
+                        Button("Send after") {
+                            Haptics.selection()
+                            model.declineSteer()
+                        }
+                        .buttonStyle(.plain)
+                        .font(TypeScale.font(TypeScale.sm))
+                        .foregroundStyle(Tokens.textSecondary)
+                        .duneFocusQuiet()
+                    }
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("steerOffer")
+                .id(offer.id)
+            }
+
             if !model.pendingAttachments.isEmpty {
                 pendingAttachmentsBar
             }
@@ -1532,6 +1623,17 @@ struct ConversationScreen: View {
     /// the host — resetting is a phone-side decision about what to continue from.
     private func resetConversation() async {
         Haptics.impact()
+        // A bot the host serves resets *on the host* (`POST /v1/bots/{bot}/conversation/reset`):
+        // the model makes the call, re-reads the conversation and refreshes the roster, so this
+        // screen only follows the id it lands on. No local bookkeeping — the host's transcript
+        // route is what says the pane is empty, and it is the same read a turn ending uses.
+        if case .host = model.path(for: .sessionCreate, bot: bot.id) {
+            await model.resetConversation()
+            sessionID = model.selectedSessionID
+            lastSeenRequestCount = model.pendingRequests.count
+            isOpening = false
+            return
+        }
         // Clears this bot's stored id and the thread on screen; the next open creates and
         // stores a new session, so the composer is disabled until that lands.
         model.resetEndlessSession(for: bot.id)

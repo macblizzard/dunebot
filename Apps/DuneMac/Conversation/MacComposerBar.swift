@@ -161,6 +161,34 @@ struct MacComposerBar: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
 
+            // A message typed into a turn that is still running. The app does not decide whether
+            // this bot's driver can take a correction mid-turn — the only honest answer comes from
+            // the host (`POST …/messages/{turn}/steer`), which replies `202` when it recorded it and
+            // `501 steer_unsupported` with a sentence saying it did not. So it is offered, and the
+            // answer is what the owner sees: a 501 puts the words back in the field below.
+            if let offer = model.steerOffer {
+                HStack(spacing: 8) {
+                    Image(systemName: "arrow.uturn.backward.circle")
+                        .font(.system(size: 11, weight: .medium))
+                    Text("This turn is still running — send this as a correction?")
+                        .font(TypeScale.font(TypeScale.caption))
+                        .lineLimit(2)
+                    Spacer(minLength: 6)
+                    TextButton("Send as correction", tone: Tokens.accentText) {
+                        Task { await model.confirmSteer() }
+                    }
+                    TextButton("Send after", tone: Tokens.textSecondary) {
+                        model.declineSteer()
+                    }
+                }
+                .foregroundStyle(Tokens.accentText)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 5)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityIdentifier("steerOffer")
+                .id(offer.id)
+            }
+
             if let error = model.lastSendError {
                 MacErrorStrip(message: error,
                               onRetry: store.canSend ? { store.retrySend() } : nil,
@@ -266,9 +294,8 @@ struct MacComposerBar: View {
                      // Exactly what `runCommand` answers, and nothing more: `/status` and
                      // `/memory` are not native here, so they fall through and are sent to the
                      // host rather than dead-looping in the field. Which of these is *offered* is
-                     // the routing table's answer (`HostCommandGate`): a host with no engine keeps
-                     // one conversation per bot, so `/new`, `/reset` and `/compact` are not there
-                     // to be pressed and then fail.
+                     // the routing table's answer (`HostCommandGate`), and the conversation verbs
+                     // are the daemon's own routes now — so a host with no engine keeps all three.
                      nativeActions: HostCommandGate.allowed([.help, .newSession, .resetConversation,
                                                              .compact, .model, .reasoning],
                                                             presentation: model.presentation))

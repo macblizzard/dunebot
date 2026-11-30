@@ -37,6 +37,19 @@ struct MacBotToolsSheet: View {
     @State private var isLoading = true
     @State private var query = ""
 
+    /// The persona and the documents, when this bot's instructions are the host's
+    /// (`GET|PUT /v1/bots/{bot}/instructions`) rather than a profile the engine reads.
+    @State private var instructions: HostInstructions?
+    @State private var instructionDraftFailure: String?
+    @State private var isSavingInstruction = false
+
+    /// Whether the Skills pane is the host's instructions editor. `HostRoute.skillsManage` is
+    /// `.host` for a bot this daemon serves and `.engine` (the engine's skill index) for a bot it
+    /// does not, so this is the table's answer rather than a second guess about the host.
+    private var servesInstructions: Bool {
+        kind == .skills && model.usesHostInstructions(bot.id)
+    }
+
     /// Why this list is short, when the host is the reason (`HostRoute.skillsManage`).
     private var notice: String? {
         kind == .skills ? model.unavailableReason(.skillsManage) : nil
@@ -76,7 +89,9 @@ struct MacBotToolsSheet: View {
                     .padding(.bottom, 8)
             }
             Divider()
-            if isLoading {
+            if servesInstructions {
+                instructionsPane
+            } else if isLoading {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let failure, described == nil {
                 VStack(spacing: 12) {
@@ -106,7 +121,9 @@ struct MacBotToolsSheet: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text("\(kind.title) · \(bot.displayName)")
                     .font(TypeScale.font(TypeScale.md, weight: .semibold))
-                Text("\(enabledCount) of \(totalCount) on for this bot")
+                Text(servesInstructions
+                     ? "persona + \(instructions?.documents.count ?? 0) document\(instructions?.documents.count == 1 ? "" : "s")"
+                     : "\(enabledCount) of \(totalCount) on for this bot")
                     .font(TypeScale.font(TypeScale.sm))
                     .foregroundStyle(Tokens.textSecondary)
             }
@@ -128,6 +145,81 @@ struct MacBotToolsSheet: View {
         }
         .padding(.horizontal, 16)
         .frame(height: 52)
+    }
+
+    /// The host's instructions: the persona and the named documents behind it, read and written
+    /// through `/v1/bots/{bot}/instructions`. There is no toggle here because there is no index to
+    /// turn an entry off in — a document is text the bot follows, and the way to stop following it
+    /// is to say so *in* the document or to empty it.
+    @ViewBuilder
+    private var instructionsPane: some View {
+        if let instructions {
+            VStack(spacing: 0) {
+                Text("\(bot.displayName)'s persona and the documents behind it. What you save here is "
+                     + "what the bot reads on its next turn.")
+                    .font(TypeScale.font(TypeScale.sm))
+                    .foregroundStyle(Tokens.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+
+                InstructionsEditor(persona: instructions.persona,
+                                   documents: instructions.documents,
+                                   isSaving: isSavingInstruction,
+                                   failure: instructionDraftFailure) { name, text in
+                    Task { await saveInstruction(name: name, text: text) }
+                }
+            }
+        } else if isLoading {
+            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            VStack(spacing: 12) {
+                Image(systemName: "doc.text")
+                    .font(.system(size: 28, weight: .light))
+                    .foregroundStyle(Tokens.textSecondary)
+                Text(instructionDraftFailure ?? "These instructions could not be read.")
+                    .font(TypeScale.font(TypeScale.sm))
+                    .foregroundStyle(Tokens.textSecondary)
+                    .multilineTextAlignment(.center)
+                Button("Try again") { Task { await loadInstructions() } }
+                    .duneFocusQuiet()
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func loadInstructions() async {
+        isLoading = instructions == nil
+        instructionDraftFailure = nil
+        do {
+            instructions = try await model.instructions(for: bot.id)
+        } catch {
+            instructionDraftFailure = Self.sentence(error)
+        }
+        isLoading = false
+    }
+
+    private func saveInstruction(name: String?, text: String) async {
+        isSavingInstruction = true
+        instructionDraftFailure = nil
+        do {
+            _ = try await model.saveInstruction(text, name: name, for: bot.id)
+            // Read back rather than patching the local copy: the route's answer is the document as
+            // the host stored it (trimmed size, `present`, the file's own timestamp).
+            instructions = try await model.instructions(for: bot.id)
+        } catch {
+            instructionDraftFailure = Self.sentence(error)
+        }
+        isSavingInstruction = false
+    }
+
+    /// The host's own sentence for a refusal, or the transport's if there was no route answer.
+    private static func sentence(_ error: Error) -> String {
+        if let localized = error as? LocalizedError, let description = localized.errorDescription {
+            return description
+        }
+        return error.localizedDescription
     }
 
     private var list: some View {
@@ -236,6 +328,10 @@ struct MacBotToolsSheet: View {
     }
 
     private func load() async {
+        if servesInstructions {
+            await loadInstructions()
+            return
+        }
         isLoading = described == nil
         failure = nil
         do {

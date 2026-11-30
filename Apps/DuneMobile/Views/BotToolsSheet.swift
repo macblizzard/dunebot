@@ -49,6 +49,18 @@ struct BotToolsSheet: View {
     @State private var busy: Set<String> = []
     @State private var isLoading = true
 
+    /// The persona and the documents, when this bot's instructions are the host's
+    /// (`GET|PUT /v1/bots/{bot}/instructions`) rather than a profile the engine reads.
+    @State private var instructions: HostInstructions?
+    @State private var instructionFailure: String?
+    @State private var isSavingInstruction = false
+
+    /// Whether the Skills pane is the host's instructions editor — the table's answer
+    /// (`HostRoute.skillsManage`), not a second guess about the host.
+    private var servesInstructions: Bool {
+        kind == .skills && model.usesHostInstructions(bot.id)
+    }
+
     private var skills: [ProfileSkill] { description?.skills ?? [] }
 
     /// What an empty list means here. On a host with no engine it is not "nothing installed" — a
@@ -81,6 +93,8 @@ struct BotToolsSheet: View {
                         Button("Try again") { Task { await load() } }
                         .duneFocusQuiet()
                     }
+                } else if servesInstructions {
+                    instructionsPane
                 } else if isEmpty {
                     ContentUnavailableView {
                         Label("Nothing installed", systemImage: kind.symbol)
@@ -112,6 +126,75 @@ struct BotToolsSheet: View {
         .task { await load() }
         // A long list owns the sheet's own drag gesture; this strip does not (see `duneSwipeToDismiss`).
         .duneSwipeToDismiss()
+    }
+
+    /// The host's instructions: the persona and the named documents, read and written through
+    /// `/v1/bots/{bot}/instructions`. No toggles — there is no index to turn an entry off in here;
+    /// a document is text the bot follows, and the way to change that is to edit it.
+    @ViewBuilder
+    private var instructionsPane: some View {
+        if let instructions {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("\(bot.displayName)'s persona and the documents behind it. What you save is "
+                         + "what the bot reads on its next turn.")
+                        .font(TypeScale.font(TypeScale.sm))
+                        .foregroundStyle(Tokens.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    InstructionsEditor(persona: instructions.persona,
+                                       documents: instructions.documents,
+                                       isSaving: isSavingInstruction,
+                                       failure: instructionFailure) { name, text in
+                        Task { await saveInstruction(name: name, text: text) }
+                    }
+                }
+                .padding(16)
+            }
+        } else if isLoading {
+            ProgressView().controlSize(.large)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            ContentUnavailableView {
+                Label("Couldn't read these instructions", systemImage: kind.symbol)
+            } description: {
+                Text(instructionFailure ?? "The host did not answer.")
+            } actions: {
+                Button("Try again") { Task { await loadInstructions() } }
+                    .duneFocusQuiet()
+            }
+        }
+    }
+
+    private func loadInstructions() async {
+        isLoading = instructions == nil
+        instructionFailure = nil
+        do {
+            instructions = try await model.instructions(for: bot.id)
+        } catch {
+            instructionFailure = Self.sentence(error)
+        }
+        isLoading = false
+    }
+
+    private func saveInstruction(name: String?, text: String) async {
+        isSavingInstruction = true
+        instructionFailure = nil
+        do {
+            _ = try await model.saveInstruction(text, name: name, for: bot.id)
+            instructions = try await model.instructions(for: bot.id)
+        } catch {
+            instructionFailure = Self.sentence(error)
+        }
+        isSavingInstruction = false
+    }
+
+    /// The host's own sentence for a refusal, or the transport's when there was no route answer.
+    private static func sentence(_ error: Error) -> String {
+        if let localized = error as? LocalizedError, let description = localized.errorDescription {
+            return description
+        }
+        return error.localizedDescription
     }
 
     private var list: some View {
@@ -217,6 +300,10 @@ struct BotToolsSheet: View {
     }
 
     private func load() async {
+        if servesInstructions {
+            await loadInstructions()
+            return
+        }
         isLoading = description == nil
         failure = nil
         do {

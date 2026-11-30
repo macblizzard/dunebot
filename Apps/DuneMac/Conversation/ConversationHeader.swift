@@ -74,6 +74,21 @@ struct ConversationHeader: View {
         } message: {
             Text("Dunebot starts a fresh conversation with \(title). The current one stays on the host, but this app will not reopen it.")
         }
+        // The conversation's own name and its archive — the daemon's routes (`PATCH
+        // …/conversation`, `GET …/conversation/archived`), raised from the panel, the palette or the
+        // header's menu, and deliberately one sheet each rather than one per door.
+        .sheet(isPresented: $store.isRenamePresented) {
+            MacConversationRenameSheet(model: model)
+                .duneSheetChrome()
+        }
+        .sheet(isPresented: $store.isArchiveListPresented) {
+            ArchivedConversationList(rows: model.archivedConversations,
+                                     problem: model.archivedProblem) {
+                Task { await model.loadArchivedConversations() }
+            }
+            .frame(width: 420, height: 460)
+            .duneSheetChrome()
+        }
     }
 
     /// Widths at which each optional chip stops fitting next to a one-line title and the two
@@ -212,3 +227,46 @@ private struct ConversationHeaderPreview: View {
     ConversationHeaderPreview()
 }
 #endif
+
+
+// MARK: - Renaming the conversation
+
+/// The conversation's name, in a sheet, for the palette and the header menu.
+///
+/// The panel edits it inline; this is the same field for the places that open a sheet instead.
+/// It opens with the host's current name in it (`hostConversationTitle`, from the last write or
+/// the roster row), so pressing Save without typing cannot clear a name by accident — an empty
+/// field is a deliberate clear.
+private struct MacConversationRenameSheet: View {
+    @ObservedObject var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var draft = ""
+    @State private var isSaving = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Name this conversation")
+                .font(TypeScale.font(TypeScale.md, weight: .semibold))
+                .foregroundStyle(Tokens.textPrimary)
+
+            ConversationRenameField(draft: $draft, isSaving: isSaving) {
+                Task {
+                    isSaving = true
+                    let name = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                    await model.renameConversation(name.isEmpty ? nil : name)
+                    isSaving = false
+                    dismiss()
+                }
+            } onCancel: {
+                dismiss()
+            }
+
+            Spacer(minLength: 0)
+        }
+        .padding(18)
+        .frame(width: 380, height: 170)
+        .background(Tokens.canvas)
+        .onAppear { draft = model.hostConversationTitle ?? "" }
+    }
+}

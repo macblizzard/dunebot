@@ -115,6 +115,11 @@ final class WorkspaceStore: ObservableObject {
     /// the toolbar and the palette's verb can all raise the same dialog instead of three copies.
     @Published var isResetConfirmationPresented = false
 
+    /// The conversation's own name and its archive, raised from the panel or the palette. On the
+    /// store for the same reason as the reset dialog: one sheet, not one per door.
+    @Published var isRenamePresented = false
+    @Published var isArchiveListPresented = false
+
     /// Bot and room sheets live on the store so the ⌘K palette can raise them: a verb that is only
     /// reachable by remembering which corner of the sidebar hides it is not really a verb.
     @Published var isAddBotPresented = false
@@ -1097,14 +1102,56 @@ final class WorkspaceStore: ObservableObject {
             }))
 
         items.append(WorkspaceCommand(
+            id: "chat.rename",
+            title: "Rename conversation…",
+            subtitle: model.hostConversationTitle.map { "Called “\($0)” on the host" }
+                ?? "Give this bot's conversation a name",
+            systemImage: "pencil",
+            shortcut: nil,
+            group: .chat,
+            // `PATCH /v1/bots/{bot}/conversation`: the title lives beside the conversation, so the
+            // bot never reads its own name in its transcript.
+            isEnabled: model.selectedBotID != nil && model.isAvailable(.sessionTitle),
+            run: { [weak self] in self?.isRenamePresented = true }))
+
+        items.append(WorkspaceCommand(
+            id: "chat.archive",
+            title: "Archive conversation",
+            subtitle: "Put this conversation away and start empty — every message is kept",
+            systemImage: "archivebox",
+            shortcut: nil,
+            group: .chat,
+            isEnabled: model.canActOnConversation && model.isAvailable(.sessionArchive),
+            run: { [weak self] in
+                guard let self else { return }
+                Task { await self.model.archiveConversation() }
+            }))
+
+        items.append(WorkspaceCommand(
+            id: "chat.archive.list",
+            title: "Previous conversations…",
+            subtitle: model.archivedConversations.isEmpty
+                ? "What earlier resets and archives kept, read-only"
+                : "\(model.archivedConversations.count) kept on the host, read-only",
+            systemImage: "clock.arrow.circlepath",
+            shortcut: nil,
+            group: .chat,
+            isEnabled: model.selectedBotID != nil,
+            run: { [weak self] in
+                guard let self else { return }
+                Task { await self.model.loadArchivedConversations() }
+                self.isArchiveListPresented = true
+            }))
+
+        items.append(WorkspaceCommand(
             id: "chat.reset",
             title: "Reset conversation…",
             subtitle: "Start this bot again from an empty conversation",
             systemImage: "arrow.counterclockwise",
             shortcut: nil,
             group: .chat,
-            // Reset is `session.archive` + `session.title` + `session.create`: all three belong to
-            // the engine, so a host that keeps one stored conversation per bot does not offer it.
+            // `POST /v1/bots/{bot}/conversation/reset` on a bot the host serves (and the engine's
+            // own three verbs on a bot it does not). Either way it is the table's answer.
             isEnabled: model.canActOnConversation && model.isAvailable(.sessionCreate),
             run: { [weak self] in self?.isResetConfirmationPresented = true }))
 

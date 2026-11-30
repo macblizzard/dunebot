@@ -241,6 +241,29 @@ when the host's stamp is newer than the stamp of the rows on screen, and a secon
 is in flight is dropped rather than queued. A re-read keeps the reader's place — it never jumps the
 transcript to the newest message — so a catch-up is invisible unless it has something to show.
 
+## The conversation's own verbs
+
+A Dunebot host keeps **one endless conversation per bot**, and the daemon now serves what used to be
+the engine's session menu from its own store (`docs/CONVERSATIONS.md`). The apps call those routes for
+any bot the host serves, and keep the engine's RPCs for a bot the engine holds:
+
+| Verb | Route | What the app does with it |
+| --- | --- | --- |
+| New conversation / reset | `POST /v1/bots/{bot}/conversation/reset` | `/new`, `/reset`, the phone's *Reset chat* and the Mac's *Reset conversation…*. The old conversation is **archived**, never deleted; the pane is emptied by re-reading `GET /v1/bots/{bot}/messages`, which pages only the current conversation — so the empty pane arrives without a manual refresh, and the roster row (preview, unread badge) follows in the same sweep. |
+| Rename | `PATCH /v1/bots/{bot}/conversation` `{"title": …}` | The Mac's inline field and the phone's name sheet. A rename is never a transcript row: the title lives beside the conversation, so the bot cannot read its own name. The field opens with the host's current name (the roster row carries `title`); an empty field clears it. |
+| Archive | `POST /v1/bots/{bot}/conversation/archive` | The panel's and the drawer's *Archive conversation*. The host refuses an empty conversation with `409 empty_conversation` and a sentence, which is what the composer shows. |
+| Previous conversations | `GET /v1/bots/{bot}/conversation/archived` | A read-only list: name, message count, first/last said, when it was archived. There is no route that pages an archived conversation, so the row opens its **record** and says where the words are rather than drawing an empty chat. |
+| Compact | `POST /v1/bots/{bot}/conversation/compress` | `/compact`, the panel row, the drawer row, the palette command. Every row stays; the summary replaces the *context* the next turn is injected with, so the transcript does not change and the context gauge is cleared. |
+| Steer | `POST /v1/bots/{bot}/messages/{turn}/steer` | A second send while a turn is running offers **Send as correction**. `202` means the turn queued it and wrote the row — the app re-reads and the correction appears at the point it was sent. `501 steer_unsupported` is the host's sentence, shown as-is, with the text back in the composer. |
+| Instructions | `GET`+`PUT` `/v1/bots/{bot}/instructions` | The Skills sheet, for a bot the host serves: the persona (`binding.json`'s own field, so a save is read on the next turn) and each named document. No toggles — there is no index to turn an entry off in; a document is text the bot follows. |
+
+**Steering is the one verb the app does not decide for the host.** ACP has no steering notification,
+so whether a driver queues a second `session/prompt` is a property of the CLI rather than of the
+protocol. The app therefore always calls the route and shows the answer: a driver that gains
+steering needs no app change, and a driver that has not been observed queueing one answers `501`
+with a sentence naming itself. That is the one honest refusal left in the shape — not a control the
+app pre-empts.
+
 ## One table for every route
 
 Which of a capability's two paths the app takes — the daemon's HTTP route or the engine's

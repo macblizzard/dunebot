@@ -947,11 +947,21 @@ public struct HarnessBot: Sendable, Equatable {
     /// Why the binding would not load, when it would not. A bot with a problem is still listed:
     /// hiding it would make a broken binding look like a missing bot.
     public let problem: String?
+    /// The conversation this bot is having now, as the roster row carries it: its id, the owner's
+    /// title for it, and whether it is hidden. The three fields
+    /// `PATCH /v1/bots/{bot}/conversation` answers, read here so the list draws the row a rename
+    /// changed without a second request — and so a rename field can open with the current name in
+    /// it instead of an empty box that would clear a title nobody meant to touch.
+    public let conversationID: String?
+    public let conversationTitle: String?
+    public let hidden: Bool
 
     public init(id: String, name: String? = nil, harness: String, model: String? = nil,
                 persona: String? = nil, bound: Bool = true, live: Bool = false,
                 lastText: String? = nil, lastRole: String? = nil, lastAt: Date? = nil,
-                unread: Int = 0, problem: String? = nil) {
+                unread: Int = 0, problem: String? = nil,
+                conversationID: String? = nil, conversationTitle: String? = nil,
+                hidden: Bool = false) {
         let trimmed = (name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         self.id = id
         self.name = trimmed.isEmpty ? id : trimmed
@@ -965,6 +975,9 @@ public struct HarnessBot: Sendable, Equatable {
         self.lastAt = lastAt
         self.unread = unread
         self.problem = problem
+        self.conversationID = conversationID
+        self.conversationTitle = conversationTitle
+        self.hidden = hidden
     }
 
     /// The roster entry as the app's own `Bot`, so one list type reaches every surface.
@@ -1090,6 +1103,187 @@ public struct HarnessAttachment: Sendable, Equatable {
         }
         return reference
     }
+}
+
+// MARK: - The conversation's own record
+
+/// One conversation, as `duned/src/conversation.rs` answers it.
+///
+/// Deliberately not a transcript: the title and the hidden flag live beside the conversation, never
+/// in it, and neither is a row the bot can read. `compressed` says the conversation carries a
+/// summary as its base context (`POST …/conversation/compress`), which is a fact about the *next*
+/// turn rather than about the words already stored.
+public struct HostConversation: Sendable, Equatable {
+    public let sessionID: String
+    public let title: String?
+    public let hidden: Bool
+    public let archived: Bool
+    /// Whether a compaction has stored a summary for this conversation.
+    public let compressed: Bool
+    public let createdAt: Date?
+    public let updatedAt: Date?
+    public let archivedAt: Date?
+
+    public init(sessionID: String, title: String? = nil, hidden: Bool = false,
+                archived: Bool = false, compressed: Bool = false,
+                createdAt: Date? = nil, updatedAt: Date? = nil, archivedAt: Date? = nil) {
+        self.sessionID = sessionID
+        self.title = title
+        self.hidden = hidden
+        self.archived = archived
+        self.compressed = compressed
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+        self.archivedAt = archivedAt
+    }
+
+    /// What a list row and an inline rename show. `nil` means "this conversation has no name",
+    /// which is not the same as an empty string.
+    public var displayTitle: String? {
+        guard let title = title?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !title.isEmpty else { return nil }
+        return title
+    }
+}
+
+/// One row of `GET /v1/bots/{bot}/conversation/archived` — what a reset or an archive kept.
+///
+/// `messages` is the host's own count for that conversation, so the archive can say how much was
+/// put away without paging a single row of it.
+public struct HostArchivedConversation: Sendable, Equatable, Identifiable {
+    public var id: String { sessionID }
+    public let sessionID: String
+    public let title: String?
+    public let hidden: Bool
+    public let messages: Int
+    public let firstAt: Date?
+    public let lastAt: Date?
+    public let createdAt: Date?
+    public let archivedAt: Date?
+
+    public init(sessionID: String, title: String? = nil, hidden: Bool = false, messages: Int = 0,
+                firstAt: Date? = nil, lastAt: Date? = nil, createdAt: Date? = nil,
+                archivedAt: Date? = nil) {
+        self.sessionID = sessionID
+        self.title = title
+        self.hidden = hidden
+        self.messages = messages
+        self.firstAt = firstAt
+        self.lastAt = lastAt
+        self.createdAt = createdAt
+        self.archivedAt = archivedAt
+    }
+
+    public var displayTitle: String? {
+        guard let title = title?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !title.isEmpty else { return nil }
+        return title
+    }
+}
+
+/// The answer to a reset or an archive: the fresh conversation, and what the old one kept.
+public struct HostConversationReset: Sendable, Equatable {
+    public let conversation: HostConversation
+    public let archived: HostArchivedConversation?
+
+    public init(conversation: HostConversation, archived: HostArchivedConversation? = nil) {
+        self.conversation = conversation
+        self.archived = archived
+    }
+}
+
+/// The answer to a compaction: what was folded into the summary and what was kept verbatim.
+///
+/// `kept` rows are still the transcript the app pages — a compaction changes the *context* the next
+/// session is injected with, never the history on screen.
+public struct HostCompression: Sendable, Equatable {
+    public let sessionID: String
+    public let summary: String
+    public let summaryChars: Int
+    public let folded: Int
+    public let kept: Int
+    public let total: Int
+
+    public init(sessionID: String, summary: String, summaryChars: Int = 0,
+                folded: Int = 0, kept: Int = 0, total: Int = 0) {
+        self.sessionID = sessionID
+        self.summary = summary
+        self.summaryChars = summaryChars
+        self.folded = folded
+        self.kept = kept
+        self.total = total
+    }
+}
+
+/// What `POST /v1/bots/{bot}/messages/{turn}/steer` answered `202` with.
+///
+/// `steered: true` is the host saying "said and recorded", never "accepted, maybe later": the route
+/// answers only after the turn wrote the row. A driver that cannot be steered answers `501` instead,
+/// which reaches the app as `BotEventsError.hostRefused` carrying the host's own sentence.
+public struct HostSteerAck: Sendable, Equatable {
+    public let bot: String
+    public let turnID: String
+    public let text: String
+    public let at: Date?
+
+    public init(bot: String, turnID: String, text: String, at: Date? = nil) {
+        self.bot = bot
+        self.turnID = turnID
+        self.text = text
+        self.at = at
+    }
+}
+
+/// One instruction document: a bot's persona, or a named document it follows.
+///
+/// `duned/src/instructions.rs` reads both from the bot's own harness home — the persona from
+/// `binding.json` (so a save is what the *next* turn reads) and a document from
+/// `bots/{bot}/harness/instructions/{name}.md`. `present` distinguishes "not written yet" from "a
+/// file I could not read", which is the difference between an empty editor and a fault.
+public struct HostInstructionDocument: Sendable, Equatable, Identifiable {
+    public var id: String { name }
+    public let name: String
+    public let label: String
+    public let text: String
+    public let chars: Int
+    public let bytes: Int
+    /// The route's own ceiling for this document, so the editor can say how much room is left.
+    public let limit: Int
+    public let present: Bool
+    public let modifiedAt: Date?
+    /// Set when the host found a file it would not read (a symlink, an unreadable document).
+    public let error: String?
+
+    public init(name: String, label: String, text: String, chars: Int = 0, bytes: Int = 0,
+                limit: Int = 0, present: Bool = true, modifiedAt: Date? = nil,
+                error: String? = nil) {
+        self.name = name
+        self.label = label
+        self.text = text
+        self.chars = chars
+        self.bytes = bytes
+        self.limit = limit
+        self.present = present
+        self.modifiedAt = modifiedAt
+        self.error = error
+    }
+
+    /// `persona` is the name the route uses for the binding's own field.
+    public var isPersona: Bool { name == "persona" }
+}
+
+/// `GET /v1/bots/{bot}/instructions` — the persona and every named document behind it.
+public struct HostInstructions: Sendable, Equatable {
+    public let persona: HostInstructionDocument
+    public let documents: [HostInstructionDocument]
+
+    public init(persona: HostInstructionDocument, documents: [HostInstructionDocument] = []) {
+        self.persona = persona
+        self.documents = documents
+    }
+
+    /// Every document the panel lists, persona first: one row per editable thing.
+    public var all: [HostInstructionDocument] { [persona] + documents }
 }
 
 extension BotEventsClient {
@@ -1218,7 +1412,11 @@ extension BotEventsClient {
                           lastRole: last?["role"] as? String,
                           lastAt: Self.date(last?["at"]),
                           unread: (row["unread"] as? NSNumber)?.intValue ?? 0,
-                          problem: (row["problem"] as? String).flatMap(Self.nonEmpty))
+                          problem: (row["problem"] as? String).flatMap(Self.nonEmpty),
+                          conversationID: (row["session_id"] as? String).flatMap(Self.nonEmpty),
+                          conversationTitle: (row["title"] as? String).flatMap(Self.nonEmpty),
+                          hidden: (row["hidden"] as? Bool)
+                              ?? (row["hidden"] as? NSNumber)?.boolValue ?? false)
     }
 
     /// The route answered, so the answer is remembered: a bot the roster lists is a harness bot, and
@@ -1365,6 +1563,335 @@ extension BotEventsClient {
         default:
             throw BotEventsError.rejected(status: http.statusCode, detail: Self.detail(from: data))
         }
+    }
+
+    // MARK: The conversation's own verbs
+    //
+    // What the apps used to take from an engine (`session.create`, `session.title`,
+    // `session.archive`, `session.set_hidden`, `session.compress`, `session.steer`,
+    // `skills.manage`). Dunebot keeps one endless conversation per bot, so these are that
+    // conversation's own verbs, served by the daemon from its own store
+    // (`duned/src/conversation.rs`, `duned/src/instructions.rs`, docs/CONVERSATIONS.md).
+    //
+    // Two properties every call here keeps:
+    //
+    // * it goes through the credential layer — `perform(_:via:)` hands the request to
+    //   `HostCredential`, which attaches the bearer and refreshes it once on a 401/403. Nothing in
+    //   this file writes an `Authorization` header;
+    // * a refusal is the **host's sentence**. `answer(_:_:)` turns any non-2xx into
+    //   `BotEventsError.hostRefused`, whose `message` is the route's own `detail` — which is what
+    //   makes a `501 steer_unsupported` show the driver's reason instead of "something failed".
+
+    /// `/v1/bots/{bot}/conversation` — the resource a title and a hidden flag are fields of.
+    public static func conversationURL(bot: String, base: URL) throws -> URL {
+        try url(bot: bot, base: base, tail: ["conversation"])
+    }
+
+    /// `POST /v1/bots/{bot}/conversation/reset` — archive this conversation, start an empty one.
+    public static func conversationResetURL(bot: String, base: URL) throws -> URL {
+        try url(bot: bot, base: base, tail: ["conversation", "reset"])
+    }
+
+    /// `POST /v1/bots/{bot}/conversation/archive` — the same, refusing an empty conversation.
+    public static func conversationArchiveURL(bot: String, base: URL) throws -> URL {
+        try url(bot: bot, base: base, tail: ["conversation", "archive"])
+    }
+
+    /// `GET /v1/bots/{bot}/conversation/archived` — what resets and archives kept.
+    public static func conversationArchivedURL(bot: String, base: URL) throws -> URL {
+        try url(bot: bot, base: base, tail: ["conversation", "archived"])
+    }
+
+    /// `POST /v1/bots/{bot}/conversation/compress` — fold older rows into the base context.
+    public static func conversationCompressURL(bot: String, base: URL) throws -> URL {
+        try url(bot: bot, base: base, tail: ["conversation", "compress"])
+    }
+
+    /// `POST /v1/bots/{bot}/messages/{turn}/steer` — a correction to the turn that is running.
+    ///
+    /// Addressed by **turn**, not by session: the route exists to reach one in-flight turn, and an
+    /// id from a previous turn is the `409 turn_mismatch` the app shows rather than a correction
+    /// that lands in the wrong place.
+    public static func steerURL(bot: String, turnID: String, base: URL) throws -> URL {
+        let turn = turnID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !turn.isEmpty else { throw BotEventsError.noTurn }
+        return try url(bot: bot, base: base, tail: ["messages", turn, "steer"])
+    }
+
+    /// `GET|PUT /v1/bots/{bot}/instructions` — the persona and the documents.
+    public static func instructionsURL(bot: String, base: URL) throws -> URL {
+        try url(bot: bot, base: base, tail: ["instructions"])
+    }
+
+    /// `GET|PUT /v1/bots/{bot}/instructions/{name}` — one document, or `persona`.
+    public static func instructionURL(bot: String, name: String, base: URL) throws -> URL {
+        try url(bot: bot, base: base, tail: ["instructions", name])
+    }
+
+    /// `POST /v1/bots/{bot}/conversation/reset` — start a fresh conversation.
+    ///
+    /// The old conversation is *archived*, not deleted: its rows stay on the host under its own id,
+    /// and the answer names both it and the new one. The pane is empty afterwards because the
+    /// transcript route pages only the current conversation — which is why a caller re-reads the
+    /// transcript rather than clearing a local array and hoping.
+    public func resetConversation(bot: String) async throws -> HostConversationReset {
+        let name = try Self.botName(bot)
+        let endpoint = try await endpoint()
+        let object = try await answer(.post, url: try Self.conversationResetURL(bot: name,
+                                                                              base: endpoint.baseURL),
+                                      via: endpoint)
+        return try Self.conversationReset(object)
+    }
+
+    /// `POST /v1/bots/{bot}/conversation/archive` — put the conversation away.
+    ///
+    /// `409 empty_conversation` when there is nothing to keep; that refusal reaches the caller as
+    /// the host's sentence, because an archive of nothing is not a fault to hide.
+    public func archiveConversation(bot: String) async throws -> HostConversationReset {
+        let name = try Self.botName(bot)
+        let endpoint = try await endpoint()
+        let object = try await answer(.post, url: try Self.conversationArchiveURL(bot: name,
+                                                                                 base: endpoint.baseURL),
+                                      via: endpoint)
+        return try Self.conversationReset(object)
+    }
+
+    /// `GET /v1/bots/{bot}/conversation/archived` — newest first.
+    public func listArchived(bot: String) async throws -> [HostArchivedConversation] {
+        let name = try Self.botName(bot)
+        let endpoint = try await endpoint()
+        let object = try await answer(.get, url: try Self.conversationArchivedURL(bot: name,
+                                                                                 base: endpoint.baseURL),
+                                      via: endpoint)
+        let rows = object["archived"] as? [[String: Any]] ?? []
+        return rows.compactMap(Self.archivedRow)
+    }
+
+    /// `PATCH /v1/bots/{bot}/conversation` with a title.
+    ///
+    /// `nil` clears the name, which the route reads as an explicit null rather than as "leave it".
+    /// A rename is never a message: the transcript does not grow a row for it.
+    @discardableResult
+    public func setConversationTitle(bot: String, title: String?) async throws -> HostConversation {
+        let name = try Self.botName(bot)
+        // Three states, and the route distinguishes them: absent leaves the title alone, `null`
+        // clears it, a string sets it. A clear is the one this API can express as `nil`.
+        var body: [String: Any] = [:]
+        if let title { body["title"] = title } else { body["title"] = NSNull() }
+        return try await patchConversation(bot: name, body: body)
+    }
+
+    /// `PATCH /v1/bots/{bot}/conversation` with the hidden flag — the roster's own field.
+    @discardableResult
+    public func setHidden(bot: String, hidden: Bool) async throws -> HostConversation {
+        let name = try Self.botName(bot)
+        return try await patchConversation(bot: name, body: ["hidden": hidden])
+    }
+
+    /// `POST /v1/bots/{bot}/conversation/compress` — compact a long conversation.
+    ///
+    /// A real turn on the host (the driver writes the summary), so this call is bounded by the
+    /// client's `timeout` like every other request here; the caller sets a generous one. Every
+    /// original row stays — what changes is the context the next session is injected with.
+    public func compressConversation(bot: String) async throws -> HostCompression {
+        let name = try Self.botName(bot)
+        let endpoint = try await endpoint()
+        let object = try await answer(.post,
+                                      url: try Self.conversationCompressURL(bot: name,
+                                                                            base: endpoint.baseURL),
+                                      via: endpoint)
+        return HostCompression(sessionID: (object["session_id"] as? String) ?? "",
+                               summary: (object["summary"] as? String) ?? "",
+                               summaryChars: Self.integer(object["summary_chars"]),
+                               folded: Self.integer(object["folded"]),
+                               kept: Self.integer(object["kept"]),
+                               total: Self.integer(object["total"]))
+    }
+
+    /// `POST /v1/bots/{bot}/messages/{turn}/steer` — correct the turn that is running.
+    ///
+    /// The two answers that matter, and neither is guessed at here:
+    ///
+    /// * `202` → the turn queued a second `session/prompt`, wrote the correction as the owner's own
+    ///   row **at the point it was sent**, and only then answered. `steered: true` therefore means
+    ///   "said and recorded".
+    /// * `501 steer_unsupported` → this driver has not been observed queueing one (ACP has no
+    ///   steering notification). Thrown as `BotEventsError.hostRefused` carrying the host's
+    ///   sentence, which says the correction was **not** dropped into the conversation and what to
+    ///   do instead. The caller keeps the text in the composer.
+    ///
+    /// Both are the *host's* answers: a driver that gains steering needs no app change, because the
+    /// app calls this route and shows whatever it says.
+    public func steer(bot: String, turnID: String, text: String) async throws -> HostSteerAck {
+        let botName = try Self.botName(bot)
+        let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !body.isEmpty else {
+            throw BotEventsError.hostRefused(status: 422, detail: "a correction cannot be empty")
+        }
+        let endpoint = try await endpoint()
+        let object = try await answer(.post,
+                                      url: try Self.steerURL(bot: botName, turnID: turnID,
+                                                             base: endpoint.baseURL),
+                                      body: ["text": body],
+                                      via: endpoint)
+        return HostSteerAck(bot: (object["bot"] as? String) ?? botName,
+                            turnID: (object["turn_id"] as? String) ?? turnID,
+                            text: (object["text"] as? String) ?? body,
+                            at: Self.date(object["at"]))
+    }
+
+    /// `GET /v1/bots/{bot}/instructions` — the persona and every named document.
+    public func getInstructions(bot: String) async throws -> HostInstructions {
+        let name = try Self.botName(bot)
+        let endpoint = try await endpoint()
+        let object = try await answer(.get, url: try Self.instructionsURL(bot: name,
+                                                                         base: endpoint.baseURL),
+                                      via: endpoint)
+        guard let persona = (object["persona"] as? [String: Any]).flatMap(Self.instructionRow) else {
+            throw BotEventsError.malformedResponse
+        }
+        let documents = (object["documents"] as? [[String: Any]] ?? []).compactMap(Self.instructionRow)
+        return HostInstructions(persona: persona, documents: documents)
+    }
+
+    /// `GET /v1/bots/{bot}/instructions/{name}` — one document, or the persona (`name: "persona"`).
+    public func getInstructions(bot: String, name: String) async throws -> HostInstructionDocument {
+        let botName = try Self.botName(bot)
+        let endpoint = try await endpoint()
+        let object = try await answer(.get,
+                                      url: try Self.instructionURL(bot: botName, name: name,
+                                                                   base: endpoint.baseURL),
+                                      via: endpoint)
+        guard let document = (object["document"] as? [String: Any]).flatMap(Self.instructionRow) else {
+            throw BotEventsError.malformedResponse
+        }
+        return document
+    }
+
+    /// `PUT /v1/bots/{bot}/instructions[/{name}]` — replace the persona, or one document.
+    ///
+    /// `name: nil` writes the persona, which is `binding.json`'s own field — so this is what the
+    /// bot reads on its **next** turn, not a message it will see in this one.
+    @discardableResult
+    public func putInstructions(bot: String, name: String?, text: String) async throws
+        -> HostInstructionDocument {
+        let botName = try Self.botName(bot)
+        let endpoint = try await endpoint()
+        let url: URL
+        if let name {
+            url = try Self.instructionURL(bot: botName, name: name, base: endpoint.baseURL)
+        } else {
+            url = try Self.instructionsURL(bot: botName, base: endpoint.baseURL)
+        }
+        let object = try await answer(.put, url: url, body: ["text": text], via: endpoint)
+        let raw = (object["document"] as? [String: Any])
+            ?? (object["persona"] as? [String: Any])
+        guard let document = raw.flatMap(Self.instructionRow) else {
+            throw BotEventsError.malformedResponse
+        }
+        return document
+    }
+
+    /// `PATCH /v1/bots/{bot}/conversation` — the one write two fields share.
+    private func patchConversation(bot: String, body: [String: Any]) async throws -> HostConversation {
+        let endpoint = try await endpoint()
+        let object = try await answer(.patch,
+                                      url: try Self.conversationURL(bot: bot, base: endpoint.baseURL),
+                                      body: body,
+                                      via: endpoint)
+        guard let conversation = (object["conversation"] as? [String: Any])
+            .flatMap(Self.conversationRow)
+        else { throw BotEventsError.malformedResponse }
+        return conversation
+    }
+
+    /// One conversation call: the verb, the URL, and a JSON body when there is one.
+    ///
+    /// Bodies are written with `JSONSerialization` rather than an encoder because a `PATCH` title has
+    /// three states (absent, `null`, a string) and `null` has to reach the route as a real null.
+    private func answer(_ method: HTTPVerb, url: URL, body: [String: Any]? = nil,
+                        via endpoint: HostEndpoint) async throws -> [String: Any] {
+        var request = URLRequest(url: url)
+        request.httpMethod = method.rawValue
+        request.timeoutInterval = timeout
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let body {
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            guard let data = try? JSONSerialization.data(withJSONObject: body) else {
+                throw BotEventsError.malformedResponse
+            }
+            request.httpBody = data
+        }
+        let (data, response) = try await perform(request, via: endpoint)
+        guard let http = response as? HTTPURLResponse else { throw BotEventsError.notHTTP }
+        guard (200..<300).contains(http.statusCode) else {
+            // The route's own sentence, verbatim — including `501 steer_unsupported`, whose detail
+            // names the driver and says the correction was not dropped into the conversation.
+            throw BotEventsError.hostRefused(status: http.statusCode,
+                                             detail: Self.detail(from: data) ?? "")
+        }
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw BotEventsError.malformedResponse
+        }
+        return object
+    }
+
+    /// A bot name that can be put in a path, or the error that says why it cannot.
+    private static func botName(_ bot: String) throws -> String {
+        let name = bot.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { throw BotEventsError.noBot }
+        return name
+    }
+
+    private static func conversationReset(_ object: [String: Any]) throws -> HostConversationReset {
+        guard let conversation = (object["conversation"] as? [String: Any])
+            .flatMap(conversationRow)
+        else { throw BotEventsError.malformedResponse }
+        let archived = (object["archived"] as? [String: Any]).flatMap(archivedRow)
+        return HostConversationReset(conversation: conversation, archived: archived)
+    }
+
+    /// One conversation row. `session_id` is the only field a caller cannot do without: everything
+    /// else has an honest default, and a missing title is `nil` rather than `""`.
+    static func conversationRow(_ row: [String: Any]) -> HostConversation? {
+        guard let sessionID = row["session_id"] as? String, !sessionID.isEmpty else { return nil }
+        return HostConversation(sessionID: sessionID,
+                                title: row["title"] as? String,
+                                hidden: (row["hidden"] as? NSNumber)?.boolValue ?? false,
+                                archived: (row["archived"] as? NSNumber)?.boolValue ?? false,
+                                compressed: (row["compressed"] as? NSNumber)?.boolValue ?? false,
+                                createdAt: date(row["created_at"]),
+                                updatedAt: date(row["updated_at"]),
+                                archivedAt: date(row["archived_at"]))
+    }
+
+    static func archivedRow(_ row: [String: Any]) -> HostArchivedConversation? {
+        guard let sessionID = row["session_id"] as? String, !sessionID.isEmpty else { return nil }
+        return HostArchivedConversation(sessionID: sessionID,
+                                        title: row["title"] as? String,
+                                        hidden: (row["hidden"] as? NSNumber)?.boolValue ?? false,
+                                        messages: integer(row["messages"]),
+                                        firstAt: date(row["first_at"]),
+                                        lastAt: date(row["last_at"]),
+                                        createdAt: date(row["created_at"]),
+                                        archivedAt: date(row["archived_at"]))
+    }
+
+    static func instructionRow(_ row: [String: Any]) -> HostInstructionDocument? {
+        guard let name = row["name"] as? String, !name.isEmpty else { return nil }
+        return HostInstructionDocument(name: name,
+                                       label: (row["label"] as? String) ?? name,
+                                       text: (row["text"] as? String) ?? "",
+                                       chars: integer(row["chars"]),
+                                       bytes: integer(row["bytes"]),
+                                       limit: integer(row["limit"]),
+                                       present: (row["present"] as? NSNumber)?.boolValue ?? true,
+                                       modifiedAt: date(row["modified_at"]),
+                                       error: row["error"] as? String)
+    }
+
+    static func integer(_ value: Any?) -> Int {
+        (value as? NSNumber)?.intValue ?? 0
     }
 
     // MARK: The host's harness logins
@@ -1554,6 +2081,7 @@ extension BotEventsClient {
 enum HTTPVerb: String, Sendable {
     case get = "GET"
     case post = "POST"
+    case put = "PUT"
     case patch = "PATCH"
     case delete = "DELETE"
 }

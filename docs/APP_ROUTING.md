@@ -9,7 +9,8 @@ as there were files. It now has one.
 The table is `HostRoute` in `Sources/DuneKit/HostRoute.swift`. Every capability the shells use is a
 case there, with:
 
-* the **host route** that serves it (`duned/src/main.rs` is the authority for the path),
+* the **host route** that serves it (`duned/src/main.rs` is the authority for the path; the
+  conversation and instruction routes are described in `docs/CONVERSATIONS.md`),
 * the **engine RPC** it used to be,
 * a **support state** — `host`, `engineOnly`, or `unsupportedOnEngineFreeHost`.
 
@@ -36,14 +37,14 @@ case there, with:
 | `providers` | `GET /v1/harness/providers` | — (HTTP) | `host` |
 | `credentials` | `POST /v1/harness/{driver}/credentials` | — (HTTP) | `host` |
 | `sessionsList` | `GET /v1/bots/{bot}/messages` | `session.list` | `host` |
-| `sessionCreate` | none | `session.create` | `unsupportedOnEngineFreeHost` |
-| `sessionArchive` | none | `session.archive` | `unsupportedOnEngineFreeHost` |
+| `sessionCreate` | `POST /v1/bots/{bot}/conversation/reset` | `session.create` | `host` |
+| `sessionArchive` | `POST /v1/bots/{bot}/conversation/archive` | `session.archive` | `host` |
 | `sessionClose` | none | `session.close` | `engineOnly` |
-| `sessionTitle` | none | `session.title` | `unsupportedOnEngineFreeHost` |
-| `sessionSteer` | none | `session.steer` | `engineOnly` |
-| `sessionCompress` | none | `session.compress` | `unsupportedOnEngineFreeHost` |
-| `sessionHidden` | none | `session.set_hidden` | `engineOnly` |
-| `skillsManage` | none | `skills.manage` | `engineOnly` |
+| `sessionTitle` | `PATCH /v1/bots/{bot}/conversation` | `session.title` | `host` |
+| `sessionSteer` | `POST /v1/bots/{bot}/messages/{turn}/steer` | `session.steer` | `host` |
+| `sessionCompress` | `POST /v1/bots/{bot}/conversation/compress` | `session.compress` | `host` |
+| `sessionHidden` | `PATCH /v1/bots/{bot}/conversation` | `session.set_hidden` | `host` |
+| `skillsManage` | `GET`+`PUT` `/v1/bots/{bot}/instructions` | `skills.manage` | `host` |
 | `capabilities` | none | `client.capabilities` | `engineOnly` |
 
 What the three states mean in behaviour, not just in words:
@@ -56,29 +57,55 @@ What the three states mean in behaviour, not just in words:
   **disabled**, with the table's `reason` as its explanation (a bot's skill index lives in a profile
   the engine reads). Plumbing the app runs on its own (the handshake, `session.set_hidden`) is
   **hidden** instead — there is nothing for a person to press.
-* **`unsupportedOnEngineFreeHost`** — only the engine can, and the capability is *the wrong shape*
-  on a host with no engine, which keeps exactly one stored transcript per bot. "New conversation",
-  "reset", "archive", "rename" and "compact" are **hidden** there. A call that reaches the client
-  anyway is refused with `HostRouteRefusal` — the host's own sentence — never with a socket error.
+* **`unsupportedOnEngineFreeHost`** — only the engine can, and the capability would be *the wrong
+  shape* on a host with no engine, so it is **hidden** there and a call that reaches the client is
+  refused with `HostRouteRefusal` — the host's own sentence — never with a socket error.
+
+  **Nothing is in this state today.** The daemon grew the conversation verbs
+  (`duned/src/conversation.rs`) and the instructions routes (`duned/src/instructions.rs`), so
+  "new conversation", "rename", "archive" and "compact" are the host's own work on a host with one
+  stored transcript per bot. The state stays declared for the next capability that genuinely has no
+  equivalent, and `Tests/test_engine_routes.py` asserts the set is empty so nothing drifts back into
+  it silently.
+
+A bot's instructions are one resource with two names: `GET|PUT /v1/bots/{bot}/instructions` carries
+the persona and lists the documents, and `GET|PUT /v1/bots/{bot}/instructions/{name}` reads or
+replaces one of them (`persona` or a document slug). The `{name}` route is the same capability, so the
+table names the resource once.
+
+**Steering is the one refusal the app does not pre-judge.** `sessionSteer` is `host` because the
+app must *call* the route: the daemon answers `202` when the running turn queued the correction and
+`501 steer_unsupported` — with a sentence naming the driver and saying the correction was not
+dropped into the conversation — when it did not. The app shows that sentence and keeps the words in
+the composer, so a driver that gains steering needs no app change.
 
 ## What a host with no engine sees
 
 `GET /v1/bots` answering `harness: true`, and an engine route refused, sets `EnginePresence.absent`
 once per host. From that moment:
 
-* the composer's menu drops `/new`, `/reset` and `/compact` (`HostCommandGate`), keeps `/help`,
-  `/model`, `/reasoning`;
-* the Mac's *Compact conversation* row and palette command are gone/disabled, and *Reset
-  conversation…* is disabled (`HostRoute.sessionCompress` / `.sessionCreate`);
-* the phone's drawer does not draw *Reset chat*;
-* the Skills sheet says why it is empty instead of listing nothing;
+* nothing is dropped from the composer's menu: `/new`, `/reset` and `/compact` are the daemon's own
+  routes (`HostCommandGate` filters on the table, and the table says available);
+* the Mac's *Compact conversation*, *Rename conversation…*, *Archive conversation* and *Previous
+  conversations…* rows and palette commands are drawn, and *Reset conversation…* is enabled;
+* the phone's drawer draws *Reset chat*, *Name this conversation*, *Archive conversation* and
+  *Previous conversations*, and its *Send as correction* offer appears whenever a turn is running;
+* the Skills sheet is the host's **instructions** editor — the persona and the named documents,
+  read and written through `/v1/bots/{bot}/instructions` — instead of an engine index it cannot
+  reach; MCP still needs the engine and says so;
 * the bot list, create, edit, delete, transcript, send, cancel, answer, attach, memory, providers
   and credentials all go over HTTP.
+
+`sessionClose` and `capabilities` are the two that remain `engineOnly`: closing a session is a
+socket frame, and the handshake is one by definition.
 
 ## Adding a capability
 
 1. Add a case to `HostRoute` in `Sources/DuneKit/HostRoute.swift`.
-2. Fill in the three switch arms: `hostRoute` (the daemon path, or `nil`), `engineRPC` (the engine
+2. Add the engine RPC it replaces (`engineRPC`) and its support state (`support`). A capability
+   the daemon serves is `host` — with its route string in `hostRoute` — even when the route can
+   answer a refusal (`501 steer_unsupported`): the app calls it and shows the host's sentence.
+3. Fill in the three switch arms: `hostRoute` (the daemon path, or `nil`), `engineRPC` (the engine
    method, or `nil`), and `support`. Swift's exhaustiveness check fails the build until all three
    are answered — that is what makes "one place" true rather than aspirational.
 3. Decide `isUserControl` (does a person press something?) and the `reason` sentence, because those
@@ -98,8 +125,9 @@ once per host. From that moment:
 * `EngineRPC(` only in `HostRoute.swift` — the wire names live in one file;
 * every `EngineRPC` the table declares is used by the adapter, and every RPC the adapter uses is
   declared (both directions);
-* every `HostRoute` case has a docs row and every docs row a case, and each `Support` state has at
-  least one capability;
+* every `HostRoute` case has a docs row and every docs row a case, `host` and `engineOnly` are both
+  exercised, and **nothing** is in `unsupportedOnEngineFreeHost` — the state is declared for the next
+  capability with no equivalent, and a capability that drifts back into it fails the suite;
 * the presentation rule holds per state (`host` available, `engineOnly` disabled-or-hidden,
   `unsupportedOnEngineFreeHost` hidden on an engine-free host);
 * both composers and the session-lifecycle controls consult the table rather than hardcoding the

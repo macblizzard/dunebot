@@ -46,6 +46,21 @@ struct ConversationDrawer: View {
     /// Whether the host can retire and re-mint this bot's conversation (`HostRoute.sessionCreate`).
     /// Defaulted true so a preview or a fixture draws the page it always drew.
     var canReset: Bool = true
+
+    /// The conversation's own name, as the host last said it (the roster row carries `title`).
+    var conversationTitle: String? = nil
+    /// Whether the host serves a rename and an archive (`HostRoute.sessionTitle` / `.sessionArchive`).
+    var canTitle: Bool = true
+    var canArchive: Bool = true
+    /// What a reset or an archive has kept, for the row that opens the archive.
+    var archivedCount: Int = 0
+
+    /// The three verbs the daemon serves on the conversation itself: rename, archive, and the
+    /// archive it keeps. They were the engine's session menu; they are the bot's own page now.
+    let onRename: () -> Void
+    let onArchive: () -> Void
+    let onArchivedList: () -> Void
+
     let onClose: () -> Void
 
     /// The drawer's content outgrew one screen when the Model row arrived, so its ScrollView now owns
@@ -210,8 +225,25 @@ struct ConversationDrawer: View {
             // badges), and the third belongs beside the microphone that records, not in a list of
             // things a page can do.
 
-            // A host with no engine keeps one stored conversation per bot: there is nothing to
-            // retire and nothing to re-mint, so the verb is not drawn there.
+            // The conversation's own verbs, in the order they act: name it, put it away, read what
+            // was put away. `PATCH`/`POST …/conversation`, so they are drawn for a bot the host
+            // serves rather than gated on an engine.
+            panel {
+                if canTitle {
+                    row(conversationTitle.map { "Name: \($0)" } ?? "Name this conversation",
+                        systemImage: "pencil", run: onRename)
+                    rowDivider
+                }
+                if canArchive {
+                    row("Archive conversation", systemImage: "archivebox", run: onArchive)
+                    rowDivider
+                }
+                row(archivedCount > 0
+                    ? "Previous conversations · \(archivedCount)"
+                    : "Previous conversations",
+                    systemImage: "clock.arrow.circlepath", run: onArchivedList)
+            }
+
             if canReset {
                 panel {
                     row("Reset chat", systemImage: "arrow.counterclockwise",
@@ -290,7 +322,8 @@ extension ConversationDrawer {
                            onComputer: {}, onWorkspace: {}, onModel: {}, onSkills: {}, onMCP: {},
                            onRoutines: {}, onNotes: {}, onSoul: {}, onMemory: {},
                            onSearch: {}, onSettings: {}, onCompact: {}, onMarkAllRead: {},
-                           onSpeakChange: { _ in }, onReset: {}, onClose: {})
+                           onSpeakChange: { _ in }, onReset: {},
+                           onRename: {}, onArchive: {}, onArchivedList: {}, onClose: {})
     }
 }
 #endif

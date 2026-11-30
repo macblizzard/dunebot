@@ -25,6 +25,14 @@ struct MacBotPanel: View {
     /// One row at a time wears the hover fill, keyed by its title.
     @State private var hovered: String?
 
+    /// The conversation's own name, edited in the panel rather than in a sheet: a rename is one
+    /// field and one Save, and a sheet over the conversation to change its label is a modal for a
+    /// label. `renameDraft` starts from what the host says the conversation is called, so pressing
+    /// Save without typing cannot clear a name by accident.
+    @State private var isRenaming = false
+    @State private var isRenamingBusy = false
+    @State private var renameDraft = ""
+
     private var bot: Bot? { model.selectedBot }
 
     var body: some View {
@@ -78,10 +86,51 @@ struct MacBotPanel: View {
                     }
 
                     panel {
-                        // `session.compress` is the engine's verb on the engine's transcript. A
-                        // host with no engine compaction has nothing to press: the row is not
-                        // drawn there at all (`HostRoute.sessionCompress` is
-                        // `.unsupportedOnEngineFreeHost`), rather than sitting disabled forever.
+                        // The conversation's own verbs: its name, its archive, and what the archive
+                        // kept. These are the daemon's routes now (`PATCH …/conversation`,
+                        // `POST …/conversation/archive`, `GET …/conversation/archived`), which is why
+                        // they are drawn for the bot on screen rather than gated on an engine.
+                        if isRenaming {
+                            ConversationRenameField(draft: $renameDraft, isSaving: isRenamingBusy) {
+                                Task { await saveRename() }
+                            } onCancel: {
+                                isRenaming = false
+                            }
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 6)
+                        } else if model.isAvailable(.sessionTitle) {
+                            row("Rename conversation", icon: "pencil",
+                                detail: model.hostConversationTitle) {
+                                renameDraft = model.hostConversationTitle ?? ""
+                                isRenaming = true
+                            }
+                        }
+                        rowDivider
+                        // `session.archive`: the host refuses an empty conversation with a sentence,
+                        // so the row stays pressable and the answer is what the composer shows.
+                        if model.isAvailable(.sessionArchive) {
+                            row("Archive conversation", icon: "archivebox",
+                                isDisabled: !model.canActOnConversation) {
+                                Task { await model.archiveConversation() }
+                            }
+                            rowDivider
+                        }
+                        row("Previous conversations", icon: "clock.arrow.circlepath",
+                            detail: model.archivedConversations.isEmpty
+                                ? nil
+                                : "\(model.archivedConversations.count)") {
+                            Task { await model.loadArchivedConversations() }
+                            // The panel is a pane, not a modal: the list opens in the sheet the
+                            // header owns (`ConversationHeader`), so the transcript behind the panel
+                            // keeps moving — the same reason the reset dialog lives there.
+                            store.isArchiveListPresented = true
+                        }
+                    }
+
+                    panel {
+                        // `session.compress` is the engine's verb on an engine-held bot's transcript
+                        // and the daemon's own route on a bot it serves. Either way the control is
+                        // the table's answer, so the row is drawn wherever compaction exists.
                         if model.isAvailable(.sessionCompress) {
                             // The verb keeps its row while it runs: a row that vanishes
                             // mid-compaction reads as "it never started", and the host takes
@@ -138,6 +187,16 @@ struct MacBotPanel: View {
                 .accessibilityHidden(true)
                 .duneFocusQuiet()
         )
+    }
+
+    /// Save the name the field holds. An empty field is a clear — the route reads an explicit empty
+    /// title as "this conversation has no name" — and the panel closes the field either way.
+    private func saveRename() async {
+        isRenamingBusy = true
+        let name = renameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        await model.renameConversation(name.isEmpty ? nil : name)
+        isRenamingBusy = false
+        isRenaming = false
     }
 
     private func close() {

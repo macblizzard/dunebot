@@ -3757,6 +3757,16 @@ public final class AppModel: ObservableObject {
         // to send, and refusing it here made "attach a file, tap send" look like a dead button.
         guard let sid = selectedSessionID, !sending,
               !text.isEmpty || !pendingAttachments.isEmpty else { return }
+        // A second send into a turn the host is still answering is a **correction**, not a second
+        // prompt. On a Dunebot host there is no busy policy to queue it: the one mid-turn verb the
+        // daemon has is `POST /v1/bots/{bot}/messages/{turn}/steer`, and it answers `501` for a
+        // driver that cannot be steered. So the app *offers* the correction instead of assuming it:
+        // the host's answer — `202` or the 501 sentence — is what the owner sees.
+        if isStreaming, !text.isEmpty, pendingAttachments.isEmpty,
+           let bot = selectedBotID, let turn = await liveHostTurn(for: bot) {
+            offerSteer(text, turnID: turn)
+            return
+        }
         // Claim the turn **synchronously**, before the first await. The edit below (and the
         // attachment upload) each take a round trip, and a second Send or ⌘↩ that arrives while
         // `sending` is still false re-enters this method and submits the same message twice.
@@ -4287,9 +4297,17 @@ public final class AppModel: ObservableObject {
     /// The list is reloaded *before* selecting so the new row exists in the sidebar by the
     /// time the conversation pane switches to it.
     public func newSession(model: String? = nil, provider: String? = nil) async {
-        // A capability this host cannot serve says so before anything is dialled. On a host with
-        // no engine (and for a harness bot on any host) `session.create` is not slow or missing —
-        // it is the wrong model: one bot is one conversation, stored by the daemon.
+        // On a host that serves this bot, "a new session" **is** the conversation reset: one bot
+        // has one endless conversation, and starting another means putting this one away. The
+        // daemon's route is the same one `resetConversation` uses (`POST …/conversation/reset`), so
+        // `/new` and `/reset` land in the same place instead of one of them being the menu item
+        // that cannot work on the very host the app is pointed at.
+        if let bot = selectedBotID, case .host = path(for: .sessionCreate, bot: bot) {
+            await startHostConversation(bot, announced: "Started a new conversation")
+            return
+        }
+        // A capability this host cannot serve says so before anything is dialled. On an engine host
+        // whose engine is absent this is the refusal, not a socket error.
         if case .unavailable(let why) = path(for: .sessionCreate, bot: selectedBotID) {
             lastSendError = why
             announceNote(why)
@@ -5031,12 +5049,19 @@ public final class AppModel: ObservableObject {
 
     public func resetConversation() async {
         guard let bot = selectedBotID else { return }
-        // Reset is `session.archive` + `session.title` + `session.create` — three engine verbs. A
-        // host that keeps one stored conversation per bot cannot retire and re-mint it, so the verb
-        // is not offered there (`HostRoute` marks all three `.unsupportedOnEngineFreeHost`).
-        if case .unavailable(let why) = path(for: .sessionCreate, bot: bot) {
+        // `session.create` has two answers now. On a host that serves this bot it is the daemon's
+        // own route — archive this conversation, start an empty one, keep every row — and the app
+        // takes it. On an engine-held bot it is still `session.archive` + `session.title` +
+        // `session.create`, three engine verbs, which is what the rest of this method does.
+        switch path(for: .sessionCreate, bot: bot) {
+        case .unavailable(let why):
             announceNote(why)
             return
+        case .host:
+            await startHostConversation(bot, announced: "Reset — the conversation starts empty")
+            return
+        case .engine:
+            break
         }
         let retired = Self.defaults.string(forKey: Self.endlessKey(bot))
         resetEndlessSession(for: bot)
@@ -5065,6 +5090,312 @@ public final class AppModel: ObservableObject {
             Self.defaults.set(fresh, forKey: Self.endlessKey(bot))
         }
         await loadBotPreviews(force: true)
+    }
+
+    // MARK: The conversation's own verbs, served by the host
+
+    /// The current conversation's record as the host last answered it — its title, whether a
+    /// compaction has stored a summary, when it started. `nil` until a host route has said.
+    @Published public private(set) var conversationRecord: HostConversation?
+
+    /// Which bot `conversationRecord` describes, so a record from the bot just left cannot name the
+    /// one on screen.
+    private var conversationRecordBot: BotID?
+
+    /// What the conversation on screen is called.
+    ///
+    /// Two sources, in the order that keeps them honest: the answer to the last write on this bot
+    /// (a `PATCH` or a reset, which names the conversation it changed), then the roster row —
+    /// `GET /v1/bots` carries the same `title`/`session_id`/`hidden` triple, so a name set on
+    /// another device arrives with the next sweep. There is no `GET …/conversation` route; the
+    /// roster row *is* the read.
+    public var hostConversationTitle: String? {
+        if let record = conversationRecord, conversationRecordBot == selectedBotID {
+            return record.displayTitle
+        }
+        guard let bot = selectedBotID else { return nil }
+        return harnessRoster.first { $0.id == bot }?.conversationTitle
+    }
+
+    private func noteConversation(_ record: HostConversation, for bot: BotID) {
+        conversationRecord = record
+        conversationRecordBot = bot
+    }
+
+    /// The conversations a reset or an archive put away, newest first — read from
+    /// `GET /v1/bots/{bot}/conversation/archived`, so it is the host's own list rather than this
+    /// device's memory of what it rolled.
+    @Published public private(set) var archivedConversations: [HostArchivedConversation] = []
+
+    /// Why the archive could not be read, when the host said. The list draws it instead of an
+    /// empty shelf, because "nothing was ever archived" and "I could not ask" are different.
+    @Published public private(set) var archivedProblem: String?
+
+    /// A message typed into a turn that is still running, waiting for the owner to say whether it
+    /// is a **correction** to that turn or an ordinary message after it.
+    ///
+    /// This is the honest shape of steering on a host: the app cannot know whether the bot's driver
+    /// queues a second prompt (ACP has no steering notification), so it asks the host — and a
+    /// driver that answers `501` gets its sentence shown while the words stay in the composer.
+    public struct SteerOffer: Identifiable, Equatable, Sendable {
+        public let id: UUID
+        public let turnID: String
+        public let text: String
+
+        public init(turnID: String, text: String) {
+            self.id = UUID()
+            self.turnID = turnID
+            self.text = text
+        }
+    }
+
+    @Published public var steerOffer: SteerOffer?
+
+    /// Whether `bot`'s instructions are the daemon's (`GET|PUT /v1/bots/{bot}/instructions`)
+    /// rather than a profile file the engine reads (`skills.manage`).
+    public func usesHostInstructions(_ bot: BotID? = nil) -> Bool {
+        if case .host = path(for: .skillsManage, bot: bot ?? selectedBotID) { return true }
+        return false
+    }
+
+    /// Start a fresh conversation on the host — the one body `/new`, `/reset` and a confirmation
+    /// dialog all share.
+    ///
+    /// The pane is emptied by **re-reading** it, not by clearing a local array: the host's
+    /// transcript route pages only the current conversation, so the ordinary open is what lands on
+    /// the fresh one. That is the same refresh path a turn ending uses (`openHarnessConversation`
+    /// reads `GET /v1/bots/{bot}/messages`), and nothing here polls for it.
+    private func startHostConversation(_ bot: BotID, announced: String) async {
+        guard let events = botEvents else {
+            let why = HostRouteRefusal(.sessionCreate).message
+            lastSendError = why
+            announceNote(why)
+            return
+        }
+        do {
+            let answer = try await events.resetConversation(bot: bot)
+            noteConversation(answer.conversation, for: bot)
+            // The device's copy goes first: a row left in `transcript` would be kept by the next
+            // read as "not on the host's page yet", which is how a reset would appear to do
+            // nothing at all.
+            resetEndlessSession(for: bot)
+            _ = await openHarnessConversation(bot)
+            // The sidebar preview and the unread badge follow the same rule the host applies: the
+            // conversation it had is not the one it is having, so the bot has no last line.
+            await loadBotPreviews(force: true)
+            await loadArchivedConversations()
+            if let kept = answer.archived, kept.messages > 0 {
+                announceNote("\(announced) · \(kept.messages) messages archived")
+            } else {
+                announceNote(announced)
+            }
+            ClientLog.note("conversation reset for \(bot) → \(answer.conversation.sessionID)",
+                           level: .info, category: "conversation")
+        } catch {
+            let why = Self.retireReason(error)
+            lastSendError = why
+            announceNote(why)
+            ClientLog.note("conversation reset for \(bot) failed: \(why)",
+                           level: .error, category: "conversation")
+        }
+    }
+
+    /// Put the current conversation away (`POST …/conversation/archive`) and start empty.
+    ///
+    /// The host refuses an empty conversation with `409 empty_conversation` — a sentence, not a
+    /// silent no-op: archiving nothing would fill the archive with conversations nobody had.
+    public func archiveConversation() async {
+        guard let bot = selectedBotID, let events = botEvents else { return }
+        do {
+            let answer = try await events.archiveConversation(bot: bot)
+            noteConversation(answer.conversation, for: bot)
+            resetEndlessSession(for: bot)
+            _ = await openHarnessConversation(bot)
+            await loadBotPreviews(force: true)
+            await loadArchivedConversations()
+            if let kept = answer.archived {
+                announceNote("Archived · \(kept.messages) messages kept")
+            } else {
+                announceNote("Conversation archived")
+            }
+        } catch {
+            let why = Self.retireReason(error)
+            lastSendError = why
+            announceNote(why)
+        }
+    }
+
+    /// Rename the conversation (`PATCH …/conversation`).
+    ///
+    /// A rename is not a message: the host writes the title beside the conversation, so the bot
+    /// never reads its own name in its transcript. `nil` clears the name.
+    public func renameConversation(_ title: String?) async {
+        guard let bot = selectedBotID, let events = botEvents else { return }
+        do {
+            let record = try await events.setConversationTitle(bot: bot, title: title)
+            noteConversation(record, for: bot)
+            await loadBotPreviews(force: true)
+            if let name = record.displayTitle {
+                announceNote("Renamed to “\(name)”")
+            } else {
+                announceNote("Name cleared")
+            }
+        } catch {
+            let why = Self.retireReason(error)
+            lastSendError = why
+            announceNote(why)
+        }
+    }
+
+    /// Hide or show the conversation in the roster (`PATCH …/conversation` with `hidden`).
+    public func setConversationHidden(_ hidden: Bool) async {
+        guard let bot = selectedBotID, let events = botEvents else { return }
+        do {
+            let record = try await events.setHidden(bot: bot, hidden: hidden)
+            noteConversation(record, for: bot)
+            await loadBotPreviews(force: true)
+        } catch {
+            let why = Self.retireReason(error)
+            lastSendError = why
+            announceNote(why)
+        }
+    }
+
+    /// Read the archive (`GET …/conversation/archived`).
+    public func loadArchivedConversations() async {
+        guard let bot = selectedBotID, let events = botEvents else {
+            archivedConversations = []
+            archivedProblem = nil
+            return
+        }
+        do {
+            archivedConversations = try await events.listArchived(bot: bot)
+            archivedProblem = nil
+        } catch {
+            archivedConversations = []
+            archivedProblem = Self.retireReason(error)
+        }
+    }
+
+    /// Compact the conversation on the host (`POST …/conversation/compress`).
+    ///
+    /// Every row stays: the transcript is unchanged, which is why the refresh below is a reconcile
+    /// rather than a reload. What changed is the *context* — the summary plus the newest unfolded
+    /// rows — so the context gauge is cleared: the stored number described the conversation this
+    /// call just replaced as the next turn's input.
+    private func compressHostConversation(_ bot: BotID) async {
+        guard let events = botEvents else { return }
+        isCompressing = true
+        defer { finishCompaction() }
+        do {
+            let report = try await events.compressConversation(bot: bot)
+            _ = await refreshHarnessTranscript(bot)
+            clearContextUsage()
+            forgetContextUsage(for: bot)
+            compactionNotice = report.folded > 0
+                ? "conversation compacted — \(report.folded) folded, \(report.kept) kept"
+                : "conversation compacted"
+        } catch {
+            let why = Self.retireReason(error)
+            lastSendError = "could not compact: \(why)"
+            compactionNotice = "could not compact — \(why)"
+            ClientLog.note("conversation/compress failed: \(why)", level: .error, category: "compaction")
+        }
+    }
+
+    /// The running turn a second send could correct, if this host bot has one.
+    ///
+    /// Read from the client's own record of `message.start` rather than from a model flag: that id
+    /// is the only thing the steer route accepts, and a remembered one from the previous turn is
+    /// the `409 turn_mismatch` this avoids.
+    private func liveHostTurn(for bot: BotID) async -> String? {
+        guard let events = botEvents, case .host = path(for: .sessionSteer, bot: bot) else {
+            return nil
+        }
+        return await events.turnID(for: bot)
+    }
+
+    /// Offer a typed message as a correction to the running turn.
+    ///
+    /// Called by `send()` when a turn is in flight. The words are held here and the composer is
+    /// cleared; declining puts them back, so nothing is lost either way.
+    public func offerSteer(_ text: String, turnID: String) {
+        steerOffer = SteerOffer(turnID: turnID, text: text)
+        draft = ""
+    }
+
+    /// "Send as correction" — the app calls the host's steer route and shows what it answers.
+    ///
+    /// * `202` → the turn queued a second prompt and wrote the correction as the owner's own row at
+    ///   the point it was sent, so a re-read of the conversation shows it in place.
+    /// * `501 steer_unsupported` → the host's sentence names the driver and says the correction was
+    ///   **not** dropped into the conversation. It goes in `lastSendError` and the text goes back in
+    ///   the composer, because the only thing the owner can do next is send it as a new message.
+    public func confirmSteer() async {
+        guard let offer = steerOffer else { return }
+        steerOffer = nil
+        guard let bot = selectedBotID, let events = botEvents else {
+            draft = offer.text
+            announceNote(HostRouteRefusal(.sessionSteer).message)
+            return
+        }
+        do {
+            let ack = try await events.steer(bot: bot, turnID: offer.turnID, text: offer.text)
+            // The host wrote the row before it answered, so the read is what puts it in the
+            // transcript — at the point it was sent, above the rest of the answer.
+            let read = await refreshHarnessTranscript(bot)
+            if !read {
+                // The conversation could not be re-read (a dropped stream, a host that stopped
+                // answering): echo the words locally rather than pretend the correction vanished.
+                transcript.append(TranscriptEntry(id: "steer-\(ack.turnID)-\(offer.id.uuidString)",
+                                                  role: .user, text: ack.text, at: ack.at ?? Date()))
+            }
+            announceNote("Correction sent into the turn that is running")
+            lastSendError = nil
+        } catch {
+            let why = Self.retireReason(error)
+            lastSendError = why
+            announceNote(why)
+            draft = offer.text
+            ClientLog.note("steer refused: \(why)", level: .warning, category: "send")
+        }
+    }
+
+    /// "Send after this turn" — decline the correction and keep the words.
+    public func declineSteer() {
+        guard let offer = steerOffer else { return }
+        steerOffer = nil
+        draft = offer.text
+    }
+
+    // MARK: A bot's instructions, served by the host
+
+    /// `GET /v1/bots/{bot}/instructions` — the persona and the documents behind it.
+    ///
+    /// Only for a bot this host serves; an engine-held bot's instructions are its profile, and
+    /// `skills.manage` is that bot's route. The guard is the table's answer, so a caller cannot
+    /// reach the wrong store by forgetting which kind of bot it is holding.
+    public func instructions(for bot: BotID) async throws -> HostInstructions {
+        guard case .host = path(for: .skillsManage, bot: bot) else {
+            throw HostRouteRefusal(.skillsManage)
+        }
+        guard let events = botEvents else { throw BotEventsError.notHarnessBacked }
+        return try await events.getInstructions(bot: bot)
+    }
+
+    /// `PUT /v1/bots/{bot}/instructions[/{name}]` — replace the persona (`name: nil`) or a document.
+    ///
+    /// The persona is `binding.json`'s own field, so this is what the bot reads on its next turn;
+    /// a named document is one 0600 file under the bot's harness home, injected after the summary
+    /// and before the recent rows.
+    @discardableResult
+    public func saveInstruction(_ text: String, name: String?, for bot: BotID) async throws
+        -> HostInstructionDocument {
+        guard case .host = path(for: .skillsManage, bot: bot) else {
+            throw HostRouteRefusal(.skillsManage)
+        }
+        guard let events = botEvents else { throw BotEventsError.notHarnessBacked }
+        return try await events.putInstructions(bot: bot, name: name, text: text)
     }
 
     // MARK: The ceiling on one Bot Chat
@@ -5468,10 +5799,14 @@ public final class AppModel: ObservableObject {
     /// transcript to whatever the host decided to keep.
     public func compressNow() async {
         guard !isCompressing else { return }
-        // `session.compress` is the engine's verb on the engine's transcript. A host with no engine
-        // stores the conversation whole and has no compaction to ask for, so the control is not
-        // offered (`HostRoute.sessionCompress` → `.hidden`) and a stray call says why instead of
-        // opening a socket that is not there.
+        // A host serves compaction itself now (`POST …/conversation/compress`): the driver
+        // summarises the unfolded transcript, the summary becomes the conversation's base context
+        // and every original row stays. The engine's `session.compress` remains only for a bot the
+        // engine holds, so the branch is the table's answer, not a guess about the host.
+        if let bot = selectedBotID, case .host = path(for: .sessionCompress, bot: bot) {
+            await compressHostConversation(bot)
+            return
+        }
         if case .unavailable(let why) = path(for: .sessionCompress) {
             announceNote(why)
             return
