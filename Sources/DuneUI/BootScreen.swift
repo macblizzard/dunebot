@@ -53,7 +53,9 @@ public struct BootScreen: View {
 
     /// What VoiceOver says while the app is not up yet.
     public var label: String
-    /// The fill. `nil` is `Tokens.canvas`, read at draw time so a theme change reaches it.
+    /// The fill. `nil` is `Tokens.bootSurface`, the brand's night — the colour the launch art's own
+    /// field is baked in, so the artwork and the page are one surface with no tile edge. A caller
+    /// may override it, but nothing does.
     public var background: Color?
 
     public init(label: String = "Starting", background: Color? = nil) {
@@ -62,10 +64,12 @@ public struct BootScreen: View {
     }
 
     public var body: some View {
-        let fill = background ?? Tokens.canvas
+        let fill = background ?? Tokens.bootSurface
         ZStack {
-            // The theme's canvas is under the artwork, not replaced by it: a cached or missing image
-            // still leaves the product's own colour on screen rather than the system's white.
+            // The boot surface is under the artwork, not replaced by it: a cached or missing image
+            // still leaves the product's own colour on screen rather than the system's white, and
+            // that colour is the one the artwork's field is baked in (`night`), so image and page
+            // are a single continuous surface — there is no tile edge to show.
             fill
 
             #if os(iOS)
@@ -85,7 +89,8 @@ public struct BootScreen: View {
 
     #if os(iOS)
     /// The portrait splash, filled to the screen and clipped rather than letterboxed: the artwork's
-    /// field is the brand's night, so a band of canvas around it would show as a frame.
+    /// field is the boot surface (`night`), so a band of anything else around it would show as a
+    /// frame — and its far field is flat `night`, so the fill behind it is never seen through it.
     private var splash: some View {
         GeometryReader { proxy in
             Image("DunebotSplash")
@@ -98,16 +103,16 @@ public struct BootScreen: View {
         }
     }
     #else
-    /// The horizontal lockup, whole and never stretched, on the canvas. Its field is the brand's
-    /// night, which is not every theme's canvas, so it is given a plate's corners — the artwork is
-    /// read as a deliberate card rather than as a rectangle that failed to blend in.
+    /// The horizontal lockup, whole and never stretched, on the boot surface. Its field is the
+    /// brand's `night` — exactly what this view paints behind it — so it needs no plate, no rounded
+    /// corners and no card of its own: the artwork's rectangle and the page are the same colour and
+    /// the mark floats on the surface.
     private var lockup: some View {
         Image("DunebotLockup")
             .resizable()
             .interpolation(.high)
             .aspectRatio(contentMode: .fit)
             .frame(width: BootScreen.artworkWidth)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .accessibilityHidden(true)
     }
     #endif

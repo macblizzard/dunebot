@@ -296,14 +296,16 @@ private struct ConversationEmptyState: View {
             // has no host, so what is on screen is Dunebot itself and the single door to a host. The
             // lockup is the brand's own artwork (`DunebotLockup`, copied into the shared catalog both
             // apps compile) — mark, wordmark and tagline in one image, the same file the splash and
-            // the lockups elsewhere use. Every other state keeps its symbol.
+            // the lockups elsewhere use. Every other state keeps its symbol. No plate and no rounded
+            // corners: the lockup's field is the boot surface's own `night` (`Tokens.bootSurface`,
+            // which the background below paints in this state), so artwork and page are one
+            // continuous surface and the mark floats on it.
             if !store.isPaired {
                 Image("DunebotLockup")
                     .resizable()
                     .interpolation(.high)
                     .aspectRatio(contentMode: .fit)
                     .frame(width: 260)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .accessibilityHidden(true)
                     .padding(.bottom, 4)
             } else {
@@ -370,7 +372,11 @@ private struct ConversationEmptyState: View {
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Tokens.canvas)
+        // The first-run state is the app's own splash — the lockup is on screen — so it paints the
+        // boot surface (`Tokens.bootSurface`, the brand's night the artwork's field is baked in)
+        // rather than a theme canvas: a canvas here is exactly the mismatched box on the splash. A
+        // paired state has no artwork on it and stays on the theme's canvas.
+        .background(store.isPaired ? Tokens.canvas : Tokens.bootSurface)
     }
 }
 

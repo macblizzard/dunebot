@@ -29,7 +29,6 @@ MAC_SIDEBAR = ROOT / "Apps/DuneMac/Sidebar/BotSidebarView.swift"
 MAC_ROSTER = ROOT / "Apps/DuneMac/Sidebar/SidebarBotList.swift"
 PROJECT = ROOT / "project.yml"
 LAUNCH_COLOUR = ROOT / "Apps/DuneMobile/Assets.xcassets/LaunchBackground.colorset/Contents.json"
-THEME = ROOT / "Sources/DuneUI/Theme.swift"
 
 
 def read(path: Path) -> str:
@@ -139,10 +138,15 @@ class TheLaunchScreenIsStill(unittest.TestCase):
             self.assertNotIn(forbidden, source,
                              f"a launch screen that costs nothing per frame has no business with {forbidden}")
 
-    def test_it_fills_with_the_active_theme(self) -> None:
+    def test_it_fills_with_the_boot_surface(self) -> None:
+        # The boot screen paints the brand's night, not a theme canvas: the launch art's own field
+        # is baked in that one value (`Tests/test_boot_surface.py` measures the pixels), so a theme
+        # canvas here is exactly the mismatched box the artwork would sit on.
         source = read(BOOT_SCREEN)
-        self.assertIn("Tokens.canvas", source,
-                      "the fill is the theme's canvas, read at draw time")
+        self.assertIn("Tokens.bootSurface", source,
+                      "the fill is the boot surface token, the one colour the art is baked in")
+        self.assertNotIn("Tokens.canvas", source,
+                         "a theme canvas behind the artwork is a second colour at the same edge")
 
     def test_the_lockup_is_the_size_the_brief_asked_for(self) -> None:
         # Big enough to read the wordmark across a window, small enough to leave the canvas around it
@@ -264,19 +268,25 @@ class TheSystemLaunchScreenIsDark(unittest.TestCase):
         self.assertNotIn("UILaunchScreen: {}", source,
                          "an empty launch screen is the system's own background: white")
 
-    def test_the_colour_asset_exists_and_is_the_default_theme_canvas(self) -> None:
+    def test_the_colour_asset_exists_and_is_the_boot_surface(self) -> None:
+        # The static launch screen is the first frame of the boot surface, so it is the brand's
+        # `night` — the same value `BootScreen` paints and the splash art's field is baked in — not
+        # a theme canvas that would put a second colour at the launch screen's edge.
         asset = json.loads(read(LAUNCH_COLOUR))
         components = asset["colors"][0]["color"]["components"]
         asset_hex = "".join(str(components[channel]).replace("0x", "")
                             for channel in ("red", "green", "blue"))
 
-        theme = read(THEME)
-        midnight = theme.split("public static let midnight = ThemePalette.make(", 1)[1]
-        canvas = re.search(r"canvas: 0x([0-9A-Fa-f]{6})", midnight)
-        if canvas is None:
-            raise AssertionError("ThemeCatalog.midnight has no canvas colour")
-        self.assertEqual(asset_hex.upper(), canvas.group(1).upper(),
-                         "the static launch screen must be the default theme's canvas")
+        tokens = json.loads((ROOT / "docs/brand/tokens.json").read_text(encoding="utf-8"))
+        self.assertEqual(asset_hex.upper(), tokens["color"]["night"].lstrip("#").upper(),
+                         "the static launch screen must be the brand's night, the boot surface")
+
+        tokens_swift = read(ROOT / "Sources/DuneUI/Tokens.swift")
+        boot = re.search(r"bootSurface = Color\(hex: 0x([0-9A-Fa-f]{6})\)", tokens_swift)
+        if boot is None:
+            raise AssertionError("Tokens.bootSurface is the Swift name of the boot surface")
+        self.assertEqual(asset_hex.upper(), boot.group(1).upper(),
+                         "the colour asset and the Swift token must not drift")
 
 
 if __name__ == "__main__":

@@ -205,10 +205,12 @@ targets:
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         # The static launch screen iOS paints before any of our code runs. It cannot animate and it
         # cannot read `ThemeRuntime` — it is a compiled storyboard-less colour — so it is pinned to
-        # the *default* theme's canvas (`ThemeCatalog.midnight`, 0x0A0A0A). That is the whole job of
-        # this key: without it the system paints its own background (white on a light device) for the
-        # frames between the tap and the first SwiftUI draw, which is the flash `BootScreen` exists to
-        # prevent. A person on another theme sees a few dark frames before the splash, never white.
+        # the boot surface (`Tokens.bootSurface`, the brand's `night` #0B1020 in
+        # `docs/brand/tokens.json`): the same value `BootScreen` paints behind the splash art and the
+        # value the art's own far field is baked in. That is the whole job of this key: without it
+        # the system paints its own background (white on a light device) for the frames between the
+        # tap and the first SwiftUI draw, and with anything but the boot surface the launch screen,
+        # the splash and the artwork's field would be three colours at one edge.
         UILaunchScreen:
           UIColorName: LaunchBackground
         UIRequiresFullScreen: false

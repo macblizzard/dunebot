@@ -20,6 +20,17 @@ public enum Tokens {
     public static var isLightPage: Bool { ThemeRuntime.active.isLight }
 
     // MARK: Surfaces
+
+    /// The boot surface: the one colour every launch, splash and first-run screen paints behind the
+    /// brand's artwork. It is the brand's own `night` (`#0B1020` — `--db-night` in
+    /// `docs/brand/tokens.css` / `tokens.json`, the web app's body background and the app icon's
+    /// field), not a theme canvas: the launch art (`docs/brand/lockup-horizontal.png`,
+    /// `splash-1290x2796.png`) bakes exactly this value as its field, so a page that paints anything
+    /// else shows the artwork as a box on a different colour. Deliberately a constant rather than a
+    /// palette entry — the boot screen is brand artwork, not app chrome, and it must not move when a
+    /// theme changes. See `Tests/test_boot_surface.py`, which asserts every surface agrees.
+    public static let bootSurface = Color(hex: 0x0B1020)
+
     public static var canvas: Color { ThemeRuntime.active.canvas }
     public static var frame: Color { ThemeRuntime.active.frame }
     public static var sidebar: Color { ThemeRuntime.active.sidebar }
