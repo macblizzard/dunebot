@@ -797,10 +797,10 @@ mod tests {
         let answer = token(
             State(Arc::clone(&st)),
             HeaderMap::new(),
-            Some(Json(TokenRequest {
-                device_id: "dev-legacy".to_string(),
-                refresh_token: refresh.clone(),
-            })),
+            Some(Json(json!({
+                "device_id": "dev-legacy",
+                "refresh_token": refresh.clone(),
+            }))),
         )
         .await
         .expect("a pre-removal device pair must still exchange");
@@ -815,9 +815,9 @@ mod tests {
         let refused = token(
             State(Arc::clone(&st)),
             HeaderMap::new(),
-            Some(Json(TokenRequest {
-                device_id: "dev-legacy".to_string(),
-                refresh_token: "not-the-token".to_string(),
+            Some(Json(json!({
+                "device_id": "dev-legacy",
+                "refresh_token": "not-the-token",
             })),
         )
         .await;
