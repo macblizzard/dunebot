@@ -1,19 +1,19 @@
-"""Two ways into a host, and one credential path: a pairing code, or a username and password.
+"""One way into a host: a username and a password, and the session it answers.
 
 The host has had accounts since `duned/src/accounts.rs` (`docs/ACCOUNTS.md`): `POST /v1/account/login`
-answers a session whose token is a bearer for the same `/v1` routes a paired device's access token
-opens. The apps only knew pairing, so the owner could not sign in from anywhere without a code.
+answers a session whose token is a bearer for the same `/v1` routes a legacy paired device's access
+token opens. Pairing was removed from both apps and from the host.
 
-Swift does not build on this host, so these are source guards. They pin the six things that make
-this one feature rather than two:
+Swift does not build on this host, so these are source guards. They pin the things that make this
+one feature rather than two:
 
 * the sign-in screen posts to the **account login route** and nowhere invented;
 * no password is ever formatted into a log line, a sentence, or a stored record;
-* an account session and a device pair are **one** credential path (`HostCredential.Source`), not a
-  parallel one;
+* an account session and a legacy device pair are **one** credential path
+  (`HostCredential.Source`), not a parallel one;
 * a revoked session signs the app out with a message instead of 401-ing quietly;
 * signing out calls the logout route (best effort) and forgets the stored credential;
-* pairing is untouched, and nothing signs in automatically on a paired host.
+* there is no pairing UI left, and nothing signs in automatically on a stored host.
 
 It also guards the two host changes that make "an account session does everything a device token
 does" true rather than aspirational: `/v1/token` mints a socket ticket from a session bearer, and
@@ -42,8 +42,6 @@ MOBILE_HOST = (APPS / "DuneMobile" / "App" / "PairedHost.swift").read_text(encod
 MOBILE_ENV = (APPS / "DuneMobile" / "App" / "AppEnvironment.swift").read_text(encoding="utf-8")
 MOBILE_SHEET = (APPS / "DuneMobile" / "Views" / "AccountSignInSheet.swift").read_text(encoding="utf-8")
 MOBILE_APP = (APPS / "DuneMobile" / "DuneMobileApp.swift").read_text(encoding="utf-8")
-PAIRING_SHEET = (APPS / "DuneMobile" / "Views" / "PairingSheet.swift").read_text(encoding="utf-8")
-MAC_PAIR_SHEET = (APPS / "DuneMac" / "Pairing" / "PairHostSheet.swift").read_text(encoding="utf-8")
 ROUTES = (DAEMON / "routes.rs").read_text(encoding="utf-8")
 ACCOUNTS = (DAEMON / "accounts.rs").read_text(encoding="utf-8")
 DOCS = (ROOT / "docs" / "APPS.md").read_text(encoding="utf-8")
@@ -82,7 +80,7 @@ class TheAppPostsToTheAccountRoute(unittest.TestCase):
     def test_both_apps_call_it(self):
         mac = block(STORE, "func signIn(host rawHost: String", "/// Store the record")
         self.assertIn("AccountSignInClient(origin: origin)", mac)
-        self.assertIn(".login(username: username, password: password)", mac)
+        self.assertIn("password: password", mac)
         mobile = block(MOBILE_ENV, "func signIn(host rawHost: String", "func signedOut")
         self.assertIn("AccountSignInClient(origin: base)", mobile)
         self.assertIn(".login(username: username, password: password", mobile)
@@ -279,20 +277,25 @@ class SignOutCallsLogoutAndClears(unittest.TestCase):
         self.assertNotIn("defaults.set(session", save)
 
 
-class PairingIsUntouched(unittest.TestCase):
-    """The code path stays the front door, and a paired host is never signed in automatically."""
+class PairingIsGone(unittest.TestCase):
+    """The code path is not a door any more: the routes are gone and no app surface offers one."""
 
-    def test_the_pair_routes_are_still_there(self):
-        self.assertIn('route("/v1/pair/claim", post(routes::pair_claim))',
-                      (DAEMON / "main.rs").read_text(encoding="utf-8"))
-        self.assertIn('pub async fn pair_claim(', ROUTES)
-        self.assertIn('"refresh_token": refresh,', block(ROUTES, "pub async fn pair_claim(", "pub async fn token("))
+    def test_the_pair_routes_answer_gone_with_the_sentence(self):
+        main = (DAEMON / "main.rs").read_text(encoding="utf-8")
+        for verb, route in (("post", "/v1/pair/claim"), ("post", "/v1/pair/start"),
+                            ("get", "/v1/pair/host")):
+            self.assertIn(f'route("{route}", {verb}(routes::pairing_removed))', main)
+        self.assertIn("pub async fn pairing_removed()", ROUTES)
+        self.assertIn("StatusCode::GONE", ROUTES)
+        self.assertIn("crate::pairing::REMOVED", ROUTES)
 
-    def test_the_pair_screens_still_pair(self):
-        self.assertIn("store.pair(urlText: url, deviceID: deviceID, token: token)", MAC_PAIR_SHEET)
-        self.assertIn("isPairSheetPresented = false", STORE)  # `pair` closes the sheet
-        self.assertIn("func pair(code rawCode: String", MOBILE_ENV)
-        self.assertIn("func pair(urlText: String", STORE)
+    def test_no_app_surface_pairs_a_host(self):
+        for path in swift_files():
+            text = path.read_text(encoding="utf-8")
+            for gone in ("PairHostSheet", "PairingSheet", "PairAnotherDeviceSheet",
+                         "ConnectServerSheet", "ConnectServerScreen", "MacPairAnotherSheet",
+                         "PairingLink", "QRScannerView", "dunebot://pair"):
+                self.assertNotIn(gone, text, f"{path.relative_to(ROOT)} still names {gone}")
 
     def test_no_sign_in_runs_on_its_own(self):
         # `init` restores what was stored; it never posts credentials.
@@ -301,14 +304,12 @@ class PairingIsUntouched(unittest.TestCase):
         mobile_init = block(MOBILE_ENV, "init(client: GatewayClientProtocol? = nil,", "// MARK: - Derived")
         self.assertNotIn(".login(", mobile_init)
 
-    def test_a_paired_record_is_still_a_device(self):
-        # The new fields are optional on the way in, so every record written before them is a device.
+    def test_a_legacy_record_is_still_a_device(self):
+        # The old fields are optional on the way in, so a record written before accounts is a device
+        # and keeps refreshing through `/v1/token`.
         decode = block(ADDRESS, "init(from decoder: Decoder) throws {", "func encode(to encoder: Encoder)")
         self.assertIn("decodeIfPresent(Kind.self, forKey: .kind) ?? .device", decode)
         self.assertIn("decodeIfPresent(AccountSession.self, forKey: .account)", decode)
-        encode = block(ADDRESS, "func encode(to encoder: Encoder) throws {", "\n    }")
-        self.assertIn("encode(kind, forKey: .kind)", encode)
-        self.assertIn("encodeIfPresent(account, forKey: .account)", encode)
 
 
 class TheHostLetsASessionDoWhatADeviceDoes(unittest.TestCase):
@@ -345,17 +346,17 @@ class TheHostLetsASessionDoWhatADeviceDoes(unittest.TestCase):
         self.assertIn("let sockets_closed = st.relay_sockets.close_device(&target.id)", revoke)
 
 
-class TheDocsSayBothWays(unittest.TestCase):
-    def test_apps_doc_names_the_two_ways_in(self):
-        section = block(DOCS, "## The credential: pair once, then refresh", "## ")
+class TheDocsSayOneWayIn(unittest.TestCase):
+    def test_apps_doc_names_the_one_way_in(self):
+        section = block(DOCS, "## One way in: sign in", "## ")
         self.assertIn("Sign in", section)
         self.assertIn("username", section)
         self.assertIn("password", section)
         self.assertIn("/v1/account/login", section)
-        self.assertIn("pair", section.lower())
+        self.assertIn("duned user add", section)
 
-    def test_the_doc_says_what_each_stores(self):
-        section = block(DOCS, "## The credential: pair once, then refresh", "## ")
+    def test_the_doc_says_what_is_stored(self):
+        section = block(DOCS, "## One way in: sign in", "## ")
         self.assertIn("Keychain", section)
         self.assertIn("0600", section)
 

@@ -54,11 +54,11 @@ def swift_files() -> list[pathlib.Path]:
 class TheContractIsTheHosts(unittest.TestCase):
     """What the daemon says, read from the daemon."""
 
-    def test_pairing_answers_the_durable_pair(self):
-        claim = block(ROUTES, "pub async fn pair_claim(", "pub async fn token(")
-        self.assertIn('"device_id": device_id', claim)
-        self.assertIn('"refresh_token": refresh,', claim)
-        self.assertNotIn('"access_token"', claim, "pairing does not answer a token: it answers the pair")
+    def test_pairing_no_longer_answers_a_pair(self):
+        self.assertNotIn("pub async fn pair_claim(", ROUTES)
+        gone = block(ROUTES, "pub async fn pairing_removed()", "pub async fn token(")
+        self.assertIn("StatusCode::GONE", gone)
+        self.assertIn("crate::pairing::REMOVED", gone)
 
     def test_the_token_route_answers_an_access_token_and_a_ticket(self):
         token = block(ROUTES, "pub async fn token(", "pub async fn devices(")
@@ -298,7 +298,7 @@ class ARefusedRefreshAsksForPairing(unittest.TestCase):
         self.assertIn("let restored = try? saved.credential()", restore)
         self.assertIn("credentialRefusal = restored == nil && !saved.isAccount ? PairingMigration.legacyMessage : nil",
                       restore)
-        self.assertIn("asking for a pairing code once instead of dialling it", restore)
+        self.assertIn("asking for a sign-in once instead of dialling it", restore)
 
     def test_a_legacy_record_cannot_produce_a_credential(self):
         # The account case is checked first (it holds a session, not a pair); a ticket-only record
@@ -312,13 +312,13 @@ class ARefusedRefreshAsksForPairing(unittest.TestCase):
 
 class TheDocsSayWhatHappens(unittest.TestCase):
     def test_the_credential_lifecycle_is_written_down(self):
-        self.assertIn("## The credential: pair once, then refresh", DOCS)
-        self.assertIn("`device_id` and `refresh_token` are stored together", DOCS)
+        self.assertIn("### Devices paired before this change", DOCS)
+        self.assertIn("`{device_id, refresh_token}` pair", DOCS)
         self.assertIn("300 seconds", DOCS)
         self.assertIn("refreshes **once** and retries the same request exactly once", DOCS)
         self.assertIn("never an API bearer", DOCS)
-        self.assertIn("needing pairing", DOCS)
-        self.assertIn("A record from the old shape asks for a pairing", DOCS)
+        self.assertIn("410 Gone", DOCS)
+        self.assertIn("asks for a sign-in", DOCS)
 
 
 if __name__ == "__main__":

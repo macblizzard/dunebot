@@ -1,7 +1,7 @@
 //! duned — the Dunebot host service.
 //!
-//! Owns pairing, the device registry, short-lived credentials and (later) the WS relay in front of
-//! the engine. It holds **no agent logic**: the engine is a separate process behind a token, and
+//! Owns account sign-in, the device registry, short-lived credentials and (later) the WS relay in
+//! front of the engine. Pairing was removed; `/v1/pair/*` answers 410. It holds **no agent logic**: the engine is a separate process behind a token, and
 //! bots/sessions/transcripts never live here.
 //!
 //! Binding rules:
@@ -411,11 +411,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let store = store::Store::open(&home.join("bridge.db"))?;
     // First run, one line, and nothing created: an account exists only because a person made one.
     // Never a generated password, never a default user — a distroless image has no shell to read a
-    // password out of a log with, and a log is not a key store (`docs/ACCOUNTS.md`).
+    // password out of a log with, and a log is not a key store (`docs/ACCOUNTS.md`). Pairing is gone,
+    // so this command is the whole of "let me in": the sign-in page says the same sentence.
     if store.count_users() == 0 {
         eprintln!(
             "accounts: no user yet — create one with `duned user add <name>` (reads the password \
-             from stdin or a prompt), or sign in on this host and the first sign-in creates it"
+             from stdin or a prompt)"
         );
     }
 
@@ -488,13 +489,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let app = Router::new()
         .route("/v1/health", get(routes::health))
-        .route("/v1/pair/start", post(routes::pair_start))
-        .route("/v1/pair/host", get(routes::pair_host))
-        .route("/v1/pair/claim", post(routes::pair_claim))
+        .route("/v1/pair/start", post(routes::pairing_removed))
+        .route("/v1/pair/host", get(routes::pairing_removed))
+        .route("/v1/pair/claim", post(routes::pairing_removed))
         .route("/v1/token", post(routes::token))
         .route("/v1/devices", get(routes::devices))
         .route("/v1/devices/{device_id}", delete(routes::revoke))
-        // Accounts: username + password alongside the pairing code, not instead of it. Same prefix,
+        // Accounts: username + password. This is the only way in — pairing is gone (`/v1/pair/*`
+        // answers 410). Same prefix, same gate (`accounts::authenticate` inside `require_device`).
         // same `{"detail": …}` error shape as every route above.
         .route("/v1/account/login", post(accounts::login))
         .route("/v1/account/logout", post(accounts::logout))

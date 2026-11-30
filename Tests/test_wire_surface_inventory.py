@@ -106,7 +106,6 @@ BRIDGE_METHODS: dict[str, str | None] = {
     "integrations": None,
     "setIntegrationKey": None,
     "deleteIntegrationKey": None,
-    "makePairingInvite": None,
     "modelSettings": None,
     "notes": None,
     # `POST /v1/bots/{profile}/prewarm` — the daemon opens its own harness child and ACP session

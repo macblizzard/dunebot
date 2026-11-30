@@ -160,9 +160,6 @@ public protocol BotSessionPointerStore: Sendable {
     func approvalSettings() async throws -> ApprovalSettings
     func setApprovalMode(_ mode: ApprovalMode) async throws -> ApprovalSettings
 
-    /// `POST /v1/pair/start` — mint a pairing invite for another device, authenticated as this paired
-    /// device. Single-use, short-lived, the host's own code.
-    func makePairingInvite() async throws -> PairingInvite
     func setModelSettings(_ profile: String, effort: String?,
                           visionProvider: String?, visionModel: String?) async throws -> BotModelSettings
 
@@ -367,7 +364,6 @@ public extension BotSessionPointerStore {
     func disabledBots() async throws -> Set<String> { [] }
     func routines(_ profile: String) async throws -> [BotRoutine] { throw BotAdminUnavailable() }
     func modelSettings(_ profile: String) async throws -> BotModelSettings { throw BotAdminUnavailable() }
-    func makePairingInvite() async throws -> PairingInvite { throw BotAdminUnavailable() }
     func approvalSettings() async throws -> ApprovalSettings { throw BotAdminUnavailable() }
     func setApprovalMode(_ mode: ApprovalMode) async throws -> ApprovalSettings {
         throw BotAdminUnavailable()
@@ -1114,13 +1110,6 @@ enum Failure: Error, Equatable, LocalizedError {
         return settings
     }
 
-    /// `POST /v1/pair/start`, authenticated as this paired device. The mint is the host's own; the
-    /// device's ticket is only the authorisation to ask for one on its behalf.
-    public func makePairingInvite() async throws -> PairingInvite {
-        let data = try await bridgePOST("v1/pair/start", body: [:], timeout: 15)
-        guard let invite = PairingInvite.decode(data) else { throw BotAdminUnavailable() }
-        return invite
-    }
 
     /// `GET /v1/bots/{profile}/model-settings`.
     public func modelSettings(_ profile: String) async throws -> BotModelSettings {

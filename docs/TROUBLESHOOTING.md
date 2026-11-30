@@ -41,7 +41,7 @@ tailscale status          # is this node up and logged in?
 tailscale serve status    # what is already published?
 ```
 
-The installer publishes serve-root — `tailscale serve --bg http://127.0.0.1:8788` — so pairing URLs
+The installer publishes serve-root — `tailscale serve --bg http://127.0.0.1:8788` — so the sign-in URL
 carry no `:8443`. If it reported that the root already belongs to another service, it printed the
 `--https=<port>` command that publishes beside it. A leftover `:8443` mount from the old port scheme
 answers `502`; remove it with `tailscale serve --https=8443 off`. Do not stop another tailnet service
@@ -68,10 +68,10 @@ Remember there is no port in the URL. If a `:8443` is in the app's saved host, e
 - `curl https://<host>.<tailnet>.ts.net/v1/health` from another tailnet device — if that fails, the
   problem is the host, not the app.
 
-## A pairing code is rejected
+## Pairing was removed
 
 Codes are single-use and expire in minutes. Mint a fresh one:
-`curl -fsS -X POST http://127.0.0.1:8788/v1/pair/start`. That route answers on loopback only.
+`/v1/pair/*` now answers `410 Gone`. Create an account with `duned user add <name>` and sign in with it; `duned pair` says the same thing.
 Repeated failures are rate limited per client, so wait a moment after a handful of attempts.
 
 ## The iOS app stops launching after a week

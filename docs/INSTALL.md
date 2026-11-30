@@ -1,7 +1,7 @@
 # Installing a Dunebot host
 
 The host is a machine that already runs the engine. Dunebot adds one loopback service to it — **duned**,
-a single Rust binary that pairs devices, mints 30-second tickets, relays the engine's WebSocket and
+a single Rust binary that signs accounts in, mints 30-second tickets, relays the engine's WebSocket and
 serves the apps' `/v1` API. Nothing is exposed beyond `127.0.0.1`; reachability is Tailscale's job.
 
 | | |
@@ -20,8 +20,8 @@ serves the apps' `/v1` API. Nothing is exposed beyond `127.0.0.1`; reachability 
 - **Linux with systemd**, or **macOS** with launchd. The installer needs `sudo` either way because it
   writes to `/opt`, `/etc` and `/var/lib`.
 - **Tailscale is optional but recommended.** With it, the installer publishes the service on your
-  tailnet and prints a pairing URL a phone can open. Without it the service is reachable only from
-  the host itself, which is enough to verify but not enough to pair a phone.
+  tailnet so an app can reach it. Without it the service is reachable only from the host itself,
+  which is enough to verify but not enough for a phone.
 - `curl` (or `wget`) and `sha256sum`/`shasum`. Both are present on a stock Linux or macOS install.
 
 Three requirements are worth stating plainly, because each one fails in a way that does not look like
@@ -61,8 +61,8 @@ What it does, in order:
 8. **Runs `duned --gateway-check`** and *warns* — does not fail — when another gateway already owns
    the engine home.
 9. **Publishes the service** with `tailscale serve --bg http://127.0.0.1:8788` — the serve root, so
-   pairing URLs carry no port — sets `DUNED_PUBLIC_HOST` to the node's MagicDNS name, and prints a
-   real pairing code and URL. It declines, naming the one command to run, only where it cannot act:
+   the sign-in URL carries no port — sets `DUNED_PUBLIC_HOST` to the node's MagicDNS name. It
+   declines, naming the one command to run, only where it cannot act:
    no `tailscale`, the node is not logged in, or another service already owns the serve root. The
    last line of the install says which of those it is. `--no-serve` skips publishing.
 
@@ -159,20 +159,19 @@ sudo DUNED_HOME=/var/lib/duned duned --gateway-check; echo $?
 ss -ltnp | grep -E '8788|8790'               # both on 127.0.0.1 only
 ```
 
-Then pair:
+Then create the account:
 
 ```bash
-duned pair    # prints a 6-digit code, https://<host>/?code=… and a QR to scan
+duned user add mo    # prompts twice, echo off; never an argument, never printed back
 ```
 
-The installer already published the serve root and printed one code. `duned pair` mints the next:
-it wraps `POST /v1/pair/start` over loopback. Enter the code in the app against the host's address,
-or scan the QR of the same URL that the command prints. A code is single-use and expires in ten
-minutes, so mint one while the phone is in your hand. Pair as many devices as you like; each is
-individually revocable.
+That is the only way in. Open the app (or `https://<DUNED_PUBLIC_HOST>/app`) and sign in with the host's
+address, `mo` and the password. There is no pairing code, QR or invite link; `/v1/pair/*` answers
+`410 Gone` and `duned pair` is retired. A device paired before this change keeps working — its saved
+refresh token still exchanges at `/v1/token`.
 
-Every `/v1` route except `/v1/health` and `/v1/pair/start` requires the local bearer. Loopback is not
-a substitute for it.
+Every `/v1` route except `/v1/health` requires the local bearer (or an account session). Loopback is
+not a substitute for it.
 
 ## Without Tailscale
 

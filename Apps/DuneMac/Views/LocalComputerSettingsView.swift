@@ -33,7 +33,7 @@ struct LocalComputerSettingsView: View {
     private var skillDisabledReason: String? {
         if service.skillBusy { return "Installing: the host is re-running its own pass." }
         if pairedAddress == nil {
-            return "Pair a host first: the instructions are written on the host, not on this Mac."
+            return "Sign in to a host first: the instructions are written on the host, not on this Mac."
         }
         return nil
     }

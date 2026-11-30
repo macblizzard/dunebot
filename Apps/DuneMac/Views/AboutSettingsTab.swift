@@ -55,7 +55,7 @@ struct AboutSettingsTab: View {
         """
         Dunebot \(AppVersion.marketing) (build \(AppVersion.build))
         macOS \(ProcessInfo.processInfo.operatingSystemVersionString)
-        host: \(store.isPaired ? store.model.hostName : "not paired")
+        host: \(store.isPaired ? store.model.hostName : "not signed in")
         """
     }
 
@@ -261,7 +261,7 @@ struct AboutSettingsTab: View {
     /// cached or earlier one. A check that could not be answered keeps that number and says why
     /// beside it — "up to date" is only ever said about a host that answered.
     private var hostLine: String {
-        guard store.isPaired else { return "not paired" }
+        guard store.isPaired else { return "not signed in" }
         if let status = store.model.hostStatus {
             // A press that could not be answered says so first: the number beside it is a fact, but
             // whether an update is on offer was true of the *last* answer, not of this press.
@@ -289,7 +289,7 @@ struct AboutSettingsTab: View {
     /// What the log is *about*: build, OS, host, connection. The same header the phone puts above
     /// the same lines.
     private var logHeader: String {
-        let host = store.isPaired ? store.model.hostName : "not paired"
+        let host = store.isPaired ? store.model.hostName : "not signed in"
         return "Dunebot \(AppVersion.marketing) (build \(AppVersion.build))\nmacOS \(ProcessInfo.processInfo.operatingSystemVersionString) · host: \(host) · \(store.model.connection.label)"
     }
 

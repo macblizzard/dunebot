@@ -39,7 +39,7 @@ enum MacVoiceFailure: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .devicePairingRequired:
-            return "Voice input needs a device pairing. Pair this Mac with its device ID and token — a one-shot ticket is already spent."
+            return "Voice input needs a signed-in host. Sign in again with your username and password."
         case .notConfigured:
             return "Voice is unavailable: this Mac is not connected to a paired host."
         case .unauthorized:

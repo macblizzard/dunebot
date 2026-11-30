@@ -39,9 +39,8 @@ final class WorkspaceStore: ObservableObject {
     /// leave the next relaunch looking like a lost pairing.
     @Published private(set) var pairingStorage: PairingStore.Storage?
 
-    @Published var isPairSheetPresented = false
-    /// The username + password sheet. Reachable from the pairing sheet ("Sign in instead") and from
-    /// the window with no host, because a person with an account should not need a code at all.
+    /// The one way into a host: its address, a username and a password. Shown by the window when
+    /// nothing is signed in, and from Settings afterwards.
     @Published var isSignInSheetPresented = false
     /// The hosts this Mac has signed in to before, most recent first — names only (`KnownHosts`).
     @Published private(set) var knownHosts = KnownHosts()
@@ -128,7 +127,7 @@ final class WorkspaceStore: ObservableObject {
     @Published var isGroupChatsPresented = false
 
     /// Set the first time the user asks to connect, so the empty panel can tell
-    /// "not paired" apart from "paired, but nothing loaded yet".
+    /// "not signed in" apart from "signed in, but nothing loaded yet".
     @Published private(set) var connectAttempted = false
 
     /// **The keyboard.** One registry, one document, one object — read by the menu bar
@@ -195,8 +194,6 @@ final class WorkspaceStore: ObservableObject {
     /// The client log, from the palette. Settings → About has the same view; this reaches it without
     /// leaving the keyboard.
     @Published var isLogsPresented = false
-    /// The pairing invite: a QR and link this device mints for another one.
-    @Published var isPairInvitePresented = false
     /// Sparkle's check, handed in by the app so the store knows nothing about the updater — the same
     /// closure the menu bar item and Settings → About use. Nil in a tree built without the package,
     /// which is why the palette row disables itself rather than lying.
@@ -276,7 +273,7 @@ final class WorkspaceStore: ObservableObject {
                            category: "pairing")
             if restored == nil {
                 ClientLog.note("the saved pairing has no refresh token (a one-use ticket was stored as "
-                               + "the credential) — asking for a pairing code once instead of dialling it",
+                               + "the credential) — asking for a sign-in once instead of dialling it",
                                level: .warning, category: "pairing")
             }
             wireSignOut(restored)
@@ -523,7 +520,7 @@ final class WorkspaceStore: ObservableObject {
     /// not undone by the next launch.
     func connect() async {
         guard pairing != nil else {
-            isPairSheetPresented = true
+            isSignInSheetPresented = true
             return
         }
         didDisconnectThisRun = false
@@ -590,7 +587,11 @@ final class WorkspaceStore: ObservableObject {
         defer { isSigningIn = false }
         do {
             let session = try await AccountSignInClient(origin: origin)
-                .login(username: username, password: password)
+                .login(username: username,
+                       password: password,
+                       // The machine, not just "sign-in": this Mac's local-computer channel uses the
+                       // same session, so the account's device list must name it to be revocable.
+                       label: "Mac · \(ProcessInfo.processInfo.hostName)")
             let address = try PairingAddress.account(origin: origin, session: session)
             adopt(address)
             ClientLog.note("signed in to \(address.displayHost) as \(session.username ?? "an account")",
@@ -621,7 +622,6 @@ final class WorkspaceStore: ObservableObject {
         wireSignOut(fresh)
         drafts.removeAll()
         connectAttempted = false
-        isPairSheetPresented = false
         isSignInSheetPresented = false
         signInNotice = nil
         if let origin = try? address.apiOrigin() {
@@ -667,27 +667,8 @@ final class WorkspaceStore: ObservableObject {
         signInNotice = nil
     }
 
-    /// Persist a new host and rebuild the model around it. Does not connect: the sheet
-    /// calls `connect()` straight after, which is the user's deliberate second half.
-    func pair(urlText: String, deviceID: String = "", token: String) throws {
-        let address = try PairingAddress.parse(urlText, deviceID: deviceID, token: token)
-        pairingStorage = pairingStore.save(address)
-
-        clearBotFaces()
-        stopLatencyLoop()
-        pairing = address
-        let fresh = try? address.credential()
-        credential = fresh
-        credentialRefusal = fresh == nil ? PairingMigration.legacyMessage : nil
-        model = WorkspaceStore.makeModel(for: address, credential: fresh)
-        wireSignOut(fresh)
-        drafts.removeAll()
-        connectAttempted = false
-        isPairSheetPresented = false
-    }
-
-    /// True when the keychain refused the pairing, so the sheet can say the host will have
-    /// to be re-paired after a relaunch.
+    /// True when the keychain refused the sign-in, so the sheet can say the host will have
+    /// to be entered again after a relaunch.
     var pairingIsSessionOnly: Bool { !pairingStore.persisted && pairing != nil }
 
     /// The narrowest window that holds what is on screen right now: two panes, or three while the
@@ -710,7 +691,7 @@ final class WorkspaceStore: ObservableObject {
     var pairingStorageDescription: String? {
         guard pairing != nil else { return nil }
         guard let storage = pairingStorage else {
-            return "This session only — nothing could be stored, so a relaunch will ask for a code."
+            return "This session only — nothing could be stored, so a relaunch will ask you to sign in again."
         }
         return "Stored in \(storage.description)."
     }
@@ -1228,24 +1209,14 @@ final class WorkspaceStore: ObservableObject {
             }))
 
         items.append(WorkspaceCommand(
-            id: "host.invite",
-            title: "Pair another device…",
-            subtitle: "A QR and link this Mac mints for a phone or another Mac to scan or paste",
-            systemImage: "qrcode",
-            shortcut: nil,
-            group: .host,
-            isEnabled: isPaired,
-            run: { [weak self] in self?.isPairInvitePresented = true }))
-
-        items.append(WorkspaceCommand(
             id: "host.pair",
-            title: "Pair host…",
-            subtitle: "Enter a wss:// URL and a device token",
-            systemImage: "link",
+            title: "Sign in…",
+            subtitle: "Connect to a host with its address, a username and a password",
+            systemImage: "person.crop.circle",
             shortcut: shortcuts.label("host.pair"),
             group: .host,
             isEnabled: true,
-            run: { [weak self] in self?.isPairSheetPresented = true }))
+            run: { [weak self] in self?.isSignInSheetPresented = true }))
 
         items.append(WorkspaceCommand(
             id: "chat.refresh",

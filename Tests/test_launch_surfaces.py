@@ -20,7 +20,7 @@ class LaunchSurfaces(unittest.TestCase):
         self.assertIn("auditLaunchSurfaces()", ROOT_VIEW)
         audit = ROOT_VIEW.split("private func auditLaunchSurfaces()", 1)[1]
         self.assertIn("NSApplication.shared.windows", audit)
-        for flag in ("isPalettePresented", "isPairSheetPresented", "botSettingsBot",
+        for flag in ("isPalettePresented", "isSignInSheetPresented", "botSettingsBot",
                      "isComputerPanelPresented", "isResetConfirmationPresented",
                      "isAddBotPresented", "isManageBotsPresented",
                      "isStartGroupChatPresented", "isGroupChatsPresented"):
@@ -29,7 +29,7 @@ class LaunchSurfaces(unittest.TestCase):
 
     def test_every_overlay_starts_closed(self) -> None:
         # A surface that starts true is a surface nobody asked for.
-        for flag in ("isPalettePresented", "isPairSheetPresented", "isAddBotPresented",
+        for flag in ("isPalettePresented", "isSignInSheetPresented", "isAddBotPresented",
                      "isManageBotsPresented", "isStartGroupChatPresented", "isGroupChatsPresented",
                      "isResetConfirmationPresented"):
             self.assertIn(f"@Published var {flag} = false", STORE,

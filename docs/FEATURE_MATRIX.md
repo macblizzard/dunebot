@@ -72,10 +72,9 @@ can grep for `| MISSING`.
 | Sign in with an account (username + password) | `Apps/DuneMac/Pairing/AccountSignInSheet.swift`, `Apps/DuneMobile/Views/AccountSignInSheet.swift` — Sign in | bridge HTTP | `POST /v1/account/login` | host |
 | Who am I / sign out | same sheets — account row, Sign out | bridge HTTP | `GET /v1/account/session`, `POST /v1/account/logout` | host |
 | This account's sessions, and revoking one | `Apps/DuneMac/Views/MacDevicesView.swift`, `Apps/DuneMobile/Views/SettingsScreen.swift` (DevicesScreen) — Revoke | bridge HTTP | `GET /v1/account/sessions`, `DELETE /v1/account/sessions/{session_id}` | host |
-| Pair a host with a code | `Apps/DuneMac/Pairing/PairHostSheet.swift`, `Apps/DuneMobile/Views/PairingSheet.swift` — six digits | bridge HTTP | `GET /v1/pair/host`, `POST /v1/pair/claim` | host |
-| Pair by scanning a QR / opening a link | `Apps/DuneMobile/Views/QRScannerView.swift`, `Apps/DuneMac/Pairing/ConnectServerSheet.swift` — Scan, Connect | bridge HTTP | `POST /v1/pair/claim`, `GET /v1/pair/host` | host |
-| Mint an invite for another device | `Apps/DuneMac/Pairing/MacPairAnotherSheet.swift`, `Apps/DuneMobile/Views/PairAnotherDeviceSheet.swift` — Pair another device | bridge HTTP | `POST /v1/pair/start` | host |
-| Exchange the device credential for a session | `Sources/DuneKit/HostCredential.swift`, `Apps/DuneMac/Pairing/PairingStore.swift` — on every launch | bridge HTTP | `POST /v1/token` | host |
+| Sign in to a host | `Apps/DuneMac/Pairing/AccountSignInSheet.swift`, `Apps/DuneMobile/Views/AccountSignInSheet.swift` — Sign in | bridge HTTP | `POST /v1/account/login` | host |
+| Sign out of a host | same sheets / Settings → Connection — Sign out | bridge HTTP | `POST /v1/account/logout` | host |
+| See and revoke the devices signed in | `Apps/DuneMac/Views/MacDevicesView.swift` — Revoke | bridge HTTP | `GET /v1/account/sessions`, `DELETE /v1/account/sessions/{id}` | host |
 | The live connection (relay socket) | `Sources/DuneAppKit/AppModel.swift` (`start()`), `Sources/DuneKit/GatewayClientActor.swift` | bridge HTTP (WebSocket) | `GET /v1/ws` | host |
 | Connection banner, retry, health | `Sources/DuneUI/ConnectionBanner.swift`, `Apps/DuneMobile/App/AppEnvironment.swift` — Retry | bridge HTTP | `GET /v1/health` | host |
 | Paired devices: list, revoke, forget a revoked row | `Apps/DuneMac/Views/MacDevicesView.swift`, `Apps/DuneMobile/Views/SettingsScreen.swift` | bridge HTTP | `GET /v1/devices`, `DELETE /v1/devices/{device_id}`, `DELETE /v1/devices/{device_id}/revoked` | host |

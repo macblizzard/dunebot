@@ -7,13 +7,12 @@
 //!   Parsing therefore happens before `create_dir_all`, before the token is minted, before skills are
 //!   installed, before any listener and before the engine is probed. A `--help` that prints a boot
 //!   banner and holds a port is indistinguishable from a hang.
-//! * **The shell needs the same two things the app does.** `pair` mints a code over the same loopback
-//!   route the app's own host does (no second code path, no second TTL), and `status` answers the
-//!   questions a person actually asks: is it up, is the engine up, where is the token, what host does
-//!   pairing name, and does the gateway guard object.
+//! * **The shell needs the same answers the app does.** `status` answers the questions a person
+//!   actually asks: is it up, is the engine up, where is the token, what host are the apps reached
+//!   at, and does the gateway guard object. `pair` is retired and says where the account comes from.
 
 use std::path::{Path, PathBuf};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use serde_json::{json, Value};
 
@@ -96,13 +95,12 @@ pub enum Topic {
 
 pub fn usage() -> String {
     format!(
-        "duned {version} — the Dunebot host service (pairing, device registry, relay front door)
+        "duned {version} — the Dunebot host service (account sign-in, device registry, relay front door)
 
 USAGE
   duned [serve]                    Run the service in the foreground. This is what systemd — and the
                                      container image's ENTRYPOINT — does.
-  duned pair [--json] [--host H]
-                                     Mint a pairing code and print the URL to open in the app.
+  duned pair                       Retired. Says so, and names `duned user add` as the way in.
   duned status [--json]            One screen: service, engine (and its auth), token, browser
                                      channel, gateway.
   duned healthcheck                One GET to the loopback /v1/health; exit 0 when it answers 200.
@@ -110,8 +108,8 @@ USAGE
   duned harness probe <driver>     Spawn a coding-agent CLI over ACP, print what it negotiates.
   duned harness run BOTID --prompt TEXT [--attach PATH]…
                                      One turn for one bot; events as JSON lines on stdout.
-  duned user add NAME              Create the username + password used to sign in. The password is
-                                     read from stdin or a prompt, never from an argument.
+  duned user add NAME              Create the username + password used to sign in — the only way in.
+                                     The password is read from stdin or a prompt, never an argument.
   duned user reset NAME            Replace that password and revoke every session of that user.
   duned user list [--json]         The accounts on this host, newest first.
   duned auth set DRIVER PROVIDER   Store a provider login for one harness. The key is read from
@@ -126,10 +124,8 @@ FLAGS
   -V, --version                      Print the version and exit.
       --gateway-check                Exit 0 when no other gateway owns the engine home, 75 when one
                                      does. Never spawns or kills a process.
-      --json                         (pair, status, harness, user, auth) Print the object a script
+      --json                         (status, harness, user, auth) Print the object a script
                                      can parse.
-      --host H                       (pair) Name this host in the pairing URL instead of the value
-                                     the service reports (DUNED_PUBLIC_HOST).
       --prompt TEXT                  (harness run) The turn's user message.
       --attach PATH                  (harness run) A local file to attach to the turn. Repeatable:
                                      pictures become image blocks when the harness negotiated
@@ -140,48 +136,41 @@ FLAGS
 ENVIRONMENT
   DUNED_HOME                       State directory: token, salt, database (default ~/.dune).
                                      DUNE_HOME is read too (the unit and a full install set it).
-  DUNED_PORT                       Service port (default 8788); pair/status dial this port.
+  DUNED_PORT                       Service port (default 8788); status dials this port.
   DUNED_BIND                       Bind address (default 127.0.0.1). Loopback only on a host;
                                      a container sets DUNED_ALLOW_NON_LOOPBACK=1 and publishes the
                                      port, which is then the boundary.
   DUNED_BROWSER_PORT               Sign-in / browser channel port (default 8790).
-  DUNED_PUBLIC_HOST                Host the pairing URL names (default localhost).
+  DUNED_PUBLIC_HOST                Host the apps and the web app are reached at (default localhost).
   DUNED_ENGINE_HOME                Engine home whose profiles, skills and cron store are used.
   DUNED_ENGINE_WS                  Engine WebSocket API (default ws://127.0.0.1:9121/api/ws).
   DUNED_LOCAL_TOKEN_FILE           Override the local CLI token path.
   DUNE_HARNESS_TURN_TIMEOUT        (harness run) Seconds one turn may take (default 600).
 
 EXAMPLES
-  duned pair                       # code + https://<host>/?code=<code>
-  duned pair --json | jq -r .code
+  duned user add mo                # then type the password twice — the first account
   duned status                     # is the service, engine and token file healthy?
-  duned user add mo                # then type the password twice
+  duned user reset mo              # new password, every session of that user revoked
 ",
         version = crate::VERSION
     )
 }
 
 fn pair_usage() -> String {
-    format!(
-        "duned pair — mint a pairing code from the shell
+    "duned pair — retired
 
 USAGE
-  duned pair [--json] [--host HOST]
+  duned pair
 
-Mints a code through POST /v1/pair/start on the running service (loopback only), authenticating
-with the local token at <state>/local.token. Prints the code, when it expires, a ready-to-paste
-pairing URL (https://<host>/?code=<code>), and a QR of that same URL for the app's scanner.
+Pairing codes were removed. There is no code to mint and no URL to open: a host is entered with a
+username and password. Create the first account on the host with:
 
-  --json        Print the route's JSON object verbatim, for scripts.
-  --host HOST   Override the host in the pairing URL (the service reports DUNED_PUBLIC_HOST).
+  duned user add <name>
 
-ENVIRONMENT
-  DUNED_PORT               Port the service is listening on (default 8788).
-  DUNED_HOME               State directory holding local.token (default ~/.dune; DUNE_HOME
-                             is read too).
-  DUNED_LOCAL_TOKEN_FILE   Read the token from this path instead.
+then sign in from the app or the web app. A device that was paired before this change keeps working;
+`POST /v1/token` still exchanges its saved refresh token. Nothing else about `duned pair` remains.
 "
-    )
+    .to_string()
 }
 
 fn status_usage() -> String {
@@ -832,38 +821,6 @@ pub struct TokenChoice {
     pub origin: String,
 }
 
-fn epoch_now() -> f64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs_f64())
-        .unwrap_or(0.0)
-}
-
-/// A clock time, in the host's timezone, for a route's `expires_at` (seconds since the epoch).
-/// `chrono` would be one more dependency for four numbers; `libc::localtime_r` is already here.
-fn clock(epoch: f64) -> String {
-    let secs = epoch as libc::time_t;
-    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-    let ok = unsafe { !libc::localtime_r(&secs, &mut tm).is_null() };
-    if !ok {
-        return format!("{secs} (epoch seconds)");
-    }
-    let offset = tm.tm_gmtoff;
-    let sign = if offset < 0 { '-' } else { '+' };
-    let offset = offset.abs();
-    format!(
-        "{:04}-{:02}-{:02} {:02}:{:02}:{:02} {sign}{:02}:{:02}",
-        tm.tm_year + 1900,
-        tm.tm_mon + 1,
-        tm.tm_mday,
-        tm.tm_hour,
-        tm.tm_min,
-        tm.tm_sec,
-        offset / 3600,
-        (offset % 3600) / 60
-    )
-}
-
 fn client() -> reqwest::Client {
     reqwest::Client::builder()
         .timeout(Duration::from_secs(10))
@@ -871,114 +828,14 @@ fn client() -> reqwest::Client {
         .unwrap_or_else(|_| reqwest::Client::new())
 }
 
-/// The single sentence for "the service is not running", said the same way in `pair` and `status`.
-fn not_running(target: &Target) -> String {
-    format!(
-        "duned is not running on 127.0.0.1:{} (connection refused).\n\
-         Start it with `duned` (or `sudo systemctl start duned`), then try again.",
-        target.port
-    )
-}
-
-fn route_error(target: &Target, status: reqwest::StatusCode, body: &str) -> String {
-    let detail = body.trim();
-    if detail.is_empty() {
-        format!(
-            "the service on 127.0.0.1:{} answered {}",
-            target.port, status
-        )
-    } else {
-        format!(
-            "the service on 127.0.0.1:{} answered {}: {}",
-            target.port, status, detail
-        )
-    }
-}
-
-/// `duned pair` — mint through the route the app's own host uses, then say how to use it.
-/// Returns the process exit code.
-pub async fn run_pair(target: &Target, json_out: bool, host_override: Option<String>) -> i32 {
-    let url = format!("{}/v1/pair/start", target.base());
-    let mut request = client().post(&url);
-    if let Some(token) = target.token() {
-        request = request.bearer_auth(token);
-    }
-
-    let response = match request.send().await {
-        Ok(r) => r,
-        Err(e) if e.is_connect() => {
-            eprintln!("{}", not_running(target));
-            return 1;
-        }
-        Err(e) => {
-            eprintln!("could not reach the service on 127.0.0.1:{}: {e}", target.port);
-            return 1;
-        }
-    };
-
-    let status = response.status();
-    let body = match response.text().await {
-        Ok(b) => b,
-        Err(e) => {
-            eprintln!("the service answered {status} but the body could not be read: {e}");
-            return 1;
-        }
-    };
-    if !status.is_success() {
-        eprintln!("could not mint a pairing code — {}", route_error(target, status, &body));
-        if status == reqwest::StatusCode::FORBIDDEN {
-            eprintln!("pairing codes are minted on the host itself; run this on the machine running duned.");
-        }
-        return 1;
-    }
-
-    if json_out {
-        // Verbatim: a script asked for the route's object, not this binary's opinion of it.
-        println!("{}", body.trim());
-        return 0;
-    }
-
-    let value: Value = match serde_json::from_str(&body) {
-        Ok(v) => v,
-        Err(e) => {
-            eprintln!("the service answered 200 with a body that is not JSON ({e}): {body}");
-            return 1;
-        }
-    };
-    let code = value.get("code").and_then(Value::as_str).unwrap_or_default();
-    if code.is_empty() {
-        eprintln!("the service answered 200 without a `code` field: {body}");
-        return 1;
-    }
-    let expires_at = value.get("expires_at").and_then(Value::as_f64).unwrap_or(0.0);
-    let host = host_override
-        .clone()
-        .or_else(|| value.get("host").and_then(Value::as_str).map(str::to_string))
-        .unwrap_or_else(|| "localhost".to_string());
-
-    // Rounded, not floored: a code just minted with a 600 s TTL is "10 min left", not "9".
-    let minutes = ((expires_at - epoch_now()) / 60.0).max(0.0);
-    let pairing_url = pairing_url(&host, code);
-    // Only what a person minting a code can act on: the code, its lifetime, the URL, the QR.
-    // `protocol_version` is the app's problem (and stays in `--json`, verbatim).
-    println!("pairing code  {code}");
-    println!("expires       {} ({minutes:.0} min left)", clock(expires_at));
-    println!("pairing URL   {pairing_url}");
-    println!();
-    // The QR is the same string as the `pairing URL` line, so a scanner and an eyeball cannot
-    // disagree. It goes after the text block: every line above stays where a parser expects it.
-    println!("Scan with the Dunebot app's QR scanner:");
-    match crate::qr::lines(&pairing_url) {
-        Ok(lines) => {
-            for line in lines {
-                println!("{line}");
-            }
-        }
-        Err(e) => eprintln!("(could not draw the QR — use the URL above: {e})"),
-    }
-    println!();
-    println!("Open Dunebot, or open that URL on a device on the same tailnet. The code is single-use.");
-    0
+/// `duned pair` — **retired**. It says so, in the same sentence the routes use, and exits non-zero.
+///
+/// It deliberately does not read the token file, dial the service, or look at `--json`: there is no
+/// pairing to perform, and a command that quietly printed nothing would look like a broken host
+/// rather than a removed feature. `duned user add` is the replacement, and it is named.
+pub async fn run_pair(_target: &Target, _json_out: bool, _host_override: Option<String>) -> i32 {
+    eprintln!("{}", crate::pairing::REMOVED);
+    1
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1027,33 +884,7 @@ fn socket_of(url: &str) -> String {
     }
 }
 
-/// The host the running service would put in a pairing URL.
-///
-/// `pair` prints the host `/v1/pair/start` reports, and that route reads the *service's* environment.
-/// `status`'s own shell usually has no `DUNED_PUBLIC_HOST` at all (systemd owns it), so asking
-/// here instead of reading `std::env` is the difference between "localhost — only this host" and the
-/// tailnet name the service actually hands out.
-async fn service_pairing_host(http: &reqwest::Client, target: &Target) -> Result<String, String> {
-    let mut request = http.get(format!("{}/v1/pair/host", target.base()));
-    if let Some(token) = target.token() {
-        request = request.bearer_auth(token);
-    }
-    let response = request.send().await.map_err(|e| e.to_string())?;
-    let status = response.status();
-    if !status.is_success() {
-        return Err(format!("/v1/pair/host answered {status}"));
-    }
-    let value: Value = response.json().await.map_err(|e| format!("unreadable body: {e}"))?;
-    value
-        .get("host")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|host| !host.is_empty())
-        .map(str::to_string)
-        .ok_or_else(|| "/v1/pair/host answered without a `host`".to_string())
-}
-
-/// A host that only resolves on this machine is not a pairing URL for a phone.
+/// A host that only resolves on this machine cannot be used by another device.
 fn only_this_host(host: &str) -> bool {
     let host = host.trim();
     host.is_empty()
@@ -1061,12 +892,6 @@ fn only_this_host(host: &str) -> bool {
         || host.starts_with("127.")
         || host == "::1"
         || host == "[::1]"
-}
-
-/// The one URL `pair` prints and encodes: the text line and the QR are the same string by
-/// construction, so a scanner and an eyeball cannot disagree.
-fn pairing_url(host: &str, code: &str) -> String {
-    format!("https://{host}/?code={}", urlencoding::encode(code))
 }
 
 /// What `/v1/devices` said about the bearer this command sent.
@@ -1213,35 +1038,15 @@ pub async fn run_status(target: &Target, json_out: bool) -> i32 {
     let (engine_auth_mark, engine_auth_detail) =
         engine_auth_line(&engine_auth, &target.engine_token_file);
 
-    // 3. What pairing will actually print. Ask the service — it owns DUNED_PUBLIC_HOST — and only
-    //    fall back to this shell's environment when it cannot answer, saying so if it does.
-    let (pairing_host, pairing_asked) = if service.failed() {
-        (target.public_host.clone(), Err("the service is not answering".to_string()))
+    // 3. The name the apps and the web app are reached at. There is no pairing URL any more, so
+    //    this is read from this shell's environment rather than asked of the service: the one
+    //    consumer of the old `/v1/pair/host` probe is gone with the route.
+    let host_name = target.public_host.clone();
+    let host_mark = if only_this_host(&host_name) { Mark::Warn } else { Mark::Ok };
+    let host_detail = if only_this_host(&host_name) {
+        "— only this host can reach that name; set DUNED_PUBLIC_HOST to the tailnet name".to_string()
     } else {
-        match service_pairing_host(&http, target).await {
-            Ok(host) => (host, Ok(())),
-            Err(e) => (target.public_host.clone(), Err(e)),
-        }
-    };
-    let pairing_mark = if only_this_host(&pairing_host) { Mark::Warn } else { Mark::Ok };
-    let pairing_detail = if only_this_host(&pairing_host) {
-        let mut detail =
-            "— URLs will only work on this host; set DUNED_PUBLIC_HOST to the tailnet name".to_string();
-        // Say why this is this shell's value and not the service's: an old build answers 404 here,
-        // and that is a different remedy from a service that really is configured with `localhost`.
-        if let Err(e) = &pairing_asked {
-            detail.push_str(&format!(" (the service could not be asked: {e})"));
-        }
-        detail
-    } else {
-        match &pairing_asked {
-            Ok(()) => format!("— https://{pairing_host}/?code=…"),
-            // A confirmed name needs no story; an unconfirmed one must not look confirmed.
-            Err(e) => format!(
-                "— https://{pairing_host}/?code=… (this shell's DUNED_PUBLIC_HOST; \
-                 the service was not asked: {e})"
-            ),
-        }
+        format!("— https://{host_name}")
     };
 
     // 4. The credential the shell and the bundled scripts use, and where it came from.
@@ -1473,8 +1278,8 @@ pub async fn run_status(target: &Target, json_out: bool) -> i32 {
                     "detail": engine_auth_detail,
                 },
             },
-            "pairing_host": pairing_host,
-            "pairing_host_source": if pairing_asked.is_ok() { "service" } else { "environment" },
+            "host": host_name,
+            "host_source": "environment",
             "token": {
                 "path": token_path.display().to_string(),
                 "readable": token_readable,
@@ -1519,7 +1324,7 @@ pub async fn run_status(target: &Target, json_out: bool) -> i32 {
         line(&service, "service", &service_line);
         line(&engine, "engine", &engine_detail);
         line(&engine_auth_mark, "engine auth", &engine_auth_detail);
-        line(&pairing_mark, "pairing host", &format!("{pairing_host} {pairing_detail}"));
+        line(&host_mark, "host", &format!("{host_name} {host_detail}"));
         line(&token_mark, "local token", &token_detail);
         line(&auth_mark, "authentication", &auth_detail);
         line(&browser, "browser channel", &browser_detail);
@@ -1671,25 +1476,26 @@ mod tests {
         for needle in ["duned pair", "duned status", "duned help", "--gateway-check", "--version", "DUNED_PORT"] {
             assert!(text.contains(needle), "usage is missing {needle:?}:\n{text}");
         }
-        assert!(pair_usage().contains("--json"));
+        assert!(pair_usage().contains("duned user add"));
         assert!(status_usage().contains("--json"));
     }
 
+    /// `duned pair` is gone, not broken: the sentence names the replacement and the exit is non-zero.
     #[test]
-    fn the_pairing_url_is_the_string_the_qr_encodes() {
-        let url = pairing_url("dune.example.ts.net", "012345");
-        assert_eq!(url, "https://dune.example.ts.net/?code=012345");
-        // The QR is drawn from this exact string, so escaping has to happen here and only here.
-        assert_eq!(pairing_url("host", "a b&c"), "https://host/?code=a%20b%26c");
+    fn pair_usage_says_pairing_was_removed() {
+        let text = pair_usage();
+        assert!(text.contains("retired"), "{text}");
+        assert!(text.contains("duned user add"), "{text}");
+        assert!(!text.contains("--json"), "there is no object to print any more: {text}");
     }
 
     #[test]
     fn a_host_that_only_resolves_on_this_machine_is_called_out() {
         for host in ["localhost", "LOCALHOST", " localhost ", "", "127.0.0.1", "::1", "[::1]"] {
-            assert!(only_this_host(host), "{host:?} cannot be opened from a phone");
+            assert!(only_this_host(host), "{host:?} cannot be reached from another device");
         }
         for host in ["dune.example.ts.net", "mac-mini.local", "192.168.1.4"] {
-            assert!(!only_this_host(host), "{host:?} is a real pairing host");
+            assert!(!only_this_host(host), "{host:?} is a real host name");
         }
     }
 
@@ -1698,14 +1504,5 @@ mod tests {
         assert_eq!(socket_of("ws://127.0.0.1:9121/api/ws"), "127.0.0.1:9121");
         assert_eq!(socket_of("wss://engine.example/api/ws"), "engine.example:443");
         assert_eq!(socket_of("127.0.0.1:9121"), "127.0.0.1:9121");
-    }
-
-    #[test]
-    fn a_clock_time_is_rendered_from_epoch_seconds() {
-        // 2026-11-21T12:00:00Z, whatever the host's zone: the shape must be a date and a time.
-        let rendered = clock(1_795_262_400.0);
-        assert_eq!(rendered.len(), "2026-11-21 13:00:00 +01:00".len(), "{rendered}");
-        assert!(rendered.starts_with("2026-11-21"), "{rendered}");
-        assert!(rendered.contains(':'));
     }
 }

@@ -216,12 +216,13 @@ class LoginIsNotDistinguishable(unittest.TestCase):
 class APairedDeviceIsInTheDeviceList(unittest.TestCase):
     """One list, both ways in."""
 
-    def test_pairing_writes_a_session_row(self) -> None:
-        claim = ROUTES[ROUTES.index("pub async fn pair_claim(") : ROUTES.index("pub async fn token(")]
-        self.assertIn("record_paired_session", claim)
-        # The browser's pairing page writes the same row.
-        web_claim = WEB[WEB.index("fn claim(") : WEB.index("fn verify_device(")]
-        self.assertIn("record_paired_session", web_claim)
+    def test_pairing_is_gone_but_its_legacy_session_helper_remains(self) -> None:
+        # No route mints or redeems a code any more; the helper stays so a row written by an old
+        # release still lists and revokes like any other session.
+        self.assertNotIn("pub async fn pair_claim(", ROUTES)
+        self.assertIn("pub async fn pairing_removed()", ROUTES)
+        self.assertIn("pub fn record_paired_session", ACCOUNTS)
+        self.assertNotIn("fn claim(", WEB)
 
     def test_the_list_does_not_filter_out_devices_without_a_user(self) -> None:
         listing = STORE[STORE.index("pub fn list_sessions(") : STORE.index("/// One row of `users`")]

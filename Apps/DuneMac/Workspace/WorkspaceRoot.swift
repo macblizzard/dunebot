@@ -176,7 +176,7 @@ struct WorkspaceRoot: View {
         //
         // SwiftUI attaches a sheet per modifier: two `.sheet` modifiers on the same view means the
         // second is silently dropped while the first is up (and the last one wins on re-render).
-        // So both doors — ⌘⇧P / "Pair host…", and the bot-settings door that the bot list's context
+        // So both doors — ⌘⇧P / "Sign in…", and the bot-settings door that the bot list's context
         // menu and the conversation's menu both open — are folded into one `.sheet(item:)` over a
         // small local route. The store stays the source of truth: the binding reads its two flags
         // and dismisses by clearing them.
@@ -185,8 +185,6 @@ struct WorkspaceRoot: View {
             // a modifier cannot be chained onto a switch statement itself.
             Group {
                 switch route {
-            case .pair:
-                PairHostSheet(store: store)
             case .signIn:
                 AccountSignInSheet(store: store)
             case .workspace(let bot):
@@ -223,8 +221,6 @@ struct WorkspaceRoot: View {
                     },
                     deliveries: RoutineDelivery.options(
                         bots: store.model.bots.map { (profile: $0.id, name: $0.displayName) }))
-            case .pairInvite:
-                MacPairAnotherSheet(model: store.model)
             case .logs:
                 // The same view Settings → About embeds, presented as the window's modal so Escape and
                 // the backdrop close it like every other route here.
@@ -253,7 +249,7 @@ struct WorkspaceRoot: View {
     /// What the log is *about*: build, OS, host, connection — the same header the phone and
     /// Settings → About put above the same lines.
     private var logHeader: String {
-        let host = store.isPaired ? store.model.hostName : "not paired"
+        let host = store.isPaired ? store.model.hostName : "not signed in"
         return "Dunebot \(AppVersion.marketing) (build \(AppVersion.build))\nmacOS "
             + "\(ProcessInfo.processInfo.operatingSystemVersionString) · host: \(host) · "
             + "\(store.model.connection.label)"
@@ -264,7 +260,6 @@ struct WorkspaceRoot: View {
     /// The one thing a modal can be in this window. `id` is stable per route so re-reading the
     /// store's flags does not re-present a sheet that is already on screen.
     private enum WorkspacePresentation: Identifiable {
-        case pair
         case signIn
         case workspace(Bot)
         case skills(Bot)
@@ -275,11 +270,9 @@ struct WorkspaceRoot: View {
         case soul(Bot)
         case botSettings(Bot)
         case logs
-        case pairInvite
 
         var id: String {
             switch self {
-            case .pair: return "pair"
             case .signIn: return "sign-in"
             case .workspace(let bot): return "workspace:\(bot.id)"
             case .skills(let bot): return "skills:\(bot.id)"
@@ -290,21 +283,17 @@ struct WorkspaceRoot: View {
             case .soul(let bot): return "soul:\(bot.id)"
             case .botSettings(let bot): return "bot-settings:\(bot.id)"
             case .logs: return "logs"
-            case .pairInvite: return "pair-invite"
             }
         }
     }
 
-    /// Pairing outranks bot settings: both are one-at-a-time, and pairing is the door that has to
-    /// be reachable when nothing else works. Dismissing clears both flags, so a sheet can never be
-    /// left queued behind the one that closed.
+    /// The sign-in is the door that has to be reachable when nothing else works. Dismissing clears
+    /// every flag, so a sheet can never be left queued behind the one that closed.
     private var presentation: Binding<WorkspacePresentation?> {
         Binding(
             get: {
-                if store.isPairSheetPresented { return .pair }
                 if store.isSignInSheetPresented { return .signIn }
                 if store.isLogsPresented { return .logs }
-                if store.isPairInvitePresented { return .pairInvite }
                 if let bot = store.workspaceBot { return .workspace(bot) }
                 if let bot = store.skillsBot { return .skills(bot) }
                 if let bot = store.mcpBot { return .mcp(bot) }
@@ -317,10 +306,8 @@ struct WorkspaceRoot: View {
             },
             set: { route in
                 guard route == nil else { return }
-                store.isPairSheetPresented = false
                 store.isSignInSheetPresented = false
                 store.isLogsPresented = false
-                store.isPairInvitePresented = false
                 store.workspaceBot = nil
                 store.skillsBot = nil
                 store.mcpBot = nil
@@ -372,7 +359,7 @@ struct WorkspaceRoot: View {
             ClientLog.note("launch audit: windows=\(windows.count) [\(windows.joined(separator: " ; "))]",
                            category: "launch")
             ClientLog.note("launch audit: flags palette=\(store.isPalettePresented)"
-                           + " pairSheet=\(store.isPairSheetPresented)"
+                           + " signInSheet=\(store.isSignInSheetPresented)"
                            + " botSettings=\(store.botSettingsBot?.id ?? "-")"
                            + " computer=\(store.isComputerPanelPresented)"
                            + " reset=\(store.isResetConfirmationPresented)"

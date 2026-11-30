@@ -199,7 +199,7 @@ final class LocalComputerService: ObservableObject {
                 loopRunning = false
                 drop(socket)
                 status = .refused
-                lastError = "Pair this Mac with a host before enabling local computer use."
+                lastError = "Sign in to a host before enabling local computer use."
                 return
             }
             lastError = nil
@@ -263,9 +263,12 @@ final class LocalComputerService: ObservableObject {
     private static let credentials = HostCredentials()
 
     private static func bearer(for address: PairingAddress) async throws -> String {
+        // The record decides: an account session presents its token as-is; a device paired before
+        // pairing was removed still refreshes its access token. Using the device form for an
+        // account would build an empty pair and fail with "needs sign-in" on every local-computer
+        // route — the bug this branch fixes.
         let credential = await credentials.credential(origin: try address.apiOrigin(),
-                                                      pair: .init(deviceID: address.deviceID,
-                                                                  refreshToken: address.refreshToken))
+                                                      source: try address.credentialSource())
         return try await credential.bearer()
     }
 
@@ -311,7 +314,7 @@ final class LocalComputerService: ObservableObject {
         guard let request = await skillRequest(method: "GET", address: address) else {
             skill = nil
             skillUnavailableReason = address == nil
-                ? "Pair a host first — the instructions are written on the host."
+                ? "Sign in to a host first — the instructions are written on the host."
                 : "This host handed out no ticket for the request."
             return
         }
@@ -356,7 +359,7 @@ final class LocalComputerService: ObservableObject {
         skillActionError = nil
         guard let request = await skillRequest(method: "POST", address: address) else {
             skillActionError = address == nil
-                ? "Pair a host first — the instructions are written on the host."
+                ? "Sign in to a host first — the instructions are written on the host."
                 : "This host handed out no ticket for the install."
             return
         }

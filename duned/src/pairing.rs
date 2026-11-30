@@ -1,10 +1,18 @@
-//! Pairing codes: short numeric, single-use, expiring. Minted by the host (loopback) or by an
-//! already-paired device; redeemed exactly once by a claiming client.
+//! Pairing codes are **retired**. Nothing mints one, nothing redeems one, and the routes that used
+//! to (`/v1/pair/*`, the web app's code card, `duned pair`) answer with [`REMOVED`]. The store below
+//! stays only so the state shape and old unit tests keep compiling while the removal settles; a
+//! future change can delete it without touching any route.
 
 use rand::Rng;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
+
+/// The one sentence every retired pairing surface answers with. `duned pair`, `pair/*` and the web
+/// app's login page all say exactly this, so an operator who follows an old instruction is told
+/// where to go instead of being left with a silent 404.
+pub const REMOVED: &str =
+    "Pairing was removed. Create an account with `duned user add <name>` and sign in with its username and password.";
 
 pub fn now() -> f64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)

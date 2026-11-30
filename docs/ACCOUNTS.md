@@ -1,20 +1,20 @@
 # Accounts: username, password, and the session behind it
 
-The host has two ways in. A **pairing code** is for a device that can show a QR: `duned pair` mints a
-thirty-second code, the app redeems it, and that device is paired. An **account** is for a person on a
-phone or a browser bookmark with no code to hand: a username, a password, and a session that outlives
-the page.
+The host has **one way in**: an **account** — a username, a password, and a session that outlives the
+page. Pairing codes, QR codes and invite links were removed. `duned user add` creates the first
+account; every app and the web app sign in with a username and password.
 
-They are not alternatives. Both mint the same `sessions` row, so a device that arrived by code appears
-in the same device list, is revoked by the same route, and dies at the same expiry. Nothing in the
-pairing path was removed to make room for this.
+A session row is the same credential everywhere. The only legacy path kept is a device that was
+paired *before* the removal: its saved `{device_id, refresh_token}` still mints an access token from
+`POST /v1/token`, so upgrading does not sign it out. Nothing mints a new pair.
 
 ```
 POST /v1/account/login      username + password  ─┐
-POST /v1/pair/claim         a redeemed code      ─┼─► sessions (one row per device)
-GET  /app/login             the same login route ─┘        │
-                                                           ├─► require_device (the one gate)
-                                                           └─► GET /v1/account/sessions (the list)
+GET  /app/login             the same login route ─┼─► sessions (one row per sign-in)
+                                                  │        │
+                                                  │        ├─► require_device (the one gate)
+                                                  │        └─► GET /v1/account/sessions (the list)
+POST /v1/token              a session bearer      ─┘   (a legacy device pair still exchanges too)
 ```
 
 ---
@@ -24,7 +24,7 @@ GET  /app/login             the same login route ─┘        │
 | Table | Row | Form |
 |---|---|---|
 | `users` | one per person | `id`, `username` (unique, `COLLATE NOCASE`), `pw_hash`, `pw_params`, `created_at`, `disabled_at` |
-| `sessions` | one per device | `id`, `user_id` (NULL when a pairing code minted it), `token_hash`, `created_at`, `last_used_at`, `expires_at`, `revoked_at`, `label` |
+| `sessions` | one per sign-in | `id`, `user_id` (NULL only on a row a pairing code wrote before pairing was removed), `token_hash`, `created_at`, `last_used_at`, `expires_at`, `revoked_at`, `label` |
 
 * **Passwords are argon2id**, 64 MiB of memory, three iterations, one lane, via RustCrypto's `argon2`
   (0.5) — pure Rust, no C, no interpreter, four crates added to the lockfile (`argon2`,
@@ -39,7 +39,7 @@ GET  /app/login             the same login route ─┘        │
 * `bridge.db` is `0600` (with `-wal`/`-shm`), exactly as before; nothing here loosened that.
 
 Expiry is checked on **every** authenticated request, inside `route::require_device` — the same
-function that checks a pairing ticket. There is one gate:
+function that checks a session or a legacy device ticket. There is one gate:
 
 * **absolute: 30 days** from `created_at`. Signing in again is the only way past it.
 * **idle: 7 days** from `last_used_at`, which every authenticated request moves forward.
@@ -65,18 +65,18 @@ Same `/v1` prefix and the same `{"detail": "…"}` error shape as every other ro
   create a second account.
 * **`logout`** revokes the session that called it. It answers 200 even when the bearer has already
   expired: "sign out" must not fail at the one moment it is being used.
-* **`sessions`** is the device list — password sign-ins *and* paired devices, live *and* revoked, with
-  `paired: true` on a session that a `devices` row stands behind. `current: true` is the row you are
-  using.
-* **`delete`** revokes a device. When the session id is a device id (which is how `pair/claim` writes
-  it), it also revokes the `devices` row, nulls its refresh hash and closes its open relay sockets —
-  one action, both tables. `DELETE /v1/devices/{id}` does the mirror image.
+* **`sessions`** is the device list — every sign-in, live *and* revoked, with `paired: true` only on a
+  legacy device row written before pairing was removed. `current: true` is the row you are using.
+* **`delete`** revokes a sign-in. When the session id is a legacy device id (how `pair/claim` used to
+  write it), it also revokes the `devices` row, nulls its refresh hash and closes its open relay
+  sockets — one action, both tables. `DELETE /v1/devices/{id}` does the mirror image.
 
 The sign-in **page** at `/app/login` posts the same credentials to the same handler
 (`accounts::create_or_login`) and sets the same `dune_web` cookie the app already issues — HttpOnly,
 SameSite=Strict, no inline script, the same self-hosted CSS as the rest of the page. A browser that
 signs in this way holds a real session row, so it appears in the device list and a revoke from a phone
-logs it out on its next request. Pairing by code on that page still works, unchanged.
+logs it out on its next request. There is no pairing card and no code field: an old `/app?code=…` link
+lands here with the sentence that pairing was removed.
 
 ---
 
@@ -91,9 +91,9 @@ logs it out on its next request. Pairing by code on that page still works, uncha
   not carry those two into the next window.
 * The username key is the lowercased name, because `Mo` and `mo` are one account (`COLLATE NOCASE`).
 * Both are **windows, never bans.** A throttled caller gets `429` and `retry_after`. **What a
-  locked-out owner does next:** wait out the window (fifteen minutes at worst) and try again, or use a
-  pairing code, or run `duned user reset <name>` from the host. No administrator is needed and no
-  permanent lock exists to unlock.
+  locked-out owner does next:** wait out the window (fifteen minutes at worst) and try again, or run
+  `duned user reset <name>` from the host. Pairing is gone, so the host shell is the recovery path. No
+  administrator is needed and no permanent lock exists to unlock.
 * **Constant work.** Every credential failure — unknown user, disabled user, wrong password — runs
   exactly one argon2 verify. When there is no user row, the password is verified against a dummy
   argon2id hash generated at the same parameters. So the answer takes the same ~100 ms either way and
@@ -105,7 +105,7 @@ logs it out on its next request. Pairing by code on that page still works, uncha
 
 ```
 accounts: no user yet — create one with `duned user add <name>` (reads the password from stdin or a
-prompt), or sign in on this host and the first sign-in creates it
+prompt)
 ```
 
 ```
@@ -124,11 +124,17 @@ account only when the request comes from a loopback peer that did not arrive thr
 (`tailscale serve` sets `X-Forwarded-For` / `Tailscale-User-Login`, which is how a request that arrives
 over the tailnet is recognised) — or when `DUNED_ACCOUNT_BOOTSTRAP=1` is set explicitly on the service.
 A public or tailnet caller can therefore never claim an empty host by being the first to connect. With
-that set, the first caller *does* win, which is why it is off by default.
+that set, the first caller *does* win, which is why it is off by default. The documented way is still
+`duned user add`, which closes the window before the port is exposed.
 
 ---
 
 ## 4. What an operator must do
+
+**On a LAN-only host, the password is the perimeter.** There is no tailnet identity in front of the
+port and no second factor behind it: anyone who can reach the listener and knows a username and
+password is in, with the host's full authority. Put the host on a network you trust, or put TLS and
+an authenticating proxy in front of it. Nothing else in this section replaces that.
 
 1. **Terminate TLS in front of this port.** `duned` speaks plaintext on a loopback address and has no
    TLS of its own; the documented deployment is `tailscale serve`, which terminates TLS 1.3 and adds
@@ -151,7 +157,9 @@ that set, the first caller *does* win, which is why it is off by default.
 Being honest about the gaps is more useful than a longer feature list.
 
 * **No MFA, no second factor, no WebAuthn.** A password is the entire secret. Anyone who learns it can
-  sign in from anywhere the port is reachable.
+  sign in from anywhere the port is reachable. **On a LAN-only host that is the whole security model**:
+  there is no device identity or TLS layer to fail closed, so the network boundary and the password are
+  all that stand between a caller and the host.
 * **No mailer, therefore no password reset over email, no notification of a new sign-in, and no
   lock-out-by-email.** Recovery is a command on the host (`duned user reset`). If you lose both the
   host and the password, you are out until you reach the host.
@@ -185,7 +193,8 @@ Being honest about the gaps is more useful than a longer feature list.
 
 ## 6. What a compromised session can and cannot do
 
-A session token is a **host credential**, the same class of credential a paired device holds.
+A session token is a **host credential**, the same class of credential a device paired before the
+removal holds.
 
 **Can:**
 
@@ -199,8 +208,7 @@ A session token is a **host credential**, the same class of credential a paired 
 **Cannot:**
 
 * read any password, hash, or another session's token: none of them is ever returned by a route;
-* mint a pairing code (`POST /v1/pair/start` is loopback-only and refuses a proxied caller — a session
-  does not change that);
+* mint a pairing code — pairing was removed, and `/v1/pair/*` answers `410 Gone` for every caller;
 * authenticate as the host's local CLI principal (`local.token` is a separate 0600 file, never
   derivable from a session);
 * change a password. There is deliberately no "change password" route: only `duned user reset` on the
@@ -209,6 +217,6 @@ A session token is a **host credential**, the same class of credential a paired 
   request because the gate reads the row every time;
 * act after `duned user reset` — that command revokes every session of the user.
 
-The blast radius is "everything the host can do, until you notice". That is why the device list exists,
-why `reset` revokes, and why the pairing path was kept: a code can be minted on the host and used to
-get back in without touching the account.
+The blast radius is "everything the host can do, until you notice". That is why the device list exists
+and why `reset` revokes. There is no second door to fall back on: recovery is `duned user reset` on the
+host, and a host you cannot reach is a host you cannot get back into.

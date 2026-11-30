@@ -114,19 +114,24 @@ class ReactionRouteLiveTests(unittest.TestCase):
         with urllib.request.urlopen(req, timeout=10) as r:
             return json.loads(r.read())
 
-    def _pair(self, name: str, platform: str) -> dict:
-        code = self._post("/v1/pair/start", {})["code"]
-        return self._post("/v1/pair/claim",
-                          {"code": code, "device_name": name, "platform": platform,
-                           "public_key": "k" * 44})
+    def _login(self, name: str) -> dict:
+        # The first loopback sign-in creates the account; the second is an ordinary sign-in. Both
+        # are sessions — there is no pairing code any more.
+        return self._post("/v1/account/login",
+                          {"username": "mo", "password": "a-good-password", "label": name})
 
-    def _ticket(self, device: dict) -> str:
-        return self._post("/v1/token", {"device_id": device["device_id"],
-                                        "refresh_token": device["refresh_token"]})["ws_ticket"]
+    def _ticket(self, session: dict) -> str:
+        import urllib.request
+        req = urllib.request.Request(self.base + "/v1/token", data=b"{}",
+                                     headers={"Content-Type": "application/json",
+                                              "Authorization": "Bearer " + session["token"]},
+                                     method="POST")
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return json.loads(r.read())["ws_ticket"]
 
     def test_a_reaction_made_on_the_mac_reaches_the_phone_and_a_clear_removes_it(self) -> None:
-        mac = self._pair("Mo's Mac", "macos")
-        phone = self._pair("iPhone", "ios")
+        mac = self._login("Mo's Mac")
+        phone = self._login("iPhone")
 
         async def run() -> dict:
             import websockets

@@ -111,8 +111,8 @@ struct ConversationPane: View {
                     // unreachable host, so that one gets the retry the sidebar and the pane offer.
                     if case .failed(let why) = model.connection, store.isPaired {
                         if model.hostReachable {
-                            MacInlineNotice(message: why, actionTitle: "Pair host…") {
-                                store.isPairSheetPresented = true
+                            MacInlineNotice(message: why, actionTitle: "Sign in…") {
+                                store.isSignInSheetPresented = true
                             }
                             .padding(.horizontal, Geometry.readingInset)
                         } else {
@@ -326,8 +326,8 @@ private struct ConversationEmptyState: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             if !store.isPaired {
-                DuneButton("Pair host…", systemImage: "link", kind: .primary, size: .small) {
-                    store.isPairSheetPresented = true
+                DuneButton("Sign in…", systemImage: "person.crop.circle", kind: .primary, size: .small) {
+                    store.isSignInSheetPresented = true
                 }
             } else if disconnected {
                 DuneButton("Connect", systemImage: "bolt.horizontal", kind: .primary, size: .small) {

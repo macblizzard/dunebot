@@ -7596,11 +7596,6 @@ public final class AppModel: ObservableObject {
         try await client.setApprovalMode(mode)
     }
 
-    /// A pairing invite this device mints for another one. Single-use and short-lived; the sheet shows
-    /// it as a QR and a URL.
-    public func makePairingInvite() async throws -> PairingInvite {
-        try await client.makePairingInvite()
-    }
 
     /// The bot's effort level and aux/vision model, read from its own config on the host.
     public func modelSettings(for profile: String) async throws -> BotModelSettings {

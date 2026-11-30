@@ -20,7 +20,7 @@
 Dunebot is two apps and one small host service. The apps give you the agent you already run as
 something you can hold: a bot list as the home screen, one endless conversation per bot, group chats,
 approvals, voice, attachments — and, on the Mac, a computer a bot can use when you say so. The host
-service, `duned`, is the only thing that has to run beside the engine: it pairs devices, mints
+service, `duned`, is the only thing that has to run beside the engine: it signs devices in, mints
 short-lived tickets, relays the engine's WebSocket and serves the apps' `/v1` API.
 
 Nothing leaves your network. There is no Dunebot server, no Dunebot account and no telemetry: the
@@ -37,19 +37,18 @@ are in [`docs/brand/brand.md`](docs/brand/brand.md); how to apply them without b
 
 ```bash
 curl -fsSL https://github.com/macblizzard/dunebot/releases/latest/download/install.sh | sudo sh
-sudo duned pair      # prints a 6-digit code, a pairing URL (https://<host>/?code=…) and a QR to scan
+sudo duned user add mo   # prompts twice, echo off — the first (and only) way in
 ```
 
 The installer downloads the `duned` binary for this platform, checks its published SHA-256, installs
 it under `/opt/dune/bin`, creates `/var/lib/duned`, writes `/etc/dune/duned.env`, installs the
 systemd unit (or prints the launchd commands), puts the `dune-genui` plugin into your engine's plugin
-directory, and publishes the service on your tailnet with `tailscale serve` — printing a pairing code
-and URL it minted. `--from-source` builds with cargo instead. Details and every flag:
+directory, and publishes the service on your tailnet with `tailscale serve`. `--from-source` builds with cargo instead. Details and every flag:
 [`docs/INSTALL.md`](docs/INSTALL.md).
 
 **2. On your phone or Mac**: install the app ([iOS](docs/APPS.md#ios) · [macOS](docs/APPS.md#macos)),
-then enter the pairing code against this host's tailnet name — or scan the QR `duned pair` drew. For
-AltStore/SideStore, add the source
+then sign in with this host's tailnet name, the username and the password you just set. There is no
+pairing code. For AltStore/SideStore, add the source
 `https://github.com/macblizzard/dunebot/releases/latest/download/altstore.json`.
 
 That is the whole setup. `duned` listens on `127.0.0.1:8788` only, and `tailscale serve` gives it a
@@ -61,7 +60,7 @@ Windows), in a `slim` flavour (the daemon alone: 19 MB on disk, 4.8 MB to pull, 
 that also carries the `opencode` harness so a bot runs with nothing on the host:
 
 ```sh
-cd deploy/docker && docker compose up -d && docker exec duned duned pair
+cd deploy/docker && docker compose up -d && docker exec -it duned duned user add mo
 ```
 
 Install notes, where state lives, backups and the size table: [`deploy/docker/README.md`](deploy/docker/README.md).
@@ -72,11 +71,11 @@ Paste this into whatever agent has a root shell on your host:
 
 > Set up a Dunebot host on this machine. The repo is <https://github.com/macblizzard/dunebot>; read
 > `docs/FOR-AGENTS.md` and follow it exactly: install duned, verify `/v1/health` answers on both
-> loopback and the tailnet URL, then give me the pairing code and the iOS/macOS install links. Don't
+> loopback and the tailnet URL, create the first account with `duned user add`, then give me the username, the password prompt and the iOS/macOS install links. Don't
 > change anything else on this host, and don't bind duned to a public interface.
 
 [`docs/FOR-AGENTS.md`](docs/FOR-AGENTS.md) is a runbook written for an executor, not a reader: state
-detection, the install command, two hard verification gates, the pairing handoff, the rules that keep
+detection, the install command, two hard verification gates, the account handoff, the rules that keep
 a host intact, and a symptom→cause→fix table for the failures that actually happen. [`llms.txt`](llms.txt)
 has the same facts in the flat format documentation ingesters look for.
 
@@ -125,7 +124,7 @@ python3 Tools/site/build_docs.py <the docs/ directory of the gh-pages branch>
 | **Rebindable keyboard shortcuts** | Settings ▸ **Shortcuts** on the Mac is one list of every key the app answers to — Navigation, Conversation, Message, Window — each row re-recordable (Escape cancels, ⌫ clears it), with a per-row reset and Restore Defaults. A combination another action owns is refused and named; macOS's own ⌘Q, ⌘W and ⌘, cannot be taken; a rebind applies live, no relaunch. Mac-only — a phone has no hardware keyboard to bind. |
 | **Bots first** | The home screen is your bots. Each opens one endless conversation — no session list to manage. |
 | **Group chats** | Several bots in one room, with tables, code and quotes rendered, per-message read-aloud, copy, reply and reactions. A room is renamed from its row, on either device. |
-| **Reactions that follow you** | One emoji per message, kept by the host — react on the Mac and the phone shows it. Unpaired, both apps still work locally. |
+| **Reactions that follow you** | One emoji per message, kept by the host — react on the Mac and the phone shows it. Signed out, both apps still work locally. |
 | **Pictures** | An image in a reply opens with every other image on that message: swipe on the phone, arrow keys or chevrons on the Mac, and a swipe down puts it away. |
 | **Excel, Word and PDF** | Attach a spreadsheet, a Word document or a PDF and the bot reads what is in it — sheets by name, tables flattened row by row, PDF pages in order, with a stated limit and a log line when a file is too big to include whole. A file a bot writes comes back as a row in the reply: press it and it opens, Quick Look on the Mac and the share sheet on the phone. |
 | **Approvals in the app** | Tool approvals arrive as cards you can accept or reject, with the payload visible before you decide. |

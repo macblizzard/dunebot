@@ -208,23 +208,15 @@ async fn a_full_turn_streams_asks_for_approval_and_lands_in_the_conversation() {
     let server = boot(&home, &path);
     let http = client();
 
-    // 1. Pairing: a code minted on the host, redeemed by the browser's login form.
-    let code: Value = http
-        .post(format!("{}/v1/pair/start", server.base))
-        .send()
-        .await
-        .expect("pair/start")
-        .json()
-        .await
-        .expect("pair body");
-    let code = code["code"].as_str().expect("code").to_string();
+    // 1. Sign-in: the first account on this fresh host, created by a loopback sign-in with the
+    //    credentials the form posts. This is the only way in — there is no pairing code.
     let login = http
         .post(format!("{}/app/login", server.base))
-        .form(&[("mode", "code"), ("code", code.as_str())])
+        .form(&[("username", "mo"), ("password", "a-good-password")])
         .send()
         .await
         .expect("login");
-    assert_eq!(login.status(), 303, "a pairing code signs the browser in");
+    assert_eq!(login.status(), 303, "a username and password sign the browser in");
     let cookie = login.headers()["set-cookie"]
         .to_str()
         .unwrap()
@@ -399,52 +391,38 @@ async fn the_api_and_the_web_app_are_one_origin_with_two_kinds_of_auth() {
         .expect("health");
     assert_eq!(health.status(), 200);
 
-    // A device token is not a web session: `/v1/devices` answers it, `/app/bots` does not.
-    let code: Value = http
+    // The retired pairing routes answer 410 with the replacement sentence.
+    let gone = http
         .post(format!("{}/v1/pair/start", server.base))
         .send()
         .await
-        .expect("pair/start")
-        .json()
-        .await
-        .expect("pair body");
-    let claimed: Value = http
-        .post(format!("{}/v1/pair/claim", server.base))
-        .json(&serde_json::json!({
-            "code": code["code"],
-            "public_key": "k".repeat(64),
-            "device_name": "Test Mac",
-            "platform": "macOS",
-        }))
+        .expect("pair/start");
+    assert_eq!(gone.status(), 410);
+    let gone_body: Value = gone.json().await.expect("gone body");
+    assert!(gone_body["detail"].as_str().unwrap_or("").contains("duned user add"));
+
+    // An account session is a bearer on the API and not a browser cookie: `/v1/devices` answers it,
+    // `/app/bots` without the cookie does not.
+    let login: Value = http
+        .post(format!("{}/v1/account/login", server.base))
+        .json(&serde_json::json!({"username": "mo", "password": "a-good-password"}))
         .send()
         .await
-        .expect("claim")
+        .expect("login")
         .json()
         .await
-        .expect("claim body");
-    let minted: Value = http
-        .post(format!("{}/v1/token", server.base))
-        .json(&serde_json::json!({
-            "device_id": claimed["device_id"],
-            "refresh_token": claimed["refresh_token"],
-        }))
-        .send()
-        .await
-        .expect("token")
-        .json()
-        .await
-        .expect("token body");
-    let access = minted["access_token"].as_str().expect("access").to_string();
+        .expect("login body");
+    let token = login["token"].as_str().expect("token").to_string();
     let devices = http
         .get(format!("{}/v1/devices", server.base))
-        .bearer_auth(&access)
+        .bearer_auth(&token)
         .send()
         .await
         .expect("devices");
-    assert_eq!(devices.status(), 200, "the API still takes the device bearer");
+    assert_eq!(devices.status(), 200, "the API takes the account bearer");
     let web = http
         .get(format!("{}/app/bots", server.base))
-        .bearer_auth(&access)
+        .bearer_auth(&token)
         .send()
         .await
         .expect("web");
