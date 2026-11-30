@@ -585,6 +585,40 @@ impl Store {
         .ok()
     }
 
+    /// Delete every row this daemon's store holds per bot: the transcript, the shared session
+    /// pointer, the pet's own session, the push bookkeeping. Returns the number of transcript rows
+    /// removed, because that is what a delete destroys that a directory listing cannot show.
+    ///
+    /// Card snapshots and the stored ACP session id are keyed by a session id rather than by the
+    /// bot; `harness_turn::forget_transcript` owns those keys and removes them.
+    pub fn forget_bot(&self, bot: &str) -> i64 {
+        let conn = self.conn.lock().unwrap();
+        let messages = conn
+            .execute("DELETE FROM harness_messages WHERE bot = ?1", params![bot])
+            .unwrap_or(0) as i64;
+        let _ = conn.execute("DELETE FROM bot_sessions WHERE profile = ?1", params![bot]);
+        let _ = conn.execute("DELETE FROM pet_sessions WHERE profile = ?1", params![bot]);
+        let _ = conn.execute("DELETE FROM push_watch WHERE profile = ?1", params![bot]);
+        let _ = conn.execute("DELETE FROM push_prompts WHERE profile = ?1", params![bot]);
+        messages
+    }
+
+    /// Drop one `documents` row. A missing key is not an error: the row is the thing being removed.
+    pub fn forget_doc(&self, key: &str) {
+        let conn = self.conn.lock().unwrap();
+        let _ = conn.execute("DELETE FROM documents WHERE key = ?1", params![key]);
+    }
+
+    /// Drop the card snapshots recorded under one transcript session. Message-addressed rows would
+    /// otherwise outlive the conversation they belong to.
+    pub fn forget_cards(&self, session_id: &str) {
+        let conn = self.conn.lock().unwrap();
+        let _ = conn.execute(
+            "DELETE FROM card_snapshots WHERE session_id = ?1",
+            params![session_id],
+        );
+    }
+
     // ---- push -------------------------------------------------------------------
     // The Bark relay: where a device's banners go, what has already been announced, and who asked
     // for the last prompt. `key` is a credential: it lives here and nowhere else — not in a log

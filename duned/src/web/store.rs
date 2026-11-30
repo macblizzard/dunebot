@@ -129,6 +129,15 @@ impl Transcript {
         }
     }
 
+    /// Remove one bot's log. Called when the bot itself is deleted: the file is keyed by the bot's
+    /// name, so leaving it would show a re-created bot the previous conversation.
+    pub fn forget(&self, bot: &str) {
+        if !crate::harness::binding::valid_bot_id(bot) {
+            return;
+        }
+        // `remove_file` drops the link itself rather than what it points at.
+        let _ = std::fs::remove_file(self.path(bot));
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -216,6 +225,22 @@ impl Shelf {
         let record = self.list(bot).into_iter().find(|a| a.id == id)?;
         let path = self.bot_dir(bot).join(id);
         path.is_file().then_some((path, record))
+    }
+
+    /// Remove one bot's whole shelf: its manifest and every file it stored. Same reason as
+    /// [`Transcript::forget`] — the directory is keyed by the bot's name. A symlink is unlinked,
+    /// never followed.
+    pub fn forget(&self, bot: &str) {
+        if !crate::harness::binding::valid_bot_id(bot) {
+            return;
+        }
+        let dir = self.bot_dir(bot);
+        let Ok(meta) = std::fs::symlink_metadata(&dir) else { return };
+        if meta.file_type().is_symlink() || !meta.is_dir() {
+            let _ = std::fs::remove_file(&dir);
+            return;
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

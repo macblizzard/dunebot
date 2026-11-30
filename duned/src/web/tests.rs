@@ -689,3 +689,98 @@ async fn every_timestamp_carries_its_stored_value_for_the_browser_to_localise() 
     std::fs::remove_dir_all(&dir).ok();
 }
 
+
+/// The bots page is where a host with no engine gets its first bot: the form posts to `/app/bots`,
+/// which is the same implementation the API route calls, and lands back on the list.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_new_bot_form_creates_a_bot_and_returns_to_the_list() {
+    let (mut browser, _web, app, dir) = boot("create-form").await;
+    let csrf = browser.sign_in_with_code(&app).await;
+
+    let response = browser
+        .post("/app/bots")
+        .form(&[
+            ("_csrf", csrf.as_str()),
+            ("name", "aria"),
+            ("harness", "opencode"),
+            ("model", "test/model"),
+            ("persona", "You are Aria."),
+        ])
+        .send()
+        .await
+        .expect("create");
+    assert_eq!(response.status(), reqwest::StatusCode::SEE_OTHER, "the form returns to the list");
+    assert_eq!(response.headers()["location"], "/app/bots");
+    assert!(
+        dir.join("bots/aria/harness/binding.json").is_file(),
+        "the binding a turn reads was written"
+    );
+
+    let body = browser.get("/app/bots").send().await.expect("list").text().await.expect("body");
+    assert!(body.contains("aria"), "the new bot is the first row: {body}");
+    assert!(body.contains("test/model"), "with the model it was given");
+    no_duplicate_attributes("/app/bots", &body);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A create the API would refuse is refused here with its sentence, on the page the form is on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_create_says_why_on_the_same_page() {
+    let (mut browser, _web, app, dir) = boot("create-refused").await;
+    let csrf = browser.sign_in_with_code(&app).await;
+    let response = browser
+        .post("/app/bots")
+        .form(&[("_csrf", csrf.as_str()), ("name", "../etc"), ("harness", "opencode")])
+        .send()
+        .await
+        .expect("create");
+    assert_eq!(response.status(), reqwest::StatusCode::UNPROCESSABLE_ENTITY);
+    let body = response.text().await.expect("body");
+    assert!(body.contains("is not a bot name"), "{body}");
+    assert!(!dir.join("bots").exists(), "nothing was created");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Deleting is two steps and no JavaScript: the GET asks, the POST (with the page's token and
+/// `confirm=delete`) answers. A token without the confirmation changes nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_delete_asks_first_and_needs_the_confirmation() {
+    let (mut browser, _web, app, dir) = boot("delete-two-step").await;
+    seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
+    let csrf = browser.sign_in_with_code(&app).await;
+
+    let question = browser.get("/app/bots/aria/delete").send().await.expect("confirm page");
+    assert_eq!(question.status(), reqwest::StatusCode::OK);
+    let body = question.text().await.expect("body");
+    assert!(body.contains("Delete aria?"), "{body}");
+    assert!(body.contains(r#"name="confirm" value="delete""#), "{body}");
+    // No inline script and no script attribute: the confirm step is markup a browser already
+    // understands, not a dialog the app has to run code to show.
+    assert!(!body.contains("window.confirm"), "{body}");
+    assert!(!body.contains("onclick="), "{body}");
+    assert!(!body.contains("onsubmit="), "{body}");
+    no_duplicate_attributes("/app/bots/aria/delete", &body);
+
+    // The token alone is not an answer: `confirm=delete` is the second half.
+    let unanswered = browser
+        .post("/app/bots/aria/delete")
+        .form(&[("_csrf", csrf.as_str())])
+        .send()
+        .await
+        .expect("unconfirmed");
+    assert_eq!(unanswered.status(), reqwest::StatusCode::BAD_REQUEST);
+    assert!(dir.join("bots/aria/harness/binding.json").exists(), "nothing was deleted");
+
+    let confirmed = browser
+        .post("/app/bots/aria/delete")
+        .form(&[("_csrf", csrf.as_str()), ("confirm", "delete")])
+        .send()
+        .await
+        .expect("delete");
+    assert_eq!(confirmed.status(), reqwest::StatusCode::SEE_OTHER);
+    assert_eq!(confirmed.headers()["location"], "/app/bots");
+    assert!(!dir.join("bots/aria").exists(), "the bot's home is gone");
+    let list = browser.get("/app/bots").send().await.expect("list").text().await.expect("body");
+    assert!(!list.contains(r#"/app/bots/aria"#), "it is off the list: {list}");
+    std::fs::remove_dir_all(&dir).ok();
+}

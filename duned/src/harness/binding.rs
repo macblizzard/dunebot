@@ -90,6 +90,28 @@ pub fn valid_bot_id(bot_id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
+/// The name an operator may **give** a bot: the lowercase slug every profile directory in this
+/// codebase already enforces (`parity_gaps::valid_profile`, and the copies in `bot_admin`,
+/// `workspace`, `providers`, `backup`, `routines`).
+///
+/// It is deliberately stricter than [`valid_bot_id`], which still accepts uppercase because a
+/// hand-written binding may predate the rule. A *new* name is a directory, an alias and (on the
+/// engine side) a profile id, so it starts with a letter or digit, carries no separator and cannot
+/// be a path. Refusing here is the only place that can refuse it before a directory exists.
+pub fn valid_bot_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    let Some(first) = bytes.first() else { return false };
+    if bytes.len() > 64 {
+        return false;
+    }
+    if !(first.is_ascii_lowercase() || first.is_ascii_digit()) {
+        return false;
+    }
+    bytes
+        .iter()
+        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-' || *b == b'_')
+}
+
 /// Whether this bot is *harness-backed*: it carries a `binding.json`. The missing file is the
 /// default binding for `duned harness run` (a CLI command names a bot deliberately), but a *route*
 /// must not silently re-host every bot on a harness — one explicit file is the opt-in, and the
@@ -123,6 +145,49 @@ pub fn bound_bots(dune_home: &Path) -> Vec<String> {
     out.sort();
     out.dedup();
     out
+}
+
+/// Read one bot's binding *as the file holds it*, without the defaults [`load`] fills in: `None`
+/// means the bot has no binding file yet.
+///
+/// The distinction matters to the edit path: [`load`] substitutes the driver's `default_model` for
+/// an absent model, and writing that back would turn "the driver decides" into a pinned model on the
+/// first edit. This is the reader that never invents a field.
+pub fn read(dune_home: &Path, bot_id: &str) -> Result<Option<Binding>, BindingError> {
+    if !valid_bot_id(bot_id) {
+        return Err(BindingError::new(
+            "invalid_bot_id",
+            format!("`{bot_id}` is not a bot id (letters, digits, `-` and `_`, at most 64)"),
+        ));
+    }
+    let path = harness_home(dune_home, bot_id).join(BINDING_FILE);
+    match std::fs::read_to_string(&path) {
+        Ok(text) => serde_json::from_str(&text)
+            .map(Some)
+            .map_err(|e| BindingError::new("invalid_binding", format!("{}: {e}", path.display()))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(BindingError::new(
+            "unreadable_binding",
+            format!("{}: {e}", path.display()),
+        )),
+    }
+}
+
+/// Write one bot's binding file, creating `bots/BOTID/harness/` on the way. Temp file then rename,
+/// so a turn that reads the file mid-write sees the old one or the new one, never half of either.
+pub fn write(dune_home: &Path, bot_id: &str, binding: &Binding) -> Result<PathBuf, BindingError> {
+    if !valid_bot_id(bot_id) {
+        return Err(BindingError::new(
+            "invalid_bot_id",
+            format!("`{bot_id}` is not a bot id (letters, digits, `-` and `_`, at most 64)"),
+        ));
+    }
+    let path = harness_home(dune_home, bot_id).join(BINDING_FILE);
+    let text = serde_json::to_string_pretty(binding)
+        .map_err(|e| BindingError::new("invalid_binding", e.to_string()))?;
+    write_atomically(&path, &text)
+        .map_err(|e| BindingError::new("unwritable_binding", format!("{}: {e}", path.display())))?;
+    Ok(path)
 }
 
 /// Read and validate one bot's binding. A missing file is not an error — it is the default binding —
@@ -266,6 +331,34 @@ impl BoundBot {
             Map::new()
         };
         object.insert(key.to_string(), Value::String(model.to_string()));
+        let text = serde_json::to_string_pretty(&Value::Object(object))
+            .map_err(|e| BindingError::new("model_config_write", e.to_string()))?;
+        write_atomically(&path, &text)
+            .map_err(|e| BindingError::new("model_config_write", format!("{}: {e}", path.display())))?;
+        Ok(Some(path))
+    }
+
+    /// Remove the model this binding wrote into the driver's own config, so "no model" really means
+    /// the driver decides again. Best effort by design: the file belongs to the bot's owner, so a
+    /// file that is not a JSON object, or that never carried the key, is left exactly as it is.
+    ///
+    /// Returns the path when the key was there and is now gone.
+    pub fn clear_model(&self) -> Result<Option<PathBuf>, BindingError> {
+        let (Some(path), Some(key)) = (
+            self.driver.model_config_path(&self.harness_home),
+            self.driver.model_config_key(),
+        ) else {
+            return Ok(None);
+        };
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            return Ok(None);
+        };
+        let Ok(Value::Object(mut object)) = serde_json::from_str::<Value>(&text) else {
+            return Ok(None);
+        };
+        if object.remove(key).is_none() {
+            return Ok(None);
+        }
         let text = serde_json::to_string_pretty(&Value::Object(object))
             .map_err(|e| BindingError::new("model_config_write", e.to_string()))?;
         write_atomically(&path, &text)

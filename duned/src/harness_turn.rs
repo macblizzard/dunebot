@@ -71,7 +71,7 @@
 use crate::harness::owner::{OwnerEvent, OwnerHub};
 use crate::harness::{self, binding};
 use crate::routes::{require_device, AppState, PROXY_HEADERS};
-use crate::store::HarnessRow;
+use crate::store::{HarnessRow, Store};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
@@ -864,6 +864,21 @@ pub fn is_running(bot: &str) -> bool {
     hub().running_turn(bot).is_some()
 }
 
+/// The turn id in flight for this bot, if any — the same authority as [`is_running`], for a route
+/// that refuses an edit or a delete and wants to name the turn it is refusing on.
+pub fn running_turn(bot: &str) -> Option<String> {
+    hub().running_turn(bot).map(|(id, _, _)| id)
+}
+
+/// Forget the daemon-side state a deleted bot leaves behind: the stored ACP session id (the
+/// `documents` row) and the card snapshots recorded under its transcript session. Rows keyed by the
+/// bot itself are `Store::forget_bot`'s; these two are keyed by a session id, which is why the key
+/// formats live here rather than in a caller.
+pub(crate) fn forget_transcript(store: &Store, bot: &str) {
+    store.forget_doc(&harness_session_key(bot));
+    store.forget_cards(&transcript_session(bot));
+}
+
 /// The hub, exposed for the integration test that must watch a turn end before it asserts.
 #[cfg(test)]
 pub(crate) fn test_hub() -> &'static TurnHub {
@@ -877,6 +892,14 @@ pub(crate) fn reset_for_tests() {
     if let Ok(mut running) = hub().running.lock() {
         running.clear();
     }
+}
+
+/// Test seam: claim a bot's turn slot without spawning anything, so a test can hold a bot in the
+/// "answering" state the edit and delete routes refuse on. Returns the turn id, or `None` when the
+/// slot was already taken.
+#[cfg(test)]
+pub(crate) fn claim_for_tests(bot: &str, turn_id: &str) -> Option<String> {
+    hub().claim(bot, turn_id).map(|_| turn_id.to_string())
 }
 
 /// Test seam: read one bot's last published event, without holding a socket.

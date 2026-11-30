@@ -299,6 +299,79 @@ bots therefore hold two logins; one bot's process cannot read the other's creden
 `HOME` does not point at them, and the MCP file tools are confined to `workspace/` inside that same
 directory.
 
+## Creating the first bot on a fresh container
+
+A freshly installed Dunebot container has **no engine**, so it has no `profiles/` directory — and
+until this route existed that meant `GET /v1/bots` answered with an empty list forever. Bots are now
+created on the host itself. One bot is one binding file plus one home:
+
+```
+$DUNE_HOME/bots/BOT/harness/binding.json    the harness, model and persona a turn reads
+$DUNE_HOME/bots/BOT/harness/workspace/      where the bot works
+$DUNE_HOME/bots/BOT/harness/.config/…       the driver's own config, when a model was named
+```
+
+The roster (`GET /v1/bots`) reads exactly that, so a bot created here appears in the apps and in the
+browser app immediately, with its harness and model.
+
+### By API
+
+Every route sits behind the same bearer gate as the rest of `/v1`. On the host itself that bearer is
+`<state>/local.token`:
+
+```bash
+TOKEN=$(cat ~/.local/share/duned/local.token)      # or: cat /state/local.token in a container
+
+# Create. `name` is required; persona, harness and model are optional.
+curl -sS -X POST http://127.0.0.1:8788/v1/bots \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"name":"aria","persona":"You are Aria. Be brief.","harness":"opencode","model":"anthropic/claude-sonnet-4"}'
+# 201 {"bot":"aria","name":"aria","harness":"opencode","model":"anthropic/claude-sonnet-4",
+#      "persona":"You are Aria. Be brief.","bound":true,"live":false,"home":"…","config":"…"}
+
+curl -sS http://127.0.0.1:8788/v1/bots/aria -H "Authorization: Bearer $TOKEN"    # read one
+curl -sS -X PATCH http://127.0.0.1:8788/v1/bots/aria -H "Authorization: Bearer $TOKEN" \
+  -H 'Content-Type: application/json' -d '{"model":null}'                        # back to the driver's model
+curl -sS -X DELETE http://127.0.0.1:8788/v1/bots/aria -H "Authorization: Bearer $TOKEN"
+# {"bot":"aria","deleted":true,"home":"…","messages_removed":2}
+```
+
+| field | rule |
+|---|---|
+| `name` | required; lowercase letters, digits, `-` and `_`, at most 64, starting with a letter or digit. Surrounding whitespace is trimmed first, so a form field that arrives with a newline still names the bot it looks like. A name is a directory, so `/`, `..` and anything else that is not a slug is refused (`422 invalid_name`). |
+| `harness` | a driver id from the table (`opencode`, `omp`). An unknown one is `422 unknown_driver` and the message lists the ids that exist. `driver` is accepted as the same field. |
+| `model` | optional. Omitted or `null` means **the driver decides** — nothing is written into its config, and the roster shows `null`. |
+| `persona` | optional; at most 32 KiB. Stored in the binding, which is where every turn reads it. |
+| a name already taken | `409 bot_exists` — including a name an engine profile already uses. |
+
+`PATCH` takes the same fields; an absent field is left alone and an explicit `null` clears it. Edits
+and deletes are refused with `409 turn_running` while the bot is answering.
+
+**Defaults.** With no `harness`, the host picks the first driver in the table whose program is an
+executable file on `PATH` — the binary is probed, never guessed, because a host that cannot run a
+driver must not be handed a bot bound to it. With nothing installed the create is a `422 no_driver`
+naming the programs it looked for; name a driver explicitly to write a binding before its CLI lands.
+
+**Deleting** removes the bot's directory (binding, home, workspace, its login) together with
+everything this host recorded for it: its transcript rows in `bridge.db`, its stored session id, its
+card snapshots, the browser app's own log and shelf, and any `disabled` marker — so a later bot with
+the same name starts empty. `messages_removed` is how many transcript rows went.
+
+### In the browser
+
+Open `http://<host>:8788/app`, sign in with a pairing code (`duned pair`) or the local token, and the
+bots page carries a **New bot** form: name, harness (default "first installed driver"), model and
+persona. Submitting posts to `/app/bots` — the same implementation the API route calls — and returns
+to the list with the bot as its first row.
+
+Deleting has a confirm step that needs no JavaScript: each row links to `/app/bots/BOT/delete`, which
+renders the question and a `POST` form carrying the session's CSRF token and `confirm=delete`. A
+link, a prefetch or a crawler therefore cannot delete a bot.
+
+With no drivers installed at all, install one first (`opencode` on `PATH` inside the container, or
+mount it in) and check it with `duned harness probe opencode`, which spawns it and prints what it
+negotiates.
+
 ## Host tools (MCP)
 
 Streamable HTTP on `127.0.0.1:<ephemeral>`, path `/mcp`, JSON-RPC 2.0. Methods: `initialize`, `ping`,

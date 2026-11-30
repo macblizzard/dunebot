@@ -339,12 +339,15 @@ pub async fn get_disabled(
 
 /// A deleted bot must not keep a disabled marker that a later bot with the same name inherits —
 /// the purge route clears it here, beside the document the toggle writes.
-pub(crate) fn forget_disabled(st: &AppState, profile: &str) {
-    let mut doc = st.store.doc_or(DOC_DISABLED, json!({"disabled": []}));
+///
+/// It takes the store rather than the whole [`AppState`] on purpose: the bot lifecycle must work on
+/// a host with no engine, and nothing about this document needs an engine socket.
+pub(crate) fn forget_disabled(store: &crate::store::Store, profile: &str) {
+    let mut doc = store.doc_or(DOC_DISABLED, json!({"disabled": []}));
     if let Some(arr) = doc["disabled"].as_array_mut() {
         arr.retain(|v| v.as_str() != Some(profile));
     }
-    st.store.set_doc(DOC_DISABLED, &doc);
+    store.set_doc(DOC_DISABLED, &doc);
 }
 
 /// Turn a bot off (`{"enabled": false}`) or back on. Cosmetic for now: pausing the engine's cron jobs
