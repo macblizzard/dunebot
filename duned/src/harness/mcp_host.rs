@@ -22,12 +22,18 @@
 //!
 //! ## Tools
 //!
-//! `host_time`, `fs_list`, `fs_read`, `shell_exec`, `bot_state`. The file tools are confined to the
+//! `host_time`, `fs_list`, `fs_read`, `shell_exec`, `bot_state`, `ask_owner`, `use_secret`. The file
+//! tools are confined to the
 //! bot's own `workspace/`: absolute paths, `..` components and symlinks (at any depth) are refused —
 //! symlinks because a link named `notes.md` that points at `~/.ssh/id_ed25519` is otherwise a complete
 //! escape, and refusing to *follow* them is simpler to keep right than checking where they lead.
 //! `shell_exec` takes argv, never a command string: the gateway builds no shell, so nothing in a model
 //! response can be interpolated into one.
+//!
+//! `ask_owner` is the tool that can stop: it blocks the call while the owner's device draws the same
+//! card it draws for engine turns (`owner.rs`), and answers the call when the owner answers. For the
+//! secret kinds the answer is a one-time handle, and `use_secret` is the only way to spend it — the
+//! value itself is filed in the turn's grant table and never appears in a tool result.
 
 use axum::body::Bytes;
 use axum::extract::State;
@@ -45,6 +51,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::io::AsyncReadExt;
+
+use super::owner;
+use crate::relay::SERVER_REQUEST_METHODS;
 
 pub const MCP_PATH: &str = "/mcp";
 /// The MCP revision the server answers `initialize` with. Streamable HTTP + JSON-RPC; if a client asks
@@ -223,18 +232,30 @@ pub struct McpHost {
 #[derive(Clone)]
 struct HostState {
     store: Arc<TokenStore>,
+    /// The turn's owner channel. Every turn gets one, so `ask_owner` always has somewhere to file
+    /// its answer; whether the answer can actually arrive depends on who attached a sink.
+    owner: Arc<owner::OwnerHub>,
 }
 
 impl McpHost {
     /// Bind `127.0.0.1:0` and serve until [`McpHost::shutdown`].
     pub async fn start() -> std::io::Result<Self> {
-        Self::start_with(TokenStore::new()).await
+        Self::start_with_owner(TokenStore::new(), owner::OwnerHub::new()).await
     }
 
     pub async fn start_with(store: Arc<TokenStore>) -> std::io::Result<Self> {
+        Self::start_with_owner(store, owner::OwnerHub::new()).await
+    }
+
+    /// Start with an owner hub the turn already built, so `ask_owner` and the permission bridge
+    /// file their answers in the same place the UI layer answers.
+    pub async fn start_with_owner(
+        store: Arc<TokenStore>,
+        owner: Arc<owner::OwnerHub>,
+    ) -> std::io::Result<Self> {
         let app = Router::new()
             .route(MCP_PATH, post(handle))
-            .with_state(HostState { store: Arc::clone(&store) });
+            .with_state(HostState { store: Arc::clone(&store), owner });
         // Loopback, ephemeral. `0.0.0.0` is not a configuration option anywhere in this module.
         let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
         let addr = listener.local_addr()?;
@@ -283,7 +304,7 @@ async fn handle(State(state): State<HostState>, headers: HeaderMap, body: Bytes)
         Value::Array(messages) => {
             let mut replies = Vec::new();
             for message in messages {
-                if let Some(reply) = dispatch(&grant, message).await {
+                if let Some(reply) = dispatch(&state.owner, &grant, message).await {
                     replies.push(reply);
                 }
             }
@@ -293,7 +314,7 @@ async fn handle(State(state): State<HostState>, headers: HeaderMap, body: Bytes)
                 json_response(StatusCode::OK, Value::Array(replies))
             }
         }
-        message => match dispatch(&grant, message).await {
+        message => match dispatch(&state.owner, &grant, message).await {
             Some(reply) => json_response(StatusCode::OK, reply),
             // A notification (`notifications/initialized`) has no reply; 202 is the Streamable HTTP
             // answer for "accepted, nothing to say".
@@ -303,7 +324,7 @@ async fn handle(State(state): State<HostState>, headers: HeaderMap, body: Bytes)
 }
 
 /// Route one JSON-RPC message. `None` means "notification or a response we do not need to answer".
-async fn dispatch(grant: &Grant, message: Value) -> Option<Value> {
+async fn dispatch(owner: &Arc<owner::OwnerHub>, grant: &Grant, message: Value) -> Option<Value> {
     let id = message.get("id").cloned().filter(|v| !v.is_null())?;
     let method = message.get("method").and_then(Value::as_str)?.to_string();
     let params = message.get("params").cloned().unwrap_or(Value::Null);
@@ -324,7 +345,7 @@ async fn dispatch(grant: &Grant, message: Value) -> Option<Value> {
                 return Some(error_envelope(id, -32602, "tools/call needs a `name`"));
             }
             let arguments = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
-            Ok(call_tool(grant, name, &arguments).await)
+            Ok(call_tool(owner, grant, name, &arguments).await)
         }
         other => return Some(error_envelope(id, -32601, &format!("unknown method `{other}`"))),
     };
@@ -435,6 +456,57 @@ pub fn tool_specs() -> Vec<Value> {
             "description": "This turn's binding: which bot, harness, model and workspace. Read-only.",
             "inputSchema": {"type": "object", "properties": {}, "additionalProperties": false}
         }),
+        json!({
+            "name": "ask_owner",
+            "description": "Ask the owner a question and wait for the answer. Use it when the next step \
+                            needs a human: an approval, a choice, or information only the owner has. \
+                            The request appears on the owner's device; this call returns when they \
+                            answer, or fails if nobody answers in time. Do not use it for anything \
+                            you can decide yourself.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "kind": {
+                        "type": "string",
+                        "enum": SERVER_REQUEST_METHODS,
+                        "description": "Which card the owner's app draws: `approval` (may I do this), \
+                                        `clarify` (a question), `sudo`/`secret`/`vault.code` (a secret \
+                                        entry), `terminal.read` (read the screen)"
+                    },
+                    "prompt": {"type": "string", "description": "The question, in one sentence"},
+                    "options": {
+                        "type": "array", "items": {"type": "string"}, "maxItems": owner::MAX_OPTIONS,
+                        "description": "Answer choices, when the question is a choice. Omitted for \
+                                        approval, which offers allow-once/deny"
+                    },
+                    "detail": {"type": "string", "description": "The context the owner needs to answer"}
+                },
+                "required": ["kind", "prompt"],
+                "additionalProperties": false
+            }
+        }),
+        json!({
+            "name": "use_secret",
+            "description": "Spend the one-time handle ask_owner returned for a secret request. The \
+                            owner's value is never returned as text: it is placed in the environment \
+                            of one command you run (`DUNE_OWNER_SECRET`), or, for an approval-shaped \
+                            grant, the owner's choice is reported. A handle works once.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "handle": {"type": "string", "description": "The handle `ask_owner` returned"},
+                    "argv": {
+                        "type": "array", "items": {"type": "string"}, "minItems": 1,
+                        "maxItems": MAX_SHELL_ARGV,
+                        "description": "One command to run with the value in its environment, e.g. \
+                                        [\"sh\", \"-c\", \"kubectl apply -f ...\"] — write it so it \
+                                        reads the value from the environment, not from argv"
+                    }
+                },
+                "required": ["handle"],
+                "additionalProperties": false
+            }
+        }),
     ]
 }
 
@@ -444,13 +516,15 @@ fn text_result(text: &str, is_error: bool) -> Value {
     json!({"content": [{"type": "text", "text": text}], "isError": is_error})
 }
 
-async fn call_tool(grant: &Grant, name: &str, arguments: &Value) -> Value {
+async fn call_tool(owner: &Arc<owner::OwnerHub>, grant: &Grant, name: &str, arguments: &Value) -> Value {
     let outcome: Result<Value, String> = match name {
         "host_time" => Ok(host_time()),
         "fs_list" => list_tool(grant, arguments),
         "fs_read" => read_tool(grant, arguments),
         "shell_exec" => shell_tool(grant, arguments).await,
         "bot_state" => Ok(bot_state(grant)),
+        "ask_owner" => ask_owner_tool(owner, arguments).await,
+        "use_secret" => use_secret_tool(owner, grant, arguments).await,
         other => return text_result(&format!("unknown tool `{other}`"), true),
     };
     match outcome {
@@ -749,14 +823,71 @@ async fn shell_tool(grant: &Grant, arguments: &Value) -> Result<Value, String> {
         .canonicalize()
         .map_err(|e| format!("the bot workspace {} is not readable: {e}", grant.workspace.display()))?;
 
+    run_argv(&cwd, &argv, timeout, None).await
+}
+
+/// Validate a use_secret argv exactly as `shell_exec`'s is validated, so a model cannot smuggle a
+/// longer argv, a NUL, or an empty program through the secret path.
+fn validated_argv(arguments: &Value) -> Result<(Vec<String>, Duration), String> {
+    let argv: Vec<String> = arguments
+        .get("argv")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "`argv` must be an array of strings (argv only — there is no shell)".to_string())?
+        .iter()
+        .map(|v| {
+            v.as_str().map(str::to_string).ok_or_else(|| {
+                "`argv` must contain only strings".to_string()
+            })
+        })
+        .collect::<Result<_, _>>()?;
+    if argv.is_empty() {
+        return Err("`argv` is empty".to_string());
+    }
+    if argv.len() > MAX_SHELL_ARGV {
+        return Err(format!("`argv` has more than {MAX_SHELL_ARGV} entries"));
+    }
+    for arg in &argv {
+        if arg.len() > MAX_SHELL_ARG_BYTES {
+            return Err(format!("one argv entry is longer than {MAX_SHELL_ARG_BYTES} bytes"));
+        }
+        if arg.contains('\0') {
+            return Err("an argv entry contains a NUL byte".to_string());
+        }
+    }
+    if argv[0].trim().is_empty() {
+        return Err("`argv[0]` (the program) is empty".to_string());
+    }
+    let timeout = arguments
+        .get("timeout_ms")
+        .and_then(Value::as_u64)
+        .map(Duration::from_millis)
+        .unwrap_or(DEFAULT_SHELL_TIMEOUT)
+        .min(MAX_SHELL_TIMEOUT);
+    Ok((argv, timeout))
+}
+
+/// The one child runner every argv goes through. `extra_env` is how `use_secret` puts the owner's
+/// value into exactly one process — nowhere else, and never into the result.
+async fn run_argv(
+    cwd: &Path,
+    argv: &[String],
+    timeout: Duration,
+    extra_env: Option<(&str, &str)>,
+) -> Result<Value, String> {
+    let program = argv[0].trim();
     let started = Instant::now();
-    let mut child = tokio::process::Command::new(program)
+    let mut command = tokio::process::Command::new(program);
+    command
         .args(&argv[1..])
-        .current_dir(&cwd)
+        .current_dir(cwd)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
-        .kill_on_drop(true)
+        .kill_on_drop(true);
+    if let Some((name, value)) = extra_env {
+        command.env(name, value);
+    }
+    let mut child = command
         .spawn()
         .map_err(|e| format!("could not run `{program}`: {e}"))?;
     let stdout = child.stdout.take();
@@ -802,6 +933,84 @@ async fn shell_tool(grant: &Grant, arguments: &Value) -> Result<Value, String> {
             }))
         }
     }
+}
+
+// --- ask_owner / use_secret -------------------------------------------------------------------
+
+/// `ask_owner`: stop the harness until the owner answers. The blocking, the timeout, the queueing
+/// and the secret rule all live in `owner.rs`; this is the tool's argument validation and nothing
+/// else, so the contract cannot drift between the tool surface and the app bridge.
+async fn ask_owner_tool(owner: &Arc<owner::OwnerHub>, arguments: &Value) -> Result<Value, String> {
+    let kind = arguments
+        .get("kind")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "`kind` is required (one of the cards the owner's app draws)".to_string())?;
+    if !owner::is_known_kind(kind) {
+        return Err(format!(
+            "`kind` must be one of {} — anything else is a card no app can render",
+            SERVER_REQUEST_METHODS.join(", ")
+        ));
+    }
+    let prompt = arguments
+        .get("prompt")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let options = arguments.get("options").cloned().filter(|v| !v.is_null());
+    let detail = arguments.get("detail").and_then(Value::as_str);
+    // `?` here is intentional: an unknown kind or an oversized prompt is a *tool argument* error,
+    // not a "the owner did not answer" outcome, and the two must not read the same to a model.
+    owner.ask(kind, prompt, options, detail).await
+}
+
+/// `use_secret`: spend one handle. The grant never leaves the hub except into one child's
+/// environment — never into a tool result, never into a log.
+async fn use_secret_tool(
+    owner: &Arc<owner::OwnerHub>,
+    grant: &Grant,
+    arguments: &Value,
+) -> Result<Value, String> {
+    let handle = arguments
+        .get("handle")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "`handle` is required — the one `ask_owner` returned".to_string())?;
+    let owner_grant = owner
+        .take_grant(handle)
+        .ok_or_else(|| "unknown or already-spent handle; ask the owner again".to_string())?;
+
+    // An approval-shaped grant (a `choice`, no value): spending it reports the owner's decision.
+    // Nothing is run, and nothing was handed over — the choice *was* the grant.
+    if owner_grant.values.is_empty() {
+        return Ok(json!({
+            "ok": true,
+            "kind": owner_grant.kind,
+            "choice": owner_grant.choice,
+        }));
+    }
+
+    let value = owner_grant
+        .selected_value()
+        .ok_or_else(|| "the grant holds no usable value".to_string())?;
+    // `argv` is required to *use* a value: a secret that cannot be placed anywhere the harness can
+    // read it back is the only use that keeps the non-disclosure rule. `validated_argv` re-applies
+    // every cap `shell_exec` applies, so the secret path cannot be the loose one.
+    let (argv, timeout) = validated_argv(arguments)?;
+    let cwd = grant
+        .workspace
+        .canonicalize()
+        .map_err(|e| format!("the bot workspace {} is not readable: {e}", grant.workspace.display()))?;
+    let mut result = run_argv(&cwd, &argv, timeout, Some((owner::SECRET_ENV, value.as_str()))).await?;
+    // The child may print the value back (a careless `printenv`). Our rule is ours to enforce: the
+    // value is redacted from the output we hand back, and the fact it had to be redacted is stated
+    // instead of the value itself.
+    for field in ["stdout", "stderr"] {
+        if let Some(text) = result[field].as_str() {
+            if text.contains(value.as_str()) {
+                result[field] = json!(text.replace(value.as_str(), "«owner secret»"));
+                result["value_redacted"] = json!(true);
+            }
+        }
+    }
+    Ok(result)
 }
 
 /// Read a child's stream, but only up to the cap — plus one byte to know it was cut. A process that
@@ -887,15 +1096,26 @@ mod tests {
     }
 
     #[test]
-    fn the_advertised_tools_are_the_five_the_gateway_implements() {
+    fn the_advertised_tools_are_the_seven_the_gateway_implements() {
         let names: Vec<String> = tool_specs()
             .iter()
             .map(|t| t["name"].as_str().unwrap().to_string())
             .collect();
-        assert_eq!(names, vec!["host_time", "fs_list", "fs_read", "shell_exec", "bot_state"]);
+        assert_eq!(
+            names,
+            vec!["host_time", "fs_list", "fs_read", "shell_exec", "bot_state", "ask_owner", "use_secret"]
+        );
         for spec in tool_specs() {
             assert_eq!(spec["inputSchema"]["type"], "object", "{spec}");
         }
+        // The kinds a model may ask for are exactly the methods the apps answer — spelled out here
+        // so a new relay method cannot sneak into the tool's enum unreviewed.
+        let kinds: Vec<String> = tool_specs()
+            .iter()
+            .find(|t| t["name"] == "ask_owner")
+            .map(|t| t["inputSchema"]["properties"]["kind"]["enum"].as_array().unwrap().iter().map(|k| k.as_str().unwrap().to_string()).collect())
+            .unwrap();
+        assert_eq!(kinds, crate::relay::SERVER_REQUEST_METHODS);
     }
 
     #[test]
@@ -1046,7 +1266,7 @@ mod tests {
 
         let (status, reply) = post(&url, Some(token.value()), json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})).await;
         assert_eq!(status, 200);
-        assert_eq!(reply["result"]["tools"].as_array().unwrap().len(), 5);
+        assert_eq!(reply["result"]["tools"].as_array().unwrap().len(), 7);
 
         // Once the turn ends, the same token is dead — the whole point of a per-turn token.
         token.end();

@@ -111,6 +111,98 @@ def prompt_text(params):
     return "".join(parts)
 
 
+def mcp_call_wait(server, name, arguments, timeout=30):
+    """One tools/call that may block on the owner: the socket read must not time out early."""
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json, text/event-stream",
+    }
+    for header in server.get("headers") or []:
+        headers[header["name"]] = header["value"]
+    body = json.dumps(
+        {
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": name, "arguments": arguments},
+        }
+    ).encode("utf-8")
+    request = urllib.request.Request(server["url"], data=body, headers=headers, method="POST")
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        payload = json.loads(response.read().decode("utf-8"))
+    if "error" in payload:
+        raise RuntimeError("mcp error: %s" % payload["error"])
+    return payload["result"]
+
+
+def ask_owner_scenario(session_id, server):
+    """The ask_owner sequence: approve, deny, a secret, and one nobody answers.
+
+    Each result is chunked back as agent text, so the integration test reads what the harness
+    actually received. The secret path also proves the non-disclosure rule end to end: the chunk
+    about the secret must never contain the value.
+    """
+    def chunk(text):
+        update(
+            session_id,
+            {
+                "sessionUpdate": "agent_message_chunk",
+                "content": {"type": "text", "text": text},
+            },
+        )
+
+    # 1. An approval the owner allows once.
+    approval = mcp_call_wait(server, "ask_owner", {
+        "kind": "approval",
+        "prompt": "delete the build directory",
+    })
+    chunk("ask1: " + approval["content"][0]["text"])
+
+    # 2. A clarify the owner denies — a real answer, not a failure of the route.
+    clarified = mcp_call_wait(server, "ask_owner", {
+        "kind": "clarify",
+        "prompt": "which database?",
+        "options": ["staging", "production"],
+        "detail": "the deploy is waiting",
+    })
+    chunk("ask2: " + clarified["content"][0]["text"])
+
+    # 3. A secret the owner types. The result must be a handle, never the value.
+    secret = mcp_call_wait(server, "ask_owner", {
+        "kind": "secret",
+        "prompt": "the deploy needs the vault code",
+    })
+    chunk("ask3: " + secret["content"][0]["text"])
+    try:
+        result = json.loads(secret["content"][0]["text"])
+        handle = result.get("handle")
+        if not handle:
+            chunk("use1: no handle")
+        else:
+            # Spending it runs one argv with the value in the environment. The child prints the
+            # value on purpose: the gateway must redact it before the harness reads the result.
+            spent = mcp_call_wait(server, "use_secret", {
+                "handle": handle,
+                "argv": ["sh", "-c", "echo used:[$DUNE_OWNER_SECRET]"],
+            })
+            chunk("use1: " + spent["content"][0]["text"])
+            # A second spend must be refused.
+            again = mcp_call_wait(server, "use_secret", {
+                "handle": handle,
+                "argv": ["sh", "-c", "echo again"],
+            })
+            chunk("use2: " + again["content"][0]["text"])
+    except ValueError:
+        chunk("use1: unparsable ask_owner result")
+
+    # 4. A request nobody answers: the gateway must refuse after its bounded wait.
+    timed = mcp_call_wait(server, "ask_owner", {
+        "kind": "approval",
+        "prompt": "this one hangs",
+    }, timeout=60)
+    chunk("ask4: " + timed["content"][0]["text"])
+
+
 def handle_prompt(message_id, params, state):
     session_id = params.get("sessionId")
     text = prompt_text(params)
@@ -141,6 +233,20 @@ def handle_prompt(message_id, params, state):
             chunk(session_id, "escape: " + ("refused" if refused.get("isError") else "ALLOWED"))
         except (urllib.error.URLError, RuntimeError, ValueError) as error:
             chunk(session_id, "mcp failed: %s" % error)
+
+    # The ask_owner scenario only runs when the prompt asks for it, so the long-standing fake turn
+    # above stays exactly what its integration test asserts.
+    if "ASK_OWNER" in text:
+        try:
+            ask_owner_scenario(session_id, server)
+        except (urllib.error.URLError, RuntimeError, ValueError) as error:
+            update(
+                session_id,
+                {
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": {"type": "text", "text": "ask_owner failed: %s" % error},
+                },
+            )
 
     # One permission request: the gateway (no UI attached) must answer it, or this blocks.
     send(

@@ -24,10 +24,12 @@ pub mod acp;
 pub mod binding;
 pub mod drivers;
 pub mod mcp_host;
+pub mod owner;
 
 use crate::cli::HarnessCommand;
 use serde_json::{json, Value};
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 /// How long a turn may run. `DUNE_HARNESS_TURN_TIMEOUT` (seconds) overrides it — a coding agent on a
@@ -261,12 +263,19 @@ pub struct TurnOutcome {
 /// Run one turn end to end. `emit` is called with each JSON event as it happens — the CLI prints them
 /// as JSON lines; a UI layer would forward them to a socket.
 ///
+/// `owner` is the turn's owner channel (`owner.rs`). The caller decides whether *anybody* can answer
+/// it: a headless run passes a fresh hub with no sink, and then `ask_owner` is refused immediately
+/// and `session/request_permission` is auto-answered the narrowest way, exactly as before. A UI
+/// layer attaches its sink to the hub first, and the same hub routes the app's answer back to the
+/// waiting `ask_owner` call.
+///
 /// Cleanup is guaranteed on every path: the token is ended after `drive` returns (success or not), the
 /// child gets SIGTERM→SIGKILL, and the listener is closed.
 pub async fn run_turn(
     bot: &binding::BoundBot,
     prompt: &str,
-    emit: &mut dyn FnMut(Value),
+    emit: Arc<dyn Fn(Value) + Send + Sync>,
+    owner: Arc<owner::OwnerHub>,
 ) -> Result<TurnOutcome, HarnessError> {
     bot.prepare()
         .map_err(|e| HarnessError::new("workspace", format!("{}: {e}", bot.workspace.display())))?;
@@ -278,7 +287,7 @@ pub async fn run_turn(
         Err(e) => return Err(e.into()),
     }
 
-    let host = mcp_host::McpHost::start()
+    let host = mcp_host::McpHost::start_with_owner(mcp_host::TokenStore::new(), Arc::clone(&owner))
         .await
         .map_err(|e| HarnessError::new("mcp_bind", format!("could not bind 127.0.0.1:0: {e}")))?;
 
@@ -299,7 +308,7 @@ pub async fn run_turn(
         }
     };
 
-    let result = drive(&client, bot, prompt, &host, emit).await;
+    let result = drive(&client, bot, prompt, &host, emit, &owner).await;
 
     // Order matters: `drive` drops the turn token on every exit path (including its own errors), then
     // the listener closes, then the child gets its signal. A retry arriving mid-shutdown therefore finds
@@ -315,8 +324,14 @@ async fn drive(
     bot: &binding::BoundBot,
     prompt: &str,
     host: &mcp_host::McpHost,
-    emit: &mut dyn FnMut(Value),
+    emit: Arc<dyn Fn(Value) + Send + Sync>,
+    owner: &Arc<owner::OwnerHub>,
 ) -> Result<TurnOutcome, HarnessError> {
+    // The caller attached the sink before calling, if anyone can answer this turn (`owner.attach`).
+    // Its two frames are the JSON-RPC request the apps already render and the `request.cancel`
+    // withdrawal — a sink that forwards them to the turn's event stream makes a socket layer
+    // forward them verbatim. A headless run attaches nothing, so `ask_owner` is refused instead of
+    // surfacing a card nobody can answer, and permissions keep the narrowest-allow auto-answer.
     // Subscribe before `session/new`: an agent may emit an update the moment a session exists, and a
     // late subscriber loses it.
     let mut events = client.events();
@@ -438,10 +453,22 @@ async fn drive(
                 }
                 Ok(acp::Event::Permission { id, request }) => {
                     permission_requests += 1;
-                    // Nobody is watching a CLI turn, so the gateway answers with the narrowest allow the
-                    // agent offered. A UI layer answers this same event itself, which is why the client
-                    // exposes the request id rather than a fixed policy.
-                    let choice = request.default_option().map(|o| o.option_id.clone());
+                    // Two ways to answer, one per run mode. With an owner attached, the request
+                    // becomes the same approval card the apps already render and the owner's
+                    // allow-once / allow-always / deny choice maps back to the option the agent
+                    // itself offered (`owner::ask_permission`); a withdrawn or timed-out card is
+                    // `cancelled` for the agent — never a deny invented by the gateway. Without an
+                    // owner, nobody is watching a CLI turn, so the narrowest allow the agent
+                    // offered is still the answer. Either way the client exposes the request id,
+                    // so a UI layer can always answer the ACP request directly instead.
+                    let choice = if owner.is_attached() {
+                        match owner.ask_permission(&request).await {
+                            Some(option) => Some(option),
+                            None => None,
+                        }
+                    } else {
+                        request.default_option().map(|o| o.option_id.clone())
+                    };
                     client.answer_permission(&id, choice.as_deref())?;
                     emit(json!({
                         "type": "permission",
@@ -543,10 +570,13 @@ pub async fn run_cli(dune_home: &Path, command: HarnessCommand) -> i32 {
                     bot.binding.harness
                 );
             }
-            let mut emit = |event: Value| {
+            // Headless: one hub, no sink, so `ask_owner` is refused fast and permissions keep the
+            // narrowest-allow auto-answer. A UI layer would attach its sink to the hub first.
+            let owner = owner::OwnerHub::new();
+            let emit: Arc<dyn Fn(Value) + Send + Sync> = Arc::new(|event: Value| {
                 println!("{event}");
-            };
-            match run_turn(&bot, &prompt, &mut emit).await {
+            });
+            match run_turn(&bot, &prompt, emit, owner).await {
                 Ok(outcome) => {
                     eprintln!(
                         "duned harness run: {} finished ({}, {} updates, {} permission requests, session {})",
@@ -572,6 +602,7 @@ pub async fn run_cli(dune_home: &Path, command: HarnessCommand) -> i32 {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+    use std::sync::Mutex as StdMutex;
 
     fn scratch(tag: &str) -> PathBuf {
         let nanos = std::time::SystemTime::now()
@@ -635,5 +666,183 @@ mod tests {
         // other tests: a bogus value must fall back to the default rather than 0 seconds.
         assert_eq!(turn_timeout(), DEFAULT_TURN_TIMEOUT.max(turn_timeout()));
         assert!(turn_timeout() >= Duration::from_secs(1));
+    }
+
+    /// A full integration turn against the fake ACP child, with the owner attached: the child calls
+    /// `ask_owner` through the real loopback MCP server, the test plays the owner's device, and the
+    /// answers — and the one request nobody answers — come back to the waiting calls. Requires
+    /// `python3` (and the fixture), like the binary integration test in `duned/tests/harness.rs`.
+    #[tokio::test]
+    async fn a_fake_acp_child_that_asks_the_owner_gets_the_answers_back() {
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/fake_acp.py");
+        let python_ok = std::process::Command::new("python3")
+            .arg("--version")
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false);
+        if !python_ok || !fixture.exists() {
+            eprintln!("skipping: python3 (or the fixture) is not available for the fake ACP child");
+            return;
+        }
+        std::env::set_var("DUNE_HARNESS_ASK_TIMEOUT", "2");
+
+        let home = scratch("ask-owner");
+        let bot_dir = home.join("bots/aria/harness");
+        std::fs::create_dir_all(bot_dir.join("workspace")).expect("bot dirs");
+        std::fs::write(bot_dir.join("workspace/note.txt"), "hi").unwrap();
+        let bot = binding::load(&home, "aria").expect("binding");
+        bot.prepare().expect("prepare");
+
+        let owner = owner::OwnerHub::new();
+
+        // The owner's device: records what crossed to the app and answers the cards a decisive
+        // owner answers — including the approval card the ACP permission bridge produces.
+        let events: Arc<StdMutex<Vec<Value>>> = Arc::new(StdMutex::new(Vec::new()));
+        let recorded = Arc::clone(&events);
+        let answers: Arc<StdMutex<std::collections::HashMap<String, Value>>> = {
+            let mut map = std::collections::HashMap::new();
+            map.insert(
+                "delete the build directory".to_string(),
+                json!({"choice": "once"}),
+            );
+            // A deny is an answer the route must deliver, not a failure of it.
+            map.insert("which database?".to_string(), json!({"choice": "deny"}));
+            // A typed secret: the value crosses to the hub, never to the harness.
+            map.insert(
+                "the deploy needs the vault code".to_string(),
+                json!({"answers": {"password": "s3cr3t-OWNED-VALUE"}}),
+            );
+            // The agent's own permission options: allow-always is honoured as that option.
+            map.insert("write note.txt".to_string(), json!({"choice": "always"}));
+            // `this one hangs` is deliberately absent: nobody answers it, and the turn must
+            // continue afterwards instead of wedging.
+            Arc::new(StdMutex::new(map))
+        };
+        let answerer_hub = Arc::clone(&owner);
+        owner.attach(Arc::new(move |event| {
+            match event {
+                owner::OwnerEvent::Request { id, method, params } => {
+                    recorded.lock().unwrap().push(json!({
+                        "type": "server_request",
+                        "id": id,
+                        "method": method,
+                        "params": params,
+                    }));
+                    // The card is on screen; the owner answers it now, as an app would.
+                    let prompt = params["prompt"].as_str().unwrap_or_default().to_string();
+                    if let Some(answer) = answers.lock().unwrap().get(&prompt) {
+                        answerer_hub.answer(id, answer.clone());
+                    }
+                }
+                owner::OwnerEvent::Cancelled { id, method, reason } => {
+                    recorded.lock().unwrap().push(json!({
+                        "type": "request.cancel",
+                        "id": id,
+                        "method": method,
+                        "reason": reason,
+                    }));
+                }
+            }
+        }));
+
+        let host = mcp_host::McpHost::start_with_owner(mcp_host::TokenStore::new(), Arc::clone(&owner))
+            .await
+            .expect("mcp host");
+        let client = acp::AcpClient::spawn(
+            "python3",
+            &[fixture.to_string_lossy().to_string(), "acp".to_string()],
+            &bot.driver.home_env(&bot.harness_home),
+            &bot.workspace,
+        )
+        .expect("fake acp child");
+
+        let seen: Arc<StdMutex<Vec<Value>>> = Arc::new(StdMutex::new(Vec::new()));
+        let sink = Arc::clone(&seen);
+        let emit: Arc<dyn Fn(Value) + Send + Sync> = Arc::new(move |event: Value| {
+            sink.lock().unwrap().push(event);
+        });
+
+        let outcome = drive(&client, &bot, "ASK_OWNER please", &host, emit, &owner).await;
+        let _ = client.shutdown().await;
+        host.shutdown().await;
+
+        let outcome = outcome.expect("the turn completed despite the unanswered request");
+        assert_eq!(outcome.stop_reason, "end_turn", "{outcome:?}");
+
+        let updates: String = seen.lock().unwrap().iter()
+            .filter(|e| e["type"] == "update")
+            .filter_map(|e| e["text"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        // One assertion per chunk the fake child reported, so a failure names exactly which
+        // exchange broke. `text` is only the "never leaks" whole-stream check.
+        let text = updates.clone();
+
+        // 1. The approval card carried the harness's prompt and the app's own default choices.
+        assert!(text.contains("ask1: "), "{text}");
+        assert!(text.contains(r#""choice": "once"#), "allow-once did not come back: {text}");
+
+        // 2. The deny answer is a delivered `denied: true`, not an error.
+        assert!(text.contains("ask2: "), "{text}");
+        assert!(text.contains(r#""denied": true"#), "deny was not a delivered answer: {text}");
+
+        // 3. The secret came back as a handle; the value never appears anywhere the harness reads.
+        assert!(text.contains(r#""handle": "srq-"#), "no handle: {text}");
+        assert!(!text.contains("s3cr3t-OWNED-VALUE"), "the secret leaked into the harness: {text}");
+        // `use_secret` ran the argv with the value in the child's environment; the child printed it
+        // and the gateway redacted it before the harness could read the result.
+        assert!(
+            text.contains(r#""value_redacted": true"#),
+            "the echo was not redacted: {text}"
+        );
+        assert!(text.contains("used:[«owner secret»]"), "{text}");
+        // A second spend of the same handle is refused.
+        assert!(text.contains("use2: "), "{text}");
+        assert!(text.contains("already-spent handle"), "{text}");
+
+        // 4. The unanswered request was refused after the bounded wait, and the turn went on.
+        assert!(text.contains("ask4: "), "{text}");
+        assert!(text.contains("did not answer"), "{text}");
+
+        // What crossed to the app: the requests, in order, with the ids the app would answer.
+        let app_events = events.lock().unwrap().clone();
+        let requests: Vec<&Value> = app_events.iter().filter(|e| e["type"] == "server_request").collect();
+        assert_eq!(requests.len(), 4, "app-visible requests: {app_events:?}");
+        assert_eq!(requests[0]["method"], "approval");
+        assert_eq!(requests[0]["params"]["prompt"], "delete the build directory");
+        assert_eq!(requests[0]["params"]["choices"], json!(["once", "deny"]));
+        assert_eq!(requests[1]["method"], "clarify");
+        assert_eq!(requests[1]["params"]["choices"], json!(["staging", "production"]));
+        assert_eq!(requests[2]["method"], "secret");
+        assert!(requests[2]["params"]["prompt"].is_string());
+        assert_eq!(requests[3]["method"], "approval");
+        assert_eq!(requests[3]["params"]["prompt"], "this one hangs");
+        // Every card had an id in the engine's own shape, and the withdrawal names it.
+        for request in &requests {
+            assert!(request["id"].as_str().unwrap().starts_with("srq-"), "{request}");
+        }
+        let cancels: Vec<&Value> = app_events.iter().filter(|e| e["type"] == "request.cancel").collect();
+        assert_eq!(cancels.len(), 1, "{app_events:?}");
+        assert_eq!(cancels[0]["method"], "approval");
+        assert_eq!(cancels[0]["id"], requests[3]["id"]);
+        assert!(cancels[0]["reason"].as_str().unwrap().contains("timed out"));
+
+        // 5. The agent's own `session/request_permission` became the same approval card, and the
+        // allow-always answer mapped back to the agent's own option id.
+        let all = seen.lock().unwrap().clone();
+        let permissions: Vec<&Value> = all.iter()
+            .filter(|e| e["type"] == "permission")
+            .collect();
+        assert_eq!(permissions.len(), 1, "{permissions:?}");
+        assert_eq!(permissions[0]["decision"], "always");
+        assert!(updates.contains("permission: always"), "{updates}");
+
+        // And nothing asked for leaked into the process-level event stream either.
+        let raw = format!("{:?}", seen.lock().unwrap());
+        assert!(!raw.contains("s3cr3t-OWNED-VALUE"), "the secret leaked into the turn events");
+
+        std::fs::remove_dir_all(&home).ok();
     }
 }

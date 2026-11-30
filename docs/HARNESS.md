@@ -50,6 +50,8 @@ negotiated capabilities, exit non-zero if that fails. Run it before trusting `ru
 | `session` | after `session/new` | `sessionId`, `bot` |
 | `update` | every `session/update` | `sessionId`, `kind` (e.g. `agent_message_chunk`), `text` when it is text, `update` (the raw object) |
 | `permission` | every `session/request_permission` | `sessionId`, `toolCallId`, `title`, `kind`, `decision` (option id, or `null` = cancelled) |
+| `server_request` | every owner question (`ask_owner`, and permissions when an owner is attached) | `id` (`srq-…`), `method` (the card kind), `params` — the exact JSON-RPC frame the apps answer |
+| `request.cancel` | an owner request that expired or was withdrawn | `id`, `method`, `reason` — no payload |
 | `notification` | any other agent notification | `method`, `params` |
 | `agent_closed` | the child's stdout closed | `reason` |
 | `lagged` | an event subscriber fell behind | `skipped` |
@@ -62,6 +64,111 @@ negotiated capabilities, exit non-zero if that fails. Run it before trusting `ru
 stderr and an `error` line on stdout; `2` for a usage error (a missing `--prompt`, an unknown flag),
 which starts nothing. A turn that hits `DUNE_HARNESS_TURN_TIMEOUT` sends `session/cancel`, reports
 `harness_timeout` and exits `1`; the child is then SIGTERM'd, given 5 s, and SIGKILL'd.
+
+## Asking the owner
+
+A harness turn can now **stop and ask the person behind the bot**. The tool is `ask_owner`; the
+answer comes back through the same server-request contract the apps already render for engine
+turns, so no app changed and no parallel contract was invented.
+
+### The tool contract
+
+```
+ask_owner {
+  kind:    "approval" | "clarify" | "sudo" | "secret" | "vault.code" | "terminal.read"
+  prompt:  "the question, in one sentence"
+  options: ["staging", "production"]        // optional; a choice, not free text
+  detail:  "context the owner needs"        // optional
+}
+```
+
+`kind` is exactly one of the server-request methods the relay already forwards and both apps
+already answer (`relay.rs: SERVER_REQUEST_METHODS`, `GatewayClientActor.answerableServerRequests`).
+Anything else is refused with an error that names the list — a seventh kind would be a card no app
+can draw.
+
+**It blocks.** The tool call does not return until the owner answers or the wait expires. The
+request crosses to the app as the same JSON-RPC frame the engine's requests use — id `srq-<12 hex>`,
+`method` = the kind, `params` = `{prompt, command, detail?, choices?, allow_once, allow_permanent}`
+(the field names the cards read, with the same array in both `choices` and `options`). On the
+turn's own event stream the frame arrives as:
+
+```
+{"type":"server_request","id":"srq-9f2c1a4b77e0","method":"approval","params":{…}}
+```
+
+A socket layer forwards `id`/`method`/`params` verbatim. The app answers exactly as it answers an
+engine request — `{"choice": "once"|"always"|"deny"}` or `{"answers": {field: value}}` — and the
+answer is routed back to the waiting call by request id:
+
+| owner said | the harness reads |
+|---|---|
+| `choice: once` / `always` (approval, clarify choice) | `{ok:true, kind, answer:{choice:…}}` |
+| `choice: deny` | `{ok:false, kind, denied:true, answer:{choice:"deny"}}` — a **delivered answer**, not a transport failure |
+| `answers: {…}` (clarify text, secret entry) | the same object under `answer` |
+| nothing (timed out) | an `isError` result: `the owner did not answer within Ns; the request was withdrawn` |
+| withdrawn | an `isError` result: `the request was withdrawn before an answer arrived` |
+
+A timed-out request is withdrawn to the app as `{"type":"request.cancel","id":…,"method":…,
+"reason":"timed out after Ns without an answer"}` — the same withdrawal event the engine sends — and
+it is **logged without its payload** (a stderr line names the id, kind and timeout; the prompt is
+not quoted). The turn stays resumable: the refusal is a tool result the model reads, the pending
+entry is removed, and the turn token is untouched.
+
+A **second** ask while one is pending is parked beside the first, not deadlocked and not refused:
+both cards appear and either can be answered first. After `MAX_PENDING_ASKS` (8) unanswered asks the
+tool fails immediately instead of queueing forever. The wait is `DUNE_HARNESS_ASK_TIMEOUT` seconds
+(default 300, capped at 3600) — the same five-minute budget the engine gives a clarify.
+
+A headless run (`duned harness run` with no UI) attaches no owner, so `ask_owner` is **refused
+immediately** with `no owner is attached to this turn` rather than surfacing a card nobody can
+answer. A UI layer calls `OwnerHub::attach(sink)` on the turn's hub; the sink receives the
+`Request`/`Cancelled` events above and routes answers back with `OwnerHub::answer(id, result)`.
+
+### The secret rule
+
+For `secret`, `vault.code` and `sudo` the owner's answer is **never returned to the harness as
+text**. The result is:
+
+```
+{ok:true, kind:"secret", handle:"srq-…"}
+```
+
+The value is parsed and filed in the turn's grant table. `OwnerGrant`'s `Debug` redacts the values,
+so even a log line that prints a grant cannot leak what the owner typed. The harness spends the
+handle with the second new tool:
+
+```
+use_secret { handle: "srq-…", argv: ["sh", "-c", "kubectl apply …"] }   // argv: one command
+```
+
+* With `argv`, that one command runs (same caps and workspace confinement as `shell_exec`) with the
+  value in its environment as `DUNE_OWNER_SECRET` — and **only** there. If the child prints the
+  value back, `use_secret` redacts it from the returned `stdout`/`stderr` and sets
+  `value_redacted: true` instead.
+* Without `argv`, a value-bearing grant is refused: a secret that cannot be placed anywhere the
+  harness can read it back is the only use that keeps the rule.
+* An approval-shaped grant (the owner answered a `choice`, no value) spends as
+  `{ok:true, kind, choice}` — the choice *was* the grant.
+* A handle works **once**; a second `use_secret` on it is refused. Handles are minted from OS
+  randomness and bound to the turn that asked — they are valid for no other turn and no other bot,
+  because each turn has its own hub.
+
+The owner's card is unchanged by all of this: a `secret`/`vault.code` request draws the secure-entry
+card both apps already draw, a `sudo`/`approval` draws the approval card, a `clarify` draws the
+clarify card.
+
+### Inbound `session/request_permission`
+
+The agent's own permission requests take the same route. When an owner is attached, the ACP
+request's options become the card's `choices` (`allow_once`→`once`, `allow_always`→`always`,
+`reject_*`→`deny`, in the engine's order; no `session` choice, because a harness grant is per-turn
+by construction), the request carries the agent's `title`/`kind`/`toolCallId`, and the owner's
+answer maps back to **the exact option id the agent offered**. A withdrawn or timed-out card
+answers the agent with `cancelled` — a withdrawal is not consent and not a refusal. Without an
+attached owner the previous headless behavior stands: the narrowest allow the agent offered is
+answered automatically, and the `permission` event still carries the id a UI layer can answer
+itself.
 
 ## The driver table
 
@@ -134,6 +241,8 @@ an unknown method is `-32601`.
 | `fs_read` | `path`, `max_bytes` 1–1 MiB (default 64 KiB) | `path`, `size`, `bytes_read`, `truncated`, `is_binary`, `text` |
 | `shell_exec` | `argv` (1–64 strings, each ≤ 4 KiB), `timeout_ms` ≤ 120 s (default 10 s) | `exit_code`, `stdout`, `stderr`, `truncated{stdout,stderr}`, `timed_out`, `duration_ms` |
 | `bot_state` | — | `bot`, `driver`, `model`, `workspace`, `harness_home`, `turn_active` |
+| `ask_owner` | `kind`, `prompt`, `options?`, `detail?` | blocks until the owner answers — see *Asking the owner* |
+| `use_secret` | `handle`, `argv`? | spends one handle; the value rides one child's environment, never the result |
 
 Tool failures are `isError: true` **results**, not protocol errors, so the model can read the sentence
 and retry.
@@ -190,7 +299,8 @@ of enforcing a policy.
 |---|---|
 | `duned/src/harness/acp.rs` | ACP v1 client: framing, id correlation, notifications, typed `initialize`, updates, permission events, timeouts, SIGTERM→SIGKILL |
 | `duned/src/harness/drivers.rs` | the driver table and its validation |
-| `duned/src/harness/mcp_host.rs` | loopback MCP server, token store, the five tools, path confinement |
+| `duned/src/harness/mcp_host.rs` | loopback MCP server, token store, the seven tools, path confinement |
+| `duned/src/harness/owner.rs` | the owner channel: `ask_owner`'s blocking, queueing, timeout, grants and the secret rule |
 | `duned/src/harness/binding.rs` | per-bot binding, per-bot home, model merge |
 | `duned/src/harness/mod.rs` | `probe`, `run_turn`, `duned harness …` |
 | `duned/tests/harness.rs` | integration tests through the real binary |
@@ -216,6 +326,9 @@ docker run --rm -v "$PWD":/repo -w /repo/duned \
 * **Session continuity.** Every `run` is a new session; `loadSession` is `false` in the table and the
   gateway never calls `session/load`.
 * **A UI for permissions.** The CLI auto-answers; the event carries the id a UI would answer with.
+  The owner machinery itself is in (`owner.rs`): attach a sink to the turn's `OwnerHub` and both
+  `ask_owner` and `session/request_permission` become answerable app cards — see *Asking the
+  owner*.
 * **Images, audio, embedded resources.** Prompt blocks are text only, and the client advertises no
   filesystem or terminal capability to the agent.
 * **Model selection over ACP.** opencode reads it from its config file (merged, see above); `omp` is
