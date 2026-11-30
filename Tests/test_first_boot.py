@@ -245,9 +245,12 @@ class EveryAppPageIsTheWizardsUntilSetupIsDone(unittest.TestCase):
         )
 
     def test_the_sign_in_post_cannot_bootstrap_the_first_owner_any_more(self) -> None:
-        login = body_of(WEB, "async fn login(", "if mode == \"account\"")
-        self.assertIn("if crate::setup::needs_setup(&web.app.store)", login)
-        self.assertIn('return Redirect::to("/setup")', login)
+        # Signing in is not a way to create the owner: with no user the POST is sent to the wizard,
+        # and the handler never writes a `users` row itself.
+        login = body_of(WEB, "async fn login(", "\n}\n")
+        self.assertIn("crate::setup::needs_setup(&web.app.store)", login)
+        self.assertIn('"/setup"', login)
+        self.assertNotIn("create_user", login, "sign-in must not create the first account")
 
     def test_every_page_handler_takes_its_session_through_the_gate(self) -> None:
         # `page_or_login!` and `gate(` are the only two ways a page gets a session; every `pub(super)`
