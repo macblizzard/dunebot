@@ -133,6 +133,42 @@ impl TokenStore {
         }
     }
 
+    /// Mint a token whose value the caller keeps — for a session that outlives one turn.
+    ///
+    /// A live ACP session carries its `mcpServers` (URL **and** bearer) from the `session/new` that
+    /// created it, and ACP has no "update the tools" call. Reusing the session therefore means reusing
+    /// the bearer: the same host, the same token, renewed per turn with that turn's grant
+    /// ([`Self::renew`]). Nothing is revoked by dropping the string, so the revoke is explicit — at
+    /// the end of the turn when the child is not being kept, or when the warm child goes away.
+    pub fn issue_value(self: &Arc<Self>, grant: Grant) -> String {
+        let token = mint_token();
+        self.grants.write().unwrap().insert(token.clone(), grant);
+        token
+    }
+
+    /// Replace a live token's grant, keeping the token string — the per-turn half of a long-lived
+    /// session's authority: this turn's attachments, this turn's model, this turn's start time.
+    ///
+    /// `false` means the store no longer knows the token (revoked, or never issued here), and the
+    /// caller must mint a new one — which in practice means a new session, because the running one
+    /// still names the old bearer.
+    pub fn renew(&self, token: &str, grant: Grant) -> bool {
+        let mut grants = self.grants.write().unwrap();
+        match grants.get_mut(token) {
+            Some(slot) => {
+                *slot = grant;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Whether this store would still accept `token` — the question a caller asks before reusing a
+    /// session it is about to prompt.
+    pub fn knows(&self, token: &str) -> bool {
+        self.lookup(token).is_some()
+    }
+
     /// Resolve a token to its grant. `None` covers unknown, ended, and hard-expired alike — the
     /// answer to all three is 401 and the caller does not need to tell them apart.
     pub fn lookup(&self, token: &str) -> Option<Grant> {
@@ -182,6 +218,11 @@ impl TurnToken {
     }
 
     /// The value of an `Authorization` header for this token.
+    ///
+    /// Kept for callers that hold a [`TurnToken`]; the turn pipeline itself now carries the bare
+    /// value (`TokenStore::issue_value`), because a reused session's bearer has to outlive the turn
+    /// that minted it.
+    #[allow(dead_code)]
     pub fn authorization(&self) -> String {
         format!("Bearer {}", self.value)
     }
@@ -239,6 +280,9 @@ fn mint_token() -> String {
 pub struct McpHost {
     pub addr: SocketAddr,
     store: Arc<TokenStore>,
+    /// The owner channel this host asks through. Shared with the router, so it can be re-pointed at
+    /// the current turn's hub when a warm child's host outlives the turn that started it.
+    owner: Arc<RwLock<Arc<owner::OwnerHub>>>,
     task: tokio::task::JoinHandle<()>,
 }
 
@@ -247,7 +291,10 @@ struct HostState {
     store: Arc<TokenStore>,
     /// The turn's owner channel. Every turn gets one, so `ask_owner` always has somewhere to file
     /// its answer; whether the answer can actually arrive depends on who attached a sink.
-    owner: Arc<owner::OwnerHub>,
+    ///
+    /// Behind a lock because a host can outlive a turn: a warm child's host keeps serving for the
+    /// session it created, and the next turn points it at *its* owner hub before prompting.
+    owner: Arc<RwLock<Arc<owner::OwnerHub>>>,
 }
 
 impl McpHost {
@@ -266,16 +313,17 @@ impl McpHost {
         store: Arc<TokenStore>,
         owner: Arc<owner::OwnerHub>,
     ) -> std::io::Result<Self> {
+        let owner = Arc::new(RwLock::new(owner));
         let app = Router::new()
             .route(MCP_PATH, post(handle))
-            .with_state(HostState { store: Arc::clone(&store), owner });
+            .with_state(HostState { store: Arc::clone(&store), owner: Arc::clone(&owner) });
         // Loopback, ephemeral. `0.0.0.0` is not a configuration option anywhere in this module.
         let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).await?;
         let addr = listener.local_addr()?;
         let task = tokio::spawn(async move {
             let _ = axum::serve(listener, app).await;
         });
-        Ok(Self { addr, store, task })
+        Ok(Self { addr, store, owner, task })
     }
 
     pub fn url(&self) -> String {
@@ -286,10 +334,23 @@ impl McpHost {
         &self.store
     }
 
+    /// Point `ask_owner` (and the permission bridge) at this turn's owner channel. Called at the
+    /// start of every turn: a warm host outlives the hub of the turn that created it, and a card
+    /// raised for the *current* turn must be answerable by the app's *current* turn.
+    pub fn set_owner(&self, owner: Arc<owner::OwnerHub>) {
+        *self.owner.write().unwrap() = owner;
+    }
+
     /// Stop serving. The token store is *not* cleared here — the turn layer ends its own token, and
     /// leaving that explicit means a bug in shutdown order shows up as a still-valid token rather than
     /// a silent one.
     pub async fn shutdown(self) {
+        self.task.abort();
+    }
+
+    /// Stop serving without consuming the handle: what a warm child's host needs when the child is
+    /// evicted while the turn that started it is long gone.
+    pub fn stop(&self) {
         self.task.abort();
     }
 }
@@ -297,6 +358,9 @@ impl McpHost {
 /// One HTTP request. Auth is checked before the body is even parsed: an unauthenticated caller must not
 /// be able to learn anything (including whether its JSON was well-formed).
 async fn handle(State(state): State<HostState>, headers: HeaderMap, body: Bytes) -> Response {
+    // Cloned out of the lock before any await: a warm host may be re-pointed between two turns
+    // while a request is in flight, and that request belongs to the turn it arrived in.
+    let owner = state.owner.read().unwrap().clone();
     let Some(token) = bearer(&headers) else {
         return unauthorized("missing bearer token (`Authorization: Bearer …`)");
     };
@@ -317,7 +381,7 @@ async fn handle(State(state): State<HostState>, headers: HeaderMap, body: Bytes)
         Value::Array(messages) => {
             let mut replies = Vec::new();
             for message in messages {
-                if let Some(reply) = dispatch(&state.owner, &grant, message).await {
+                if let Some(reply) = dispatch(&owner, &grant, message).await {
                     replies.push(reply);
                 }
             }
@@ -327,7 +391,7 @@ async fn handle(State(state): State<HostState>, headers: HeaderMap, body: Bytes)
                 json_response(StatusCode::OK, Value::Array(replies))
             }
         }
-        message => match dispatch(&state.owner, &grant, message).await {
+        message => match dispatch(&owner, &grant, message).await {
             Some(reply) => json_response(StatusCode::OK, reply),
             // A notification (`notifications/initialized`) has no reply; 202 is the Streamable HTTP
             // answer for "accepted, nothing to say".

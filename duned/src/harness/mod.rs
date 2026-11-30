@@ -21,16 +21,21 @@
 //! * [`binding`] — which harness/model/persona a bot runs, and the per-bot home its turn runs in.
 //! * [`credentials`] — the host-level provider login, one file per driver, written from the app and
 //!   read by every bot on the host (never typed into a shell, a chat or a log).
+//! * [`warm`] — the warm child **and its live session**: one ACP process per bot, kept for an idle
+//!   window after a turn, so the next message to that bot starts at `session/prompt` instead of at
+//!   `spawn` — no process, no `initialize`, no `session/new`, and no re-sent context.
 //!
-//! A turn is: binding → MCP host on `127.0.0.1:0` → spawn the driver with the bot's `HOME` → ACP
-//! `initialize` → `session/load` when the caller offered a resume id and the agent advertised
-//! `loadSession`, otherwise `session/new` carrying the MCP server, its token and (when it was asked
-//! for) the persona → `session/prompt` with the turn's content blocks (text, plus images when the
-//! agent negotiated them) while events stream out → revoke the token → SIGTERM the child. The
-//! caller's [`TurnContext`] carries the injected context, the resume id, a cancel switch and a
-//! ceiling over the whole turn; an [`Approver`], when attached, answers permission requests instead
-//! of the default allow. Every step that can fail says what failed in one sentence, because the
-//! operator's next action is almost always to read that sentence.
+//! A turn is: binding → MCP host on `127.0.0.1:0` → a warm child or a fresh spawn → ACP
+//! `initialize` (fresh only) → `session/load` when the caller offered a resume id and the agent
+//! advertised `loadSession`, otherwise `session/new` carrying the MCP server, its token and (when it
+//! was asked for) the persona → `session/prompt` with the turn's content blocks (text, plus images
+//! when the agent negotiated them) while events stream out → revoke the token → SIGTERM the child,
+//! or park it in the pool for the next turn. One line per turn reports where the time went
+//! (`spawn_ms`, `initialize_ms`, `session_new_ms`, `first_text_ms`, `total_ms`). The caller's
+//! [`TurnContext`] carries the injected context, the resume id, a cancel switch and a ceiling over
+//! the whole turn; an [`Approver`], when attached, answers permission requests instead of the default
+//! allow. Every step that can fail says what failed in one sentence, because the operator's next
+//! action is almost always to read that sentence.
 
 pub mod acp;
 pub mod binding;
@@ -39,13 +44,14 @@ pub mod drivers;
 pub mod images;
 pub mod mcp_host;
 pub mod owner;
+pub mod warm;
 
 use crate::cli::HarnessCommand;
 use serde_json::{json, Value};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How long a turn may run. `DUNE_HARNESS_TURN_TIMEOUT` (seconds) overrides it — a coding agent on a
 /// big refactor legitimately runs longer than a chat reply, so this is a knob and not a constant.
@@ -118,6 +124,11 @@ pub struct TurnContext {
     pub context: String,
     /// The ACP session id to reuse, when the previous turn's driver supports `loadSession`.
     pub resume: Option<String>,
+    /// The conversation the turn writes into (`harness-<bot>`, or `conversation-<token>` after a
+    /// reset). It is what decides whether a warm session belongs to this turn: a session opened in
+    /// another conversation is not prompted, and the transcript's own id is the same string the apps
+    /// see as `session_id`.
+    pub conversation: String,
     pub cancel: CancelFlag,
     /// Corrections the owner sends while the turn is running. `None` on every path that cannot be
     /// steered (the CLI, a compression's summarising turn), which is also what makes the turn loop's
@@ -362,6 +373,109 @@ pub struct TurnOutcome {
     pub permission_requests: u64,
 }
 
+/// Where one turn's time went, measured from the moment [`run_turn_with`] was called.
+///
+/// The numbers are the whole point of the pool: `spawn` and `initialize` are the fixed cost paid
+/// before the model is asked anything, and a warm turn pays neither. `first_text` is the mark that
+/// matters to a person — it is the first frame the app can draw words from — and `total` is what
+/// they actually waited for.
+#[derive(Debug, Clone)]
+pub struct TurnTiming {
+    started: Instant,
+    /// Spawning the driver's process. Zero on a warm turn.
+    pub spawn: Duration,
+    /// ACP `initialize`. Zero on a warm turn, because the parked child already answered it.
+    pub initialize: Duration,
+    /// `session/load` or `session/new`.
+    pub session_new: Duration,
+    /// Whether this turn prompted a session that was already open — no `session/new`, no re-sent
+    /// context, and the provider's prompt cache still warm.
+    pub session_reuse: bool,
+    /// The bytes of prompt actually sent: the persona, the injected context and the owner's words,
+    /// after the `@image:`/`@file:` bookkeeping lines were taken out. This is the number that says
+    /// why a fresh session is slower — a reuse sends only this turn's words.
+    pub prompt_bytes: usize,
+    /// From the turn's start to the first token of any kind (reasoning or answer): what the model
+    /// began saying. The owner watching a turn sees this before any words.
+    pub first_token: Option<Duration>,
+    /// From the turn's start to the first assistant text the agent streamed. `None` for a turn that
+    /// said nothing (a thought-only turn, or one that failed before the model answered).
+    pub first_text: Option<Duration>,
+    pub session: String,
+    /// Whether a parked child answered this turn instead of a fresh spawn.
+    pub warm: bool,
+}
+
+impl Default for TurnTiming {
+    fn default() -> Self {
+        Self {
+            started: Instant::now(),
+            spawn: Duration::ZERO,
+            initialize: Duration::ZERO,
+            session_new: Duration::ZERO,
+            session_reuse: false,
+            prompt_bytes: 0,
+            first_token: None,
+            first_text: None,
+            session: String::new(),
+            warm: false,
+        }
+    }
+}
+
+impl TurnTiming {
+    /// The first token this turn streamed — reasoning or answer, whichever came first. Recorded once.
+    fn note_token(&mut self) {
+        if self.first_token.is_none() {
+            self.first_token = Some(self.started.elapsed());
+        }
+    }
+
+    /// The first assistant text this turn streamed — recorded once, by whichever frame arrives
+    /// first (the loop's own updates, or the final drain of what was queued).
+    fn note_text(&mut self) {
+        if self.first_text.is_none() {
+            self.first_text = Some(self.started.elapsed());
+        }
+    }
+
+    /// One line per turn, on the daemon's log: the stage numbers, the child that answered, and the
+    /// stop reason. Deliberately a single line with `key=value` fields — it is read by a person with
+    /// `grep turn` and by a test with a regex, and neither should have to parse prose.
+    ///
+    /// `first_token_ms` and `first_text_ms` share a clock (the turn's start), so
+    /// `first_text_ms - (spawn_ms + initialize_ms + session_new_ms)` is the model's own thinking
+    /// time, and `session_new_ms = 0` on a reused session is the saving, stated as a zero rather
+    /// than as a claim.
+    fn log(&self, bot: &binding::BoundBot, outcome: Option<&TurnOutcome>) {
+        let session = if self.session.is_empty() { "-" } else { self.session.as_str() };
+        let millis = |at: Option<Duration>| {
+            match at {
+                Some(at) => at.as_millis().to_string(),
+                // No token: not a zero, which would read as "the model answered instantly".
+                None => "-".to_string(),
+            }
+        };
+        eprintln!(
+            "duned turn bot={} driver={} child={} session_reuse={} spawn_ms={} initialize_ms={} \
+             session_new_ms={} prompt_bytes={} first_token_ms={} first_text_ms={} total_ms={} \
+             stop={} session={session}",
+            bot.bot_id,
+            bot.driver.id,
+            if self.warm { "warm" } else { "cold" },
+            self.session_reuse,
+            self.spawn.as_millis(),
+            self.initialize.as_millis(),
+            self.session_new.as_millis(),
+            self.prompt_bytes,
+            millis(self.first_token),
+            millis(self.first_text),
+            self.started.elapsed().as_millis(),
+            outcome.map(|o| o.stop_reason.as_str()).unwrap_or("failed"),
+        );
+    }
+}
+
 /// One `session/update` as an `update` event: its classification (`kind`), its text **only when it
 /// is the assistant's own words**, its `thought` only when it is the agent's reasoning, and the raw
 /// object for everything else.
@@ -396,6 +510,29 @@ pub fn update_event(session_id: &str, update: &acp::SessionUpdate) -> Value {
         | acp::UpdateClass::Other => {}
     }
     event
+}
+
+/// Mark the turn's first streamed token and its first assistant text, once each.
+///
+/// A thought chunk is the model reasoning, not a reply: it marks `first_token` (the model has begun
+/// talking) but never `first_text` (there are words to draw). Timing the answer by a thought would
+/// report a number the person never saw words for.
+fn note_first_text(timing: &mut TurnTiming, update: &acp::SessionUpdate) {
+    let has_text = update
+        .text()
+        .map(|text| !text.trim().is_empty())
+        .unwrap_or(false);
+    if !has_text {
+        return;
+    }
+    match update.class() {
+        acp::UpdateClass::AssistantText => {
+            timing.note_token();
+            timing.note_text();
+        }
+        acp::UpdateClass::Thought => timing.note_token(),
+        _ => {}
+    }
 }
 
 /// Somebody who can answer a permission request while a turn is in flight.
@@ -483,68 +620,173 @@ pub async fn run_turn_with(
         None => owner_approver.as_ref().map(|a| a as &dyn Approver),
     };
 
-    let host = mcp_host::McpHost::start_with_owner(mcp_host::TokenStore::new(), Arc::clone(&owner))
-        .await
-        .map_err(|e| HarnessError::new("mcp_bind", format!("could not bind 127.0.0.1:0: {e}")))?;
+    let host = Arc::new(
+        mcp_host::McpHost::start_with_owner(mcp_host::TokenStore::new(), Arc::clone(&owner))
+            .await
+            .map_err(|e| HarnessError::new("mcp_bind", format!("could not bind 127.0.0.1:0: {e}")))?,
+    );
 
-    let (program, args) = bot.driver.spawn_argv();
-    let client = match acp::AcpClient::spawn(
-        &program,
-        &args,
-        &bot.driver.home_env(&bot.harness_home),
-        &bot.workspace,
-    ) {
-        Ok(client) => client,
-        Err(e) => {
-            host.shutdown().await;
-            return Err(HarnessError::new(
-                "harness_spawn",
-                format!("{e} — is `{}` installed and on PATH for this user?", bot.driver.program),
-            ));
+    let mut timing = TurnTiming::default();
+    // This turn's owner channel: a warm host may have been pointed at the previous turn's, so it is
+    // re-pointed before anything can ask.
+    host.set_owner(Arc::clone(&owner));
+
+    // A child — and its session — kept warm from this bot's last turn. The pool is keyed by bot and
+    // checked against the driver, so one bot's process can never answer another bot's turn; a child
+    // that died, or whose idle window passed, is refused here and respawned below.
+    let warm = warm::Pool::shared().take(&bot.bot_id, bot.driver.id);
+    // The session this turn may prompt directly. A warm child whose session belongs to another
+    // conversation (a reset happened) offers none: the turn opens a new session in the same child.
+    let offered = warm
+        .as_ref()
+        .and_then(|warm| warm.link.as_ref())
+        .filter(|link| ctx.conversation.is_empty() || link.conversation == ctx.conversation)
+        .map(|link| (link.session.clone(), link.token.clone()));
+    // A warm child whose session belonged to another conversation is prompted on a new session; the
+    // bearer the old session named is retired with it, not left live for an hour.
+    let replaced_token = warm
+        .as_ref()
+        .and_then(|warm| warm.link.as_ref())
+        .filter(|link| !ctx.conversation.is_empty() && link.conversation != ctx.conversation)
+        .map(|link| link.token.clone());
+    let (client, initialized, mcp_host) = match warm {
+        Some(warm) => {
+            // The expensive two steps did not happen this turn: that is the saving, and it is
+            // reported as zero rather than as an immeasurably small number.
+            timing.warm = true;
+            // The host the session was born with is the only one its tools can reach, so it comes
+            // back with the child; a warm child that never got a session still needs one.
+            let host = match warm.link.as_ref() {
+                Some(link) => Arc::clone(&link.host),
+                None => Arc::clone(&host),
+            };
+            (warm.client, warm.initialized, host)
+        }
+        None => {
+            let (program, args) = bot.driver.spawn_argv();
+            let started = Instant::now();
+            let client = match acp::AcpClient::spawn(
+                &program,
+                &args,
+                &bot.driver.home_env(&bot.harness_home),
+                &bot.workspace,
+            ) {
+                Ok(client) => Arc::new(client),
+                Err(e) => {
+                    host.stop();
+                    return Err(HarnessError::new(
+                        "harness_spawn",
+                        format!("{e} — is `{}` installed and on PATH for this user?", bot.driver.program),
+                    ));
+                }
+            };
+            timing.spawn = started.elapsed();
+            let started = Instant::now();
+            match client.initialize(INIT_TIMEOUT).await {
+                Ok(initialized) => {
+                    timing.initialize = started.elapsed();
+                    (client, initialized, Arc::clone(&host))
+                }
+                Err(e) => {
+                    host.stop();
+                    let _ = client.close().await;
+                    return Err(e.into());
+                }
+            }
         }
     };
+    // The host this turn's tools answer on — the fresh one unless the warm child brought its own.
+    let host = mcp_host;
+    host.set_owner(Arc::clone(&owner));
 
+    // Subscribe before `session/new`: an agent may emit an update the moment a session exists, and a
+    // late subscriber loses it. Whatever a warm child left queued belongs to the turn that ended, so
+    // it is drained first — a trailing frame must not be attributed to this turn.
+    let mut events = client.events();
+    while events.try_recv().is_ok() {}
+
+    if let Some(token) = replaced_token {
+        host.store().revoke(&token);
+    }
+    let mut used = LinkUsed::default();
     let result = drive(
         &client,
+        &initialized,
+        &mut events,
         bot,
         prompt,
         attached,
         engine_home,
         ctx,
         &host,
+        offered.as_ref().map(|(session, token)| (session.as_str(), token.as_str())),
+        &mut used,
         emit,
         approver,
+        &mut timing,
     )
     .await;
 
-    // Order matters: `drive` drops the turn token on every exit path (including its own errors), then
-    // the listener closes, then the child gets its signal. A retry arriving mid-shutdown therefore finds
-    // a dead token rather than a live one.
-    host.shutdown().await;
-    // The kill ladder, on every exit path: SIGTERM, 5 s, SIGKILL (`acp::AcpClient::shutdown`). A
-    // cancelled or timed-out turn reaches it through the same line as a finished one, so a wedged
-    // child cannot outlive the turn.
-    let _ = client.shutdown().await;
+    // A child — and the session it holds — is only worth keeping if the turn left it in a state the
+    // next turn can use. A cancelled, timed-out or failed turn may have it wedged mid-prompt or
+    // dead, and "the next send respawns" is the promise.
+    let reusable = result.is_ok() && !ctx.cancel.cancelled() && !client.is_closed() && !used.session.is_empty();
+    let link = warm::SessionLink {
+        host: Arc::clone(&host),
+        token: used.token.clone(),
+        session: used.session.clone(),
+        conversation: ctx.conversation.clone(),
+    };
+    let parked = reusable
+        && warm::Pool::shared().put(
+            warm::Warm::new(
+                bot.bot_id.clone(),
+                bot.driver.id,
+                Arc::clone(&client),
+                initialized.clone(),
+            )
+            .holding(link),
+        );
+    if !parked {
+        // Nothing is kept, so nothing keeps a claim on the host or the bearer: the token is revoked,
+        // the listener closes, and the child takes the kill ladder (SIGTERM, 5 s, SIGKILL). A
+        // cancelled or timed-out turn reaches it through the same line as a finished one.
+        host.store().revoke(&used.token);
+        host.stop();
+        let _ = client.close().await;
+    }
+
+    timing.log(bot, result.as_ref().ok());
     result
 }
 
+/// What one turn's session step ended up using: the id it prompted and the bearer that session's MCP
+/// entry names.
+#[derive(Default)]
+struct LinkUsed {
+    session: String,
+    token: String,
+}
+
 /// The turn proper. Kept separate so `run_turn_with` can clean up whatever happens here.
+#[allow(clippy::too_many_arguments)]
 async fn drive(
     client: &acp::AcpClient,
+    initialized: &acp::InitializeResult,
+    events: &mut tokio::sync::broadcast::Receiver<acp::Event>,
     bot: &binding::BoundBot,
     prompt: &str,
     attached: &[String],
     engine_home: &Path,
     ctx: &TurnContext,
     host: &mcp_host::McpHost,
+    // The live session this turn may prompt, and the bearer its MCP entry names: `(session, token)`.
+    offered: Option<(&str, &str)>,
+    used: &mut LinkUsed,
     emit: &mut (dyn FnMut(Value) + Send),
     approver: Option<&dyn Approver>,
+    timing: &mut TurnTiming,
 ) -> Result<TurnOutcome, HarnessError> {
-    // Subscribe before `session/new`: an agent may emit an update the moment a session exists, and a
-    // late subscriber loses it.
-    let mut events = client.events();
-
-    let initialized = client.initialize(INIT_TIMEOUT).await?;
     if initialized.protocol_version != acp::PROTOCOL_VERSION {
         return Err(HarnessError::new(
             "protocol_version",
@@ -622,12 +864,25 @@ async fn drive(
         // whichever route the images took.
         attachments: plan.granted_paths.clone(),
     };
-    let token = host.store().issue(grant);
+    // The bearer this turn's tools answer with.
+    //
+    // A **reused** session can only talk to the host and bearer it was born with — ACP has no
+    // "update the tools" call — so its token is renewed in place, and the grant it carries becomes
+    // *this* turn's (model, workspace, attachments, issue time). A **new** session gets a fresh one.
+    let (token_value, live) = match offered {
+        Some((session, token)) if host.store().renew(token, grant.clone()) => {
+            (token.to_string(), Some(session.to_string()))
+        }
+        _ => (host.store().issue_value(grant.clone()), None),
+    };
+    // Recorded immediately: a failure before `session/new` still leaves a live bearer behind, and
+    // the caller revokes whatever `used.token` names.
+    used.token = token_value.clone();
     let mcp_servers = json!([{
         "type": "http",
         "name": mcp_host::SERVER_NAME,
         "url": host.url(),
-        "headers": [{"name": "Authorization", "value": token.authorization()}],
+        "headers": [{"name": "Authorization", "value": format!("Bearer {token_value}")}],
     }]);
 
     // The persona goes where the agent will actually read it: ACP only allows `systemPrompt` when the
@@ -644,15 +899,33 @@ async fn drive(
     // slice — the session is new, and the caller's context rows are prepended so the bot can still
     // answer "where were we".
     let loadable = initialized.agent_capabilities.load_session || bot.driver.capabilities.session_load;
-    let resumed = match ctx.resume.as_deref() {
-        Some(id) if loadable && !id.is_empty() => match client
-            .session_load(&bot.workspace, mcp_servers.clone(), id, SESSION_TIMEOUT)
-            .await
-        {
-            Ok(loaded) => Some(loaded.session_id),
-            Err(_) => None, // fall through to a fresh session, with context
+    // A session that is **already live in this child** is prompted as it is: no `session/new`, no
+    // `session/load`, and no re-sent context — the provider keeps its prompt cache and only this
+    // turn's own words travel. That is the saving; everything else about the session step is
+    // unchanged.
+    //
+    // The session step is timed as a whole: `session/load` and `session/new` are the same cost to the
+    // person waiting, and a resume that is refused pays it twice.
+    let session_started = Instant::now();
+    let resumed = match live.as_deref() {
+        Some(id) => {
+            timing.session_reuse = true;
+            Some(id.to_string())
+        }
+        // A fresh child: the caller's resume id is honoured only when the agent advertised
+        // `loadSession` (or the table claims it). An ACP agent that never did answers
+        // `session/load` with a validation error, and a turn lost to that is worse than a
+        // conversation that starts fresh.
+        None => match ctx.resume.as_deref() {
+            Some(id) if loadable && !id.is_empty() => match client
+                .session_load(&bot.workspace, mcp_servers.clone(), id, SESSION_TIMEOUT)
+                .await
+            {
+                Ok(loaded) => Some(loaded.session_id),
+                Err(_) => None, // fall through to a fresh session, with context
+            },
+            _ => None,
         },
-        _ => None,
     };
 
     // What the agent reads, in one order: the persona (when it cannot be a system prompt), the
@@ -702,6 +975,18 @@ async fn drive(
             .session_new(&bot.workspace, mcp_servers, system_prompt, SESSION_TIMEOUT)
             .await?,
     };
+    timing.session_new = session_started.elapsed();
+    timing.session = session_id.clone();
+    // What the model is handed as text: the persona, the injected context and the owner's words.
+    // `prompt_bytes` is the number that explains a cold session's cost — a reuse sends only the last
+    // of those.
+    timing.prompt_bytes = blocks
+        .iter()
+        .filter_map(|block| block.get("text").and_then(Value::as_str))
+        .map(|text| text.len())
+        .sum();
+    used.session = session_id.clone();
+
     // One `session` event per turn: `resumed` says which path produced the id, and `contextChars`
     // is present only when transcript rows were injected into a fresh session.
     let mut session_event = json!({
@@ -815,6 +1100,7 @@ async fn drive(
             event = events.recv() => match event {
                 Ok(acp::Event::Update { session_id, update }) => {
                     updates += 1;
+                    note_first_text(timing, &update);
                     emit(update_event(&session_id, &update));
                 }
                 Ok(acp::Event::Permission { id, request }) => {
@@ -875,7 +1161,9 @@ async fn drive(
         }
     };
 
-    token.end();
+    // No `token.end()` here: whether this turn's bearer survives is `run_turn_with`'s call, because
+    // it is the same question as "is the session kept" — a reused session's MCP entry names this
+    // bearer, and revoking it would leave the agent's tools dead on the next prompt.
     // The agent's reply can be parsed in the same poll as its last `session/update` frames, and
     // `select!` is free to take the reply first — leaving those updates queued and unread. A CLI that
     // prints as it goes loses them silently; a UI that stops at `turn_done` would reload into a
@@ -886,6 +1174,7 @@ async fn drive(
         match event {
             acp::Event::Update { session_id, update } => {
                 updates += 1;
+                note_first_text(timing, &update);
                 emit(update_event(&session_id, &update));
             }
             acp::Event::Permission { id, request } => {
