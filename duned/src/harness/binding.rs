@@ -90,6 +90,14 @@ pub fn valid_bot_id(bot_id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
+/// Whether this bot is *harness-backed*: it carries a `binding.json`. The missing file is the
+/// default binding for `duned harness run` (a CLI command names a bot deliberately), but a *route*
+/// must not silently re-host every bot on a harness — one explicit file is the opt-in, and the
+/// engine path stays the default for everything else.
+pub fn has_binding_file(dune_home: &Path, bot_id: &str) -> bool {
+    valid_bot_id(bot_id) && harness_home(dune_home, bot_id).join(BINDING_FILE).is_file()
+}
+
 /// `$DUNE_HOME/bots/BOTID` — the bot's own directory, whatever harness it runs.
 pub fn bot_root(dune_home: &Path, bot_id: &str) -> PathBuf {
     dune_home.join("bots").join(bot_id)
@@ -98,6 +106,23 @@ pub fn bot_root(dune_home: &Path, bot_id: &str) -> PathBuf {
 /// `$DUNE_HOME/bots/BOTID/harness` — the directory that becomes the harness process's `HOME`.
 pub fn harness_home(dune_home: &Path, bot_id: &str) -> PathBuf {
     bot_root(dune_home, bot_id).join("harness")
+}
+
+/// Every bot that carries a binding file, sorted — the roster of harness-backed bots on this
+/// host, resolved once so the previews route does not stat per lookup.
+pub fn bound_bots(dune_home: &Path) -> Vec<String> {
+    let mut out: Vec<String> = std::fs::read_dir(dune_home.join("bots"))
+        .map(|rd| {
+            rd.flatten()
+                .filter(|entry| entry.path().is_dir())
+                .filter_map(|entry| entry.file_name().into_string().ok())
+                .filter(|name| has_binding_file(dune_home, name))
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort();
+    out.dedup();
+    out
 }
 
 /// Read and validate one bot's binding. A missing file is not an error — it is the default binding —

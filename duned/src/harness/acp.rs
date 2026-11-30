@@ -163,6 +163,17 @@ impl AgentCapabilities {
     }
 }
 
+/// What `session/load` answered. `session_id` is the id later turns address; `modes` is the
+/// agent's declaration of what the loaded session still supports.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SessionLoad {
+    #[serde(default)]
+    pub session_id: String,
+    #[serde(default)]
+    pub modes: Vec<String>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AgentInfo {
@@ -610,6 +621,35 @@ impl AcpClient {
             .and_then(Value::as_str)
             .map(str::to_string)
             .ok_or_else(|| AcpError::Protocol("session/new returned no sessionId".to_string()))
+    }
+
+    /// `session/load` — reopen a session id a *previous* child created. Only sent when
+    /// `initialize` advertised `loadSession`; the reply's own `sessionId` is what later turns
+    /// address, and `modes` records what the agent said it still offers for it.
+    pub async fn session_load(
+        &self,
+        cwd: &Path,
+        mcp_servers: Value,
+        session_id: &str,
+        timeout: Duration,
+    ) -> Result<SessionLoad, AcpError> {
+        let value = self
+            .call(
+                "session/load",
+                json!({
+                    "cwd": cwd.to_string_lossy(),
+                    "mcpServers": mcp_servers,
+                    "sessionId": session_id,
+                }),
+                timeout,
+            )
+            .await?;
+        let parsed: SessionLoad = serde_json::from_value(value)
+            .map_err(|e| AcpError::Protocol(format!("session/load result: {e}")))?;
+        if parsed.session_id.is_empty() {
+            return Err(AcpError::Protocol("session/load returned no sessionId".to_string()));
+        }
+        Ok(parsed)
     }
 
     /// One turn. Resolves with the agent's `stopReason`; updates arrive on [`AcpClient::events`]

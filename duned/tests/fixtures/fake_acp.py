@@ -14,11 +14,17 @@ is ignored.
 """
 
 import json
+import os
 import sys
+import time
 import urllib.error
 import urllib.request
 
 PROTOCOL_VERSION = 1
+
+# The integration tests drive one child three ways: a normal turn (the default), one that answers
+# `session/cancel` (FAKE_ACP_MODE=hang), and one that dies mid-turn (FAKE_ACP_MODE=die).
+MODE = os.environ.get("FAKE_ACP_MODE", "turn").strip().lower()
 
 
 def log(message):
@@ -115,6 +121,34 @@ def handle_prompt(message_id, params, state):
     session_id = params.get("sessionId")
     text = prompt_text(params)
     chunk(session_id, "fake: starting: " + text)
+
+    if MODE == "die":
+        # The worst behaviour a harness can have: a child that stops existing mid-turn. The FIRST
+        # turn dies (a marker in the session's cwd proves it happened); a later turn runs
+        # normally, which is how the route proves "the next send respawns".
+        marker = os.path.join(str(state.get("cwd") or "."), ".died_once")
+        if not os.path.exists(marker):
+            with open(marker, "w") as handle:
+                handle.write("this child died here\n")
+            log("dying mid-turn")
+            os._exit(1)
+
+    if MODE == "hang":
+        # One chunk, then nothing: the turn only ends when `session/cancel` arrives (answered
+        # with the stopReason the protocol requires) or stdin closes.
+        while True:
+            message = read_message()
+            if message is None:
+                log("stdin closed mid-turn")
+                os._exit(1)
+            if message.get("method") == "session/cancel":
+                log("cancelled")
+                send({
+                    "jsonrpc": "2.0",
+                    "id": message_id,
+                    "result": {"stopReason": "cancelled"},
+                })
+                return
 
     # A non-text update, so the gateway has to pass an unmodelled shape through untouched.
     update(
@@ -226,6 +260,7 @@ def main():
         elif method == "session/new":
             params = message.get("params") or {}
             state["mcp"] = params.get("mcpServers") or []
+            state["cwd"] = params.get("cwd")
             state["session"] = "fake-session-1"
             log("session/new cwd=%s mcp=%d" % (params.get("cwd"), len(state["mcp"])))
             send(

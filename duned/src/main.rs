@@ -35,6 +35,7 @@ mod gateway_guard;
 mod office;
 mod genui;
 mod harness;
+mod harness_turn;
 mod history;
 mod host_env;
 mod integrations;
@@ -494,6 +495,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             ),
         )
 
+        .route(
+            "/v1/bots/{profile}/messages",
+            // The turn pipeline: a user message becomes an ACP turn when the bot carries a harness
+            // binding, and is proxied to the engine when it does not. See harness_turn.rs.
+            post(harness_turn::post_message).get(harness_turn::get_messages),
+        )
+        .route(
+            "/v1/bots/{profile}/messages/{turn_id}/cancel",
+            post(harness_turn::cancel_turn),
+        )
+        .route("/v1/bots/{profile}/events", get(harness_turn::events))
+        .route("/v1/bots/{profile}/turn", get(harness_turn::turn_status))
         .route(
             "/v1/bots/{profile}/session",
             // The shared pointer two paired devices agree on. An unknown bot answers 200/null,

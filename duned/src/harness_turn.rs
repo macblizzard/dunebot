@@ -1,0 +1,964 @@
+//! The turn pipeline: a user message on the HTTP surface, an ACP turn on the harness, and the
+//! same conversation the apps already render — history, streaming, unread counts — served from
+//! this daemon's own store, not the engine's SQLite.
+//!
+//! Three facts shape this file:
+//!
+//! * **The binding is the opt-in.** A bot runs on the harness only when it carries
+//!   `$DUNE_HOME/bots/BOTID/harness/binding.json` (`binding::has_binding_file`). A bot without one
+//!   keeps the engine path byte for byte: its `prompt.submit` is proxied to the engine exactly as
+//!   the relay would deliver it, so `POST …/messages` can never change what an engine bot does.
+//! * **The store is the transcript.** The harness child holds no database, so every row — the
+//!   user's words, the assistant's own words — is written to `bridge.db`
+//!   (`store::harness_messages`). History, paging, previews and unread counts read that table, so
+//!   a harness bot's conversation survives an engine swap and never touches the engine at all.
+//! * **The event names are the contract.** A client reads `message.start`, `message.delta`,
+//!   `tool.update`, `approval`, `message.done`, `cancel`, `error` and `turn.idle` on the SSE
+//!   stream (`GET /v1/bots/{bot}/events`) — one name per thing the app already reacts to, nothing
+//!   invented per turn.
+//!
+//! ## Turn lifecycle
+//!
+//! ```text
+//! POST /v1/bots/{bot}/messages {"text": …}
+//!   │ validate (422) · disabled bot (409) · running turn (409 turn_running)
+//!   ├─ engine bot   → prompt.submit proxied to the engine, reply returned (status/…)
+//!   └─ harness bot  → 202 {bot, turn_id, session_id, status:"accepted"}
+//!       (spawned task)
+//!       binding::load → model merged into the driver's config
+//!       transcript session id minted / resumed  (see "Session continuity")
+//!       user row persisted · assistant row opened (id known while deltas stream)
+//!       harness::run_turn_with — persona prepended, context injected when the session is new
+//!         update → message.delta / tool.update / approval
+//!       assistant row closed · message.done | error
+//!       bot removed from the running table → the next send respawns
+//! ```
+//!
+//! ## Session continuity (the documented choice)
+//!
+//! When the driver advertises `loadSession`, the last turn's ACP session id is stored per bot and
+//! offered to `session/load`; the agent's reply decides, and a load that is refused falls back to
+//! a fresh session rather than losing the turn. When it does not — opencode today — every turn is
+//! a new child and a new session, so the transcript is grouped under **one stable id per bot**
+//! (`harness-<bot>`) and the newest [`harness::CONTEXT_MESSAGES`] rows are injected ahead of the
+//! user's text. The choice is visible in the stream: the `session` event carries
+//! `resumed: true|false` and, when context was injected, `contextChars`.
+//!
+//! Persona and context travel in the prompt and are never written as transcript rows: a
+//! `harness_messages` row holds either the user's actual words or the assistant's actual words, so
+//! the conversation the apps draw never shows a fake user message carrying instructions.
+//!
+//! ## Controls
+//!
+//! * one turn per bot: the running table answers `409 turn_running` for a second send;
+//! * `POST /v1/bots/{bot}/messages/{turn_id}/cancel` → `session/cancel`, then the kill ladder
+//!   (SIGTERM, 5 s, SIGKILL) if the agent does not settle in [`harness::CANCEL_GRACE`];
+//! * a whole-turn ceiling (the `DUNE_HARNESS_TURN_TIMEOUT` knob, plus the init/session steps)
+//!   ends a wedged turn with an `error` event and an idle bot;
+//! * a child that dies mid-turn surfaces as `error` (`harness_closed`), the partial text stays in
+//!   the transcript, the bot goes idle, and the next send spawns a fresh child.
+
+use crate::harness::{self, binding};
+use crate::routes::{require_device, AppState, PROXY_HEADERS};
+use crate::store::HarnessRow;
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
+use axum::response::Response;
+use axum::Json;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::convert::Infallible;
+use std::net::SocketAddr;
+use std::sync::{Arc, OnceLock};
+
+/// The transcript session a harness bot's turns group under when the driver cannot resume one:
+/// one stable id per bot, so previews, history and the app's read marks stay meaningful.
+pub fn transcript_session(bot: &str) -> String {
+    format!("harness-{bot}")
+}
+
+/// `^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$` — the bot key every other route accepts.
+fn valid_bot(bot: &str) -> bool {
+    let bytes = bot.as_bytes();
+    match bytes.first() {
+        Some(first) if first.is_ascii_alphanumeric() => {}
+        _ => return false,
+    }
+    bytes.len() <= 64
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-'))
+}
+
+fn bad(status: StatusCode, msg: impl Into<String>) -> (StatusCode, Json<Value>) {
+    (status, Json(json!({ "detail": msg.into() })))
+}
+
+fn refused(status: StatusCode, error: &str, msg: impl Into<String>) -> (StatusCode, Json<Value>) {
+    (status, Json(json!({ "error": error, "detail": msg.into() })))
+}
+
+/// The credential the pet's `ask` route already accepts: loopback, **or** a paired device. Through
+/// `tailscale serve` every request is proxied, so loopback alone would leave the apps unable to
+/// send a message at all — and no credential would leave it open to the network.
+fn require_loopback_or_device(
+    st: &AppState,
+    peer: &SocketAddr,
+    headers: &HeaderMap,
+) -> Result<(), (StatusCode, Json<Value>)> {
+    let proxied = PROXY_HEADERS.iter().any(|name| headers.contains_key(*name));
+    if !proxied && peer.ip().is_loopback() {
+        return Ok(());
+    }
+    match require_device(st, headers) {
+        Ok(_) => Ok(()),
+        // Same answer as an unknown route: nothing here is advertised to a caller without a ticket.
+        Err(_) => Err(bad(StatusCode::NOT_FOUND, "not found")),
+    }
+}
+
+fn unix_now() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0)
+}
+
+/// A bot is disabled exactly as the bot-to-bot route treats it: its schedules are paused, and a
+/// message must not be the way around that.
+fn disabled(st: &AppState, bot: &str) -> bool {
+    st.store
+        .doc_or("bots_disabled", json!({ "disabled": [] }))
+        .get("disabled")
+        .and_then(|v| v.as_array())
+        .map(|list| list.iter().any(|v| v.as_str() == Some(bot)))
+        .unwrap_or(false)
+}
+
+// ---------------------------------------------------------------------------------------------
+// The hub: one running turn per bot, and the event fan-out
+// ---------------------------------------------------------------------------------------------
+
+/// One turn in flight.
+struct RunningTurn {
+    cancel: harness::CancelFlag,
+    turn_id: String,
+    started: f64,
+}
+
+/// The per-bot turn table and event fan-out. Process-global because the routes are stateless and
+/// the hub outlives any single request; a restart is the only reset, which is honest — every turn
+/// dies with the process that spawned it.
+pub struct TurnHub {
+    running: std::sync::Mutex<HashMap<String, RunningTurn>>,
+    senders: std::sync::Mutex<HashMap<String, tokio::sync::broadcast::Sender<String>>>,
+}
+
+impl TurnHub {
+    fn new() -> Self {
+        Self {
+            running: std::sync::Mutex::new(HashMap::new()),
+            senders: std::sync::Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Claim the bot's turn slot. `None` means a turn is already running — the caller answers 409.
+    fn claim(&self, bot: &str, turn_id: &str) -> Option<harness::CancelFlag> {
+        let mut running = self.running.lock().ok()?;
+        if running.contains_key(bot) {
+            return None;
+        }
+        let cancel = harness::CancelFlag::default();
+        running.insert(
+            bot.to_string(),
+            RunningTurn {
+                cancel: cancel.clone(),
+                turn_id: turn_id.to_string(),
+                started: unix_now(),
+            },
+        );
+        Some(cancel)
+    }
+
+    /// The bot is idle again. Dropping the entry is what makes "the next send respawns" true.
+    fn release(&self, bot: &str) {
+        if let Ok(mut running) = self.running.lock() {
+            running.remove(bot);
+        }
+    }
+
+    fn running_turn(&self, bot: &str) -> Option<(String, harness::CancelFlag, f64)> {
+        let running = self.running.lock().ok()?;
+        running.get(bot).map(|t| (t.turn_id.clone(), t.cancel.clone(), t.started))
+    }
+
+    /// Every subscriber — and the sender — for one bot's event stream.
+    fn channel(&self, bot: &str) -> tokio::sync::broadcast::Sender<String> {
+        let mut senders = self.senders.lock().unwrap();
+        senders
+            .entry(bot.to_string())
+            .or_insert_with(|| tokio::sync::broadcast::channel(1024).0)
+            .clone()
+    }
+
+    /// Publish one named event with its payload to every open stream for this bot.
+    fn publish(&self, bot: &str, name: &str, payload: &Value) {
+        let line = format!("{name}\n{payload}");
+        let _ = self.channel(bot).send(line);
+    }
+}
+
+fn hub() -> &'static TurnHub {
+    static HUB: OnceLock<TurnHub> = OnceLock::new();
+    HUB.get_or_init(TurnHub::new)
+}
+
+// ---------------------------------------------------------------------------------------------
+// The turn runner (spawned task)
+// ---------------------------------------------------------------------------------------------
+
+/// Everything one spawned turn needs; owned by the task, nothing borrowed.
+struct TurnInput {
+    bot: String,
+    turn_id: String,
+    text: String,
+    cancel: harness::CancelFlag,
+}
+
+/// Run one harness turn to the end (success, cancel, timeout or a dead child) and leave the store
+/// and the stream in the state the contract promises. Errors never bubble: the event is the answer.
+async fn drive_turn(st: Arc<AppState>, input: TurnInput) {
+    let bot = input.bot.clone();
+    let turn_id = input.turn_id.clone();
+    hub().publish(
+        &bot,
+        "message.start",
+        &json!({"bot": bot, "turn_id": turn_id}),
+    );
+
+    let bound = match binding::load(&st.home, &bot) {
+        Ok(bound) => bound,
+        Err(e) => {
+            fail(&bot, &turn_id, e.code, &e.message);
+            hub().release(&bot);
+            return;
+        }
+    };
+
+    // The transcript session: the stored ACP id when this driver can load one, otherwise the
+    // bot's own stable bucket (see the module comment on the choice).
+    let loadable = bound.driver.capabilities.session_load;
+    let stored_session = st
+        .store
+        .doc_or(&harness_session_key(&bot), json!({}))
+        .get("session_id")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let resume_candidate = stored_session.clone();
+    let session = if loadable && !stored_session.is_empty() {
+        stored_session
+    } else {
+        transcript_session(&bot)
+    };
+
+    // The user's row first: it is what the transcript shows even if the turn never answers.
+    st.store
+        .append_harness_message(&bot, &session, &turn_id, "user", &input.text);
+
+    // The assistant row is opened now so its id rides every delta; the words arrive at the end
+    // (or the partial words, when the turn dies).
+    let assistant_id = st
+        .store
+        .append_harness_message(&bot, &session, &turn_id, "assistant", "");
+
+    // The context a fresh session is injected with: the newest rows, oldest first, labelled so the
+    // bot can tell who said what. Not persisted — the rows it came from are the transcript.
+    let recent = st.store.harness_recent(&bot, harness::CONTEXT_MESSAGES);
+    let mut context = String::new();
+    if loadable {
+        // A loaded session carries its own history; injecting ours would double it.
+    } else if !recent.is_empty() {
+        context.push_str(
+            "Earlier conversation (context only — those turns are already answered):\n",
+        );
+        for row in &recent {
+            let who = if row.role == "assistant" { "Assistant" } else { "User" };
+            context.push_str(&format!("{who}: {}\n", row.content.trim()));
+        }
+    }
+
+    // Deltas, tools and approvals stream through here; the words accumulate for the final write.
+    let words = Arc::new(std::sync::Mutex::new(String::new()));
+    let publisher_words = Arc::clone(&words);
+    let emit_bot = bot.clone();
+    let emit_turn = turn_id.clone();
+    let emit_session = session.clone();
+    let mut emit = move |event: Value| {
+        let kind = event.get("type").and_then(Value::as_str).unwrap_or("");
+        match kind {
+            "update" => {
+                let text = event.get("text").and_then(Value::as_str).unwrap_or("");
+                if !text.is_empty() {
+                    if let Ok(mut words) = publisher_words.lock() {
+                        words.push_str(text);
+                    }
+                    hub().publish(
+                        &emit_bot,
+                        "message.delta",
+                        &json!({
+                            "bot": emit_bot, "turn_id": emit_turn,
+                            "session_id": emit_session, "text": text,
+                        }),
+                    );
+                    return;
+                }
+                let raw = event.get("update");
+                let session_update = raw
+                    .and_then(|r| r.get("sessionUpdate"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                if !session_update.starts_with("tool_call") {
+                    return;
+                }
+                hub().publish(
+                    &emit_bot,
+                    "tool.update",
+                    &json!({
+                        "bot": emit_bot, "turn_id": emit_turn,
+                        "tool_call_id": raw.and_then(|r| r.get("toolCallId")).and_then(Value::as_str).unwrap_or(""),
+                        "title": raw.and_then(|r| r.get("title")).and_then(Value::as_str).unwrap_or(""),
+                        "kind": raw.and_then(|r| r.get("kind")).and_then(Value::as_str).unwrap_or(""),
+                        "status": raw.and_then(|r| r.get("status")).and_then(Value::as_str).unwrap_or(""),
+                    }),
+                );
+            }
+            "permission" => {
+                hub().publish(
+                    &emit_bot,
+                    "approval",
+                    &json!({
+                        "bot": emit_bot, "turn_id": emit_turn,
+                        "tool_call_id": event.get("toolCallId").and_then(Value::as_str).unwrap_or(""),
+                        "title": event.get("title").and_then(Value::as_str).unwrap_or(""),
+                        "kind": event.get("kind").and_then(Value::as_str).unwrap_or(""),
+                        "decision": event.get("decision").cloned().unwrap_or(Value::Null),
+                    }),
+                );
+            }
+            "cancel" => {
+                hub().publish(
+                    &emit_bot,
+                    "cancel",
+                    &json!({"bot": emit_bot, "turn_id": emit_turn, "reason": "requested"}),
+                );
+            }
+            "agent_closed" => {
+                hub().publish(
+                    &emit_bot,
+                    "error",
+                    &json!({
+                        "bot": emit_bot, "turn_id": emit_turn,
+                        "code": "harness_closed",
+                        "message": "the harness closed while the turn was in flight",
+                    }),
+                );
+            }
+            _ => {}
+        }
+    };
+
+    // The ceiling: the prompt clock the harness already keeps, plus the init/session steps before
+    // it, under one hard deadline. A wedged child therefore always ends in an error event.
+    let ceiling = harness::turn_timeout();
+    let ctx = harness::TurnContext {
+        context,
+        resume: loadable
+            .then_some(resume_candidate)
+            .filter(|s| !s.is_empty()),
+        cancel: input.cancel.clone(),
+        hard_deadline: Some(ceiling + harness::INIT_TIMEOUT + harness::SESSION_TIMEOUT),
+    };
+
+    let prompt = input.text.clone();
+    let outcome = harness::run_turn_with(&bound, &prompt, &ctx, &mut emit).await;
+
+    match outcome {
+        Ok(outcome) => {
+            let text = words.lock().map(|w| w.clone()).unwrap_or_default();
+            st.store.finish_harness_message(&bot, assistant_id, &text);
+            // Only a load-capable driver keeps a resumable id across processes; the rest are
+            // recorded for the record (`session` events), not for continuity.
+            if loadable {
+                st.store.set_doc(
+                    &harness_session_key(&bot),
+                    &json!({"session_id": outcome.session_id, "driver": bound.driver.id}),
+                );
+            }
+            hub().publish(
+                &bot,
+                "message.done",
+                &json!({
+                    "bot": bot, "turn_id": turn_id, "session_id": session,
+                    "message_id": assistant_id, "text": text,
+                    "stop_reason": outcome.stop_reason,
+                    "updates": outcome.updates,
+                    "permission_requests": outcome.permission_requests,
+                }),
+            );
+            hub().publish(&bot, "turn.idle", &json!({"bot": bot, "turn_id": turn_id}));
+        }
+        Err(error) => {
+            // The partial words stay: a turn that died mid-answer still shows what it said.
+            let text = words.lock().map(|w| w.clone()).unwrap_or_default();
+            if text.is_empty() {
+                st.store.remove_harness_message(&bot, assistant_id);
+            } else {
+                st.store.finish_harness_message(&bot, assistant_id, &text);
+            }
+            fail(&bot, &turn_id, error.code, &error.message);
+        }
+    }
+    hub().release(&bot);
+}
+
+fn fail(bot: &str, turn_id: &str, code: &str, message: &str) {
+    hub().publish(
+        bot,
+        "error",
+        &json!({"bot": bot, "turn_id": turn_id, "code": code, "message": message}),
+    );
+    hub().publish(bot, "turn.idle", &json!({"bot": bot, "turn_id": turn_id}));
+}
+
+fn harness_session_key(bot: &str) -> String {
+    format!("harness_session_{bot}")
+}
+
+// ---------------------------------------------------------------------------------------------
+// The routes
+// ---------------------------------------------------------------------------------------------
+
+/// `POST /v1/bots/{bot}/messages` — send the bot a user message.
+///
+/// The body is the shape the apps already send on `prompt.submit`: `{"text": …}`, with an optional
+/// `session_id` the engine path resumes. The answer names what to watch:
+/// `{"bot", "turn_id", "session_id", "status"}` — `status` is `"accepted"` on the harness path
+/// (the events stream carries the rest) and the engine's own `status` when proxied.
+pub async fn post_message(
+    State(st): State<Arc<AppState>>,
+    axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Path(bot): Path<String>,
+    body: axum::body::Bytes,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    if let Err(fail) = require_loopback_or_device(&st, &peer, &headers) {
+        return Err(fail);
+    }
+    if !valid_bot(&bot) {
+        return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "invalid bot"));
+    }
+    if disabled(&st, &bot) {
+        return Err(bad(StatusCode::CONFLICT, format!("{bot} is disabled")));
+    }
+    let value: Value = serde_json::from_slice(&body)
+        .map_err(|_| bad(StatusCode::UNPROCESSABLE_ENTITY, "body must be a JSON object"))?;
+    if !value.is_object() {
+        return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "body must be a JSON object"));
+    }
+    let text = match value.get("text").and_then(Value::as_str) {
+        Some(text) if !text.trim().is_empty() => text.trim().to_string(),
+        _ => return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "text is required")),
+    };
+    if text.chars().count() > 32_000 {
+        return Err(bad(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "text longer than 32000 characters",
+        ));
+    }
+
+    if !binding::has_binding_file(&st.home, &bot) {
+        return engine_path(&st, &bot, &text, value.get("session_id")).await;
+    }
+
+    let turn_id = format!("turn-{}", crate::auth::random_token(12));
+    let Some(cancel) = hub().claim(&bot, &turn_id) else {
+        return Err(refused(
+            StatusCode::CONFLICT,
+            "turn_running",
+            format!("{bot} is already answering a turn — wait for it, or cancel it"),
+        ));
+    };
+
+    tokio::spawn(drive_turn(
+        Arc::clone(&st),
+        TurnInput {
+            bot: bot.clone(),
+            turn_id: turn_id.clone(),
+            text,
+            cancel,
+        },
+    ));
+
+    Ok(Json(json!({
+        "bot": bot,
+        "turn_id": turn_id,
+        "session_id": transcript_session(&bot),
+        "status": "accepted",
+        "events": format!("/v1/bots/{bot}/events"),
+    })))
+}
+
+/// The unchanged engine path: `prompt.submit` proxied to the engine, the reply returned as-is with
+/// the bot's own stored session id attached. An engine that did not answer is a 503; one that
+/// refused the submit is a 502.
+async fn engine_path(
+    st: &AppState,
+    bot: &str,
+    text: &str,
+    session_id: Option<&Value>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let stored = match session_id.and_then(Value::as_str).filter(|s| !s.is_empty()) {
+        Some(explicit) => explicit.to_string(),
+        None => st.store.get_bot_session(bot).ok_or_else(|| {
+            bad(
+                StatusCode::CONFLICT,
+                format!("{bot} has no conversation yet: open it in the app once, then send"),
+            )
+        })?,
+    };
+    let result = crate::engine_client::rpc_strict(
+        &st.engine_ws,
+        st.engine_token(),
+        "prompt.submit",
+        json!({"session_id": stored, "text": text, "queued": false}),
+    )
+    .await
+    .map_err(|e| {
+        if e.code.is_none() {
+            refused(StatusCode::SERVICE_UNAVAILABLE, "engine_unavailable", e.message)
+        } else {
+            refused(StatusCode::BAD_GATEWAY, "engine_refused", e.message)
+        }
+    })?;
+    let status = result.get("status").and_then(Value::as_str).unwrap_or("").to_string();
+    Ok(Json(json!({
+        "bot": bot,
+        "session_id": stored,
+        "turn_id": Value::Null,
+        "status": status,
+    })))
+}
+
+/// `POST /v1/bots/{bot}/messages/{turn_id}/cancel` — end the running turn.
+///
+/// Stage one is ACP's own `session/cancel`; if the agent does not answer the in-flight prompt
+/// within [`harness::CANCEL_GRACE`], the kill ladder (SIGTERM → 5 s → SIGKILL) closes it.
+/// Cancelling a bot that is not answering is a 404, not a fiction of success.
+pub async fn cancel_turn(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((bot, turn_id)): Path<(String, String)>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    require_device(&st, &headers)?;
+    if !binding::has_binding_file(&st.home, &bot) {
+        return Err(bad(StatusCode::NOT_FOUND, "not found"));
+    }
+    let Some((running_id, cancel, _)) = hub().running_turn(&bot) else {
+        return Err(bad(StatusCode::NOT_FOUND, "no running turn"));
+    };
+    if running_id != turn_id {
+        return Err(bad(StatusCode::CONFLICT, "that is not the running turn"));
+    }
+    cancel.trigger();
+    hub().publish(&bot, "cancel", &json!({"bot": bot, "turn_id": turn_id, "reason": "requested"}));
+    Ok(Json(json!({"bot": bot, "turn_id": turn_id, "cancelled": true})))
+}
+
+/// `GET /v1/bots/{bot}/messages` — the harness bot's transcript, paged.
+///
+/// The same three names a `session.history` reply carries (`messages`, `cursor`, `total`), so a
+/// client that pages one can page the other; `cursor` is the oldest id on the page, or `null` when
+/// the page reaches the beginning.
+#[derive(Deserialize)]
+pub struct PageQuery {
+    #[serde(default)]
+    pub before: Option<i64>,
+    #[serde(default)]
+    pub limit: Option<i64>,
+}
+
+pub async fn get_messages(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(bot): Path<String>,
+    Query(page): Query<PageQuery>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    require_device(&st, &headers)?;
+    if !valid_bot(&bot) {
+        return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "invalid bot"));
+    }
+    if !binding::has_binding_file(&st.home, &bot) {
+        return Err(bad(
+            StatusCode::NOT_FOUND,
+            "that bot runs on the engine; its history is `session.history` over the socket",
+        ));
+    }
+    let limit = page.limit.unwrap_or(50).clamp(1, 200);
+    let rows: Vec<HarnessRow> = st.store.harness_page(&bot, page.before, limit);
+    let cursor = rows.first().map(|r| r.id);
+    let messages: Vec<Value> = rows
+        .into_iter()
+        .map(|r| {
+            json!({
+                "id": r.id, "role": r.role, "text": r.content,
+                "at": r.timestamp, "session_id": r.session_id, "turn_id": r.turn_id,
+            })
+        })
+        .collect();
+    Ok(Json(json!({
+        "bot": bot,
+        "session_id": transcript_session(&bot),
+        "total": st.store.harness_total(&bot),
+        "cursor": cursor,
+        "messages": messages,
+    })))
+}
+
+/// `GET /v1/bots/{bot}/events` — the turn stream.
+///
+/// Server-sent events, one `event:` name per contract line: `message.start`, `message.delta`,
+/// `tool.update`, `approval`, `message.done`, `cancel`, `error`, `turn.idle`. Subscribing before
+/// sending is not required: events published while nobody is subscribed are dropped, and the
+/// transcript (`GET …/messages`) is the durable copy.
+pub async fn events(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(bot): Path<String>,
+) -> Result<Response, (StatusCode, Json<Value>)> {
+    require_device(&st, &headers)?;
+    if !valid_bot(&bot) {
+        return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "invalid bot"));
+    }
+    let receiver = hub().channel(&bot).subscribe();
+    let stream = event_stream(receiver);
+    Ok(axum::response::IntoResponse::into_response(
+        Sse::new(stream).keep_alive(KeepAlive::default()),
+    ))
+}
+
+/// Map the broadcast receiver (a sync `recv`) onto the async stream SSE wants. A lagged
+/// subscriber keeps its place; a closed channel ends the stream, and the client re-subscribes,
+/// exactly like it re-resumes a socket.
+fn event_stream(
+    mut receiver: tokio::sync::broadcast::Receiver<String>,
+) -> futures_util::stream::BoxStream<'static, Result<SseEvent, Infallible>> {
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Result<SseEvent, Infallible>>();
+    tokio::spawn(async move {
+        loop {
+            match receiver.recv().await {
+                Ok(line) => {
+                    let Some((name, payload)) = line.split_once('\n') else {
+                        continue;
+                    };
+                    let event =
+                        SseEvent::default().event(name.to_string()).data(payload.to_string());
+                    if tx.send(Ok(event)).is_err() {
+                        return;
+                    }
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+            }
+        }
+    });
+    tokio_stream_from(rx)
+}
+
+/// Bridge an unbounded channel into a boxed stream (no `tokio-stream` dependency: `futures_util`
+/// is already here).
+fn tokio_stream_from(
+    mut rx: tokio::sync::mpsc::UnboundedReceiver<Result<SseEvent, Infallible>>,
+) -> futures_util::stream::BoxStream<'static, Result<SseEvent, Infallible>> {
+    use futures_util::stream::StreamExt as _;
+    futures_util::stream::poll_fn(move |cx| match rx.poll_recv(cx) {
+        std::task::Poll::Ready(Some(item)) => std::task::Poll::Ready(Some(item)),
+        std::task::Poll::Ready(None) => std::task::Poll::Ready(None),
+        std::task::Poll::Pending => std::task::Poll::Pending,
+    })
+    .boxed()
+}
+
+/// `GET /v1/bots/{bot}/turn` — whether a turn is running, and which. The heartbeat a client can
+/// poll instead of holding an SSE socket.
+#[derive(Serialize)]
+pub struct TurnStatus {
+    pub bot: String,
+    pub turn_id: Option<String>,
+    pub running: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub started_at: Option<f64>,
+}
+
+pub async fn turn_status(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(bot): Path<String>,
+) -> Result<Json<TurnStatus>, (StatusCode, Json<Value>)> {
+    require_device(&st, &headers)?;
+    if !valid_bot(&bot) {
+        return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "invalid bot"));
+    }
+    if !binding::has_binding_file(&st.home, &bot) {
+        return Err(bad(StatusCode::NOT_FOUND, "not found"));
+    }
+    let running = hub().running_turn(&bot);
+    Ok(Json(TurnStatus {
+        bot,
+        turn_id: running.as_ref().map(|(id, _, _)| id.clone()),
+        running: running.is_some(),
+        started_at: running.map(|(_, _, started)| started),
+    }))
+}
+
+/// The hub, exposed for the integration test that must watch a turn end before it asserts.
+#[cfg(test)]
+pub(crate) fn test_hub() -> &'static TurnHub {
+    hub()
+}
+
+/// Test seam: clear every running turn. A test that cancelled or timed out a turn must leave the
+/// hub clean for the next one.
+#[cfg(test)]
+pub(crate) fn reset_for_tests() {
+    if let Ok(mut running) = hub().running.lock() {
+        running.clear();
+    }
+}
+
+/// Test seam: read one bot's last published event, without holding a socket.
+#[cfg(test)]
+pub(crate) fn subscribe_for_tests(bot: &str) -> tokio::sync::broadcast::Receiver<String> {
+    hub().channel(bot).subscribe()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::auth::{RateLimiter, Tickets};
+    use crate::display::DisplayHub;
+    use crate::pairing::Pairing;
+    use crate::test_support::scratch;
+    use std::path::{Path, PathBuf};
+
+    fn state_on(dir: &Path) -> Arc<AppState> {
+        Arc::new(AppState {
+            store: crate::store::Store::open(&dir.join("bridge.db")).unwrap(),
+            pairing: Pairing::new(600.0),
+            tickets: Tickets::new(30.0, 300.0),
+            limiter: RateLimiter::new(30, 60.0),
+            salt: "test-salt".to_string(),
+            public_host: "localhost".to_string(),
+            engine_ws: "ws://127.0.0.1:1/api/ws".to_string(),
+            engine_token_file: dir.join("engine.token"),
+            engine_auth: crate::engine_auth::EngineAuth::Required,
+            engine_home: dir.join("engine"),
+            local_computers: Default::default(),
+            browsers: Default::default(),
+            display: DisplayHub::spawn(
+                "ws://127.0.0.1:1/api/ws".to_string(),
+                Some(dir.join("engine.token")),
+            ),
+            relay_sockets: Default::default(),
+            reactions: crate::reactions::Registry::in_dir(dir),
+            home: dir.to_path_buf(),
+            attachments_dir: dir.join("attachments"),
+            local_token: Arc::new(crate::local_token::LocalToken::from_value(
+                "test-local-token",
+                dir.join("local.token"),
+            )),
+            audit: Arc::new(crate::audit::AuditLog::in_dir(dir)),
+        })
+    }
+
+    fn binding_for(home: &Path, bot: &str, json: &str) {
+        let dir = crate::harness::binding::harness_home(home, bot);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(crate::harness::binding::BINDING_FILE), json).unwrap();
+    }
+
+    // ---- the lock -------------------------------------------------------------------------------
+
+    #[test]
+    fn one_turn_per_bot_and_the_slot_back_when_it_ends() {
+        let hub = TurnHub::new();
+        assert!(hub.claim("aria", "t1").is_some());
+        let (running_id, _, _) = hub.running_turn("aria").expect("running");
+        assert_eq!(running_id, "t1");
+        assert!(hub.claim("aria", "t2").is_none(), "the second send is refused");
+        assert!(hub.claim("bruno", "t2").is_some(), "another bot has its own slot");
+        hub.release("aria");
+        assert!(hub.claim("aria", "t3").is_some(), "the next send respawns");
+    }
+
+    #[test]
+    fn cancel_reaches_the_running_turn_by_id_and_only_by_id() {
+        let hub = TurnHub::new();
+        let cancel = hub.claim("aria", "t1").unwrap();
+        assert!(!cancel.cancelled());
+        let (running_id, cancel_of_running, _) = hub.running_turn("aria").unwrap();
+        assert_eq!(running_id, "t1");
+        cancel_of_running.trigger();
+        assert!(cancel.cancelled(), "the trigger lands on the turn's own flag");
+    }
+
+    // ---- events ---------------------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn published_events_reach_a_subscriber_with_their_name() {
+        let hub = TurnHub::new();
+        let mut rx = hub.channel("aria").subscribe();
+        hub.publish("aria", "message.delta", &json!({"bot": "aria", "text": "hi"}));
+        let line = rx.recv().await.expect("the event");
+        let (name, payload) = line.split_once('\n').expect("the wire shape");
+        assert_eq!(name, "message.delta");
+        assert_eq!(payload, r#"{"bot":"aria","text":"hi"}"#);
+    }
+
+    #[tokio::test]
+    async fn events_are_per_bot() {
+        let hub = TurnHub::new();
+        let mut rx = hub.channel("bruno").subscribe();
+        hub.publish("aria", "message.done", &json!({}));
+        rx.try_recv().expect_err("another bot's events are not this bot's");
+    }
+
+    // ---- the store side -------------------------------------------------------------------------
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_transcript_rows_survive_and_page_and_count() {
+        let dir = scratch("harness-store");
+        let st = state_on(&dir);
+        let first = st.store.append_harness_message("aria", "s1", "t1", "user", "first ask");
+        let second = st.store.append_harness_message("aria", "s1", "t1", "assistant", "first answer");
+        st.store.append_harness_message("aria", "s1", "t2", "user", "second ask");
+        let fourth = st.store.append_harness_message("aria", "s1", "t2", "assistant", "second answer");
+
+        let page = st.store.harness_page("aria", None, 50);
+        assert_eq!(page.len(), 4);
+        assert_eq!(page[0].id, first, "oldest first");
+        assert_eq!(page[3].id, fourth);
+
+        let older = st.store.harness_page("aria", Some(fourth), 50);
+        assert_eq!(older.len(), 3);
+        assert_eq!(older[2].id, second, "the cursor cuts the page");
+
+        assert_eq!(st.store.harness_total("aria"), 4);
+        assert_eq!(st.store.harness_total("bruno"), 0);
+
+        // The unread count is the assistant's turns only, after the mark.
+        let recent = st.store.harness_recent("aria", 2);
+        assert_eq!(recent.len(), 2);
+        assert_eq!(recent[0].role, "user", "oldest first, for context injection");
+
+        // The preview is the newest conversation row.
+        let preview = st.store.harness_preview("aria").expect("a row");
+        assert_eq!(preview.id, fourth);
+        assert_eq!(preview.role, "assistant");
+
+        // An opened-but-empty assistant row is taken back out.
+        let empty = st.store.append_harness_message("aria", "s1", "t3", "assistant", "");
+        st.store.remove_harness_message("aria", empty);
+        assert_eq!(st.store.harness_total("aria"), 4);
+
+        // And the finished write lands on the row that was opened empty.
+        let opened = st.store.append_harness_message("aria", "s1", "t4", "assistant", "");
+        st.store.finish_harness_message("aria", opened, "late answer");
+        assert_eq!(st.store.harness_preview("aria").unwrap().content, "late answer");
+        st.store.remove_harness_message("aria", opened); // no longer empty: kept
+        assert_eq!(st.store.harness_total("aria"), 5);
+    }
+
+    #[tokio::test]
+    async fn unread_counts_assistant_turns_after_the_mark_only() {
+        let dir = scratch("harness-unread");
+        let st = state_on(&dir);
+        st.store.append_harness_message("aria", "s1", "t1", "user", "hi");
+        st.store.append_harness_message("aria", "s1", "t1", "assistant", "hello");
+        assert_eq!(st.store.harness_unread("aria", 0.0), 0, "no mark, no badge");
+        assert_eq!(st.store.harness_unread("aria", unix_now() + 100.0), 0, "future mark");
+        assert_eq!(st.store.harness_unread("aria", unix_now() - 100.0), 1);
+    }
+
+    // ---- the shapes ------------------------------------------------------------------------------
+
+    #[test]
+    fn the_transcript_session_is_one_stable_bucket_per_bot() {
+        assert_eq!(transcript_session("aria"), "harness-aria");
+        assert_eq!(transcript_session("aria"), transcript_session("aria"));
+    }
+
+    #[test]
+    fn a_bot_key_is_strict() {
+        for good in ["aria", "bot-2", "bot_2", "A1"] {
+            assert!(valid_bot(good), "{good}");
+        }
+        for bad in ["../ops", "", "-ops", "a b", "a/b"] {
+            assert!(!valid_bot(bad), "{bad:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_disabled_bot_is_refused_before_any_turn() {
+        let dir = scratch("harness-disabled");
+        let st = state_on(&dir);
+        st.store.set_doc("bots_disabled", &json!({"disabled": ["aria"]}));
+        assert!(disabled(&st, "aria"));
+        assert!(!disabled(&st, "bruno"));
+    }
+
+    #[tokio::test]
+    async fn the_binding_is_the_opt_in() {
+        let dir = scratch("harness-optin");
+        let st = state_on(&dir);
+        assert!(
+            !crate::harness::binding::has_binding_file(&st.home, "aria"),
+            "no binding file, no harness"
+        );
+        binding_for(&st.home, "aria", r#"{"harness":"opencode"}"#);
+        assert!(crate::harness::binding::has_binding_file(&st.home, "aria"));
+        assert_eq!(crate::harness::binding::bound_bots(&st.home), vec!["aria".to_string()]);
+    }
+
+    #[test]
+    fn the_page_query_is_bounded() {
+        let query: PageQuery = serde_json::from_str("{}").unwrap();
+        assert_eq!(query.before, None);
+        assert_eq!(query.limit, None);
+        let query: PageQuery = serde_json::from_str(r#"{"before": 12, "limit": 7}"#).unwrap();
+        assert_eq!(query.before, Some(12));
+        assert_eq!(query.limit, Some(7));
+    }
+
+    #[test]
+    fn the_credential_is_loopback_or_a_device() {
+        let dir = scratch("harness-cred");
+        let st = state_on(&dir);
+        let peer: SocketAddr = "127.0.0.1:41000".parse().unwrap();
+        let mut headers = HeaderMap::new();
+        assert!(require_loopback_or_device(&st, &peer, &headers).is_ok(), "loopback");
+        let remote: SocketAddr = "10.0.0.9:41000".parse().unwrap();
+        assert!(require_loopback_or_device(&st, &remote, &headers).is_err(), "no credential");
+        headers.insert(
+            axum::http::header::AUTHORIZATION,
+            "Bearer test-local-token".parse().unwrap(),
+        );
+        assert!(
+            require_loopback_or_device(&st, &remote, &headers).is_ok(),
+            "a device bearer is the remote credential"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

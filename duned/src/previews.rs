@@ -189,7 +189,29 @@ fn profile_dirs(st: &AppState) -> Vec<String> {
 fn build(st: &AppState, marks: Option<&HashMap<String, f64>>) -> (Value, Value) {
     let mut previews = Map::new();
     let mut unread = Map::new();
-    for profile in profile_dirs(st) {
+    // A bot that carries a harness binding is served from THIS service's own store: the harness
+    // child holds no database, and its turns are written by the turn pipeline (`harness_turn.rs`).
+    // One branch per bot, never both — a row drawn twice would read as two turns.
+    for bot in crate::harness::binding::bound_bots(&st.home) {
+        let Some((role, text, at)) = st
+            .store
+            .harness_preview(&bot)
+            .map(|row| (row.role, collapse(&row.content), row.timestamp))
+        else {
+            continue;
+        };
+        previews.insert(bot.clone(), json!({"text": text, "role": role, "at": at}));
+        if let Some(marks) = marks {
+            if let Some(since) = marks.get(&bot) {
+                let n = st.store.harness_unread(&bot, *since);
+                if n > 0 {
+                    unread.insert(bot, json!(n));
+                }
+            }
+        }
+    }
+    let bound: std::collections::HashSet<String> = previews.keys().cloned().collect();
+    for profile in profile_dirs(st).into_iter().filter(|p| !bound.contains(p)) {
         let db = st.engine_home.join("profiles").join(&profile).join("state.db");
         if !db.is_file() {
             continue;
