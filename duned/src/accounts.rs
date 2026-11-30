@@ -263,6 +263,14 @@ pub fn issue(store: &Store, user_id: Option<&str>, label: &str) -> Issued {
 /// the device list says what happened instead of showing a session that silently stopped working.
 pub fn authenticate_at(store: &Store, token: &str, at: f64) -> Option<SessionRow> {
     let session = store.session_by_token_hash(&token_hash(token))?;
+    let session = live(store, session, at)?;
+    store.touch_session(&session.id, at);
+    Some(session)
+}
+
+/// Both expiries, and nothing about the clock. `Some` means the row may act; an expired or idle row
+/// is revoked here so the device list cannot disagree with the gate.
+fn live(store: &Store, session: SessionRow, at: f64) -> Option<SessionRow> {
     if session.revoked_at.is_some() {
         return None;
     }
@@ -274,12 +282,37 @@ pub fn authenticate_at(store: &Store, token: &str, at: f64) -> Option<SessionRow
         store.revoke_session(&session.id, at);
         return None;
     }
-    store.touch_session(&session.id, at);
     Some(SessionRow { last_used_at: at, ..session })
 }
 
 pub fn authenticate(store: &Store, token: &str) -> Option<SessionRow> {
     authenticate_at(store, token, now())
+}
+
+/// Is `id` a session that may still act? `id` is a **principal** (the id a ticket was minted for),
+/// not a token, so this is the check a socket makes after redeeming a ticket: a device row is not
+/// the only principal a ticket can name any more, and `devices` has no row for a password sign-in.
+pub fn session_is_live(store: &Store, id: &str) -> bool {
+    store
+        .session_by_id(id)
+        .and_then(|session| live(store, session, now()))
+        .is_some()
+}
+
+/// May this principal hold the app socket (`routes::ws_upgrade`)?
+///
+/// A device row decides for itself, as it always has. A **password** session (one no `devices` row
+/// stands behind) decides for itself too, because that is the credential a sign-in produces. A
+/// *paired* session never bypasses its device row: a revoked device must not re-enter through the
+/// session row that was written beside it, which is exactly the hole `device_active` closed.
+pub fn socket_principal_allowed(store: &Store, id: &str) -> bool {
+    if store.device_active(id) {
+        return true;
+    }
+    match store.session_by_id(id) {
+        Some(session) if !session.paired => live(store, session, now()).is_some(),
+        _ => false,
+    }
 }
 
 /// Give a device that arrived by pairing code its `sessions` row. The hash is derived from the
@@ -459,8 +492,10 @@ pub async fn logout(
     // A paired session and a device are the same row id: revoking one must stop the other.
     if session.paired {
         st.store.revoke(&session.id);
-        st.relay_sockets.close_device(&session.id);
     }
+    // A password session can hold the relay socket too (`routes::ws_upgrade`), so the close is not
+    // the paired case's alone: signing out ends the conversation as well as the session.
+    st.relay_sockets.close_device(&session.id);
     Ok(Json(json!({ "revoked": revoked, "session_id": session.id })))
 }
 
@@ -531,11 +566,12 @@ pub async fn revoke_session(
         .session_by_id(&session_id)
         .ok_or_else(|| error(StatusCode::NOT_FOUND, "unknown session"))?;
     let revoked = st.store.revoke_session(&target.id, now());
-    let mut sockets_closed = 0;
     if target.paired {
         st.store.revoke(&target.id);
-        sockets_closed = st.relay_sockets.close_device(&target.id);
     }
+    // Any session can hold a relay socket now, so the close is unconditional: a revoke must end the
+    // conversation it was watching, not wait for the next ticket to expire.
+    let sockets_closed = st.relay_sockets.close_device(&target.id);
     eprintln!(
         "account/sessions: revoked {:?} (paired={}, by_bearer)",
         target.label, target.paired

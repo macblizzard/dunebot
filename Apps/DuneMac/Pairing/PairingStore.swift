@@ -118,6 +118,42 @@ final class PairingStore {
         storage = nil
     }
 
+    // MARK: Remembered hosts
+
+    /// The hosts this Mac has signed in to, most recent first — **names only**.
+    ///
+    /// A separate file on purpose: the credential is the item above (Keychain, or the `0600`
+    /// `pairing.json`), and the list a sign-in form offers must not be able to hold a token. Nothing
+    /// in `KnownHosts` has a field one could be written into, so a copy of this file leaks nothing.
+    private var knownHostsFileURL: URL {
+        directoryURL.appendingPathComponent("known-hosts.json", isDirectory: false)
+    }
+
+    func savedKnownHosts() -> KnownHosts {
+        guard let data = try? Data(contentsOf: knownHostsFileURL),
+              let hosts = try? JSONDecoder().decode(KnownHosts.self, from: data) else {
+            return KnownHosts()
+        }
+        return hosts
+    }
+
+    func saveKnownHosts(_ hosts: KnownHosts) {
+        guard let data = try? JSONEncoder().encode(hosts) else { return }
+        do {
+            try FileManager.default.createDirectory(at: directoryURL,
+                                                    withIntermediateDirectories: true,
+                                                    attributes: [.posixPermissions: 0o700])
+            try data.write(to: knownHostsFileURL, options: [.atomic])
+            try FileManager.default.setAttributes([.posixPermissions: 0o600],
+                                                  ofItemAtPath: knownHostsFileURL.path)
+        } catch {
+            // A convenience list is not worth an error dialog; the sign-in form still takes a host.
+            ClientLog.note("known-host list could not be written: \(error.localizedDescription)",
+                           level: .warning,
+                           category: "pairing")
+        }
+    }
+
     // MARK: Keychain
 
     /// Read the Keychain first — it is the copy that a stolen disk alone cannot open — then the file,

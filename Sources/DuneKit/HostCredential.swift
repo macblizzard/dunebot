@@ -3,13 +3,20 @@ import Foundation
 import FoundationNetworking
 #endif
 
-/// The credential a paired app holds, and the short-lived tokens it spends.
+/// The credential a signed-in app holds, and the short-lived tokens it spends.
 ///
-/// ## The contract (`duned/src/routes.rs`, `duned/src/auth.rs`)
+/// There are two ways into a host, and this type holds either of them — one credential path, not
+/// two:
 ///
-/// `POST /v1/pair/claim` redeems a one-use code and answers the **durable** pair:
-/// `{device_id, refresh_token, protocol_version}`. That pair is the pairing; it is the only
-/// credential that has to survive a relaunch.
+/// * **A device credential** (`Source.device`) — the pair `POST /v1/pair/claim` answers:
+///   `{device_id, refresh_token}`. It is exchanged for a 300-second access token, which is what
+///   every authenticated route accepts.
+/// * **An account session** (`Source.account`) — what `POST /v1/account/login` answers for a
+///   username and password (`AccountSession`). Its `token` **is** the bearer: `require_device`
+///   checks it through `accounts::authenticate` on the same routes, so nothing is minted and
+///   nothing is refreshed. It lives 30 days absolute / 7 days idle.
+///
+/// ## The device contract (`duned/src/routes.rs`, `duned/src/auth.rs`)
 ///
 /// `POST /v1/token` exchanges the pair for `{access_token, ws_ticket, expires_in}`:
 ///
@@ -32,6 +39,15 @@ import FoundationNetworking
 /// host that was re-initialised), and no number of attempts will bring it back. The state becomes
 /// `.needsPairing`, which the UI shows and this type keeps saying without touching the network — so
 /// a dead pairing stops hammering the host instead of printing a 401 per sweep.
+///
+/// ## The account case
+///
+/// An account session cannot be refreshed — there is no refresh token, and the host has no route
+/// that extends one. So a 401/403 is not "mint again": it is the session being revoked, idled out or
+/// reset, and the answer is `.needsSignIn` with one sentence, which the app shows **and** signs out
+/// on (`onSignOut`). An expired session therefore asks for the password again instead of 401-ing
+/// silently on every call. `send`/`openStream`/`refresh` keep exactly the same shape for both
+/// sources: the difference is what `refresh` does when it is asked, not whether it is asked.
 public actor HostCredential {
 
     // MARK: The durable pair
@@ -47,16 +63,51 @@ public actor HostCredential {
         }
     }
 
-    /// Whether this credential can still mint a token.
+    /// Which of the two credentials this is. Everything else in this type is written once, over this.
+    public enum Source: Sendable, Equatable {
+        case device(Pair)
+        case account(AccountSession)
+
+        /// The host-side identity: the device id, or the session id. For a log line and a key — never
+        /// for a decision.
+        public var identity: String {
+            switch self {
+            case .device(let pair): return pair.deviceID
+            case .account(let account): return account.sessionID
+            }
+        }
+
+        public var isAccount: Bool {
+            if case .account = self { return true }
+            return false
+        }
+
+        public var account: AccountSession? {
+            if case .account(let account) = self { return account }
+            return nil
+        }
+
+        public var pair: Pair? {
+            if case .device(let pair) = self { return pair }
+            return nil
+        }
+    }
+
+    /// Whether this credential can still act.
     public enum State: Sendable, Equatable {
-        case paired
+        /// Usable: a pair that can mint, or a session that has not expired.
+        case ready
         /// The host refused the refresh token. Nothing here recovers without a new pairing code.
         case needsPairing(String)
+        /// The host refused the session (revoked, idle-expired, or reset). Only a password fixes it.
+        case needsSignIn(String)
     }
 
     public enum Failure: LocalizedError, Equatable {
         /// The durable pair is gone; a pairing code is the only way back.
         case needsPairing(String)
+        /// The account session is gone; a username and password is the only way back.
+        case needsSignIn(String)
         /// The host answered the refresh with a status: `401`/`403` means the pair is dead,
         /// anything else (a proxy's `502`, a `503`) is the host being unreachable, not a refusal.
         case refused(status: Int, detail: String?)
@@ -67,6 +118,8 @@ public actor HostCredential {
         public var errorDescription: String? {
             switch self {
             case .needsPairing(let why):
+                return why
+            case .needsSignIn(let why):
                 return why
             case .refused(let status, let detail):
                 let suffix = detail.map { ": \($0)" } ?? ""
@@ -94,6 +147,12 @@ public actor HostCredential {
                 return false
             }
         }
+
+        /// The one failure that asks the person for a password rather than a retry.
+        public var asksForSignIn: Bool {
+            if case .needsSignIn = self { return true }
+            return false
+        }
     }
 
     /// Refresh this long before the host's own `expires_in` runs out.
@@ -106,19 +165,32 @@ public actor HostCredential {
     public static let rePairMessage =
         "The host no longer accepts this device's refresh token. Pair this Mac again with a new code from `dunebot pair`."
 
+    /// The sentence a person reads when the host refuses the account session — a revoke from the
+    /// device list, the 7-day idle window, `duned user reset`, or an expiry. It names the fix, which
+    /// is a password, not a pairing code.
+    public static let reSignInMessage =
+        "The host no longer accepts this sign-in — it expired or was revoked. Sign in again with your username and password."
+
+    /// The same refusal, when this side can see the absolute deadline has passed without a request.
+    public static let expiredMessage =
+        "This sign-in has expired. Sign in again with your username and password."
+
     // MARK: State
 
     private let origin: URL
-    private let pair: Pair
+    private let source: Source
     private let session: URLSession
     private let now: @Sendable () -> Date
     private let leeway: TimeInterval
+    /// Called **once** when this credential flips to `.needsSignIn`, so the app can sign out and put
+    /// the sign-in screen up rather than showing a 401 on every screen. Never called for a pairing.
+    private var onSignOut: (@Sendable (String) -> Void)?
 
     /// The live access token and the instant the host said it stops working.
     private var accessToken: String?
     private var expiresAt: Date?
     /// Set once a refresh has been refused; `bearer()` then throws without a request.
-    private var state: State = .paired
+    private var state: State = .ready
     /// One refresh at a time, shared by every caller waiting on it. A screen that asks for a bearer
     /// while another is refreshing waits for that answer instead of minting a second token.
     private var minting: Task<String, Error>?
@@ -128,15 +200,33 @@ public actor HostCredential {
     public private(set) var mintCount = 0
 
     public init(origin: URL,
-                pair: Pair,
+                source: Source,
                 session: URLSession = .shared,
                 leeway: TimeInterval = HostCredential.refreshLeeway,
-                now: @escaping @Sendable () -> Date = { Date() }) {
+                now: @escaping @Sendable () -> Date = { Date() },
+                onSignOut: (@Sendable (String) -> Void)? = nil) {
         self.origin = origin
-        self.pair = pair
+        self.source = source
         self.session = session
         self.leeway = leeway
         self.now = now
+        self.onSignOut = onSignOut
+    }
+
+    /// A device credential. The account case has its own initialiser above; this one stays so every
+    /// existing call site reads the same.
+    public init(origin: URL,
+                pair: Pair,
+                session: URLSession = .shared,
+                leeway: TimeInterval = HostCredential.refreshLeeway,
+                now: @escaping @Sendable () -> Date = { Date() },
+                onSignOut: (@Sendable (String) -> Void)? = nil) {
+        self.origin = origin
+        self.source = .device(pair)
+        self.session = session
+        self.leeway = leeway
+        self.now = now
+        self.onSignOut = onSignOut
     }
 
     /// A credential that already holds a token, for previews and for tests that must not mint.
@@ -164,10 +254,11 @@ public actor HostCredential {
                  now: @escaping @Sendable () -> Date,
                  seeded: (String, Date)) {
         self.origin = origin
-        self.pair = pair
+        self.source = .device(pair)
         self.session = session
         self.leeway = leeway
         self.now = now
+        self.onSignOut = nil
         self.accessToken = seeded.0
         self.expiresAt = seeded.1
     }
@@ -180,23 +271,50 @@ public actor HostCredential {
         return nil
     }
 
+    /// `nil` while the session is good; the sentence to show once the host has refused it. The two
+    /// accessors exist so a screen that only knows about pairing does not print "pair again" over an
+    /// account's revoked sign-in.
+    public var signInRefusal: String? {
+        if case .needsSignIn(let why) = state { return why }
+        return nil
+    }
+
     /// The host's origin, for a caller that has to build a URL next to the token.
     public var hostOrigin: URL { origin }
 
-    /// The device these tokens belong to — for a log line, not for a decision.
-    public var deviceID: String { pair.deviceID }
+    /// The device these tokens belong to — for a log line, not for a decision. For an account session
+    /// this is the session id, which is the identity the host's device list knows it by.
+    public var deviceID: String { source.identity }
 
-    /// Whether a fresh access token is already in hand. Never triggers a request.
+    /// Which credential this is, for a caller that has to branch on it (the device list route).
+    public var credentialSource: Source { source }
+
+    /// Whether a fresh credential is already in hand. Never triggers a request.
     public func hasFreshToken() -> Bool {
-        guard let accessToken, !accessToken.isEmpty, let expiresAt else { return false }
-        return expiresAt.timeIntervalSince(now()) > leeway
+        switch source {
+        case .account(let account):
+            return !account.token.isEmpty && !account.isPastAbsoluteExpiry(now: now())
+        case .device:
+            guard let accessToken, !accessToken.isEmpty, let expiresAt else { return false }
+            return expiresAt.timeIntervalSince(now()) > leeway
+        }
     }
 
     /// Forget the cached token. The next `bearer()` mints one. Used when a host answers 401 for a
-    /// token it should have accepted (a restart with no persisted tokens, a clock skew).
+    /// token it should have accepted (a restart with no persisted tokens, a clock skew). An account
+    /// session has nothing cached to forget; this is a no-op there rather than an error.
     public func dropToken() {
         accessToken = nil
         expiresAt = nil
+    }
+
+    /// Install the sign-out handler after the fact — the app builds this credential inside `init`,
+    /// before its own stored properties exist, so it wires the callback once the window is built.
+    /// The handler is `@MainActor` (every caller's next move is UI) and the hop is made here.
+    public func setSignOutHandler(_ handler: @escaping @MainActor (String) -> Void) {
+        onSignOut = { message in
+            Task { @MainActor in handler(message) }
+        }
     }
 
     /// Mark the pairing dead. Idempotent, and the message is shown as written.
@@ -206,35 +324,82 @@ public actor HostCredential {
         expiresAt = nil
     }
 
+    /// Mark the account session dead. Idempotent **per message**, and it fires `onSignOut` exactly
+    /// once: a screen with six calls in flight learns the session is gone from one sentence, not
+    /// from six.
+    public func markNeedsSignIn(_ why: String = HostCredential.reSignInMessage) {
+        let already = signInRefusal != nil
+        state = .needsSignIn(why)
+        accessToken = nil
+        expiresAt = nil
+        guard !already else { return }
+        onSignOut?(why)
+    }
+
     // MARK: The token
 
     /// The bearer for one authenticated request, minting or refreshing first when needed.
     public func bearer() async throws -> String {
         if case .needsPairing(let why) = state { throw Failure.needsPairing(why) }
-        if let accessToken, let expiresAt, expiresAt.timeIntervalSince(now()) > leeway {
-            return accessToken
+        if case .needsSignIn(let why) = state { throw Failure.needsSignIn(why) }
+        switch source {
+        case .account(let account):
+            // The session token *is* the bearer: no exchange, no 300-second life. Only the absolute
+            // deadline is checked here; the idle one is the host's, because it moves on every
+            // request and a copy kept on this side would go stale and sign a working session out.
+            guard !account.isPastAbsoluteExpiry(now: now()) else {
+                markNeedsSignIn(HostCredential.expiredMessage)
+                throw Failure.needsSignIn(HostCredential.expiredMessage)
+            }
+            return account.token
+        case .device:
+            if let accessToken, let expiresAt, expiresAt.timeIntervalSince(now()) > leeway {
+                return accessToken
+            }
+            return try await refresh(force: false)
         }
-        return try await refresh(force: false)
     }
 
-    /// `POST /v1/token` — the only place an access token comes from.
+    /// The device path's `POST /v1/token`; the account path's answer to the same question.
     ///
     /// `force` is the 401/403 path: the token may still look fresh by the host's clock, so the
-    /// caller that was just refused asks for a new one regardless of what this side believes.
+    /// caller that was just refused asks for a new one regardless of what this side believes. For an
+    /// account session there is nothing to ask for — a refused session is over — so `force` records
+    /// the refusal and throws `.needsSignIn`, once.
     @discardableResult
     public func refresh(force: Bool) async throws -> String {
         if case .needsPairing(let why) = state { throw Failure.needsPairing(why) }
-        if !force, let accessToken, let expiresAt, expiresAt.timeIntervalSince(now()) > leeway {
-            return accessToken
+        if case .needsSignIn(let why) = state { throw Failure.needsSignIn(why) }
+        switch source {
+        case .account(let account):
+            if force {
+                markNeedsSignIn()
+                throw Failure.needsSignIn(HostCredential.reSignInMessage)
+            }
+            guard !account.isPastAbsoluteExpiry(now: now()) else {
+                markNeedsSignIn(HostCredential.expiredMessage)
+                throw Failure.needsSignIn(HostCredential.expiredMessage)
+            }
+            return account.token
+        case .device:
+            if !force, let accessToken, let expiresAt, expiresAt.timeIntervalSince(now()) > leeway {
+                return accessToken
+            }
+            if let minting { return try await minting.value }
+            let task = Task { try await self.mint() }
+            minting = task
+            defer { minting = nil }
+            return try await task.value
         }
-        if let minting { return try await minting.value }
-        let task = Task { try await self.mint() }
-        minting = task
-        defer { minting = nil }
-        return try await task.value
     }
 
     private func mint() async throws -> String {
+        guard case .device(let pair) = source else {
+            // Unreachable: `refresh` routes an account session before it gets here. Keeping the guard
+            // means a future caller cannot accidentally mint against a session.
+            markNeedsSignIn(HostCredential.reSignInMessage)
+            throw Failure.needsSignIn(HostCredential.reSignInMessage)
+        }
         guard !pair.deviceID.isEmpty, !pair.refreshToken.isEmpty else {
             // A record with no device pair is the old shape: a one-use ticket kept as if it were a
             // credential. It cannot be exchanged, so it is a pairing request, not a retry.
@@ -294,11 +459,16 @@ public actor HostCredential {
     /// storm against a host that has already said no, and every route this is used for is
     /// idempotent enough that one retry is safe (a read, a submit that the daemon de-duplicates by
     /// turn id, a revoke that answers `false` when repeated).
+    ///
+    /// For an account session the "refresh" is the refusal: `refresh(force:)` throws `.needsSignIn`,
+    /// the retry never happens, and `onSignOut` has already told the app. That is the same one-call
+    /// budget a dead device pair gets — a revoked session cannot be used to hunt for a working one.
     public func send(_ request: URLRequest) async throws -> (data: Data, http: HTTPURLResponse) {
         let first = try await sendOnce(request)
         guard first.http.statusCode == 401 || first.http.statusCode == 403 else { return first }
         // The host refused a token it should have accepted. Ask for a new one; if that is refused
-        // too, `refresh` has already marked the pairing dead and this throws `.needsPairing`.
+        // too, `refresh` has already marked the pairing dead and this throws `.needsPairing` — or,
+        // for an account session, `.needsSignIn`.
         _ = try await refresh(force: true)
         return try await sendOnce(request)
     }
@@ -402,31 +572,73 @@ public enum PairingMigration {
 
 /// The process-wide place to ask for a host's bearer.
 ///
-/// One `HostCredential` per `(origin, device_id)`, so the 300-second access token is minted once and
-/// refreshed in place no matter how many clients ask. Without this, a window with six HTTP clients
-/// would mint six tokens per expiry, and a refused refresh would be discovered six times.
+/// One `HostCredential` per `(origin, credential identity)`, so the 300-second access token is
+/// minted once and refreshed in place no matter how many clients ask. Without this, a window with
+/// six HTTP clients would mint six tokens per expiry, and a refused refresh would be discovered six
+/// times. An account session gets the same treatment: one instance per `(origin, session id)`, so a
+/// revoke is discovered once and the sign-out callback fires once.
 public actor HostCredentials {
     private var byHost: [String: HostCredential] = [:]
+    /// Called when any credential held here is refused as an account session. Set by the app once,
+    /// at launch; it is how a revoked session signs the app out without every call site having to
+    /// inspect an error.
+    private var onSignOut: (@Sendable (String) -> Void)?
 
     public init() {}
 
-    /// The credential for this host and device, created on first ask.
+    /// Install the sign-out handler. Idempotent: the last one wins, and a credential created before
+    /// it is installed is not retro-fitted (it is created by a call that already has the answer).
     ///
-    /// Keyed by origin **and** device id: re-pairing the same host makes a new device row, and the
-    /// old row's refusal must not follow the new pairing around.
+    /// The handler is `@MainActor` because every caller's next move is UI (put the sign-in screen
+    /// up, clear a window's state); the hop is made here, once, rather than at every call site.
+    public func setSignOutHandler(_ handler: @escaping @MainActor (String) -> Void) {
+        onSignOut = { message in
+            Task { @MainActor in handler(message) }
+        }
+    }
+
+    /// The credential for this host and source, created on first ask.
+    ///
+    /// Keyed by origin **and** identity: re-pairing the same host makes a new device row (and a new
+    /// session row), and the old row's refusal must not follow the new one around.
     public func credential(origin: URL,
-                           pair: HostCredential.Pair,
+                           source: HostCredential.Source,
                            session: URLSession = .shared) -> HostCredential {
-        let key = "\(origin.absoluteString)#\(pair.deviceID)"
+        let key = "\(origin.absoluteString)#\(source.identity)"
         if let existing = byHost[key] { return existing }
-        let made = HostCredential(origin: origin, pair: pair, session: session)
+        let made = HostCredential(origin: origin,
+                                  source: source,
+                                  session: session,
+                                  onSignOut: { [weak self] message in
+                                      guard let self else { return }
+                                      Task { await self.fireSignOut(message) }
+                                  })
         byHost[key] = made
         return made
     }
 
-    /// Unpair: the next ask for this host mints a credential from whatever the store now holds.
+    /// The device form, for the call sites that build a pair directly.
+    public func credential(origin: URL,
+                           pair: HostCredential.Pair,
+                           session: URLSession = .shared) -> HostCredential {
+        credential(origin: origin, source: .device(pair), session: session)
+    }
+
+    private func fireSignOut(_ message: String) {
+        onSignOut?(message)
+    }
+
+    /// Unpair (or sign out): the next ask for this host mints a credential from whatever the store
+    /// now holds. Both keys are dropped because a re-pair and a sign-in reuse the same origin.
     public func forget(origin: URL, deviceID: String) {
         byHost.removeValue(forKey: "\(origin.absoluteString)#\(deviceID)")
+    }
+
+    /// Drop every credential for an origin, whatever its identity. Used by sign-out and unpair, which
+    /// know the host but should not have to know which kind of credential it held.
+    public func forget(origin: URL) {
+        let prefix = "\(origin.absoluteString)#"
+        byHost = byHost.filter { !$0.key.hasPrefix(prefix) }
     }
 
     /// Every host this process has a credential for, for the unpair path and the log.

@@ -1060,6 +1060,16 @@ struct BotListScreen: View {
                 app.isPairingPresented = true
             }
             .padding(.top, 2)
+
+            // A host with an account should not need a code printed on it: the same empty state
+            // offers the password door.
+            Button("Sign in with an account") {
+                app.isSignInPresented = true
+            }
+            .font(TypeScale.font(TypeScale.label))
+            .foregroundStyle(Tokens.textMuted)
+            .buttonStyle(.plain)
+            .duneFocusQuiet()
         }
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 28)

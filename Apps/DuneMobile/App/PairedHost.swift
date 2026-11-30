@@ -9,6 +9,25 @@ import Foundation
 /// `BridgeService` explicitly, so a `PairedHost` can be logged or shown without leaking
 /// a credential.
 struct PairedHost: Codable, Equatable, Identifiable {
+    /// How this phone got in: a code (`device`) or a username and password (`account`).
+    ///
+    /// A record written before accounts existed decodes with no `kind`, i.e. `.device`, which is what
+    /// it was. The two differ in one field — which Keychain item holds the credential — and in
+    /// nothing the roster, a conversation or the settings can see.
+    enum Kind: String, Codable {
+        case device
+        case account
+    }
+
+    /// The account behind a password sign-in, minus the token: the token is in the Keychain, on its
+    /// own key, so this struct can be shown and logged without a credential.
+    struct Account: Codable, Equatable {
+        var username: String?
+        var sessionID: String
+        var expiresAt: Date
+        var protocolVersion: Int
+    }
+
     let deviceID: String
     var deviceName: String
     /// Display host, e.g. `dune.example.ts.net` — never includes a scheme.
@@ -17,6 +36,15 @@ struct PairedHost: Codable, Equatable, Identifiable {
     var platform: String
     var pairedAt: Date
     var protocolVersion: Int
+    /// Optional on the wire on purpose: Swift's synthesised `Decoder` does **not** apply a property's
+    /// default when the key is missing, so a non-optional `kind` would make every record written
+    /// before accounts existed fail to decode — i.e. every paired phone would look unpaired after an
+    /// upgrade. `nil` is `.device`.
+    var kind: Kind? = nil
+    var account: Account? = nil
+
+    /// Which way this phone got in.
+    var credentialKind: Kind { kind ?? (account == nil ? .device : .account) }
 
     var id: String { deviceID }
 
@@ -178,6 +206,8 @@ final class HostStore: ObservableObject {
     private let secrets: SecretStore
     private let hostKey = "dunebot.pairedHost"
     private let tokenKey = "dunebot.refreshToken"
+    private let accountTokenKey = "dunebot.accountSession"
+    private let knownHostsKey = "dunebot.knownHosts"
 
     init(defaults: UserDefaults = .standard, secrets: SecretStore = KeychainSecretStore()) {
         self.defaults = defaults
@@ -193,7 +223,52 @@ final class HostStore: ObservableObject {
         return String(data: data, encoding: .utf8)
     }
 
+    /// The account session's bearer, under its own Keychain key so a pairing and a sign-in cannot
+    /// overwrite one another.
+    var accountToken: String? {
+        guard let data = secrets.data(for: accountTokenKey) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
     var isPaired: Bool { host != nil }
+
+    /// The hosts this phone has signed in to, most recent first — **names only**.
+    ///
+    /// `KnownHosts` has no field a token could be written into, so `UserDefaults` is the right home
+    /// for it: the credential is the Keychain item above, and the list a sign-in form offers must not
+    /// be able to hold one. Written after every successful pairing or sign-in.
+    var knownHosts: KnownHosts {
+        guard let data = defaults.data(forKey: knownHostsKey),
+              let list = try? JSONDecoder().decode(KnownHosts.self, from: data) else {
+            return KnownHosts()
+        }
+        return list
+    }
+
+    func rememberHost(origin: URL) {
+        var list = knownHosts
+        list.remember(origin: origin)
+        if let data = try? JSONEncoder().encode(list) {
+            defaults.set(data, forKey: knownHostsKey)
+        }
+    }
+
+    /// The credential this record authenticates with, whichever kind it is — the one thing every
+    /// call site hands to `HostCredential`, so nothing branches on "paired or signed in".
+    var credentialSource: HostCredential.Source? {
+        guard let host else { return nil }
+        if let token = accountToken, !token.isEmpty, let account = host.account {
+            return .account(AccountSession(token: token,
+                                           sessionID: account.sessionID,
+                                           username: account.username,
+                                           label: host.deviceName,
+                                           expiresAt: account.expiresAt,
+                                           idleExpiresAt: account.expiresAt,
+                                           protocolVersion: account.protocolVersion))
+        }
+        guard let token = refreshToken, !token.isEmpty else { return nil }
+        return .device(.init(deviceID: host.deviceID, refreshToken: token))
+    }
 
     func save(host: PairedHost, refreshToken: String) {
         self.host = host
@@ -203,12 +278,36 @@ final class HostStore: ObservableObject {
         if let data = refreshToken.data(using: .utf8) {
             secrets.set(data, for: tokenKey)
         }
+        // One credential per host: a pairing replaces a session, and vice versa.
+        secrets.remove(accountTokenKey)
+    }
+
+    /// Store a password sign-in. The session's token goes to the Keychain under the account key —
+    /// the same place, and the same posture, as the refresh token a pairing writes.
+    func save(host: PairedHost, session: AccountSession) {
+        var record = host
+        record.kind = .account
+        record.deviceID = session.sessionID
+        record.protocolVersion = session.protocolVersion
+        record.account = PairedHost.Account(username: session.username,
+                                            sessionID: session.sessionID,
+                                            expiresAt: session.expiresAt,
+                                            protocolVersion: session.protocolVersion)
+        self.host = record
+        if let data = try? JSONEncoder().encode(record) {
+            defaults.set(data, forKey: hostKey)
+        }
+        if let data = session.token.data(using: .utf8) {
+            secrets.set(data, for: accountTokenKey)
+        }
+        secrets.remove(tokenKey)
     }
 
     func clear() {
         host = nil
         defaults.removeObject(forKey: hostKey)
         secrets.remove(tokenKey)
+        secrets.remove(accountTokenKey)
     }
 
     // MARK: Previews
@@ -237,15 +336,18 @@ final class HostStore: ObservableObject {
 /// `GatewayClient` factory).
 actor CredentialBox {
     private var host: PairedHost?
-    private var token: String?
+    private var source: HostCredential.Source?
 
-    func update(host: PairedHost?, token: String?) {
+    /// One writer (`AppEnvironment`), one reader (the `GatewayClient` factory). The source is the
+    /// credential itself — a device pair or an account session — so the reader never has to know
+    /// which kind of host this is.
+    func update(host: PairedHost?, source: HostCredential.Source?) {
         self.host = host
-        self.token = token
+        self.source = source
     }
 
-    func credentials() -> (host: PairedHost, token: String)? {
-        guard let host, let token, !token.isEmpty else { return nil }
-        return (host, token)
+    func credentials() -> (host: PairedHost, source: HostCredential.Source)? {
+        guard let host, let source else { return nil }
+        return (host, source)
     }
 }

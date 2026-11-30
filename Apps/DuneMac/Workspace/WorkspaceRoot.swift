@@ -184,6 +184,8 @@ struct WorkspaceRoot: View {
                 switch route {
             case .pair:
                 PairHostSheet(store: store)
+            case .signIn:
+                AccountSignInSheet(store: store)
             case .workspace(let bot):
                 MacWorkspaceSheet(bot: bot, client: store.workspace)
             case .skills(let bot):
@@ -260,6 +262,7 @@ struct WorkspaceRoot: View {
     /// store's flags does not re-present a sheet that is already on screen.
     private enum WorkspacePresentation: Identifiable {
         case pair
+        case signIn
         case workspace(Bot)
         case skills(Bot)
         case mcp(Bot)
@@ -274,6 +277,7 @@ struct WorkspaceRoot: View {
         var id: String {
             switch self {
             case .pair: return "pair"
+            case .signIn: return "sign-in"
             case .workspace(let bot): return "workspace:\(bot.id)"
             case .skills(let bot): return "skills:\(bot.id)"
             case .mcp(let bot): return "mcp:\(bot.id)"
@@ -295,6 +299,7 @@ struct WorkspaceRoot: View {
         Binding(
             get: {
                 if store.isPairSheetPresented { return .pair }
+                if store.isSignInSheetPresented { return .signIn }
                 if store.isLogsPresented { return .logs }
                 if store.isPairInvitePresented { return .pairInvite }
                 if let bot = store.workspaceBot { return .workspace(bot) }
@@ -310,6 +315,7 @@ struct WorkspaceRoot: View {
             set: { route in
                 guard route == nil else { return }
                 store.isPairSheetPresented = false
+                store.isSignInSheetPresented = false
                 store.isLogsPresented = false
                 store.isPairInvitePresented = false
                 store.workspaceBot = nil

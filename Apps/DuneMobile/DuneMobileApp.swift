@@ -95,6 +95,12 @@ struct RootView: View {
                 PairingSheet()
                 .duneSheetChrome()
             }
+            // The password door, from a phone with no host. The pairing sheet reaches the same
+            // screen by pushing it, so there is never a sheet behind a sheet.
+            .sheet(isPresented: $app.isSignInPresented) {
+                AccountSignInSheet()
+                .duneSheetChrome()
+            }
             .sheet(item: $credentialCards.card) { card in
                 MobileCredentialCardSheet(card: card, model: app.model, center: credentialCards)
                     .duneSheetChrome()

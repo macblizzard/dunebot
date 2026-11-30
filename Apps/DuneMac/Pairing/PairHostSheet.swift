@@ -239,6 +239,13 @@ struct PairHostSheet: View {
 
             Spacer(minLength: 0)
 
+            // The second door, from the first one: a host with an account needs no code at all, and
+            // a person who has already typed a password on this network is not looking for one.
+            TextButton("Sign in instead") {
+                dismiss()
+                store.isSignInSheetPresented = true
+            }
+
             DuneButton("Cancel", kind: .ghost) {
                 dismiss()
             }

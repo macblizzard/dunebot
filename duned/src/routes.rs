@@ -219,6 +219,12 @@ pub struct WsQuery {
 
 /// `/v1/ws` — the app-facing socket. A client must hold a ticket minted by `/v1/token`; the ticket is
 /// consumed here, so a reconnect needs a fresh one (that is what makes a leaked ticket worthless).
+///
+/// A **session bearer** is accepted in the ticket's place: an account session is a host credential of
+/// the same class (`docs/ACCOUNTS.md` §6), the socket needs a principal and `accounts::authenticate`
+/// names one from the same token `require_device` accepts. It is reusable where a ticket is not, so
+/// revocation is what ends it — `socket_principal_allowed` is checked below and a revoke closes the
+/// socket.
 pub async fn ws_upgrade(
     State(st): State<Arc<AppState>>,
     Query(q): Query<WsQuery>,
@@ -231,16 +237,25 @@ pub async fn ws_upgrade(
         .or_else(|| bearer(&headers))
         .ok_or_else(|| (StatusCode::UNAUTHORIZED, Json(json!({"detail": "missing ws ticket"}))))?;
 
-    let device = st.tickets.consume_ticket(&ticket).ok_or_else(|| {
-        (
-            StatusCode::UNAUTHORIZED,
-            Json(json!({"detail": "invalid, expired or already-used ws ticket"})),
-        )
-    })?;
+    let device = match st.tickets.consume_ticket(&ticket) {
+        Some(device) => device,
+        None => crate::accounts::authenticate(&st.store, &ticket)
+            .map(|session| session.id)
+            .ok_or_else(|| {
+                (
+                    StatusCode::UNAUTHORIZED,
+                    Json(json!({"detail": "invalid, expired or already-used ws ticket"})),
+                )
+            })?,
+    };
     // A ticket can outlive the revoke that was meant to end the device: without this check a
     // revoked device reopens a conversation for the rest of the ticket's 30 seconds, undoing the
     // socket close `revoke` just performed. (`proxy.py::test_revoked_device_cannot_open_a_socket`.)
-    if !st.store.device_active(&device) {
+    //
+    // A session principal has no `devices` row, so `device_active` alone would refuse every
+    // password sign-in. `socket_principal_allowed` answers for both and never lets a paired session
+    // bypass a revoked device row.
+    if !crate::accounts::socket_principal_allowed(&st.store, &device) {
         return Err((
             StatusCode::FORBIDDEN,
             Json(json!({"detail": "device revoked"})),
@@ -476,8 +491,30 @@ pub async fn pair_claim(
 
 pub async fn token(
     State(st): State<Arc<AppState>>,
-    Json(body): Json<TokenRequest>,
+    headers: HeaderMap,
+    body: Option<Json<TokenRequest>>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    // A **session bearer** buys the same two short-lived values a device pair buys. `/v1/token` is
+    // the only ticket minter, and a socket needs a single-use ticket even when the credential behind
+    // it is an account session — so the door a paired device uses is the door a sign-in uses, and
+    // the gate is the same one every `/v1` route runs (`accounts::authenticate`). A device refresh
+    // token is still *not* a bearer: `record_paired_session` hashes `pair:<refresh>`, so presenting
+    // the refresh token itself finds no session and falls through to the pair below.
+    if let Some(session) = bearer(&headers).and_then(|t| crate::accounts::authenticate(&st.store, &t)) {
+        let ticket = st.tickets.mint_ticket(&session.id);
+        let access = st.tickets.mint_access(&session.id);
+        return Ok(Json(json!({
+            "access_token": access,
+            "ws_ticket": ticket,
+            "expires_in": st.tickets.access_ttl(),
+        })));
+    }
+    let Some(Json(body)) = body else {
+        return Err((
+            StatusCode::UNAUTHORIZED,
+            Json(json!({"detail": "present a device pair or a session bearer"})),
+        ));
+    };
     let presented = hash_refresh(&st.salt, &body.refresh_token);
     let device = st.store.verify_refresh(&body.device_id, &presented).ok_or_else(|| {
         (

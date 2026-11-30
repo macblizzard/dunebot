@@ -10,9 +10,10 @@ import DuneKit
 protocol BridgeServiceProtocol: Sendable {
     /// `POST /v1/pair/claim` — redeems a single-use pairing code for a device row.
     func claim(code: String, host: String, deviceName: String) async throws -> PairClaim
-    /// `POST /v1/token` — refresh token → a 30-second, single-use websocket ticket,
-    /// returned as the URL the gateway transport should open.
-    func websocketURL(for host: PairedHost, refreshToken: String) async throws -> URL
+    /// `POST /v1/token` — credential → a 30-second, single-use websocket ticket, returned as the
+    /// URL the gateway transport should open. A device pair posts its two strings; an account
+    /// session posts its bearer to the same route.
+    func websocketURL(for host: PairedHost, source: HostCredential.Source) async throws -> URL
     func devices(for host: PairedHost, refreshToken: String) async throws -> [PairedDevice]
     /// Revoke a device using a fresh single-use ticket; revoking this phone invalidates its
     /// refresh token immediately after this request succeeds.
@@ -93,9 +94,18 @@ struct LiveBridgeService: BridgeServiceProtocol, @unchecked Sendable {
                          refreshToken: response.refreshToken)
     }
 
-    func websocketURL(for host: PairedHost, refreshToken: String) async throws -> URL {
-        let body = TokenBody(deviceID: host.deviceID, refreshToken: refreshToken)
-        let response: TokenResponse = try await post("v1/token", base: host.baseURL, body: body)
+    func websocketURL(for host: PairedHost, source: HostCredential.Source) async throws -> URL {
+        let ticket: String
+        switch source {
+        case .account(let account):
+            // A socket needs a ticket whatever the credential behind it is, and `/v1/token` mints
+            // one from a session bearer exactly as it does from a pair — one door, unchanged.
+            ticket = try await AccountSignInClient(origin: host.baseURL).mintTicket(account)
+        case .device(let pair):
+            let body = TokenBody(deviceID: pair.deviceID, refreshToken: pair.refreshToken)
+            let response: TokenResponse = try await post("v1/token", base: host.baseURL, body: body)
+            ticket = response.wsTicket
+        }
 
         guard var components = URLComponents(url: host.baseURL, resolvingAgainstBaseURL: false) else {
             throw BridgeError.invalidHost(host.host)
@@ -106,7 +116,7 @@ struct LiveBridgeService: BridgeServiceProtocol, @unchecked Sendable {
         let plaintext = components.scheme == "http" && LoopbackHost.isLoopback(components.host)
         components.scheme = plaintext ? "ws" : "wss"
         components.path = "/v1/ws"
-        components.queryItems = [URLQueryItem(name: "ticket", value: response.wsTicket)]
+        components.queryItems = [URLQueryItem(name: "ticket", value: ticket)]
         guard let url = components.url else { throw BridgeError.malformedResponse }
         return url
     }
@@ -312,7 +322,7 @@ struct PreviewBridgeService: BridgeServiceProtocol {
         return PairClaim(host: paired, refreshToken: "preview-refresh-token")
     }
 
-    func websocketURL(for host: PairedHost, refreshToken: String) async throws -> URL {
+    func websocketURL(for host: PairedHost, source: HostCredential.Source) async throws -> URL {
         // The preview never dials, and a `.invalid` name never resolves — `wss` anyway, so a stub
         // cannot be the example a later change copies into a real socket.
         guard let url = URL(string: "wss://preview.invalid/v1/ws?ticket=preview") else {

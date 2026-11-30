@@ -44,15 +44,25 @@ struct BotIconService {
     }
 
     /// `POST /v1/token` → the **access token** for an API request (`expires_in` is 300 s).
-    static func bearer(baseURL: URL, deviceID: String, refreshToken: String) async throws -> String {
-        let data = try await exchange(baseURL: baseURL, deviceID: deviceID, refreshToken: refreshToken,
+    ///
+    /// An account session needs no exchange: its token is what those same routes take, so it is the
+    /// bearer as-is. One entry point, because a call site should not have to know which kind of
+    /// credential it holds.
+    static func bearer(baseURL: URL, source: HostCredential.Source) async throws -> String {
+        if let account = source.account { return account.token }
+        guard let pair = source.pair else { throw HTTPFailure(operation: "Token request", status: 401) }
+        let data = try await exchange(baseURL: baseURL, deviceID: pair.deviceID, refreshToken: pair.refreshToken,
                                       operation: "Token request")
         return try JSONDecoder().decode(AccessTokenResponse.self, from: data).accessToken
     }
 
     /// `POST /v1/token` → a one-use `ws_ticket`, for the voice routes only.
-    static func mintTicket(baseURL: URL, deviceID: String, refreshToken: String) async throws -> String {
-        let data = try await exchange(baseURL: baseURL, deviceID: deviceID, refreshToken: refreshToken,
+    static func mintTicket(baseURL: URL, source: HostCredential.Source) async throws -> String {
+        if let account = source.account {
+            return try await AccountSignInClient(origin: baseURL).mintTicket(account)
+        }
+        guard let pair = source.pair else { throw HTTPFailure(operation: "Ticket request", status: 401) }
+        let data = try await exchange(baseURL: baseURL, deviceID: pair.deviceID, refreshToken: pair.refreshToken,
                                       operation: "Ticket request")
         return try JSONDecoder().decode(TicketResponse.self, from: data).ws_ticket
     }

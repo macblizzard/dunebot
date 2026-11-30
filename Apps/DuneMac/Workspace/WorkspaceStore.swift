@@ -40,6 +40,14 @@ final class WorkspaceStore: ObservableObject {
     @Published private(set) var pairingStorage: PairingStore.Storage?
 
     @Published var isPairSheetPresented = false
+    /// The username + password sheet. Reachable from the pairing sheet ("Sign in instead") and from
+    /// the window with no host, because a person with an account should not need a code at all.
+    @Published var isSignInSheetPresented = false
+    /// The hosts this Mac has signed in to before, most recent first — names only (`KnownHosts`).
+    @Published private(set) var knownHosts = KnownHosts()
+    /// A sentence the sign-in sheet shows on open: the host's refusal, or why a session ended.
+    @Published private(set) var signInNotice: String?
+    @Published private(set) var isSigningIn = false
     @Published var isPalettePresented = false
     /// Bumped when anything asks for find-in-conversation: ⌘F / the Conversation menu's "Find in
     /// Conversation…", the bot panel's "Search this conversation" row, and the ⌘K palette's verb.
@@ -243,22 +251,30 @@ final class WorkspaceStore: ObservableObject {
     /// The real app. Reads what was paired last time, and dials nothing.
     init() {
         let store = PairingStore()
+        knownHosts = store.savedKnownHosts()
         if let saved = store.savedAddress() {
             pairing = saved
             pairingStorage = store.storage
             // The migration. A record written before the credential split holds a one-use ticket
             // where the refresh token belongs: it can be shown and cleared, but it cannot mint
             // anything, so it is *not* reused as a bearer — the window asks for a code once.
+            //
+            // A record with an `.account` source is not a migration: it holds a session, and
+            // `credential()` hands back a `HostCredential` that presents it (and asks for the
+            // password again when the host stops accepting it).
             let restored = try? saved.credential()
             credential = restored
-            credentialRefusal = restored == nil ? PairingMigration.legacyMessage : nil
+            credentialRefusal = restored == nil && !saved.isAccount ? PairingMigration.legacyMessage : nil
             model = WorkspaceStore.makeModel(for: saved, credential: restored)
-            ClientLog.note("pairing restored from \(store.storage?.rawValue ?? "unknown")", category: "pairing")
+            ClientLog.note("pairing restored from \(store.storage?.rawValue ?? "unknown")"
+                           + (saved.isAccount ? " (account session)" : ""),
+                           category: "pairing")
             if restored == nil {
                 ClientLog.note("the saved pairing has no refresh token (a one-use ticket was stored as "
                                + "the credential) — asking for a pairing code once instead of dialling it",
                                level: .warning, category: "pairing")
             }
+            wireSignOut(restored)
         } else {
             model = AppModel(client: UnpairedGatewayClient(), hostName: "dunebot")
         }
@@ -534,6 +550,113 @@ final class WorkspaceStore: ObservableObject {
         await model.stop()
     }
 
+    /// Wire a credential so a refused account session signs the window out instead of 401-ing on
+    /// every screen.
+    ///
+    /// It is a second step because `init` builds the credential before `model` exists — a closure
+    /// captured there would use `self` before the type is initialised. `markNeedsSignIn` fires it
+    /// **once**; the hop to the main actor is made inside `HostCredential`.
+    private func wireSignOut(_ credential: HostCredential?) {
+        guard let credential else { return }
+        Task { @MainActor [weak self] in
+            await credential.setSignOutHandler { [weak self] message in
+                Task { @MainActor in await self?.signOut(reason: message, notifyHost: false) }
+            }
+        }
+    }
+
+    // MARK: Signing in
+
+    /// Sign in with a username and password instead of a code.
+    ///
+    /// On success the record is written exactly as a pairing writes it (`PairingStore`: Keychain, or
+    /// the `0600` file), and the window builds the same `HostCredential` and the same `AppModel` — so
+    /// the roster, a conversation, the providers and the settings all work without a branch. The
+    /// password is handed to `AccountSignInClient` and exists nowhere else: not in state, not in the
+    /// log, not in the error sentence (which is the host's own `detail`, verbatim).
+    @discardableResult
+    func signIn(host rawHost: String, username: String, password: String) async -> Bool {
+        signInNotice = nil
+        guard let origin = PairingAddress.origin(fromHost: rawHost) else {
+            signInNotice = "That address cannot be used. Use https://name.ts.net, or 127.0.0.1:8788 for this machine."
+            return false
+        }
+        isSigningIn = true
+        defer { isSigningIn = false }
+        do {
+            let session = try await AccountSignInClient(origin: origin)
+                .login(username: username, password: password)
+            let address = try PairingAddress.account(origin: origin, session: session)
+            adopt(address)
+            ClientLog.note("signed in to \(address.displayHost) as \(session.username ?? "an account")",
+                           category: "pairing")
+            await connect()
+            return true
+        } catch {
+            signInNotice = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            return false
+        }
+    }
+
+    /// Store the record and rebuild the model around it. No network: `signIn` connects after.
+    private func adopt(_ address: PairingAddress) {
+        pairingStorage = pairingStore.save(address)
+        clearBotFaces()
+        stopLatencyLoop()
+        pairing = address
+        let fresh = try? address.credential()
+        credential = fresh
+        credentialRefusal = fresh == nil ? PairingMigration.legacyMessage : nil
+        model = WorkspaceStore.makeModel(for: address, credential: fresh)
+        wireSignOut(fresh)
+        drafts.removeAll()
+        connectAttempted = false
+        isPairSheetPresented = false
+        isSignInSheetPresented = false
+        signInNotice = nil
+        if let origin = try? address.apiOrigin() {
+            knownHosts.remember(origin: origin)
+            pairingStore.saveKnownHosts(knownHosts)
+        }
+    }
+
+    /// Sign out of an account (or unpair a device) and forget the credential.
+    ///
+    /// The logout route is called **best effort** and only for an account: a session has a route
+    /// that revokes it (`POST /v1/account/logout`), so the host's device list says what happened; a
+    /// device pairing has no equivalent without its refresh token becoming a bearer, which it
+    /// deliberately is not. Either way the stored item goes, which is the part that matters locally.
+    func signOut(reason: String? = nil, notifyHost: Bool = true) async {
+        if notifyHost,
+           let address = pairing,
+           let account = address.account,
+           let origin = try? address.apiOrigin() {
+            // Best effort: a host that is asleep, a session already expired, or no network must not
+            // keep a credential on this Mac.
+            await AccountSignInClient(origin: origin).logout(account)
+        }
+        clearBotFaces()
+        stopLatencyLoop()
+        await model.stop()
+        pairingStore.clear()
+        pairingStorage = nil
+        pairing = nil
+        credential = nil
+        credentialRefusal = nil
+        model = AppModel(client: UnpairedGatewayClient(), hostName: "dunebot")
+        drafts.removeAll()
+        connectAttempted = false
+        if let reason {
+            signInNotice = reason
+            isSignInSheetPresented = true
+        }
+    }
+
+    /// Forget the sign-in notice once the sheet has shown it.
+    func dismissSignInNotice() {
+        signInNotice = nil
+    }
+
     /// Persist a new host and rebuild the model around it. Does not connect: the sheet
     /// calls `connect()` straight after, which is the user's deliberate second half.
     func pair(urlText: String, deviceID: String = "", token: String) throws {
@@ -547,6 +670,7 @@ final class WorkspaceStore: ObservableObject {
         credential = fresh
         credentialRefusal = fresh == nil ? PairingMigration.legacyMessage : nil
         model = WorkspaceStore.makeModel(for: address, credential: fresh)
+        wireSignOut(fresh)
         drafts.removeAll()
         connectAttempted = false
         isPairSheetPresented = false
@@ -581,18 +705,11 @@ final class WorkspaceStore: ObservableObject {
         return "Stored in \(storage.description)."
     }
 
+    /// Unpair a device, or sign out of an account. One verb, because both mean "forget the host's
+    /// credential"; the account case also tells the host first (`POST /v1/account/logout`), which is
+    /// what removes its row from the device list.
     func unpair() async {
-        clearBotFaces()
-        stopLatencyLoop()
-        await model.stop()
-        pairingStore.clear()
-        pairingStorage = nil
-        pairing = nil
-        credential = nil
-        credentialRefusal = nil
-        model = AppModel(client: UnpairedGatewayClient(), hostName: "dunebot")
-        drafts.removeAll()
-        connectAttempted = false
+        await signOut(notifyHost: true)
     }
 
     private func clearBotFaces() {

@@ -202,12 +202,12 @@ enum ReplyBackgroundRefresh {
         // `HostStore` is main-actor isolated (it publishes the pairing), so the credentials are
         // read on the main actor and carried out as plain values. Two strings and a URL are all
         // this needs; nothing about the store outlives the hop.
-        let credentials = await MainActor.run { () -> (host: PairedHost, token: String)? in
+        let credentials = await MainActor.run { () -> (host: PairedHost, source: HostCredential.Source)? in
             let store = HostStore()
-            guard let host = store.host, let token = store.refreshToken else { return nil }
-            return (host, token)
+            guard let host = store.host, let source = store.credentialSource else { return nil }
+            return (host, source)
         }
-        guard let (host, token) = credentials else { return false }
+        guard let (host, source) = credentials else { return false }
         // The switch is the app's own, so a user who turned banners off is not woken by them.
         let enabled = (defaults.object(forKey: "dunebot.notifications.enabled") as? Bool) ?? true
         guard enabled else { return true }
@@ -215,9 +215,7 @@ enum ReplyBackgroundRefresh {
         do {
             // The access token, not a ticket: this is a POST to `/v1/bots/previews`, and a
             // one-use ticket is spent by the request that carries it.
-            let bearer = try await BotIconService.bearer(baseURL: host.baseURL,
-                                                         deviceID: host.deviceID,
-                                                         refreshToken: token)
+            let bearer = try await BotIconService.bearer(baseURL: host.baseURL, source: source)
             // What this device has read (`lastRead`) and what it has already announced
             // (`notified`) are two different facts: opening a chat moves the first, posting a
             // banner moves the second, and only the second is written from here.

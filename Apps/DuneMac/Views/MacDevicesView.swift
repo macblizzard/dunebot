@@ -1,3 +1,4 @@
+import DuneKit
 import DuneUI
 import SwiftUI
 
@@ -13,7 +14,7 @@ struct MacDevicesView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text("Paired Devices")
+                Text("Devices & Sessions")
                     .font(TypeScale.font(Tokens.textXL, weight: .semibold))
                     .foregroundStyle(Tokens.textPrimary)
                 Spacer()
@@ -102,7 +103,9 @@ struct MacDevicesView: View {
             if device.revoked {
                 Text("Permanently remove \(device.name) from the host's device list? This cannot be undone.")
             } else if device.deviceID == store.pairing?.deviceID {
-                Text("Revoke this Mac? Its connection will close and you will need to pair again to manage devices.")
+                Text(store.pairing?.isAccount == true
+                     ? "Revoke this sign-in? This Mac is signed out at once, and the host forgets the session."
+                     : "Revoke this Mac? Its connection will close and you will need to pair again to manage devices.")
             } else {
                 Text("Revoke \(device.name)? It will be disconnected and must pair again to regain access.")
             }
@@ -135,8 +138,14 @@ struct MacDevicesView: View {
             guard store.pairing == address else { busy = false; return }
             if !device.revoked && device.deviceID == address.deviceID {
                 devices = []
-                notice = "This Mac was revoked. Pair it again to manage devices."
                 busy = false
+                if address.isAccount {
+                    // A session revoking itself is a sign-out, not a dead pairing: forget it and put
+                    // the password door back up, with the sentence that says why.
+                    await store.signOut(reason: HostCredential.reSignInMessage, notifyHost: false)
+                } else {
+                    notice = "This Mac was revoked. Pair it again to manage devices."
+                }
             } else {
                 busy = false
                 await refresh()

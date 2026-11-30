@@ -43,24 +43,83 @@ struct MacDeviceService {
             case .devicePairingRequired: return "Device management needs this device's refresh token. Pair this Mac again."
             case .malformedResponse: return "The host returned an unexpected response."
             case .rejected(let status, let detail):
-                if status == 401 { return "Authentication failed. Pair this Mac again." }
+                if status == 401 { return "Authentication failed. Pair this Mac again, or sign in again." }
                 return "The host refused the request (\(status))" + (detail.map { ": \($0)" } ?? ".")
             }
         }
     }
 
+    /// `GET /v1/devices` for a pairing, `GET /v1/account/sessions` for an account.
+    ///
+    /// Two routes, one list: a paired device's row lives in `devices`, and a session — password or
+    /// paired — lives in `sessions` (`docs/ACCOUNTS.md` §2). A signed-in Mac has no `devices` row to
+    /// read, so asking the wrong one would show an empty list and no way to revoke the session it is
+    /// using.
     func devices() async throws -> [MacPairedDevice] {
+        if address.isAccount {
+            return try await accountDevices()
+        }
         let data = try await request(components: ["v1", "devices"], method: "GET")
         guard let rows = try? JSONDecoder().decode([MacPairedDevice].self, from: data) else { throw Failure.malformedResponse }
         return rows
     }
 
     func revoke(_ id: String) async throws {
+        if address.isAccount {
+            _ = try await request(components: ["v1", "account", "sessions", id], method: "DELETE")
+            return
+        }
         _ = try await request(components: ["v1", "devices", id], method: "DELETE")
     }
 
     func removeRevoked(_ id: String) async throws {
         _ = try await request(components: ["v1", "devices", id, "revoked"], method: "DELETE")
+    }
+
+    private func accountDevices() async throws -> [MacPairedDevice] {
+        let data = try await request(components: ["v1", "account", "sessions"], method: "GET")
+        guard let answer = try? JSONDecoder().decode(AccountSessionsAnswer.self, from: data) else {
+            throw Failure.malformedResponse
+        }
+        return answer.sessions.map { row in
+            MacPairedDevice(deviceID: row.sessionID,
+                            name: row.name,
+                            platform: row.paired ? "paired device" : "account sign-in",
+                            createdAt: row.createdAt?.timeIntervalSince1970,
+                            lastSeenAt: row.lastUsedAt?.timeIntervalSince1970,
+                            revoked: row.revokedAt != nil || !row.live)
+        }
+    }
+
+    /// The wire shape, read narrowly: the view needs the six fields it draws, and `current` is not
+    /// one of them (the record's own `deviceID` is the session id, which is how it is marked).
+    private struct AccountSessionsAnswer: Decodable {
+        let sessions: [Row]
+
+        struct Row: Decodable {
+            let sessionID: String
+            let user: String?
+            let label: String?
+            let paired: Bool
+            let createdAt: Double?
+            let lastUsedAt: Double?
+            let revokedAt: Double?
+            let live: Bool
+
+            var name: String {
+                let label = self.label?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                if !label.isEmpty { return label }
+                return user?.trimmingCharacters(in: .whitespacesAndNewlines) ?? sessionID
+            }
+
+            enum CodingKeys: String, CodingKey {
+                case sessionID = "session_id"
+                case user, label, paired, live
+                case createdAt = "created_at"
+                case lastUsedAt = "last_used_at"
+                case revokedAt = "revoked_at"
+            }
+        }
     }
 
     private func request(components: [String], method: String) async throws -> Data {

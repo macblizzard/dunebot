@@ -208,12 +208,24 @@ struct PairingSheet: View {
     }
 
     private var actions: some View {
-        DuneButton("Pair this phone",
-                      systemImage: "link",
-                      kind: .primary,
-                      isDisabled: !canPair || app.isPairing,
-                      isBusy: app.isPairing) {
-            submit()
+        VStack(spacing: 10) {
+            DuneButton("Pair this phone",
+                          systemImage: "link",
+                          kind: .primary,
+                          isDisabled: !canPair || app.isPairing,
+                          isBusy: app.isPairing) {
+                submit()
+            }
+            // The second door, reached from the first: an account on the host needs no code at all.
+            // Pushed rather than presented, so there is never a sheet behind a sheet.
+            NavigationLink {
+                AccountSignInSheet()
+            } label: {
+                Text("Sign in instead")
+                    .font(TypeScale.font(TypeScale.label))
+                    .foregroundStyle(Tokens.textMuted)
+            }
+            .duneFocusQuiet()
         }
     }
 
