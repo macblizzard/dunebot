@@ -10,6 +10,7 @@ public struct DefaultSoulPane: View {
     private let builtIn: String?
     private let present: Bool
     private let isBusy: Bool
+    private let showsHeading: Bool
     private let save: (String) async -> String?
     private let onChange: () async -> Void
 
@@ -17,15 +18,30 @@ public struct DefaultSoulPane: View {
     @State private var status: String?
     @State private var working = false
 
+    /// The editor's height: about eight lines at the body size.
+    ///
+    /// **Fixed**, not a minimum. A `TextEditor` given a minimum height grows to fill whatever the
+    /// row is handed, so in the Mac's Bots pane the box took the rest of the panel and pushed Save
+    /// and the status line off the bottom (reported with a screenshot, 2026-12-01). Eight lines is
+    /// enough to read the instructions; the editor scrolls inside itself past that.
+    private static let editorHeight: CGFloat = 148
+
+    /// - Parameters:
+    ///   - showsHeading: whether this pane draws its own "What a new bot starts from" title. The
+    ///     phone's Settings row has no header of its own, so it keeps one; the Mac's Bots list
+    ///     names the section in the list header instead, so passing `false` there is what stops the
+    ///     same sentence being said twice.
     public init(current: String,
                 builtIn: String?,
                 present: Bool,
                 isBusy: Bool = false,
+                showsHeading: Bool = true,
                 save: @escaping (String) async -> String?,
                 onChange: @escaping () async -> Void) {
         self.builtIn = builtIn
         self.present = present
         self.isBusy = isBusy
+        self.showsHeading = showsHeading
         self.save = save
         self.onChange = onChange
         _text = State(initialValue: current)
@@ -33,9 +49,11 @@ public struct DefaultSoulPane: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("What a new bot starts from")
-                .font(TypeScale.font(TypeScale.md, weight: .semibold))
-                .foregroundStyle(Tokens.textPrimary)
+            if showsHeading {
+                Text("What a new bot starts from")
+                    .font(TypeScale.font(TypeScale.md, weight: .semibold))
+                    .foregroundStyle(Tokens.textPrimary)
+            }
             Text(present
                  ? "Every bot you create begins with this. Existing bots keep their own soul."
                  : "Nothing set, so a new bot begins with Dunebot's default instructions.")
@@ -47,7 +65,7 @@ public struct DefaultSoulPane: View {
                 .font(TypeScale.font(TypeScale.md))
                 .foregroundStyle(Tokens.textPrimary)
                 .scrollContentBackground(.hidden)
-                .frame(minHeight: 160)
+                .frame(height: Self.editorHeight)
                 .padding(8)
                 .background(RoundedRectangle(cornerRadius: Tokens.radiusCard, style: .continuous)
                     .fill(Tokens.surface))
@@ -166,7 +184,7 @@ public struct BackupPane: View {
                 Button {
                     Task { await startExport() }
                 } label: {
-                    Text(writing ? "Reading…" : "Export…")
+                    Text(writing ? "Reading" : "Export")
                         .font(TypeScale.font(TypeScale.md, weight: .semibold))
                 }
                 .buttonStyle(.borderedProminent)
@@ -177,7 +195,7 @@ public struct BackupPane: View {
                 Button {
                     importing = true
                 } label: {
-                    Text("Import…")
+                    Text("Import")
                         .font(TypeScale.font(TypeScale.md))
                 }
                 .buttonStyle(.plain)
@@ -188,7 +206,7 @@ public struct BackupPane: View {
                 Button {
                     Task { await copyPrompt() }
                 } label: {
-                    Text("Prompt for another platform…")
+                    Text("Prompt for another platform")
                         .font(TypeScale.font(TypeScale.md))
                 }
                 .buttonStyle(.plain)

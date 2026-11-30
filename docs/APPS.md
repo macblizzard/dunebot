@@ -154,13 +154,21 @@ These are stated on the screen, not discovered later:
 Onboarding is **never shown again for that host**. Reaching the screens afterwards is only ever
 Settings → Connection:
 
-- **Add a host** — page two on its own (the host is installed already), adding a second host
-  *beside* the first. The install instructions stay on that screen, folded under **Setting up a
-  host**.
+Three actions, and only three:
+
+- **Connect a server** — *Add a host*: page two on its own (the host is installed already), adding a
+  host *beside* the first. The same page lists the hosts already saved, so it is also how a host that is signed
+  out is signed back in: there is no separate **Sign in** row. The install instructions stay on that
+  screen, folded under **Setting up a host**.
+- **Manage Devices** — the host's device list, on its own window, revocable from there.
 - **Sign out** — forgets that host's credential and keeps its row in the saved list, marked
   *signed out*, so coming back is a password rather than an address typed from memory. The app
   returns to the connect page for it.
-- **Connect a new server** — the same page two, offered from the Connection screen directly.
+
+There is no **Disconnect**: the wire redials on its own, and an explicit disconnect is a menu-bar
+command for anyone who wants to stop it by hand. Saved hosts below the three actions are rows, not
+buttons — a press opens (or signs in to) that host, and the one quiet **Forget** beside it removes
+the row.
 
 ### Several hosts
 

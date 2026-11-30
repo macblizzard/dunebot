@@ -196,7 +196,7 @@ struct IntegrationsTab: View {
                 .onSubmit { Task { await saveKey(entry) } }
                 HStack {
                     Spacer(minLength: 0)
-                    Button(keyBusy == entry.name ? "Saving…" : "Save") {
+                    Button(keyBusy == entry.name ? "Saving" : "Save") {
                         Task { await saveKey(entry) }
                     }
                     .controlSize(.small)
@@ -439,7 +439,7 @@ struct IntegrationsTab: View {
                 Button("Cancel") { keyService = nil; keyValues = [:] }
                 .duneFocusQuiet()
                 Spacer()
-                Button(busy == service.slug ? "Connecting…" : "Connect") {
+                Button(busy == service.slug ? "Connecting" : "Connect") {
                     Task { await submitKey(service) }
                 }
                 .keyboardShortcut(.defaultAction)

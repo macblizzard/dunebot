@@ -254,8 +254,15 @@ class TheProviderIdIsFreeForm(unittest.TestCase):
 
     def test_the_stored_id_is_what_the_list_shows(self):
         # The list rows draw the provider id, not a display name that would hide which one it is.
-        mac_row = block(MAC_PROVIDERS, "ForEach(driver.credentials) { credential in", "Text(driver.path)")
-        self.assertIn("Text(credential.provider)", mac_row)
+        # On the Mac it goes through `maskLine`, the one function that decides whether the id needs
+        # saying at all: the old row printed `provider · mask · label`, and for a CLI-written login
+        # the label *was* the id, so every row read `opencode-go ••••qsYb opencode-go`.
+        self.assertIn(
+            "static func maskLine(driver: ProviderDriver, credential: ProviderCredential) -> String",
+            MAC_PROVIDERS)
+        self.assertIn("Text(Self.maskLine(driver: row.driver, credential: credential))", MAC_PROVIDERS)
+        self.assertNotIn("Text(credential.provider)", MAC_PROVIDERS,
+                         "the id is drawn once, by `maskLine` — never beside its own mask as well")
         mobile_row = block(MOBILE_PROVIDERS, "ForEach(driver.credentials) { credential in", "Spacer(minLength: 4)")
         self.assertIn("Text(credential.provider)", mobile_row)
         # And after a save, the id the host stored is printed beside the mask.

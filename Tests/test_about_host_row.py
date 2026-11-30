@@ -156,7 +156,7 @@ class TheRowDoesNotMoveBetweenStates(unittest.TestCase):
 class ACheckInFlightSaysSo(unittest.TestCase):
 
     def test_the_button_says_checking_and_is_disabled(self) -> None:
-        self.assertIn('Button("Checking…")', ACTION)
+        self.assertIn('Button("Checking")', ACTION)
         self.assertIn(".disabled(true)", ACTION)
         self.assertIn(".disabled(store.model.hostCheckRunning)", ACTION)
 

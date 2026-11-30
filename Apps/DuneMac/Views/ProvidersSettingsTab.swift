@@ -15,6 +15,18 @@ import SwiftUI
 struct ProvidersSettingsTab: View {
     @ObservedObject var store: WorkspaceStore
 
+    // MARK: The grid's column stops
+
+    // One set of stops for every row. The pane used to lay each driver out on its own `HStack`, so
+    // the name, the `installed` pill, the mask and the buttons each started wherever that row's own
+    // text ended: the button column was a ragged diagonal (reported with a screenshot,
+    // 2026-12-01). The status and the two trailing columns are fixed widths; the name column takes
+    // what is left and truncates in the middle. A number that moves here moves every row with it.
+    private static let statusColumn: CGFloat = 84
+    private static let maskColumn: CGFloat = 168
+    private static let actionColumn: CGFloat = 92
+    private static let columnGap: CGFloat = 10
+
     @State private var drivers: [ProviderDriver] = []
     @State private var failure: String?
     @State private var sheetDriver: ProviderDriver?
@@ -23,6 +35,27 @@ struct ProvidersSettingsTab: View {
 
     private var model: AppModel { store.model }
 
+    /// One line of the pane. A driver with two logins is three lines — its own, then one per login —
+    /// so a mask always has a mask column to sit in and a `Remove` always has the same place.
+    private struct Row: Identifiable {
+        let id: String
+        let driver: ProviderDriver
+        /// `nil` on the driver's own line: that line carries the name, the path and `Add login`.
+        let credential: ProviderCredential?
+        let carriesName: Bool
+    }
+
+    private var rows: [Row] {
+        drivers.flatMap { driver -> [Row] in
+            var out = [Row(id: "\(driver.id)#driver", driver: driver, credential: nil, carriesName: true)]
+            out += driver.credentials.map { credential in
+                Row(id: "\(driver.id)#\(credential.id)", driver: driver,
+                    credential: credential, carriesName: false)
+            }
+            return out
+        }
+    }
+
     var body: some View {
         Form {
             Section {
@@ -30,23 +63,23 @@ struct ProvidersSettingsTab: View {
                     Text(loaded ? "This host reported no harnesses." : "Reading the host's logins…")
                         .font(TypeScale.font(TypeScale.caption))
                         .foregroundStyle(Tokens.textMuted)
-                }
-                ForEach(drivers) { driver in
-                    driverSection(driver)
+                } else {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(rows) { row in
+                            self.row(row)
+                                .padding(.top, row.carriesName ? 8 : 0)
+                        }
+                        footerNote
+                    }
                 }
                 if let failure {
                     Text(failure)
                         .font(TypeScale.font(TypeScale.caption))
                         .foregroundStyle(Tokens.textMuted)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             } header: {
                 Text("Harness logins · every bot")
-            } footer: {
-                Text("One login per harness for this whole host — the single `opencode` account "
-                     + "every bot uses. It is written owner-only where the CLI reads it and never "
-                     + "shown again: this list only ever has a mask.")
-                    .font(TypeScale.font(TypeScale.caption))
-                    .foregroundStyle(Tokens.textMuted)
             }
         }
         .task { await reload() }
@@ -59,64 +92,152 @@ struct ProvidersSettingsTab: View {
         }
     }
 
-    @ViewBuilder
-    private func driverSection(_ driver: ProviderDriver) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Text(driver.displayName)
-                    .font(TypeScale.font(TypeScale.md, weight: .medium))
-                    .foregroundStyle(Tokens.textPrimary)
-                Text(driver.installed ? "installed" : "not installed")
-                    .font(TypeScale.font(TypeScale.caption))
-                    .foregroundStyle(driver.installed ? Tokens.textMuted : Tokens.textDim)
-                Spacer(minLength: 4)
-                if driver.supported {
-                    Button("Add login") { sheetDriver = driver }
-                        .controlSize(.small)
-                        .duneFocusQuiet()
-                }
-            }
-            if !driver.supported {
-                Text("This harness reads no credential file this build knows about, so there is "
-                     + "nowhere to put a login. Configure it with its own CLI.")
-                    .font(TypeScale.font(TypeScale.caption))
-                    .foregroundStyle(Tokens.textMuted)
-            } else if driver.credentials.isEmpty {
-                Text("No login stored for this harness yet.")
-                    .font(TypeScale.font(TypeScale.caption))
-                    .foregroundStyle(Tokens.textMuted)
-            } else {
-                ForEach(driver.credentials) { credential in
-                    HStack(spacing: 8) {
-                        Text(credential.provider)
-                            .font(TypeScale.font(TypeScale.caption, weight: .medium))
-                            .foregroundStyle(Tokens.textPrimary)
-                        // The mask is the only form of the key this app ever holds.
-                        Text(credential.mask)
-                            .font(.system(.caption, design: .monospaced))
-                            .foregroundStyle(Tokens.textMuted)
-                        if let label = credential.label {
-                            Text(label)
-                                .font(TypeScale.font(TypeScale.caption))
-                                .foregroundStyle(Tokens.textDim)
-                        }
-                        Spacer(minLength: 4)
-                        Button(removing == credential.provider ? "Removing…" : "Remove") {
-                            Task { await remove(driver: driver, credential: credential) }
-                        }
-                        .controlSize(.small)
-                        .disabled(removing != nil)
-                        .duneFocusQuiet()
+    // MARK: One row, four cells
+
+    private func row(_ row: Row) -> some View {
+        HStack(alignment: .top, spacing: Self.columnGap) {
+            statusCell(row)
+                .frame(width: Self.statusColumn, alignment: .leading)
+
+            // Name and path: one column, two lines, truncated in the middle so a long
+            // `~/.config/...` path keeps both its root and its file name.
+            VStack(alignment: .leading, spacing: 1) {
+                if row.carriesName {
+                    Text(row.driver.displayName)
+                        .font(TypeScale.font(TypeScale.md, weight: .medium))
+                        .foregroundStyle(Tokens.textPrimary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if !row.driver.path.isEmpty {
+                        Text(row.driver.path)
+                            .font(.system(.caption2, design: .monospaced))
+                            .foregroundStyle(Tokens.textDim)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
                     }
                 }
+                // The row's own sentence — a harness that cannot take a login, or nothing — in the
+                // text column. Never stretched under the buttons.
+                if let sentence = note(for: row) {
+                    Text(sentence)
+                        .font(TypeScale.font(TypeScale.caption))
+                        .foregroundStyle(Tokens.textMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
-            Text(driver.path)
-                .font(.system(.caption2, design: .monospaced))
-                .foregroundStyle(Tokens.textDim)
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            maskCell(for: row)
+                .frame(width: Self.maskColumn, alignment: .leading)
+
+            actionCell(for: row)
+                .frame(width: Self.actionColumn, alignment: .trailing)
+        }
+        .padding(.vertical, 3)
+    }
+
+    /// The leading column: one dot, and whether the CLI is on the host. Drawn on the row that
+    /// carries the driver's name; the login lines under it leave it empty so the column stays a
+    /// column.
+    @ViewBuilder
+    private func statusCell(_ row: Row) -> some View {
+        if row.carriesName {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(row.driver.installed ? Tokens.success : Tokens.textDim)
+                    .frame(width: 7, height: 7)
+                Text(row.driver.installed ? "installed" : "not installed")
+                    .font(TypeScale.font(TypeScale.caption))
+                    .foregroundStyle(row.driver.installed ? Tokens.textMuted : Tokens.textDim)
+                    .lineLimit(1)
+            }
+        } else {
+            Color.clear.frame(height: 1)
+        }
+    }
+
+    /// The one form of a credential this app holds — and the provider id **once**.
+    ///
+    /// The old row printed the provider id, then the mask, then `credential.label` — and for a
+    /// login the CLI wrote the label **was** the id: `opencode-go ••••qsYb opencode-go`.
+    /// The id is drawn only when it says something the driver's own name does not, and the owner's
+    /// label only when it says something neither does.
+    static func maskLine(driver: ProviderDriver, credential: ProviderCredential) -> String {
+        var parts: [String] = []
+        if credential.provider != driver.displayName, credential.provider != driver.driver {
+            parts.append(credential.provider)
+        }
+        parts.append(credential.mask)
+        if let label = credential.label,
+           !label.isEmpty,
+           label != credential.provider,
+           label != driver.displayName,
+           label != driver.driver {
+            parts.append(label)
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    @ViewBuilder
+    private func maskCell(for row: Row) -> some View {
+        if let credential = row.credential {
+            // The mask is the only form of the key this app ever holds.
+            Text(Self.maskLine(driver: row.driver, credential: credential))
+                .font(.system(.caption, design: .monospaced))
+                .foregroundStyle(Tokens.textMuted)
                 .lineLimit(1)
                 .truncationMode(.middle)
+        } else if row.driver.supported, row.driver.credentials.isEmpty {
+            Text("No login stored")
+                .font(TypeScale.font(TypeScale.caption))
+                .foregroundStyle(Tokens.textDim)
+                .lineLimit(1)
         }
-        .padding(.vertical, 2)
+    }
+
+    @ViewBuilder
+    private func actionCell(for row: Row) -> some View {
+        if let credential = row.credential {
+            Button(removing == credential.provider ? "Removing" : "Remove") {
+                Task { await remove(driver: row.driver, credential: credential) }
+            }
+            .controlSize(.small)
+            .disabled(removing != nil)
+            .duneFocusQuiet()
+        } else if row.driver.supported {
+            Button("Add login") { sheetDriver = row.driver }
+                .controlSize(.small)
+                .duneFocusQuiet()
+        }
+    }
+
+    /// What a row has to explain about itself, in its own column.
+    private func note(for row: Row) -> String? {
+        guard row.carriesName, !row.driver.supported else { return nil }
+        return "This harness reads no credential file this build knows about, so there is "
+            + "nowhere to put a login. Configure it with its own CLI."
+    }
+
+    /// The pane's explanation, wrapped inside the text column.
+    ///
+    /// A `Section` footer spans the whole grouped row, which put these words under the buttons and
+    /// under the masks — a paragraph with three unrelated columns printed across its middle. It is
+    /// drawn here instead, with the same stops the rows use, so it can only ever wrap in the text
+    /// column.
+    private var footerNote: some View {
+        HStack(alignment: .top, spacing: Self.columnGap) {
+            Color.clear.frame(width: Self.statusColumn, height: 1)
+            Text("One login per harness for this whole host — the single `opencode` account "
+                 + "every bot uses. It is written owner-only where the CLI reads it and never "
+                 + "shown again: this list only ever has a mask.")
+                .font(TypeScale.font(TypeScale.caption))
+                .foregroundStyle(Tokens.textDim)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Color.clear.frame(width: Self.maskColumn, height: 1)
+            Color.clear.frame(width: Self.actionColumn, height: 1)
+        }
+        .padding(.top, 12)
     }
 
     private func reload() async {
@@ -241,13 +362,13 @@ struct ProviderCredentialSheet: View {
                         .keyboardShortcut(.cancelAction)
                         .duneFocusQuiet()
                     if conflict {
-                        Button(busy ? "Replacing…" : "Replace the existing login") {
+                        Button(busy ? "Replacing" : "Replace the existing login") {
                             Task { await save(replace: true) }
                         }
                         .disabled(busy || key.isEmpty)
                         .duneFocusQuiet()
                     }
-                    Button(busy ? "Saving…" : "Save") {
+                    Button(busy ? "Saving" : "Save") {
                         Task { await save(replace: false) }
                     }
                     .keyboardShortcut(.defaultAction)

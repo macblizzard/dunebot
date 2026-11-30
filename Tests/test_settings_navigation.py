@@ -149,5 +149,102 @@ class ThePhoneSettingsAreGrouped(unittest.TestCase):
             self.assertIn(section, body, f"{section} is no longer on the screen")
 
 
+class NoSettingsButtonPromisesASheetItDoesNotOpen(unittest.TestCase):
+    """Complaint 4: `Settings…`, `Connect a new server…`, `Sign out…`, `Manage Devices…`,
+    `Check for Updates…`.
+
+    On macOS a trailing ellipsis is a promise: "this opens something else". Four of those five did
+    not — Settings opened a sheet from a label that read like one, `Connect a new server…` did, and
+    `Sign out…`, `Manage Devices…` and `Check for Updates…` did not. The owner asked for them all
+    gone from the settings window and About, so the rule here is the simple one: **no button title
+    in either window ends in an ellipsis** (ASCII three dots count too). Labels only — every button
+    that opened a sheet still opens it, which the pane tests check on their own.
+    """
+
+    #: Every view the Settings window draws, plus the two shared panes it puts in the Bots list —
+    #: and nothing else. A bot's own settings sheet is a different window and keeps its `Memory…`.
+    FILES = (
+        "Apps/DuneMac/Views/MacSettingsView.swift",
+        "Apps/DuneMac/Views/AboutSettingsTab.swift",
+        "Apps/DuneMac/Views/AppearanceSettingsTab.swift",
+        "Apps/DuneMac/Views/ApprovalSettingsTab.swift",
+        "Apps/DuneMac/Views/CachingSettingsTab.swift",
+        "Apps/DuneMac/Views/IntegrationsTab.swift",
+        "Apps/DuneMac/Views/LocalComputerSettingsView.swift",
+        "Apps/DuneMac/Views/NotificationsSettingsTab.swift",
+        "Apps/DuneMac/Views/ProvidersSettingsTab.swift",
+        "Apps/DuneMac/Views/ShortcutsSettingsTab.swift",
+        "Apps/DuneMac/Credentials/VaultPane.swift",
+        "Sources/DuneUI/BotSettingsPanes.swift",
+    )
+
+    ELLIPSIS = ("\u2026", "...")
+
+    def titles(self, source: str) -> list[str]:
+        """Every string literal passed as a button's title.
+
+        Two shapes, because SwiftUI has two: `Button("Title")` (and the brand's `DuneButton` /
+        `TextButton`, which take one too, ternaries included) and `Button { } label: { Text("Title") }`.
+        Comments are stripped first: a commented-out label is not a label.
+        """
+        text = re.sub(r"/\*.*?\*/", "", source, flags=re.S)
+        text = "\n".join(line.split("//", 1)[0] for line in text.splitlines())
+        titles: list[str] = []
+        literal = r'"((?:[^"\\]|\\.)*)"'
+        for match in re.finditer(r'(?:Button|DuneButton|TextButton)\((?:[^()"]|"(?:[^"\\]|\\.)*")*\)', text):
+            titles += re.findall(literal, match.group(0))
+        for match in re.finditer(r"label:\s*\{\s*Text\(([^\n]*)", text):
+            titles += re.findall(literal, match.group(1))
+        return titles
+
+    def test_no_button_title_ends_in_an_ellipsis(self) -> None:
+        offenders = []
+        for relative in self.FILES:
+            path = ROOT / relative
+            self.assertTrue(path.exists(), f"{relative} is gone")
+            for title in self.titles(path.read_text(encoding="utf-8")):
+                if title.endswith(self.ELLIPSIS):
+                    offenders.append(f"{relative}: {title!r}")
+        self.assertEqual(offenders, [], "these settings buttons still promise a sheet: " + ", ".join(offenders))
+
+    def test_the_five_he_named_are_the_new_labels(self) -> None:
+        for gone in ('"Settings…"', '"Connect a new server…"', '"Sign out…"',
+                     '"Manage Devices…"', '"Check for Updates…"'):
+            self.assertNotIn(gone, MAC_SRC, f"{gone} is still a button in the settings window")
+        source = (ROOT / "Apps" / "DuneMac" / "Views" / "AboutSettingsTab.swift").read_text(encoding="utf-8")
+        for gone in ('"Check for Updates…"', '"View log…"', '"Checking…"'):
+            self.assertNotIn(gone, source, f"{gone} is still a button in About")
+        self.assertIn('Button("Settings")', MAC_SRC)
+        self.assertIn('Button("Connect a server")', MAC_SRC)
+        self.assertIn('Button("Manage Devices", action: openDevices)', MAC_SRC)
+        self.assertIn('Button("Sign out"', MAC_SRC)
+        self.assertIn('Button("Check for Updates")', source)
+        self.assertIn('Button("View log")', source)
+
+    def test_the_menu_bar_keeps_its_own_convention(self) -> None:
+        # A menu item's ellipsis is macOS's, not this window's: `Check for Updates…` in the app menu
+        # still opens Sparkle's panel, and `Find in Conversation…` still opens the find bar.
+        menu = (ROOT / "Apps" / "DuneMac" / "DuneMacApp.swift").read_text(encoding="utf-8")
+        self.assertIn('Button("Check for Updates…")', menu)
+
+
+class TheFlyoutStillOpensWhatItSays(unittest.TestCase):
+    """The labels lost their ellipses; the presentations behind them stayed."""
+
+    def test_the_settings_row_still_opens_the_bot_sheet(self) -> None:
+        self.assertIn("Button(\"Settings\") { botForSettings = bot }", MAC_SRC)
+        self.assertIn(".sheet(item: $botForSettings)", MAC_SRC)
+
+    def test_about_still_opens_the_log_and_asks_the_updater(self) -> None:
+        source = (ROOT / "Apps" / "DuneMac" / "Views" / "AboutSettingsTab.swift").read_text(encoding="utf-8")
+        self.assertIn('Button("View log") { showLog = true }', source)
+        self.assertIn(".sheet(isPresented: $showLog)", source)
+        self.assertIn('Button("Check for Updates") {\n                    checkForUpdates()', source)
+
+    def test_connect_a_server_still_presents_the_connect_step(self) -> None:
+        self.assertIn(".sheet(isPresented: $showAddHost) {", MAC_SRC)
+        self.assertIn("OnboardingView(store: store, flow: .anotherHost)", MAC_SRC)
+
+
 if __name__ == "__main__":
     unittest.main()

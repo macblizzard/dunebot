@@ -129,7 +129,7 @@ Sections, in order:
 
 | Section | Contents |
 |---|---|
-| Connection | host, state (`direct`/`reconnecting`), latency, *Disconnect*, *Re-pair* |
+| Connection | host card (name, `direct`/`reconnecting`, rtt), then *Connect a server*, *Manage Devices*, *Sign out* — three actions, no more |
 | Chat | show reasoning toggle, expand-reasoning toggle, show tool output toggle |
 | Devices | one row per device, `this phone` badge, revoke — its own sub-screen |
 | About | app version + build (from `Bundle`), protocol version |

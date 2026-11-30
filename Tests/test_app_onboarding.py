@@ -286,7 +286,8 @@ class SettingsCanAddAnotherHost(unittest.TestCase):
     def test_the_mac_connection_tab_offers_it(self):
         connection = block(MAC_SETTINGS, "private struct ConnectionSettingsTab: View",
                            "// MARK: - ")
-        self.assertIn('Button("Connect a new server…") {', connection)
+        # No ellipsis on a settings button (2026-12-01), and the name he gave the action.
+        self.assertIn('Button("Connect a server") {', connection)
         self.assertIn("store.connectPrefill = nil", connection)
         self.assertIn(".sheet(isPresented: $showAddHost) {\n            OnboardingView(store: store, flow: .anotherHost)",
                       connection)
@@ -425,8 +426,11 @@ class ASignedOutEntrySaysSo(unittest.TestCase):
 
     def test_connection_offers_sign_out_and_connect_a_new_server(self):
         mac = block(MAC_SETTINGS, "private struct ConnectionSettingsTab: View", "// MARK: - ")
-        self.assertIn("Connect a new server…", mac)
-        self.assertIn('"Sign out…"', mac)
+        self.assertIn('Button("Connect a server")', mac)
+        self.assertIn('"Sign out"', mac)
+        # The pane's three actions, and no fourth row pretending to be a verb.
+        self.assertNotIn('Button("Disconnect")', mac)
+        self.assertNotIn("isSignInSheetPresented", mac)
         phone = block(MOBILE_SETTINGS, "private var connectionSection: some View", "private func hostRow")
         self.assertIn('Label("Connect a new server"', phone)
         self.assertIn('Label("Sign out"', phone)

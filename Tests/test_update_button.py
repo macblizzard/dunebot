@@ -177,7 +177,7 @@ class ThePressIsTheUserInitiatedCheck(unittest.TestCase):
 
 class SettingsStillAsksOnItsOwn(unittest.TestCase):
     def test_the_manual_check_is_untouched(self) -> None:
-        self.assertIn('Button("Check for Updates…")', ABOUT)
+        self.assertIn('Button("Check for Updates")', ABOUT)
         self.assertIn("checkForUpdates()", ABOUT)
         self.assertIn('.accessibilityIdentifier("aboutCheckForUpdates")', ABOUT)
         menu = APP.split("struct WorkspaceCommands: Commands {", 1)[1]
