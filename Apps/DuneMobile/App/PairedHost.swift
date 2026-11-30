@@ -43,11 +43,29 @@ struct PairedHost: Codable, Equatable, Identifiable {
     /// upgrade. `nil` is `.device`.
     var kind: Kind? = nil
     var account: Account? = nil
+    /// When this host was **signed out of but kept**: the row is in the roster and the credential is
+    /// not. Optional on the way in, so every record written before multi-host still decodes.
+    var signedOutAt: Date? = nil
 
     /// Which way this phone got in.
     var credentialKind: Kind { kind ?? (account == nil ? .device : .account) }
 
     var id: String { deviceID }
+
+    /// The first DNS label, which is what the picker and the connection chip call it:
+    /// `dune.example.ts.net` → `dune`.
+    var displayName: String {
+        SavedHostRow.displayName(for: host)
+    }
+
+    /// This host as one row of a saved-host list. `signedIn` comes from the caller because the
+    /// credential lives in the Keychain and this struct deliberately cannot see it.
+    func savedRow(signedIn: Bool) -> SavedHostRow {
+        SavedHostRow(origin: baseURL.absoluteString,
+                     display: displayName,
+                     username: account?.username,
+                     signedIn: signedIn)
+    }
 
     /// The host's web app — the same origin as every bridge call, at `/app/bots`.
     ///
@@ -59,31 +77,19 @@ struct PairedHost: Codable, Equatable, Identifiable {
     /// `https://host` in, `wss://host/v1/ws` out. Anything that parsed as http(s) maps to
     /// its socket twin; a bare host gets https unless it is a loopback address, which is
     /// the only case the bridge itself allows in the clear.
+    ///
+    /// The rules themselves live in `HostAddress`, which both apps and both onboarding screens use:
+    /// `host:port`, `http://…` and `https://…` in, a canonical origin out, and a refusal sentence for
+    /// a path, a query, a space or cleartext to a remote host.
     static func baseURL(fromHost raw: String) -> URL? {
-        var text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return nil }
-        if !text.contains("://") {
-            let loopback = text.hasPrefix("localhost")
-                || text.hasPrefix("127.0.0.1")
-                || text.hasPrefix("[::1]")
-            text = (loopback ? "http://" : "https://") + text
-        }
-        guard var components = URLComponents(string: text),
-              let scheme = components.scheme?.lowercased(),
-              scheme == "http" || scheme == "https",
-              let host = components.host,
-              !host.isEmpty else { return nil }
-        if scheme == "http" {
-            // Cleartext is only ever the loopback bridge. Accepting it for a remote host would let a
-            // pasted `dunebot://pair` payload decide to send the pairing code somewhere plaintext.
-            let loopback = host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]"
-            guard loopback else { return nil }
-        }
-        components.scheme = scheme
-        components.path = ""
-        components.query = nil
-        components.fragment = nil
-        return components.url
+        guard case .success(let origin) = HostAddress.origin(from: raw) else { return nil }
+        return origin
+    }
+
+    /// Why an address was refused, for a form that wants the sentence rather than a nil.
+    static func refusal(fromHost raw: String) -> HostAddress.Refusal? {
+        guard case .failure(let refusal) = HostAddress.origin(from: raw) else { return nil }
+        return refusal
     }
 
     static func displayHost(from raw: String) -> String {
@@ -201,43 +207,209 @@ struct PairingPayload: Equatable {
 /// the transport factory all see a pairing change without a relaunch.
 @MainActor
 final class HostStore: ObservableObject {
-    @Published private(set) var host: PairedHost?
+    /// The host the app is pointed at, or `nil` when none is open — a fresh install, or every saved
+    /// host signed out. A host with no credential is **not** this: it is a row.
+    @Published private(set) var host: PairedHost? = nil
+
+    /// Every host this phone has saved, most recent first.
+    ///
+    /// The roster is what the picker draws and what makes a second host possible: signing in to one
+    /// host must not overwrite another's row, and signing out of one must not remove it.
+    @Published private(set) var hosts: [PairedHost] = []
 
     private let defaults: UserDefaults
     private let secrets: SecretStore
+    /// The host that was open last, so a launch with one saved host needs no question.
     private let hostKey = "dunebot.pairedHost"
+    /// The roster.
+    private let hostsKey = "dunebot.savedHosts"
+    /// What a build before multi-host wrote: one credential under one key, for the one host. Read
+    /// once and migrated onto that host's origin — never written again.
     private let tokenKey = "dunebot.refreshToken"
     private let accountTokenKey = "dunebot.accountSession"
     private let knownHostsKey = "dunebot.knownHosts"
 
+    /// Eight is the whole roster, the same bound the Mac keeps: more than a picker shows, fewer than
+    /// a scroll.
+    static let limit = 8
+
     init(defaults: UserDefaults = .standard, secrets: SecretStore = KeychainSecretStore()) {
         self.defaults = defaults
         self.secrets = secrets
+        hosts = Self.decodeHosts(defaults.data(forKey: hostsKey))
+        var active: PairedHost?
         if let data = defaults.data(forKey: hostKey),
            let decoded = try? JSONDecoder().decode(PairedHost.self, from: data) {
-            host = decoded
+            if hosts.isEmpty { hosts = [decoded] }
+            active = decoded
+        }
+        migrateLegacyCredentialIfNeeded()
+        // Only a host with something to present is "open": a signed-out row is a row, and the
+        // connect step is where it belongs until a password arrives.
+        if let candidate = active, hasCredential(candidate) {
+            host = candidate
         }
     }
 
+    // MARK: The credential, per host
+
+    /// Where one host's credential lives. Keyed by the **origin**, so two hosts cannot share a
+    /// Keychain item and signing in to a second one cannot overwrite the first.
+    private func tokenKey(for record: PairedHost) -> String {
+        "dunebot.refreshToken.\(record.baseURL.absoluteString)"
+    }
+
+    private func sessionKey(for record: PairedHost) -> String {
+        "dunebot.accountSession.\(record.baseURL.absoluteString)"
+    }
+
+    /// This host's credential, whichever kind it is — the one thing every call site hands to
+    /// `HostCredential`, so nothing branches on "paired or signed in".
+    func credential(for record: PairedHost) -> HostCredential.Source? {
+        if let data = secrets.data(for: sessionKey(for: record)),
+           let token = String(data: data, encoding: .utf8), !token.isEmpty,
+           let account = record.account {
+            return .account(AccountSession(token: token,
+                                           sessionID: account.sessionID,
+                                           username: account.username,
+                                           label: record.deviceName,
+                                           expiresAt: account.expiresAt,
+                                           idleExpiresAt: account.expiresAt,
+                                           protocolVersion: account.protocolVersion))
+        }
+        if let data = secrets.data(for: tokenKey(for: record)),
+           let token = String(data: data, encoding: .utf8), !token.isEmpty {
+            return .device(.init(deviceID: record.deviceID, refreshToken: token))
+        }
+        return nil
+    }
+
+    /// Whether this row can connect without asking for a password. A signed-out row cannot.
+    func hasCredential(_ record: PairedHost) -> Bool {
+        credential(for: record) != nil
+    }
+
+    /// The open host's credential, for the mirror the transport factory reads.
+    var credentialSource: HostCredential.Source? {
+        guard let host else { return nil }
+        return credential(for: host)
+    }
+
+    /// The open host's token, whichever kind — kept for the call sites that only need a string.
     var refreshToken: String? {
-        guard let data = secrets.data(for: tokenKey) else { return nil }
+        guard let host else { return nil }
+        guard let data = secrets.data(for: tokenKey(for: host)) else { return nil }
         return String(data: data, encoding: .utf8)
     }
 
-    /// The account session's bearer, under its own Keychain key so a pairing and a sign-in cannot
-    /// overwrite one another.
     var accountToken: String? {
-        guard let data = secrets.data(for: accountTokenKey) else { return nil }
+        guard let host else { return nil }
+        guard let data = secrets.data(for: sessionKey(for: host)) else { return nil }
         return String(data: data, encoding: .utf8)
     }
 
     var isPaired: Bool { host != nil }
 
+    /// The rows a picker or a Settings list draws: name, origin, who, signed in or out.
+    var savedRows: [SavedHostRow] {
+        hosts.map { record in
+            SavedHostRow(origin: record.baseURL.absoluteString,
+                         display: record.displayName,
+                         username: record.account?.username,
+                         signedIn: hasCredential(record))
+        }
+    }
+
+    // MARK: Writing
+
+    /// Remember a device pairing, replacing any record for the same origin.
+    func save(host record: PairedHost, refreshToken: String) {
+        var record = record
+        record.signedOutAt = nil
+        upsert(record)
+        self.host = record
+        defaults.set(try? JSONEncoder().encode(record), forKey: hostKey)
+        if let data = refreshToken.data(using: .utf8) {
+            secrets.set(data, for: tokenKey(for: record))
+        }
+        // One credential per host: a pairing replaces a session, and vice versa.
+        secrets.remove(sessionKey(for: record))
+    }
+
+    /// Remember a password sign-in. The session's token goes to the Keychain under that host's own
+    /// session key — the same place, and the same posture, as the refresh token a pairing writes.
+    func save(host record: PairedHost, session: AccountSession) {
+        var record = record
+        record.kind = .account
+        record.deviceID = session.sessionID
+        record.protocolVersion = session.protocolVersion
+        record.account = PairedHost.Account(username: session.username,
+                                            sessionID: session.sessionID,
+                                            expiresAt: session.expiresAt,
+                                            protocolVersion: session.protocolVersion)
+        record.signedOutAt = nil
+        upsert(record)
+        self.host = record
+        defaults.set(try? JSONEncoder().encode(record), forKey: hostKey)
+        if let data = session.token.data(using: .utf8) {
+            secrets.set(data, for: sessionKey(for: record))
+        }
+        secrets.remove(tokenKey(for: record))
+    }
+
+    /// Point the app at one saved host. Nothing is signed out; this is which one is on screen.
+    func activate(_ record: PairedHost) {
+        guard hosts.contains(where: { $0.baseURL.absoluteString == record.baseURL.absoluteString }) else { return }
+        host = record
+        if let data = try? JSONEncoder().encode(record) {
+            defaults.set(data, forKey: hostKey)
+        }
+    }
+
+    /// Sign one host out: its credentials go, its row and its account name stay.
+    ///
+    /// The row is the point — the address is remembered so coming back is a password rather than a
+    /// tailnet name typed from memory, and `hasCredential` is what makes the picker say so.
+    func signOut(_ record: PairedHost) {
+        secrets.remove(tokenKey(for: record))
+        secrets.remove(sessionKey(for: record))
+        if host?.baseURL.absoluteString == record.baseURL.absoluteString {
+            host = nil
+            defaults.removeObject(forKey: hostKey)
+        }
+        // The account name survives; the session it named does not.
+        if let index = hosts.firstIndex(where: { $0.baseURL.absoluteString == record.baseURL.absoluteString }) {
+            var row = hosts[index]
+            row.signedOutAt = Date()
+            hosts[index] = row
+            writeHosts()
+        }
+    }
+
+    /// Forget a host outright: its row, its credential, the lot.
+    func forget(_ record: PairedHost) {
+        signOut(record)
+        hosts.removeAll { $0.baseURL.absoluteString == record.baseURL.absoluteString }
+        writeHosts()
+    }
+
+    /// Unpair the open host — the same as forgetting it. Other saved hosts are untouched.
+    func clear() {
+        guard let host else { return }
+        // The pre-multi-host keys as well: they are read once on upgrade, and removing them here
+        // means a downgraded build cannot resurrect a host this phone has just let go of.
+        secrets.remove(tokenKey)
+        secrets.remove(accountTokenKey)
+        forget(host)
+    }
+
+    // MARK: Remembered hosts
+
     /// The hosts this phone has signed in to, most recent first — **names only**.
     ///
     /// `KnownHosts` has no field a token could be written into, so `UserDefaults` is the right home
-    /// for it: the credential is the Keychain item above, and the list a sign-in form offers must not
-    /// be able to hold one. Written after every successful pairing or sign-in.
+    /// for it: the credential is the Keychain items above, and the list a sign-in form offers must
+    /// not be able to hold one. Written after every successful pairing or sign-in.
     var knownHosts: KnownHosts {
         guard let data = defaults.data(forKey: knownHostsKey),
               let list = try? JSONDecoder().decode(KnownHosts.self, from: data) else {
@@ -254,62 +426,43 @@ final class HostStore: ObservableObject {
         }
     }
 
-    /// The credential this record authenticates with, whichever kind it is — the one thing every
-    /// call site hands to `HostCredential`, so nothing branches on "paired or signed in".
-    var credentialSource: HostCredential.Source? {
-        guard let host else { return nil }
-        if let token = accountToken, !token.isEmpty, let account = host.account {
-            return .account(AccountSession(token: token,
-                                           sessionID: account.sessionID,
-                                           username: account.username,
-                                           label: host.deviceName,
-                                           expiresAt: account.expiresAt,
-                                           idleExpiresAt: account.expiresAt,
-                                           protocolVersion: account.protocolVersion))
-        }
-        guard let token = refreshToken, !token.isEmpty else { return nil }
-        return .device(.init(deviceID: host.deviceID, refreshToken: token))
+    // MARK: Private
+
+    /// Put a record in the roster, most recent first, replacing the one for its origin.
+    private func upsert(_ record: PairedHost) {
+        var list = hosts.filter { $0.baseURL.absoluteString != record.baseURL.absoluteString }
+        list.insert(record, at: 0)
+        hosts = Array(list.prefix(HostStore.limit))
+        writeHosts()
     }
 
-    func save(host: PairedHost, refreshToken: String) {
-        self.host = host
-        if let data = try? JSONEncoder().encode(host) {
-            defaults.set(data, forKey: hostKey)
+    private func writeHosts() {
+        if let data = try? JSONEncoder().encode(hosts) {
+            defaults.set(data, forKey: hostsKey)
         }
-        if let data = refreshToken.data(using: .utf8) {
-            secrets.set(data, for: tokenKey)
-        }
-        // One credential per host: a pairing replaces a session, and vice versa.
-        secrets.remove(accountTokenKey)
     }
 
-    /// Store a password sign-in. The session's token goes to the Keychain under the account key —
-    /// the same place, and the same posture, as the refresh token a pairing writes.
-    func save(host: PairedHost, session: AccountSession) {
-        var record = host
-        record.kind = .account
-        record.deviceID = session.sessionID
-        record.protocolVersion = session.protocolVersion
-        record.account = PairedHost.Account(username: session.username,
-                                            sessionID: session.sessionID,
-                                            expiresAt: session.expiresAt,
-                                            protocolVersion: session.protocolVersion)
-        self.host = record
-        if let data = try? JSONEncoder().encode(record) {
-            defaults.set(data, forKey: hostKey)
-        }
-        if let data = session.token.data(using: .utf8) {
-            secrets.set(data, for: accountTokenKey)
-        }
-        secrets.remove(tokenKey)
+    private static func decodeHosts(_ data: Data?) -> [PairedHost] {
+        guard let data, let list = try? JSONDecoder().decode([PairedHost].self, from: data) else { return [] }
+        return list
     }
 
-    func clear() {
-        host = nil
-        defaults.removeObject(forKey: hostKey)
-        secrets.remove(tokenKey)
-        secrets.remove(accountTokenKey)
+    /// The one-time move from "one credential under one key" to "one credential per origin".
+    ///
+    /// Read only when a saved host has no credential of its own and an old key still holds one:
+    /// that is a phone upgrading, and the alternative is every owner re-typing a password that is
+    /// already in the Keychain.
+    private func migrateLegacyCredentialIfNeeded() {
+        guard let active = host ?? hosts.first,
+              credential(for: active) == nil else { return }
+        if let data = secrets.data(for: active.credentialKind == .account ? accountTokenKey : tokenKey) {
+            let key = active.credentialKind == .account ? sessionKey(for: active) : tokenKey(for: active)
+            secrets.set(data, for: key)
+            secrets.remove(tokenKey)
+            secrets.remove(accountTokenKey)
+        }
     }
+
 
     // MARK: Previews
 

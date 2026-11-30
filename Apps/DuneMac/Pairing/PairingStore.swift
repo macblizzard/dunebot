@@ -47,8 +47,17 @@ final class PairingStore {
     }
 
     private static let service = "dev.dunebot.app.mac.pairing"
-    private static let account = "host"
-    private static let fileName = "pairing.json"
+    /// One Keychain item holds **every** saved host, filed under one account.
+    ///
+    /// One item rather than one per host: the roster is a handful of records, one item is one
+    /// prompt on a build that has to ask, and the signed-out rows live here too (a row with no
+    /// credential is a row, not a secret).
+    private static let account = "hosts"
+    private static let fileName = "pairings.json"
+    /// What the builds before multi-host wrote: one item, one file, one host. Read once, migrated
+    /// into the list above, then deleted.
+    private static let legacyAccount = "host"
+    private static let legacyFileName = "pairing.json"
 
     /// `false` when nothing could be written, so pairing is session-only.
     private(set) var persisted = false
@@ -59,25 +68,43 @@ final class PairingStore {
 
     // MARK: Read / write
 
-    func savedAddress() -> PairingAddress? {
-        guard let data = read() else {
-            storage = nil
-            persisted = false
-            return nil
+    /// Every saved host, most recent first.
+    ///
+    /// A record whose credential was signed out of is in this list too — it is a row the picker
+    /// draws and Settings offers, and `hasCredential` is what says it needs a password.
+    func savedAddresses() -> [PairingAddress] {
+        if let data = read(),
+           let list = try? JSONDecoder().decode([PairingAddress].self, from: data) {
+            return list
         }
-        return try? JSONDecoder().decode(PairingAddress.self, from: data)
+        // The single-host shape this app shipped before multi-host: one record, no list. Returned
+        // as a one-row roster so every caller reads the same type, and migrated by the next save.
+        if let legacy = legacyAddress() { return [legacy] }
+        storage = nil
+        persisted = false
+        return []
     }
 
+    /// The host to open with: the last one used. Kept as the one accessor the launch path reads.
+    func savedAddress() -> PairingAddress? {
+        savedAddresses().first(where: { $0.hasCredential }) ?? savedAddresses().first
+    }
+
+    /// Write the whole roster.
+    ///
+    /// The Keychain first in both variants, then the `0600` file, exactly as one record was written
+    /// before: the file is the copy an unsigned build can always write, and a Keychain prompt the
+    /// owner denied must not cost them the list.
     @discardableResult
-    func save(_ address: PairingAddress) -> Storage? {
-        guard let data = try? JSONEncoder().encode(address) else {
+    func save(_ addresses: [PairingAddress]) -> Storage? {
+        guard let data = try? JSONEncoder().encode(addresses) else {
             persisted = false
             storage = nil
-            ClientLog.note("pairing could not be encoded", level: .error, category: "pairing")
+            ClientLog.note("saved hosts could not be encoded", level: .error, category: "pairing")
             return nil
         }
 
-        // Replace, not add: SecItemAdd fails with errSecDuplicateItem on a second pair.
+        // Replace, not add: SecItemAdd fails with errSecDuplicateItem on a second save.
         deleteKeychain()
 
         var written: [Storage] = []
@@ -96,27 +123,58 @@ final class PairingStore {
 
         if !persisted {
             ClientLog.note(
-                "pairing is session-only — Keychain refused (OSStatus \(lastKeychainStatus ?? 0)) and the file could not be written",
+                "saved hosts are session-only — Keychain refused (OSStatus \(lastKeychainStatus ?? 0)) and the file could not be written",
                 level: .error,
                 category: "pairing")
         } else if !written.contains(.dataProtectionKeychain) {
             ClientLog.note(
-                "pairing stored in \(written.map(\.rawValue).joined(separator: " + ")) — no data-protection item (OSStatus \(lastKeychainStatus ?? 0)); expected on an unsigned build",
+                "saved hosts stored in \(written.map(\.rawValue).joined(separator: " + ")) — no data-protection item (OSStatus \(lastKeychainStatus ?? 0)); expected on an unsigned build",
                 level: .warning,
                 category: "pairing")
         } else {
-            ClientLog.note("pairing stored in \(written.map(\.rawValue).joined(separator: " + "))",
+            ClientLog.note("saved hosts stored in \(written.map(\.rawValue).joined(separator: " + "))",
                            category: "pairing")
         }
+        // The old single record is gone the moment the list holds it: leaving it behind means a
+        // later read could resurrect a host the owner has since signed out of.
+        deleteLegacy()
         return storage
     }
 
+    /// Remember one host, replacing any record for the same origin and moving it to the front.
+    ///
+    /// Keyed on the origin, not on the display name: signing in to the same machine under two names
+    /// must not make two rows, and two machines with the same first label must not overwrite each
+    /// other.
+    @discardableResult
+    func save(_ address: PairingAddress) -> Storage? {
+        var list = savedAddresses().filter { $0.originString != address.originString }
+        list.insert(address, at: 0)
+        return save(Array(list.prefix(PairingStore.limit)))
+    }
+
+    /// Forget every host: the credential and the rows.
     func clear() {
         deleteKeychain()
         removeFile()
+        deleteLegacy()
         persisted = false
         storage = nil
     }
+
+    /// Sign one host out of the list — its credential and, when nothing else is left, the row too.
+    func remove(origin: String) {
+        let remaining = savedAddresses().filter { $0.originString != origin }
+        if remaining.isEmpty {
+            clear()
+        } else {
+            save(remaining)
+        }
+    }
+
+    /// Eight hosts is the whole roster: more than the picker has room for, fewer than a scroll.
+    static let limit = 8
+
 
     // MARK: Remembered hosts
 
@@ -175,10 +233,14 @@ final class PairingStore {
     }
 
     private func query(for storage: Storage) -> [String: Any] {
+        query(for: storage, account: PairingStore.account)
+    }
+
+    private func query(for storage: Storage, account: String) -> [String: Any] {
         var query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: PairingStore.service,
-            kSecAttrAccount as String: PairingStore.account,
+            kSecAttrAccount as String: account,
         ]
         if storage == .dataProtectionKeychain {
             query[kSecUseDataProtectionKeychain as String] = true
@@ -216,6 +278,41 @@ final class PairingStore {
 
     // MARK: File
 
+    /// The one record a build before multi-host wrote, decoded under the same shape.
+    ///
+    /// Read from the Keychain's old account first, then the old file. A v1 record is a
+    /// `PairingAddress` and nothing else, so it decodes with the same decoder — which is the whole
+    /// migration, plus the `save` that follows it.
+    private func legacyAddress() -> PairingAddress? {
+        for variant in [Storage.dataProtectionKeychain, .loginKeychain] {
+            var query = query(for: variant, account: PairingStore.legacyAccount)
+            query[kSecReturnData as String] = true
+            query[kSecMatchLimit as String] = kSecMatchLimitOne
+            var item: CFTypeRef?
+            guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+                  let data = item as? Data else { continue }
+            if let address = try? JSONDecoder().decode(PairingAddress.self, from: data) {
+                storage = variant
+                persisted = true
+                return address
+            }
+        }
+        guard let data = try? Data(contentsOf: legacyFileURL),
+              let address = try? JSONDecoder().decode(PairingAddress.self, from: data) else {
+            return nil
+        }
+        storage = .file
+        persisted = true
+        return address
+    }
+
+    private func deleteLegacy() {
+        for variant in [Storage.dataProtectionKeychain, .loginKeychain] {
+            _ = SecItemDelete(query(for: variant, account: PairingStore.legacyAccount) as CFDictionary)
+        }
+        try? FileManager.default.removeItem(at: legacyFileURL)
+    }
+
     private var directoryURL: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support")
@@ -224,6 +321,10 @@ final class PairingStore {
 
     private var fileURL: URL {
         directoryURL.appendingPathComponent(PairingStore.fileName, isDirectory: false)
+    }
+
+    private var legacyFileURL: URL {
+        directoryURL.appendingPathComponent(PairingStore.legacyFileName, isDirectory: false)
     }
 
     private func writeFile(_ data: Data) -> Bool {

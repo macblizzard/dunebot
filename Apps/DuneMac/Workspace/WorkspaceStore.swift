@@ -43,6 +43,19 @@ final class WorkspaceStore: ObservableObject {
     /// The username + password sheet. Reachable from the pairing sheet ("Sign in instead") and from
     /// the window with no host, because a person with an account should not need a code at all.
     @Published var isSignInSheetPresented = false
+    /// Every host this Mac has saved, most recent first — the picker's rows and Settings'
+    /// Connection list. A record whose credential was signed out of is here too, with
+    /// `hasCredential == false`; the row stays so the address does not have to be typed again.
+    @Published private(set) var savedHosts: [PairingAddress] = []
+    /// Several hosts are saved and the launch has not been asked which one yet. The picker is what
+    /// a launch with two homes shows, because opening the first one and hiding the second is how an
+    /// owner concludes the second is gone.
+    @Published private(set) var isHostChoicePending = false
+    /// Settings → Connection → **Add a host**: the connect step on its own, over the window.
+    @Published var isAddHostPresented = false
+    /// Which saved host the connect step should start on, when it was reached from a row rather
+    /// than from a fresh install. Only the address and the username — never a password.
+    @Published var connectPrefill: SavedHostRow? = nil
     /// The hosts this Mac has signed in to before, most recent first — names only (`KnownHosts`).
     @Published private(set) var knownHosts = KnownHosts()
     /// A sentence the sign-in sheet shows on open: the host's refusal, or why a session ended.
@@ -253,10 +266,14 @@ final class WorkspaceStore: ObservableObject {
 
     // MARK: Init
 
-    /// The real app. Reads what was paired last time, and dials nothing.
+    /// The real app. Reads what was saved last time, and dials nothing.
     init() {
         let store = PairingStore()
         knownHosts = store.savedKnownHosts()
+        savedHosts = store.savedAddresses()
+        // Two homes and no question asked is the app opening the wrong one: a launch with more than
+        // one saved host starts on the picker, whichever host happens to sort first.
+        isHostChoicePending = savedHosts.filter(\.hasCredential).count > 1
         if let saved = store.savedAddress() {
             pairing = saved
             pairingStorage = store.storage
@@ -296,6 +313,34 @@ final class WorkspaceStore: ObservableObject {
     // MARK: Derived
 
     var isPaired: Bool { pairing != nil }
+
+    // MARK: What the window shows before the shell
+
+    /// A fresh install: nothing saved, nothing open. Step one, then step two.
+    ///
+    /// Shown **only** in that state — one host with a credential is the app, and onboarding a
+    /// person who is already connected is a wall between them and their bots.
+    var needsOnboarding: Bool { pairing == nil && savedHosts.isEmpty }
+
+    /// No host open and more than one saved: which one?
+    var needsHostPicker: Bool { pairing == nil && savedHosts.count > 1 && !needsOnboarding }
+
+    /// One saved host, signed out: the connect step for it rather than a picker with one row.
+    ///
+    /// This is what Sign out returns to — the address is remembered, the password is not, and the
+    /// screen that asks for it again is the same one that asked the first time.
+    var needsSignedOutConnectStep: Bool {
+        pairing == nil && savedHosts.count == 1 && !savedHosts[0].hasCredential
+    }
+
+    /// The saved hosts as rows: display name, origin, who, signed in or out, tailnet or LAN.
+    var hostRows: [SavedHostRow] { savedHosts.map(\.savedRow) }
+
+    /// Whether the launch should show its own screen at all — read by `WorkspaceRoot` once.
+    var showsPreShell: Bool {
+        needsOnboarding || needsHostPicker || needsSignedOutConnectStep || isHostChoicePending
+    }
+
 
     /// The bot whose conversation is on screen. Nil while the list is still empty, which is
     /// what lets the panel say "no bots" rather than borrow a name.
@@ -492,19 +537,36 @@ final class WorkspaceStore: ObservableObject {
     }
 
     private func restoreLastBot() {
-        guard let id = UserDefaults.standard.string(forKey: Self.lastBotKey(hostKey)),
+        guard let id = storedLastBotID(),
               model.bots.contains(where: { $0.id == id }),
               id != model.selectedBotID else { return }
         selectBot(id)
     }
 
-    private var hostKey: String {
-        pairing?.displayHost ?? model.hostName
+    /// The bot this host had on screen last time.
+    ///
+    /// The origin is the key. A record written before that was the case used the host's first
+    /// label, and is read once here so an upgrade opens the conversation it closed rather than the
+    /// first bot in the list.
+    private func storedLastBotID() -> String? {
+        if let id = UserDefaults.standard.string(forKey: Self.lastBotKey(hostKey)) { return id }
+        guard let legacy = pairing?.displayHost else { return nil }
+        return UserDefaults.standard.string(forKey: Self.lastBotKey(legacy))
     }
 
-    /// Called once when the window appears: a paired host is dialled without being asked.
+    /// What this Mac remembers per host: the bot that was on screen, and the cached conversation.
+    ///
+    /// Keyed on the **origin**, not on the first DNS label: two saved hosts whose names start the
+    /// same can no longer share one row, and signing in to a second host cannot reopen the bot the
+    /// first one had open.
+    private var hostKey: String {
+        pairing?.originString ?? model.hostName
+    }
+
+    /// Called once when the window appears: a paired host is dialled without being asked — unless
+    /// several are saved, in which case the picker asks which one first.
     func connectOnLaunchIfPaired() async {
-        guard isPaired, !connectAttempted, !didDisconnectThisRun else { return }
+        guard isPaired, !connectAttempted, !didDisconnectThisRun, !isHostChoicePending else { return }
         await connect()
     }
 
@@ -582,13 +644,24 @@ final class WorkspaceStore: ObservableObject {
     @discardableResult
     func signIn(host rawHost: String, username: String, password: String) async -> Bool {
         signInNotice = nil
-        guard let origin = PairingAddress.origin(fromHost: rawHost) else {
-            signInNotice = "That address cannot be used. Use https://name.ts.net, or 127.0.0.1:8788 for this machine."
+        // One rule for every address field in both apps. The refusal's own sentence is what the
+        // field shows: a path, a query or a space each name themselves instead of a bare "that
+        // address cannot be used".
+        let origin: URL
+        switch HostAddress.origin(from: rawHost) {
+        case .success(let normalised):
+            origin = normalised
+        case .failure(let refusal):
+            signInNotice = refusal.sentence
             return false
         }
         isSigningIn = true
         defer { isSigningIn = false }
         do {
+            // Before the password is sent: an address that answers with something other than a
+            // Dunebot host gets its own sentence, so a wrong address never travels with a
+            // credential and never reads as "wrong password".
+            _ = try await HostProbe(origin: origin).check()
             let session = try await AccountSignInClient(origin: origin)
                 .login(username: username, password: password)
             let address = try PairingAddress.account(origin: origin, session: session)
@@ -603,7 +676,11 @@ final class WorkspaceStore: ObservableObject {
         }
     }
 
-    /// Store the record and rebuild the model around it. No network: `signIn` connects after.
+    /// Store the record and rebuild the model around it. No network: the caller connects after.
+    ///
+    /// This is the one path a host is adopted on — a sign-in, a switch from the picker and a
+    /// pairing all end here — so there is exactly one place that decides what "this Mac is pointed
+    /// at that host" means.
     private func adopt(_ address: PairingAddress) {
         pairingStorage = pairingStore.save(address)
         clearBotFaces()
@@ -624,21 +701,29 @@ final class WorkspaceStore: ObservableObject {
         isPairSheetPresented = false
         isSignInSheetPresented = false
         signInNotice = nil
+        // The roster is the store's, re-read rather than edited here: the origin dedupe and the
+        // bound are the store's rules, and a second copy in this file would be the one that drifts.
+        savedHosts = pairingStore.savedAddresses()
+        isHostChoicePending = false
+        connectPrefill = nil
+        isAddHostPresented = false
         if let origin = try? address.apiOrigin() {
             knownHosts.remember(origin: origin)
             pairingStore.saveKnownHosts(knownHosts)
         }
     }
 
-    /// Sign out of an account (or unpair a device) and forget the credential.
+    /// Sign out of an account (or unpair a device) and forget the host's credential.
     ///
     /// The logout route is called **best effort** and only for an account: a session has a route
     /// that revokes it (`POST /v1/account/logout`), so the host's device list says what happened; a
     /// device pairing has no equivalent without its refresh token becoming a bearer, which it
-    /// deliberately is not. Either way the stored item goes, which is the part that matters locally.
+    /// deliberately is not. Either way the stored credential goes — and the **row stays**, marked
+    /// signed out, so coming back is a password rather than an address to look up again.
     func signOut(reason: String? = nil, notifyHost: Bool = true) async {
+        let leaving = pairing
         if notifyHost,
-           let address = pairing,
+           let address = leaving,
            let account = address.account,
            let origin = try? address.apiOrigin() {
             // Best effort: a host that is asleep, a session already expired, or no network must not
@@ -648,14 +733,23 @@ final class WorkspaceStore: ObservableObject {
         clearBotFaces()
         stopLatencyLoop()
         await model.stop()
-        pairingStore.clear()
-        pairingStorage = nil
+        if let address = leaving {
+            // One record, with everything that opens a door taken out of it.
+            pairingStore.save(address.signedOut())
+        } else {
+            pairingStore.clear()
+        }
+        savedHosts = pairingStore.savedAddresses()
+        pairingStorage = pairingStore.storage
         pairing = nil
         credential = nil
         credentialRefusal = nil
         model = AppModel(client: UnpairedGatewayClient(), hostName: "dunebot")
         drafts.removeAll()
         connectAttempted = false
+        // Another host with a credential is one tap away, so the picker is the honest screen;
+        // with nothing usable left, the connect step for this one is.
+        isHostChoicePending = savedHosts.contains(where: \.hasCredential)
         if let reason {
             signInNotice = reason
             isSignInSheetPresented = true
@@ -671,19 +765,7 @@ final class WorkspaceStore: ObservableObject {
     /// calls `connect()` straight after, which is the user's deliberate second half.
     func pair(urlText: String, deviceID: String = "", token: String) throws {
         let address = try PairingAddress.parse(urlText, deviceID: deviceID, token: token)
-        pairingStorage = pairingStore.save(address)
-
-        clearBotFaces()
-        stopLatencyLoop()
-        pairing = address
-        let fresh = try? address.credential()
-        credential = fresh
-        credentialRefusal = fresh == nil ? PairingMigration.legacyMessage : nil
-        model = WorkspaceStore.makeModel(for: address, credential: fresh)
-        wireSignOut(fresh)
-        drafts.removeAll()
-        connectAttempted = false
-        isPairSheetPresented = false
+        adopt(address)
     }
 
     /// True when the keychain refused the pairing, so the sheet can say the host will have
@@ -718,9 +800,102 @@ final class WorkspaceStore: ObservableObject {
     /// Unpair a device, or sign out of an account. One verb, because both mean "forget the host's
     /// credential"; the account case also tells the host first (`POST /v1/account/logout`), which is
     /// what removes its row from the device list.
+    ///
+    /// The *row* goes here, unlike `signOut`: "Unpair this Mac" is the owner saying they are done with
+    /// this host, and leaving a signed-out row behind would be the app arguing with them.
     func unpair() async {
+        let origin = pairing?.originString
         await signOut(notifyHost: true)
+        guard let origin else { return }
+        pairingStore.remove(origin: origin)
+        savedHosts = pairingStore.savedAddresses()
+        pairingStorage = pairingStore.storage
+        isHostChoicePending = savedHosts.filter(\.hasCredential).count > 1
     }
+
+    // MARK: Several hosts
+
+    /// Point the window at one saved host — the picker's tap, and the tap on a host in Settings.
+    ///
+    /// Switching is a **credential switch**, not a rebuild of the app: the model built for the host
+    /// being left is stopped, the target's own stored credential is adopted through the same `adopt`
+    /// a sign-in uses, and the window dials it. Nothing is signed out on the host — its session is
+    /// left exactly as it was, so coming back to it later costs no password.
+    ///
+    /// A row with no credential (signed out, or an old ticket record) is not a connection: it opens
+    /// the connect step filled with what is already known, which is the fix that row needs.
+    @discardableResult
+    func activate(_ record: PairingAddress) async -> Bool {
+        isHostChoicePending = false
+        guard record.hasCredential else {
+            connect(to: record.savedRow)
+            return false
+        }
+        if pairing?.originString == record.originString {
+            // Already here: this is a reconnect, not a switch.
+            await connect()
+            return model.connection.isLive
+        }
+        adopt(record)
+        await connect()
+        return model.connection.isLive
+    }
+
+    /// The picker's tap, by row rather than by record.
+    @discardableResult
+    func activate(_ row: SavedHostRow) async -> Bool {
+        if let record = savedHosts.first(where: { $0.originString == row.origin }) {
+            return await activate(record)
+        }
+        connect(to: row)
+        return false
+    }
+
+    /// Sign one saved host out of the list: the credential goes, the row stays.
+    ///
+    /// The active host goes through the full `signOut`, which also stops its model and tells the
+    /// host. A host that is not on screen has nothing running, so this is the record and the
+    /// Keychain item for that origin only — the other hosts' credentials are untouched.
+    func signOutSavedHost(_ record: PairingAddress) async {
+        if pairing?.originString == record.originString {
+            await signOut(notifyHost: true)
+            return
+        }
+        pairingStore.save(record.signedOut())
+        savedHosts = pairingStore.savedAddresses()
+        pairingStorage = pairingStore.storage
+        ClientLog.note("signed out of \(record.displayHost) (kept in the list)", category: "pairing")
+    }
+
+    /// Forget a saved host outright: its row and its credential.
+    func forgetSavedHost(_ record: PairingAddress) {
+        if pairing?.originString == record.originString {
+            Task { await unpair() }
+            return
+        }
+        pairingStore.remove(origin: record.originString)
+        savedHosts = pairingStore.savedAddresses()
+        pairingStorage = pairingStore.storage
+        isHostChoicePending = savedHosts.filter(\.hasCredential).count > 1
+    }
+
+    /// Settings → Connection → **Add a host**: the connect step, on its own.
+    ///
+    /// Step two only. The host is already installed — saying so again would be the app repeating
+    /// the owner's last ten minutes back at them.
+    func addHost() {
+        connectPrefill = nil
+        isAddHostPresented = true
+    }
+
+    /// Open the connect step for a known address: a signed-out row, or the picker's "Add another".
+    func connect(to row: SavedHostRow?) {
+        connectPrefill = row
+        isAddHostPresented = true
+        isHostChoicePending = false
+        isSignInSheetPresented = false
+    }
+
 
     private func clearBotFaces() {
         iconGeneration += 1
@@ -1598,7 +1773,11 @@ final class WorkspaceStore: ObservableObject {
             // the same stored session. Over HTTP like every other bridge call, so it presents the
             // device's access token — never the socket's ticket.
             sessionPointer: BridgeBotSessionPointer(endpoint: api))
-        let model = AppModel(client: client, hostName: address.displayHost)
+        // The cache is namespaced by the **origin**, so two saved hosts have two directories and a
+        // transcript from one can never be painted over the other's.
+        let model = AppModel(client: client,
+                             hostName: address.displayHost,
+                             cache: DuneCacheStore(host: address.originString))
         // The host's own updater: the same access token as the computer and the workspace clients,
         // against whatever host this window is paired to now.
         model.hostUpdateClient = HostUpdateClient(endpoint: api)

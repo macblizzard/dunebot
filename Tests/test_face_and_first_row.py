@@ -123,7 +123,9 @@ class TheLaunchIsAConversation(unittest.TestCase):
     def test_the_window_dials_a_paired_host_without_being_asked(self) -> None:
         self.assertIn("await store.connectOnLaunchIfPaired()", self.APP)
         self.assertIn("func connectOnLaunchIfPaired() async", self.STORE)
-        self.assertIn("guard isPaired, !connectAttempted, !didDisconnectThisRun else { return }",
+        # …and not while a launch with several saved hosts is still asking which one.
+        self.assertIn("guard isPaired, !connectAttempted, !didDisconnectThisRun, !isHostChoicePending "
+                      "else { return }",
                       self.STORE)
 
     def test_an_explicit_disconnect_survives_the_next_launch(self) -> None:
