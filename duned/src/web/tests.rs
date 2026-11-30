@@ -95,16 +95,26 @@ impl Browser {
         request
     }
 
-    /// Sign in with a pairing code and keep the cookie. Returns the CSRF token the bot page carries.
-    async fn sign_in_with_code(&mut self, app: &AppState) -> String {
-        let (code, _) = app.pairing.mint();
+    /// Sign in with the account this helper creates on first use, and keep the cookie. Returns the
+    /// CSRF token the bot page carries.
+    ///
+    /// This is the only way in now: a username and a password against the same `users` row
+    /// `duned user add` would have written. No pairing code, no device row.
+    async fn sign_in(&mut self, app: &AppState) -> String {
+        const PASSWORD: &str = "a-good-password";
+        if app.store.count_users() == 0 {
+            let hash = crate::accounts::hash_password(PASSWORD).expect("hash");
+            assert!(app
+                .store
+                .create_user("user-1", "mo", &hash, &crate::accounts::params_label()));
+        }
         let response = self
             .post("/app/login")
-            .form(&[("mode", "code"), ("code", &code)])
+            .form(&[("username", "mo"), ("password", PASSWORD)])
             .send()
             .await
             .expect("login");
-        assert_eq!(response.status(), reqwest::StatusCode::SEE_OTHER, "a valid code signs in");
+        assert_eq!(response.status(), reqwest::StatusCode::SEE_OTHER, "a password signs in");
         let set_cookie = response
             .headers()
             .get("set-cookie")
@@ -201,72 +211,65 @@ async fn the_login_page_is_the_only_anonymous_page_and_it_reaches_no_other_host(
     assert!(csp.contains("default-src 'none'"), "a page with no CSP is one script away from a CDN: {csp}");
     assert!(csp.contains("form-action 'self'"));
     let body = response.text().await.expect("body");
-    assert!(body.contains("Pairing code"));
-    assert!(body.contains("duned pair"));
+    // One way in: the account card, and the command that makes the first account.
+    assert!(body.contains("name=\"username\""));
+    assert!(body.contains("name=\"password\""));
+    assert!(body.contains("duned user add &lt;name&gt;") || body.contains("duned user add <name>"));
+    // No pairing surface: no code field, no device-id field, no "duned pair".
+    assert!(!body.contains("Pairing code"), "{body}");
+    assert!(!body.contains("duned pair"), "{body}");
+    assert!(!body.contains("name=\"code\""), "{body}");
+    assert!(!body.contains("name=\"device\""), "{body}");
+    assert!(!body.contains("name=\"refresh\""), "{body}");
     no_external_host("/app/login", &body);
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// An old `/app?code=…` link is not redeemed: it lands on the sign-in page with the sentence that
+/// says pairing was removed, and mints no cookie on the way.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_pairing_code_signs_in_and_registers_a_web_device() {
-    let (mut browser, _web, app, dir) = boot("pair").await;
-    let csrf = browser.sign_in_with_code(&app).await;
-    assert!(!csrf.is_empty());
-    let devices = app.store.list();
-    assert_eq!(devices.len(), 1, "the browser is a device like any other");
-    assert_eq!(devices[0].platform, "web");
-    assert_eq!(devices[0].name, "Web");
+async fn a_retired_code_link_lands_on_the_sign_in_page_with_the_sentence() {
+    let (browser, _web, _app, dir) = boot("retired-code").await;
+    let response = browser.get("/app?code=123456").send().await.expect("app");
+    assert_eq!(response.status(), reqwest::StatusCode::SEE_OTHER);
+    let location = response.headers()["location"].to_str().unwrap().to_string();
+    assert!(location.starts_with("/app/login?error="), "{location}");
+    assert!(location.contains("Pairing%20was%20removed"), "{location}");
+    assert!(response.headers().get("set-cookie").is_none(), "a retired link mints nothing");
 
-    // The code is single-use, exactly like the app-facing claim.
-    let (code, _) = app.pairing.mint();
-    let first = browser
-        .post("/app/login")
-        .form(&[("mode", "code"), ("code", &code)])
-        .send()
-        .await
-        .expect("login");
-    assert_eq!(first.status(), reqwest::StatusCode::SEE_OTHER);
-    let second = Browser::new(browser.base.clone())
-        .post("/app/login")
-        .form(&[("mode", "code"), ("code", &code)])
-        .send()
-        .await
-        .expect("login");
-    assert_eq!(second.status(), reqwest::StatusCode::UNAUTHORIZED);
+    let page = browser.get("/app/login").send().await.expect("login").text().await.expect("body");
+    assert!(page.contains("duned user add"), "the page names the first-user command");
     std::fs::remove_dir_all(&dir).ok();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_wrong_code_is_refused_with_a_sentence_and_no_cookie() {
+async fn a_username_and_password_is_the_only_sign_in_and_writes_a_session_not_a_device() {
+    let (mut browser, _web, app, dir) = boot("account-only").await;
+    let csrf = browser.sign_in(&app).await;
+    assert!(!csrf.is_empty());
+
+    // The sign-in is a `sessions` row; nothing created a `devices` row.
+    assert_eq!(app.store.list().len(), 0, "the only way in is an account, not a pairing");
+    let sessions = app.store.list_sessions();
+    assert_eq!(sessions.len(), 1);
+    assert!(!sessions[0].paired);
+    assert_eq!(sessions[0].label, "Web (browser)");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_retired_pairing_code_cannot_sign_in() {
     let (browser, _web, _app, dir) = boot("badcode").await;
     let response = browser
         .post("/app/login")
-        .form(&[("mode", "code"), ("code", "000000")])
+        .form(&[("code", "123456")])
         .send()
         .await
         .expect("login");
-    assert_eq!(response.status(), reqwest::StatusCode::UNAUTHORIZED);
+    assert!(response.status() != reqwest::StatusCode::SEE_OTHER, "a code must mint nothing");
     assert!(response.headers().get("set-cookie").is_none());
     let body = response.text().await.expect("body");
-    assert!(body.contains("not valid or has expired"), "{body}");
-    std::fs::remove_dir_all(&dir).ok();
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_hosts_local_token_signs_in_without_creating_a_device() {
-    let (mut browser, _web, app, dir) = boot("localtoken").await;
-    let response = browser
-        .post("/app/login")
-        .form(&[("mode", "code"), ("code", LOCAL)])
-        .send()
-        .await
-        .expect("login");
-    assert_eq!(response.status(), reqwest::StatusCode::SEE_OTHER);
-    assert_eq!(app.store.list().len(), 0, "the host token is not a device");
-    let cookie = response.headers()["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_string();
-    browser.cookie = Some(cookie);
-    let bots = browser.get("/app/bots").send().await.expect("bots");
-    assert_eq!(bots.status(), reqwest::StatusCode::OK);
+    assert!(!body.contains("Pairing code"), "{body}");
     std::fs::remove_dir_all(&dir).ok();
 }
 
@@ -274,7 +277,7 @@ async fn the_hosts_local_token_signs_in_without_creating_a_device() {
 async fn every_page_renders_for_a_signed_in_browser_and_reaches_no_other_host() {
     let (mut browser, web, app, dir) = boot("pages").await;
     seed_bot(&dir, "aria", r#"{"harness":"opencode","model":"test/model"}"#);
-    let csrf = browser.sign_in_with_code(&app).await;
+    let csrf = browser.sign_in(&app).await;
 
     // A transcript and a shelf row, written through the store the pages read.
     web.transcript.append("aria", "user", "hello there", None, vec![]).expect("append");
@@ -338,7 +341,7 @@ async fn every_page_renders_for_a_signed_in_browser_and_reaches_no_other_host() 
 async fn the_conversation_pages_backwards() {
     let (mut browser, web, app, dir) = boot("pages-of-chat").await;
     seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
-    browser.sign_in_with_code(&app).await;
+    browser.sign_in(&app).await;
     for i in 1..=(store::PAGE + 12) {
         web.transcript.append("aria", "user", &format!("message {i}"), None, vec![]).expect("append");
     }
@@ -363,7 +366,7 @@ async fn the_conversation_pages_backwards() {
 async fn every_state_changing_form_refuses_a_missing_or_wrong_csrf_token() {
     let (mut browser, web, app, dir) = boot("csrf").await;
     seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
-    browser.sign_in_with_code(&app).await;
+    browser.sign_in(&app).await;
 
     let cases = [
         ("/app/bots/aria/send", vec![("text", "hello")]),
@@ -390,7 +393,7 @@ async fn every_state_changing_form_refuses_a_missing_or_wrong_csrf_token() {
 async fn an_upload_is_listed_and_served_and_an_oversized_one_is_refused_by_its_own_sentence() {
     let (mut browser, _web, app, dir) = boot("upload").await;
     seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
-    let csrf = browser.sign_in_with_code(&app).await;
+    let csrf = browser.sign_in(&app).await;
 
     let form = reqwest::multipart::Form::new()
         .text("_csrf", csrf.clone())
@@ -435,7 +438,7 @@ async fn an_upload_is_listed_and_served_and_an_oversized_one_is_refused_by_its_o
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_credential_card_is_rendered_as_a_form_and_its_answer_changes_nothing_visible() {
     let (mut browser, _web, app, dir) = boot("cards").await;
-    let csrf = browser.sign_in_with_code(&app).await;
+    let csrf = browser.sign_in(&app).await;
 
     // The bot asks the way a bot does: the app-facing route, with the host's local token.
     let mut headers = HeaderMap::new();
@@ -485,7 +488,7 @@ async fn a_credential_card_is_rendered_as_a_form_and_its_answer_changes_nothing_
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_clarify_card_answers_with_the_option_that_was_clicked() {
     let (mut browser, _web, app, dir) = boot("clarify").await;
-    let csrf = browser.sign_in_with_code(&app).await;
+    let csrf = browser.sign_in(&app).await;
     let mut headers = HeaderMap::new();
     headers.insert(header::AUTHORIZATION, format!("Bearer {LOCAL}").parse().unwrap());
     let created = crate::credentials::create_card(
@@ -533,7 +536,7 @@ async fn a_clarify_card_answers_with_the_option_that_was_clicked() {
 async fn an_approval_form_for_a_turn_that_is_not_running_is_a_404_not_a_dead_form() {
     let (mut browser, _web, app, dir) = boot("approval-404").await;
     seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
-    browser.sign_in_with_code(&app).await;
+    browser.sign_in(&app).await;
     let response = browser
         .get("/app/bots/aria/approvals/nope")
         .send()
@@ -546,10 +549,17 @@ async fn an_approval_form_for_a_turn_that_is_not_running_is_a_404_not_a_dead_for
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_next_that_leaves_the_app_is_not_followed_after_signing_in() {
     let (browser, _web, app, dir) = boot("next").await;
-    let (code, _) = app.pairing.mint();
+    let hash = crate::accounts::hash_password("a-good-password").expect("hash");
+    assert!(app
+        .store
+        .create_user("user-1", "mo", &hash, &crate::accounts::params_label()));
     let response = browser
         .post("/app/login")
-        .form(&[("mode", "code"), ("code", code.as_str()), ("next", "https://evil.example/")])
+        .form(&[
+            ("username", "mo"),
+            ("password", "a-good-password"),
+            ("next", "https://evil.example/"),
+        ])
         .send()
         .await
         .expect("login");
@@ -579,7 +589,7 @@ async fn the_composer_is_one_row_and_the_shelf_control_lives_inside_it() {
     let (mut browser, web, app, dir) = boot("composer-row").await;
     seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
     web.shelf.add("aria", "note.txt", "text/plain", b"notes").expect("shelf");
-    browser.sign_in_with_code(&app).await;
+    browser.sign_in(&app).await;
 
     let body = browser.get("/app/bots/aria").send().await.expect("page").text().await.expect("body");
 
@@ -611,7 +621,7 @@ async fn the_composer_is_one_row_and_the_shelf_control_lives_inside_it() {
 async fn the_two_destinations_are_tabs_and_the_current_one_is_marked() {
     let (mut browser, _web, app, dir) = boot("tabs").await;
     seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
-    browser.sign_in_with_code(&app).await;
+    browser.sign_in(&app).await;
 
     let bots = browser.get("/app/bots").send().await.expect("page").text().await.expect("body");
     let bots_tab = anchor_for("/app/bots", &bots);
@@ -637,7 +647,7 @@ async fn the_two_destinations_are_tabs_and_the_current_one_is_marked() {
 async fn a_failed_turn_is_a_failure_row_and_not_a_bubble() {
     let (mut browser, web, app, dir) = boot("failure-row").await;
     seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
-    browser.sign_in_with_code(&app).await;
+    browser.sign_in(&app).await;
     web.transcript
         .append("aria", "error", "the harness exited with status 3", None, vec![])
         .expect("append");
@@ -660,7 +670,7 @@ async fn a_failed_turn_is_a_failure_row_and_not_a_bubble() {
 async fn every_timestamp_carries_its_stored_value_for_the_browser_to_localise() {
     let (mut browser, web, app, dir) = boot("stamps").await;
     seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
-    browser.sign_in_with_code(&app).await;
+    browser.sign_in(&app).await;
     let message = web.transcript.append("aria", "user", "hello there", None, vec![]).expect("append");
     web.shelf.add("aria", "note.txt", "text/plain", b"notes").expect("shelf");
 
@@ -692,8 +702,8 @@ async fn every_timestamp_carries_its_stored_value_for_the_browser_to_localise() 
 
 
 /// The page offers the account, and a sign-in through it is a real session row: it shows in the
-/// device list, and revoking it from there logs the browser out on its next request. The pairing
-/// forms are still on the same page — this added a way in, it did not replace one.
+/// device list, and revoking it from there logs the browser out on its next request. It is the only
+/// form on the page — pairing was removed, not kept beside it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_password_sign_in_on_the_page_is_a_session_that_can_be_revoked() {
     let (mut browser, _web, app, dir) = boot("account-page").await;
@@ -701,8 +711,8 @@ async fn a_password_sign_in_on_the_page_is_a_session_that_can_be_revoked() {
     let body = browser.get("/app/login").send().await.expect("page").text().await.expect("body");
     assert!(body.contains(r#"name="username""#), "the page must offer a username field");
     assert!(body.contains(r#"name="password""#), "the page must offer a password field");
-    assert!(body.contains(r#"name="code""#), "the pairing code form must stay");
-    assert!(body.contains(r#"value="account""#), "the form posts as an account sign-in");
+    assert!(!body.contains(r#"name="code""#), "there is no pairing code form any more");
+    assert!(!body.contains(r#"name="device""#), "there is no device-pair form any more");
 
     let hash = crate::accounts::hash_password("a-good-password").expect("hash");
     assert!(app
@@ -712,7 +722,6 @@ async fn a_password_sign_in_on_the_page_is_a_session_that_can_be_revoked() {
     let response = browser
         .post("/app/login")
         .form(&[
-            ("mode", "account"),
             ("username", "mo"),
             ("password", "a-good-password"),
         ])
@@ -727,7 +736,7 @@ async fn a_password_sign_in_on_the_page_is_a_session_that_can_be_revoked() {
         .to_str()
         .expect("cookie text")
         .to_string();
-    assert!(set_cookie.contains("HttpOnly"), "the same cookie the code path issues");
+    assert!(set_cookie.contains("HttpOnly"), "the cookie is HttpOnly");
     let cookie = set_cookie.split(';').next().unwrap().to_string();
     browser.cookie = Some(cookie.clone());
 
@@ -797,637 +806,6 @@ async fn a_wrong_password_on_the_page_says_what_the_route_says() {
         "an unknown name must read identically"
     );
     std::fs::remove_dir_all(&dir).ok();
-
-/// A browser: a cookie string and an HTTP client. Deliberately not a cookie jar — the test asserts
-/// on the `Set-Cookie` header exactly as a browser would read it.
-struct Browser {
-    client: reqwest::Client,
-    base: String,
-    cookie: Option<String>,
-}
-
-impl Browser {
-    fn new(base: String) -> Self {
-        Self {
-            client: reqwest::Client::builder()
-                .redirect(reqwest::redirect::Policy::none())
-                .timeout(std::time::Duration::from_secs(20))
-                .build()
-                .expect("client"),
-            base,
-            cookie: None,
-        }
-    }
-
-    fn get(&self, path: &str) -> reqwest::RequestBuilder {
-        let mut request = self.client.get(format!("{}{}", self.base, path));
-        if let Some(cookie) = &self.cookie {
-            request = request.header("cookie", cookie.clone());
-        }
-        request
-    }
-
-    fn post(&self, path: &str) -> reqwest::RequestBuilder {
-        let mut request = self.client.post(format!("{}{}", self.base, path));
-        if let Some(cookie) = &self.cookie {
-            request = request.header("cookie", cookie.clone());
-        }
-        request
-    }
-
-    /// Sign in with a pairing code and keep the cookie. Returns the CSRF token the bot page carries.
-    async fn sign_in_with_code(&mut self, app: &AppState) -> String {
-        let (code, _) = app.pairing.mint();
-        let response = self
-            .post("/app/login")
-            .form(&[("mode", "code"), ("code", &code)])
-            .send()
-            .await
-            .expect("login");
-        assert_eq!(response.status(), reqwest::StatusCode::SEE_OTHER, "a valid code signs in");
-        let set_cookie = response
-            .headers()
-            .get("set-cookie")
-            .expect("a session cookie")
-            .to_str()
-            .expect("cookie text")
-            .to_string();
-        assert!(set_cookie.contains("HttpOnly"), "the session cookie must not be readable by script");
-        assert!(set_cookie.contains("SameSite=Strict"), "the cookie must not ride a cross-site form");
-        self.cookie = Some(set_cookie.split(';').next().unwrap().to_string());
-        self.csrf_from("/app/bots").await
-    }
-
-    async fn csrf_from(&self, path: &str) -> String {
-        let body = self.get(path).send().await.expect("page").text().await.expect("body");
-        let marker = "name=\"_csrf\" value=\"";
-        let start = body.find(marker).unwrap_or_else(|| panic!("no csrf field on {path}")) + marker.len();
-        let rest = &body[start..];
-        rest[..rest.find('"').expect("csrf end")].to_string()
-    }
-}
-
-/// Boot the app on an ephemeral port. Returns the base URL and the `Web` the routes are using.
-async fn boot(tag: &str) -> (Browser, Arc<Web>, Arc<AppState>, PathBuf) {
-    let dir = scratch(tag);
-    let app = state(&dir);
-    std::fs::create_dir_all(app.engine_home.join("profiles")).expect("engine home");
-    let web = Web::new(Arc::clone(&app), dir.clone());
-    let router = router_with(Arc::clone(&web));
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
-    let addr = listener.local_addr().expect("addr");
-    tokio::spawn(async move {
-        axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>())
-            .await
-            .expect("serve");
-    });
-    (Browser::new(format!("http://{addr}")), web, app, dir)
-}
-
-/// Every tag carries each attribute once. Maud's conditional-class shorthand emits its own `class`
-/// attribute, so `class="x" .y[cond]` renders `class="y" class="x"` — invalid HTML that a browser
-/// halves silently and an eyeball misses. This catches that shape anywhere on a page.
-fn no_duplicate_attributes(path: &str, body: &str) {
-    for tag in body.split('<').skip(1) {
-        let end = match tag.find('>') {
-            Some(end) => end,
-            None => continue,
-        };
-        let head = &tag[..end];
-        for attribute in ["class=", "href=", "id=", "name=", "value="] {
-            let count = head.matches(attribute).count();
-            assert!(
-                count <= 1,
-                "{path}: <{head}> carries {attribute} {count} times"
-            );
-        }
-    }
-}
-
-fn no_external_host(path: &str, body: &str) {
-    for needle in ["http://", "https://", "//cdn", "src=\"//", "href=\"//"] {
-        assert!(
-            !body.contains(needle),
-            "{path} references {needle:?} — the web app serves everything itself"
-        );
-    }
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn anonymous_page_requests_are_sent_to_the_login_and_nothing_else_is_served() {
-    let (browser, _web, _app, dir) = boot("anon").await;
-    for path in ["/app/bots", "/app/bots/aria", "/app/cards", "/app/bots/aria/attachments"] {
-        let response = browser.get(path).send().await.expect("get");
-        assert_eq!(response.status(), reqwest::StatusCode::SEE_OTHER, "{path}");
-        assert!(
-            response.headers()["location"].to_str().unwrap().starts_with("/app/login"),
-            "{path} must redirect to the login, not render"
-        );
-        assert!(response.headers().get("set-cookie").is_none(), "{path} must not mint a session");
-    }
-    let root = browser.get("/").send().await.expect("root");
-    assert_eq!(root.headers()["location"], "/app");
-    // `/v1` is not part of this router: the web app is *merged* beside the API in `main`, never a
-    // rewrite of it. `duned/tests/web.rs` asserts both halves answer on the one listener.
-    std::fs::remove_dir_all(&dir).ok();
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_login_page_is_the_only_anonymous_page_and_it_reaches_no_other_host() {
-    let (browser, _web, _app, dir) = boot("login").await;
-    let response = browser.get("/app/login").send().await.expect("login");
-    assert_eq!(response.status(), reqwest::StatusCode::OK);
-    let csp = response.headers()["content-security-policy"].to_str().unwrap().to_string();
-    assert!(csp.contains("default-src 'none'"), "a page with no CSP is one script away from a CDN: {csp}");
-    assert!(csp.contains("form-action 'self'"));
-    let body = response.text().await.expect("body");
-    assert!(body.contains("Pairing code"));
-    assert!(body.contains("duned pair"));
-    no_external_host("/app/login", &body);
-    std::fs::remove_dir_all(&dir).ok();
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_pairing_code_signs_in_and_registers_a_web_device() {
-    let (mut browser, _web, app, dir) = boot("pair").await;
-    let csrf = browser.sign_in_with_code(&app).await;
-    assert!(!csrf.is_empty());
-    let devices = app.store.list();
-    assert_eq!(devices.len(), 1, "the browser is a device like any other");
-    assert_eq!(devices[0].platform, "web");
-    assert_eq!(devices[0].name, "Web");
-
-    // The code is single-use, exactly like the app-facing claim.
-    let (code, _) = app.pairing.mint();
-    let first = browser
-        .post("/app/login")
-        .form(&[("mode", "code"), ("code", &code)])
-        .send()
-        .await
-        .expect("login");
-    assert_eq!(first.status(), reqwest::StatusCode::SEE_OTHER);
-    let second = Browser::new(browser.base.clone())
-        .post("/app/login")
-        .form(&[("mode", "code"), ("code", &code)])
-        .send()
-        .await
-        .expect("login");
-    assert_eq!(second.status(), reqwest::StatusCode::UNAUTHORIZED);
-    std::fs::remove_dir_all(&dir).ok();
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_wrong_code_is_refused_with_a_sentence_and_no_cookie() {
-    let (browser, _web, _app, dir) = boot("badcode").await;
-    let response = browser
-        .post("/app/login")
-        .form(&[("mode", "code"), ("code", "000000")])
-        .send()
-        .await
-        .expect("login");
-    assert_eq!(response.status(), reqwest::StatusCode::UNAUTHORIZED);
-    assert!(response.headers().get("set-cookie").is_none());
-    let body = response.text().await.expect("body");
-    assert!(body.contains("not valid or has expired"), "{body}");
-    std::fs::remove_dir_all(&dir).ok();
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_hosts_local_token_signs_in_without_creating_a_device() {
-    let (mut browser, _web, app, dir) = boot("localtoken").await;
-    let response = browser
-        .post("/app/login")
-        .form(&[("mode", "code"), ("code", LOCAL)])
-        .send()
-        .await
-        .expect("login");
-    assert_eq!(response.status(), reqwest::StatusCode::SEE_OTHER);
-    assert_eq!(app.store.list().len(), 0, "the host token is not a device");
-    let cookie = response.headers()["set-cookie"].to_str().unwrap().split(';').next().unwrap().to_string();
-    browser.cookie = Some(cookie);
-    let bots = browser.get("/app/bots").send().await.expect("bots");
-    assert_eq!(bots.status(), reqwest::StatusCode::OK);
-    std::fs::remove_dir_all(&dir).ok();
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn every_page_renders_for_a_signed_in_browser_and_reaches_no_other_host() {
-    let (mut browser, web, app, dir) = boot("pages").await;
-    seed_bot(&dir, "aria", r#"{"harness":"opencode","model":"test/model"}"#);
-    let csrf = browser.sign_in_with_code(&app).await;
-
-    // A transcript and a shelf row, written through the store the pages read.
-    web.transcript.append("aria", "user", "hello there", None, vec![]).expect("append");
-    web.transcript.append("aria", "assistant", "hi. what do you need?", None, vec![]).expect("append");
-    let shelf = web.shelf.add("aria", "note.txt", "text/plain", b"notes").expect("shelf");
-
-    let bots = browser.get("/app/bots").send().await.expect("bots");
-    assert_eq!(bots.status(), reqwest::StatusCode::OK);
-    let bots_body = bots.text().await.expect("body");
-    assert!(bots_body.contains("aria"), "the bot list names the bot");
-    assert!(bots_body.contains("opencode"), "the bot list says which harness runs it");
-    no_external_host("/app/bots", &bots_body);
-    no_duplicate_attributes("/app/bots", &bots_body);
-
-    let conversation = browser.get("/app/bots/aria").send().await.expect("conversation");
-    assert_eq!(conversation.status(), reqwest::StatusCode::OK);
-    let body = conversation.text().await.expect("body");
-    assert!(body.contains("hello there"));
-    assert!(body.contains("hi. what do you need?"));
-    assert!(body.contains(&format!("value=\"{csrf}\"")) || body.contains("_csrf"), "forms carry the token");
-    assert!(body.contains("name=\"text\""), "the composer is on the page");
-    no_external_host("/app/bots/aria", &body);
-    no_duplicate_attributes("/app/bots/aria", &body);
-
-    let attachments = browser.get("/app/bots/aria/attachments").send().await.expect("attachments");
-    assert_eq!(attachments.status(), reqwest::StatusCode::OK);
-    let body = attachments.text().await.expect("body");
-    assert!(body.contains("note.txt"));
-    assert!(body.contains(&shelf.id));
-    no_external_host("/app/bots/aria/attachments", &body);
-    no_duplicate_attributes("/app/bots/aria/attachments", &body);
-
-    let cards = browser.get("/app/cards").send().await.expect("cards");
-    assert_eq!(cards.status(), reqwest::StatusCode::OK);
-    let body = cards.text().await.expect("body");
-    assert!(body.contains("Nothing is waiting"));
-    no_external_host("/app/cards", &body);
-    no_duplicate_attributes("/app/cards", &body);
-
-    let download = browser
-        .get(&format!("/app/bots/aria/attachments/{}", shelf.id))
-        .send()
-        .await
-        .expect("download");
-    assert_eq!(download.status(), reqwest::StatusCode::OK);
-    assert_eq!(&download.bytes().await.expect("bytes")[..], b"notes");
-
-    let css = browser.get("/app/assets/app.css").send().await.expect("css");
-    assert_eq!(css.status(), reqwest::StatusCode::OK);
-    assert_eq!(css.headers()["content-type"], "text/css; charset=utf-8");
-    let js = browser.get("/app/assets/app.js").send().await.expect("js");
-    assert_eq!(js.headers()["content-type"], "text/javascript; charset=utf-8");
-    assert_eq!(
-        browser.get("/app/assets/nope.txt").send().await.expect("missing").status(),
-        reqwest::StatusCode::NOT_FOUND
-    );
-    std::fs::remove_dir_all(&dir).ok();
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_conversation_pages_backwards() {
-    let (mut browser, web, app, dir) = boot("pages-of-chat").await;
-    seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
-    browser.sign_in_with_code(&app).await;
-    for i in 1..=(store::PAGE + 12) {
-        web.transcript.append("aria", "user", &format!("message {i}"), None, vec![]).expect("append");
-    }
-    let newest = browser.get("/app/bots/aria").send().await.expect("page").text().await.expect("body");
-    assert!(newest.contains(&format!("message {}", store::PAGE + 12)));
-    assert!(!newest.contains(">message 1<"), "the oldest message is on the next page");
-    assert!(newest.contains("Older messages"));
-    let older = browser
-        .get("/app/bots/aria?before=13")
-        .send()
-        .await
-        .expect("page")
-        .text()
-        .await
-        .expect("body");
-    assert!(older.contains("message 12"));
-    assert!(older.contains(">message 1<"));
-    std::fs::remove_dir_all(&dir).ok();
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn every_state_changing_form_refuses_a_missing_or_wrong_csrf_token() {
-    let (mut browser, web, app, dir) = boot("csrf").await;
-    seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
-    browser.sign_in_with_code(&app).await;
-
-    let cases = [
-        ("/app/bots/aria/send", vec![("text", "hello")]),
-        ("/app/logout", vec![]),
-        ("/app/cards/whatever/answer", vec![("field:password", "x")]),
-        ("/app/cards/whatever/cancel", vec![]),
-        ("/app/bots/aria/approvals/k", vec![("option", "once")]),
-    ];
-    for (path, fields) in cases {
-        let response = browser.post(path).form(&fields).send().await.expect("post");
-        assert_eq!(response.status(), reqwest::StatusCode::FORBIDDEN, "{path} without _csrf");
-        let wrong = {
-            let mut fields = fields.clone();
-            fields.push(("_csrf", "not-the-token"));
-            browser.post(path).form(&fields).send().await.expect("post")
-        };
-        assert_eq!(wrong.status(), reqwest::StatusCode::FORBIDDEN, "{path} with a wrong _csrf");
-    }
-    assert!(web.transcript.read("aria").is_empty(), "a refused form wrote nothing");
-    std::fs::remove_dir_all(&dir).ok();
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_upload_is_listed_and_served_and_an_oversized_one_is_refused_by_its_own_sentence() {
-    let (mut browser, _web, app, dir) = boot("upload").await;
-    seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
-    let csrf = browser.sign_in_with_code(&app).await;
-
-    let form = reqwest::multipart::Form::new()
-        .text("_csrf", csrf.clone())
-        .part(
-            "file",
-            reqwest::multipart::Part::bytes(b"hello, shelf".to_vec())
-                .file_name("greeting.txt")
-                .mime_str("text/plain")
-                .expect("mime"),
-        );
-    let response = browser
-        .post("/app/bots/aria/attachments")
-        .multipart(form)
-        .send()
-        .await
-        .expect("upload");
-    assert_eq!(response.status(), reqwest::StatusCode::SEE_OTHER);
-    let page = browser
-        .get("/app/bots/aria/attachments")
-        .send()
-        .await
-        .expect("page")
-        .text()
-        .await
-        .expect("body");
-    assert!(page.contains("greeting.txt"));
-
-    let no_csrf = reqwest::multipart::Form::new().part(
-        "file",
-        reqwest::multipart::Part::bytes(b"x".to_vec()).file_name("x.txt"),
-    );
-    let refused = browser
-        .post("/app/bots/aria/attachments")
-        .multipart(no_csrf)
-        .send()
-        .await
-        .expect("upload");
-    assert_eq!(refused.status(), reqwest::StatusCode::FORBIDDEN);
-    std::fs::remove_dir_all(&dir).ok();
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_credential_card_is_rendered_as_a_form_and_its_answer_changes_nothing_visible() {
-    let (mut browser, _web, app, dir) = boot("cards").await;
-    let csrf = browser.sign_in_with_code(&app).await;
-
-    // The bot asks the way a bot does: the app-facing route, with the host's local token.
-    let mut headers = HeaderMap::new();
-    headers.insert(header::AUTHORIZATION, format!("Bearer {LOCAL}").parse().unwrap());
-    let created = crate::credentials::create_card(
-        State(Arc::clone(&app)),
-        headers,
-        axum::Json(serde_json::from_value(json!({
-            "kind": "secret",
-            "site": "github.com",
-            "fields": ["password"],
-            "note": "the deploy token",
-            "asked_by": "aria",
-            "store": true,
-            "save_as": "github/deploy",
-        }))
-        .expect("card body")),
-    )
-    .await
-    .expect("card");
-    let card_id = created.0["id"].as_str().expect("id").to_string();
-
-    let page = browser.get("/app/cards").send().await.expect("page").text().await.expect("body");
-    assert!(page.contains("github.com"));
-    assert!(page.contains("the deploy token"));
-    assert!(page.contains("type=\"password\""), "a masked field is drawn as a password input");
-    assert!(page.contains(&format!("/app/cards/{card_id}/answer")));
-    no_external_host("/app/cards", &page);
-
-    let response = browser
-        .post(&format!("/app/cards/{card_id}/answer"))
-        .form(&[("_csrf", csrf.as_str()), ("field:password", "s3cret-value")])
-        .send()
-        .await
-        .expect("answer");
-    assert_eq!(response.status(), reqwest::StatusCode::SEE_OTHER);
-    let after = browser.get("/app/cards").send().await.expect("page").text().await.expect("body");
-    assert!(after.contains("Nothing is waiting"), "an answered card leaves the list");
-    assert!(!after.contains("s3cret-value"), "the value is never echoed back to a page");
-
-    // Store semantics: the value went to the vault under the label the card named.
-    let stored = crate::secrets::get(&app, "github/deploy").expect("stored");
-    assert_eq!(stored, "s3cret-value");
-    std::fs::remove_dir_all(&dir).ok();
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_clarify_card_answers_with_the_option_that_was_clicked() {
-    let (mut browser, _web, app, dir) = boot("clarify").await;
-    let csrf = browser.sign_in_with_code(&app).await;
-    let mut headers = HeaderMap::new();
-    headers.insert(header::AUTHORIZATION, format!("Bearer {LOCAL}").parse().unwrap());
-    let created = crate::credentials::create_card(
-        State(Arc::clone(&app)),
-        headers,
-        axum::Json(serde_json::from_value(json!({
-            "kind": "clarify",
-            "site": "Which branch?",
-            "fields": ["choice"],
-            "options": ["main", "release/1.2"],
-            "asked_by": "aria",
-        }))
-        .expect("card body")),
-    )
-    .await
-    .expect("card");
-    let card_id = created.0["id"].as_str().expect("id").to_string();
-
-    let page = browser.get("/app/cards").send().await.expect("page").text().await.expect("body");
-    assert!(page.contains("release/1.2"));
-    let response = browser
-        .post(&format!("/app/cards/{card_id}/answer"))
-        .form(&[("_csrf", csrf.as_str()), ("choice", "release/1.2")])
-        .send()
-        .await
-        .expect("answer");
-    assert_eq!(response.status(), reqwest::StatusCode::SEE_OTHER);
-
-    let consumed = crate::credentials::consume_card(
-        State(Arc::clone(&app)),
-        {
-            let mut headers = HeaderMap::new();
-            headers.insert(header::AUTHORIZATION, format!("Bearer {LOCAL}").parse().unwrap());
-            headers
-        },
-        axum::extract::Path(card_id),
-    )
-    .await
-    .expect("consume");
-    assert_eq!(consumed.0["values"]["choice"], "release/1.2");
-    std::fs::remove_dir_all(&dir).ok();
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_approval_form_for_a_turn_that_is_not_running_is_a_404_not_a_dead_form() {
-    let (mut browser, _web, app, dir) = boot("approval-404").await;
-    seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
-    browser.sign_in_with_code(&app).await;
-    let response = browser
-        .get("/app/bots/aria/approvals/nope")
-        .send()
-        .await
-        .expect("approval");
-    assert_eq!(response.status(), reqwest::StatusCode::NOT_FOUND);
-    std::fs::remove_dir_all(&dir).ok();
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_next_that_leaves_the_app_is_not_followed_after_signing_in() {
-    let (browser, _web, app, dir) = boot("next").await;
-    let (code, _) = app.pairing.mint();
-    let response = browser
-        .post("/app/login")
-        .form(&[("mode", "code"), ("code", code.as_str()), ("next", "https://evil.example/")])
-        .send()
-        .await
-        .expect("login");
-    assert_eq!(response.status(), reqwest::StatusCode::SEE_OTHER);
-    assert_eq!(response.headers()["location"], "/app/bots");
-    std::fs::remove_dir_all(&dir).ok();
-}
-
-// ---------------------------------------------------------------------------------------------
-// Layout: the shapes the owner asked for, pinned so a later change cannot quietly undo them.
-// ---------------------------------------------------------------------------------------------
-
-/// The anchor tag that owns `href="<path>"`, so a test can ask what classes it carries without
-/// depending on attribute order.
-fn anchor_for(path: &str, body: &str) -> String {
-    let href = format!("href=\"{path}\"");
-    let start = body.find(&href).unwrap_or_else(|| panic!("no link to {path} on the page"));
-    let open = body[..start].rfind('<').expect("tag start");
-    let close = start + body[start..].find('>').expect("tag end");
-    body[open..close].to_string()
-}
-
-/// The composer parses as one row: the shelf control, the field and Send sit inside the same
-/// `.composer-row` inside the form that posts the message, and nothing else is in it.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_composer_is_one_row_and_the_shelf_control_lives_inside_it() {
-    let (mut browser, web, app, dir) = boot("composer-row").await;
-    seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
-    web.shelf.add("aria", "note.txt", "text/plain", b"notes").expect("shelf");
-    browser.sign_in_with_code(&app).await;
-
-    let body = browser.get("/app/bots/aria").send().await.expect("page").text().await.expect("body");
-
-    let form_start = body.find("id=\"composer\"").expect("the composer form");
-    let form_open = body[..form_start].rfind("<form").expect("form open");
-    let form_close = form_start + body[form_start..].find("</form>").expect("the form closes");
-    let form = &body[form_open..form_close];
-    assert!(form.contains("action=\"/app/bots/aria/send\""), "the composer posts the message: {form}");
-    assert!(form.contains("name=\"text\""), "the composer owns the field: {form}");
-    assert!(form.contains("Attachments"), "the shelf control is inside the composer form");
-    assert!(form.contains("class=\"attach\""), "the shelf control is a quiet control, not a header button");
-
-    let row_start = form.find("class=\"composer-row\"").expect("one row");
-    let row = &form[row_start..];
-    let field = row.find("name=\"text\"").expect("the field is in the row");
-    let attach = row.find("class=\"attach\"").expect("the shelf control is in the row");
-    let send = row.find("type=\"submit\"").expect("Send is in the row");
-    assert!(attach < field && field < send, "shelf, field and Send are one row: {row}");
-
-    // The header no longer carries a filled Attachments button: that was the thing being moved.
-    let header_start = body.find("class=\"topbar\"").expect("a chat header");
-    let header = &body[header_start..body[header_start..].find("</header>").expect("header ends") + header_start];
-    assert!(!header.contains("Attachments"), "Attachments left the chat header: {header}");
-    std::fs::remove_dir_all(&dir).ok();
-}
-
-/// Both destinations are tabs, in one place on every page, and exactly the current one is filled.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_two_destinations_are_tabs_and_the_current_one_is_marked() {
-    let (mut browser, _web, app, dir) = boot("tabs").await;
-    seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
-    browser.sign_in_with_code(&app).await;
-
-    let bots = browser.get("/app/bots").send().await.expect("page").text().await.expect("body");
-    let bots_tab = anchor_for("/app/bots", &bots);
-    let cards_tab = anchor_for("/app/cards", &bots);
-    assert!(bots.contains("class=\"tabs\""), "the tabs are one control, not two loose words");
-    assert!(bots_tab.contains("tab active"), "All bots is the current tab on the bot list: {bots_tab}");
-    assert!(bots_tab.contains("aria-current=\"page\""), "{bots_tab}");
-    assert!(!cards_tab.contains("active"), "Requests is not filled on the bot list: {cards_tab}");
-    assert!(bots.contains("class=\"signout\""), "signing out is a quiet secondary action");
-
-    // The same control, the same place, with the other tab filled.
-    let conversation = browser.get("/app/bots/aria").send().await.expect("page").text().await.expect("body");
-    assert!(anchor_for("/app/bots", &conversation).contains("tab active"), "a conversation is still Bots");
-
-    let cards = browser.get("/app/cards").send().await.expect("page").text().await.expect("body");
-    assert!(anchor_for("/app/cards", &cards).contains("tab active"), "Requests is the current tab there");
-    assert!(!anchor_for("/app/bots", &cards).contains("active"), "All bots is quiet on Requests");
-    std::fs::remove_dir_all(&dir).ok();
-}
-
-/// A failed turn is drawn as a failure row with its detail folded away, never as a message.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_failed_turn_is_a_failure_row_and_not_a_bubble() {
-    let (mut browser, web, app, dir) = boot("failure-row").await;
-    seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
-    browser.sign_in_with_code(&app).await;
-    web.transcript
-        .append("aria", "error", "the harness exited with status 3", None, vec![])
-        .expect("append");
-
-    let body = browser.get("/app/bots/aria").send().await.expect("page").text().await.expect("body");
-    assert!(body.contains("class=\"failure\""), "an error gets its own class: {body}");
-    assert!(body.contains("role=\"alert\""), "a failure announces itself");
-    assert!(body.contains("Turn failed"), "the row says what happened");
-    assert!(body.contains("<details"), "the reason is behind a fold");
-    assert!(body.contains("<summary>details</summary>"));
-    assert!(body.contains("the harness exited with status 3"), "the detail is kept, just folded");
-    assert!(!body.contains("class=\"msg error\""), "a failure must not be styled as a message");
-    no_duplicate_attributes("/app/bots/aria", &body);
-    std::fs::remove_dir_all(&dir).ok();
-}
-
-/// Every timestamp carries the stored value, so the browser can show local time and nothing the
-/// host recorded is lost.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn every_timestamp_carries_its_stored_value_for_the_browser_to_localise() {
-    let (mut browser, web, app, dir) = boot("stamps").await;
-    seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
-    browser.sign_in_with_code(&app).await;
-    let message = web.transcript.append("aria", "user", "hello there", None, vec![]).expect("append");
-    web.shelf.add("aria", "note.txt", "text/plain", b"notes").expect("shelf");
-
-    let epoch = message.at.floor() as i64;
-    let body = browser.get("/app/bots/aria").send().await.expect("page").text().await.expect("body");
-    assert!(body.contains("<time class=\"stamp\""), "a stamp is a machine-readable time element");
-    assert!(body.contains(&format!("data-at=\"{epoch}\"")), "the stored epoch is on the element");
-    assert!(body.contains("datetime=\""), "ISO 8601 is there for a machine");
-    assert!(body.contains(" UTC</time>"), "before script runs the text is honest about its zone");
-
-    // The page's own script is what turns that into the reader's clock: no inline script, because
-    // the CSP is `script-src 'self'`.
-    assert!(assets::JS.contains("time[data-at]"), "the script finds the stamps");
-    assert!(assets::JS.contains("toLocaleString"), "the script renders them in the local zone");
-    assert!(assets::JS.contains("chat-body"), "the script scrolls the transcript, not the page");
-
-    // The attachment table carries the same shape.
-    let shelf_page = browser
-        .get("/app/bots/aria/attachments")
-        .send()
-        .await
-        .expect("page")
-        .text()
-        .await
-        .expect("body");
-    assert!(shelf_page.contains("<time class=\"stamp\""), "the shelf stamps localise too");
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 
@@ -1436,7 +814,7 @@ async fn every_timestamp_carries_its_stored_value_for_the_browser_to_localise() 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_new_bot_form_creates_a_bot_and_returns_to_the_list() {
     let (mut browser, _web, app, dir) = boot("create-form").await;
-    let csrf = browser.sign_in_with_code(&app).await;
+    let csrf = browser.sign_in(&app).await;
 
     let response = browser
         .post("/app/bots")
@@ -1468,7 +846,7 @@ async fn the_new_bot_form_creates_a_bot_and_returns_to_the_list() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_refused_create_says_why_on_the_same_page() {
     let (mut browser, _web, app, dir) = boot("create-refused").await;
-    let csrf = browser.sign_in_with_code(&app).await;
+    let csrf = browser.sign_in(&app).await;
     let response = browser
         .post("/app/bots")
         .form(&[("_csrf", csrf.as_str()), ("name", "../etc"), ("harness", "opencode")])
@@ -1488,7 +866,7 @@ async fn a_refused_create_says_why_on_the_same_page() {
 async fn a_delete_asks_first_and_needs_the_confirmation() {
     let (mut browser, _web, app, dir) = boot("delete-two-step").await;
     seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
-    let csrf = browser.sign_in_with_code(&app).await;
+    let csrf = browser.sign_in(&app).await;
 
     let question = browser.get("/app/bots/aria/delete").send().await.expect("confirm page");
     assert_eq!(question.status(), reqwest::StatusCode::OK);
@@ -1543,7 +921,7 @@ mod providers_page {
     async fn the_providers_page_takes_a_key_and_shows_only_a_mask_afterwards() {
         const KEY: &str = "sk-ant-0123456789abcdef";
         let (mut browser, web, app, dir) = boot("providers").await;
-        let csrf = browser.sign_in_with_code(&app).await;
+        let csrf = browser.sign_in(&app).await;
 
         let page = browser.get("/app/providers").send().await.expect("page");
         assert_eq!(page.status(), reqwest::StatusCode::OK);

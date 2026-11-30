@@ -9,15 +9,14 @@
 //!   stored (`store::sessions.token_hash`). A bearer this file never minted cannot be reversed out
 //!   of the database.
 //! * **Expiry.** 30 days absolute, 7 days idle, checked on *every* authenticated request — inside
-//!   `routes::require_device`, the same gate a pairing ticket passes through. One gate, not two.
+//!   `routes::require_device`, the same gate a legacy device ticket passes through. One gate, not two.
 //! * **Throttling.** 5 failures / 15 min per username, 10 attempts / min per IP. Both are windows,
-//!   never bans: a locked-out owner waits, or uses a pairing code, and needs no administrator.
+//!   never bans: a locked-out owner waits, or resets the password on the host. No administrator.
 //!
 //! ## What this file deliberately does not own
 //!
-//! Pairing. A code still mints a device exactly as before; what changed is that the same call also
-//! writes a `sessions` row (`record_paired_session`), so a device that arrived by code appears in the
-//! device list and is revoked by the same route as a browser that signed in with a password.
+//! Pairing. It was removed: no route mints or redeems a code. `record_paired_session` stays only for a
+//! `sessions` row an old pairing code wrote, so that row still lists and revokes like a sign-in.
 //!
 //! The threat model — public port, no MFA, no mailer — is written down in `docs/ACCOUNTS.md` rather
 //! than implied by this code.

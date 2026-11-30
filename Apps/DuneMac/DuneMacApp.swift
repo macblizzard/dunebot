@@ -12,7 +12,7 @@ import Sparkle
 /// no session list and no inspector column. The bot panel defaults to 280 pt and drags between
 /// 200 and 400; the conversation takes the rest on a 640 pt measure (`Geometry`).
 ///
-/// Launch is offline by construction: `WorkspaceStore` restores the pairing it was given
+/// Launch is offline by construction: `WorkspaceStore` restores the sign-in it was given
 /// last time but dials nothing, and the only calls into `connect()` are the Connect button,
 /// the palette's verb and the pair sheet's Pair press.
 @main
@@ -233,12 +233,12 @@ struct WorkspaceCommands: Commands {
 
         // No "New Session": a bot has exactly one conversation, so there is nothing to create.
         CommandGroup(replacing: .newItem) {
-            Button("Pair Host…") {
-                store.isPairSheetPresented = true
+            Button("Sign In…") {
+                store.isSignInSheetPresented = true
             }
             .duneShortcut("host.pair", using: shortcuts)
 
-            Button("Manage Paired Devices…") {
+            Button("Manage Devices…") {
                 openWindow(id: "paired-devices")
             }
         }

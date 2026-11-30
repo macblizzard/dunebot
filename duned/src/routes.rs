@@ -1,5 +1,5 @@
-//! HTTP surface. Shapes mirror the production bridge field-for-field so a client that pairs to one
-//! can pair to the other: /v1/health, /v1/pair/start, /v1/pair/claim, /v1/token, /v1/devices.
+//! HTTP surface: /v1/health, /v1/token, /v1/devices and the account routes. The retired pairing
+//! routes still answer, with `410 Gone` and the sentence that names `duned user add`.
 
 use crate::auth::{hash_refresh, random_token, Tickets};
 use crate::pairing::{now, Pairing};
@@ -308,24 +308,6 @@ fn truncate(s: &str) -> String {
 }
 
 #[derive(Deserialize)]
-pub struct ClaimRequest {
-    pub code: String,
-    #[serde(default)]
-    pub public_key: String,
-    #[serde(default = "default_device_name")]
-    pub device_name: String,
-    #[serde(default = "default_platform")]
-    pub platform: String,
-}
-
-fn default_device_name() -> String {
-    "device".to_string()
-}
-fn default_platform() -> String {
-    "unknown".to_string()
-}
-
-#[derive(Deserialize)]
 pub struct TokenRequest {
     pub device_id: String,
     pub refresh_token: String,
@@ -368,125 +350,17 @@ fn bearer(headers: &HeaderMap) -> Option<String> {
         .map(|s| s.trim().to_string())
 }
 
-/// `GET /v1/pair/host` — the host a pairing URL would name, without minting anything.
+/// The retired pairing surface. `GET /v1/pair/host`, `POST /v1/pair/start` and `POST /v1/pair/claim`
+/// all mount here: **410 Gone**, with the one sentence that says where to go instead.
 ///
-/// `pair/start` already reports the field, but minting a single-use code to read it is a side
-/// effect (a live code appears in the log and in the store's uniqueness set). This answers the same
-/// value from the same state. Bearer-checked: the published listener is reachable from the tailnet,
-/// and the hostname of this machine is not something an unauthenticated peer needs handed to it.
-pub async fn pair_host(
-    State(st): State<Arc<AppState>>,
-    headers: HeaderMap,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    require_device(&st, &headers)?;
-    Ok(Json(json!({
-        "host": st.public_host,
-        "protocol_version": PROTOCOL_VERSION,
-    })))
-}
-
-pub async fn pair_start(
-    State(st): State<Arc<AppState>>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    headers: HeaderMap,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    // Host-only mint. A paired device may also mint (that grants nothing it lacks), but an
-    // unauthenticated remote caller must not.
-    //
-    // The peer alone says nothing: through `tailscale serve` every request arrives from 127.0.0.1,
-    // so a proxy header means the caller is a tailnet peer and must be refused with the loopback
-    // ones (`docs/SECURITY.md`, surface map). This is the gate that keeps the claim at
-    // `pair_claim` honest: a code can only be minted by someone on this host, so a remote caller
-    // can only ever claim a code the owner minted and was shown.
-    if proxied(&headers) || !is_loopback(&peer) {
-        return Err((
-            StatusCode::FORBIDDEN,
-            Json(json!({"detail": "pairing codes are minted on the host"})),
-        ));
-    }
-    let (code, expires_at) = st.pairing.mint();
-    eprintln!("pair/start: minted code (len {}) expiring in {:.0}s", code.len(), expires_at - now());
-    Ok(Json(json!({
-        "code": code,
-        "expires_at": expires_at,
-        "host": st.public_host,
-        "protocol_version": PROTOCOL_VERSION,
-    })))
-}
-
-pub async fn pair_claim(
-    State(st): State<Arc<AppState>>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
-    headers: HeaderMap,
-    Json(body): Json<ClaimRequest>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    if let Err(retry_after) = st.limiter.check(&peer.ip().to_string()) {
-        eprintln!("pair/claim: rate limited from {} (retry {retry_after}s)", peer.ip());
-        return Err((
-            StatusCode::TOO_MANY_REQUESTS,
-            Json(json!({"detail": "too many pairing attempts", "retry_after": retry_after})),
-        ));
-    }
-    let key = body.public_key.trim();
-    if key.len() < 32 || key.len() > 512 {
-        eprintln!("pair/claim: KEY REJECTED len={} from {}", key.len(), peer.ip());
-        return Err((
-            StatusCode::BAD_REQUEST,
-            Json(json!({"detail": "public_key must be 32-512 characters"})),
-        ));
-    }
-    // Unlike `pair_start`, a proxied claim is *not* refused: the apps redeem the code they were
-    // shown against the served URL (`docs/SECURITY.md`, surface map), so refusing a proxy here
-    // would end remote pairing. What makes the route safe is the code itself — and `pair_start`
-    // now mints only on the host, so a proxied claim can only redeem a code the owner minted and
-    // was shown. The limiter above bounds guessing.
-    if proxied(&headers) {
-        eprintln!("pair/claim: proxied redemption (tailscale serve) from a tailnet peer");
-    }
-    if !st.pairing.redeem(&body.code) {
-        // Never log the code itself; the shape of the attempt is what diagnoses this.
-        eprintln!(
-            "pair/claim: CODE REJECTED (invalid/expired/already used) from {} — code_len={} key_len={} name={:?} platform={:?}",
-            peer.ip(), body.code.len(), body.public_key.trim().len(), body.device_name, body.platform
-        );
-        return Err((
-            StatusCode::UNAUTHORIZED,
-            Json(json!({"detail": "pairing code invalid or expired"})),
-        ));
-    }
-    if st.store.count_active() >= MAX_DEVICES {
-        eprintln!("pair/claim: device limit reached ({MAX_DEVICES})");
-        return Err((
-            StatusCode::CONFLICT,
-            Json(json!({"detail": "device limit reached; revoke one first"})),
-        ));
-    }
-
-    let device_id = random_token(12);
-    let refresh = random_token(32);
-    let stored = hash_refresh(&st.salt, &refresh);
-    st.store
-        .add_device(&device_id, &body.device_name, &body.platform, key, &stored);
-    // The same session row a password sign-in gets (`accounts::issue`), so this device appears in
-    // the device list and is revoked by the same route as a browser. It carries the device's own id
-    // as the session id, which is what makes one revoke stop both.
-    crate::accounts::record_paired_session(
-        &st.store,
-        &device_id,
-        &body.device_name,
-        &body.platform,
-        &refresh,
-    );
-    eprintln!(
-        "pair/claim: paired {:?} ({}) device={}",
-        body.device_name, body.platform, device_id
-    );
-
-    Ok(Json(json!({
-        "device_id": device_id,
-        "refresh_token": refresh,
-        "protocol_version": PROTOCOL_VERSION,
-    })))
+/// The handlers are kept as a single function rather than deleted from the router, because an old
+/// app or an old script that still calls one must be told *why* it cannot work. A 404 reads as
+/// "wrong address"; 410 is the true answer — this existed, and it is gone.
+pub async fn pairing_removed() -> (StatusCode, Json<Value>) {
+    (
+        StatusCode::GONE,
+        Json(json!({ "detail": crate::pairing::REMOVED })),
+    )
 }
 
 pub async fn token(
@@ -515,6 +389,12 @@ pub async fn token(
             Json(json!({"detail": "present a device pair or a session bearer"})),
         ));
     };
+    // **LEGACY: the pre-account device pair.** A device that was paired before pairing was removed
+    // still holds `{device_id, refresh_token}` in its Keychain. Deleting this branch would sign every
+    // one of those devices out at the upgrade, so it stays — deliberately, and only for refresh
+    // tokens the `devices` table still recognises. Nothing mints a new pair any more
+    // (`/v1/pair/claim` answers 410), and `record_paired_session` still writes the `pair:<refresh>`
+    // hash that keeps a paired device out of the bearer branch above.
     let presented = hash_refresh(&st.salt, &body.refresh_token);
     let device = st.store.verify_refresh(&body.device_id, &presented).ok_or_else(|| {
         (
@@ -771,23 +651,56 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// `status` cannot read the service's environment, so it asks this route. It must answer with
-    /// the same field `pair/start` reports, and it must not be an unauthenticated oracle for the
-    /// machine's hostname.
+    /// The retired pairing surface answers `410 Gone` with one sentence — every verb, including the
+    /// read-only host probe. A 404 would read as "wrong address" and send an operator looking for a
+    /// typo; the sentence names the replacement.
     #[tokio::test]
-    async fn pair_host_reports_the_pairing_host_without_minting_a_code() {
-        let dir = scratch("pair-host");
+    async fn every_pairing_route_is_gone_with_the_replacement_sentence() {
+        let (status, body) = pairing_removed().await;
+        assert_eq!(status, StatusCode::GONE);
+        assert_eq!(body.0.get("detail").and_then(Value::as_str), Some(crate::pairing::REMOVED));
+        assert!(crate::pairing::REMOVED.contains("duned user add"));
+    }
+
+    /// **The legacy path that must not break.** A device paired before pairing was removed holds a
+    /// `{device_id, refresh_token}` pair in its Keychain. `/v1/token` still exchanges it for an
+    /// access token, and that token is a bearer on the same gate as a fresh sign-in.
+    #[tokio::test]
+    async fn a_device_paired_before_the_removal_can_still_mint_a_token() {
+        let dir = scratch("legacy-token");
         let st = state(&dir);
+        let refresh = "r".repeat(43);
+        let stored = hash_refresh(&st.salt, &refresh);
+        st.store.add_device("dev-legacy", "Old Pixel", "android", &"k".repeat(64), &stored);
 
-        let refused = pair_host(State(Arc::clone(&st)), HeaderMap::new()).await;
+        let answer = token(
+            State(Arc::clone(&st)),
+            HeaderMap::new(),
+            Some(Json(TokenRequest {
+                device_id: "dev-legacy".to_string(),
+                refresh_token: refresh.clone(),
+            })),
+        )
+        .await
+        .expect("a pre-removal device pair must still exchange");
+        let access = answer
+            .0
+            .get("access_token")
+            .and_then(Value::as_str)
+            .expect("an access token");
+        assert_eq!(require_device(&st, &auth(access)).unwrap(), "dev-legacy");
+
+        // And a wrong token is still refused: the legacy branch is not a hole.
+        let refused = token(
+            State(Arc::clone(&st)),
+            HeaderMap::new(),
+            Some(Json(TokenRequest {
+                device_id: "dev-legacy".to_string(),
+                refresh_token: "not-the-token".to_string(),
+            })),
+        )
+        .await;
         assert_eq!(refused.unwrap_err().0, StatusCode::UNAUTHORIZED);
-
-        let ok = pair_host(State(Arc::clone(&st)), auth(LOCAL)).await.expect("local bearer");
-        assert_eq!(ok.0.get("host").and_then(Value::as_str), Some("localhost"));
-        assert_eq!(
-            ok.0.get("protocol_version").and_then(Value::as_u64),
-            Some(PROTOCOL_VERSION as u64)
-        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -49,7 +49,7 @@ private struct MacInlineNoticePreview: View {
     var body: some View {
         VStack(spacing: 0) {
             MacInlineNotice(message: "the host refused the device token (401): unknown device or bad refresh token",
-                            actionTitle: "Pair host…",
+                            actionTitle: "Sign in…",
                             action: {})
             MacInlineNotice(message: "the host's token response had no ws_ticket",
                             tone: Tokens.danger,

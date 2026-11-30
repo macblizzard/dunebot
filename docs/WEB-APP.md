@@ -51,19 +51,19 @@ connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'
 
 ## Signing in
 
-A browser becomes a session by proving it holds a pairing secret. There are three ways in, and all
-three are credentials that already existed:
+A browser becomes a session with a **username and a password** — the same account the apps use. There
+is no pairing code and no device-token form on the page any more.
 
-1. **A pairing code.** Run `duned pair` on the host and type the six digits at `/app/login`. The code
-   is redeemed through the same `pairing` store `POST /v1/pair/claim` uses, and the browser becomes a
-   real device (`name: Web`, `platform: web`) in `/v1/devices`, so it can be revoked like any other.
-2. **A link with the code in it.** `http://<host>:8788/app?code=123456` signs in and redirects to the
-   bot list. `?token=` is accepted as an alias.
-3. **An already-paired device.** The device id and refresh token from the app's pairing response, on
-   the login page.
+1. Create the account on the host with `duned user add <name>` (or, from a loopback browser on a fresh
+   host, the first sign-in creates it). The page states this command.
+2. Sign in at `/app/login`. The handler is `accounts::create_or_login`, the same function
+   `POST /v1/account/login` calls, so throttling, hashing and the failure sentence cannot drift. The
+   session is a real row in `/v1/account/sessions` and can be revoked from an app.
+3. An old `/app?code=…` link is **not** redeemed: it redirects to the sign-in page with the sentence
+   that pairing was removed. `?token=` gets the same answer.
 
-The host's own local token (`<state>/local.token`) is also accepted, for the same reason on-host
-scripts can call `/v1`: it is a service-owned principal no device can impersonate.
+The host's own local token (`<state>/local.token`) is not a browser sign-in; it is the service-owned
+principal on-host scripts send to `/v1`.
 
 What the browser keeps afterwards is a session cookie, `dune_web`: `HttpOnly`, `SameSite=Strict`,
 `Path=/`, seven days. The session lives in the daemon's memory, so a restart signs everyone out. No

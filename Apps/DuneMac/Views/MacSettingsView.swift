@@ -310,12 +310,12 @@ private struct BotsSettingsTab: View {
 
     private var emptyState: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(store.isPaired ? "No bots listed yet." : "No host paired.")
+            Text(store.isPaired ? "No bots listed yet." : "Not signed in.")
                 .font(TypeScale.font(Tokens.textMD, weight: .medium))
                 .foregroundStyle(Tokens.textSecondary)
             Text(store.isPaired
                  ? "Connect to the host, or check again if it answered with no profiles."
-                 : "Pair a host first; its bots are what this app talks to.")
+                 : "Sign in to your host; its bots are what this app talks to.")
                 .font(TypeScale.font(Tokens.textSM))
                 .foregroundStyle(Tokens.textMuted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -335,8 +335,6 @@ private struct ConnectionSettingsTab: View {
     let openDevices: () -> Void
 
     @State private var confirmingUnpair = false
-    /// The server sheet: a local container found by Bonjour, or one addressed by hand.
-    @State private var showConnectServer = false
 
     private var host: String { store.pairing?.displayHost ?? store.model.hostName }
 
@@ -363,9 +361,9 @@ private struct ConnectionSettingsTab: View {
                 // pairing lives in a user-only file. Saying which one is why a relaunch is predictable.
                 Text(store.isPaired
                      ? (store.pairing?.isAccount == true
-                        ? "Signed in with an account, not a code. \(store.pairingStorageDescription ?? "")"
-                        : "Disconnecting closes the socket but keeps this Mac paired. \(store.pairingStorageDescription ?? "")")
-                     : "Nothing is paired yet. Pair with a code, or sign in with an account on the host.")
+                        ? "Signed in with an account. \(store.pairingStorageDescription ?? "")"
+                        : "Signed in with a device credential saved before pairing was removed. \(store.pairingStorageDescription ?? "")")
+                     : "Not signed in. Enter the host's address, a username and a password.")
                     .font(TypeScale.font(TypeScale.caption))
                     .foregroundStyle(Tokens.textMuted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -380,27 +378,15 @@ private struct ConnectionSettingsTab: View {
                         .disabled(store.model.connection == .connecting)
                         .duneFocusQuiet()
                 }
-                Button(store.isPaired ? "Pair another host…" : "Pair a host…") {
-                    store.isPairSheetPresented = true
-                }
-                .duneFocusQuiet()
-                // The second door: an account on the host, no code needed. Offered here as well as
-                // inside the pairing sheet, because this is the list of ways in.
-                Button("Sign in with an account…") {
+                Button("Sign in…") {
                     store.isSignInSheetPresented = true
                 }
                 .duneFocusQuiet()
-                // The other door: a container on this network, or a server reached by name and
-                // token. Same record, different source — the sheet reuses `store.pair`.
-                Button("Connect to a server…") {
-                    showConnectServer = true
-                }
-                .duneFocusQuiet()
-                Button("Manage Paired Devices…", action: openDevices)
+                Button("Manage Devices…", action: openDevices)
                     .disabled(!store.isPaired)
                     .duneFocusQuiet()
                 if store.isPaired {
-                    Button(store.pairing?.isAccount == true ? "Sign out…" : "Unpair this Mac…",
+                    Button(store.pairing?.isAccount == true ? "Sign out…" : "Sign out this device…",
                            role: .destructive) { confirmingUnpair = true }
                     .duneFocusQuiet()
                 }
@@ -410,14 +396,10 @@ private struct ConnectionSettingsTab: View {
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
         .background(Tokens.canvas)
-        .sheet(isPresented: $showConnectServer) {
-            ConnectServerSheet(store: store)
-                .duneSheetChrome()
-        }
-        .confirmationDialog(store.pairing?.isAccount == true ? "Sign out?" : "Unpair this Mac?",
+        .confirmationDialog("Sign out?",
                             isPresented: $confirmingUnpair,
                             titleVisibility: .visible) {
-            Button(store.pairing?.isAccount == true ? "Sign out" : "Unpair",
+            Button("Sign out",
                    role: .destructive) { Task { await store.unpair() } }
             .duneFocusQuiet()
             Button("Cancel", role: .cancel) {}
@@ -425,7 +407,7 @@ private struct ConnectionSettingsTab: View {
         } message: {
             Text(store.pairing?.isAccount == true
                  ? "The session is revoked on the host (the logout route, best effort) and forgotten on this Mac. Sign in again with your username and password to come back."
-                 : "The refresh token is deleted from this Mac. The device stays in the host's list until you revoke it there.")
+                 : "The saved device credential is deleted from this Mac. The device stays in the host's list until you revoke it there.")
         }
     }
 

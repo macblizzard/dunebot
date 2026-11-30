@@ -135,14 +135,17 @@ fn help_works_with_no_state_dir_at_all() {
 }
 
 #[test]
-fn pair_against_nothing_says_the_service_is_not_running() {
-    let home = scratch("pair-down");
+fn pair_says_it_was_removed_and_names_duned_user_add() {
+    let home = scratch("pair-removed");
     let out = duned(&home, &home.join("engine"), free_port(), &["pair"]);
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(out.status.code(), Some(1), "stdout:\n{}", String::from_utf8_lossy(&out.stdout));
-    assert!(stderr.contains("duned is not running"), "{stderr}");
-    assert!(stderr.contains("Start it with"), "no remedy offered:\n{stderr}");
-    assert!(!stderr.contains("curl"), "the shell must not explain itself in curl:\n{stderr}");
+    assert!(stderr.contains("Pairing was removed"), "{stderr}");
+    assert!(stderr.contains("duned user add"), "{stderr}");
+    assert!(!stderr.contains("is not running"), "it must not look like a broken service: {stderr}");
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(!stdout.contains("pairing code"), "{stdout}");
+    assert!(!stdout.contains("?code="), "{stdout}");
     fs::remove_dir_all(&home).ok();
 }
 

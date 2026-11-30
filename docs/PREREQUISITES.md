@@ -1,6 +1,6 @@
 # Getting Dunebot running
 
-From nothing to a paired app. Four steps, about five minutes after the engine is up.
+From nothing to a signed-in app. Four steps, about five minutes after the engine is up.
 
 > **Dunebot is an independent project.** It is not affiliated with, endorsed by, or supported by the
 > maintainers of the agent engine it connects to, and it is not an official client of theirs. Please don't
@@ -23,7 +23,7 @@ What Dunebot needs from your engine install, once it is running:
 
 ## 2. Install duned
 
-`duned` is the host service that fronts the engine for the apps: pairing, the conversation relay, the shared
+`duned` is the host service that fronts the engine for the apps: account sign-in, the conversation relay, the shared
 computer, browser control, credentials, backups and routines.
 
 ```sh
@@ -50,15 +50,12 @@ serve root, once the service is up — so a finished install already has:
 ```
   serve: published http://127.0.0.1:8788 at the root
   ...
-Pair a device:
-  code  250240
-  url   https://your-host.ts.net/?code=250240
 
 Reachable at https://your-host.ts.net/ from your tailnet.
 ```
 
-That is `serve` at the root — **no port in the URL**. Pairing links therefore look like
-`https://your-host.ts.net/?code=…`, not `:8443`.
+That is `serve` at the root — **no port in the URL**. The sign-in address is therefore
+`https://your-host.ts.net`, not `:8443`.
 
 Two cases it cannot publish in, and the install's last line says which one happened:
 
@@ -75,40 +72,28 @@ Two cases it cannot publish in, and the install's last line says which one happe
 `--no-serve` (or `DUNE_SERVE=no`) skips publishing entirely, for a host fronted by Caddy or another
 reverse proxy, and prints the command for when you want it.
 
-## 4. Pair the app
+## 4. Create the account and sign in
 
-Ask the host for a one-time code — `duned` mints it over loopback and prints the code, the URL to
-open and a QR code the app can scan:
-
-```sh
-duned pair
-```
-
-```
-pairing code  250240
-expires       2026-11-21 20:31:33 +01:00 (10 min left)
-pairing URL   https://your-host.ts.net/?code=250240
-
-Scan with the Dunebot app's QR scanner:
-[QR of the URL above]
-```
-
-Enter the code in Dunebot, open the pairing URL on a device on the same tailnet, or scan the QR. A code is single-use and
-expires in ten minutes; run `duned pair` again for another. `--json` prints the route's object unchanged
-for scripts (`duned pair --json | jq -r .code`), and `--host` overrides the name in the URL when
-`DUNED_PUBLIC_HOST` is not the one you want to publish.
-
-Prefer `curl`? It is the same route, and the local token is the bearer:
+There is **one way in**: a username and a password. Create the first account on the host — it prompts
+twice with echo off, and it never prints the password:
 
 ```sh
-curl -s -X POST -H "Authorization: Bearer $(cat /var/lib/duned/local.token)" \
-  http://127.0.0.1:8788/v1/pair/start
-# {"code":"…","expires_at":1795289493.7,"host":"your-host.ts.net","protocol_version":1}
+duned user add mo
 ```
 
-The device appears on the host immediately; `/v1/devices` lists it. If `duned pair` says the service is
-not running, fix that first — `duned status` then names the half that is missing (service, engine, token
-file, browser channel, gateway).
+```
+Password for mo:
+Repeat:
+created user "mo"
+```
+
+Open the app (or `https://your-host.ts.net/app`) and sign in with the host's address, `mo` and that
+password. There is no pairing code, QR or invite link to mint: `duned pair` is retired and says so,
+and `/v1/pair/*` answers `410 Gone`. A device paired before this change keeps working — its saved
+refresh token still exchanges at `/v1/token`.
+
+If `duned user add` cannot reach the state directory, fix that first — `duned status` then names the
+half that is missing (service, engine, token file, browser channel, gateway).
 
 ## Verify
 

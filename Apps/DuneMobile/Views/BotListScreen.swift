@@ -1047,32 +1047,22 @@ struct BotListScreen: View {
     private var unpairedState: some View {
         VStack(spacing: 14) {
             Avatar("Dunebot", size: .hero, presence: .idle)
-            Text("Pair with your host")
+            Text("Sign in to your host")
                 .font(TypeScale.font(TypeScale.xl, weight: .semibold))
                 .foregroundStyle(Tokens.textPrimary)
-            Text("Scan the pairing code from `dunebot-bridge pair`, or paste the code your host printed.")
+            Text("Use the host's address, a username and a password — the account `duned user add` created.")
                 .font(TypeScale.font(TypeScale.lg))
                 .foregroundStyle(Tokens.textMuted)
                 .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
 
-            DuneButton("Pair a device",
-                          systemImage: "qrcode",
+            DuneButton("Sign in",
+                          systemImage: "person.crop.circle",
                           kind: .primary,
                           corners: .capsule) {
-                app.isPairingPresented = true
-            }
-            .padding(.top, 2)
-
-            // A host with an account should not need a code printed on it: the same empty state
-            // offers the password door.
-            Button("Sign in with an account") {
                 app.isSignInPresented = true
             }
-            .font(TypeScale.font(TypeScale.label))
-            .foregroundStyle(Tokens.textMuted)
-            .buttonStyle(.plain)
-            .duneFocusQuiet()
+            .padding(.top, 2)
         }
         .frame(maxWidth: .infinity)
         .padding(.horizontal, 28)
@@ -1295,9 +1285,9 @@ struct BotListScreen: View {
         if !app.isPaired {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
-                    app.isPairingPresented = true
+                    app.isSignInPresented = true
                 } label: {
-                    Label("Pair", systemImage: "link.badge.plus")
+                    Label("Sign in", systemImage: "person.crop.circle")
                 }
                 .tint(Tokens.accentText)
                 .duneFocusQuiet()

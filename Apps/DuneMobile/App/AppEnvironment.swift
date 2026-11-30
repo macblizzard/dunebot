@@ -31,17 +31,10 @@ final class AppEnvironment: ObservableObject {
     /// the same reason `HostStore` is: a property default would be evaluated outside the main actor.
     let updates: UpdateChecker
 
-    // MARK: Pairing
+    // MARK: Signing in
 
-    @Published var isPairingPresented = false
-    /// A `dunebot://pair?…` link waiting for the pairing sheet: set by a system-camera scan of an
-    /// invite QR, absorbed (with its host-confirmation dialog) the next time the sheet is built.
-    @Published var pendingPairingLink: String?
-    @Published private(set) var isPairing = false
-    @Published private(set) var pairingError: String?
-
-    /// The username + password sheet. The other door into a host, reachable from `PairingSheet`
-    /// ("Sign in instead") and from a phone with no host at all.
+    /// The only way into a host: its address, a username and a password. Shown when the phone has
+    /// no host, and from Settings afterwards.
     @Published var isSignInPresented = false
     @Published private(set) var isSigningIn = false
     /// The host's own refusal, or why a session ended — shown in the sign-in sheet as written.
@@ -405,7 +398,7 @@ final class AppEnvironment: ObservableObject {
 
     func reconnect() async {
         guard store.isPaired else {
-            isPairingPresented = true
+            isSignInPresented = true
             return
         }
         isDisconnectedByUser = false
@@ -422,106 +415,6 @@ final class AppEnvironment: ObservableObject {
     func syncCredentials() async {
         await box.update(host: store.host, source: store.credentialSource)
     }
-
-    // MARK: - Pairing
-
-    /// Redeem a code and, on success, pair, connect and load the device list.
-    @discardableResult
-    func pair(code rawCode: String, host rawHost: String, deviceName: String) async -> Bool {
-        guard let code = PairingPayload.normalizeCode(rawCode) else {
-            pairingError = "Enter the code shown on the host (digits only)."
-            return false
-        }
-        let host = rawHost.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !host.isEmpty else {
-            pairingError = "Enter the host this phone should talk to."
-            return false
-        }
-
-        isPairing = true
-        pairingError = nil
-        defer { isPairing = false }
-
-        do {
-            let claim = try await bridge.claim(code: code,
-                                               host: host,
-                                               deviceName: deviceName.isEmpty ? defaultDeviceName : deviceName)
-            store.save(host: claim.host, refreshToken: claim.refreshToken)
-            store.rememberHost(origin: claim.host.baseURL)
-            iconGeneration += 1
-            botFaces = [:]
-            botAvatars = [:]
-            botFacesError = nil
-            await box.update(host: store.host, source: store.credentialSource)
-            Haptics.success()
-            isDisconnectedByUser = false
-            await model.start()
-            await loadBotFaces()
-            await loadDevices()
-            await model.refreshLatency()
-            return true
-        } catch {
-            pairingError = message(for: error)
-            Haptics.error()
-            return false
-        }
-    }
-
-    /// Connect with an address and a token instead of a code.
-    ///
-    /// The second source for the same record `pair(code:host:deviceName:)` creates: a `PairedHost`
-    /// in `HostStore` over the Keychain's refresh token. It exists so a server that prints no code —
-    /// a container found on the local network — is reachable from this phone at all; the code path
-    /// itself is untouched.
-    ///
-    /// The caller has already had the address checked against `/v1/health` by
-    /// `ServerConnectModel.validated()`, which is why the only checks left here are the ones
-    /// `PairedHost` itself insists on. The protocol version the health answer carried is recorded on
-    /// the pairing, so About can print a real number.
-    ///
-    /// Returns `false` with `pairingError` set when the address is unusable or the token is empty.
-    @discardableResult
-    func connectManually(address rawAddress: String,
-                         deviceID rawDeviceID: String,
-                         token rawToken: String,
-                         protocolVersion: Int = 0) async -> Bool {
-        guard let base = PairedHost.baseURL(fromHost: rawAddress) else {
-            pairingError = "That address cannot be used. Use https://name.ts.net, or 127.0.0.1:8788 for this machine."
-            return false
-        }
-        let token = rawToken.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !token.isEmpty else {
-            pairingError = "Paste the device token from the server."
-            return false
-        }
-        let deviceID = rawDeviceID.trimmingCharacters(in: .whitespacesAndNewlines)
-        let host = PairedHost(deviceID: deviceID,
-                              deviceName: defaultDeviceName,
-                              host: base.host ?? rawAddress,
-                              baseURL: base,
-                              platform: "ios",
-                              pairedAt: Date(),
-                              protocolVersion: protocolVersion)
-
-        isPairing = true
-        pairingError = nil
-        defer { isPairing = false }
-
-        store.save(host: host, refreshToken: token)
-        iconGeneration += 1
-        botFaces = [:]
-        botAvatars = [:]
-        botFacesError = nil
-        await box.update(host: store.host, source: store.credentialSource)
-        Haptics.success()
-        isDisconnectedByUser = false
-        await model.start()
-        await loadBotFaces()
-        await loadDevices()
-        await model.refreshLatency()
-        return true
-    }
-
 
     // MARK: - Signing in
 
@@ -612,7 +505,7 @@ final class AppEnvironment: ObservableObject {
 
     /// Drop the socket but keep the pairing: the refresh token stays on this phone, so
     /// `reconnect()` can bring the same host back without another QR code. Settings offers
-    /// this next to *Re-pair*, which is the action that replaces the credentials.
+    /// this next to *Sign in again*, which is the action that replaces the credentials.
     func disconnect() async {
         isDisconnectedByUser = true
         iconGeneration += 1
@@ -620,10 +513,6 @@ final class AppEnvironment: ObservableObject {
         botAvatars = [:]
         botFacesError = nil
         await model.stop()
-    }
-
-    func dismissPairingError() {
-        pairingError = nil
     }
 
     func dismissSignInNotice() {
@@ -635,7 +524,7 @@ final class AppEnvironment: ObservableObject {
     func loadDevices() async {
         guard let host = store.host, let source = store.credentialSource else {
             devices = []
-            devicesError = "Cannot load devices: this phone is not paired."
+            devicesError = "Cannot load devices: this phone is not signed in."
             return
         }
         devicesLoading = true
@@ -668,7 +557,7 @@ final class AppEnvironment: ObservableObject {
 
     func revoke(_ device: PairedDevice) async {
         guard let host = store.host, let source = store.credentialSource else {
-            devicesError = "Cannot revoke the device: this phone is not paired."
+            devicesError = "Cannot revoke the device: this phone is not signed in."
             return
         }
         devicesError = nil
@@ -710,7 +599,7 @@ final class AppEnvironment: ObservableObject {
             return
         }
         guard let host = store.host, let source = store.credentialSource else {
-            devicesError = "Cannot remove the device: this phone is not paired."
+            devicesError = "Cannot remove the device: this phone is not signed in."
             return
         }
         guard case .device(let pair) = source else {

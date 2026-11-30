@@ -8,10 +8,9 @@
 //! ## Shape
 //!
 //! * `/` redirects to `/app`; `/app` to `/app/bots`, or to the login page when there is no session.
-//! * A **session** is a cookie this process minted after the owner proved they hold a pairing secret.
-//!   The secret is the code `duned pair` printed (redeemed through the same `pairing` store the apps
-//!   use), the host's local token, or an already-paired device's `device_id` + refresh token. No new
-//!   credential type exists: what is new is only that a browser may hold the result in a cookie.
+//! * A **session** is a cookie this process minted after a username + password sign-in
+//!   (`POST /v1/account/login`, the same handler the apps use). Pairing codes are gone: an old
+//!   `?code=` link lands on the sign-in page with a sentence saying so, and nothing redeems it.
 //! * Every state-changing form carries the session's CSRF token and is refused without it.
 //! * A turn runs in this process (`harness::run_turn_with`) and streams to the page over SSE. A
 //!   permission request becomes a real form; the turn waits for the answer.
@@ -359,57 +358,47 @@ async fn root() -> Redirect {
 
 #[derive(Deserialize)]
 struct EntryQuery {
+    /// A link from the retired pairing flow (`/app?code=…`). Accepted only so the login page can say
+    /// that pairing is gone; it is never redeemed.
     #[serde(default)]
     code: Option<String>,
-    /// Alias for `code`, so a link that calls it a token still works.
+    /// Alias for `code`, so a link that calls it a token still gets the sentence rather than a 400.
     #[serde(default)]
     token: Option<String>,
     #[serde(default)]
     next: Option<String>,
-    /// What the login page prints when a one-click `?code=` did not work. It is the sentence the
-    /// claim produced, not a code, so it is safe in a URL.
+    /// What the login page prints when a sign-in did not work. It is the sentence the route
+    /// produced, not a credential, so it is safe in a URL.
     #[serde(default)]
     error: Option<String>,
 }
 
-/// `/app` — the one entry point. With `?code=` it establishes the session first, which is what makes
-/// a link from `duned pair` a single click.
+/// `/app` — the one entry point. There is no code to redeem any more: a link that still carries one
+/// is sent to the sign-in page with the one sentence that says where the account comes from.
 async fn app_root(
     State(web): State<Arc<Web>>,
-    ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     Query(query): Query<EntryQuery>,
 ) -> Response {
     if matches!(gate(&web, &headers), Gate::Ok(..)) {
         return Redirect::to("/app/bots").into_response();
     }
-    let code = query.code.or(query.token).map(|c| c.trim().to_string()).filter(|c| !c.is_empty());
-    match code {
-        Some(code) => {
-            match claim(&web, &code, Some(peer.ip().to_string()), None) {
-                Ok(device) => {
-                    let target = safe_next(query.next.as_deref());
-                    let (sid, _session) = web.open_session(device);
-                    let mut response = Redirect::to(&target).into_response();
-                    if let Ok(value) = header::HeaderValue::from_str(&cookie_header(&sid)) {
-                        response.headers_mut().append(header::SET_COOKIE, value);
-                    }
-                    response
-                }
-                Err(message) => {
-                    let target = format!("/app/login?error={}", urlencoding::encode(&message));
-                    Redirect::to(&target).into_response()
-                }
-            }
+    let asked = query.code.or(query.token).map(|c| c.trim().to_string()).filter(|c| !c.is_empty());
+    match asked {
+        Some(_) => {
+            let target = format!("/app/login?error={}", urlencoding::encode(crate::pairing::REMOVED));
+            Redirect::to(&target).into_response()
         }
         None => Redirect::to("/app/login").into_response(),
     }
 }
 
-/// The sign-in page, once: the username + password card, the pairing code card and the "already
-/// paired" card. One function so the page a GET shows and the page a failure re-renders cannot
-/// drift — and so there is exactly one place that could ever vary its wording by *why* a sign-in
-/// failed. It must not: `accounts::LOGIN_FAILED` is the one sentence for every credential failure.
+/// The sign-in page: one card, a username and a password, and — when the host has no account yet —
+/// the command that makes one. There is deliberately no pairing card: this is the only way in.
+///
+/// One function so the page a GET shows and the page a failure re-renders cannot drift — and so
+/// there is exactly one place that could ever vary its wording by *why* a sign-in failed. It must
+/// not: `accounts::LOGIN_FAILED` is the one sentence for every credential failure.
 fn login_form(error: Option<&str>, next: &str) -> Markup {
     html! {
         section class="card" {
@@ -420,7 +409,6 @@ fn login_form(error: Option<&str>, next: &str) -> Markup {
                 div class="notice bad" { (message) }
             }
             form method="post" action="/app/login" {
-                input type="hidden" name="mode" value="account";
                 input type="hidden" name="next" value=(next);
                 input type="hidden" name="label" value="Web (browser)";
                 label class="field" {
@@ -434,36 +422,10 @@ fn login_form(error: Option<&str>, next: &str) -> Markup {
                 }
                 button type="submit" { "Sign in" }
             }
-        }
-        section class="card" {
-            h2 { "Pairing code" }
-            p class="meta" { "A device that can show a QR pairs this way. Mint a code on the host with " code { "duned pair" } "." }
-            form method="post" action="/app/login" {
-                input type="hidden" name="mode" value="code";
-                input type="hidden" name="next" value=(next);
-                label class="field" {
-                    span { "Pairing code" }
-                    input type="text" name="code" inputmode="numeric" autocomplete="one-time-code"
-                          placeholder="123456";
-                }
-                button type="submit" class="ghost" { "Use code" }
-            }
-        }
-        section class="card" {
-            h2 { "Already paired" }
-            p class="meta" { "The device id and refresh token are in the pairing response the app kept." }
-            form method="post" action="/app/login" {
-                input type="hidden" name="mode" value="device";
-                input type="hidden" name="next" value=(next);
-                label class="field" {
-                    span { "Device id" }
-                    input type="text" name="device" autocomplete="off";
-                }
-                label class="field" {
-                    span { "Refresh token" }
-                    input type="password" name="refresh" autocomplete="off";
-                }
-                button type="submit" class="ghost" { "Sign in with the device" }
+            p class="meta" {
+                "No account yet? On the host, run " code { "duned user add <name>" }
+                " — it prompts for a password and creates the account. There is no default account \
+                 and no password to look up."
             }
         }
     }
@@ -501,169 +463,75 @@ async fn login(
     headers: HeaderMap,
     Form(form): Form<HashMap<String, String>>,
 ) -> Response {
-    let mode = form.get("mode").map(String::as_str).unwrap_or("code");
     let next = safe_next(form.get("next").map(String::as_str));
-
-    if mode == "account" {
-        // The same function the JSON route calls (`POST /v1/account/login`), so the page and an API
-        // client cannot disagree about throttling, hashing or what a failure says.
-        let username = form.get("username").map(|s| s.trim()).unwrap_or("");
-        let password = form.get("password").map(String::as_str).unwrap_or("");
-        let label = form.get("label").map(String::as_str).unwrap_or("Web (browser)");
-        // The per-IP counter applies here too: this form is one of the two ways a password is
-        // guessed, and a limiter that only watched the JSON route would be the way round it.
-        if let Err(retry) = web.app.accounts.ip_gate(&peer.ip().to_string()) {
-            return (
-                StatusCode::TOO_MANY_REQUESTS,
-                Html(shell_plain_with(
-                    "Sign in",
-                    None,
-                    login_form(
-                        Some(&format!(
-                            "{} — try again in {retry}s, or pair a device with a code",
-                            crate::accounts::LOGIN_THROTTLED
-                        )),
-                        &next,
-                    ),
-                )),
-            )
-                .into_response();
-        }
-        // Bootstrap from this page is allowed only for a request that really came from this host:
-        // the page is the one place a first run needs, and a public port must never be claimable by
-        // whoever connects first (docs/ACCOUNTS.md).
-        let may_create = crate::routes::is_loopback(&peer) && !crate::routes::proxied(&headers)
-            || std::env::var("DUNED_ACCOUNT_BOOTSTRAP").is_ok_and(|v| v == "1");
-        match crate::accounts::create_or_login(
-            &web.app.store,
-            &web.app.accounts,
-            username,
-            password,
-            label,
-            may_create,
-        ) {
-            Ok(issued) => return signed_in(&next, &issued.token),
-            Err(crate::accounts::LoginError::Credentials) => {
-                return (
-                    StatusCode::UNAUTHORIZED,
-                    Html(shell_plain_with(
-                        "Sign in",
-                        None,
-                        login_form(Some(crate::accounts::LOGIN_FAILED), &next),
+    // The same function the JSON route calls (`POST /v1/account/login`), so the page and an API
+    // client cannot disagree about throttling, hashing or what a failure says. Pairing codes are
+    // gone: there is no other mode to dispatch on.
+    let username = form.get("username").map(|s| s.trim()).unwrap_or("");
+    let password = form.get("password").map(String::as_str).unwrap_or("");
+    let label = form.get("label").map(String::as_str).unwrap_or("Web (browser)");
+    // The per-IP counter applies here too: this form is one of the two ways a password is guessed,
+    // and a limiter that only watched the JSON route would be the way round it.
+    if let Err(retry) = web.app.accounts.ip_gate(&peer.ip().to_string()) {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            Html(shell_plain_with(
+                "Sign in",
+                None,
+                login_form(
+                    Some(&format!(
+                        "{} — try again in {retry}s",
+                        crate::accounts::LOGIN_THROTTLED
                     )),
-                )
-                    .into_response();
-            }
-            Err(crate::accounts::LoginError::Throttled(retry)) => {
-                return (
-                    StatusCode::TOO_MANY_REQUESTS,
-                    Html(shell_plain_with(
-                        "Sign in",
-                        None,
-                        login_form(
-                            Some(&format!(
-                                "{} — try again in {retry}s, or pair a device with a code",
-                                crate::accounts::LOGIN_THROTTLED
-                            )),
-                            &next,
-                        ),
-                    )),
-                )
-                    .into_response();
-            }
-            Err(crate::accounts::LoginError::BadRequest(detail)) => {
-                return (
-                    StatusCode::BAD_REQUEST,
-                    Html(shell_plain_with("Sign in", None, login_form(Some(detail), &next))),
-                )
-                    .into_response();
-            }
-        }
+                    &next,
+                ),
+            )),
+        )
+            .into_response();
     }
-
-    let result = if mode == "device" {
-        let device = form.get("device").map(|s| s.trim().to_string()).unwrap_or_default();
-        let refresh = form.get("refresh").map(|s| s.trim().to_string()).unwrap_or_default();
-        if device.is_empty() || refresh.is_empty() {
-            Err("a device id and a refresh token are both needed".to_string())
-        } else {
-            verify_device(&web, &device, &refresh)
-        }
-    } else {
-        let code = form.get("code").map(|s| s.trim().to_string()).unwrap_or_default();
-        if code.is_empty() {
-            Err("that code is not valid or has expired".to_string())
-        } else {
-            claim(&web, &code, Some(peer.ip().to_string()), Some(headers.clone()))
-        }
-    };
-
-    match result {
-        Ok(device) => {
-            let (sid, _session) = web.open_session(device);
-            signed_in(&next, &sid)
-        }
-        Err(message) => (
+    // Bootstrap from this page is allowed only for a request that really came from this host:
+    // the page is the one place a first run needs, and a public port must never be claimable by
+    // whoever connects first (docs/ACCOUNTS.md).
+    let may_create = crate::routes::is_loopback(&peer) && !crate::routes::proxied(&headers)
+        || std::env::var("DUNED_ACCOUNT_BOOTSTRAP").is_ok_and(|v| v == "1");
+    match crate::accounts::create_or_login(
+        &web.app.store,
+        &web.app.accounts,
+        username,
+        password,
+        label,
+        may_create,
+    ) {
+        Ok(issued) => signed_in(&next, &issued.token),
+        Err(crate::accounts::LoginError::Credentials) => (
             StatusCode::UNAUTHORIZED,
-            Html(shell_plain_with("Sign in", None, login_form(Some(&message), &next))),
+            Html(shell_plain_with(
+                "Sign in",
+                None,
+                login_form(Some(crate::accounts::LOGIN_FAILED), &next),
+            )),
         )
             .into_response(),
-    }
-}
-
-/// Prove a pairing secret and answer the principal it belongs to.
-///
-/// Three ways in, all of them existing credentials:
-/// * the host's own local token (`<state>/local.token`) — the same bearer on-host scripts send;
-/// * a pairing code, redeemed through `pairing::redeem` and registered as a device, which is what
-///   `POST /v1/pair/claim` does for an app;
-/// * a paired device's id + refresh token, checked with `store::verify_refresh`.
-fn claim(
-    web: &Web,
-    secret: &str,
-    peer: Option<String>,
-    headers: Option<HeaderMap>,
-) -> Result<String, String> {
-    if web.app.local_token.matches(secret) {
-        return Ok(crate::local_token::LOCAL_PRINCIPAL.to_string());
-    }
-
-    // A 6-digit code is guessable, so the same fixed-window limiter the app-facing claim route uses
-    // applies here. The CLI token above is not rate limited: it is 256 bits.
-    if let Some(ip) = peer.as_deref() {
-        if let Err(retry_after) = web.app.limiter.check(ip) {
-            return Err(format!("too many attempts; try again in {retry_after}s"));
-        }
-    }
-    let _ = headers;
-
-    if !web.app.pairing.redeem(secret) {
-        return Err("that code is not valid or has expired".to_string());
-    }
-    if web.app.store.count_active() >= routes::MAX_DEVICES {
-        return Err("this host already has the maximum number of paired devices".to_string());
-    }
-    let device_id = crate::auth::random_token(12);
-    let refresh = crate::auth::random_token(32);
-    // The registry stores a device's public key as an opaque identifier; a browser has no keypair, so
-    // this is a random device secret of the same length, never used for any cryptography.
-    let key_material = crate::auth::random_token(32);
-    let hashed = crate::auth::hash_refresh(&web.app.salt, &refresh);
-    web.app
-        .store
-        .add_device(&device_id, "Web", "web", &key_material, &hashed);
-    // The same row `POST /v1/pair/claim` writes, so this browser shows up in the device list and is
-    // revoked from there like any other device.
-    crate::accounts::record_paired_session(&web.app.store, &device_id, "Web", "web", &refresh);
-    Ok(device_id)
-}
-
-fn verify_device(web: &Web, device_id: &str, refresh: &str) -> Result<String, String> {
-    let hashed = crate::auth::hash_refresh(&web.app.salt, refresh);
-    match web.app.store.verify_refresh(device_id, &hashed) {
-        Some(device) if !device.revoked => Ok(device.device_id),
-        Some(_) => Err("that device has been revoked".to_string()),
-        None => Err("that device id and token do not match".to_string()),
+        Err(crate::accounts::LoginError::Throttled(retry)) => (
+            StatusCode::TOO_MANY_REQUESTS,
+            Html(shell_plain_with(
+                "Sign in",
+                None,
+                login_form(
+                    Some(&format!(
+                        "{} — try again in {retry}s",
+                        crate::accounts::LOGIN_THROTTLED
+                    )),
+                    &next,
+                ),
+            )),
+        )
+            .into_response(),
+        Err(crate::accounts::LoginError::BadRequest(detail)) => (
+            StatusCode::BAD_REQUEST,
+            Html(shell_plain_with("Sign in", None, login_form(Some(detail), &next))),
+        )
+            .into_response(),
     }
 }
 

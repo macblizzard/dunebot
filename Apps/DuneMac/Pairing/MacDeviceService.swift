@@ -40,10 +40,10 @@ struct MacDeviceService {
 
         var errorDescription: String? {
             switch self {
-            case .devicePairingRequired: return "Device management needs this device's refresh token. Pair this Mac again."
+            case .devicePairingRequired: return "Device management needs a live sign-in. Sign in again with your username and password."
             case .malformedResponse: return "The host returned an unexpected response."
             case .rejected(let status, let detail):
-                if status == 401 { return "Authentication failed. Pair this Mac again, or sign in again." }
+                if status == 401 { return "Authentication failed. Sign in again with your username and password." }
                 return "The host refused the request (\(status))" + (detail.map { ": \($0)" } ?? ".")
             }
         }

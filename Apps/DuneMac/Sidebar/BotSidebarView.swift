@@ -37,7 +37,7 @@ private struct VerbsWidthKey: PreferenceKey {
 /// the bottom row is what the panel *sits in* — the app's settings, the way back to a narrower
 /// list, and the finder. Neither row scrolls away with the list.
 ///
-/// Connection, reconnect, latency, pairing and devices live in Settings ▸ Connection, which stays
+/// Connection, reconnect, latency and devices live in Settings ▸ Connection, which stays
 /// reachable with no bot selected and no host paired.
 struct BotSidebarView: View {
     @ObservedObject var model: AppModel
@@ -707,18 +707,12 @@ struct BotSidebarView: View {
         VStack(alignment: .leading, spacing: 8) {
             SectionCaption("NO HOST")
                 .padding(.horizontal, 8)
-            Text("Pair this Mac with your Dunebot host to list its bots. Nothing is sent until you do.")
+            Text("Sign in to your Dunebot host to list its bots. Nothing is sent until you do.")
                 .font(TypeScale.font(Tokens.textSM))
                 .foregroundStyle(Tokens.textMuted)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 8)
-            DuneButton("Pair host…", systemImage: "link", kind: .secondary, size: .small) {
-                store.isPairSheetPresented = true
-            }
-            .padding(.horizontal, 8)
-            // A host with an account does not need a code printed on it: the same empty state offers
-            // the password door, rather than sending a person who has no code to find one.
-            TextButton("Sign in with an account instead") {
+            DuneButton("Sign in…", systemImage: "person.crop.circle", kind: .secondary, size: .small) {
                 store.isSignInSheetPresented = true
             }
             .padding(.horizontal, 8)

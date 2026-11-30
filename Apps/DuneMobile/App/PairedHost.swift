@@ -75,7 +75,7 @@ struct PairedHost: Codable, Equatable, Identifiable {
               !host.isEmpty else { return nil }
         if scheme == "http" {
             // Cleartext is only ever the loopback bridge. Accepting it for a remote host would let a
-            // pasted `dunebot://pair` payload decide to send the pairing code somewhere plaintext.
+            // pasted deep link decide to send a credential somewhere plaintext.
             let loopback = host == "localhost" || host == "127.0.0.1" || host == "::1" || host == "[::1]"
             guard loopback else { return nil }
         }
@@ -112,83 +112,6 @@ struct PairedDevice: Identifiable, Equatable {
         case "": return "Unknown device"
         default: return platform
         }
-    }
-}
-
-// MARK: - Pairing payload
-
-/// What a pairing QR or a pasted code contains.
-///
-/// The host mints an 8-digit, 120-second, single-use code; the QR the desktop shows is
-/// that code plus the host it belongs to. Several shapes are accepted because the host
-/// side has not frozen one yet — a deep link (`dunebot://pair?host=…&code=…`), an https
-/// URL with the code in the query, a JSON object, or the bare digits.
-struct PairingPayload: Equatable {
-    var host: String?
-    var code: String
-
-    static func parse(_ raw: String) -> PairingPayload? {
-        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return nil }
-
-        if text.hasPrefix("{"), let payload = parseJSON(text) {
-            return payload
-        }
-
-        if let components = URLComponents(string: text),
-           components.scheme != nil,
-           let code = code(in: components.queryItems) {
-            let host = host(in: components.queryItems) ?? components.host
-            return PairingPayload(host: host, code: code)
-        }
-
-        if let digits = normalizeCode(text) {
-            return PairingPayload(host: nil, code: digits)
-        }
-        return nil
-    }
-
-    /// Codes are digits only once a human has typed them; spaces and dashes are noise.
-    static func normalizeCode(_ raw: String) -> String? {
-        let digits = raw.filter(\.isNumber)
-        return digits.count >= 4 && digits.count <= 12 ? digits : nil
-    }
-
-    private static func parseJSON(_ text: String) -> PairingPayload? {
-        guard let data = text.data(using: .utf8),
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return nil
-        }
-        let rawCode = (object["code"] as? String)
-            ?? (object["pairing_code"] as? String)
-            ?? (object["pairingCode"] as? String)
-            ?? ""
-        guard let code = normalizeCode(rawCode) else { return nil }
-        let host = (object["host"] as? String)
-            ?? (object["url"] as? String)
-            ?? (object["base_url"] as? String)
-        return PairingPayload(host: host.flatMap { $0.isEmpty ? nil : $0 }, code: code)
-    }
-
-    private static func code(in items: [URLQueryItem]?) -> String? {
-        guard let items else { return nil }
-        for name in ["code", "pairing_code", "pairingCode"] {
-            if let value = items.first(where: { $0.name == name })?.value,
-               let normalized = normalizeCode(value) {
-                return normalized
-            }
-        }
-        return nil
-    }
-
-    private static func host(in items: [URLQueryItem]?) -> String? {
-        guard let items else { return nil }
-        for name in ["host", "url", "base_url"] {
-            if let value = items.first(where: { $0.name == name })?.value, !value.isEmpty {
-                return value
-            }
-        }
-        return nil
     }
 }
 

@@ -293,10 +293,6 @@ public protocol GatewayClientProtocol: AnyObject, Sendable {
     /// Set one approval mode for every bot profile.
     func setApprovalMode(_ mode: ApprovalMode) async throws -> ApprovalSettings
 
-    /// Mint a pairing invite for another device (`POST /v1/pair/start` on the bridge, authenticated
-    /// as this paired device). Defaulted to a refusal: a host without the relaxed route must say so,
-    /// not pretend to show a code.
-    func makePairingInvite() async throws -> PairingInvite
 
     /// This bot's effort level and aux/vision model (`GET /v1/bots/{profile}/model-settings` on the
     /// bridge). Two facts the model catalogue cannot answer, because they live in the profile's config.
@@ -977,10 +973,6 @@ public extension GatewayClientProtocol {
     }
 
     func setApprovalMode(_ mode: ApprovalMode) async throws -> ApprovalSettings {
-        throw BotAdminUnavailable()
-    }
-
-    func makePairingInvite() async throws -> PairingInvite {
         throw BotAdminUnavailable()
     }
 

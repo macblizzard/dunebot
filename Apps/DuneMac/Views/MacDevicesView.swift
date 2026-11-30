@@ -31,7 +31,7 @@ struct MacDevicesView: View {
                     .font(TypeScale.font(Tokens.textSM))
                     .foregroundStyle(Tokens.textMuted)
                 if address.isTicketOnly {
-                    Text("Device management requires a device ID and refresh token. Pair this Mac as a device first.")
+                    Text("This saved credential cannot manage devices. Sign in again with your username and password.")
                         .font(TypeScale.font(Tokens.textSM))
                         .foregroundStyle(Tokens.textMuted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -78,7 +78,7 @@ struct MacDevicesView: View {
                     .scrollContentBackground(.hidden)
                 }
             } else {
-                Text("Pair a host before managing devices.")
+                Text("Sign in before managing devices.")
                     .font(TypeScale.font(Tokens.textSM))
                     .foregroundStyle(Tokens.textMuted)
             }
@@ -105,9 +105,9 @@ struct MacDevicesView: View {
             } else if device.deviceID == store.pairing?.deviceID {
                 Text(store.pairing?.isAccount == true
                      ? "Revoke this sign-in? This Mac is signed out at once, and the host forgets the session."
-                     : "Revoke this Mac? Its connection will close and you will need to pair again to manage devices.")
+                     : "Sign out this device? Its connection will close and you will need to sign in again.")
             } else {
-                Text("Revoke \(device.name)? It will be disconnected and must pair again to regain access.")
+                Text("Revoke \(device.name)? It will be disconnected and must sign in again to regain access.")
             }
         }
     }

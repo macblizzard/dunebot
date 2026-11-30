@@ -91,12 +91,6 @@ struct RootView: View {
             // and a fresh subtree is the one guarantee that none of them kept the old palette.
             .id(themeID)
             .tint(Tokens.accent)
-            .sheet(isPresented: $app.isPairingPresented) {
-                PairingSheet()
-                .duneSheetChrome()
-            }
-            // The password door, from a phone with no host. The pairing sheet reaches the same
-            // screen by pushing it, so there is never a sheet behind a sheet.
             .sheet(isPresented: $app.isSignInPresented) {
                 AccountSignInSheet()
                 .duneSheetChrome()
@@ -198,13 +192,6 @@ struct BotsTab: View {
     /// The relay app (Bark) cannot deep-link into a view it knows nothing about, so the URL is the
     /// whole contract. An unknown or stale bot is ignored rather than pushed as an empty thread.
     private func openBannerURL(_ url: URL) {
-        // A pairing invite QR scanned with the *system* camera lands here: open the pairing sheet with
-        // the link loaded, and the sheet's own host-confirmation dialog takes over from there.
-        if url.scheme == "dunebot", url.host == "pair" {
-            app.pendingPairingLink = url.absoluteString
-            app.isPairingPresented = true
-            return
-        }
         guard url.scheme == "dunebot", url.host == "bot" else { return }
         let id = url.lastPathComponent
         guard !id.isEmpty, let bot = model.bots.first(where: { $0.id == id }) else { return }

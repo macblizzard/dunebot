@@ -1,0 +1,44 @@
+# Dunebot in a container
+
+The container runs `duned` only: the account sign-in, the device registry, the relay and the web app.
+The full deployment detail lives in [`deploy/docker/README.md`](../deploy/docker/README.md); this page
+states the account rules, because they are the same inside a container as on a host.
+
+## One way in
+
+There is **no pairing code** in any image. A container is entered with an account:
+
+```sh
+docker compose exec -it duned duned user add mo   # prompts twice, echo off
+```
+
+Then sign in from the app or from `http://<host>:8788/app` with:
+
+- the host's address (`DUNED_PUBLIC_HOST`, or its tailnet name behind `tailscale serve`),
+- the username,
+- the password set above.
+
+`duned pair` is retired: it prints the sentence that names `duned user add` and exits non-zero.
+`POST /v1/pair/start`, `/v1/pair/claim` and `/v1/pair/host` answer `410 Gone` with the same sentence.
+
+## The first user, and recovery
+
+- **Create it:** `docker exec -it duned duned user add <name>`. The daemon never creates a default
+  account and never prints a password.
+- **Reset it:** `docker exec -it duned duned user reset <name>` — a new password and every session of
+  that user is revoked, in one command. There is no `user delete` on purpose.
+- **List it:** `docker exec duned duned user list` — names and session counts, never secrets.
+
+## Already-paired devices
+
+An app that was paired before pairing was removed keeps its `{device_id, refresh_token}` record in the
+Keychain. The container still exchanges it at `POST /v1/token`, so upgrading the image does not sign it
+out. It appears in the account's device list and can be revoked there; nothing can mint a new pair.
+
+## What the container does not change
+
+- `duned` speaks plaintext on its port. Publishing it beyond loopback needs a TLS proxy; the documented
+  shape is `tailscale serve`.
+- On a LAN-only host the **password is the perimeter**: there is no tailnet identity in front of the
+  port and no second factor behind it (`docs/ACCOUNTS.md` §4–§5).
+- The engine is separate. `DUNED_ENGINE_WS` must point at its WebSocket API.

@@ -276,17 +276,19 @@ struct SettingsScreen: View {
                                 turnRunning: model.isStreaming,
                                 host: app.hostLabel,
                                 retry: { Task { await app.reconnect() } })
-        .confirmationDialog("Unpair this phone?",
+        .confirmationDialog("Sign out this phone?",
                             isPresented: $showUnpairConfirm,
                             titleVisibility: .visible) {
-            Button("Unpair", role: .destructive) {
+            Button("Sign out", role: .destructive) {
                 Task { await app.unpair() }
             }
             .duneFocusQuiet()
             Button("Cancel", role: .cancel) {}
             .duneFocusQuiet()
         } message: {
-            Text("The refresh token is deleted from this phone. The device stays in the host's list until you revoke it there.")
+            Text(app.store.host?.account != nil
+                 ? "The session is revoked on the host (best effort) and forgotten on this phone. Sign in again with your username and password to come back."
+                 : "The saved device credential is deleted from this phone. The device stays in the host's list until you revoke it there.")
         }
     }
 
@@ -422,9 +424,9 @@ struct SettingsScreen: View {
                 .duneFocusQuiet()
 
                 Button {
-                    app.isPairingPresented = true
+                    app.isSignInPresented = true
                 } label: {
-                    Label("Re-pair this phone", systemImage: "qrcode.viewfinder")
+                    Label("Sign in again…", systemImage: "person.crop.circle")
                         .font(TypeScale.font(TypeScale.md))
                         .foregroundStyle(Tokens.accentText)
                 }
@@ -433,48 +435,27 @@ struct SettingsScreen: View {
                 Button(role: .destructive) {
                     showUnpairConfirm = true
                 } label: {
-                    Label("Unpair this phone", systemImage: "iphone.slash")
+                    Label("Sign out this phone", systemImage: "iphone.slash")
                         .font(TypeScale.font(TypeScale.md))
                 }
                 .duneFocusQuiet()
             } else {
                 Button {
-                    app.isPairingPresented = true
+                    app.isSignInPresented = true
                 } label: {
-                    Label("Pair a host", systemImage: "link.badge.plus")
+                    Label("Sign in to a host", systemImage: "person.crop.circle")
                         .font(TypeScale.font(TypeScale.md))
                         .foregroundStyle(Tokens.accentText)
                 }
                 .duneFocusQuiet()
             }
 
-            // The other door: an account on the host, no code needed. Same record as the code
-            // path, different source — `AppEnvironment.signIn` writes the `PairedHost`.
-            Button {
-                app.isSignInPresented = true
-            } label: {
-                Label("Sign in with an account…", systemImage: "person.crop.circle")
-                    .font(TypeScale.font(TypeScale.md))
-                    .foregroundStyle(Tokens.accentText)
-            }
-            .duneFocusQuiet()
-
-            // The other door, paired or not: a container on this network, or a server reached by
-            // name and token. Same record as the code path, different source.
-            NavigationLink {
-                ConnectServerScreen()
-            } label: {
-                Label("Connect to a server…", systemImage: "network")
-                    .font(TypeScale.font(TypeScale.md))
-                    .foregroundStyle(Tokens.accentText)
-            }
-            .duneFocusQuiet()
         } header: {
             sectionHeader("Connection")
         } footer: {
             Text(app.isPaired
-                 ? "Disconnecting closes the socket but keeps this phone paired — Retry in the banner reconnects. Re-pair only when the host revoked this phone or moved."
-                 : "Nothing is paired yet. Pair the phone with the bridge running on your Dunebot host.")
+                 ? "Disconnecting closes the socket but keeps you signed in — Retry in the banner reconnects. Sign in again only when the host revoked this phone or moved."
+                 : "Not signed in. Use the host's address, a username and a password — the account `duned user add` created.")
                 .font(TypeScale.font(TypeScale.label))
         }
     }
@@ -644,7 +625,7 @@ struct SettingsScreen: View {
     }
 
     private var devicesDetail: String {
-        guard app.isPaired else { return "Pair this phone first" }
+        guard app.isPaired else { return "Sign in to this phone’s host first" }
         if app.devicesLoading && app.devices.isEmpty { return "Loading…" }
         let active = app.devices.filter { !$0.revoked }.count
         if app.devices.isEmpty { return "None listed by the host" }
@@ -903,7 +884,6 @@ struct SettingsSheet: View {
 /// the other one-way verb, `Remove`, which deletes its record from the host.
 struct DevicesScreen: View {
     @EnvironmentObject private var app: AppEnvironment
-    @State private var showingInvite = false
 
     /// The one confirmation this screen can be waiting on.
     ///
@@ -955,36 +935,6 @@ struct DevicesScreen: View {
 
     var body: some View {
         List {
-            // Invite another device from this one: the host mints the code on this device's
-            // say-so, and the other side scans or pastes it (asked for 2026-11-17).
-            Section {
-                Button {
-                    showingInvite = true
-                } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: "qrcode")
-                            .font(.system(size: 14, weight: .regular))
-                            .foregroundStyle(Tokens.accentText)
-                            .frame(width: 26, height: 26)
-
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Pair another device…")
-                                .font(TypeScale.font(TypeScale.md))
-                                .foregroundStyle(Tokens.accentText)
-                            Text("Generate a code and link to pair it")
-                                .font(TypeScale.font(TypeScale.label))
-                                .foregroundStyle(Tokens.textGroupedSecondary)
-                                .lineLimit(1)
-                        }
-                    }
-                    .padding(.vertical, 2)
-                }
-                .disabled(!app.isPaired)
-                .duneFocusQuiet()
-            } footer: {
-                Text("A code is single-use and expires in minutes.")
-                    .font(TypeScale.font(TypeScale.label))
-            }
             Section {
                 if let error = app.devicesError {
                     Label(error, systemImage: "exclamationmark.triangle")
@@ -1015,7 +965,7 @@ struct DevicesScreen: View {
                                 .foregroundStyle(Tokens.textMuted)
                         }
                     } else {
-                        Text(app.isPaired ? "The host listed no devices." : "Pair this phone to see its devices.")
+                        Text(app.isPaired ? "The host listed no devices." : "Sign in to see this host’s devices.")
                             .font(TypeScale.font(TypeScale.md))
                             .foregroundStyle(Tokens.textMuted)
                     }
@@ -1045,10 +995,6 @@ struct DevicesScreen: View {
             .duneFocusQuiet()
         } message: { prompt in
             Text(prompt.message)
-        }
-        .sheet(isPresented: $showingInvite) {
-            PairAnotherDeviceSheet(model: app.model)
-                .duneSheetChrome()
         }
     }
 

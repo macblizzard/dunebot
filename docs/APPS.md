@@ -51,10 +51,14 @@ app itself needs no account, no Apple service and no internet beyond your tailne
    or by hand: right-click `Dunebot` → **Open** → **Open** again. macOS remembers the choice, so this
    is a first-launch step and not a routine one. If you move or re-download the app, the mark comes
    back with the new copy — run the command again.
-3. The Mac app pairs exactly like the phone: run `duned pair` on the host and enter the six-digit
-   code under **Pairing code or link**. The code is single use and short-lived (the Mac has no camera).
-   A hand-issued device token still works: open **Advanced — I have a device token** in the same
-   sheet and paste the WebSocket URL, device ID and token.
+3. Sign in from the app. On the host, create the account once:
+
+   ```bash
+   duned user add <name>     # prompts twice, echo off; never a printed password
+   ```
+
+   Then in the app: the host's address (`https://<host>.<tailnet>.ts.net` — serve-root, no port), the
+   username and the password. That is the only way in; there is no pairing code, QR or invite link.
 
 macOS 14+ is required (SwiftUI features the shell relies on).
 
@@ -67,54 +71,28 @@ when the Mac wakes, which is a different thing.
 
 ## First run
 
-- Add a server: paste `https://<host>.<tailnet>.ts.net` — serve-root, no port.
-- Enter the pairing code minted on the host:
-  `curl -fsS -X POST http://127.0.0.1:8788/v1/pair/start`.
+- On the host: `duned user add <name>`. The daemon prints, once, that there is no user yet and names
+  this command; it never creates a default account and never prints a password.
+- In the app: enter the host's address, that username and its password.
 - The bot list is the home screen. Tap a bot for its endless conversation; the room list is behind the
   three-dot menu.
 
-## Connecting to a server
+## Signing in
 
-The apps keep two doors to one record. A pairing code (the QR on a phone, `dunebot pair` on a Mac) is
-the front door. **Settings → Connection → Connect to a server…** is the other one, for a host that
-prints no code: a container on your own network, or a server you reach by name with a token in hand.
-Both write the same pairing — `PairingAddress` on the Mac, `PairedHost` on the phone — so the device
-list, revocation and unpairing work exactly as they do for a code.
+There is **one way into a host**: its address, a username and a password (`POST
+/v1/account/login`). Create the account on the host with `duned user add <name>` first — no default
+account exists and no password is printed. The sign-in screen is the app's only host entry — shown on
+a fresh install and from Settings or the app menu afterwards. It offers the hosts this device has
+signed in to before (a list of **names** — `KnownHosts` has no field a token could be written into)
+and shows the host's own refusal verbatim: `401 incorrect username or password`, or `429` with its
+`retry_after`.
 
-**Servers on your network.** The surface browses Bonjour for `_dunebot._tcp`, and for an `_http._tcp`
-service whose TXT record carries the `dunebot` marker. Each row shows the name, `host:port`, and
-whether the server answers `GET /v1/health` — the one route that answers without a bearer. A row is a
-candidate, not a pairing: tapping **Connect** fills the address and nothing is written. When nothing is
-advertised, the list says so in one line and the address form below is the whole path; discovery is
-never required.
+The address rules are stated on the form rather than discovered as a failure later:
 
-**Add a server by address.** An address and a device token, plus the device id `pair/claim` issued with
-it (on the Mac a hand-issued one-shot ticket may leave it empty; the phone needs one to mint a socket
-ticket later). The address is checked against `/v1/health` before anything is stored: an address that
-cannot be read, a server that does not answer, and something that answers but is not Dunebot each get
-their own sentence, and none of them creates a record.
-
-Two pairing rules still hold, and the form states them instead of failing later:
-
-- A remote server is `https://`. Plain `http://` is accepted only for this machine (`127.0.0.1`,
-  `localhost`). A LAN container is reached at the name it serves — its tailnet name when
-  `tailscale serve` is in front of it, its published host name when it is not.
-- Nothing is stored until the server has answered. A failed check leaves no half a pairing behind.
-
-**Daemon task — mDNS advertising.** `duned` does not advertise itself today, so on most networks
-discovery correctly finds nothing. When the daemon advertises, the record the apps understand is:
-
-| Field | Value |
-|---|---|
-| type | `_dunebot._tcp` (preferred), or `_http._tcp` with the TXT marker |
-| name | the host's own name — what the row shows |
-| TXT `dunebot` | present; the marker that makes an `_http._tcp` advertisement a Dunebot server |
-| TXT `url` | the base URL a client should pair with, e.g. `https://<name>.<tailnet>.ts.net` |
-
-The `url` key matters because the advertised port may be a loopback publish behind a tailnet front
-door: `host:port` would then be an address no phone can reach. Without a `url`, the app falls back to
-`http://host:port`, lists it, checks `/v1/health`, and says plainly that the address must be a tailnet
-name before it can pair.
+- A remote host is `https://`. Plain `http://` is accepted only for this machine (`127.0.0.1`,
+  `localhost`). A container is reached at the name it serves — its tailnet name when `tailscale serve`
+  is in front of it, its published host name when it is not.
+- Nothing is stored until the host answers the sign-in. A failed attempt leaves no record behind.
 
 ## A message to a harness bot travels over HTTP
 
@@ -140,53 +118,44 @@ reason — the app stops dialling the relay, schedules no reconnect, and skips t
 (`rooms.list`, `bots.categories`, `profiles.list`, `session.list`) quietly, once, and remembers
 that host for the next launch.
 
-## The credential: pair once, then refresh
+## One way in: sign in
 
-There are **two ways into a host**, and one credential path on the device.
+There is **one way into a host**, and one credential path on the device: a username and a password.
+Create the account on the host with `duned user add <name>`; there is no default account.
 
 | Way in | What you do | What is stored | What it is good for |
 |---|---|---|---|
-| **Pair** | a code from `dunebot pair` (QR on a phone, digits on the Mac) | `device_id` + `refresh_token`, in the Keychain — or the `0600` `pairing.json` file an unsigned Mac falls back to | LAN and first contact; a device the host issues a row to |
-| **Sign in** | the host's address, your username and your password (`POST /v1/account/login`) | the account **session token** and its id, in the same Keychain item (Mac: the same `pairing.json`) — and the username, which is not a secret | from anywhere the host is reachable, with no code minted on the machine in front of you |
+| **Sign in** | the host's address, your username and your password (`POST /v1/account/login`) | the account **session token** and its id, in the Keychain — or the `0600` `pairing.json` file an unsigned Mac falls back to — and the username, which is not a secret | from anywhere the host is reachable |
 
-Both write **one record per host** (`PairingAddress` on the Mac, `PairedHost` + Keychain on the
-phone), and both hand the app the same `HostCredential` — a `.device` source or an `.account`
-source. Nothing above the credential layer can tell them apart: the roster, a conversation, the
+The record is **one per host** (`PairingAddress` on the Mac, `PairedHost` + Keychain on the phone).
+`HostCredential` holds an `.account` source for it. Nothing above the credential layer can tell a
+session from a credential written before pairing was removed: the roster, a conversation, the
 providers, the settings and the device list are the same code.
 
-**Signing in.** The sign-in screen is reachable from the pairing sheet (**Sign in instead**) and from
-an app with no host. It asks for the host, a username and a password, offers the hosts this device has
-used before (a list of **names** — `KnownHosts` has no field a token could be written into), and
-shows the host's own refusal sentence verbatim: `401 incorrect username or password`, or `429` with
-its `retry_after`. The password is a request body and nothing else — it is not stored, not logged,
-and not repeated in the error. On success the session is stored exactly as a pairing is, and the app
-connects with it.
+**Signing in.** The sign-in screen asks for the host, a username and a password, offers the hosts
+this device has used before, and shows the host's own refusal sentence verbatim. The password is a
+request body and nothing else — it is not stored, not logged, and not repeated in the error. On
+success the session is stored and the app connects with it.
 
-**An account session is a bearer, not a pair.** `require_device` checks it with
-`accounts::authenticate` on the same routes a device's access token opens, so `HostCredential`
-presents the token as-is: no `/v1/token` exchange, no 300-second refresh. It lives **30 days
-absolute / 7 days idle** (the idle clock moves on every request, which is why the app does not
-enforce it locally — it would sign a working session out). A 401/403 is therefore not "mint again":
-it is the session being **revoked** (from the host's device list, or `duned user reset`) or having
-idled out. The app says so in one sentence and **signs out**, putting the sign-in screen up with that
-sentence — it does not 401 on every screen. A session also appears in the host's device list
-(`GET /v1/account/sessions`, the same list a pairing code writes a row into) and a revoke there ends
-this app's access on its next call.
+**An account session is a bearer.** `require_device` checks it with `accounts::authenticate` on the
+same routes a device's access token opens, so `HostCredential` presents the token as-is: no
+`/v1/token` exchange, no 300-second refresh. It lives **30 days absolute / 7 days idle** (the idle
+clock moves on every request, which is why the app does not enforce it locally — it would sign a
+working session out). A 401/403 is therefore not "mint again": it is the session being **revoked**
+(from the host's device list, or `duned user reset`) or having idled out. The app says so in one
+sentence and **signs out**, putting the sign-in screen up with that sentence — it does not 401 on
+every screen. A session appears in the host's device list (`GET /v1/account/sessions`); a revoke
+there ends this app's access on its next call. A Mac's local-computer channel uses the same session,
+labelled with the machine's name, so it is the row you revoke.
 
 **Signing out** calls `POST /v1/account/logout` (best effort — a host that is asleep or a session
-already gone must not keep a credential on the device) and then forgets the stored record. A device
-pairing is **unpaired**, not logged out: it has no logout route, and its refresh token is not a
-bearer.
+already gone must not keep a credential on the device) and then forgets the stored record.
 
-Two credentials live on a paired device, and they are not interchangeable. What is durable is the
-pair `POST /v1/pair/claim` answers:
+### Devices paired before this change
 
-```text
-POST /v1/pair/claim  {"code": …}  →  {"device_id": …, "refresh_token": …, "protocol_version": 1}
-```
-
-`device_id` and `refresh_token` are stored together (Keychain, or the `0600` file an unsigned build
-falls back to) and are the whole of the pairing. Everything else is minted from them:
+Removing pairing did **not** sign out a device that was already paired. Its record still holds the
+`{device_id, refresh_token}` pair `POST /v1/pair/claim` used to answer, and the host still exchanges
+it — this is the one legacy path kept on purpose:
 
 ```text
 POST /v1/token  {"device_id": …, "refresh_token": …}
@@ -195,25 +164,20 @@ POST /v1/token  {"device_id": …, "refresh_token": …}
 
 - **`access_token`** — 300 seconds, and the only thing an HTTP route accepts (`require_device`).
   `HostCredential` mints one if it has none, refreshes when `expires_in` is within 30 s of running
-  out, and on a 401/403 refreshes **once** and retries the same request exactly once. One instance
-  per host, shared by every client, so a screen full of reads spends one token rather than one per
-  call.
+  out, and on a 401/403 refreshes **once** and retries the same request exactly once.
 - **`ws_ticket`** — 30 seconds, single-use, and good for **one socket upgrade** (`/v1/ws`, the local
-  computer, and the two voice routes, which consume tickets by contract). It is never an API bearer:
-  a ticket sent to a route is spent by that request, and the next call with it is a 401. No client
-  writes an `Authorization` header by hand — `HostCredential` attaches the access token — so a ticket
-  cannot reach an API route by accident.
+  computer, and the two voice routes, which consume tickets by contract). It is never an API bearer.
 
-If the refresh itself is refused (401/403), the pair is gone: revoked, rotated, or a host that was
-re-initialised. The app marks the host as **needing pairing**, says so in one sentence, and stops
-asking — it does not retry, and it does not fall back to the socket. Pair again with a fresh code
-from `dunebot pair`; a proxy's 502 is not that case, and is retried normally.
+An account session mints the same two values from the same route, with its bearer instead of the
+pair body. Nothing mints a new pair any more: `/v1/pair/start`, `/v1/pair/claim` and `/v1/pair/host`
+answer **`410 Gone`** with the sentence that names `duned user add`, and `duned pair` refuses the
+same way.
 
-**A record from the old shape asks for a pairing.** Builds before 0.1.709 stored a one-use ticket
-where the refresh token belongs (a record with no `device_id`). It cannot be exchanged for a token,
-so the app recognises it (`PairingAddress.isLegacyTicketBearer`), logs one line, and asks for a code
-instead of dialling it — reusing that ticket as a bearer is exactly the failure it looked like a
-success for one request.
+If the legacy refresh is refused (401/403), that pair is gone: revoked, rotated, or a host that was
+re-initialised. The app says so in one sentence and asks for a username and password — the only door
+now. A record from before the credential split that stored a one-use ticket (no `device_id`) is
+recognised (`PairingAddress.isLegacyTicketBearer`) and asks for a sign-in instead of dialling it.
+
 **Creating a bot on that host is the host's write, not the engine's.** Add bot posts to
 `POST /v1/bots` with the name the sheet normalised, the description as the binding's `persona`, and
 the driver and model the new bot will run — the first driver the host reports as installed

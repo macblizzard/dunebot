@@ -2,17 +2,15 @@ import DuneKit
 import DuneUI
 import SwiftUI
 
-/// Sign in to a Dunebot host with a username and password, instead of redeeming a code.
+/// Sign in to a Dunebot host with a username and password — the only way in.
 ///
 /// The host has had accounts since `duned/src/accounts.rs`: `POST /v1/account/login` answers a
-/// session that is a bearer for the same routes a paired device's access token opens, so a person
-/// who knows their password can be on their own host from anywhere without a code minted on the
-/// machine in front of them. The pairing sheet stays the front door for a LAN host and a first
-/// contact (`PairHostSheet`); this is the second door, and both write the same record.
+/// session that is a bearer for the same routes a legacy paired device's access token opens. A
+/// person who knows their password can be on their own host from anywhere, with no code minted on
+/// the machine in front of them.
 ///
 /// What this view owns is text and focus. The sign-in itself is `WorkspaceStore.signIn`, which
-/// stores the session exactly as `PairHostSheet` stores a pairing (Keychain, or the `0600` file an
-/// unsigned build falls back to).
+/// stores the session in the Keychain (or the `0600` file an unsigned build falls back to).
 ///
 /// **The password never outlives the press.** It is a `@State` string in this view and an argument
 /// to `signIn`; it is not written to `UserDefaults`, not included in the log line that records a
@@ -77,7 +75,7 @@ struct AccountSignInSheet: View {
                 .font(TypeScale.font(Tokens.textXL, weight: .semibold))
                 .foregroundStyle(Tokens.textPrimary)
 
-            Text("Use the username and password of an account on the host. No pairing code is needed — this works from anywhere the host is reachable.")
+            Text("Use the username and password of an account on the host. This works from anywhere the host is reachable.")
                 .font(TypeScale.font(Tokens.textSM))
                 .foregroundStyle(Tokens.textMuted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -214,13 +212,6 @@ struct AccountSignInSheet: View {
                 .foregroundStyle(Tokens.textDim)
 
             Spacer(minLength: 0)
-
-            // The other door, one press away: a host with a code on screen is still paired, not
-            // signed in to, and this does not replace that.
-            TextButton("Pair with a code instead") {
-                dismiss()
-                store.isPairSheetPresented = true
-            }
 
             DuneButton("Cancel", kind: .ghost) {
                 dismiss()

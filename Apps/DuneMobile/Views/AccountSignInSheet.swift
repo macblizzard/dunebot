@@ -3,13 +3,12 @@ import DuneUI
 import SwiftUI
 import UIKit
 
-/// Sign in with a username and password, instead of redeeming a pairing code.
+/// Sign in with a username and password — the only way into a host.
 ///
 /// The host has had accounts since `duned/src/accounts.rs`: `POST /v1/account/login` answers a
-/// session that is a bearer for the same `/v1` routes a paired device's access token opens, so a
-/// phone can sign in from anywhere the host is reachable — no code minted on the machine in front
-/// of it. `PairingSheet` stays the front door for a LAN host and a first contact; this is the second
-/// door, and `AppEnvironment.signIn` writes the same `PairedHost` record either way.
+/// session that is a bearer for the same `/v1` routes a legacy paired device's access token opens,
+/// so a phone can sign in from anywhere the host is reachable. `AppEnvironment.signIn` writes the
+/// `PairedHost` record, exactly the record a legacy pair used.
 ///
 /// The password is a `@State` string in this view and an argument to `signIn`. It is cleared as soon
 /// as the call returns, never written to `UserDefaults`, never part of a log line, and never part of
@@ -210,17 +209,6 @@ struct AccountSignInSheet: View {
                        isBusy: app.isSigningIn) {
                 submit()
             }
-            // The other door, from this one: a host with a code on screen is paired, not signed in
-            // to, and this does not replace that. Pop when this was pushed from `PairingSheet`, or
-            // close the sheet when it was opened from a phone with no host — the unpaired screen
-            // carries the pair button either way.
-            Button("Pair with a code instead") {
-                dismiss()
-            }
-            .font(TypeScale.font(TypeScale.label))
-            .foregroundStyle(Tokens.textMuted)
-            .buttonStyle(.plain)
-            .duneFocusQuiet()
         }
     }
 

@@ -45,7 +45,7 @@ enum BridgeError: LocalizedError {
         case .http(let status, let message):
             if let message, !message.isEmpty { return message }
             switch status {
-            case 401: return "That pairing code is wrong or has expired."
+            case 401: return "That device credential is wrong or has expired."
             case 403: return "The host refused the request."
             case 404: return "The host does not know that device."
             case 409: return "The host is at its device limit — revoke one first."

@@ -1,7 +1,7 @@
 # duned in a container
 
-One plain Docker container that runs Dunebot's host service, `duned` — pairing, the device registry,
-short-lived WS tickets and the relay front door — on Linux, macOS and Windows, on **amd64** and
+One plain Docker container that runs Dunebot's host service, `duned` — account sign-in, the device
+registry, short-lived WS tickets and the relay front door — on Linux, macOS and Windows, on **amd64** and
 **arm64**. Nothing has to be installed on the host: no Rust, no Python, no engine toolchain, no
 `tailscale` binary.
 
@@ -37,7 +37,7 @@ From a checkout of this repository:
 cd deploy/docker
 docker compose up -d          # builds the slim image from this checkout the first time
 docker compose ps             # STATUS: Up (healthy)
-docker compose exec duned duned pair
+docker compose exec -it duned duned user add mo   # prompts twice; the first account
 ```
 
 `compose.yaml` publishes `127.0.0.1:8788` on the host and keeps state in the named volume
@@ -80,10 +80,10 @@ Everything the service owns is inside **`/data`**, which is the `VOLUME` in both
 `duned-data` volume in compose:
 
 ```
-/data/bridge.db        SQLite (WAL): paired devices, public keys, hashed refresh tokens
+/data/bridge.db        SQLite (WAL): users, sessions, legacy devices, hashed tokens
 /data/bridge.db-wal    its WAL
-/data/bridge.salt      per-host salt for refresh-token hashing (never leaves the volume)
-/data/local.token      the local CLI bearer, 0600 — what `duned pair` and the bundled scripts send
+/data/bridge.salt      per-host salt for legacy refresh-token hashing (never leaves the volume)
+/data/local.token      the local CLI bearer, 0600 — what `duned status` and the bundled scripts send
 /data/audit.jsonl      one bounded JSON-lines file: who did what, how long, how many bytes
 /data/attachments/     files the apps sent and attached
 /data/.env             integration keys (voice, browser, Composio) — only if you add them
@@ -108,21 +108,22 @@ docker run --rm -v duned-data:/data -v "$PWD":/backup alpine \
 ```
 
 The one file that must never be published is `bridge.salt`: with it and `bridge.db`, a copy of the
-volume is enough to forge refresh tokens for every paired device.
+volume is enough to forge refresh tokens for every device paired before pairing was removed.
 
 ---
 
-## 3. Pair an app
+## 3. Create the account and sign in
 
-Pairing is loopback-only by design (`POST /v1/pair/start` refuses anything else), so the code is
-minted **inside** the container and then typed or scanned by the app:
+There is **one way in**: a username and a password. Create the first account inside the container —
+this is the only account the image does not create for you, and it never prints a password:
 
 ```sh
-docker exec duned duned pair
+docker exec -it duned duned user add mo   # prompts twice, echo off
 ```
 
-That prints a 6-digit code, `https://<DUNED_PUBLIC_HOST>/?code=…`, and a QR of the same URL. On the
-phone or Mac, enter the code against the host name the apps reach. Requirements:
+Then open the host in the app or the web app and sign in with that username and password. There is no
+pairing code to mint: `duned pair` is retired and says so, and `/v1/pair/*` answers `410 Gone`.
+Requirements:
 
 * **`DUNED_PUBLIC_HOST`** must be the name the apps dial — this host's tailnet name, not `localhost`.
 * The apps need **HTTPS** on that name. `duned` speaks plain HTTP on its port, so put
@@ -138,8 +139,9 @@ phone or Mac, enter the code against the host name the apps reach. Requirements:
   If the engine runs on the host, use `ws://host.docker.internal:9121/api/ws`; if it runs in another
   container, use that container's service name.
 
-Paired devices answer `/v1/devices` and can be revoked from the apps as usual; the container changes
-nothing about that flow.
+Signed-in devices appear in the account's device list (`GET /v1/account/sessions`) and can be revoked
+from the apps as usual; the container changes nothing about that flow. A device paired before this
+change keeps working — its saved refresh token still exchanges at `/v1/token`.
 
 ---
 
@@ -206,7 +208,7 @@ read a repository or run a command, so they stay.
 
 Limits, so nobody is surprised:
 
-* **No shell in `slim`.** `docker exec duned sh` fails by design; use `duned status`/`duned pair`
+* **No shell in `slim`.** `docker exec duned sh` fails by design; use `duned status`/`duned user`
   (subcommands of the binary) for everything, and `docker logs duned` for the request log.
 * **PID 1 is the daemon** in `slim` (no init) and `tini` in `full`. Both handle SIGTERM: `docker stop`
   exits 0 promptly instead of waiting ten seconds for SIGKILL.
@@ -276,6 +278,6 @@ directory, with a GHCR cache and `linux/amd64` + `linux/arm64`.
 | `duned refuses to bind 0.0.0.0` | `DUNED_BIND` set without `DUNED_ALLOW_NON_LOOPBACK=1` | Set both (the image already does) — or drop `DUNED_BIND` on a host install |
 | Health: `unhealthy` right after start | the service has not finished its first boot | `start_period` is 10s; check `docker logs duned` |
 | `docker stop` takes 10s | running an OLD image built before SIGTERM handling | rebuild; new images exit 0 on SIGTERM |
-| `duned pair` says "the service is not running" | run outside the container, or wrong `DUNED_PORT` | `docker exec duned duned pair` |
+| `duned user add` says the state directory is not writable | run it as the service user, inside the container | `docker exec -it duned duned user add mo` |
 | Apps cannot connect but health is fine | `DUNED_PUBLIC_HOST` is `localhost`, or no `tailscale serve` in front | set the tailnet name; serve 443 → `127.0.0.1:8788` |
 | Harness turns fail with "spawn opencode" | `slim` tag: no harness by design | use `:full`, or add the binary (§4) |
