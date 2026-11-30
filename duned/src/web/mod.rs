@@ -1446,6 +1446,10 @@ fn card_markup(session: &Session, card: &Value) -> Markup {
         .unwrap_or_default();
     let submit = card.get("submit").and_then(Value::as_str).unwrap_or("Send");
     let clarify = kind == "clarify" && !options.is_empty();
+    // The same countdown the apps draw. The host owns the clock, so a page left open shows the
+    // card's real remaining life instead of nothing until the submit fails.
+    let expires = card.get("expires_at").and_then(Value::as_f64).unwrap_or(0.0);
+    let left = (expires - crate::credentials::now_epoch()).max(0.0) as i64;
 
     html! {
         section class="card" {
@@ -1454,6 +1458,7 @@ fn card_markup(session: &Session, card: &Value) -> Markup {
             p class="meta" {
                 @if asked_by.is_empty() { "asked by a bot" } @else { "asked by " (asked_by) }
                 " · " (kind)
+                @if expires > 0.0 { " · expires in " (left) "s" }
             }
             form method="post" action={ "/app/cards/" (id) "/answer" } {
                 input type="hidden" name="_csrf" value=(session.csrf);

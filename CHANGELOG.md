@@ -9,6 +9,30 @@ from the repository's history and the published release pages.
 
 ## [Unreleased]
 
+## [0.1.712] — 2026-11-30
+
+- **A Mac can register with a host that has no engine, and the row says why when it cannot.** The
+  socket ticket is minted at `POST /v1/token`, and that route read its body through a required
+  `device_id`/`refresh_token` shape — so the empty object a session-bearer call sends was answered
+  `422 missing field device_id` before the handler ever looked at the bearer. Computer use on a
+  signed-in host therefore reported *the host refused the sign-in (422)* on a host that had already
+  accepted the session, and the Computer row's Install button said *this host handed out no ticket*
+  for the same reason: its requests built a device pair out of an account record whose refresh token
+  is empty by design. Both now use the address's own credential source, the route accepts `{}` (or no
+  body) with a bearer, and every failure is reported as the route plus the host's own sentence.
+- **A credential card that runs out says when it expired, and the bot is told the value is gone.**
+  Answering an expired card marks it `expired` (audited as `credentials.expired`) and answers `410`
+  with the real instant; a bot polling the card or collecting its answer gets the same sentence
+  instead of `nothing to collect yet`. The apps no longer print *could not send that; the card may
+  have expired* for every failure — a `410` names the expiry, a `401` says the device is signed out,
+  a `404`/`409` say what actually happened, and anything else repeats the host's `detail`.
+- **The bot-instruction install reaches bots, not just the engine's shared root.** `POST
+  /v1/local-computers/skill` wrote into the engine's `skills/` directory, which no harness child
+  reads: an ACP bot's skills live in its own `~/.claude/skills`, i.e.
+  `$DUNE_HOME/bots/<bot>/harness/.claude/skills`. The install and its read-only status now cover
+  every harness-backed bot, answer `installed_for` plus a per-bot list, a bot created later gets its
+  copy at creation, and the Computer row reads *Installed for N bots*.
+
 ## [0.1.709] — 2026-11-30
 
 - **A conversation has its own verbs on a host with no engine.** The apps used to get these from the

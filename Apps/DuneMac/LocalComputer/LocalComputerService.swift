@@ -27,6 +27,22 @@ private actor CommandGate {
     }
 }
 
+/// Why a local-computer HTTP route was never attempted. Naming the step lets the status line say
+/// which call failed instead of repeating the credential's own words.
+enum LocalComputerRequestError: Error, LocalizedError {
+    case noHost
+    case legacyRecord
+
+    var errorDescription: String? {
+        switch self {
+        case .noHost:
+            return "This Mac is not paired with a host."
+        case .legacyRecord:
+            return "This Mac's saved pairing holds a one-use ticket, not a device credential."
+        }
+    }
+}
+
 /// One row of Settings → Computer → Activity: what ran, who asked, and how it ended.
 struct ComputerActivityItem: Identifiable, Equatable {
     let id: UUID
@@ -47,6 +63,9 @@ struct ComputerSkillStatus: Equatable, Sendable {
     var version: String
     var present: Bool
     var upToDate: Bool
+    /// How many of the host's bots have their own copy of the skill in their harness home.
+    /// The row's "Installed for N bots" — a number about bots, not about one shared directory.
+    var installedFor: Int
     /// The owner wrote a skill by that name, so the host leaves it alone and never overwrites it.
     var ownedByTheUser: Bool
     /// The command line the skill tells agents to run. Missing means the row is telling a lie.
@@ -258,8 +277,16 @@ final class LocalComputerService: ObservableObject {
     }
 
     /// One credential for this process: the local-computer **routes** are HTTP, so they present the
-    /// device's access token (300 s, refreshed by `HostCredential`). A `ws_ticket` here would be
-    /// spent by the call that carried it — the socket is the only thing a ticket is for.
+    /// access token the address's own credential mints (300 s, refreshed by `HostCredential`). A
+    /// `ws_ticket` here would be spent by the call that carried it — the socket is the only thing a
+    /// ticket is for.
+    ///
+    /// Built from `address.credential()`, **not** from a device pair assembled here. The old form
+    /// always presented `.device(deviceID:refreshToken:)`, so on a host entered with a username and
+    /// password (an `.account` record, whose refresh token is empty by design) it minted nothing and
+    /// every route that needed a bearer gave up before it was asked: the Computer row said *this host
+    /// handed out no ticket for the install*, while the same window's other HTTP clients — built from
+    /// the same address — worked. One credential source, the same one the rest of the app uses.
     private static let credentials = HostCredentials()
 
     private static func bearer(for address: PairingAddress) async throws -> String {
@@ -311,11 +338,13 @@ final class LocalComputerService: ObservableObject {
     /// say *which* no-answer it was.
     func refreshSkill(address: PairingAddress?) async {
         defer { skillChecked = true }
-        guard let request = await skillRequest(method: "GET", address: address) else {
+        let request: URLRequest
+        do {
+            request = try await skillRequest(method: "GET", address: address)
+        } catch {
             skill = nil
-            skillUnavailableReason = address == nil
-                ? "Sign in to a host first — the instructions are written on the host."
-                : "This host handed out no ticket for the request."
+            skillUnavailableReason = Self.noRequestReason(error, route: "GET /v1/local-computers/skill",
+                                                          address: address)
             return
         }
         do {
@@ -339,6 +368,7 @@ final class LocalComputerService: ObservableObject {
                 version: object["version"] as? String ?? "",
                 present: object["present"] as? Bool ?? false,
                 upToDate: object["up_to_date"] as? Bool ?? false,
+                installedFor: object["installed_for"] as? Int ?? 0,
                 ownedByTheUser: (object["owned_by_the_user"] as? [Any])?.isEmpty == false,
                 cliPresent: object["cli_present"] as? Bool ?? false
             )
@@ -357,10 +387,12 @@ final class LocalComputerService: ObservableObject {
     func installSkill(address: PairingAddress?) async {
         guard !skillBusy else { return }
         skillActionError = nil
-        guard let request = await skillRequest(method: "POST", address: address) else {
-            skillActionError = address == nil
-                ? "Sign in to a host first — the instructions are written on the host."
-                : "This host handed out no ticket for the install."
+        let request: URLRequest
+        do {
+            request = try await skillRequest(method: "POST", address: address)
+        } catch {
+            skillActionError = Self.noRequestReason(error, route: "POST /v1/local-computers/skill",
+                                                    address: address)
             return
         }
         skillBusy = true
@@ -383,6 +415,19 @@ final class LocalComputerService: ObservableObject {
             return
         }
         await refreshSkill(address: address)
+    }
+
+    /// Why the socket did not come up, naming the step that failed.
+    ///
+    /// "The host refused the sign-in (422)" on its own reads as a wrong password. The credential is
+    /// minted at `POST /v1/token` before the socket is dialled, so that is the route to name: a
+    /// refusal there is about the *ticket request*, and the host's own sentence (when it wrote one)
+    /// is the part that says what it disliked. A transport failure keeps its own description, which
+    /// already names the socket and its close code.
+    private static func dialReason(for error: Error) -> String {
+        if error is LocalComputerCloseError { return error.localizedDescription }
+        return "Could not get a socket ticket from the host (POST /v1/token): "
+            + error.localizedDescription
     }
 
     /// The host's own `detail` — the one sentence it wrote for a human — or the status code.
@@ -418,14 +463,33 @@ final class LocalComputerService: ObservableObject {
 
     /// Both skill routes take the same access token the revoke uses: one credential for the host,
     /// refreshed in place, so a second press in the same minute is not a spent credential.
-    private func skillRequest(method: String, address: PairingAddress?) async -> URLRequest? {
-        guard let address, !address.isTicketOnly,
-              let bearer = try? await Self.bearer(for: address),
-              let origin = try? address.apiOrigin() else { return nil }
-        var request = URLRequest(url: origin.appendingPathComponent("v1/local-computers/skill"))
+    ///
+    /// Throws instead of answering `nil`, because `nil` used to be indistinguishable between "no host
+    /// paired", "this record cannot mint anything", and "the host refused the token" — and the row
+    /// said the same sentence for all three: *this host handed out no ticket for the install*.
+    private func skillRequest(method: String, address: PairingAddress?) async throws -> URLRequest {
+        guard let address else { throw LocalComputerRequestError.noHost }
+        guard !address.isTicketOnly else { throw LocalComputerRequestError.legacyRecord }
+        let bearer = try await Self.bearer(for: address)
+        var request = URLRequest(url: try address.apiOrigin()
+            .appendingPathComponent("v1/local-computers/skill"))
         request.httpMethod = method
         request.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization")
         return request
+    }
+
+    /// Why a skill request could not even be made, in a sentence that names the route and repeats
+    /// the host's own words. A missing pairing is the one answer that is this Mac's to fix.
+    private static func noRequestReason(_ error: Error, route: String,
+                                        address: PairingAddress?) -> String {
+        if address == nil {
+            return "Pair a host first — the instructions are written on the host."
+        }
+        if case LocalComputerRequestError.legacyRecord = error {
+            return "This Mac's saved pairing holds a one-use ticket, not a device credential. "
+                + "Pair again with a code from `dunebot pair` and press Install."
+        }
+        return "Could not reach \(route): \(error.localizedDescription)"
     }
 
     /// Called when the pairing changes: a live socket belongs to the old host's ticket.
@@ -500,8 +564,8 @@ final class LocalComputerService: ObservableObject {
                 // what left the owner flipping the switch — every attempt mints a fresh ticket.
                 status = .reconnecting
                 lastError = code == 4401
-                    ? "The host refused the pairing ticket; reconnecting."
-                    : error.localizedDescription
+                    ? "The host refused the pairing ticket (GET /v1/local-computers/ws); reconnecting."
+                    : Self.dialReason(for: error)
             }
             guard enabled, !Task.isCancelled else { break }
             try? await Task.sleep(nanoseconds: backoff)

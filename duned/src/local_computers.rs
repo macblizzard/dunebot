@@ -542,6 +542,38 @@ pub async fn skill_status(
     Ok(Json(status.body(crate::skills::host_os())))
 }
 
+/// What an install wrote, in one shape for the GET and the POST.
+///
+/// `installed_for` is the number a person reads on the Computer row ("Installed for 3 bots"): the
+/// bots whose own harness home took the skill, not the shared root that serves whoever reads it.
+/// `targets` is the per-directory result — progress and outcome — so a caller can say *which* bot
+/// failed instead of reporting the whole install as broken.
+fn install_answer(report: &crate::skills::Report, failed: &[String]) -> Value {
+    json!({
+        "host": crate::skills::host_os(),
+        "cli": report.cli.as_ref().map(|p| p.to_string_lossy().to_string()),
+        "installed": report.installed(),
+        "installed_for": report.installed_for(),
+        "bots": report.bots().iter().map(|(bot, dir)| json!({
+            "bot": bot,
+            "dir": dir.to_string_lossy(),
+        })).collect::<Vec<_>>(),
+        "written": report.written(),
+        "current": report.current(),
+        "failed": failed,
+        "scripts_written": report.scripts_written,
+        "script_error": report.script_error,
+        "skills": Value::Object(report.skill_outcomes()),
+        "targets": report.profiles.iter().map(|p| json!({
+            "profile": p.profile,
+            "dir": p.dir.to_string_lossy(),
+            "written": p.count(&crate::skills::Outcome::Written),
+            "current": p.count(&crate::skills::Outcome::Current),
+            "failed": p.count(&crate::skills::Outcome::Failed(String::new())),
+        })).collect::<Vec<_>>(),
+    })
+}
+
 /// `POST /v1/local-computers/skill` — the Mac's *Install* button.
 ///
 /// The skills, their scripts and their rendered instructions are shipped inside this binary, so the
@@ -579,24 +611,7 @@ pub async fn skill_install(
             ..crate::audit::Event::default()
         },
     );
-    Ok(Json(json!({
-        "host": crate::skills::host_os(),
-        "cli": report.cli.as_ref().map(|p| p.to_string_lossy().to_string()),
-        "installed": report.installed(),
-        "written": report.written(),
-        "current": report.current(),
-        "failed": failed,
-        "scripts_written": report.scripts_written,
-        "script_error": report.script_error,
-        "skills": Value::Object(report.skill_outcomes()),
-        "targets": report.profiles.iter().map(|p| json!({
-            "profile": p.profile,
-            "dir": p.dir.to_string_lossy(),
-            "written": p.count(&crate::skills::Outcome::Written),
-            "current": p.count(&crate::skills::Outcome::Current),
-            "failed": p.count(&crate::skills::Outcome::Failed(String::new())),
-        })).collect::<Vec<_>>(),
-    })))
+    Ok(Json(install_answer(&report, &failed)))
 }
 
 /// The one writable directory this service owns (`<state>`), derived from `attachments_dir` the way

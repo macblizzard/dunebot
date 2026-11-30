@@ -99,3 +99,69 @@ public struct CredentialCard: Identifiable, Codable, Hashable, Sendable {
         }
     }
 }
+
+
+// MARK: - Refusing, in words
+
+/// What to show when an answer did not land — the host's own reason, not a guess.
+///
+/// Every surface used to print one sentence for every failure: *could not send that; the card may
+/// have expired*. A `401` (this device was signed out), a `404` (the host never had that card), a
+/// `409` (another device answered it first) and a genuine `410` all read the same, so the one thing
+/// the owner could act on — the time the card actually died — was never shown. The expiry is known
+/// exactly (`CredentialCard.expiresAt`), so a stale card now says when it expired and that the bot
+/// has been told the value is unavailable; everything else repeats the host's sentence.
+public enum CredentialCardFailure {
+
+    /// One sentence for the form, given what the host answered and the card that was on screen.
+    public static func sentence(for error: Error, card: CredentialCard?) -> String {
+        if let failure = error as? BridgeBotSessionPointer.Failure {
+            switch failure {
+            case .rejected(let status, let detail):
+                return sentence(status: status, detail: detail, card: card)
+            case .noProfile:
+                return "This card needs a bot to belong to, and none was named."
+            case .notHTTP:
+                return "The host's answer was not an HTTP response."
+            case .malformedResponse:
+                return "The host's answer could not be read."
+            }
+        }
+        return "Could not send that: \(error.localizedDescription)"
+    }
+
+    /// The status-based half, split out so a test can drive it without an error value.
+    public static func sentence(status: Int, detail: String?, card: CredentialCard?) -> String {
+        switch status {
+        case 410:
+            return expiredSentence(card: card)
+        case 404:
+            return "The host has no card with that id any more — it was cancelled or swept."
+        case 409:
+            return "That card was already answered (another device may have sent it)."
+        case 401, 403:
+            return "The host did not accept this device's sign-in. Sign in again, then retry."
+        default:
+            if let detail, !detail.isEmpty {
+                return "The host refused that (\(status)): \(detail)"
+            }
+            return "The host refused that (\(status))."
+        }
+    }
+
+    /// A stale card, with the real expiry — the sentence the host also writes on its own 410.
+    public static func expiredSentence(card: CredentialCard?) -> String {
+        guard let card, card.expiresAt > 0 else {
+            return "This card expired. The bot has been told the value is unavailable."
+        }
+        let at = Date(timeIntervalSince1970: card.expiresAt)
+        let ago = max(0, Int(Date().timeIntervalSince(at)))
+        // Built here rather than shared: a `DateFormatter` is not `Sendable`, and one per sentence
+        // is cheaper than a lock around a type-formatting cache.
+        let formatter = DateFormatter()
+        formatter.dateStyle = .none
+        formatter.timeStyle = .short
+        return "This card expired at \(formatter.string(from: at)) (\(ago)s ago). "
+            + "The bot has been told the value is unavailable."
+    }
+}

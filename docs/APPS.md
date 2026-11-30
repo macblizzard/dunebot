@@ -600,6 +600,27 @@ measures the canvas's *rendered* rect and the page divides its own transform bac
 While you hold control every bot is refused (`human_has_control`), because they share the same
 screen — that is what makes "sign in once, then let the bot continue" work.
 
+## Computer use on your own Mac
+
+*Bot computer* above is the host's **shared** desktop, viewed from either app. The Mac has a second,
+separate feature: **Settings → Computer → Let bots use this computer** makes *this Mac* the machine a
+bot runs on, over one outbound socket — no SSH, no Remote Login, no inbound port.
+
+- **A Mac registers with the host by minting a single-use socket ticket** (`POST /v1/token`, whose body
+  may be empty when the Mac is signed in with an account) and dialling
+  `/v1/local-computers/ws?ticket=…`. It re-dials with backoff, re-verifies on wake, and a revoke on the
+  host stops the loop until the switch is turned back on.
+- **A credential card** is a question the host mints and you answer once: a bot's secure entry, or a
+  Vault entry. A `store` card's value goes straight into the host's vault and only the name is kept;
+  a bot's secret is kept on the card and collected once. Neither ever comes back to the app, and a
+  card that runs out says when it expired and tells the bot the value is unavailable.
+- **Bot instructions** — the `mac-local-computer` skill — are written by the host on every start, on
+  the row's Install button, and for a bot as it is created, into each bot's own harness home. The row
+  says *Installed for N bots*.
+
+The routes, the registration handshake, where a card's value lives and exactly what the install
+writes: [`docs/LOCAL_COMPUTER.md`](LOCAL_COMPUTER.md).
+
 ## Notifications and badges
 
 A bot's reply earns a notification when **that bot is not the one on screen** — a chat you are

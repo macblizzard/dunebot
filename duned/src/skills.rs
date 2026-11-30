@@ -254,6 +254,34 @@ impl Report {
             .collect()
     }
 
+    /// The bot targets this report touched, as `(bot, dir)` — `bot:` labels only.
+    ///
+    /// This is what "installed for N bots" counts: the shared root is one directory serving whoever
+    /// reads it, and a bot is one harness home that actually got its own copy.
+    pub fn bots(&self) -> Vec<(String, PathBuf)> {
+        self.profiles
+            .iter()
+            .filter_map(|p| {
+                p.profile
+                    .strip_prefix("bot:")
+                    .map(|name| (name.to_string(), p.dir.clone()))
+            })
+            .collect()
+    }
+
+    /// How many bots the primary skill reached (written now or already current).
+    pub fn installed_for(&self) -> usize {
+        self.profiles
+            .iter()
+            .filter(|p| p.profile.starts_with("bot:"))
+            .filter(|p| {
+                p.results
+                    .iter()
+                    .any(|r| r.name == SKILL_NAME && matches!(r.outcome, Outcome::Written | Outcome::Current))
+            })
+            .count()
+    }
+
     /// The primary skill's target directories — what the bridge's `installed` answer means.
     pub fn installed(&self) -> Vec<String> {
         self.profiles
@@ -686,6 +714,47 @@ pub fn targets(engine_home: &Path) -> Vec<(String, PathBuf)> {
     out
 }
 
+/// Where an ACP harness looks for a skill: `<harness home>/.claude/skills/<name>/SKILL.md`.
+///
+/// The harness child runs with `HOME` (and the XDG roots) pointed at
+/// `$DUNE_HOME/bots/<bot>/harness` — `harness::binding::harness_home` — so this is that bot's own
+/// `~/.claude/skills`. It is the directory opencode reads (`~/.claude/skills/*`, alongside the
+/// project's `.claude/skills`), and it belongs to one bot: two bots cannot read each other's.
+pub const HARNESS_SKILLS_DIR: &str = ".claude/skills";
+
+/// Every **bot** on this host that can receive a skill: `(label, skills root)`.
+///
+/// [`targets`] answers for an engine host — the engine's shared root and its `profiles/*`. A
+/// Dunebot host with no engine has neither: its bots are `$DUNE_HOME/bots/<bot>/harness`, created by
+/// `POST /v1/bots` and not by anything the engine ever wrote. Installing only into the engine's
+/// shared root is why the Computer tab could say "installed" while not one bot could see the
+/// skill — the file was written into a directory no harness child ever reads.
+///
+/// Labels are `bot:<name>` so an answer can count bots without counting the shared root.
+pub fn bot_targets(state_home: &Path) -> Vec<(String, PathBuf)> {
+    crate::harness::binding::bound_bots(state_home)
+        .into_iter()
+        .map(|bot| {
+            let root = crate::harness::binding::harness_home(state_home, &bot)
+                .join(HARNESS_SKILLS_DIR);
+            (format!("bot:{bot}"), root)
+        })
+        .collect()
+}
+
+/// Every target this host has, in the order an install writes them: the engine's own roots first
+/// (a host that has one), then one per harness-backed bot.
+pub fn all_targets(engine_home: &Path, state_home: &Path) -> Vec<(String, PathBuf)> {
+    let mut out = targets(engine_home);
+    for (label, dir) in bot_targets(state_home) {
+        if out.iter().any(|(_, existing)| existing == &dir) {
+            continue;
+        }
+        out.push((label, dir));
+    }
+    out
+}
+
 /// The loopback URL a bot's shell should reach this service on.
 ///
 /// The bind address may be `localhost` or `::1`; the CLI needs something it can dial, so the
@@ -727,7 +796,7 @@ pub fn install(
     }
 
     let cli = report.cli.clone();
-    for (label, root) in targets(engine_home) {
+    for (label, root) in all_targets(engine_home, state_home) {
         let results = install_into(&root, BUNDLED_SKILLS, host_os, cli.as_deref(), endpoints);
         let profile = ProfileReport {
             profile: label,
@@ -877,6 +946,18 @@ impl Status {
             "missing": missing,
             "stale": stale,
             "errors": self.errors(),
+            // How many *bots* already have their own copy, and which ones: the row says "Installed
+            // for N bots" from this rather than inferring it from a shared directory.
+            "installed_for": self.targets.iter().filter(|t| {
+                t.profile.starts_with("bot:") && matches!(t.state, TargetState::Current)
+            }).count(),
+            "bots": self.targets.iter().filter(|t| t.profile.starts_with("bot:")).map(|t| {
+                serde_json::json!({
+                    "bot": t.profile.trim_start_matches("bot:"),
+                    "dir": t.dir.to_string_lossy(),
+                    "state": state_token(&t.state),
+                })
+            }).collect::<Vec<_>>(),
             "targets": self.targets.iter().map(|t| serde_json::json!({
                 "profile": t.profile,
                 "dir": t.dir.to_string_lossy(),
@@ -901,6 +982,24 @@ fn state_token(state: &TargetState) -> &'static str {
         TargetState::NotApplicable => "platform-skipped",
         TargetState::Unreadable(_) => "unreadable",
     }
+}
+
+/// Give one bot its own copy of the bundled skills — the same pass boot makes, for a single
+/// harness home, with the CLI path the install already put on disk.
+///
+/// Called when a bot is created: without it, a bot made minutes after launch is blind to the Mac
+/// until the next restart or until somebody presses Install, which is exactly the state the owner
+/// cannot see from the app (the row says "Installed" for the host, not for *that* bot).
+pub fn install_for_bot(
+    state_home: &Path,
+    bot: &str,
+    host_os: &str,
+    endpoints: &Endpoints,
+) -> Vec<SkillResult> {
+    let cli = state_home.join("bin").join(CLI_SCRIPT);
+    let cli = cli.is_file().then_some(cli);
+    let root = crate::harness::binding::harness_home(state_home, bot).join(HARNESS_SKILLS_DIR);
+    install_into(&root, BUNDLED_SKILLS, host_os, cli.as_deref(), endpoints)
 }
 
 /// Read this host's install state without touching it.
@@ -936,7 +1035,7 @@ pub fn inspect(
         cli_present,
         targets: Vec::new(),
     };
-    for (profile, dir) in targets(engine_home) {
+    for (profile, dir) in all_targets(engine_home, state_home) {
         let path = dir.join(SKILL_NAME).join("SKILL.md");
         let state = if !applies_on(skill.template, host_os) {
             TargetState::NotApplicable
@@ -1586,4 +1685,69 @@ print(json.dumps({
         assert_eq!(status.body("linux")["errors"].as_array().map(Vec::len), Some(1));
         let _ = std::fs::remove_dir_all(&root);
     }
+
+    /// A host with no engine has no `profiles/`: its bots are `$DUNE_HOME/bots/<bot>/harness`, and
+    /// an ACP child reads skills from its own `~/.claude/skills`. This is the target that was
+    /// missing — installing only into the engine's shared root wrote the file somewhere no bot
+    /// could read, while the Computer row said "Installed".
+    #[test]
+    fn a_harness_bot_home_is_a_target_and_the_install_reaches_it() {
+        let root = scratch("bot-targets");
+        let engine = root.join("engine");
+        let state = root.join("state");
+        std::fs::create_dir_all(&engine).unwrap();
+        // Two bots, made the way `POST /v1/bots` makes them: a binding file and a harness home.
+        for bot in ["aria", "bruno"] {
+            let home = state.join("bots").join(bot).join("harness");
+            std::fs::create_dir_all(&home).unwrap();
+            std::fs::write(
+                home.join("binding.json"),
+                format!("{{\"harness\":\"opencode\"}}"),
+            )
+            .unwrap();
+            // A directory with no binding is not a bot and must not become a target.
+            std::fs::create_dir_all(state.join("bots").join(format!("{bot}-notes"))).unwrap();
+        }
+
+        let labels: Vec<String> = bot_targets(&state).into_iter().map(|(l, _)| l).collect();
+        assert_eq!(labels, vec!["bot:aria".to_string(), "bot:bruno".to_string()]);
+        assert!(
+            all_targets(&engine, &state).iter().any(|(_, d)| d
+                == &state.join("bots/aria/harness/.claude/skills")),
+            "the bot's own skills root is where its harness looks"
+        );
+
+        let report = install(&engine, &state, "linux", &endpoints());
+        assert_eq!(report.installed_for(), 2, "both bots took the skill");
+        for bot in ["aria", "bruno"] {
+            let file = state
+                .join("bots")
+                .join(bot)
+                .join("harness/.claude/skills")
+                .join(SKILL_NAME)
+                .join("SKILL.md");
+            assert!(file.is_file(), "{} was not written", file.display());
+            let body = std::fs::read_to_string(&file).unwrap();
+            assert!(body.contains(MANAGED_MARKER), "an installable copy, not the owner's");
+            assert!(body.contains(&state.join("bin").join(CLI_SCRIPT).to_string_lossy().to_string()),
+                    "the CLI path is rendered for this host");
+        }
+
+        // The status read agrees with the install, and counts bots rather than directories.
+        let status = inspect(&engine, &state, "linux", &endpoints());
+        assert_eq!(status.body("linux")["installed_for"].as_u64(), Some(2));
+        assert_eq!(status.body("linux")["bots"].as_array().map(Vec::len), Some(2));
+        assert!(status.up_to_date());
+
+        // A bot created later gets its own copy from the same helper the create path calls.
+        let later = state.join("bots/later/harness");
+        std::fs::create_dir_all(&later).unwrap();
+        std::fs::write(later.join("binding.json"), "{\"harness\":\"opencode\"}").unwrap();
+        let results = install_for_bot(&state, "later", "linux", &endpoints());
+        assert!(matches!(outcome(&results, SKILL_NAME), Outcome::Written | Outcome::Current));
+        assert!(later.join(".claude/skills").join(SKILL_NAME).join("SKILL.md").is_file());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
 }

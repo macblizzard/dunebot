@@ -70,14 +70,20 @@ struct BridgeTokenExchange: Sendable {
         return decoded.ticket
     }
 
-    /// FastAPI answers failures as `{"detail": "…"}`; the message is worth showing verbatim
-    /// because it distinguishes "bad token" from "device revoked".
+    /// FastAPI and axum both answer failures as `{"detail": "…"}`; the message is worth showing
+    /// verbatim because it distinguishes "bad token" from "device revoked". The framework's own
+    /// extractor refusals are a bare sentence rather than that object, so those are read as well —
+    /// otherwise a `422` reaches the owner as a number with no reason attached.
     private static func detail(from data: Data) -> String? {
-        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return nil
+        if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let detail = object["detail"] as? String,
+           !detail.isEmpty {
+            return detail
         }
-        if let detail = object["detail"] as? String { return detail }
-        return nil
+        guard let text = String(data: data, encoding: .utf8) else { return nil }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.hasPrefix("<") else { return nil }
+        return String(trimmed.prefix(200))
     }
 }
 

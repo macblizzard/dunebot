@@ -440,11 +440,20 @@ public struct AccountSignInClient: Sendable {
         let label: String?
     }
 
-    /// `{"detail": "…"}` is the host's error shape for every `/v1` route.
+    /// `{"detail": "…"}` is the host's error shape for every `/v1` route — but not quite every
+    /// refusal: axum's own extractor failures (the `422` that made a bearer-only `/v1/token` call
+    /// look like a bad sign-in) answer a bare sentence, not a JSON object. Reading that sentence too
+    /// is what turns *the host refused the sign-in (422)* into the reason it refused.
     static func detail(from data: Data) -> String? {
-        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return nil
+        if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let detail = object["detail"] as? String,
+           !detail.isEmpty {
+            return detail
         }
-        return object["detail"] as? String
+        guard let text = String(data: data, encoding: .utf8) else { return nil }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // A proxy's HTML error page says nothing a person can act on.
+        guard !trimmed.isEmpty, !trimmed.hasPrefix("<") else { return nil }
+        return String(trimmed.prefix(200))
     }
 }
