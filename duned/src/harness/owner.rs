@@ -231,7 +231,6 @@ impl AskFail {
 
 struct PendingAsk {
     tx: oneshot::Sender<Result<Value, AskFail>>,
-    method: String,
 }
 
 #[derive(Default)]
@@ -296,7 +295,7 @@ impl OwnerHub {
             let (tx, rx) = oneshot::channel();
             // Filed before it is emitted: there is no window in which an answer arrives for an id
             // the hub has not parked a waiter for.
-            inner.pending.insert(id.clone(), PendingAsk { tx, method: method.to_string() });
+            inner.pending.insert(id.clone(), PendingAsk { tx });
             inner.order.push_back(id.clone());
             (id, rx)
         };
