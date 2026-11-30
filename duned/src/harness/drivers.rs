@@ -29,6 +29,11 @@ pub struct Capabilities {
     pub session_updates: bool,
     /// `session/cancel` (a notification in v1). Without it a turn can only be timed out.
     pub session_cancel: bool,
+    /// Whether a **second** `session/prompt` on a session whose prompt is still in flight is queued
+    /// by the agent rather than refused — what `POST …/messages/{turn_id}/steer` needs. ACP v1 has no
+    /// steering notification, so this is a property of the CLI, and a driver nobody has observed
+    /// queueing one claims `false`: the route then answers 501 instead of dropping the correction.
+    pub session_steer: bool,
     /// Whether the CLI asks before touching files/commands (`session/request_permission`). When
     /// false the gateway still handles a request if one arrives; it just does not expect one.
     pub permission_requests: bool,
@@ -125,6 +130,7 @@ pub const OPENCODE: Driver = Driver {
         prompt_text: true,
         session_updates: true,
         session_cancel: true,
+        session_steer: false,
         permission_requests: true,
         session_load: false,
         images: false,
@@ -163,6 +169,7 @@ pub const OMP: Driver = Driver {
         prompt_text: true,
         session_updates: true,
         session_cancel: true,
+        session_steer: false,
         permission_requests: false,
         session_load: false,
         images: false,
@@ -373,6 +380,7 @@ mod tests {
                 prompt_text: true,
                 session_updates: true,
                 session_cancel: false,
+                session_steer: false,
                 permission_requests: false,
                 session_load: false,
                 images: false,

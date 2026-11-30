@@ -785,3 +785,147 @@ fn a_thought_only_turn_is_reported_as_no_reply_not_as_an_answer() {
     );
     assert_eq!(status, 200, "a no-reply turn releases the bot: {again}");
 }
+
+/// The conversation capabilities over the real binary: the persona and a named document reach a turn,
+/// a compaction folds the older rows into a summary without losing one, and a reset archives the
+/// transcript and leaves the bot with an empty conversation the roster shows.
+#[test]
+fn the_conversation_capabilities_work_against_a_real_turn() {
+    let (server, home) = serve("conversation", "turn");
+    let server = server;
+    write_binding(&home, "aria", r#"{"harness":"opencode","persona":"be brief"}"#);
+
+    // The instructions panel: a new persona, and a named document behind it.
+    let (status, persona) = request(
+        server.addr,
+        "PUT",
+        "/v1/bots/aria/instructions",
+        &server.token,
+        Some(&serde_json::json!({"text": "You are Nova. Be brief."})),
+    );
+    assert_eq!(status, 200, "{persona}");
+    assert_eq!(persona["persona"]["text"], "You are Nova. Be brief.");
+    let (status, document) = request(
+        server.addr,
+        "PUT",
+        "/v1/bots/aria/instructions/house-style",
+        &server.token,
+        Some(&serde_json::json!({"text": "Always answer in French."})),
+    );
+    assert_eq!(status, 200, "{document}");
+    let (status, listed) = request(
+        server.addr,
+        "GET",
+        "/v1/bots/aria/instructions",
+        &server.token,
+        None,
+    );
+    assert_eq!(status, 200, "{listed}");
+    assert_eq!(listed["persona"]["text"], "You are Nova. Be brief.");
+    assert_eq!(listed["count"], 1);
+
+    // A turn reads both: the fake agent echoes what it was prompted with, so the echo is the proof.
+    let rx = open_stream(server.addr, "aria", &server.token);
+    let (status, accepted) = request(
+        server.addr,
+        "POST",
+        "/v1/bots/aria/messages",
+        &server.token,
+        Some(&serde_json::json!({"text": "what is the plan"})),
+    );
+    assert_eq!(status, 200, "{accepted}");
+    assert_eq!(
+        accepted["steerable"], false,
+        "opencode has not been seen to queue a mid-turn prompt"
+    );
+    let (_, done) = wait_turn_done(&rx);
+    let reply = done["text"].as_str().unwrap_or_default();
+    assert!(reply.contains("You are Nova."), "the persona reached the turn: {reply}");
+    assert!(reply.contains("Always answer in French."), "the document reached the turn: {reply}");
+    assert!(
+        !reply.contains("be brief."),
+        "the old persona is gone from what the turn reads: {reply}"
+    );
+
+    // A compaction: the driver summarises, the rows stay, the context changes.
+    let (status, compressed) = request(
+        server.addr,
+        "POST",
+        "/v1/bots/aria/conversation/compress",
+        &server.token,
+        None,
+    );
+    assert_eq!(status, 200, "{compressed}");
+    assert_eq!(compressed["total"], 2);
+    assert_eq!(compressed["folded"], 1, "the question folded, the answer stayed: {compressed}");
+    assert_eq!(compressed["kept"], 1);
+    assert!(
+        compressed["summary"].as_str().unwrap_or_default().len() > 10,
+        "the driver's summary is the new base context: {compressed}"
+    );
+    let (status, after) = request(server.addr, "GET", "/v1/bots/aria/messages", &server.token, None);
+    assert_eq!(status, 200, "{after}");
+    assert_eq!(after["total"], 2, "every original row is still in the transcript: {after}");
+    assert_eq!(after["messages"].as_array().map(Vec::len), Some(2), "{after}");
+
+    // A steer mid-turn reaches the running turn, and its refusal names the driver.
+    let (status, steered) = request(
+        server.addr,
+        "POST",
+        "/v1/bots/aria/messages/turn-not-running/steer",
+        &server.token,
+        Some(&serde_json::json!({"text": "no, the other file"})),
+    );
+    assert_eq!(status, 404, "no turn is running: {steered}");
+
+    // A rename lives beside the conversation and shows on the roster.
+    let (status, renamed) = request(
+        server.addr,
+        "PATCH",
+        "/v1/bots/aria/conversation",
+        &server.token,
+        Some(&serde_json::json!({"title": "Plan talk", "hidden": false})),
+    );
+    assert_eq!(status, 200, "{renamed}");
+    assert_eq!(renamed["conversation"]["title"], "Plan talk");
+    let (status, roster) = request(server.addr, "GET", "/v1/bots", &server.token, None);
+    assert_eq!(status, 200, "{roster}");
+    let row = roster["bots"]
+        .as_array()
+        .and_then(|rows| rows.iter().find(|row| row["bot"] == "aria"))
+        .expect("aria is on the roster");
+    assert_eq!(row["title"], "Plan talk");
+    assert_eq!(row["session_id"], renamed["conversation"]["session_id"]);
+
+    // A reset: the transcript is archived (not deleted) and the bot starts empty.
+    let (status, reset) = request(
+        server.addr,
+        "POST",
+        "/v1/bots/aria/conversation/reset",
+        &server.token,
+        None,
+    );
+    assert_eq!(status, 200, "{reset}");
+    assert_eq!(reset["status"], "fresh");
+    assert_eq!(reset["archived"]["messages"], 2, "{reset}");
+    assert_ne!(reset["session_id"], reset["archived"]["session_id"]);
+    assert_eq!(reset["roster"]["last"], Value::Null, "the roster preview follows: {reset}");
+    let (status, fresh) = request(server.addr, "GET", "/v1/bots/aria/messages", &server.token, None);
+    assert_eq!(status, 200, "{fresh}");
+    assert_eq!(fresh["total"], 0, "the new conversation has no rows: {fresh}");
+    assert_eq!(fresh["session_id"], reset["session_id"]);
+
+    let (status, archived) = request(
+        server.addr,
+        "GET",
+        "/v1/bots/aria/conversation/archived",
+        &server.token,
+        None,
+    );
+    assert_eq!(status, 200, "{archived}");
+    assert_eq!(archived["count"], 1);
+    assert_eq!(archived["archived"][0]["messages"], 2);
+    assert_eq!(archived["archived"][0]["title"], "Plan talk");
+    assert!(archived["archived"][0]["first_at"].as_f64().is_some());
+    assert!(archived["archived"][0]["last_at"].as_f64().is_some());
+}

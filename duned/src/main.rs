@@ -30,6 +30,7 @@ mod cards;
 mod backup;
 mod client_logs;
 mod cli;
+mod conversation;
 mod credentials;
 mod secrets;
 mod search;
@@ -42,6 +43,7 @@ mod harness_turn;
 mod history;
 mod host_env;
 mod integrations;
+mod instructions;
 mod local_computers;
 mod local_token;
 mod display;
@@ -586,6 +588,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             post(harness_turn::cancel_turn),
         )
         .route(
+            "/v1/bots/{profile}/messages/{turn_id}/steer",
+            // A correction delivered into the *running* turn: a `user` row at the point it was sent,
+            // and a second `session/prompt` on the live session. 501 when the driver cannot be steered
+            // (ACP has no steering notification), never a silent drop. See harness_turn.rs.
+            post(harness_turn::steer_turn),
+        )
+        .route(
             "/v1/bots/{profile}/messages/{turn_id}/answer",
             // The owner's answer to a `server_request` the turn asked (`ask_owner`, or a bridged
             // ACP permission): the JSON-RPC response the apps already send the engine.
@@ -604,6 +613,40 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route(
             "/v1/harness/{driver}/credentials/{provider}",
             delete(harness::credentials::delete_route),
+        )
+        // The conversation's own verbs. Dunebot is one endless conversation per bot, so these are the
+        // app's session capabilities: start fresh, rename/hide, archive and list the archive, compact.
+        // History is archived into `harness_messages`, never deleted. See docs/CONVERSATIONS.md.
+        .route(
+            "/v1/bots/{profile}/conversation/reset",
+            post(conversation::reset),
+        )
+        .route(
+            "/v1/bots/{profile}/conversation/archive",
+            post(conversation::archive),
+        )
+        .route(
+            "/v1/bots/{profile}/conversation/archived",
+            get(conversation::archived),
+        )
+        .route(
+            "/v1/bots/{profile}/conversation/compress",
+            post(conversation::compress),
+        )
+        .route(
+            "/v1/bots/{profile}/conversation",
+            axum::routing::patch(conversation::patch),
+        )
+        // A bot's persona and named documents — the panel the apps' skills screen edits. The persona is
+        // `binding.json`'s own field (so the next turn reads it); a document is one 0600 file under the
+        // bot's harness home. See instructions.rs.
+        .route(
+            "/v1/bots/{profile}/instructions",
+            get(instructions::list).put(instructions::put_persona),
+        )
+        .route(
+            "/v1/bots/{profile}/instructions/{name}",
+            get(instructions::get_one).put(instructions::put_one),
         )
         .route(
             "/v1/bots/{profile}/session",

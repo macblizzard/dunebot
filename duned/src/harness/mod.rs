@@ -83,6 +83,33 @@ impl std::fmt::Debug for CancelFlag {
     }
 }
 
+/// One correction the owner sends while a turn is running: `POST …/messages/{turn_id}/steer`.
+///
+/// ACP has no steering primitive — `session/prompt` is one request and its reply marks the end of the
+/// turn — so a correction can only be delivered as a *second* `session/prompt` on the same session,
+/// which a driver may queue. That is why this is offered only to a driver whose table entry claims
+/// `session_steer`; for everyone else the route answers 501 rather than pretending. The `ack` is how
+/// the route learns what happened: the turn writes the row first, then answers.
+pub struct Steer {
+    pub text: String,
+    pub ack: tokio::sync::oneshot::Sender<SteerAck>,
+}
+
+/// What became of one steer. `Recorded` means it reached the driver's session *and* a user row for it
+/// is in the transcript; anything else means the owner should be told, not left guessing.
+#[derive(Debug, Clone)]
+pub enum SteerAck {
+    /// Forwarded to the running session and written to the transcript at that moment.
+    Recorded { at: f64 },
+    /// The driver's pipe refused it (it closed, or the agent rejected the frame).
+    Failed(String),
+}
+
+/// The receiving end of a turn's steer channel. A `TurnContext` is cloned per turn, so the receiver is
+/// behind an `Arc<Mutex<…>>`: the turn loop is its only reader, and `try_lock` is all it needs.
+pub type SteerReceiver =
+    Arc<tokio::sync::Mutex<tokio::sync::mpsc::UnboundedReceiver<Steer>>>;
+
 /// What a turn carries beyond its prompt.
 #[derive(Clone, Default)]
 pub struct TurnContext {
@@ -92,6 +119,10 @@ pub struct TurnContext {
     /// The ACP session id to reuse, when the previous turn's driver supports `loadSession`.
     pub resume: Option<String>,
     pub cancel: CancelFlag,
+    /// Corrections the owner sends while the turn is running. `None` on every path that cannot be
+    /// steered (the CLI, a compression's summarising turn), which is also what makes the turn loop's
+    /// steer arm cost nothing.
+    pub steer: Option<SteerReceiver>,
     /// A ceiling over the whole turn (not just the prompt): a wedged `initialize` or `session/new`
     /// must not hold the bot busy forever either.
     pub hard_deadline: Option<Duration>,
@@ -230,6 +261,14 @@ impl ProbeReport {
         out.push_str(&format!("  notes:         {}\n", self.notes));
         out
     }
+}
+
+/// Epoch seconds, for a transcript row's `at`. The same clock `harness_turn` and `store` use.
+pub fn unix_now() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0)
 }
 
 pub fn turn_timeout() -> Duration {
@@ -735,6 +774,28 @@ async fn drive(
                     let _ = client.session_cancel(&session_id);
                     emit(json!({"type": "cancel", "sessionId": session_id, "reason": "requested"}));
                     cancel_deadline = Some(tokio::time::Instant::now() + CANCEL_GRACE);
+                }
+                // A correction the owner sent while this turn is running. It is forwarded to the
+                // *same* session as a second `session/prompt` — the only mid-turn channel ACP leaves
+                // — and only for a driver whose table entry claims it can queue one (the route
+                // answers 501 otherwise, before anything reaches here). The transcript row is written
+                // by the caller's `emit` before the ack goes back, so a 200 means "said and recorded",
+                // never "maybe later".
+                if let Some(steer) = ctx.steer.as_ref() {
+                    if let Ok(mut pending) = steer.try_lock() {
+                        while let Ok(Steer { text, ack }) = pending.try_recv() {
+                            let blocks = [json!({"type": "text", "text": text})];
+                            match client.session_prompt_queued(&session_id, &blocks) {
+                                Ok(()) => {
+                                    emit(json!({"type": "steer", "text": text, "sessionId": session_id}));
+                                    let _ = ack.send(SteerAck::Recorded { at: unix_now() });
+                                }
+                                Err(error) => {
+                                    let _ = ack.send(SteerAck::Failed(error.to_string()));
+                                }
+                            }
+                        }
+                    }
                 }
             },
             _ = async {

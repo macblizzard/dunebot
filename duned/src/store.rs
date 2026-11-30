@@ -45,6 +45,66 @@ pub struct HarnessRow {
     pub timestamp: f64,
 }
 
+/// One conversation of one bot — the thing `POST …/conversation/reset` ends and
+/// `POST …/conversation` renames. Dunebot is one endless conversation per bot, so exactly one row per
+/// bot is `archived = 0` at a time (a partial unique index enforces it) and every row older than that
+/// is history the archive route lists.
+///
+/// The title and the hidden flag live **here**, beside the conversation, never in the transcript: a
+/// rename must not write a message, and the transcript's rows are the words that were said.
+///
+/// `resume_id` is the ACP session id a load-capable driver offered to reopen (`session/load`). A
+/// reset sets it to `None`, which is what makes the next turn start `session/new` instead of
+/// resuming the conversation the owner just ended.
+///
+/// `base_context` is the compacted summary a `…/conversation/compress` produced. It replaces the
+/// folded transcript rows as the context a new session is injected with; the rows themselves stay.
+#[derive(Clone, Debug, Serialize)]
+pub struct Conversation {
+    pub id: String,
+    pub bot: String,
+    pub title: Option<String>,
+    pub hidden: bool,
+    pub archived: bool,
+    pub resume_id: Option<String>,
+    pub base_context: Option<String>,
+    pub created_at: f64,
+    pub updated_at: f64,
+    pub archived_at: Option<f64>,
+}
+
+/// One archived conversation, as `GET …/conversation/archived` lists it: the title, how much was
+/// said, and when it started and last moved. The rows are counted, never returned — the transcript
+/// route pages the current conversation, and history is read from the same table by conversation id.
+#[derive(Clone, Debug, Serialize)]
+pub struct ArchivedConversation {
+    pub session_id: String,
+    pub title: Option<String>,
+    pub hidden: bool,
+    pub messages: i64,
+    pub first_at: Option<f64>,
+    pub last_at: Option<f64>,
+    pub created_at: f64,
+    pub archived_at: Option<f64>,
+}
+
+/// How many recent rows a compaction leaves unfolded. Four is about a turn: the last question and
+/// answer stay verbatim, so the bot can answer a follow-up ("do that again") without consulting the
+/// summary.
+pub const COMPRESS_KEEP_RECENT: i64 = 4;
+
+/// What one compaction did, for the route's response and its test.
+#[derive(Clone, Debug, Serialize)]
+pub struct CompressReport {
+    /// Rows in the conversation, folded or not.
+    pub total: i64,
+    /// Rows this call folded into the summary.
+    pub folded: i64,
+    /// Rows still verbatim in the context (never fewer than [`COMPRESS_KEEP_RECENT`] when there was
+    /// that much to keep).
+    pub kept: i64,
+}
+
 /// One card's JSON, capped at the card contract's own ceiling (32 KB).
 const CARD_SNAPSHOT_MAX_BYTES: u64 = 32 * 1024;
 
@@ -60,7 +120,10 @@ const CARD_SNAPSHOT_RETENTION_SECONDS: f64 = 180.0 * 86_400.0;
 /// 1 — devices, attachments, documents, bot/pet session pointers, push targets and watch, card
 ///     snapshots, harness transcripts. Everything the host owned before 2026-11-30.
 /// 2 — `users` and `sessions`: the username + password sign-in (`docs/ACCOUNTS.md`).
-pub(crate) const SCHEMA_VERSION: i32 = 2;
+/// 3 — `conversations`, and the two columns on `harness_messages` that hang a row off one
+///     (`docs/CONVERSATIONS.md`): a row now belongs to a conversation, and a row folded into a
+///     compaction's summary is marked rather than deleted.
+pub(crate) const SCHEMA_VERSION: i32 = 3;
 
 impl Store {
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
@@ -75,6 +138,9 @@ impl Store {
         }
         if from < 2 {
             conn.execute_batch(SCHEMA_V2)?;
+        }
+        if from < 3 {
+            conn.execute_batch(SCHEMA_V3)?;
         }
         if from < SCHEMA_VERSION {
             // A const integer formatted into a pragma: there is no bound-parameter form for this one.
@@ -220,6 +286,68 @@ const SCHEMA_V2: &str = "
     CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
     CREATE INDEX IF NOT EXISTS idx_sessions_expiry ON sessions(expires_at);
 ";
+
+/// Schema 3 — conversations. One row per conversation a bot has had, and two columns on
+/// `harness_messages` so a row belongs to one.
+///
+/// * `conversations` — the endless conversation per bot is the row with `archived = 0`; the partial
+///   unique index is what makes that a fact rather than a convention. A reset/archive marks the row
+///   `archived = 1` (rows untouched) and starts a new one, so history is never deleted. `title` and
+///   `hidden` are the owner's labels for it — beside the conversation, never a transcript row.
+/// * `harness_messages.conversation_id` — which conversation the words belong to. Existing rows are
+///   given `<bot>`'s original bucket (`harness-<bot>`, the id the transcript route has always
+///   reported), so an upgrade reads exactly the conversation it read before.
+/// * `harness_messages.folded` — set when a compaction folded the row into `conversations.base_context`.
+///   The row stays: the UI never loses history, it only stops being replayed as context.
+///
+/// Every step is idempotent-by-version rather than `IF NOT EXISTS` (SQLite has no `ADD COLUMN IF NOT
+/// EXISTS`), which is why the ladder above gates it on `user_version`.
+const SCHEMA_V3: &str = "
+    CREATE TABLE IF NOT EXISTS conversations (
+        id           TEXT PRIMARY KEY,
+        bot          TEXT NOT NULL,
+        title        TEXT,
+        hidden       INTEGER NOT NULL DEFAULT 0,
+        archived     INTEGER NOT NULL DEFAULT 0,
+        resume_id    TEXT,
+        base_context TEXT,
+        created_at   REAL NOT NULL,
+        updated_at   REAL NOT NULL,
+        archived_at  REAL
+    );
+    CREATE INDEX IF NOT EXISTS idx_conversations_bot ON conversations(bot, archived);
+    -- One current conversation per bot. A second `archived = 0` row would make \"which conversation
+    -- is this\" ambiguous, so the database refuses it rather than a reader guessing.
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_conversations_one_current
+        ON conversations(bot) WHERE archived = 0;
+    ALTER TABLE harness_messages ADD COLUMN conversation_id TEXT NOT NULL DEFAULT '';
+    ALTER TABLE harness_messages ADD COLUMN folded INTEGER NOT NULL DEFAULT 0;
+    UPDATE harness_messages SET conversation_id = 'harness-' || bot WHERE conversation_id = '';
+    CREATE INDEX IF NOT EXISTS idx_harness_messages_conversation
+        ON harness_messages(conversation_id, id);
+    INSERT OR IGNORE INTO conversations
+        (id, bot, title, hidden, archived, resume_id, base_context, created_at, updated_at, archived_at)
+    SELECT conversation_id, bot, NULL, 0, 0, NULL, NULL,
+           MIN(timestamp), MAX(timestamp), NULL
+    FROM harness_messages
+    GROUP BY bot, conversation_id;
+";
+
+/// Map one `conversations` row, selected in the order every reader above asks for it.
+fn conversation_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Conversation> {
+    Ok(Conversation {
+        id: r.get(0)?,
+        bot: r.get(1)?,
+        title: r.get(2)?,
+        hidden: r.get::<_, i64>(3)? != 0,
+        archived: r.get::<_, i64>(4)? != 0,
+        resume_id: r.get(5)?,
+        base_context: r.get(6)?,
+        created_at: r.get(7)?,
+        updated_at: r.get(8)?,
+        archived_at: r.get(9)?,
+    })
+}
 
 impl Store {
     /// Backfill, not a migration: before accounts, a `devices` row was the only record of a paired
@@ -505,6 +633,318 @@ impl Store {
         );
     }
 
+    // ---- conversations -----------------------------------------------------------
+    // One endless conversation per bot, plus the archived ones its owner put away. The rows live in
+    // `harness_messages`, tagged with `conversation_id`; nothing here ever deletes a message.
+
+    /// The conversation this bot is having now: the single `archived = 0` row, or `None` when the bot
+    /// has never said anything (and its first turn has not started yet).
+    pub fn conversation_current(&self, bot: &str) -> Option<Conversation> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT id, bot, title, hidden, archived, resume_id, base_context,
+                    created_at, updated_at, archived_at
+             FROM conversations WHERE bot = ?1 AND archived = 0
+             ORDER BY created_at DESC LIMIT 1",
+            params![bot],
+            conversation_row,
+        )
+        .optional()
+        .ok()
+        .flatten()
+    }
+
+    /// The current conversation, creating the bot's first one when it has none.
+    ///
+    /// The first id is `harness-<bot>`, the bucket the transcript route has always reported and the
+    /// id an upgraded database's rows were migrated under; every later one is `conversation-<token>`,
+    /// because the first id belongs to the conversation that was archived.
+    pub fn conversation_ensure(&self, bot: &str) -> Conversation {
+        if let Some(current) = self.conversation_current(bot) {
+            return current;
+        }
+        self.conversation_start(bot)
+    }
+
+    /// One conversation by id, scoped to its bot — an id that belongs to another bot is not found.
+    pub fn conversation_get(&self, bot: &str, id: &str) -> Option<Conversation> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT id, bot, title, hidden, archived, resume_id, base_context,
+                    created_at, updated_at, archived_at
+             FROM conversations WHERE bot = ?1 AND id = ?2",
+            params![bot, id],
+            conversation_row,
+        )
+        .optional()
+        .ok()
+        .flatten()
+    }
+
+    /// Start an empty conversation for a bot. The caller archives the previous one first; the partial
+    /// unique index would refuse a second current row anyway.
+    ///
+    /// `harness-<bot>` is used only when no conversation with that id exists yet, so a reset can never
+    /// collide with the conversation it just archived.
+    pub fn conversation_start(&self, bot: &str) -> Conversation {
+        let conn = self.conn.lock().unwrap();
+        let taken: bool = conn
+            .query_row(
+                "SELECT 1 FROM conversations WHERE id = ?1",
+                params![format!("harness-{bot}")],
+                |_| Ok(true),
+            )
+            .optional()
+            .ok()
+            .flatten()
+            .unwrap_or(false);
+        let id = if taken {
+            format!("conversation-{}", crate::auth::random_token(9))
+        } else {
+            format!("harness-{bot}")
+        };
+        let at = now();
+        let _ = conn.execute(
+            "INSERT INTO conversations
+                (id, bot, title, hidden, archived, resume_id, base_context,
+                 created_at, updated_at, archived_at)
+             VALUES (?1, ?2, NULL, 0, 0, NULL, NULL, ?3, ?3, NULL)",
+            params![id, bot, at],
+        );
+        Conversation {
+            id,
+            bot: bot.to_string(),
+            title: None,
+            hidden: false,
+            archived: false,
+            resume_id: None,
+            base_context: None,
+            created_at: at,
+            updated_at: at,
+            archived_at: None,
+        }
+    }
+
+    /// Rename and/or hide a conversation. `title: Some(None)` clears it; `None` leaves it alone — the
+    /// same absent-vs-explicit-`null` rule `PATCH /v1/bots/{bot}` uses. `false` when no such row.
+    pub fn conversation_set_meta(
+        &self,
+        bot: &str,
+        id: &str,
+        title: Option<Option<String>>,
+        hidden: Option<bool>,
+    ) -> bool {
+        let conn = self.conn.lock().unwrap();
+        let mut changed = 0usize;
+        if let Some(title) = title {
+            changed = changed.max(
+                conn.execute(
+                    "UPDATE conversations SET title = ?3, updated_at = ?4
+                     WHERE bot = ?1 AND id = ?2",
+                    params![bot, id, title, now()],
+                )
+                .unwrap_or(0),
+            );
+        }
+        if let Some(hidden) = hidden {
+            changed = changed.max(
+                conn.execute(
+                    "UPDATE conversations SET hidden = ?3, updated_at = ?4
+                     WHERE bot = ?1 AND id = ?2",
+                    params![bot, id, hidden as i32, now()],
+                )
+                .unwrap_or(0),
+            );
+        }
+        changed > 0
+    }
+
+    /// End the current conversation and start an empty one, in one step under one lock: from any
+    /// reader's point of view the previous conversation is archived and the new one exists.
+    ///
+    /// Returns `(archived, current)`. The archived value is the conversation that was current, with
+    /// its message count, so the route can report what was kept; `None` when the bot had nothing.
+    pub fn conversation_reset(&self, bot: &str) -> (Option<Conversation>, Conversation) {
+        let archived = self.conversation_current(bot).and_then(|conversation| {
+            if self.conversation_total(bot, &conversation.id) == 0 {
+                // Nothing was said: there is nothing to keep, and an empty archived conversation is
+                // noise in the list. Clearing the resume id is still the meaningful part of a reset.
+                self.conversation_set_resume(bot, &conversation.id, None);
+                self.conversation_set_base_context(bot, &conversation.id, None);
+                return None;
+            }
+            let at = now();
+            let conn = self.conn.lock().unwrap();
+            let moved = conn
+                .execute(
+                    "UPDATE conversations SET archived = 1, archived_at = ?3, updated_at = ?3,
+                            resume_id = NULL
+                     WHERE bot = ?1 AND id = ?2 AND archived = 0",
+                    params![bot, conversation.id, at],
+                )
+                .unwrap_or(0);
+            if moved == 0 {
+                return None;
+            }
+            Some(Conversation { archived: true, archived_at: Some(at), resume_id: None, ..conversation })
+        });
+        (archived, self.conversation_start(bot))
+    }
+
+    /// Every conversation of this bot that is archived, newest first, with what it holds.
+    pub fn conversation_archived(&self, bot: &str) -> Vec<ArchivedConversation> {
+        let conn = self.conn.lock().unwrap();
+        let sql = "SELECT c.id, c.title, c.hidden, c.created_at, c.archived_at,
+                          COUNT(m.id), MIN(m.timestamp), MAX(m.timestamp)
+                   FROM conversations c
+                   LEFT JOIN harness_messages m
+                          ON m.conversation_id = c.id AND m.bot = c.bot
+                         AND length(trim(m.content)) > 0
+                   WHERE c.bot = ?1 AND c.archived = 1
+                   GROUP BY c.id
+                   ORDER BY c.archived_at DESC, c.created_at DESC";
+        conn.prepare(sql)
+            .and_then(|mut stmt| {
+                let rows = stmt
+                    .query_map(params![bot], |r| {
+                        Ok(ArchivedConversation {
+                            session_id: r.get(0)?,
+                            title: r.get(1)?,
+                            hidden: r.get::<_, i64>(2)? != 0,
+                            created_at: r.get(3)?,
+                            archived_at: r.get(4)?,
+                            messages: r.get(5)?,
+                            first_at: r.get(6)?,
+                            last_at: r.get(7)?,
+                        })
+                    })?
+                    .filter_map(|r| r.ok())
+                    .collect();
+                Ok(rows)
+            })
+            .unwrap_or_default()
+    }
+
+    /// How many non-empty rows one conversation holds.
+    pub fn conversation_total(&self, bot: &str, id: &str) -> i64 {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT COUNT(*) FROM harness_messages
+             WHERE bot = ?1 AND conversation_id = ?2 AND length(trim(content)) > 0",
+            params![bot, id],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap_or(0)
+    }
+
+    /// The ACP session id to offer `session/load`, when the driver can resume one.
+    pub fn conversation_resume(&self, bot: &str) -> Option<String> {
+        self.conversation_current(bot)
+            .and_then(|c| c.resume_id)
+            .filter(|id| !id.is_empty())
+    }
+
+    pub fn conversation_set_resume(&self, bot: &str, id: &str, resume: Option<&str>) {
+        let conn = self.conn.lock().unwrap();
+        let _ = conn.execute(
+            "UPDATE conversations SET resume_id = ?3, updated_at = ?4 WHERE bot = ?1 AND id = ?2",
+            params![bot, id, resume, now()],
+        );
+    }
+
+    /// The compacted summary that stands in for the folded rows. `None` clears it.
+    pub fn conversation_set_base_context(&self, bot: &str, id: &str, text: Option<&str>) {
+        let conn = self.conn.lock().unwrap();
+        let _ = conn.execute(
+            "UPDATE conversations SET base_context = ?3, updated_at = ?4
+             WHERE bot = ?1 AND id = ?2",
+            params![bot, id, text, now()],
+        );
+    }
+
+    /// Fold everything older than this conversation's newest [`COMPRESS_KEEP_RECENT`] rows into the
+    /// summary the caller is about to store. Rows are marked (`folded = 1`), never removed: the
+    /// transcript keeps every word, and only the *context* a new session is injected with shrinks.
+    pub fn conversation_fold(&self, bot: &str, id: &str) -> CompressReport {
+        let conn = self.conn.lock().unwrap();
+        let total: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM harness_messages
+                 WHERE bot = ?1 AND conversation_id = ?2 AND length(trim(content)) > 0",
+                params![bot, id],
+                |r| r.get(0),
+            )
+            .unwrap_or(0);
+        if total == 0 {
+            return CompressReport { total: 0, folded: 0, kept: 0 };
+        }
+        // The cut is the id of the oldest row that is being kept: everything strictly below it folds.
+        // Fewer rows than the keep window means one row stays verbatim, so a one-row conversation
+        // folds that row (there is no follow-up it could answer on its own).
+        let keep = if total > COMPRESS_KEEP_RECENT { COMPRESS_KEEP_RECENT } else { total - 1 };
+        let cut: Option<i64> = if keep <= 0 {
+            None
+        } else {
+            conn.query_row(
+                "SELECT MIN(id) FROM (
+                     SELECT id FROM harness_messages
+                     WHERE bot = ?1 AND conversation_id = ?2 AND length(trim(content)) > 0
+                     ORDER BY id DESC LIMIT ?3)",
+                params![bot, id, keep],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+        };
+        let folded = match cut {
+            Some(cut) => conn
+                .execute(
+                    "UPDATE harness_messages SET folded = 1
+                     WHERE bot = ?1 AND conversation_id = ?2 AND folded = 0 AND id < ?3",
+                    params![bot, id, cut],
+                )
+                .unwrap_or(0) as i64,
+            None => conn
+                .execute(
+                    "UPDATE harness_messages SET folded = 1
+                     WHERE bot = ?1 AND conversation_id = ?2 AND folded = 0",
+                    params![bot, id],
+                )
+                .unwrap_or(0) as i64,
+        };
+        CompressReport { total, folded, kept: total - folded }
+    }
+
+    /// The rows a compaction would summarise: everything not yet folded, oldest first — which is
+    /// exactly the part of the transcript the summary has to stand in for.
+    pub fn conversation_unfolded(&self, bot: &str, id: &str) -> Vec<HarnessRow> {
+        let conn = self.conn.lock().unwrap();
+        let sql = "SELECT id, session_id, turn_id, role, content, timestamp
+                   FROM harness_messages
+                   WHERE bot = ?1 AND conversation_id = ?2 AND folded = 0
+                     AND length(trim(content)) > 0
+                   ORDER BY id ASC";
+        conn.prepare(sql)
+            .and_then(|mut stmt| {
+                let rows = stmt
+                    .query_map(params![bot, id], |r| {
+                        Ok(HarnessRow {
+                            id: r.get(0)?,
+                            session_id: r.get(1)?,
+                            turn_id: r.get(2)?,
+                            role: r.get(3)?,
+                            content: r.get(4)?,
+                            timestamp: r.get(5)?,
+                        })
+                    })?
+                    .filter_map(|r| r.ok())
+                    .collect();
+                Ok(rows)
+            })
+            .unwrap_or_default()
+    }
+
     // ---- harness transcripts ----------------------------------------------------
     // A harness-backed bot's conversation, written by the turn pipeline and read by history, the
     // previews route and context injection. The harness child holds no database of its own, so
@@ -513,6 +953,15 @@ impl Store {
     /// One row, in the order the turn produced it. `content` may be empty: an assistant row is
     /// inserted at the start of a turn so its id is known while deltas still stream, and filled in
     /// (`finish_harness_message`) when the turn ends.
+    ///
+    /// The row belongs to the bot's **current** conversation, resolved here rather than by the caller:
+    /// a turn that started before a reset must not write into the conversation that replaced it, and
+    /// one place deciding that is what keeps the two from disagreeing.
+    ///
+    /// The turn pipeline uses the explicit form ([`Store::append_harness_message_to`]) because it also
+    /// knows *which* conversation it is speaking in; this one is for callers that mean "now" — tests that
+    /// seed a transcript, and anything else that has no conversation id to name.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn append_harness_message(
         &self,
         bot: &str,
@@ -521,11 +970,36 @@ impl Store {
         role: &str,
         content: &str,
     ) -> i64 {
+        let conversation = self.conversation_ensure(bot);
         let conn = self.conn.lock().unwrap();
         conn.execute(
-            "INSERT INTO harness_messages (bot, session_id, turn_id, role, content, timestamp)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![bot, session_id, turn_id, role, content, now()],
+            "INSERT INTO harness_messages
+                (bot, session_id, turn_id, role, content, timestamp, conversation_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![bot, session_id, turn_id, role, content, now(), conversation.id],
+        )
+        .ok();
+        conn.last_insert_rowid()
+    }
+
+    /// Append a row to a **named** conversation, for the one caller that knows which one it means: a
+    /// steer, which must land in the conversation its turn is speaking in even if a reset happened
+    /// while the turn was running.
+    pub fn append_harness_message_to(
+        &self,
+        bot: &str,
+        conversation_id: &str,
+        session_id: &str,
+        turn_id: &str,
+        role: &str,
+        content: &str,
+    ) -> i64 {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO harness_messages
+                (bot, session_id, turn_id, role, content, timestamp, conversation_id)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![bot, session_id, turn_id, role, content, now(), conversation_id],
         )
         .ok();
         conn.last_insert_rowid()
@@ -553,6 +1027,9 @@ impl Store {
     /// A page of one bot's transcript, oldest first, bounded to a limit and (optionally) to rows
     /// older than `before_id` — the same cursor arithmetic `session.history` uses, so a client that
     /// pages one can page the other.
+    ///
+    /// Only the **current** conversation's rows: an archived conversation is still in the table (the
+    /// archive route counts it), but the transcript the app opens is the one the bot is having now.
     pub fn harness_page(
         &self,
         bot: &str,
@@ -563,14 +1040,20 @@ impl Store {
         let limit = limit.clamp(1, 200);
         let sql = match before_id {
             Some(_) => {
-                "SELECT id, session_id, turn_id, role, content, timestamp
-                 FROM harness_messages WHERE bot = ?1 AND id < ?2
-                 ORDER BY id DESC LIMIT ?3"
+                "SELECT m.id, m.session_id, m.turn_id, m.role, m.content, m.timestamp
+                 FROM harness_messages m
+                 JOIN conversations c
+                   ON c.id = m.conversation_id AND c.bot = m.bot AND c.archived = 0
+                 WHERE m.bot = ?1 AND m.id < ?2
+                 ORDER BY m.id DESC LIMIT ?3"
             }
             None => {
-                "SELECT id, session_id, turn_id, role, content, timestamp
-                 FROM harness_messages WHERE bot = ?1
-                 ORDER BY id DESC LIMIT ?2"
+                "SELECT m.id, m.session_id, m.turn_id, m.role, m.content, m.timestamp
+                 FROM harness_messages m
+                 JOIN conversations c
+                   ON c.id = m.conversation_id AND c.bot = m.bot AND c.archived = 0
+                 WHERE m.bot = ?1
+                 ORDER BY m.id DESC LIMIT ?2"
             }
         };
         let rows = || -> rusqlite::Result<Vec<HarnessRow>> {
@@ -599,7 +1082,10 @@ impl Store {
     pub fn harness_total(&self, bot: &str) -> i64 {
         let conn = self.conn.lock().unwrap();
         conn.query_row(
-            "SELECT COUNT(*) FROM harness_messages WHERE bot = ?1 AND length(trim(content)) > 0",
+            "SELECT COUNT(*) FROM harness_messages m
+             JOIN conversations c
+               ON c.id = m.conversation_id AND c.bot = m.bot AND c.archived = 0
+             WHERE m.bot = ?1 AND length(trim(m.content)) > 0",
             params![bot],
             |r| r.get::<_, i64>(0),
         )
@@ -607,13 +1093,19 @@ impl Store {
     }
 
     /// The newest non-empty rows, oldest first — the context a fresh ACP session is injected with.
+    ///
+    /// Rows a compaction folded are skipped: the summary stands in for them, and replaying both would
+    /// send the same conversation to the model twice.
     pub fn harness_recent(&self, bot: &str, count: i64) -> Vec<HarnessRow> {
         let conn = self.conn.lock().unwrap();
         let sql = "SELECT id, session_id, turn_id, role, content, timestamp
-                   FROM (SELECT id, session_id, turn_id, role, content, timestamp
-                         FROM harness_messages WHERE bot = ?1
-                           AND length(trim(content)) > 0
-                         ORDER BY id DESC LIMIT ?2)
+                   FROM (SELECT m.id, m.session_id, m.turn_id, m.role, m.content, m.timestamp
+                         FROM harness_messages m
+                         JOIN conversations c
+                           ON c.id = m.conversation_id AND c.bot = m.bot AND c.archived = 0
+                         WHERE m.bot = ?1 AND m.folded = 0
+                           AND length(trim(m.content)) > 0
+                         ORDER BY m.id DESC LIMIT ?2)
                    ORDER BY id ASC";
         conn.prepare(sql)
             .and_then(|mut stmt| {
@@ -643,24 +1135,30 @@ impl Store {
         }
         let conn = self.conn.lock().unwrap();
         conn.query_row(
-            "SELECT COUNT(*) FROM harness_messages
-             WHERE bot = ?1 AND role = 'assistant' AND timestamp > ?2
-               AND length(trim(content)) > 0",
+            "SELECT COUNT(*) FROM harness_messages m
+             JOIN conversations c
+               ON c.id = m.conversation_id AND c.bot = m.bot AND c.archived = 0
+             WHERE m.bot = ?1 AND m.role = 'assistant' AND m.timestamp > ?2
+               AND length(trim(m.content)) > 0",
             params![bot, since],
             |r| r.get::<_, i64>(0),
         )
         .unwrap_or(0)
     }
 
-    /// The newest conversation row of one harness-backed bot: what the list row shows.
+    /// The newest conversation row of one harness-backed bot: what the list row shows. `None` after a
+    /// reset or an archive — the fresh conversation has said nothing yet, and a preview must not be
+    /// the conversation the owner just put away.
     pub fn harness_preview(&self, bot: &str) -> Option<HarnessRow> {
         let conn = self.conn.lock().unwrap();
         conn.query_row(
-            "SELECT id, session_id, turn_id, role, content, timestamp
-             FROM harness_messages
-             WHERE bot = ?1 AND length(trim(content)) > 0
-               AND role IN ('user','assistant')
-             ORDER BY id DESC LIMIT 1",
+            "SELECT m.id, m.session_id, m.turn_id, m.role, m.content, m.timestamp
+             FROM harness_messages m
+             JOIN conversations c
+               ON c.id = m.conversation_id AND c.bot = m.bot AND c.archived = 0
+             WHERE m.bot = ?1 AND length(trim(m.content)) > 0
+               AND m.role IN ('user','assistant')
+             ORDER BY m.id DESC LIMIT 1",
             params![bot],
             |r| {
                 Ok(HarnessRow {
@@ -687,6 +1185,9 @@ impl Store {
         let messages = conn
             .execute("DELETE FROM harness_messages WHERE bot = ?1", params![bot])
             .unwrap_or(0) as i64;
+        // The conversations themselves go with the transcript: a bot re-created under the same name
+        // must not inherit the old one's titles, archive or resume id.
+        let _ = conn.execute("DELETE FROM conversations WHERE bot = ?1", params![bot]);
         let _ = conn.execute("DELETE FROM bot_sessions WHERE profile = ?1", params![bot]);
         let _ = conn.execute("DELETE FROM pet_sessions WHERE profile = ?1", params![bot]);
         let _ = conn.execute("DELETE FROM push_watch WHERE profile = ?1", params![bot]);

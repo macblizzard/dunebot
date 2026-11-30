@@ -738,6 +738,25 @@ impl AcpClient {
         self.notify("session/cancel", json!({"sessionId": session_id}))
     }
 
+    /// Send a **second** `session/prompt` on a session whose first prompt is still in flight, and do
+    /// not wait for its reply: `POST …/messages/{turn_id}/steer`.
+    ///
+    /// ACP v1 has no steering notification. A driver that can queue a mid-turn correction does it by
+    /// accepting another prompt on the same session — the behaviour its table entry claims with
+    /// `session_steer`. The reply belongs to the turn's own loop, not to this caller: the frame is
+    /// written and the turn continues, so nothing here can block a 200 on the model's next sentence.
+    /// An id nobody waits for is dropped by the reader, which is why the id is still allocated (the
+    /// agent will answer it, and a reply with no waiter must not be mistaken for a notification).
+    pub fn session_prompt_queued(&self, session_id: &str, prompt: &[Value]) -> Result<(), AcpError> {
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        self.send(json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "session/prompt",
+            "params": {"sessionId": session_id, "prompt": prompt},
+        }))
+    }
+
     /// Answer one inbound permission request. `option_id: None` means "cancelled", which ACP also
     /// requires for every pending request that a cancel overtakes.
     pub fn answer_permission(&self, id: &Value, option_id: Option<&str>) -> Result<(), AcpError> {
@@ -1156,5 +1175,62 @@ mod tests {
         assert!(frames[0]["params"].get("systemPrompt").is_none());
         assert_eq!(frames[1]["params"]["systemPrompt"]["content"], "be terse");
         assert_eq!(frames[1]["params"]["cwd"], "/tmp");
+    }
+
+    /// A steer is a *second* `session/prompt` written while one is already in flight, and it must not
+    /// wait for its own reply: the turn continues, so a blocking call here would stall the answer the
+    /// correction was meant to correct.
+    #[tokio::test]
+    async fn a_queued_prompt_is_a_second_request_and_does_not_wait_for_its_reply() {
+        let (client_side, agent_side) = tokio::io::duplex(64 * 1024);
+        let (cr, cw) = tokio::io::split(client_side);
+        let client = Arc::new(AcpClient::from_parts(cw, cr));
+        // The first turn's prompt: never answered, so it stays in flight for the whole test.
+        let first = {
+            let client = Arc::clone(&client);
+            tokio::spawn(async move {
+                client
+                    .session_prompt(
+                        "s1",
+                        &[json!({"type": "text", "text": "rewrite the parser"})],
+                        Duration::from_secs(30),
+                    )
+                    .await
+            })
+        };
+        // The frame is queued on the writer as soon as the call is polled; give the task its tick.
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let waiting_before = client.pending.lock().unwrap().len();
+        assert_eq!(waiting_before, 1, "the first prompt is waiting for its reply");
+
+        client
+            .session_prompt_queued(
+                "s1",
+                &[json!({"type": "text", "text": "no, keep the old signature"})],
+            )
+            .expect("the frame is written");
+        // Nothing is registered as waiting on it: its reply is dropped by the reader, and the turn does
+        // not hold a slot that could outlive its answer.
+        assert_eq!(client.pending.lock().unwrap().len(), waiting_before);
+
+        let (ar, _aw) = tokio::io::split(agent_side);
+        let mut lines = tokio::io::BufReader::new(ar).lines();
+        let mut frames = Vec::new();
+        for _ in 0..2 {
+            let line = lines.next_line().await.unwrap().expect("a frame");
+            frames.push(serde_json::from_str::<Value>(&line).unwrap());
+        }
+        for frame in &frames {
+            assert_eq!(frame["method"], "session/prompt", "{frame}");
+            assert_eq!(frame["params"]["sessionId"], "s1", "{frame}");
+            assert!(frame["id"].as_u64().is_some(), "a request the agent will answer");
+        }
+        assert_eq!(frames[0]["params"]["prompt"][0]["text"], "rewrite the parser");
+        assert_eq!(
+            frames[1]["params"]["prompt"][0]["text"],
+            "no, keep the old signature",
+            "the correction is the second prompt on the same session"
+        );
+        first.abort();
     }
 }
