@@ -960,6 +960,90 @@ public final class AppModel: ObservableObject {
     /// Which path `bot`'s turns take. `.relay` until the host has said otherwise.
     public func turnRoute(for bot: BotID) -> BotTurnRoute { turnRoutes[bot] ?? .relay }
 
+    /// Whether this host has an engine behind its relay socket.
+    ///
+    /// A host that serves harness bots and has no engine is a **supported shape**, not a degraded
+    /// one: its bots are sent, streamed, cancelled and read entirely over HTTP, and the relay socket
+    /// — which can never speak on such a host — must not be dialled, retried or written to. The
+    /// answer is learned once from the engine's own routes (`502 engine unreachable`, or a relay that
+    /// closes with the same reason), remembered per host, and never asked again.
+    public enum EnginePresence: Sendable, Equatable {
+        /// Nothing has said. The first launch against a host lands here, and one dial decides it.
+        case unknown
+        /// The engine answered: profiles, sessions, categories and rooms are its routes.
+        case present
+        /// The host is the daemon alone. No dial, no reconnect, no engine-only route.
+        case absent
+    }
+
+    @Published public private(set) var enginePresence: EnginePresence = .unknown
+
+    /// `GET /v1/bots` answered `harness: true`: this host lists its own bots.
+    ///
+    /// The daemon's own claim (`duned/src/bots_index.rs`), and the one fact that separates "the
+    /// engine listed no bots" from "there is no engine to list them".
+    @Published public private(set) var hostServesHarness = false
+
+    /// Per-host, so pairing to a different host asks a different question.
+    static func engineKey(_ host: String) -> String { "dunebot.engine." + host }
+
+    /// Whether this host failed this launch with an engine-only route.
+    ///
+    /// One line per host, ever: a relay that cannot open is retried by its own ladder, and the log
+    /// used to carry every rung of it.
+    private var engineUnavailableNoted = false
+
+    /// The engine said it is not there. Remember it, stop the socket, and never ask again.
+    ///
+    /// Called from the one place that can hear the answer — an engine-only RPC or the relay's own
+    /// close reason — so every route that needs an engine can consult one flag instead of guessing
+    /// from a failed socket.
+    private func noteEngineUnavailable(_ why: String) async {
+        guard enginePresence != .absent else { return }
+        enginePresence = .absent
+        Self.defaults.set(true, forKey: Self.engineKey(hostName))
+        if !engineUnavailableNoted {
+            engineUnavailableNoted = true
+            ClientLog.note("this host has no engine (\(why)); its bots are served over HTTP and the "
+                           + "relay is not used", level: .info, category: "connection")
+        }
+        // The ladder has nothing to reach. Cancelling it here is what stops the reconnect storm;
+        // `applyRelayState` refuses its frames for the rest of the launch as well.
+        await client.disconnect()
+    }
+
+    /// Ask the engine question again.
+    ///
+    /// Only a person's Retry does this: the 25-second sweep and the launch reuse the remembered
+    /// answer, because one dial per press is what "remembered" is for.
+    private func forgetEnginePresence() {
+        enginePresence = .unknown
+        engineUnavailableNoted = false
+        Self.defaults.removeObject(forKey: Self.engineKey(hostName))
+    }
+
+    /// Whether `why` is the host saying "there is no engine here" rather than a network failure.
+    ///
+    /// The daemon answers the engine's routes `502` with `engine unreachable: …` when its engine
+    /// socket is refused, and the relay closes with the same words. Both mean the same thing.
+    static func meansNoEngine(_ why: String) -> Bool {
+        let text = why.lowercased()
+        return text.contains("engine unreachable") || text.contains("engine unavailable")
+            || text.contains("(502)") || text.contains("status 502")
+    }
+
+    /// Whether a bot is served by the daemon's HTTP path.
+    ///
+    /// Three answers, all the host's: the route it gave for this bot, membership of the roster it
+    /// answered, or a host that has told us it has no engine at all (every bot it lists is then the
+    /// daemon's). Only a bot none of those name falls back to the relay.
+    private func harnessOwns(_ bot: BotID) -> Bool {
+        guard botEvents != nil else { return false }
+        if turnRoute(for: bot) == .harness { return true }
+        if enginePresence == .absent { return true }
+        return harnessRoster.contains { $0.id == bot }
+    }
+
     /// The frame feed from `botEvents`, consumed for as long as this model lives.
     private var harnessEventTask: Task<Void, Never>?
 
@@ -1155,29 +1239,51 @@ public final class AppModel: ObservableObject {
         // can take it back.
         hostReachable = await probeHost()
         if hostReachable { connection = .connected }
-        // The relay stays for engine bots: their sessions, transcripts and prompts are the socket's.
-        // Its failure is a fact about that channel, not about the host.
-        do {
-            try await client.connect()
-            if !hostReachable { connection = .connected }
-        } catch {
-            if !hostReachable {
-                connection = .failed(error.localizedDescription)
-                ClientLog.note("connect to \(hostName) failed: \(error.localizedDescription)",
-                               level: .error, category: "connection")
-                return
-            }
-            ClientLog.note("relay channel unavailable (\(error.localizedDescription)); "
-                           + "the host answered /v1/health, so the app is connected "
-                           + "and harness bots are served over HTTP",
-                           level: .info, category: "connection")
-        }
-        await observeEvents()
+        // What this host said about its engine last time. A host that answered "there is none" is
+        // never dialled again: the answer is per host and is only ever set by the host's own routes.
+        enginePresence = Self.defaults.bool(forKey: Self.engineKey(hostName)) ? .absent : .unknown
+        engineUnavailableNoted = false
+        // The device's own marks and pins, before the roster asks about them: the read is where a
+        // bot's unread count comes from, and asking without them would draw every badge as zero and
+        // then correct it a moment later.
         loadBotActivity()
         loadLastRead()
         loadRoomReadSeq()
         loadHiddenBots()
         loadPinnedBots()
+        // **The roster before the socket.** `GET /v1/bots` is one HTTP read (13 ms measured on a
+        // host with no engine) and it is the only bot list such a host can give. It used to be read
+        // *after* the relay was dialled, and `profiles.list` waits for a reconnection that a
+        // harness-only host never completes — so the roster sat behind a call that could not answer
+        // and the launch audit printed `bots=0` over a host that had a bot.
+        await loadHarnessRoster()
+        // The relay stays for engine bots: their sessions, transcripts and prompts are the socket's.
+        // Its failure is a fact about that channel, not about the host — and on a host that has told
+        // us it has no engine, it is not dialled at all.
+        if enginePresence != .absent {
+            do {
+                try await client.connect()
+                if !hostReachable { connection = .connected }
+            } catch {
+                if !hostReachable {
+                    connection = .failed(error.localizedDescription)
+                    ClientLog.note("connect to \(hostName) failed: \(error.localizedDescription)",
+                                   level: .error, category: "connection")
+                    return
+                }
+                if Self.meansNoEngine(error.localizedDescription) {
+                    await noteEngineUnavailable(error.localizedDescription)
+                }
+                ClientLog.note("relay channel unavailable (\(error.localizedDescription)); "
+                               + "the host answered /v1/health, so the app is connected "
+                               + "and harness bots are served over HTTP",
+                               level: .info, category: "connection")
+            }
+        } else {
+            ClientLog.note("relay not dialled: this host has no engine, every bot it lists is "
+                           + "served over HTTP", level: .info, category: "connection")
+        }
+        await observeEvents()
         await loadBots()
         // After the roster, because a category heading with no bots to put in it is a heading
         // nobody can act on — and because connect/reconnect is the moment the other device's
@@ -1224,6 +1330,17 @@ public final class AppModel: ObservableObject {
     /// a host that had already answered health and served its bots. `.open` is the only arm that
     /// wins over health, because an open wire is itself proof the process is up.
     private func applyRelayState(_ state: TransportState) {
+        // A host that has told us it has no engine: the relay has nothing to reach, so its ladder
+        // is not reported, not retried and not logged. The one line was said when the host was
+        // asked (`noteEngineUnavailable`); repeating it per attempt was the reconnect storm in the
+        // owner's log.
+        if enginePresence == .absent {
+            if case .open = state {
+                hostReachable = true
+                connection = .connected
+            }
+            return
+        }
         switch state {
         case .open:
             hostReachable = true
@@ -1248,6 +1365,13 @@ public final class AppModel: ObservableObject {
             // A clean close is `disconnect()`'s own doing and carries no claim about the host.
             break
         case .failed(let why):
+            // The engine is not there. That is the answer the whole host shape turns on, so it is
+            // recorded once and the ladder is cancelled rather than climbing over a socket that can
+            // never speak.
+            if Self.meansNoEngine(why) {
+                Task { [weak self] in await self?.noteEngineUnavailable(why) }
+                return
+            }
             ClientLog.note("socket failed: \(why)", level: .error, category: "connection")
             guard !hostReachable else {
                 // The host answered a moment ago, so this failure is the socket's. Health is what
@@ -1421,6 +1545,15 @@ public final class AppModel: ObservableObject {
         // `silenceReadBack` is cleared by the next frame, so the *next* stall may ask again.
         guard !isCompressing, !sending, !silenceReadBack, let sid = selectedSessionID else { return }
         silenceReadBack = true
+        // A harness bot's turn is a stream, not a socket: the correction is one more dial of the
+        // *events* route, never a read over the relay and never a poll of whether the turn is over.
+        if let bot = selectedBotID, harnessOwns(bot), let events = botEvents {
+            ClientLog.note("the turn stream has been quiet for \(Int(quiet))s with \(sid) on screen: "
+                           + "re-dialling the events route (not the socket)",
+                           level: .info, category: "session")
+            await events.redial()
+            return
+        }
         ClientLog.note("the wire has been quiet for \(Int(quiet))s with \(sid) on screen: "
                        + "asking the host whether the turn is over",
                        level: .info, category: "session")
@@ -1445,18 +1578,42 @@ public final class AppModel: ObservableObject {
             botsLoading = false
             rosterAnswered = true
         }
-        // **Two sources, merged.** The engine answers `profiles.list` over the relay; the host
-        // answers `GET /v1/bots` over HTTP whether or not an engine exists. Neither may replace the
-        // other: a mixed host serves both, and a host with no engine serves only the second. A bot
-        // the roster names is a harness bot, and its turn route is the roster's answer, not a guess.
+        // **Two sources, merged — the daemon's first.** The engine answers `profiles.list` over the
+        // relay; the host answers `GET /v1/bots` over HTTP whether or not an engine exists. Neither
+        // may replace the other: a mixed host serves both, and a host with no engine serves only the
+        // second. A bot the roster names is a harness bot, and its turn route is the roster's
+        // answer, not a guess.
+        //
+        // The order is the fix for the launch audit's `bots=0`: `profiles.list` **waits for a
+        // reconnection** when the relay is not up (`GatewayClientActor.perform`), and a host with no
+        // engine never completes one — so a roster read placed after it never happened, and the pane
+        // chose its empty state over a host that had a bot. Read the daemon's list first, publish it,
+        // then merge whatever the engine adds.
+        let roster = await readHarnessRoster()
+        if !roster.isEmpty {
+            bots = Self.mergeBots(engine: [], harness: roster)
+            botsError = nil
+            applyHarnessRoster(roster)
+        }
         var engine: [Bot] = []
         var engineError: Error?
-        do {
-            engine = try await client.listBots()
-        } catch {
-            engineError = error
+        // Not asked at all when the host has said it has no engine: `profiles.list` is the engine's
+        // route, and on that host it is a request that cannot answer.
+        if enginePresence != .absent {
+            do {
+                engine = try await client.listBots()
+                enginePresence = .present
+            } catch {
+                // A `502 engine unreachable` is not a bot-list failure: it is the host saying what
+                // it is. Painting it as `botsError` over a list the daemon answered would be the
+                // app blaming the wrong thing; only a real failure to read goes in the error slot.
+                if Self.meansNoEngine(error.localizedDescription) {
+                    await noteEngineUnavailable(error.localizedDescription)
+                } else {
+                    engineError = error
+                }
+            }
         }
-        let roster = await readHarnessRoster()
         let merged = Self.mergeBots(engine: engine, harness: roster)
         if !merged.isEmpty {
             bots = merged
@@ -1492,20 +1649,25 @@ public final class AppModel: ObservableObject {
     ///
     /// An empty array is an answer — "this host serves no harness bots", or "this host is older than
     /// the route" — and never an error the window shows: the engine's list is still on screen.
+    ///
+    /// The route's top-level `harness` flag is kept (`hostServesHarness`): it is the daemon saying
+    /// it lists its own bots, which is what lets the app stop asking the engine for a roster on a
+    /// host that has none.
     private func readHarnessRoster() async -> [HarnessBot] {
         guard let events = botEvents else { return [] }
         let marks: [String: Double] = lastRead.reduce(into: [:]) { into, pair in
             into[pair.key] = pair.value.timeIntervalSince1970
         }
         do {
-            let roster = try await events.listBots(since: marks)
-            for row in roster {
+            let document = try await events.roster(since: marks)
+            hostServesHarness = document.harness
+            for row in document.bots {
                 // Remembered in both places: this model draws by `turnRoutes`, and the client must
                 // not ask `GET /v1/bots/{bot}/turn` a question the roster already answered.
                 turnRoutes[row.id] = .harness
                 await events.rememberRoute(.harness, for: row.id)
             }
-            return roster
+            return document.bots
         } catch BotEventsError.notHarnessBacked {
             return []
         } catch {
@@ -1513,6 +1675,20 @@ public final class AppModel: ObservableObject {
                            level: .info, category: "bots")
             return []
         }
+    }
+
+    /// Read the roster and paint it, before the socket and before `loadBots`.
+    ///
+    /// The launch's first question after health: it is one HTTP read, it is the only bot list a
+    /// host with no engine can give, and the pane's empty state must not be chosen before it has
+    /// answered.
+    @discardableResult
+    private func loadHarnessRoster() async -> [HarnessBot] {
+        let roster = await readHarnessRoster()
+        guard !roster.isEmpty else { return roster }
+        applyHarnessRoster(roster)
+        bots = Self.mergeBots(engine: [], harness: roster)
+        return roster
     }
 
     /// One list from two answers. The engine's order is kept; a harness-only bot is appended; a bot
@@ -1633,6 +1809,13 @@ public final class AppModel: ObservableObject {
                                        preview: botPreviews[bot],
                                        running: runningSessions.contains(session),
                                        messageCount: historyTotal)]
+            return
+        }
+        // No engine, no `session.list`: it is the engine's route, and on a host without one it is a
+        // request that can only wait for a reconnection that never comes.
+        guard enginePresence != .absent else {
+            guard epoch == botEpoch else { return }
+            sessions = []
             return
         }
         do {
@@ -1868,6 +2051,10 @@ public final class AppModel: ObservableObject {
 
     /// Retry a dropped connection without losing the open session.
     public func retryConnection() async {
+        // A person pressing Retry is the one moment the remembered "no engine" is asked again: an
+        // engine installed on the host since the last launch must not stay invisible for ever. One
+        // dial settles it again, one way or the other.
+        forgetEnginePresence()
         let previous = selectedSessionID
         await start()
         // `start()` swallows its own connect error into `connection`, so without this the resume
@@ -3667,6 +3854,14 @@ public final class AppModel: ObservableObject {
     /// `accepted` or `409 turn_running`, and neither is one of the engine's four mid-turn
     /// dispositions, so nothing is announced that the daemon did not say.
     private func submitTurn(sid: SessionID, text: String) async throws -> TurnDelivery {
+        // A bot the host says runs on the daemon is **never** written to the relay socket, and a
+        // host that has told us it has no engine has no socket to write a turn to at all. Without
+        // the HTTP client there is no path for such a bot, so refusing is the honest answer — not
+        // the socket, which on that host waits for a reconnection that never comes.
+        let daemonBot = selectedBotID.map { turnRoute(for: $0) == .harness } ?? false
+        if (daemonBot || enginePresence == .absent), botEvents == nil {
+            throw BotEventsError.notHarnessBacked
+        }
         guard let bot = selectedBotID, harnessOwns(bot), let events = botEvents else {
             return try await client.submit(session: sid, text: text)
         }
@@ -5706,6 +5901,9 @@ public final class AppModel: ObservableObject {
     /// refresh, and after every write — that last one is what makes a change made on the phone
     /// appear here without the person going looking for a refresh.
     public func loadBotCategories() async {
+        // `bots.categories` is the engine's route. On a host that has told us it has no engine there
+        // is nothing to read and nothing to say: one quiet skip, and the cached groups stay.
+        guard enginePresence != .absent else { return }
         // A read that started before a newer write must not publish over it: two category taps in
         // a row would otherwise land in the order their answers happened to arrive.
         categoryToken += 1
@@ -5715,6 +5913,10 @@ public final class AppModel: ObservableObject {
             guard token == categoryToken else { return }
             applyBotCategories(state)
         } catch {
+            if Self.meansNoEngine(error.localizedDescription) {
+                await noteEngineUnavailable(error.localizedDescription)
+                return
+            }
             ClientLog.note("bots.categories failed: \(error.localizedDescription)",
                            level: .warning, category: "bots")
         }
@@ -6722,11 +6924,18 @@ public final class AppModel: ObservableObject {
     /// The unread sweep rides along: a room list is only worth showing if it says what is waiting
     /// in each room, and both halves come from the same host read.
     public func refreshRooms() async {
+        // Rooms are the engine's (`rooms.list` over the relay). A host with no engine has none, and
+        // asking was one of the 502s in the owner's log: skipped quietly, once, for the launch.
+        guard enginePresence != .absent else { return }
         do {
             let list = try await client.rooms()
             rooms = list
             await refreshRoomUnread(in: list)
         } catch {
+            if Self.meansNoEngine(error.localizedDescription) {
+                await noteEngineUnavailable(error.localizedDescription)
+                return
+            }
             // A stale list beats an empty one — but the log remembers why it is stale.
             ClientLog.note("rooms.list failed: \(error.localizedDescription)",
                            level: .warning, category: "rooms")
@@ -6983,9 +7192,10 @@ public final class AppModel: ObservableObject {
     }
 
     /// Whether `bot`'s turns — and therefore its frames — come from the daemon's HTTP path.
-    private func harnessOwns(_ bot: BotID) -> Bool {
-        botEvents != nil && turnRoute(for: bot) == .harness
-    }
+    ///
+    /// Defined with the route map (see `harnessOwns` above), where the roster and the host's engine
+    /// answer live: a bot the roster lists is the daemon's whether or not this launch has asked
+    /// `GET /v1/bots/{bot}/turn` yet.
 
     /// Allow, in the strongest form the host offered (`once` by default).
     ///

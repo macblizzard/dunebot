@@ -1406,9 +1406,16 @@ final class WorkspaceStore: ObservableObject {
         // The daemon's turn stream: a bot that runs on the harness is sent to over HTTP and its
         // reply and approval cards arrive on `GET /v1/bots/{bot}/events`. The bearer is minted per
         // request, like every other bridge call, because a ticket is spent by exactly one request.
+        //
+        // `origin` is the one route that takes no ticket: `GET /v1/health` answers to anyone, so
+        // the connection probe still works when this Mac holds only a one-use pairing ticket (which
+        // cannot mint) — that pairing is what printed "Device management requires a device ID and
+        // refresh token" over a host that was answering health.
         model.botEvents = BotEventsClient(endpoint: {
             guard !address.isTicketOnly else { throw MacDeviceService.Failure.devicePairingRequired }
             return (try address.apiOrigin(), try await address.mintedTicket())
+        }, origin: {
+            try? address.apiOrigin()
         })
         return model
     }

@@ -150,12 +150,17 @@ final class AppEnvironment: ObservableObject {
         // The daemon's turn stream: a bot that runs on the harness is sent to over HTTP and its
         // reply and approval cards arrive on `GET /v1/bots/{bot}/events`. Resolved per request for
         // the same reason as the rest — a subscription re-dials with a fresh single-use ticket.
+        //
+        // `origin` is the one route that takes no ticket: `GET /v1/health` answers to anyone, so
+        // the connection probe must not depend on minting one.
         self.model.botEvents = BotEventsClient(endpoint: {
             guard let credentials = await box.credentials() else { throw BridgeError.noHost }
             let ticket = try await BotIconService.mintTicket(baseURL: credentials.host.baseURL,
                                                              deviceID: credentials.host.deviceID,
                                                              refreshToken: credentials.token)
             return (credentials.host.baseURL, ticket)
+        }, origin: {
+            (await box.credentials())?.host.baseURL
         })
         self.updates = UpdateChecker()
     }
