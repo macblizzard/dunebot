@@ -13,6 +13,7 @@
 //!     `tailscale serve`: the extension and the sign-in skill both run on this host.
 
 mod attachment_refs;
+mod accounts;
 mod attachments;
 mod audit;
 mod auth;
@@ -236,6 +237,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let (home, engine_home) = cli::resolve_paths();
             std::process::exit(harness::run_cli(&home, &engine_home, command).await);
         }
+        // Accounts: create/reset/list on the state database directly, so it works whether or not the
+        // daemon is running — the daemon reads the same `bridge.db` and sees a new user on the next
+        // request. Nothing is hashed with an argument: the password comes from stdin or a prompt.
+        cli::Command::User(command) => {
+            let home = state_home();
+            std::process::exit(accounts::run_user(&home, &command));
+        }
         cli::Command::Serve | cli::Command::GatewayCheck => {}
     }
 
@@ -392,10 +400,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         &local_token_access,
     )?);
     let store = store::Store::open(&home.join("bridge.db"))?;
+    // First run, one line, and nothing created: an account exists only because a person made one.
+    // Never a generated password, never a default user — a distroless image has no shell to read a
+    // password out of a log with, and a log is not a key store (`docs/ACCOUNTS.md`).
+    if store.count_users() == 0 {
+        eprintln!(
+            "accounts: no user yet — create one with `duned user add <name>` (reads the password \
+             from stdin or a prompt), or sign in on this host and the first sign-in creates it"
+        );
+    }
 
     let state = Arc::new(routes::AppState {
         store,
         pairing: pairing::Pairing::new(routes::PAIRING_CODE_TTL_SECONDS),
+        accounts: accounts::Accounts::new(),
+        // One `Accounts` per process: the two sign-in windows are rates, not facts worth a table.
         tickets: auth::Tickets::new(ticket_ttl_seconds(), ACCESS_TTL_SECONDS),
         limiter: auth::RateLimiter::new(30, 60.0),
         salt,
@@ -466,6 +485,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/v1/token", post(routes::token))
         .route("/v1/devices", get(routes::devices))
         .route("/v1/devices/{device_id}", delete(routes::revoke))
+        // Accounts: username + password alongside the pairing code, not instead of it. Same prefix,
+        // same `{"detail": …}` error shape as every route above.
+        .route("/v1/account/login", post(accounts::login))
+        .route("/v1/account/logout", post(accounts::logout))
+        .route("/v1/account/session", get(accounts::session_info))
+        .route("/v1/account/sessions", get(accounts::list_sessions))
+        .route(
+            "/v1/account/sessions/{session_id}",
+            delete(accounts::revoke_session),
+        )
         .route(
             "/v1/devices/{device_id}/revoked",
             // Delete a row that is already revoked: an active device answers 409, unknown 404.
@@ -888,6 +917,7 @@ pub(crate) mod test_support {
         AppState {
             store: Store::open(&dir.join("bridge.db")).unwrap(),
             pairing: Pairing::new(600.0),
+            accounts: crate::accounts::Accounts::new(),
             tickets: Tickets::new(30.0, 300.0),
             limiter: RateLimiter::new(30, 60.0),
             salt: "test-salt".to_string(),

@@ -52,12 +52,44 @@ const CARD_SNAPSHOT_MAX_BYTES: u64 = 32 * 1024;
 /// the table is bounded by recent conversation rather than by all of it.
 const CARD_SNAPSHOT_RETENTION_SECONDS: f64 = 180.0 * 86_400.0;
 
+/// The schema ladder, written down as a number rather than inferred from which tables happen to
+/// exist. `PRAGMA user_version` carries it: a `bridge.db` written before accounts existed reports
+/// 0, and every step is `CREATE TABLE IF NOT EXISTS`, so an old state directory upgrades in place on
+/// the next boot instead of needing a migration command, a wiped database or an operator's memory.
+///
+/// 1 — devices, attachments, documents, bot/pet session pointers, push targets and watch, card
+///     snapshots, harness transcripts. Everything the host owned before 2026-11-30.
+/// 2 — `users` and `sessions`: the username + password sign-in (`docs/ACCOUNTS.md`).
+pub(crate) const SCHEMA_VERSION: i32 = 2;
+
 impl Store {
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
         let conn = Connection::open(path)?;
-        conn.execute_batch(
-            "PRAGMA journal_mode=WAL;
-             PRAGMA foreign_keys=ON;
+        conn.execute_batch("PRAGMA journal_mode=WAL;\n PRAGMA foreign_keys=ON;")?;
+        let from: i32 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+        // `from` is a number this file wrote, never text from a request; the comparisons are the
+        // ladder. A database at 0 may already have the v1 tables (that is what "old state dir"
+        // means), which is why every statement below is IF NOT EXISTS rather than a bare CREATE.
+        if from < 1 {
+            conn.execute_batch(SCHEMA_V1)?;
+        }
+        if from < 2 {
+            conn.execute_batch(SCHEMA_V2)?;
+        }
+        if from < SCHEMA_VERSION {
+            // A const integer formatted into a pragma: there is no bound-parameter form for this one.
+            conn.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION}"))?;
+        }
+        Self::migrate_legacy_rows(&conn)?;
+        restrict_db_permissions(path);
+        Ok(Self { conn: Mutex::new(conn) })
+    }
+}
+
+/// Schema 1 — everything the host owned before accounts. Kept verbatim so a database written by an
+/// older release (which never set `user_version`) can be re-opened by this one: each statement is
+/// IF NOT EXISTS, so running it against the tables it already has changes nothing.
+const SCHEMA_V1: &str = "
              CREATE TABLE IF NOT EXISTS devices (
                  device_id   TEXT PRIMARY KEY,
                  name        TEXT NOT NULL,
@@ -154,10 +186,69 @@ impl Store {
                  timestamp  REAL NOT NULL
              );
              CREATE INDEX IF NOT EXISTS idx_harness_messages_bot
-                 ON harness_messages(bot, id);",
+                 ON harness_messages(bot, id);";
+
+/// Schema 2 — username + password sign-in (`docs/ACCOUNTS.md`). Two tables and nothing else:
+///
+/// * `users` — one row per person. `username` is unique case-insensitively (`COLLATE NOCASE`, which
+///   is ASCII-only; `docs/ACCOUNTS.md` says so rather than pretending otherwise). `pw_hash` is a
+///   full argon2id PHC string, salt included; `pw_params` is the same parameters in a readable form
+///   so a future change can tell which rows predate it without parsing every hash. `disabled_at`
+///   is a tombstone: a disabled user keeps its row (and its audit trail) but cannot sign in.
+/// * `sessions` — one row per device that can act. Only the SHA-256 of the bearer token is stored,
+///   never the token. `user_id` is NULL for a session minted by a pairing code (a device, not a
+///   person); every session is revoked the same way regardless.
+const SCHEMA_V2: &str = "
+    CREATE TABLE IF NOT EXISTS users (
+        id          TEXT PRIMARY KEY,
+        username    TEXT NOT NULL COLLATE NOCASE UNIQUE,
+        pw_hash     TEXT NOT NULL,
+        pw_params   TEXT NOT NULL,
+        created_at  REAL NOT NULL,
+        disabled_at REAL
+    );
+    CREATE TABLE IF NOT EXISTS sessions (
+        id           TEXT PRIMARY KEY,
+        user_id      TEXT,
+        token_hash   TEXT NOT NULL UNIQUE,
+        created_at   REAL NOT NULL,
+        last_used_at REAL NOT NULL,
+        expires_at   REAL NOT NULL,
+        revoked_at   REAL,
+        label        TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+    CREATE INDEX IF NOT EXISTS idx_sessions_expiry ON sessions(expires_at);
+";
+
+impl Store {
+    /// Backfill, not a migration: before accounts, a `devices` row was the only record of a paired
+    /// device. The device list the account routes answer comes from `sessions`, so a device paired
+    /// by an older release has to have a row there too — otherwise "revoke it like any other" would
+    /// be a list that silently omits the oldest devices. `token_hash` gets a value that can never be
+    /// a SHA-256 (`legacy:` prefix), so it authenticates nothing: the credential stays the refresh
+    /// token in `devices`, exactly as before.
+    ///
+    /// Runs on every open and is idempotent, so a device paired by a release that forgot to write the
+    /// session is repaired on the next boot rather than becoming invisible.
+    fn migrate_legacy_rows(conn: &Connection) -> rusqlite::Result<()> {
+        let ts = now();
+        conn.execute(
+            "INSERT OR IGNORE INTO sessions
+                 (id, user_id, token_hash, created_at, last_used_at, expires_at, revoked_at, label)
+             SELECT d.device_id,
+                    NULL,
+                    'legacy:' || d.device_id,
+                    d.created_at,
+                    COALESCE(d.last_seen_at, d.created_at),
+                    ?1 + ?2,
+                    CASE WHEN d.revoked = 1 THEN d.created_at END,
+                    d.name || ' (' || d.platform || ')'
+             FROM devices d
+             WHERE NOT EXISTS (SELECT 1 FROM sessions s WHERE s.id = d.device_id)",
+            params![ts, crate::accounts::SESSION_ABSOLUTE_SECONDS],
         )?;
-        restrict_db_permissions(path);
-        Ok(Self { conn: Mutex::new(conn) })
+        Ok(())
     }
 
     /// Whether a device may still act (exists and was not revoked). Card sessions check this on
@@ -736,7 +827,258 @@ impl Store {
             params![profile, now(), source],
         );
     }
+
+    // ---- accounts: users and sessions ---------------------------------------------------------
+    // Storage only. The policy (argon2 parameters, expiries, throttling, what a failure answers)
+    // lives in `crate::accounts`; nothing here hashes, compares or decides.
+
+    pub fn count_users(&self) -> i64 {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row("SELECT COUNT(*) FROM users", [], |r| r.get::<_, i64>(0))
+            .unwrap_or(0)
+    }
+
+    /// A user by name, case-insensitively (`COLLATE NOCASE` on the column, so this is an index
+    /// seek, not a scan).
+    pub fn user_by_username(&self, username: &str) -> Option<User> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT id, username, pw_hash, pw_params, created_at, disabled_at
+             FROM users WHERE username = ?1",
+            params![username],
+            |r| {
+                Ok(User {
+                    id: r.get(0)?,
+                    username: r.get(1)?,
+                    pw_hash: r.get(2)?,
+                    pw_params: r.get(3)?,
+                    created_at: r.get(4)?,
+                    disabled_at: r.get(5)?,
+                })
+            },
+        )
+        .optional()
+        .ok()
+        .flatten()
+    }
+
+    /// Insert a user, or refuse because the name is taken (`false`). The UNIQUE index is the
+    /// arbiter, so two concurrent first-run creations cannot both win.
+    pub fn create_user(&self, id: &str, username: &str, pw_hash: &str, pw_params: &str) -> bool {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO users (id, username, pw_hash, pw_params, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![id, username, pw_hash, pw_params, now()],
+        )
+        .is_ok()
+    }
+
+    /// Replace a user's password. `false` when there is no such user, so `reset` can say so.
+    pub fn set_user_password(&self, username: &str, pw_hash: &str, pw_params: &str) -> bool {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE users SET pw_hash = ?2, pw_params = ?3 WHERE username = ?1",
+            params![username, pw_hash, pw_params],
+        )
+        .map(|n| n > 0)
+        .unwrap_or(false)
+    }
+
+    /// Every user, oldest first. `pw_params` and `created_at` are for the operator: the former says
+    /// which rows predate a parameter change, the latter when the account was made. Neither is
+    /// returned by a route — the device list answers usernames, never a hash or its parameters.
+    pub fn list_users(&self) -> Vec<User> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = match conn.prepare(
+            "SELECT id, username, pw_hash, pw_params, created_at, disabled_at
+             FROM users ORDER BY created_at ASC",
+        ) {
+            Ok(s) => s,
+            Err(_) => return Vec::new(),
+        };
+        let rows = stmt.query_map([], |r| {
+            Ok(User {
+                id: r.get(0)?,
+                username: r.get(1)?,
+                pw_hash: r.get(2)?,
+                pw_params: r.get(3)?,
+                created_at: r.get(4)?,
+                disabled_at: r.get(5)?,
+            })
+        });
+        match rows {
+            Ok(iter) => iter.filter_map(|r| r.ok()).collect(),
+            Err(_) => Vec::new(),
+        }
+    }
+
+    /// The only user, when there is exactly one. A device paired by a code is attributed to that
+    /// person so the device list can say whose it is; with zero or several users there is no single
+    /// answer, and NULL is the honest one.
+    pub fn sole_user_id(&self) -> Option<String> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = conn.prepare("SELECT id FROM users LIMIT 2").ok()?;
+        let ids: Vec<String> = stmt
+            .query_map([], |r| r.get::<_, String>(0))
+            .ok()?
+            .filter_map(|r| r.ok())
+            .collect();
+        match ids.len() {
+            1 => ids.into_iter().next(),
+            _ => None,
+        }
+    }
+
+    /// Record a session. Only the hash of the bearer is handed in — the token itself never reaches
+    /// this file. Expired tombstones are swept here (cheap, bounded) so the table cannot grow by a
+    /// revoked row per sign-in forever.
+    pub fn add_session(
+        &self,
+        id: &str,
+        user_id: Option<&str>,
+        token_hash: &str,
+        label: &str,
+        expires_at: f64,
+    ) -> bool {
+        let conn = self.conn.lock().unwrap();
+        let ts = now();
+        let _ = conn.execute(
+            "DELETE FROM sessions WHERE expires_at < ?1",
+            params![ts - 7.0 * 86_400.0],
+        );
+        conn.execute(
+            "INSERT INTO sessions
+                 (id, user_id, token_hash, created_at, last_used_at, expires_at, label)
+             VALUES (?1, ?2, ?3, ?4, ?4, ?5, ?6)",
+            params![id, user_id, token_hash, ts, expires_at, label],
+        )
+        .is_ok()
+    }
+
+    pub fn session_by_token_hash(&self, token_hash: &str) -> Option<SessionRow> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            &format!("{SESSION_SELECT} WHERE s.token_hash = ?1"),
+            params![token_hash],
+            row_to_session,
+        )
+        .optional()
+        .ok()
+        .flatten()
+    }
+
+    pub fn session_by_id(&self, id: &str) -> Option<SessionRow> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            &format!("{SESSION_SELECT} WHERE s.id = ?1"),
+            params![id],
+            row_to_session,
+        )
+        .optional()
+        .ok()
+        .flatten()
+    }
+
+    /// Move the idle clock forward. Called on every authenticated request, so it is one small
+    /// UPDATE against a primary key.
+    pub fn touch_session(&self, id: &str, at: f64) {
+        let conn = self.conn.lock().unwrap();
+        let _ = conn.execute(
+            "UPDATE sessions SET last_used_at = ?2 WHERE id = ?1",
+            params![id, at],
+        );
+    }
+
+    /// Idempotent: revoking twice is the second call answering `false`, which the route reports as
+    /// "not revoked" rather than pretending it did something.
+    pub fn revoke_session(&self, id: &str, at: f64) -> bool {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE sessions SET revoked_at = ?2 WHERE id = ?1 AND revoked_at IS NULL",
+            params![id, at],
+        )
+        .map(|n| n > 0)
+        .unwrap_or(false)
+    }
+
+    /// Every live session of one user. This is what `duned user reset` is for: a password that may
+    /// have leaked cannot be trusted, and neither can anything signed in with it.
+    pub fn revoke_all_sessions(&self, user_id: &str, at: f64) -> usize {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE sessions SET revoked_at = ?2 WHERE user_id = ?1 AND revoked_at IS NULL",
+            params![user_id, at],
+        )
+        .unwrap_or(0)
+    }
+
+    /// The device list. Every session, newest first, with the username (NULL for a device with no
+    /// owner) and whether a `devices` row stands behind it — that pair is what "paired with a code"
+    /// means to the reader, without a column that can disagree with `devices`.
+    pub fn list_sessions(&self) -> Vec<SessionRow> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = match conn.prepare(&format!("{SESSION_SELECT} ORDER BY s.created_at DESC")) {
+            Ok(s) => s,
+            Err(_) => return Vec::new(),
+        };
+        let rows = stmt.query_map([], row_to_session);
+        match rows {
+            Ok(iter) => iter.filter_map(|r| r.ok()).collect(),
+            Err(_) => Vec::new(),
+        }
+    }
 }
+
+/// One row of `users`. `pw_hash` is a PHC string: never logged, never returned by a route.
+#[derive(Clone, Debug)]
+pub struct User {
+    pub id: String,
+    pub username: String,
+    pub pw_hash: String,
+    pub pw_params: String,
+    pub created_at: f64,
+    pub disabled_at: Option<f64>,
+}
+
+/// One row of `sessions`, as the device list and the session-info route see it.
+#[derive(Clone, Debug, Serialize)]
+pub struct SessionRow {
+    pub id: String,
+    /// NULL for a session a pairing code minted: a device, not a person.
+    pub user_id: Option<String>,
+    pub username: Option<String>,
+    pub created_at: f64,
+    pub last_used_at: f64,
+    pub expires_at: f64,
+    pub revoked_at: Option<f64>,
+    pub label: String,
+    /// A `devices` row with this id exists, i.e. this session came from a pairing code.
+    pub paired: bool,
+}
+
+/// The columns `row_to_session` reads, in the order it reads them — one definition, so a single
+/// lookup and the device list cannot drift apart.
+const SESSION_SELECT: &str = "SELECT s.id, s.user_id, u.username, s.created_at, s.last_used_at,
+        s.expires_at, s.revoked_at, s.label, (d.device_id IS NOT NULL)
+     FROM sessions s
+     LEFT JOIN users u ON u.id = s.user_id
+     LEFT JOIN devices d ON d.device_id = s.id";
+
+fn row_to_session(r: &rusqlite::Row<'_>) -> rusqlite::Result<SessionRow> {
+    Ok(SessionRow {
+        id: r.get(0)?,
+        user_id: r.get(1)?,
+        username: r.get(2)?,
+        created_at: r.get(3)?,
+        last_used_at: r.get(4)?,
+        expires_at: r.get(5)?,
+        revoked_at: r.get(6)?,
+        label: r.get(7)?,
+        paired: r.get::<_, i64>(8)? != 0,
+    })
+}
+
 
 #[derive(Clone, Debug)]
 pub struct PushTarget {

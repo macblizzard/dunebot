@@ -26,7 +26,17 @@ small, security-critical and distribution-facing — exactly the shape a single 
 | POST | `/v1/token` | refresh | → `{access_token, ws_ticket, expires_in}` |
 | GET | `/v1/devices` | bearer | device list (no secrets) |
 | DELETE | `/v1/devices/{id}` | bearer | revoke; nulls the refresh hash in the same statement |
+| POST | `/v1/account/login` | none (throttled) | `{username, password, label?}` → `{token, session_id, expires_at, …}`; create-or-login on a host with no user |
+| POST | `/v1/account/logout` | session bearer | revoke the calling session |
+| GET | `/v1/account/session` | session bearer | what this bearer is, and when it dies |
+| GET | `/v1/account/sessions` | session bearer | the device list: password sign-ins **and** paired devices |
+| DELETE | `/v1/account/sessions/{id}` | session bearer | revoke one device; a paired session revokes the `devices` row too |
 | GET | `/v1/ws` | **ticket** | single-use 30s ticket (query `?ws_ticket=` or bearer) → spliced onto the engine's `/api/ws` |
+
+Accounts — username + password alongside pairing, `docs/ACCOUNTS.md` — use the same bearer gate
+(`require_device`), the same `{"detail": …}` error shape, and the same `sessions` row for a device
+that arrived by pairing code. Only the SHA-256 of a session token is stored; a password is argon2id
+(64 MiB, t=3, p=1).
 
 ## Security properties, each one tested
 

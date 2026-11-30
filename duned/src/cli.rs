@@ -37,6 +37,22 @@ pub enum Command {
     /// The harness gateway: run a coding-agent CLI as a supervised child. Additive — the engine path
     /// and every other subcommand are unchanged.
     Harness(HarnessCommand),
+    /// Accounts: create or reset the username + password a person signs in with. Reads the password
+    /// from stdin or a prompt — never from an argument, because an argument is in `ps` and in the
+    /// shell's history file.
+    User(UserCommand),
+}
+
+/// `duned user <subcommand>`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum UserCommand {
+    /// Create one account. Refuses a name that already exists: replacing a password is `reset`,
+    /// and conflating the two would let a typo'd name quietly become a second owner.
+    Add { name: String, json: bool },
+    /// Replace the password and revoke every session of that user.
+    Reset { name: String, json: bool },
+    /// The names, when they were made, and how many sessions each has.
+    List { json: bool },
 }
 
 /// `duned harness <subcommand>`.
@@ -56,6 +72,7 @@ pub enum Topic {
     Status,
     Healthcheck,
     Harness,
+    User,
 }
 
 pub fn usage() -> String {
@@ -74,6 +91,10 @@ USAGE
   duned harness probe <driver>     Spawn a coding-agent CLI over ACP, print what it negotiates.
   duned harness run BOTID --prompt TEXT [--attach PATH]…
                                      One turn for one bot; events as JSON lines on stdout.
+  duned user add NAME              Create the username + password used to sign in. The password is
+                                     read from stdin or a prompt, never from an argument.
+  duned user reset NAME            Replace that password and revoke every session of that user.
+  duned user list [--json]         The accounts on this host, newest first.
   duned help [COMMAND]             Print this text (or one command's), then exit.
 
 FLAGS
@@ -109,6 +130,7 @@ EXAMPLES
   duned pair                       # code + https://<host>/?code=<code>
   duned pair --json | jq -r .code
   duned status                     # is the service, engine and token file healthy?
+  duned user add mo                # then type the password twice
 ",
         version = crate::VERSION
     )
@@ -229,6 +251,47 @@ ENVIRONMENT
     .to_string()
 }
 
+/// `duned user` — the account a person signs in with, created where the password can be typed
+/// without it landing in a log, a shell history or `ps`.
+fn user_usage() -> String {
+    "duned user — create, reset and list the accounts on this host
+
+USAGE
+  duned user add NAME [--json]
+  duned user reset NAME [--json]
+  duned user list [--json]
+
+A pairing code is for a device that can show a QR: it pairs, then it is done. An account is for a
+person on a phone or a browser bookmark who has no code to hand. Both mint the same session row, so a
+device that arrived by code appears in the same list and is revoked by the same route.
+
+add creates one user, reading the password from the terminal with echo off (or from stdin when the
+command is piped, which is how a first boot in a container is scripted):
+
+    duned user add mo
+    printf '%s\\n' \"$DUNED_FIRST_PASSWORD\" | duned user add mo
+
+The password is never an argument. An argument is visible in `ps` to every process on the box, is
+written to the shell's history file, and would end up in a unit file or a compose file — all three
+are copies of the secret that nobody can revoke.
+
+reset replaces the password AND revokes every session of that user, which is the right answer after a
+laptop is lost or a password is believed to have leaked. Sessions of other users are untouched.
+
+list prints one line per user (name, when it was created, live sessions). `--json` prints one object.
+
+EXIT STATUS
+  0  done. 1  refused (name taken by add, name unknown to reset, password too short, database
+  unreadable). 2  usage error.
+
+NOTE
+  The daemon reads this same `bridge.db`, so a user created here is live on the next request — there
+  is nothing to restart. In the container image this is `docker exec -it dunebot duned user add mo`,
+  which needs no shell in the image: the binary is the shell.
+"
+    .to_string()
+}
+
 pub fn usage_for(topic: Option<Topic>) -> String {
     match topic {
         None => usage(),
@@ -236,6 +299,7 @@ pub fn usage_for(topic: Option<Topic>) -> String {
         Some(Topic::Status) => status_usage(),
         Some(Topic::Healthcheck) => healthcheck_usage(),
         Some(Topic::Harness) => harness_usage(),
+        Some(Topic::User) => user_usage(),
     }
 }
 
@@ -321,6 +385,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             Some("status") => Some(Topic::Status),
             Some("healthcheck") => Some(Topic::Healthcheck),
             Some("harness") => Some(Topic::Harness),
+            Some("user") => Some(Topic::User),
             Some(other) => {
                 return Err(format!("unknown command `{other}` (try `duned --help`)"));
             }
@@ -434,6 +499,55 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
                 }
             }
             Ok(Command::Healthcheck)
+        }
+        "user" => {
+            if gateway_check {
+                return Err("`--gateway-check` is a flag of the service, not of `user`".to_string());
+            }
+            if host.is_some() {
+                return Err("`--host` belongs to `duned pair`, not `user`".to_string());
+            }
+            if prompt.is_some() || !attached.is_empty() || driver_flag.is_some() {
+                return Err(
+                    "`--prompt`, `--attach` and `--driver` belong to `duned harness run`, not `user`"
+                        .to_string(),
+                );
+            }
+            match positional.get(1).map(String::as_str) {
+                Some("list") => {
+                    if let Some(extra_arg) = positional.get(2) {
+                        return Err(format!("`duned user list` takes no arguments (got `{extra_arg}`)"));
+                    }
+                    Ok(Command::User(UserCommand::List { json }))
+                }
+                Some(action @ ("add" | "reset")) => {
+                    let Some(name) = positional.get(2) else {
+                        return Err(format!("`duned user {action}` needs a name, e.g. `duned user {action} mo`"));
+                    };
+                    if positional.get(3).is_some() {
+                        // Deliberately does not echo the extra word: the commonest reason for a
+                        // second argument here is a password typed by mistake, and stderr is a log.
+                        return Err(format!(
+                            "`duned user {action}` takes one name and nothing else — the password \
+                             is read from stdin or a prompt, never from an argument"
+                        ));
+                    }
+                    if name.starts_with('-') {
+                        return Err("that is a flag, not a username".to_string());
+                    }
+                    Ok(Command::User(if action == "add" {
+                        UserCommand::Add { name: name.clone(), json }
+                    } else {
+                        UserCommand::Reset { name: name.clone(), json }
+                    }))
+                }
+                Some(other) => Err(format!(
+                    "unknown `duned user` subcommand `{other}` (try `add NAME`, `reset NAME` or `list`)"
+                )),
+                None => Err(
+                    "`duned user` needs a subcommand: `add NAME`, `reset NAME` or `list`".to_string()
+                ),
+            }
         }
         "harness" => {
             if gateway_check {

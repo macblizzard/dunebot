@@ -28,6 +28,7 @@ fn state(dir: &PathBuf) -> Arc<AppState> {
     Arc::new(AppState {
         store: Store::open(&dir.join("bridge.db")).expect("store"),
         pairing: Pairing::new(600.0),
+        accounts: crate::accounts::Accounts::new(),
         tickets: Tickets::new(30.0, 300.0),
         limiter: crate::auth::RateLimiter::new(60, 60.0),
         salt: "salt-".repeat(8),
@@ -689,3 +690,111 @@ async fn every_timestamp_carries_its_stored_value_for_the_browser_to_localise() 
     std::fs::remove_dir_all(&dir).ok();
 }
 
+
+/// The page offers the account, and a sign-in through it is a real session row: it shows in the
+/// device list, and revoking it from there logs the browser out on its next request. The pairing
+/// forms are still on the same page — this added a way in, it did not replace one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_password_sign_in_on_the_page_is_a_session_that_can_be_revoked() {
+    let (mut browser, _web, app, dir) = boot("account-page").await;
+
+    let body = browser.get("/app/login").send().await.expect("page").text().await.expect("body");
+    assert!(body.contains(r#"name="username""#), "the page must offer a username field");
+    assert!(body.contains(r#"name="password""#), "the page must offer a password field");
+    assert!(body.contains(r#"name="code""#), "the pairing code form must stay");
+    assert!(body.contains(r#"value="account""#), "the form posts as an account sign-in");
+
+    let hash = crate::accounts::hash_password("a-good-password").expect("hash");
+    assert!(app
+        .store
+        .create_user("user-1", "mo", &hash, &crate::accounts::params_label()));
+
+    let response = browser
+        .post("/app/login")
+        .form(&[
+            ("mode", "account"),
+            ("username", "mo"),
+            ("password", "a-good-password"),
+        ])
+        .send()
+        .await
+        .expect("login");
+    assert_eq!(response.status(), reqwest::StatusCode::SEE_OTHER, "a good password signs in");
+    let set_cookie = response
+        .headers()
+        .get("set-cookie")
+        .expect("a session cookie")
+        .to_str()
+        .expect("cookie text")
+        .to_string();
+    assert!(set_cookie.contains("HttpOnly"), "the same cookie the code path issues");
+    let cookie = set_cookie.split(';').next().unwrap().to_string();
+    browser.cookie = Some(cookie.clone());
+
+    // The pages work, and the cookie is a session token — not an in-memory id.
+    let bots = browser.get("/app/bots").send().await.expect("bots");
+    assert_eq!(bots.status(), reqwest::StatusCode::OK);
+
+    let sessions = app.store.list_sessions();
+    assert_eq!(sessions.len(), 1, "one session, in the database: {sessions:?}");
+    assert_eq!(sessions[0].username.as_deref(), Some("mo"));
+    assert!(!sessions[0].paired);
+    assert_eq!(sessions[0].label, "Web (browser)");
+    // The cookie is the token; the row is keyed on its SHA-256, and the row does not expose the hash
+    // (`SessionRow` has no such field, so a route cannot leak it).
+    let token = cookie.trim_start_matches("dune_web=");
+    let by_hash = app
+        .store
+        .session_by_token_hash(&crate::accounts::token_hash(token))
+        .expect("the row is keyed on the hash of the cookie");
+    assert_eq!(by_hash.id, sessions[0].id);
+    assert!(!sessions[0].label.contains(token), "the label must not carry the token");
+
+    // Revoking it from the device list is what a phone would do: the next page request is anonymous.
+    assert!(app.store.revoke_session(&sessions[0].id, crate::pairing::now()));
+    let after = browser.get("/app/bots").send().await.expect("after revoke");
+    assert_eq!(
+        after.status(),
+        reqwest::StatusCode::SEE_OTHER,
+        "a revoked session must not keep rendering pages"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A wrong password answers the same sentence the JSON route answers, and no cookie.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_wrong_password_on_the_page_says_what_the_route_says() {
+    let (browser, _web, app, dir) = boot("account-wrong").await;
+    let hash = crate::accounts::hash_password("a-good-password").expect("hash");
+    assert!(app
+        .store
+        .create_user("user-1", "mo", &hash, &crate::accounts::params_label()));
+
+    let response = browser
+        .post("/app/login")
+        .form(&[("mode", "account"), ("username", "mo"), ("password", "not-it-at-all")])
+        .send()
+        .await
+        .expect("login");
+    assert_eq!(response.status(), reqwest::StatusCode::UNAUTHORIZED);
+    assert!(response.headers().get("set-cookie").is_none(), "a failure mints nothing");
+    let body = response.text().await.expect("body");
+    assert!(
+        body.contains(crate::accounts::LOGIN_FAILED),
+        "the page must repeat the one failure sentence, not invent a second"
+    );
+    // The same answer for a name that does not exist.
+    let unknown = browser
+        .post("/app/login")
+        .form(&[("mode", "account"), ("username", "nobody"), ("password", "not-it-at-all")])
+        .send()
+        .await
+        .expect("login");
+    assert_eq!(unknown.status(), reqwest::StatusCode::UNAUTHORIZED);
+    let unknown_body = unknown.text().await.expect("body");
+    assert!(
+        unknown_body.contains(crate::accounts::LOGIN_FAILED),
+        "an unknown name must read identically"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}

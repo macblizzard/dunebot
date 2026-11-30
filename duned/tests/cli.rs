@@ -928,3 +928,78 @@ fn sigterm_stops_the_service_and_exits_zero() {
     assert_eq!(status.code(), Some(0), "a graceful stop exits 0, not {status}");
     fs::remove_dir_all(&base).ok();
 }
+
+/// `duned user add` on a piped stdin: the first-run path a container uses, with no terminal and no
+/// shell in the image. The password is read from the pipe and never from an argument — and the
+/// command leaves a database the service can read, with no password in anything it printed.
+#[test]
+fn user_add_reads_the_password_from_stdin_and_writes_a_user() {
+    let home = scratch("user-add");
+    let mut command = child(&home, &home.join("engine"), free_port(), free_port(), &["user", "add", "mo"]);
+    command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut process = command.spawn().expect("spawn duned user add");
+    process
+        .stdin
+        .as_mut()
+        .expect("stdin")
+        .write_all(b"a-good-password\n")
+        .expect("write the password");
+    let out = process.wait_with_output().expect("wait");
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+
+    assert_eq!(out.status.code(), Some(0), "stdout:\n{stdout}\nstderr:\n{stderr}");
+    assert!(stdout.contains("created user \"mo\""), "it must say what it did:\n{stdout}");
+    // The secret is in neither stream, and neither is a hash of it.
+    assert!(!stdout.contains("a-good-password") && !stderr.contains("a-good-password"));
+    assert!(!stdout.contains("argon2") && !stderr.contains("argon2"));
+
+    // A second `add` of the same name is refused and says what to use instead.
+    let again = duned(&home, &home.join("engine"), free_port(), &["user", "add", "mo"]);
+    let again_err = String::from_utf8_lossy(&again.stderr);
+    assert_eq!(again.status.code(), Some(1), "{again_err}");
+    assert!(again_err.contains("already exists"), "{again_err}");
+    assert!(again_err.contains("duned user reset mo"), "it must name the remedy: {again_err}");
+
+    // `list` finds it, and `reset` revokes whatever sessions existed.
+    let list = duned(&home, &home.join("engine"), free_port(), &["user", "list", "--json"]);
+    let listed = String::from_utf8_lossy(&list.stdout).into_owned();
+    assert_eq!(list.status.code(), Some(0), "{listed}");
+    assert!(listed.contains("\"username\":\"mo\""), "{listed}");
+
+    let mut reset = child(&home, &home.join("engine"), free_port(), free_port(), &["user", "reset", "mo"]);
+    reset.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut process = reset.spawn().expect("spawn duned user reset");
+    process
+        .stdin
+        .as_mut()
+        .expect("stdin")
+        .write_all(b"a-different-password\n")
+        .expect("write the password");
+    let out = process.wait_with_output().expect("wait");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    fs::remove_dir_all(&home).ok();
+}
+
+/// The password is not an argument, and the parser refuses a second positional rather than guessing.
+#[test]
+fn user_add_refuses_a_password_shaped_argument() {
+    let home = scratch("user-argv");
+    for args in [
+        vec!["user", "add", "mo", "hunter2hunter2"],
+        vec!["user", "add", "mo", "--password", "hunter2hunter2"],
+    ] {
+        let out = duned(&home, &home.join("engine"), free_port(), &args);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "args {args:?} must be a usage error: {stderr}");
+        assert!(stderr.contains("USAGE") || stderr.contains("unknown flag"), "{stderr}");
+        assert!(!stderr.contains("hunter2"), "the argument must not be echoed back: {stderr}");
+    }
+    fs::remove_dir_all(&home).ok();
+}

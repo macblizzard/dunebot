@@ -32,6 +32,14 @@ A bot can now answer through a harness you already own, and there is a browser a
 - **A lean multi-architecture container.** `duned` is a static musl binary: the slim image is 19 MB
   (9.8 MB on arm64) with no Python, no Node and no shell, and the full image adds OpenCode so one
   container is a working server. Both were built and run natively on amd64 and arm64.
+- **Username and password sign-in (`duned` 0.10.0).** A person on a phone or in a browser bookmark can
+  now sign in with a username and a password instead of a pairing code, and both ways in mint the same
+  session row — so a paired device appears in the same device list and is revoked by the same route.
+  Passwords are argon2id (64 MiB, t=3, p=1); a session token is 256 random bits and only its SHA-256
+  is stored; expiry is 30 days absolute and 7 days idle, checked in `require_device` beside the
+  pairing ticket. `duned user add|reset|list` reads the password from stdin or a prompt, never an
+  argument, and `reset` revokes every session of that user. `docs/ACCOUNTS.md` states the threat model
+  and the gaps (no MFA, no mailer, TLS is the operator's).
 
 ## [0.1.703] — 2026-11-29
 

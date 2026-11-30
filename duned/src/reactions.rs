@@ -473,6 +473,7 @@ mod tests {
         Arc::new(AppState {
             store: Store::open(&dir.join("bridge.db")).expect("store"),
             pairing: Pairing::new(600.0),
+            accounts: crate::accounts::Accounts::new(),
             tickets: Tickets::new(30.0, 300.0),
             limiter: RateLimiter::new(30, 60.0),
             salt: "salt-".repeat(8),

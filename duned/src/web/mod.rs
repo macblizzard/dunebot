@@ -117,16 +117,40 @@ impl Web {
 
     fn session(&self, headers: &HeaderMap) -> Option<(String, Session)> {
         let sid = cookie_value(headers, COOKIE)?;
-        let mut sessions = self.sessions.lock().unwrap();
-        let now = store::now();
-        sessions.retain(|_, s| now - s.created < SESSION_TTL_SECONDS);
-        let session = sessions.get(&sid)?;
+        // A browser that paired with a code holds an in-memory session keyed by a random id. Its
+        // device is a real registry row, so a revoked device must lose its browser too — otherwise
+        // "revoke a device" would leave the widest surface (a page that runs turns) still open.
+        {
+            let mut sessions = self.sessions.lock().unwrap();
+            let now = store::now();
+            sessions.retain(|_, s| now - s.created < SESSION_TTL_SECONDS);
+            if let Some(session) = sessions.get(&sid) {
+                if session.device == crate::local_token::LOCAL_PRINCIPAL
+                    || self.app.store.device_active(&session.device)
+                {
+                    return Some((
+                        sid.clone(),
+                        Session {
+                            device: session.device.clone(),
+                            csrf: session.csrf.clone(),
+                            created: session.created,
+                        },
+                    ));
+                }
+                return None;
+            }
+        }
+        // Not in memory: a cookie minted by a username + password sign-in, which *is* a session row
+        // with a 30-day absolute expiry, checked here by the same `authenticate` the JSON routes use.
+        let row = crate::accounts::authenticate(&self.app.store, &sid)?;
         Some((
-            sid,
+            sid.clone(),
             Session {
-                device: session.device.clone(),
-                csrf: session.csrf.clone(),
-                created: session.created,
+                device: row.id,
+                // The cookie is the secret; a token derived from it is stable across requests, so a
+                // page reload keeps its form valid, and only the holder of the cookie can compute it.
+                csrf: csrf_for(&sid),
+                created: row.created_at,
             },
         ))
     }
@@ -147,6 +171,12 @@ fn cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
 
 fn cookie_header(sid: &str) -> String {
     format!("{COOKIE}={sid}; Path=/; HttpOnly; SameSite=Strict; Max-Age={}", SESSION_TTL_SECONDS as u64)
+}
+
+/// The page's CSRF token for a session whose secret is the cookie itself: a stable, one-way
+/// derivation, so it survives a reload and cannot be produced by anyone who has not got the cookie.
+fn csrf_for(cookie: &str) -> String {
+    crate::auth::sha256_hex(format!("dunebot-csrf:{cookie}").as_bytes())[..32].to_string()
 }
 
 /// Where a sign-in may land: a path this app serves, never another origin and never a scheme. A
@@ -352,6 +382,69 @@ async fn app_root(
     }
 }
 
+/// The sign-in page, once: the username + password card, the pairing code card and the "already
+/// paired" card. One function so the page a GET shows and the page a failure re-renders cannot
+/// drift — and so there is exactly one place that could ever vary its wording by *why* a sign-in
+/// failed. It must not: `accounts::LOGIN_FAILED` is the one sentence for every credential failure.
+fn login_form(error: Option<&str>, next: &str) -> Markup {
+    html! {
+        section class="card" {
+            img class="mark" src="/app/assets/mark.svg" alt="" width="56" height="56";
+            h1 class="title" { "Dunebot" }
+            p class="meta" { "This browser is served by the host itself. Sign in with your username and password." }
+            @if let Some(message) = error {
+                div class="notice bad" { (message) }
+            }
+            form method="post" action="/app/login" {
+                input type="hidden" name="mode" value="account";
+                input type="hidden" name="next" value=(next);
+                input type="hidden" name="label" value="Web (browser)";
+                label class="field" {
+                    span { "Username" }
+                    input type="text" name="username" autocomplete="username" autocapitalize="none"
+                          spellcheck="false" required autofocus;
+                }
+                label class="field" {
+                    span { "Password" }
+                    input type="password" name="password" autocomplete="current-password" required;
+                }
+                button type="submit" { "Sign in" }
+            }
+        }
+        section class="card" {
+            h2 { "Pairing code" }
+            p class="meta" { "A device that can show a QR pairs this way. Mint a code on the host with " code { "duned pair" } "." }
+            form method="post" action="/app/login" {
+                input type="hidden" name="mode" value="code";
+                input type="hidden" name="next" value=(next);
+                label class="field" {
+                    span { "Pairing code" }
+                    input type="text" name="code" inputmode="numeric" autocomplete="one-time-code"
+                          placeholder="123456";
+                }
+                button type="submit" class="ghost" { "Use code" }
+            }
+        }
+        section class="card" {
+            h2 { "Already paired" }
+            p class="meta" { "The device id and refresh token are in the pairing response the app kept." }
+            form method="post" action="/app/login" {
+                input type="hidden" name="mode" value="device";
+                input type="hidden" name="next" value=(next);
+                label class="field" {
+                    span { "Device id" }
+                    input type="text" name="device" autocomplete="off";
+                }
+                label class="field" {
+                    span { "Refresh token" }
+                    input type="password" name="refresh" autocomplete="off";
+                }
+                button type="submit" class="ghost" { "Sign in with the device" }
+            }
+        }
+    }
+}
+
 async fn login_page(
     State(web): State<Arc<Web>>,
     Query(query): Query<EntryQuery>,
@@ -364,49 +457,18 @@ async fn login_page(
     Html(shell_plain_with(
         "Sign in",
         None,
-        html! {
-            section class="card" {
-                img class="mark" src="/app/assets/mark.svg" alt="" width="56" height="56";
-                h1 class="title" { "Dunebot" }
-                p class="meta" {
-                    "This browser is served by the host itself. Sign in with a pairing code, or with
-                     a device that is already paired."
-                }
-                @if let Some(message) = error {
-                    div class="notice bad" { (message) }
-                }
-                form method="post" action="/app/login" {
-                    input type="hidden" name="mode" value="code";
-                    input type="hidden" name="next" value=(safe_next(query.next.as_deref()));
-                    label class="field" {
-                        span { "Pairing code" }
-                        input type="text" name="code" inputmode="numeric" autocomplete="one-time-code"
-                              placeholder="123456" required autofocus;
-                    }
-                    button type="submit" { "Use code" }
-                }
-            }
-            section class="card" {
-                h2 { "Already paired" }
-                p class="meta" { "The device id and refresh token are in the pairing response the app kept." }
-                form method="post" action="/app/login" {
-                    input type="hidden" name="mode" value="device";
-                    input type="hidden" name="next" value=(safe_next(query.next.as_deref()));
-                    label class="field" {
-                        span { "Device id" }
-                        input type="text" name="device" autocomplete="off";
-                    }
-                    label class="field" {
-                        span { "Refresh token" }
-                        input type="password" name="refresh" autocomplete="off";
-                    }
-                    button type="submit" class="ghost" { "Sign in" }
-                }
-            }
-            p class="meta" { "Mint a code on the host with " code { "duned pair" } "." }
-        },
+        login_form(error, &safe_next(query.next.as_deref())),
     ))
     .into_response()
+}
+
+/// Set the cookie and redirect. One helper, so every way in (password, code, device) lands the same.
+fn signed_in(target: &str, cookie: &str) -> Response {
+    let mut response = Redirect::to(target).into_response();
+    if let Ok(value) = header::HeaderValue::from_str(&cookie_header(cookie)) {
+        response.headers_mut().append(header::SET_COOKIE, value);
+    }
+    response
 }
 
 async fn login(
@@ -416,6 +478,85 @@ async fn login(
     Form(form): Form<HashMap<String, String>>,
 ) -> Response {
     let mode = form.get("mode").map(String::as_str).unwrap_or("code");
+    let next = safe_next(form.get("next").map(String::as_str));
+
+    if mode == "account" {
+        // The same function the JSON route calls (`POST /v1/account/login`), so the page and an API
+        // client cannot disagree about throttling, hashing or what a failure says.
+        let username = form.get("username").map(|s| s.trim()).unwrap_or("");
+        let password = form.get("password").map(String::as_str).unwrap_or("");
+        let label = form.get("label").map(String::as_str).unwrap_or("Web (browser)");
+        // The per-IP counter applies here too: this form is one of the two ways a password is
+        // guessed, and a limiter that only watched the JSON route would be the way round it.
+        if let Err(retry) = web.app.accounts.ip_gate(&peer.ip().to_string()) {
+            return (
+                StatusCode::TOO_MANY_REQUESTS,
+                Html(shell_plain_with(
+                    "Sign in",
+                    None,
+                    login_form(
+                        Some(&format!(
+                            "{} — try again in {retry}s, or pair a device with a code",
+                            crate::accounts::LOGIN_THROTTLED
+                        )),
+                        &next,
+                    ),
+                )),
+            )
+                .into_response();
+        }
+        // Bootstrap from this page is allowed only for a request that really came from this host:
+        // the page is the one place a first run needs, and a public port must never be claimable by
+        // whoever connects first (docs/ACCOUNTS.md).
+        let may_create = crate::routes::is_loopback(&peer) && !crate::routes::proxied(&headers)
+            || std::env::var("DUNED_ACCOUNT_BOOTSTRAP").is_ok_and(|v| v == "1");
+        match crate::accounts::create_or_login(
+            &web.app.store,
+            &web.app.accounts,
+            username,
+            password,
+            label,
+            may_create,
+        ) {
+            Ok(issued) => return signed_in(&next, &issued.token),
+            Err(crate::accounts::LoginError::Credentials) => {
+                return (
+                    StatusCode::UNAUTHORIZED,
+                    Html(shell_plain_with(
+                        "Sign in",
+                        None,
+                        login_form(Some(crate::accounts::LOGIN_FAILED), &next),
+                    )),
+                )
+                    .into_response();
+            }
+            Err(crate::accounts::LoginError::Throttled(retry)) => {
+                return (
+                    StatusCode::TOO_MANY_REQUESTS,
+                    Html(shell_plain_with(
+                        "Sign in",
+                        None,
+                        login_form(
+                            Some(&format!(
+                                "{} — try again in {retry}s, or pair a device with a code",
+                                crate::accounts::LOGIN_THROTTLED
+                            )),
+                            &next,
+                        ),
+                    )),
+                )
+                    .into_response();
+            }
+            Err(crate::accounts::LoginError::BadRequest(detail)) => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Html(shell_plain_with("Sign in", None, login_form(Some(detail), &next))),
+                )
+                    .into_response();
+            }
+        }
+    }
+
     let result = if mode == "device" {
         let device = form.get("device").map(|s| s.trim().to_string()).unwrap_or_default();
         let refresh = form.get("refresh").map(|s| s.trim().to_string()).unwrap_or_default();
@@ -435,36 +576,12 @@ async fn login(
 
     match result {
         Ok(device) => {
-            let target = safe_next(form.get("next").map(String::as_str));
             let (sid, _session) = web.open_session(device);
-            let mut response = Redirect::to(&target).into_response();
-            if let Ok(value) = header::HeaderValue::from_str(&cookie_header(&sid)) {
-                response.headers_mut().append(header::SET_COOKIE, value);
-            }
-            response
+            signed_in(&next, &sid)
         }
         Err(message) => (
             StatusCode::UNAUTHORIZED,
-            Html(shell_plain_with(
-                "Sign in",
-                None,
-                html! {
-                    section class="card" {
-                        img class="mark" src="/app/assets/mark.svg" alt="" width="56" height="56";
-                        h1 class="title" { "Dunebot" }
-                        div class="notice bad" { (message) }
-                        form method="post" action="/app/login" {
-                            input type="hidden" name="mode" value="code";
-                            label class="field" {
-                                span { "Pairing code" }
-                                input type="text" name="code" inputmode="numeric" autocomplete="one-time-code" autofocus;
-                            }
-                            button type="submit" { "Use code" }
-                        }
-                        p class="meta" { "Codes are minted on the host with " code { "duned pair" } " and last ten minutes." }
-                    }
-                },
-            )),
+            Html(shell_plain_with("Sign in", None, login_form(Some(&message), &next))),
         )
             .into_response(),
     }
@@ -511,6 +628,9 @@ fn claim(
     web.app
         .store
         .add_device(&device_id, "Web", "web", &key_material, &hashed);
+    // The same row `POST /v1/pair/claim` writes, so this browser shows up in the device list and is
+    // revoked from there like any other device.
+    crate::accounts::record_paired_session(&web.app.store, &device_id, "Web", "web", &refresh);
     Ok(device_id)
 }
 
@@ -533,6 +653,18 @@ async fn logout(State(web): State<Arc<Web>>, headers: HeaderMap, Form(form): For
     }
     if let Some((sid, _)) = web.session(&headers) {
         web.close_session(&sid);
+        // A password sign-in's session lives in the database, not this map. Signing out must revoke
+        // the row too, or the token would stay valid until it expired.
+        if let Some(row) = web
+            .app
+            .store
+            .session_by_token_hash(&crate::accounts::token_hash(&sid))
+        {
+            web.app.store.revoke_session(&row.id, store::now());
+            if row.paired {
+                web.app.store.revoke(&row.id);
+            }
+        }
     }
     let mut response = Redirect::to("/app/login").into_response();
     response.headers_mut().append(

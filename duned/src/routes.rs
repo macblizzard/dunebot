@@ -39,6 +39,10 @@ pub struct AppState {
     pub reactions: crate::reactions::Registry,
     pub store: Store,
     pub pairing: Pairing,
+    /// Username + password sign-in: the per-host throttles and the session policy in one place
+    /// (`accounts.rs`). The credential rows themselves are in `store`, so a session survives a
+    /// restart and `duned user reset` can revoke it while the daemon is running.
+    pub accounts: Arc<crate::accounts::Accounts>,
     pub tickets: Tickets,
     pub limiter: crate::auth::RateLimiter,
     pub salt: String,
@@ -325,7 +329,7 @@ pub async fn health() -> Json<Health> {
     Json(Health { status: "ok", protocol_version: PROTOCOL_VERSION, ws: true })
 }
 
-fn is_loopback(addr: &SocketAddr) -> bool {
+pub(crate) fn is_loopback(addr: &SocketAddr) -> bool {
     addr.ip().is_loopback()
 }
 
@@ -336,7 +340,7 @@ fn is_loopback(addr: &SocketAddr) -> bool {
 pub(crate) const PROXY_HEADERS: [&str; 4] =
     ["forwarded", "x-forwarded-for", "x-real-ip", "tailscale-user-login"];
 
-fn proxied(headers: &HeaderMap) -> bool {
+pub(crate) fn proxied(headers: &HeaderMap) -> bool {
     PROXY_HEADERS.iter().any(|name| headers.contains_key(*name))
 }
 
@@ -448,6 +452,20 @@ pub async fn pair_claim(
     let stored = hash_refresh(&st.salt, &refresh);
     st.store
         .add_device(&device_id, &body.device_name, &body.platform, key, &stored);
+    // The same session row a password sign-in gets (`accounts::issue`), so this device appears in
+    // the device list and is revoked by the same route as a browser. It carries the device's own id
+    // as the session id, which is what makes one revoke stop both.
+    crate::accounts::record_paired_session(
+        &st.store,
+        &device_id,
+        &body.device_name,
+        &body.platform,
+        &refresh,
+    );
+    eprintln!(
+        "pair/claim: paired {:?} ({}) device={}",
+        body.device_name, body.platform, device_id
+    );
 
     Ok(Json(json!({
         "device_id": device_id,
@@ -492,6 +510,9 @@ pub async fn revoke(
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let caller = require_device(&st, &headers)?;
     let revoked = st.store.revoke(&device_id);
+    // The session row that stands for this device dies with it, so the account device list and the
+    // pairing path cannot disagree about whether a device may act.
+    let session_revoked = st.store.revoke_session(&device_id, now());
     // A revoked device must stop talking now, not when its next ticket expires: its open
     // conversation would otherwise keep relaying prompts (`proxy.py::LiveSessions`).
     let closed = st.relay_sockets.close_device(&device_id);
@@ -504,6 +525,7 @@ pub async fn revoke(
         "by": caller,
         "revoked_at": now(),
         "sockets_closed": closed,
+        "session_revoked": session_revoked,
     })))
 }
 
@@ -548,12 +570,21 @@ pub(crate) fn require_device(st: &AppState, headers: &HeaderMap) -> Result<Strin
     if let Some(device) = st.tickets.consume_ticket(&token) {
         return Ok(device);
     }
-    st.tickets.verify_access(&token).ok_or_else(|| {
-        (
-            StatusCode::UNAUTHORIZED,
-            Json(json!({"detail": "unknown, expired or already-used token"})),
-        )
-    })
+    if let Some(device) = st.tickets.verify_access(&token) {
+        return Ok(device);
+    }
+    // The account path, in the same gate: a session minted by a username + password sign-in (or by a
+    // pairing code, which writes the same row) is checked here and nowhere else. `authenticate`
+    // applies both expiries and moves the idle clock, so "checked on every authenticated request" is
+    // this one call rather than a second middleware that could drift. The principal is the session
+    // id, which for a paired device is the device id it already had.
+    if let Some(session) = crate::accounts::authenticate(&st.store, &token) {
+        return Ok(session.id);
+    }
+    Err((
+        StatusCode::UNAUTHORIZED,
+        Json(json!({"detail": "unknown, expired or already-used token"})),
+    ))
 }
 
 #[cfg(test)]
@@ -593,6 +624,7 @@ mod tests {
         Arc::new(AppState {
             store: Store::open(&dir.join("bridge.db")).expect("store"),
             pairing: Pairing::new(PAIRING_CODE_TTL_SECONDS),
+            accounts: crate::accounts::Accounts::new(),
             tickets: Tickets::new(30.0, 300.0),
             limiter: crate::auth::RateLimiter::new(30, 60.0),
             salt: "salt-".repeat(8),
