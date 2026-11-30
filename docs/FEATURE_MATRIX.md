@@ -265,6 +265,7 @@ can grep for `| MISSING`.
 | Sign in from a browser (code, `?code=` link, paired device, host token) | `duned/src/web/mod.rs` (`login_page`, `login`, `claim`) | web (server-rendered) | `GET /app/login`, `POST /app/login`, `GET /` | host |
 | Sign out | `duned/src/web/mod.rs` (`logout`) | web (server-rendered) | `POST /app/logout` | host |
 | The bot list | `duned/src/web/mod.rs` (`bot_list`) | web (server-rendered) | `GET /app/bots`, `GET /app` | host |
+| The two host keys (Composio, Tailscale) from the page | `duned/src/web/mod.rs` (`integrations_page`) | web (server-rendered) | `POST /app/integrations/{page}`, `POST /app/integrations/{page}/delete` | host |
 | Create a bot, and delete one (with a confirm page) | `duned/src/web/mod.rs` (`create_bot`, `delete_bot`) | web (server-rendered) | `POST /app/bots`, `GET /app/bots/{bot}/delete`, `POST /app/bots/{bot}/delete` | host |
 | A bot's conversation, and older pages of it | `duned/src/web/mod.rs` (`conversation`, `?before=`) | web (server-rendered) | `GET /app/bots/{bot}` | host |
 | Send from the page | `duned/src/web/mod.rs` (`send`), `duned/src/web/assets.rs` | web (server-rendered) | `POST /app/bots/{bot}/send` | host |
@@ -293,6 +294,8 @@ can grep for `| MISSING`.
 | A bot runs one of your connected integrations | `duned/assets/agent-skills/integrations` (the bot) | bridge HTTP | `POST /v1/integrations/run` | host |
 | Connect an integration (hosted sign-in, or an API key) | `Apps/DuneMac/Views/IntegrationsTab.swift`, `Apps/DuneMobile/Views/IntegrationsScreen.swift` — Connect | bridge HTTP | `POST /v1/integrations/{slug}/connect`, `POST /v1/integrations/{slug}/key-connect`, `GET /v1/integrations/{slug}/key-fields`, `GET /v1/integrations/{slug}/tools` | host |
 | Rename or disconnect one account of an integration | same tabs — the account row | bridge HTTP | `POST /v1/integrations/{slug}/alias`, `POST /v1/integrations/{slug}/disconnect` | host |
+| The Composio key, entered in the app | `Apps/DuneMac/Views/IntegrationsTab.swift`, `Apps/DuneMobile/Views/IntegrationsScreen.swift`, `duned/src/web/mod.rs` — key field | bridge HTTP | `GET /v1/integrations/composio`, `POST /v1/integrations/composio`, `DELETE /v1/integrations/composio` | host |
+| The Tailscale API key, entered in the app | same Integrations tabs — key field | bridge HTTP | `GET /v1/integrations/tailscale`, `POST /v1/integrations/tailscale`, `DELETE /v1/integrations/tailscale` | host |
 
 ## What the audit found
 
