@@ -369,11 +369,17 @@ private struct BotsSettingsTab: View {
                     }
                     // The roster as a whole, below the bots themselves: what a new bot starts from,
                     // and a file that can rebuild all of this on another host (asked for 2026-11-15).
-                    Section("New bots start from") {
+                    //
+                    // The section header is the pane's *only* heading. The pane used to draw its own
+                    // "What a new bot starts from" under a header saying "New bots start from", so
+                    // the same thing was said twice (reported with a screenshot, 2026-12-01);
+                    // `showsHeading: false` leaves the one in the list.
+                    Section("What a new bot starts from") {
                         DefaultSoulPane(current: model.botDefaults.soul.text,
                                         builtIn: model.botDefaults.builtIn,
                                         present: model.botDefaults.soul.present,
                                         isBusy: model.rosterBusy,
+                                        showsHeading: false,
                                         save: { await model.saveDefaultSoul($0) },
                                         onChange: { await model.loadBotDefaults() })
                     }
@@ -424,7 +430,7 @@ private struct BotsSettingsTab: View {
                     .duneFocusQuiet()
             }
 
-            Button("Settings…") { botForSettings = bot }
+            Button("Settings") { botForSettings = bot }
             .duneFocusQuiet()
         }
         .padding(.vertical, 2)
@@ -454,16 +460,23 @@ private struct BotsSettingsTab: View {
 
 // MARK: - Connection
 
-/// Host, state, latency — the facts that explain whether a message gets through — then the four
-/// ways to change them. Device management is one button: the list is reference material on its
-/// own window, and it has to be readable while the socket is down.
+/// Host, state, latency — the facts that explain whether a message gets through — then **three**
+/// actions: connect a server, manage the host's devices, sign out.
+///
+/// It used to be six: Disconnect, Connect, Connect a new server…, Sign in…, Manage Devices… and
+/// Sign out, stacked in one ragged column where two of them were the same door (reported with a
+/// screenshot, 2026-12-01). Disconnect went because the wire redials by itself and the menu bar
+/// still carries the command; Sign in went because signing in **is** what Connect a server does
+/// when the host is saved but signed out — that step lists the saved hosts beside the address
+/// field. Device management is one button: the list is reference material on its own window, and
+/// it has to be readable while the socket is down.
 private struct ConnectionSettingsTab: View {
     @ObservedObject var store: WorkspaceStore
     let openDevices: () -> Void
 
     @State private var confirmingUnpair = false
-    /// The connect step on its own, adding a host beside the first. The host is installed already,
-    /// so step one is not repeated.
+    /// The connect step on its own, adding a host beside the first — or signing one back in. The
+    /// host is installed already, so step one is not repeated.
     @State private var showAddHost = false
     /// Copied-command feedback for the instructions folded away at the bottom.
     @State private var copied: String?
@@ -502,86 +515,46 @@ private struct ConnectionSettingsTab: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
+            // The pane's whole set of verbs, and nothing else.
             Section {
-                if store.isPaired, store.model.connection.isLive {
-                    Button("Disconnect") { Task { await store.disconnect() } }
-                    .duneFocusQuiet()
-                } else if store.isPaired {
-                    Button("Connect") { Task { await store.connect() } }
-                        .disabled(store.model.connection == .connecting)
-                        .duneFocusQuiet()
-                }
-                // The two verbs this screen owes the owner now that a Mac can have several hosts.
-                Button("Connect a new server…") {
+                Button("Connect a server") {
                     store.connectPrefill = nil
                     showAddHost = true
                 }
                 .duneFocusQuiet()
-                Button("Sign in…") {
-                    store.isSignInSheetPresented = true
-                }
-                .duneFocusQuiet()
-                Button("Manage Devices…", action: openDevices)
+
+                Button("Manage Devices", action: openDevices)
                     .disabled(!store.isPaired)
                     .duneFocusQuiet()
+
                 if store.isPaired {
-                    Button(store.pairing?.isAccount == true ? "Sign out…" : "Sign out this device…",
+                    Button(store.pairing?.isAccount == true ? "Sign out" : "Sign out this device",
                            role: .destructive) { confirmingUnpair = true }
                     .duneFocusQuiet()
                 }
             } header: {
                 Text("This Mac")
             } footer: {
-                Text("Signing out of a host forgets its credential and keeps it in the list, so coming back is a password rather than an address. Connect a new server adds a second host beside the first — each keeps its own credential, its own conversations and the bot it had open.")
+                Text("Connect a server takes an address and an account, or the password for a host already in the list that is signed out. Manage Devices lists the devices the host still trusts, so one can be revoked. Signing out forgets this host's credential and keeps it in the list — coming back is a password rather than a typed address.")
                     .font(TypeScale.font(TypeScale.caption))
                     .foregroundStyle(Tokens.textMuted)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
             // Every host this Mac knows, signed in or not. The active one is the app; the others are
-            // one tap away, and a signed-out row says so instead of looking connected.
+            // one press away, and a signed-out row says so instead of looking connected. A row is a
+            // door, not a button pile: its one quiet control forgets the host.
             if !store.hostRows.isEmpty {
                 Section("Saved hosts") {
                     ForEach(store.hostRows) { row in
-                        HStack(spacing: 8) {
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack(spacing: 6) {
-                                    Text(row.display)
-                                        .foregroundStyle(Tokens.textPrimary)
-                                    HostBadge(reach: row.reach)
-                                }
-                                Text("\(row.address) · \(row.statusLine)")
-                                    .font(TypeScale.font(TypeScale.caption))
-                                    .foregroundStyle(row.signedIn ? Tokens.textMuted : Tokens.danger)
-                            }
-                            Spacer(minLength: 8)
-                            if let record = store.savedHosts.first(where: { $0.originString == row.origin }) {
-                                if row.signedIn {
-                                    Button("Sign out") {
-                                        Task { await store.signOutSavedHost(record) }
-                                    }
-                                    .duneFocusQuiet()
-                                } else {
-                                    Button("Sign in") {
-                                        // The sheet is this window's own: Settings is a separate
-                                        // window, and `isAddHostPresented` presents on the workspace.
-                                        store.connectPrefill = row
-                                        showAddHost = true
-                                    }
-                                    .duneFocusQuiet()
-                                }
-                                Button("Forget") {
-                                    store.forgetSavedHost(record)
-                                }
-                                .duneFocusQuiet()
-                            }
-                        }
+                        savedHostRow(row)
                     }
                 }
             }
 
             // The first step's instructions, still where a person looks later. Folded away because
-            // this screen is used for connecting, not for re-reading an installation.
+            // this screen is used for connecting, not for re-reading an installation. Not an action
+            // row: it is a disclosure, and it is why the pane has three buttons rather than four.
             Section {
                 DisclosureGroup("Setting up a host", isExpanded: $showSetupInstructions) {
                     VStack(alignment: .leading, spacing: 10) {
@@ -630,6 +603,59 @@ private struct ConnectionSettingsTab: View {
             Text(store.pairing?.isAccount == true
                  ? "The session is revoked on the host (the logout route, best effort) and forgotten on this Mac. The host stays in the saved list, signed out — sign in again with your username and password to come back."
                  : "The refresh token is deleted from this Mac. The host stays in the saved list, signed out. The device stays in the host's list until you revoke it there.")
+        }
+    }
+
+    /// One host in the list: pressing it opens that host — switching to it, reconnecting to it, or,
+    /// when it is signed out, opening the connect step filled in with what is known. Exactly what
+    /// the launch-time picker does, because a saved host should not behave differently depending on
+    /// which screen it is listed on.
+    private func savedHostRow(_ row: SavedHostRow) -> some View {
+        HStack(spacing: 8) {
+            Button {
+                guard row.signedIn else {
+                    // This window's own sheet: `isAddHostPresented` presents on the workspace
+                    // behind Settings, where nobody would see it.
+                    store.connectPrefill = row
+                    showAddHost = true
+                    return
+                }
+                Task { _ = await store.activate(row) }
+            } label: {
+                HStack(spacing: 6) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(row.display)
+                                .foregroundStyle(Tokens.textPrimary)
+                            HostBadge(reach: row.reach)
+                        }
+                        Text("\(row.address) · \(row.statusLine)")
+                            .font(TypeScale.font(TypeScale.caption))
+                            .foregroundStyle(row.signedIn ? Tokens.textMuted : Tokens.danger)
+                    }
+                    Spacer(minLength: 8)
+                    Image(systemName: row.signedIn ? "chevron.right" : "person.crop.circle.badge.exclamationmark")
+                        .font(.system(size: 10))
+                        .foregroundStyle(Tokens.textDim)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Open \(row.display), \(row.address), \(row.statusLine)")
+            .duneFocusQuiet()
+
+            if let record = store.savedHosts.first(where: { $0.originString == row.origin }) {
+                TextButton("Forget", tone: Tokens.textDim) { store.forgetSavedHost(record) }
+            }
+        }
+        .contextMenu {
+            if let record = store.savedHosts.first(where: { $0.originString == row.origin }),
+               row.signedIn, store.pairing?.originString != row.origin {
+                // Signing out a host that is not on screen: the row stays, the credential goes.
+                Button("Sign out") {
+                    Task { await store.signOutSavedHost(record) }
+                }
+            }
         }
     }
 

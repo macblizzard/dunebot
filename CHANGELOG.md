@@ -9,6 +9,40 @@ from the repository's history and the published release pages.
 
 ## [Unreleased]
 
+- **Settings → Bots: the default-instructions box is an editor, not a page.** The pane drew
+  `TextEditor` with a minimum height inside a `List` row, so it grew to fill whatever the row was
+  given and took the rest of the panel, pushing **Save** and its status line off the bottom. It is
+  now a fixed eight-line box that scrolls inside itself, under **one** heading: the list's section
+  header says *What a new bot starts from* and the pane no longer repeats it as its own title (the
+  phone keeps the title, because its section has no header to borrow). The bot rows above keep their
+  **Pinned** checkbox and **Settings** button.
+- **Settings → Providers: one grid, one mask, the provider id once.** Every driver drew its own
+  `HStack`, so the name, the `installed` pill, the mask and the buttons each started wherever that
+  row's own text ended — a ragged right column. The pane is now four columns on one set of stops: a
+  fixed status column (dot plus *installed*), a name-and-path column that takes the slack and
+  truncates in the middle, one mask column, and a trailing button column aligned on every row. A
+  login the CLI wrote used to read `opencode-go ••••qsYb opencode-go`, the id beside itself; the id
+  is drawn only when it says something the driver's name does not, and the owner's label only when
+  it says something neither does. A harness's warning sits under its own row in the text column, and
+  the pane's explanation wraps in that column instead of printing across the buttons.
+- **Settings → Connection: three actions, and no Disconnect or Sign in.** The pane had grown
+  Disconnect, Connect, Connect a new server…, Sign in…, Manage Devices… and Sign out in one column,
+  and two of them were the same door. It is now **Connect a server**, **Manage Devices** and
+  **Sign out** — signing in is what *Connect a server* does for a saved host that is signed out,
+  because that step lists the saved hosts beside the address field. Disconnect is gone (the wire
+  redials on its own; the menu bar still carries the command), the host card and the footer stay, and
+  the footer now describes only the three actions. The saved-host rows are rows rather than button
+  piles: a press opens or signs in to that host, one quiet **Forget** removes it, and signing out a
+  host that is not on screen is on its context menu.
+- **No ellipsis on a settings button.** `Settings…`, `Connect a new server…`, `Sign out…`,
+  `Manage Devices…`, `Check for Updates…` — on macOS a trailing ellipsis promises a sheet, and four
+  of those five did not open one. Every button title in the settings window and About lost it
+  (`Settings`, `Connect a server`, `Manage Devices`, `Sign out`, `Check for Updates`, `View log`,
+  `Checking`), along with the panes' transient `Saving…` / `Removing…` / `Connecting…` and the Bots
+  list's `Export…` / `Import…` / `Prompt for another platform…`. Labels only: every button still
+  opens what it opened. Menu items keep theirs, because that ellipsis is the platform's and those
+  really do open a panel.
+
 ## [0.1.712] — 2026-11-30
 
 - **A Mac can register with a host that has no engine, and the row says why when it cannot.** The

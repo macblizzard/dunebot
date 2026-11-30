@@ -88,9 +88,13 @@ class TheNotesComeFromTheChangelog(unittest.TestCase):
                 known = publish_altstore.changelog_notes("0.1.2")
                 self.assertIn("known fix", known)
                 self.assertNotIn("pending thing", known)
-        # The live file's `[Unreleased]` is empty today: an unknown version then answers nothing,
-        # and the caller's own placeholder takes over — honestly empty, not invented.
-        self.assertEqual(publish_altstore.changelog_notes("0.0.0-not-a-release"), "")
+        # The live file: an unknown version is answered by its `[Unreleased]` block, or by nothing
+        # when that block is empty — `[Unreleased]` carries the entries that have landed since the
+        # last release, so it may legitimately have something pending. What it must never do is
+        # answer with a released section's notes, which would be invented history.
+        live = publish_altstore.changelog_notes("0.0.0-not-a-release")
+        self.assertNotIn("A Mac can register with a host that has no engine", live)
+        self.assertNotIn("## [", live)
 
     def test_a_changelog_that_is_not_there_is_not_an_exception(self) -> None:
         with mock.patch.object(publish_altstore, "CHANGELOG",

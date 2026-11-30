@@ -291,7 +291,7 @@ struct VaultAddSheet: View {
                 Button("Cancel") { dismiss() }
                     .keyboardShortcut(.cancelAction)
                     .duneFocusQuiet()
-                Button(creating ? "Opening…" : "Continue") {
+                Button(creating ? "Opening" : "Continue") {
                     Task { await askForCard() }
                 }
                 .keyboardShortcut(.defaultAction)

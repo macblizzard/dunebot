@@ -79,7 +79,7 @@ struct AboutSettingsTab: View {
                 // The manual check, beside the number it answers for. Sparkle's panel is the only
                 // UI: a build that is current gets its "up to date" notice, a newer one its notes
                 // and Install, and either can be dismissed without touching the workspace.
-                Button("Check for Updates…") {
+                Button("Check for Updates") {
                     checkForUpdates()
                 }
                 .controlSize(.small)
@@ -111,7 +111,7 @@ struct AboutSettingsTab: View {
 
                 // The reason behind "something went wrong", one click from the version number
                 // people are asked for first. Same viewer as the phone's Settings → View log.
-                Button("View log…") { showLog = true }
+                Button("View log") { showLog = true }
                     .accessibilityIdentifier("aboutViewLog")
                     .duneFocusQuiet()
 
@@ -202,7 +202,7 @@ struct AboutSettingsTab: View {
                 .accessibilityIdentifier("aboutHostBusy")
         } else if store.model.hostCheckRunning {
             // It says so, and refuses a second press — here and in the model.
-            Button("Checking…") {}
+            Button("Checking") {}
                 .buttonStyle(.bordered)
                 .controlSize(.small)
                 .disabled(true)

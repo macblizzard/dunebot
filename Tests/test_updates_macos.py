@@ -169,7 +169,7 @@ class TheDoorIsInBothPlaces(unittest.TestCase):
         # "Next to the current version text" is the whole point: that line is where a person asks
         # which build they are on, so the verb to change it sits under the same label.
         version = ABOUT.index("Text(AppVersion.label)")
-        button = ABOUT.index('Button("Check for Updates…")')
+        button = ABOUT.index('Button("Check for Updates")')
         self.assertLess(version, button)
         self.assertIn("checkForUpdates()", ABOUT[button:button + 200])
         self.assertIn(".accessibilityIdentifier(\"aboutCheckForUpdates\")", ABOUT)
