@@ -85,7 +85,7 @@ use crate::store::{HarnessRow, Store};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -205,19 +205,135 @@ struct Claimed {
     steered: harness::SteerReceiver,
 }
 
+/// One published frame: its per-bot sequence number, the event name and the JSON payload. The id is
+/// what a subscriber's `Last-Event-ID` carries, so a client that reconnects can say exactly where it
+/// stopped instead of guessing from the transcript.
+///
+/// The number is per bot and monotonic from 1. It survives a turn (so a client that reconnects
+/// between two turns resumes cleanly) and is **not** persisted: a daemon restart renumbers from 1,
+/// which is why a client offering an id this process never issued is treated as offering none
+/// (see [`TurnHub::replay`]) rather than being skipped past for ever.
+#[derive(Debug, Clone, PartialEq)]
+struct Frame {
+    id: u64,
+    name: String,
+    payload: String,
+}
+
+/// How many frames one bot's ring keeps, and how many bytes they may total.
+///
+/// Both caps apply: a turn of thousands of tiny deltas is bounded by the count, and a turn whose
+/// frames are large is bounded by the bytes. Whichever is reached first, the oldest frames go, so a
+/// subscriber that asks for them is told (`replay.gap`) rather than handed a silently short turn.
+pub const EVENT_RING_FRAMES: usize = 256;
+pub const EVENT_RING_BYTES: usize = 1 << 20;
+/// The heartbeat an idle stream carries, in seconds. Well under the app's 30 s "this stream is
+/// dead" rule, so a quiet turn and a severed connection can never look alike.
+const EVENT_HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// `DUNE_EVENTS_HEARTBEAT`, in seconds — the test seam for [`EVENT_HEARTBEAT`]. The default is the
+/// contract; the knob exists so a test can prove the comment is emitted without waiting ten
+/// seconds, and it is floored at one second because a zero interval is a busy loop.
+fn heartbeat() -> std::time::Duration {
+    std::env::var("DUNE_EVENTS_HEARTBEAT")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .map(|s| std::time::Duration::from_secs(s.max(1)))
+        .unwrap_or(EVENT_HEARTBEAT)
+}
+
+/// One bot's events: the live fan-out plus the ring a late subscriber is served from.
+struct BotLog {
+    sender: tokio::sync::broadcast::Sender<Frame>,
+    ring: std::collections::VecDeque<Frame>,
+    /// The bytes the ring's frames hold (`name` + `payload`), so the cap is measured, not estimated.
+    bytes: usize,
+    next_id: u64,
+    /// The id of the `message.start` of the turn in flight, or `None` when the bot is idle. Kept even
+    /// when that frame has rolled out of the ring: it is what "replay the running turn" means, and a
+    /// pointer that outlives its frame is exactly how the gap gets reported.
+    turn_start: Option<u64>,
+}
+
+impl BotLog {
+    fn new() -> Self {
+        Self {
+            sender: tokio::sync::broadcast::channel(1024).0,
+            ring: std::collections::VecDeque::new(),
+            bytes: 0,
+            next_id: 1,
+            turn_start: None,
+        }
+    }
+
+    /// Number, remember and hand back one frame. The ring honours both caps; the newest frame is
+    /// always kept, because dropping it would lose the end of a turn (usually `message.done`, which
+    /// carries the answer). So the worst case is one frame's size — already resident in the process
+    /// that produced it — and never an unbounded turn.
+    fn record(&mut self, name: &str, payload: &str) -> Frame {
+        let id = self.next_id;
+        self.next_id += 1;
+        match name {
+            "message.start" => self.turn_start = Some(id),
+            // The turn is over: a subscriber that arrives now is owed the live edge, not a replay.
+            // Its words are the transcript's job (`GET …/messages`), which is what an app reads
+            // when it opens a conversation — and replaying a finished turn into a *fresh* stream
+            // would draw yesterday's answer again.
+            "turn.idle" => self.turn_start = None,
+            _ => {}
+        }
+        let frame = Frame {
+            id,
+            name: name.to_string(),
+            payload: payload.to_string(),
+        };
+        self.bytes += frame.name.len() + frame.payload.len();
+        self.ring.push_back(frame.clone());
+        while self.ring.len() > EVENT_RING_FRAMES
+            || (self.bytes > EVENT_RING_BYTES && self.ring.len() > 1)
+        {
+            match self.ring.pop_front() {
+                Some(dropped) => {
+                    self.bytes -= dropped.name.len() + dropped.payload.len();
+                }
+                None => break,
+            }
+        }
+        frame
+    }
+}
+
+/// What a subscriber gets before the live frames: the buffered frames it missed, where the live
+/// stream picks up (`from`), and — when the ring had already rolled over the requested range — the
+/// gap, said out loud rather than papered over.
+#[derive(Debug, Default, PartialEq)]
+struct Replay {
+    frames: Vec<Frame>,
+    gap: Option<Gap>,
+    from: u64,
+}
+
+#[derive(Debug, PartialEq)]
+struct Gap {
+    /// The first id the client asked for (its `Last-Event-ID` + 1, or the running turn's start).
+    from: u64,
+    /// The oldest id the ring still holds.
+    oldest: u64,
+}
+
 /// The per-bot turn table and event fan-out. Process-global because the routes are stateless and
 /// the hub outlives any single request; a restart is the only reset, which is honest — every turn
 /// dies with the process that spawned it.
 pub struct TurnHub {
     running: std::sync::Mutex<HashMap<String, RunningTurn>>,
-    senders: std::sync::Mutex<HashMap<String, tokio::sync::broadcast::Sender<String>>>,
+    events: std::sync::Mutex<HashMap<String, BotLog>>,
 }
 
 impl TurnHub {
     fn new() -> Self {
         Self {
             running: std::sync::Mutex::new(HashMap::new()),
-            senders: std::sync::Mutex::new(HashMap::new()),
+            events: std::sync::Mutex::new(HashMap::new()),
         }
     }
 
@@ -311,19 +427,73 @@ impl TurnHub {
         running.get(bot).map(|t| (t.turn_id.clone(), t.cancel.clone(), t.started))
     }
 
-    /// Every subscriber — and the sender — for one bot's event stream.
-    fn channel(&self, bot: &str) -> tokio::sync::broadcast::Sender<String> {
-        let mut senders = self.senders.lock().unwrap();
-        senders
-            .entry(bot.to_string())
-            .or_insert_with(|| tokio::sync::broadcast::channel(1024).0)
-            .clone()
+    /// The bot's live fan-out. Every subscriber — and the sender — for one bot's event stream.
+    fn channel(&self, bot: &str) -> tokio::sync::broadcast::Sender<Frame> {
+        let mut logs = match self.events.lock() {
+            Ok(logs) => logs,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        logs.entry(bot.to_string()).or_insert_with(BotLog::new).sender.clone()
     }
 
-    /// Publish one named event with its payload to every open stream for this bot.
+    /// Publish one named event with its payload to every open stream for this bot, numbered and
+    /// remembered for whoever connects next.
+    ///
+    /// Recording and sending happen under one lock, so the id order in the ring is the id order a
+    /// subscriber sees: a subscriber that takes its snapshot after this call has the frame in the
+    /// snapshot, one that subscribed before has it in its queue, and the duplicate is dropped by id.
     fn publish(&self, bot: &str, name: &str, payload: &Value) {
-        let line = format!("{name}\n{payload}");
-        let _ = self.channel(bot).send(line);
+        let mut logs = match self.events.lock() {
+            Ok(logs) => logs,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        let log = logs.entry(bot.to_string()).or_insert_with(BotLog::new);
+        let frame = log.record(name, &payload.to_string());
+        // Never blocks: a lagging reader is dropped forward, not waited for.
+        let _ = log.sender.send(frame);
+    }
+
+    /// What a subscriber that connects **now** missed: the frames from `last_event_id` onward, or —
+    /// when it offers none — from the running turn's `message.start` (so a client that subscribes
+    /// mid-turn sees the whole turn from its first frame), or from the live edge when no turn runs.
+    ///
+    /// Two cases are answered rather than hidden:
+    ///
+    /// * **rolled over** — the requested id is older than the ring's oldest, so the frames in
+    ///   between are gone. Everything still buffered is replayed and a `replay.gap` frame says what
+    ///   was lost, which is a client's cue to read the transcript for the rest;
+    /// * **an id this process never issued** — a daemon restart renumbers from 1, so a client's
+    ///   remembered id can be ahead of ours. It is treated as *no* id: skip nothing, start from the
+    ///   live edge (or the running turn), rather than filtering every future frame out.
+    ///
+    /// Call [`Self::channel`] first and this second: the receiver then holds every frame published
+    /// during the snapshot, and the stream drops the overlap by id.
+    fn replay(&self, bot: &str, last_event_id: Option<u64>) -> Replay {
+        let logs = match self.events.lock() {
+            Ok(logs) => logs,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        let Some(log) = logs.get(bot) else {
+            // Nothing has ever been published for this bot: live frames only.
+            return Replay { frames: Vec::new(), gap: None, from: 1 };
+        };
+        // An id from a previous process cannot be resumed from; nor can one ahead of what we have
+        // issued. Both fall back to "from the beginning of what we can still show".
+        let last = last_event_id.filter(|id| *id < log.next_id);
+        let from = match last {
+            Some(id) => id.saturating_add(1),
+            // No id: the turn in flight, from its own `message.start`. An idle bot owes a new
+            // subscriber nothing — the transcript is the durable copy — and playing a finished turn
+            // into a fresh stream would draw yesterday's answer under today's question.
+            None => log.turn_start.unwrap_or(log.next_id),
+        };
+        let frames: Vec<Frame> = log.ring.iter().filter(|f| f.id >= from).cloned().collect();
+        let gap = match log.ring.front().map(|f| f.id) {
+            Some(oldest) if from < oldest => Some(Gap { from, oldest }),
+            None if from < log.next_id => Some(Gap { from, oldest: log.next_id }),
+            _ => None,
+        };
+        Replay { frames, gap, from }
     }
 }
 
@@ -615,6 +785,7 @@ async fn drive_turn(st: Arc<AppState>, input: TurnInput) {
     // it, under one hard deadline. A wedged child therefore always ends in an error event.
     let ceiling = harness::turn_timeout();
     let ctx = harness::TurnContext {
+        conversation: session.clone(),
         context,
         resume: loadable
             .then_some(resume_candidate)
@@ -1106,9 +1277,17 @@ pub async fn get_messages(
 /// `GET /v1/bots/{bot}/events` — the turn stream.
 ///
 /// Server-sent events, one `event:` name per contract line: `message.start`, `message.delta`,
-/// `tool.update`, `approval`, `message.done`, `cancel`, `error`, `turn.idle`. Subscribing before
-/// sending is not required: events published while nobody is subscribed are dropped, and the
-/// transcript (`GET …/messages`) is the durable copy.
+/// `thought`, `tool.update`, `approval`, `message.done`, `cancel`, `error`, `turn.idle` — every
+/// frame numbered (`id:`) so the next dial can resume from `Last-Event-ID`.
+///
+/// **Subscribing before sending is now a habit, not a requirement.** A subscriber that connects
+/// after a turn has started is handed the turn from its `message.start` (and every delta since),
+/// then the live frames; one that reconnects with `Last-Event-ID: N` is handed everything after N.
+/// When the requested range has already rolled out of the bot's ring the stream says so with a
+/// `replay.gap` frame — never a silently short turn — and `GET …/messages` is the durable copy.
+///
+/// An idle stream carries a comment line every [`EVENT_HEARTBEAT`] seconds, so a client can tell
+/// "quiet" from "dead" without re-dialling and a proxy cannot time the stream out.
 pub async fn events(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -1118,30 +1297,86 @@ pub async fn events(
     if !valid_bot(&bot) {
         return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "invalid bot"));
     }
+    // An id that is not a number is not an id: the client is treated as if it offered none, which
+    // is the same treatment an id from a previous process gets (`TurnHub::replay`).
+    let last_id = headers
+        .get("last-event-id")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.trim().parse::<u64>().ok());
+    // Subscribe **first**, snapshot **second**. The receiver therefore holds every frame published
+    // while the ring was being read; the overlap between the two is dropped by id in the stream.
     let receiver = hub().channel(&bot).subscribe();
-    let stream = event_stream(receiver);
-    Ok(axum::response::IntoResponse::into_response(
-        Sse::new(stream).keep_alive(KeepAlive::default()),
-    ))
+    let replay = hub().replay(&bot, last_id);
+    let stream = event_stream(bot, receiver, replay);
+    Ok(Sse::new(stream)
+        .keep_alive(KeepAlive::new().interval(heartbeat()))
+        .into_response())
 }
 
-/// Map the broadcast receiver (a sync `recv`) onto the async stream SSE wants. A lagged
-/// subscriber keeps its place; a closed channel ends the stream, and the client re-subscribes,
-/// exactly like it re-resumes a socket.
+/// One `Frame` on the wire: its name, its id and its payload.
+fn frame_event(frame: Frame) -> SseEvent {
+    SseEvent::default()
+        .event(frame.name)
+        .id(frame.id.to_string())
+        .data(frame.payload)
+}
+
+/// Map the broadcast receiver (a sync `recv`) onto the async stream SSE wants, after the replay.
+///
+/// Order is the contract: `replay.gap` (when the buffer had rolled over), then the buffered frames
+/// oldest-first, then the live ones — filtered to `id >= from` so a frame that was in both the
+/// snapshot and the receiver's queue is delivered once. A lagged subscriber skips forward (the
+/// frames it missed are in the ring, and the next dial asks for them by id); a closed channel ends
+/// the stream, and the client re-subscribes with its `Last-Event-ID`.
 fn event_stream(
-    mut receiver: tokio::sync::broadcast::Receiver<String>,
+    bot: String,
+    mut receiver: tokio::sync::broadcast::Receiver<Frame>,
+    replay: Replay,
 ) -> futures_util::stream::BoxStream<'static, Result<SseEvent, Infallible>> {
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Result<SseEvent, Infallible>>();
     tokio::spawn(async move {
+        if let Some(gap) = replay.gap {
+            // Not an error and not a past-tense transcript: a statement of what this client did not
+            // see, so a reader can fetch it (`GET /v1/bots/{bot}/messages`) instead of showing a
+            // turn that began mid-sentence.
+            let payload = json!({
+                "bot": bot,
+                "from": gap.from,
+                "oldest": gap.oldest,
+                "detail": format!(
+                    "events {}..{} were published before this subscriber attached and have rolled \
+                     out of the {} frame buffer; GET /v1/bots/{bot}/messages has the transcript",
+                    gap.from,
+                    gap.oldest.saturating_sub(1),
+                    EVENT_RING_FRAMES
+                ),
+            });
+            let event = SseEvent::default().event("replay.gap").data(payload.to_string());
+            if tx.send(Ok(event)).is_err() {
+                return;
+            }
+        }
+        // Where the live frames pick up: after the last replayed frame. A frame that is in both the
+        // snapshot and the receiver's queue (it was published while the ring was being read) is
+        // therefore delivered once — by the snapshot.
+        let from = replay
+            .frames
+            .last()
+            .map(|frame| frame.id + 1)
+            .unwrap_or(replay.from);
+        for frame in replay.frames {
+            if tx.send(Ok(frame_event(frame))).is_err() {
+                return;
+            }
+        }
         loop {
             match receiver.recv().await {
-                Ok(line) => {
-                    let Some((name, payload)) = line.split_once('\n') else {
+                Ok(frame) => {
+                    // Already delivered in the snapshot.
+                    if frame.id < from {
                         continue;
-                    };
-                    let event =
-                        SseEvent::default().event(name.to_string()).data(payload.to_string());
-                    if tx.send(Ok(event)).is_err() {
+                    }
+                    if tx.send(Ok(frame_event(frame))).is_err() {
                         return;
                     }
                 }
@@ -1270,12 +1505,6 @@ pub(crate) fn claim_steerable_for_tests(
         .map(|claimed| (turn_id.to_string(), claimed.steered))
 }
 
-/// Test seam: read one bot's last published event, without holding a socket.
-#[cfg(test)]
-pub(crate) fn subscribe_for_tests(bot: &str) -> tokio::sync::broadcast::Receiver<String> {
-    hub().channel(bot).subscribe()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1373,14 +1602,18 @@ mod tests {
     // ---- events ---------------------------------------------------------------------------------
 
     #[tokio::test]
-    async fn published_events_reach_a_subscriber_with_their_name() {
+    async fn published_events_reach_a_subscriber_numbered_and_named() {
         let hub = TurnHub::new();
         let mut rx = hub.channel("aria").subscribe();
         hub.publish("aria", "message.delta", &json!({"bot": "aria", "text": "hi"}));
-        let line = rx.recv().await.expect("the event");
-        let (name, payload) = line.split_once('\n').expect("the wire shape");
-        assert_eq!(name, "message.delta");
-        assert_eq!(payload, r#"{"bot":"aria","text":"hi"}"#);
+        let frame = rx.recv().await.expect("the event");
+        assert_eq!(frame.id, 1, "the first frame of a bot's stream is id 1");
+        assert_eq!(frame.name, "message.delta");
+        assert_eq!(frame.payload, r#"{"bot":"aria","text":"hi"}"#);
+        // The next frame is numbered after it, so `Last-Event-ID: 1` means "after this one".
+        hub.publish("aria", "message.done", &json!({}));
+        let second = rx.recv().await.expect("the second event");
+        assert_eq!(second.id, 2);
     }
 
     #[tokio::test]
@@ -1389,6 +1622,137 @@ mod tests {
         let mut rx = hub.channel("bruno").subscribe();
         hub.publish("aria", "message.done", &json!({}));
         rx.try_recv().expect_err("another bot's events are not this bot's");
+    }
+
+    // ---- the ring: replay to a subscriber that arrived late -------------------------------------
+
+    /// A subscriber with no `Last-Event-ID` that connects **mid-turn** is handed the turn from its
+    /// `message.start` and every delta since, in order — the frames that were published with nobody
+    /// attached. This is the whole point: the app's 15-second dial used to miss them for good.
+    #[tokio::test]
+    async fn a_subscriber_that_arrives_mid_turn_gets_the_turn_from_its_start() {
+        let hub = TurnHub::new();
+        hub.publish("aria", "message.start", &json!({"bot": "aria", "turn_id": "turn-1"}));
+        hub.publish("aria", "message.delta", &json!({"text": "the "}));
+        hub.publish("aria", "message.delta", &json!({"text": "answer"}));
+
+        let replay = hub.replay("aria", None);
+        assert_eq!(
+            replay.frames.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(),
+            ["message.start", "message.delta", "message.delta"],
+            "start first, then every delta so far, oldest first"
+        );
+        assert_eq!(replay.frames.iter().map(|f| f.id).collect::<Vec<_>>(), [1, 2, 3]);
+        assert_eq!(replay.gap, None, "nothing was lost: the whole turn is here");
+        assert_eq!(replay.from, 1, "the client asked from the turn's own start");
+    }
+
+    /// A reconnecting client names the last frame it saw. Everything after it is replayed, and the
+    /// live stream continues from there — no duplicate, no hole.
+    #[tokio::test]
+    async fn replay_from_last_event_id_resumes_exactly_where_the_client_stopped() {
+        let hub = TurnHub::new();
+        for text in ["one", "two", "three", "four", "five"] {
+            hub.publish("aria", "message.delta", &json!({"text": text}));
+        }
+        let replay = hub.replay("aria", Some(2));
+        assert_eq!(replay.frames.iter().map(|f| f.id).collect::<Vec<_>>(), [3, 4, 5]);
+        assert_eq!(replay.from, 3, "the client asked from 3, which is where the snapshot starts");
+        assert_eq!(replay.gap, None);
+
+        // The id we just received is what the client sends next: nothing at all to replay.
+        assert!(hub.replay("aria", Some(5)).frames.is_empty());
+        assert_eq!(hub.replay("aria", Some(5)).from, 6);
+    }
+
+    /// The ring is capped. When a client asks for frames that have rolled out, it is told what it
+    /// lost and given everything still buffered — a short turn that says it is short, never one that
+    /// pretends to be whole.
+    #[tokio::test]
+    async fn a_rolled_over_ring_replays_what_it_has_and_says_what_it_lost() {
+        let hub = TurnHub::new();
+        hub.publish("aria", "message.start", &json!({"turn_id": "turn-1"}));
+        for i in 0..EVENT_RING_FRAMES + 10 {
+            hub.publish("aria", "message.delta", &json!({"text": i}));
+        }
+        let replay = hub.replay("aria", Some(1));
+        assert_eq!(
+            replay.gap,
+            Some(Gap { from: 2, oldest: 12 }),
+            "ids 2..=11 are gone, and the stream says so"
+        );
+        assert_eq!(replay.frames.len(), EVENT_RING_FRAMES, "the ring holds its cap, no more");
+        assert_eq!(replay.frames.first().map(|f| f.id), Some(12));
+        assert_eq!(replay.frames.last().map(|f| f.id), Some(EVENT_RING_FRAMES as u64 + 11));
+        assert_eq!(replay.from, 2, "the client asked from 2; the snapshot starts at 12");
+
+        // A subscriber with no id gets the same treatment: the turn's own start has rolled over.
+        let fresh = hub.replay("aria", None);
+        assert!(fresh.gap.is_some(), "a turn whose start is gone is announced as partial");
+        assert_eq!(fresh.frames.len(), EVENT_RING_FRAMES);
+    }
+
+    /// An id this process never issued — a client's memory of a previous daemon, which numbered from
+    /// 1 as well — must not filter every future frame out. It is treated as no id: nothing to
+    /// replay, and the live edge is *this* build's next number.
+    #[tokio::test]
+    async fn an_id_from_a_previous_process_is_treated_as_no_id() {
+        let hub = TurnHub::new();
+        hub.publish("aria", "message.delta", &json!({"text": "one"}));
+        hub.publish("aria", "message.delta", &json!({"text": "two"}));
+        let replay = hub.replay("aria", Some(9_999));
+        assert!(replay.frames.is_empty(), "nothing to replay from an id we never issued");
+        assert_eq!(replay.from, 3, "the live edge is where this build is, not 10 000");
+        assert_eq!(replay.gap, None, "and nothing was lost: the client is not owed a transcript read");
+        // Ids keep arriving from 1 upward, so the next frame is delivered rather than filtered.
+        hub.publish("aria", "message.delta", &json!({"text": "three"}));
+        assert_eq!(hub.replay("aria", Some(9_999)).from, 4);
+    }
+
+    /// A finished turn is not replayed to a *fresh* stream: the transcript is the durable copy, and
+    /// a stream that re-sent the last answer on every new dial would draw it twice. A client that
+    /// names its id is a different matter — it is asking for what it missed, and gets it.
+    #[tokio::test]
+    async fn a_finished_turn_is_not_replayed_to_a_new_stream_but_a_resume_still_is() {
+        let hub = TurnHub::new();
+        hub.publish("aria", "message.start", &json!({"turn_id": "turn-1"}));
+        hub.publish("aria", "message.delta", &json!({"text": "done"}));
+        hub.publish("aria", "message.done", &json!({"text": "done"}));
+        hub.publish("aria", "turn.idle", &json!({"turn_id": "turn-1"}));
+
+        let fresh = hub.replay("aria", None);
+        assert!(fresh.frames.is_empty(), "an idle bot owes a new stream nothing");
+        assert_eq!(fresh.from, 5, "the next frame is 5; nothing before it is replayed");
+
+        // A reconnect that names its id is served exactly what it missed, finished turn or not.
+        let resumed = hub.replay("aria", Some(2));
+        assert_eq!(resumed.frames.iter().map(|f| f.id).collect::<Vec<_>>(), [3, 4]);
+    }
+
+    /// Both caps hold, and the newest frame survives eviction: a huge turn cannot grow the daemon's
+    /// heap without bound, and the frame that ends it (`message.done`, often the whole answer) is
+    /// never the one dropped.
+    #[tokio::test]
+    async fn the_ring_is_bounded_by_frames_and_by_bytes_and_keeps_the_newest() {
+        let hub = TurnHub::new();
+        let big = "x".repeat(64 * 1024);
+        for _ in 0..40 {
+            hub.publish("aria", "message.delta", &json!({"text": big}));
+        }
+        let logs = hub.events.lock().unwrap();
+        let log = logs.get("aria").expect("a log");
+        assert!(log.ring.len() <= EVENT_RING_FRAMES, "count cap");
+        assert!(log.bytes <= EVENT_RING_BYTES, "byte cap: {} bytes retained", log.bytes);
+        assert_eq!(log.ring.back().map(|f| f.id), Some(40), "the newest frame is always kept");
+        drop(logs);
+
+        // A single frame larger than the whole budget is still kept — dropping it would lose the
+        // end of a turn — so the worst case is one frame, not a turn.
+        hub.publish("aria", "message.done", &json!({"text": "y".repeat(EVENT_RING_BYTES + 16)}));
+        let logs = hub.events.lock().unwrap();
+        let log = logs.get("aria").expect("a log");
+        assert_eq!(log.ring.len(), 1);
+        assert_eq!(log.ring.front().map(|f| f.name.as_str()), Some("message.done"));
     }
 
     // ---- the store side -------------------------------------------------------------------------

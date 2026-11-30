@@ -1637,20 +1637,21 @@ public final class AppModel: ObservableObject {
         guard quiet >= Self.silenceThreshold else { return }
         // **A harness bot's turn is not on the socket.** Its words arrive on
         // `GET /v1/bots/{bot}/events`, so this clock — which counts socket frames — reads a stream
-        // that is answering perfectly as "no socket event for 52s" and blames the wrong wire. The
-        // events client keeps its own silence (`BotEventsClient.quietStreamThreshold`, 20 s, naming
-        // the route); here the route is only *re-read*, on the same transport, and the working state
-        // stays up because a turn that has not started talking is not a turn that failed.
-        if let bot = selectedBotID, harnessOwns(bot), let events = botEvents {
+        // that is answering perfectly as "no socket event for 52s" and blames the wrong wire.
+        //
+        // It used to answer that by re-dialling the events route, which is how a 20-second quiet
+        // turn became a 30-second one: the new dial landed after the daemon had published the turn's
+        // frames with nobody attached, so the words were gone and the app drew them a transcript read
+        // later. **Quiet is not dead.** The events stream carries a comment line every ten seconds
+        // and re-dials itself only when *that* stops (`BotEventsClient.heartbeatTimeout`); here the
+        // silence is noted, once, and nothing else is done.
+        if let bot = selectedBotID, harnessOwns(bot), botEvents != nil {
             if !silenceReported {
                 silenceReported = true
                 ClientLog.note("no frame on GET /v1/bots/\(bot)/events for \(Int(quiet))s while a turn runs "
-                               + "— the turn is still working; re-reading that route (no socket fallback)",
-                               level: .info, category: "session")
+                               + "— the turn is still working; the stream stays open (its heartbeat is the "
+                               + "liveness check, not this clock)", level: .info, category: "session")
             }
-            guard !sending, !silenceReadBack else { return }
-            silenceReadBack = true
-            await events.redial()
             return
         }
         if !silenceReported {
@@ -4025,11 +4026,21 @@ public final class AppModel: ObservableObject {
               let events = botEvents else {
             return try await client.submit(session: sid, text: text)
         }
-        // Subscribe **before** the prompt. The daemon publishes a turn's frames to whoever is
-        // attached at that moment; a stream that opened one tick late would miss the first deltas
-        // and the reply would only appear on the next transcript read. `start` is idempotent for
-        // this bot and conversation, so a stream already open costs nothing.
-        await events.start(bot: bot, session: sid)
+        // Subscribe **before** the prompt, and wait for the stream to be open. The daemon publishes
+        // a turn's frames to whoever is attached at that moment, so a POST that beats the dial is a
+        // turn the person watches as "nothing happening" — the 15-second gap in the owner's log.
+        // `ensureStream` is idempotent for this bot and conversation, so a stream already open
+        // (opened when the bot was selected) costs nothing and is never re-dialled per turn.
+        do {
+            try await events.ensureStream(bot: bot, session: sid)
+        } catch {
+            // Not fatal: the daemon keeps a ring of the turn's frames and replays them to the next
+            // subscriber, so the words arrive even from a stream that opened late. Sending anyway is
+            // the point — the person's words are not the stream's hostage.
+            ClientLog.note("the turn stream for \(bot) did not open before the send ("
+                           + "\(error.localizedDescription)); sending anyway — the daemon replays the turn "
+                           + "from its ring", level: .warning, category: "session")
+        }
         harnessStreamBot = bot
         observeHarnessEvents()
         _ = try await events.send(bot: bot, text: text)

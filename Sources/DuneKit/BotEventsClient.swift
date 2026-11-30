@@ -437,6 +437,21 @@ public actor BotEventsClient {
     private var routes: [String: BotTurnRoute] = [:]
     /// Frames decoded on the current dial — zero is what earns the 20-second line.
     private var streamFrames = 0
+    /// When the last complete line (a frame **or** a heartbeat comment) arrived on this dial. The
+    /// heartbeat is what makes this a liveness clock rather than a guess: an idle stream still
+    /// writes a comment every ten seconds, so silence here means a dead connection.
+    private var lastByteAt = Date()
+    /// Whether the current dial's stream has answered 200. `ensureStream` waits on this.
+    private var streamOpen = false
+    /// Callers of `ensureStream` waiting for the dial to finish — resumed when it opens, or with the
+    /// failure that ended it, so a send is never held behind a stream that will never open.
+    private var openWaiters: [CheckedContinuation<Void, Error>] = []
+    /// When the current dial started, for `stream_open_ms`.
+    private var dialStartedAt = Date()
+    /// This turn's stage marks, for the one line the latency report reads.
+    private var streamOpenMs: Int?
+    private var postMs: Int?
+    private var postAt: Date?
     /// When `message.start` named a turn, and when its first delta landed. Only used for the
     /// latency line: the words themselves need neither.
     private var turnStartedAt: Date?
@@ -469,6 +484,15 @@ public actor BotEventsClient {
     /// its working state. Not a timeout: an answer that has not started talking yet is ordinary, and
     /// the only fault this names is silence with a route that is reading it.
     public static let quietStreamThreshold: TimeInterval = 20
+
+    /// How long a stream may carry **no bytes at all** before this client treats it as dead and
+    /// re-dials. The daemon writes a comment line every 10 s on an idle stream, so three of them go
+    /// missing before this fires — a severed connection and a quiet turn cannot look alike, and a
+    /// quiet turn is never re-dialled.
+    ///
+    /// Before this existed the only bound was `streamIdleTimeout` (five minutes), which is a very
+    /// long time to hold a connection that will never speak again.
+    public static let heartbeatTimeout: TimeInterval = 30
 
     /// `harness-<bot>` — the transcript session the daemon files a bot's turns under when its driver
     /// cannot resume one (`harness_turn::transcript_session`). Used only when the app has no
@@ -572,6 +596,10 @@ public actor BotEventsClient {
     /// Repeating the same call is a no-op, so a view that re-appears does not open a second stream
     /// and double every delta. A *different* bot replaces the subscription: one bot's stream at a
     /// time, because the app draws one bot at a time.
+    ///
+    /// This returns as soon as the dial is *started*; [`ensureStream`] is the one to await when the
+    /// next thing you do is send a turn, because a POST that beats the dial is a turn whose frames
+    /// go out with nobody attached.
     public func start(bot: String, session attribution: SessionID) async {
         let name = bot.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { return }
@@ -591,6 +619,26 @@ public actor BotEventsClient {
         }
     }
 
+    /// Subscribe **and wait until the stream is open**, then return.
+    ///
+    /// The send path awaits this before it posts. The daemon now replays a turn to a subscriber that
+    /// arrives late, so a race here is no longer fatal — but a stream that is open *first* is a
+    /// stream that never has frames to replay, which is the difference between words appearing as
+    /// the model says them and words appearing a transcript read later.
+    ///
+    /// A failed dial is thrown, not retried here: the caller decides whether to send anyway (it
+    /// should — the person's words are not the stream's hostage), and the ring covers the gap.
+    public func ensureStream(bot: String, session attribution: SessionID) async throws {
+        let name = bot.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { throw BotEventsError.noBot }
+        if subscribed == name, self.attribution == attribution, streamOpen { return }
+        await start(bot: name, session: attribution)
+        if streamOpen { return }
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            openWaiters.append(continuation)
+        }
+    }
+
     /// Stop the subscription and close the stream. The hub stays open: the app's observer outlives
     /// one bot's stream, and a `finish()` here would end it for the rest of the launch.
     public func stop() {
@@ -603,6 +651,14 @@ public actor BotEventsClient {
         pump?.cancel()
         pump = nil
         generation += 1
+        streamOpen = false
+        // Nobody may be left waiting for a dial that has been replaced or stopped: the waiter is
+        // resumed with the refusal it would have got from the socket.
+        let waiters = openWaiters
+        openWaiters.removeAll()
+        for waiter in waiters {
+            waiter.resume(throwing: BotEventsError.rejected(status: 0, detail: "the turn stream was replaced"))
+        }
     }
 
     /// The turn `message.start` announced for `bot` — the id an answer is posted under, and `nil`
@@ -625,9 +681,12 @@ public actor BotEventsClient {
                 // deploy). That is a reconnect, not a failure, so the ladder starts over.
                 attempt = 0
             } catch is CancellationError {
+                failOpenWaiters(BotEventsError.rejected(status: 0, detail: "the turn stream was cancelled"))
                 return
             } catch {
-                // Anything else — a refused status, a dropped connection — climbs the ladder.
+                // Anything else — a refused status, a dropped connection — climbs the ladder, and
+                // anyone waiting for this dial to open is told rather than held.
+                failOpenWaiters(error)
             }
             // The connection ended. If a turn this client saw start was still open, ask the turn
             // route **once** whether it is over — not on a clock, and never over another transport.
@@ -677,6 +736,7 @@ public actor BotEventsClient {
     }
 
     private func read(bot: String, generation gen: Int) async throws {
+        dialStartedAt = Date()
         let endpoint = try await endpoint()
         var request = URLRequest(url: try Self.eventsURL(bot: bot, base: endpoint.baseURL))
         request.httpMethod = "GET"
@@ -704,16 +764,37 @@ public actor BotEventsClient {
             throw BotEventsError.rejected(status: http.statusCode, detail: nil)
         }
         streamFrames = 0
+        // The dial is open: the stream is up, and anyone waiting on it (a send that must not beat
+        // it) is released. `stream_open_ms` is measured from the dial, not from the request line —
+        // the credential's token mint is part of what the person waits for.
+        lastByteAt = Date()
+        streamOpen = true
+        streamOpenMs = Self.milliseconds(since: dialStartedAt, to: Date())
+        let opened = openWaiters
+        openWaiters.removeAll()
+        for waiter in opened { waiter.resume() }
         ClientLog.note("turn stream open: GET /v1/bots/\(bot)/events, HTTP 200 after "
                        + "\(Self.milliseconds(since: openedAt, to: Date())) ms (incremental bytes, not a buffered body)",
                        category: "session")
-        // One line, twenty seconds in, if nothing at all has landed. The working state stays up:
-        // a stream that has said nothing yet has not failed, and the route it is reading is named so
-        // the next report does not have to guess which transport was quiet.
+        // Two clocks, one task. At twenty seconds with no *frame* the log says so once — a turn
+        // that has not started talking yet is ordinary, and the working state stays up. At
+        // `heartbeatTimeout` with no *bytes* the connection is dead, because the daemon writes a
+        // comment line every ten seconds: that, and only that, re-dials a live subscription.
         let watchdog = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(Self.quietStreamThreshold * 1_000_000_000))
             guard !Task.isCancelled else { return }
             await self?.noteQuietStream(bot: bot)
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                guard !Task.isCancelled else { return }
+                guard let stale = await self?.streamIsStale(bot: bot, generation: gen) else { return }
+                if stale {
+                    // The stream is resumed, not replaced: `redial` keeps the bot, the conversation
+                    // and the `Last-Event-ID`, so the frames this connection missed are replayed.
+                    await self?.redial()
+                    return
+                }
+            }
         }
         defer { watchdog.cancel() }
 
@@ -725,6 +806,9 @@ public actor BotEventsClient {
         for try await byte in bytes {
             if Task.isCancelled || gen != generation { return }
             if byte == 0x0A {
+                // A line of any kind is liveness: a frame, or the heartbeat comment an idle stream
+                // carries. That is what makes silence mean "the connection died".
+                lastByteAt = Date()
                 if let frame = parser.consume(line: String(decoding: line, as: UTF8.self)) {
                     if let hint = parser.retryMilliseconds {
                         retryHint = Double(hint) / 1000
@@ -738,6 +822,27 @@ public actor BotEventsClient {
             }
         }
         if let id = parser.lastEventID { resumeID = id }
+    }
+
+    /// Release everyone waiting for the dial: either it opened (success) or it failed (the error the
+    /// dial itself got). A continuation is resumed exactly once, so the list is emptied first.
+    private func failOpenWaiters(_ error: Error) {
+        let waiters = openWaiters
+        openWaiters.removeAll()
+        for waiter in waiters { waiter.resume(throwing: error) }
+    }
+
+    /// Whether this dial has gone silent past `heartbeatTimeout` — the one condition that re-dials a
+    /// stream that has not errored. `generation` guards against re-dialling a subscription that has
+    /// already been replaced.
+    private func streamIsStale(bot: String, generation gen: Int) -> Bool {
+        guard gen == generation, subscribed == bot, streamOpen else { return false }
+        let silent = Date().timeIntervalSince(lastByteAt)
+        guard silent >= Self.heartbeatTimeout else { return false }
+        ClientLog.note("GET /v1/bots/\(bot)/events has carried no bytes for \(Int(silent))s — no heartbeat "
+                       + "either, so this stream is dead; re-dialling it with its Last-Event-ID",
+                       level: .warning, category: "session")
+        return true
     }
 
     /// The 20-second line a stream with nothing on it earns — once, and only when it has carried
@@ -762,6 +867,14 @@ public actor BotEventsClient {
             ClientLog.note("first delta for \(subscribed ?? "?") after "
                            + "\(Self.milliseconds(since: from, to: Date())) ms"
                            + (turnStartedAt == nil ? " (from the stream opening)" : " (from message.start)"),
+                           category: "session")
+            // The whole turn's stages on one line, so the next report compares like with like: the
+            // host's `duned turn …` line and this one share two of their three names.
+            let streamOpen = streamOpenMs.map(String.init) ?? "-"
+            let post = postMs.map(String.init) ?? "-"
+            let since = postAt ?? openedAt
+            ClientLog.note("turn stage bot=\(subscribed ?? "?") stream_open_ms=\(streamOpen) "
+                           + "post_ms=\(post) first_delta_ms=\(Self.milliseconds(since: since, to: Date()))",
                            category: "session")
         }
         // The turn id an answer is posted under comes from here and nowhere else.
@@ -813,7 +926,13 @@ public actor BotEventsClient {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.httpBody = try JSONSerialization.data(withJSONObject: ["text": text])
 
+        // This turn's stage marks start here, so the one line the next report reads is this turn's
+        // and not the previous one's. `first_delta_ms` is measured from the moment the host said
+        // "accepted", because that is when the person stopped waiting on the app.
+        streamOpenMs = streamOpen ? 0 : streamOpenMs
+        postAt = Date()
         let (data, response) = try await perform(request, via: endpoint)
+        postMs = Self.milliseconds(since: postAt ?? Date(), to: Date())
         guard let http = response as? HTTPURLResponse else { throw BotEventsError.notHTTP }
         switch http.statusCode {
         case 200..<300:

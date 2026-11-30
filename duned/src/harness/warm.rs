@@ -1,0 +1,437 @@
+//! The warm child **and its live session**: one ACP process per bot, kept between turns.
+//!
+//! A turn used to spawn a driver, `initialize` it, run `session/new`, prompt, and kill it — every
+//! time. Two of those are the expensive part, and they are expensive in different ways:
+//!
+//! * **the process** — `opencode` boots in a fraction of a second, so a warm process on its own
+//!   saves little;
+//! * **the session** — `session/new` re-establishes the provider conversation, so the model's prompt
+//!   cache is cold and the whole context is sent again. A fresh session every message is why the
+//!   second message costs what the first did.
+//!
+//! So what is parked here is the child **with its live session**: the next turn sends its prompt on
+//! the same ACP session id, with the same MCP host and bearer the session was created with (ACP has
+//! no "update the tools" call, so a reused session can only ever talk to the server it was born
+//! with). The per-turn authority — attachments, model, grant issue time — is refreshed on that
+//! bearer each turn (`TokenStore::renew`).
+//!
+//! Three rules make it safe:
+//!
+//! * **One bot, one child, one session.** The key is the bot id; the driver id is checked on the way
+//!   out. A child carries a session table, a workspace and an environment, and one bot's child must
+//!   never answer another's turn.
+//! * **A dead child is not reused.** `AcpClient::is_closed` is the reader's own verdict (EOF on the
+//!   pipe). A child that died is dropped here and the next turn spawns fresh — the same "the next
+//!   send respawns" the cold path always had.
+//! * **Nothing is kept for ever.** An entry expires `DUNE_HARNESS_WARM_IDLE` seconds after its last
+//!   turn (default [`DEFAULT_IDLE`]); a sweeper closes expired children even if the bot is never
+//!   spoken to again, and `0` disables pooling entirely.
+//!
+//! A session is only reused when it belongs to the **same conversation** the turn is speaking in: a
+//! `/conversation/reset` starts a new conversation id, so the old session is not offered and the turn
+//! opens a new one. A turn that failed, was cancelled, or whose child closed never parks anything.
+//!
+//! The saving is reported per turn by the harness's own timing line (`child=cold|warm`,
+//! `session_reuse=`, `spawn_ms`, `initialize_ms`, `session_new_ms`, `prompt_bytes`,
+//! `first_token_ms`).
+
+use super::acp::{self, AcpClient};
+use super::mcp_host::McpHost;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// How long an idle child is kept, in seconds, unless `DUNE_HARNESS_WARM_IDLE` says otherwise.
+///
+/// Long enough to cover the pause between two messages in a conversation (a person reading the
+/// answer, then typing), short enough that a host with many quiet bots is not paying for a model
+/// process per bot all night.
+pub const DEFAULT_IDLE: Duration = Duration::from_secs(60);
+
+/// A live ACP session, in a live child, with the MCP host and bearer it was created with.
+///
+/// The three go together: the session's `mcpServers` entry names this URL and this bearer, and ACP
+/// cannot change either afterwards. Keeping the session therefore means keeping the host serving and
+/// the token live, which is why they are one value rather than three fields a caller could split.
+pub struct SessionLink {
+    pub host: Arc<McpHost>,
+    pub token: String,
+    pub session: String,
+    /// The conversation the session is speaking in (`harness-<bot>`, or `conversation-<token>` after
+    /// a reset). A turn only reuses a link whose conversation is its own.
+    pub conversation: String,
+}
+
+/// One live child, parked between turns.
+pub struct Warm {
+    pub client: Arc<AcpClient>,
+    /// What the child negotiated. Reused with the child: `initialize` is a property of the process,
+    /// so asking a live one again would be the very round trip this pool exists to save.
+    pub initialized: acp::InitializeResult,
+    pub driver: String,
+    pub bot: String,
+    /// The session this child is holding open, when one is. `None` means "the child is warm, the
+    /// session is not": the next turn opens a session on it and links that one instead.
+    pub link: Option<SessionLink>,
+    since: Instant,
+}
+
+impl Warm {
+    pub fn new(
+        bot: impl Into<String>,
+        driver: impl Into<String>,
+        client: Arc<AcpClient>,
+        initialized: acp::InitializeResult,
+    ) -> Self {
+        Self {
+            client,
+            initialized,
+            driver: driver.into(),
+            bot: bot.into(),
+            link: None,
+            since: Instant::now(),
+        }
+    }
+
+    /// Attach the session this child now holds open (or replace an older one).
+    pub fn holding(mut self, link: SessionLink) -> Self {
+        self.link = Some(link);
+        self
+    }
+
+    fn idle_for(&self) -> Duration {
+        self.since.elapsed()
+    }
+
+    /// End everything this entry owns: the child (kill ladder) and the MCP host behind its session.
+    /// The token is revoked here too — nothing else can reach this link once the entry is gone.
+    pub async fn close(&self) {
+        if let Some(link) = self.link.as_ref() {
+            link.host.store().revoke(&link.token);
+            link.host.stop();
+        }
+        let _ = self.client.close().await;
+    }
+}
+
+/// The shared state. `Pool` is a handle to it, so the sweeper can own the same state the turns use
+/// without borrowing the handle that was used to start it.
+struct Inner {
+    idle: Duration,
+    entries: Mutex<HashMap<String, Warm>>,
+    /// Set once the sweeper was started, so however many turns race to park a child first, exactly
+    /// one sweeper runs.
+    sweeper: Mutex<bool>,
+}
+
+impl Inner {
+    fn lock<T>(guard: Result<T, std::sync::PoisonError<T>>) -> T {
+        // A poisoned lock is a panic in another publisher. A parked child is not worth aborting the
+        // process for; the entries are taken back and the pool carries on.
+        guard.unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn enabled(&self) -> bool {
+        !self.idle.is_zero()
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        Self::lock(self.entries.lock()).len()
+    }
+
+    fn take(&self, bot: &str, driver: &str) -> Option<Warm> {
+        if !self.enabled() {
+            return None;
+        }
+        let warm = Self::lock(self.entries.lock()).remove(bot)?;
+        let usable = warm.bot == bot
+            && warm.driver == driver
+            && !warm.client.is_closed()
+            && warm.idle_for() < self.idle;
+        if usable {
+            return Some(warm);
+        }
+        // Nobody is waiting on it: closing is the honest way to end it, and dropping the last `Arc`
+        // after that is what kills the process (the child is spawned with `kill_on_drop`).
+        tokio::spawn(async move {
+            warm.close().await;
+        });
+        None
+    }
+
+    fn put(&self, warm: Warm) -> bool {
+        if !self.enabled() || warm.client.is_closed() {
+            return false;
+        }
+        // A replaced entry still owns a child: close it rather than leak it.
+        let previous = Self::lock(self.entries.lock()).insert(warm.bot.clone(), warm);
+        if let Some(previous) = previous {
+            tokio::spawn(async move {
+                previous.close().await;
+            });
+        }
+        true
+    }
+
+    async fn sweep(&self) -> usize {
+        let expired: Vec<Warm> = {
+            let mut entries = Self::lock(self.entries.lock());
+            let due: Vec<String> = entries
+                .iter()
+                .filter(|(_, warm)| warm.idle_for() >= self.idle)
+                .map(|(bot, _)| bot.clone())
+                .collect();
+            due.into_iter().filter_map(|bot| entries.remove(&bot)).collect()
+        };
+        let count = expired.len();
+        for warm in expired {
+            warm.close().await;
+        }
+        count
+    }
+}
+
+/// The pool. Process-global (`shared`), because a turn is spawned as a task and nothing owns the
+/// pool across turns; one instance per process is also what "one child per bot" means.
+pub struct Pool {
+    inner: Arc<Inner>,
+}
+
+impl Pool {
+    pub fn with_idle(idle: Duration) -> Self {
+        Self {
+            inner: Arc::new(Inner {
+                idle,
+                entries: Mutex::new(HashMap::new()),
+                sweeper: Mutex::new(false),
+            }),
+        }
+    }
+
+    /// The process-wide pool, configured from `DUNE_HARNESS_WARM_IDLE` once.
+    pub fn shared() -> &'static Pool {
+        static POOL: std::sync::OnceLock<Pool> = std::sync::OnceLock::new();
+        POOL.get_or_init(|| Pool::with_idle(idle_window()))
+    }
+
+    /// Whether children are pooled at all. `DUNE_HARNESS_WARM_IDLE=0` turns the whole thing off,
+    /// which is also how a test proves the cold path still works.
+    #[cfg(test)]
+    pub fn enabled(&self) -> bool {
+        self.inner.enabled()
+    }
+
+    #[cfg(test)]
+    pub fn len(&self) -> usize {
+        self.inner.len()
+    }
+
+    #[cfg(test)]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// Claim this bot's warm child, if there is a usable one.
+    ///
+    /// `None` means "spawn": either nothing was parked, the parked child speaks another driver, its
+    /// pipe has closed, or its idle window is over. A rejected child is closed here, so it cannot be
+    /// claimed twice and cannot outlive its window.
+    pub fn take(&self, bot: &str, driver: &str) -> Option<Warm> {
+        self.inner.take(bot, driver)
+    }
+
+    /// Park a child for the next turn. `false` means it was not kept — pooling is off, or the child
+    /// is already dead — and the caller must close it.
+    pub fn put(&self, warm: Warm) -> bool {
+        let kept = self.inner.put(warm);
+        if kept {
+            self.ensure_sweeper();
+        }
+        kept
+    }
+
+    /// Start the sweeper, once. It runs for the life of the process and costs a map walk per tick.
+    fn ensure_sweeper(&self) {
+        let mut started = Inner::lock(self.inner.sweeper.lock());
+        if *started {
+            return;
+        }
+        *started = true;
+        let inner = Arc::clone(&self.inner);
+        tokio::spawn(async move {
+            // A short window is swept often so a test — and a person — sees the child go; a long one
+            // does not need to be walked more than once a second.
+            let tick = inner.idle.min(Duration::from_secs(1)).max(Duration::from_millis(50));
+            loop {
+                tokio::time::sleep(tick).await;
+                let closed = inner.sweep().await;
+                if closed > 0 {
+                    eprintln!(
+                        "duned harness: closed {closed} warm child(ren) idle past {}s",
+                        inner.idle.as_secs()
+                    );
+                }
+            }
+        });
+    }
+}
+
+/// `DUNE_HARNESS_WARM_IDLE`, in seconds. Unset is [`DEFAULT_IDLE`]; `0` disables pooling.
+fn idle_window() -> Duration {
+    std::env::var("DUNE_HARNESS_WARM_IDLE")
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .map(Duration::from_secs)
+        .unwrap_or(DEFAULT_IDLE)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::mcp_host::{Grant, TokenStore};
+    use super::*;
+    use tokio::io::AsyncReadExt;
+
+    /// One `AcpClient` over an in-memory duplex: a real client, no child process. The far end is
+    /// returned so a test can keep the pipe open or drop it (which is how "the child died" is
+    /// staged).
+    fn acp_pair() -> (Arc<AcpClient>, tokio::io::DuplexStream) {
+        let (ours, theirs) = tokio::io::duplex(4096);
+        // `from_parts(writer, reader)`: the client writes to its stdin and reads its stdout.
+        let (reader, writer) = tokio::io::split(ours);
+        (Arc::new(AcpClient::from_parts(writer, reader)), theirs)
+    }
+
+    /// Drain the child's side so the writer's frames go somewhere and the pipe stays open.
+    fn keep_open(theirs: tokio::io::DuplexStream) -> tokio::task::JoinHandle<()> {
+        tokio::spawn(async move {
+            let mut theirs = theirs;
+            let mut buf = vec![0u8; 1024];
+            loop {
+                match theirs.read(&mut buf).await {
+                    Ok(0) | Err(_) => return,
+                    Ok(_) => {}
+                }
+            }
+        })
+    }
+
+    fn grant(bot: &str) -> Grant {
+        Grant {
+            bot_id: bot.into(),
+            driver_id: "opencode".into(),
+            model: None,
+            workspace: std::path::PathBuf::from("/tmp"),
+            harness_home: std::path::PathBuf::from("/tmp"),
+            issued: Instant::now(),
+            attachments: Vec::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_parked_child_is_handed_back_to_the_same_bot_and_its_driver() {
+        let pool = Pool::with_idle(Duration::from_secs(30));
+        let (client, theirs) = acp_pair();
+        let _child = keep_open(theirs);
+        assert!(pool.put(Warm::new("aria", "opencode", Arc::clone(&client), Default::default())));
+        assert_eq!(pool.len(), 1);
+
+        // Another bot's turn is never handed this child, and a refused take leaves it parked.
+        assert!(pool.take("bruno", "opencode").is_none(), "not this bot's child");
+        assert_eq!(pool.len(), 1);
+
+        let warm = pool.take("aria", "opencode").expect("the parked child");
+        assert!(Arc::ptr_eq(&warm.client, &client), "the same live process, not a new one");
+        assert!(pool.is_empty(), "a take removes it: no two turns share one child");
+    }
+
+    #[tokio::test]
+    async fn a_live_session_travels_with_the_child_and_names_its_conversation() {
+        let pool = Pool::with_idle(Duration::from_secs(30));
+        let (client, theirs) = acp_pair();
+        let _child = keep_open(theirs);
+        let host = Arc::new(McpHost::start().await.expect("loopback bind"));
+        let token = host.store().issue_value(grant("aria"));
+        pool.put(
+            Warm::new("aria", "opencode", client, Default::default()).holding(SessionLink {
+                host: Arc::clone(&host),
+                token: token.clone(),
+                session: "sess-live".into(),
+                conversation: "harness-aria".into(),
+            }),
+        );
+        let warm = pool.take("aria", "opencode").expect("parked");
+        let link = warm.link.as_ref().expect("the session came back with the child");
+        assert_eq!(link.session, "sess-live");
+        assert_eq!(link.conversation, "harness-aria");
+        assert!(Arc::ptr_eq(&link.host, &host), "the host the session names is still serving");
+        assert!(link.host.store().knows(&token), "and its bearer is still live");
+        // Renewing the grant keeps the bearer: that is what lets a live session stay valid per turn.
+        assert!(link.host.store().renew(&token, grant("aria")));
+        assert!(link.host.store().knows(&token));
+        assert!(!link.host.store().renew("never-issued", grant("aria")));
+        drop(TokenStore::new());
+    }
+
+    #[tokio::test]
+    async fn a_child_whose_pipe_closed_is_not_reused() {
+        let pool = Pool::with_idle(Duration::from_secs(30));
+        let (client, theirs) = acp_pair();
+        let child = keep_open(theirs);
+        pool.put(Warm::new("aria", "opencode", Arc::clone(&client), Default::default()));
+        // The child dies between turns: EOF on the pipe, which is what `is_closed` reports.
+        child.abort();
+        let mut closed = false;
+        for _ in 0..200 {
+            if client.is_closed() {
+                closed = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(closed, "the reader noticed the closed pipe");
+        assert!(pool.take("aria", "opencode").is_none(), "a dead child is respawned, not reused");
+        assert!(pool.is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_entry_past_its_idle_window_is_closed_and_not_handed_out() {
+        let pool = Pool::with_idle(Duration::from_millis(20));
+        let (client, theirs) = acp_pair();
+        let _child = keep_open(theirs);
+        pool.put(Warm::new("aria", "opencode", Arc::clone(&client), Default::default()));
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        assert!(pool.take("aria", "opencode").is_none(), "the window is the promise");
+
+        // The sweeper is the other half of that promise: it ends the child even if nobody asks.
+        let (second, theirs2) = acp_pair();
+        let _child2 = keep_open(theirs2);
+        pool.put(Warm::new("bruno", "opencode", Arc::clone(&second), Default::default()));
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        assert!(pool.is_empty(), "the sweeper closed it without a request arriving");
+    }
+
+    #[tokio::test]
+    async fn a_driver_that_changed_under_the_bot_gets_a_fresh_child() {
+        let pool = Pool::with_idle(Duration::from_secs(30));
+        let (client, theirs) = acp_pair();
+        let _child = keep_open(theirs);
+        pool.put(Warm::new("aria", "opencode", Arc::clone(&client), Default::default()));
+        assert!(
+            pool.take("aria", "codex").is_none(),
+            "a binding edited between turns must not be answered by the old driver's process"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_idle_window_of_zero_disables_pooling() {
+        let pool = Pool::with_idle(Duration::ZERO);
+        assert!(!pool.enabled());
+        let (client, theirs) = acp_pair();
+        let _child = keep_open(theirs);
+        // `put` refuses, so the caller closes the child instead of parking it.
+        assert!(!pool.put(Warm::new("aria", "opencode", client, Default::default())));
+        assert!(pool.is_empty());
+        assert!(pool.take("aria", "opencode").is_none());
+    }
+}

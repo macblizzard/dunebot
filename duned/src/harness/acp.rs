@@ -767,6 +767,42 @@ impl AcpClient {
         self.send(json!({"jsonrpc": "2.0", "id": id, "result": {"outcome": outcome}}))
     }
 
+    /// Close the connection **without consuming the handle**, so an owner that holds it behind an
+    /// `Arc` can still end it: a warm child returned to the pool, or one evicted when its idle
+    /// window runs out.
+    ///
+    /// Same exit line as [`Self::shutdown`] — the child's stdin is closed, then SIGTERM, 5 s,
+    /// SIGKILL — except that the queue cannot be dropped from `&self`, so the writer is aborted
+    /// (aborting drops the pipe) instead of being given [`WRITER_DRAIN`]. That is the right trade
+    /// for a child nobody is waiting on any more. Idempotent, and safe on the in-memory transport
+    /// the unit tests use, where there is no child to signal.
+    pub async fn close(&self) -> Result<(), AcpError> {
+        self.closed.store(true, Ordering::SeqCst);
+        self.writer.abort();
+        let child = self.child.lock().unwrap().take();
+        match child {
+            Some(mut child) => {
+                #[cfg(unix)]
+                if let Some(pid) = child.id() {
+                    // SIGTERM asks; SIGKILL below is the answer when asking is ignored.
+                    unsafe {
+                        libc::kill(pid as libc::pid_t, libc::SIGTERM);
+                    }
+                }
+                if tokio::time::timeout(SHUTDOWN_GRACE, child.wait()).await.is_err() {
+                    let _ = child.start_kill();
+                    let _ = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;
+                }
+            }
+            // In-memory transport: nothing to signal; the reader ends with the writer.
+            None => {}
+        }
+        // The reader is reading a pipe that is now closed (or a duplex whose far end is gone); it
+        // ends on EOF by itself, and aborting it here is the belt to that braces.
+        self.reader.abort();
+        Ok(())
+    }
+
     /// SIGTERM, grace, SIGKILL. Closing stdin first is what makes the graceful path actually
     /// graceful: most CLIs exit on EOF without needing the signal at all.
     pub async fn shutdown(self) -> Result<(), AcpError> {

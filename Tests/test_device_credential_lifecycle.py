@@ -223,11 +223,14 @@ class EventsStreamConsumedIncrementally(unittest.TestCase):
         self.assertIn("the turn is still working", quiet)
         self.assertIn("no socket fallback", quiet)
         # And the model's own stall handler measures the events route for a harness bot, not the
-        # socket — the line "no socket event for 52s" over an HTTP stream was the false report.
+        # socket — the line "no socket event for 52s" over an HTTP stream was the false report. It
+        # does **not** re-dial from that clock any more: a quiet harness stream is normal, and the
+        # re-dial it used to do is what lost a running turn's frames.
         silence = block(MODEL, "func noteWireSilence() async {", "// MARK: Sessions")
-        harness = "if let bot = selectedBotID, harnessOwns(bot), let events = botEvents {"
+        harness = "if let bot = selectedBotID, harnessOwns(bot), botEvents != nil {"
         self.assertIn(harness, silence)
-        self.assertIn("no socket fallback", silence)
+        self.assertNotIn("await events.redial()", silence,
+                         "quiet is not dead: only a missing heartbeat re-dials the stream")
         self.assertLess(silence.index(harness), silence.index("if !silenceReported {"),
                         "a harness bot never reaches the socket's silence line")
 

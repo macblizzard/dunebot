@@ -239,6 +239,7 @@ def attachment_paths(text):
 def handle_prompt(message_id, params, state):
     session_id = params.get("sessionId")
     text = prompt_text(params)
+    state["prompts"] = state.get("prompts", 0) + 1
 
     # The thought-leak scenarios. A driver interleaves its reasoning with its answer and its tool
     # calls, and the gateway must keep them apart: neither mode sends anything but
@@ -285,6 +286,13 @@ def handle_prompt(message_id, params, state):
     # What actually arrived, so a test can prove the blocks reached the session/prompt frame:
     # the types in order, and for a picture its mime and the base64 length (never the data).
     chunk(session_id, "blocks: " + prompt_kinds(params))
+    # How many `session/new` calls this child has seen, and how many prompts it has answered. A test
+    # reads this to prove "the gateway kept its session" (new#1, prompt#2) rather than guessing from
+    # a timer: a second `session/new` is the thing that must not happen between two turns.
+    chunk(
+        session_id,
+        "session: new#%d prompt#%d" % (state.get("news", 0), state.get("prompts", 0)),
+    )
     for block in params.get("prompt") or []:
         if block.get("type") == "image":
             chunk(
@@ -459,6 +467,7 @@ def main():
             )
         elif method == "session/new":
             params = message.get("params") or {}
+            state["news"] = state.get("news", 0) + 1
             state["mcp"] = params.get("mcpServers") or []
             state["cwd"] = params.get("cwd")
             state["session"] = "fake-session-1"

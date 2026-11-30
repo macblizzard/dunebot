@@ -96,6 +96,12 @@ impl Drop for Server {
 
 /// Boot the real daemon and wait for its READY line.
 fn serve(tag: &str, mode: &str) -> (Server, PathBuf) {
+    serve_with(tag, mode, &[])
+}
+
+/// The same, with extra environment: the heartbeat interval and the warm-child idle window are both
+/// knobs a test sets so it does not have to wait ten seconds for a comment or a minute for a sweep.
+fn serve_with(tag: &str, mode: &str, extra: &[(&str, &str)]) -> (Server, PathBuf) {
     let home = scratch(tag);
     let shim = home.join("shim");
     if !fake_opencode(&shim) {
@@ -104,7 +110,8 @@ fn serve(tag: &str, mode: &str) -> (Server, PathBuf) {
     std::fs::create_dir_all(home.join("engine")).expect("engine home");
     let port = free_port();
     let browser_port = free_port();
-    let child = Command::new(env!("CARGO_BIN_EXE_duned"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_duned"));
+    command
         .env_clear()
         .env("HOME", &home)
         .env("DUNE_HOME", &home)
@@ -119,9 +126,15 @@ fn serve(tag: &str, mode: &str) -> (Server, PathBuf) {
         .env("FAKE_ACP_MODE", mode)
         .env("PATH", path_with(&shim))
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("spawn duned serve");
+        // The daemon's own log, per turn: the timing line and the warm-child lines are read back by
+        // the tests that assert them. `eprintln!` is this daemon's log, so stderr is the log.
+        .stderr(Stdio::from(
+            std::fs::File::create(home.join("duned.log")).expect("duned log"),
+        ));
+    for (key, value) in extra {
+        command.env(key, value);
+    }
+    let child = command.spawn().expect("spawn duned serve");
 
     // `local.token` is written before the listener binds, so the token existing is *not* the same
     // fact as the server answering. Wait for the socket to accept, and say so plainly if the child
@@ -212,13 +225,22 @@ struct Sse(String, Value);
 /// Spawned reader task: lines from the socket arrive on the channel the test polls with a timeout,
 /// so a stream that never delivers fails the test instead of hanging it.
 fn open_stream(port: u16, bot: &str, token: &str) -> Receiver<Sse> {
+    open_stream_from(port, bot, token, None)
+}
+
+/// The same, resuming from a `Last-Event-ID` — what the apps send on the dial after a stream ends.
+fn open_stream_from(port: u16, bot: &str, token: &str, last_event_id: Option<&str>) -> Receiver<Sse> {
     use std::io::Write as _;
     let mut socket = std::net::TcpStream::connect(("127.0.0.1", port)).expect("sse connect");
     socket
         .set_read_timeout(Some(TIMEOUT))
         .expect("read timeout");
+    let resume = match last_event_id {
+        Some(id) => format!("Last-Event-ID: {id}\r\n"),
+        None => String::new(),
+    };
     let request_line = format!(
-        "GET /v1/bots/{bot}/events HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\nAccept: text/event-stream\r\n\r\n"
+        "GET /v1/bots/{bot}/events HTTP/1.1\r\nHost: 127.0.0.1\r\nAuthorization: Bearer {token}\r\n{resume}Accept: text/event-stream\r\n\r\n"
     );
     socket.write_all(request_line.as_bytes()).expect("sse request");
 
@@ -226,6 +248,7 @@ fn open_stream(port: u16, bot: &str, token: &str) -> Receiver<Sse> {
     std::thread::spawn(move || {
         let mut reader = BufReader::new(socket);
         let mut event_name = String::new();
+        let mut frame_id: Option<String> = None;
         let mut data = String::new();
         loop {
             let mut line = String::new();
@@ -237,17 +260,33 @@ fn open_stream(port: u16, bot: &str, token: &str) -> Receiver<Sse> {
             let line = line.trim_end_matches(['\r', '\n']);
             if line.is_empty() {
                 if !event_name.is_empty() {
-                    let value = serde_json::from_str(&data).unwrap_or(Value::Null);
+                    let mut value = serde_json::from_str(&data).unwrap_or(Value::Null);
+                    // The frame's `id:` rides inside the payload as `__id`, so a test can assert the
+                    // numbering and feed the value straight back as `Last-Event-ID`.
+                    if let Some(id) = frame_id.as_deref() {
+                        value["__id"] = Value::String(id.to_string());
+                    }
                     if tx.send(Sse(event_name.clone(), value)).is_err() {
                         return;
                     }
                 }
                 event_name.clear();
+                frame_id = None;
                 data.clear();
+                continue;
+            }
+            // A comment line is the heartbeat: it is not a frame, and the whole point of it is that
+            // it arrives as bytes. Surfaced as `:comment` so a test can prove it came.
+            if line.starts_with(':') {
+                if tx.send(Sse(":comment".to_string(), Value::Null)).is_err() {
+                    return;
+                }
                 continue;
             }
             if let Some(name) = line.strip_prefix("event: ") {
                 event_name = name.to_string();
+            } else if let Some(id) = line.strip_prefix("id: ") {
+                frame_id = Some(id.to_string());
             } else if let Some(payload) = line.strip_prefix("data: ") {
                 data.push_str(payload);
             }
@@ -468,8 +507,16 @@ fn a_dead_harness_reports_an_error_and_the_next_send_respawns() {
         "the words spoken before the death were kept: {assistant}"
     );
 
-    // The bot is idle again: the next send respawns a fresh child and completes.
-    let rx2 = open_stream(server.addr, "aria", &server.token);
+    // The bot is idle again: the next send respawns a fresh child and completes. The stream is
+    // resumed from the last frame this client saw, exactly as an app's reconnect is — a *fresh*
+    // stream with no id would be handed the turn that just ended (the ring's late-arrival window),
+    // which is not what this test is about.
+    let last_id = seen
+        .last()
+        .and_then(|(_, data)| data["__id"].as_str())
+        .expect("the turn's frames are numbered")
+        .to_string();
+    let rx2 = open_stream_from(server.addr, "aria", &server.token, Some(&last_id));
     let (status, accepted) = request(
         server.addr,
         "POST",
@@ -478,8 +525,8 @@ fn a_dead_harness_reports_an_error_and_the_next_send_respawns() {
         Some(&serde_json::json!({"text": "try again"})),
     );
     assert_eq!(status, 200, "{accepted}");
-    let (seen, done) = wait_turn_done(&rx2);
-    let names: Vec<&str> = seen.iter().map(|(name, _)| name.as_str()).collect();
+    let (after, done) = wait_turn_done(&rx2);
+    let names: Vec<&str> = after.iter().map(|(name, _)| name.as_str()).collect();
     assert!(names.contains(&"message.done"), "the respawned child finished: {names:?}");
     assert_eq!(done["stop_reason"], "end_turn", "{done}");
 }
@@ -928,4 +975,256 @@ fn the_conversation_capabilities_work_against_a_real_turn() {
     assert_eq!(archived["archived"][0]["title"], "Plan talk");
     assert!(archived["archived"][0]["first_at"].as_f64().is_some());
     assert!(archived["archived"][0]["last_at"].as_f64().is_some());
+}
+
+// ---------------------------------------------------------------------------------------------
+// Latency: a late subscriber, a resume by id, a heartbeat, and the warm child it all rides on
+// ---------------------------------------------------------------------------------------------
+
+/// Read the daemon's own log (its stderr), waiting for a line that matches.
+fn wait_for_log(home: &Path, needle: &str, within: Duration) -> String {
+    let path = home.join("duned.log");
+    let deadline = std::time::Instant::now() + within;
+    loop {
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        if let Some(line) = text.lines().find(|line| line.contains(needle)) {
+            return line.to_string();
+        }
+        if std::time::Instant::now() > deadline {
+            panic!("no log line containing {needle:?} within {within:?}; log was:\n{text}");
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Every `duned turn …` line the daemon has written so far.
+fn turn_lines(home: &Path) -> Vec<String> {
+    std::fs::read_to_string(home.join("duned.log"))
+        .unwrap_or_default()
+        .lines()
+        .filter(|line| line.starts_with("duned turn "))
+        .map(str::to_string)
+        .collect()
+}
+
+/// A field out of a `key=value` log line.
+fn field(line: &str, key: &str) -> String {
+    line.split_whitespace()
+        .find_map(|part| part.strip_prefix(&format!("{key}=")))
+        .unwrap_or_default()
+        .to_string()
+}
+
+/// The app's 15-second dial, in one test: the turn is sent **before** any stream exists, and the
+/// subscriber that arrives mid-turn still gets it — `message.start` and every delta that was
+/// published with nobody attached — then the live frames. Before the ring, those frames were dropped
+/// and the app waited on nothing at all.
+///
+/// The child hangs after its first chunk (`FAKE_ACP_MODE=hang`), so "mid-turn" is a fact of the test
+/// rather than a race: the turn cannot end before the late subscriber has attached.
+#[test]
+fn a_subscriber_that_arrives_mid_turn_is_handed_the_turn_it_missed() {
+    let (server, home) = serve("replay-mid", "hang");
+    let server = server;
+    write_binding(&home, "aria", r#"{"harness":"opencode"}"#);
+
+    // No stream yet: this is the client whose dial takes seconds.
+    let (status, accepted) = request(
+        server.addr,
+        "POST",
+        "/v1/bots/aria/messages",
+        &server.token,
+        Some(&serde_json::json!({"text": "late"})),
+    );
+    assert_eq!(status, 200, "{accepted}");
+    let turn_id = accepted["turn_id"].as_str().expect("turn_id").to_string();
+    // Let the turn run into the daemon's ring with nobody listening.
+    std::thread::sleep(Duration::from_millis(400));
+
+    let rx = open_stream(server.addr, "aria", &server.token);
+    // The replayed `message.start` and the delta are already on the wire; end the turn so the
+    // stream terminates and the assertion below has a stable set of frames.
+    let (status, cancelled) = request(
+        server.addr,
+        "POST",
+        &format!("/v1/bots/aria/messages/{turn_id}/cancel"),
+        &server.token,
+        None,
+    );
+    assert_eq!(status, 200, "{cancelled}");
+    let seen = drain_until(&rx, "turn.idle");
+    let names: Vec<&str> = seen.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names.first(), Some(&"message.start"), "the turn is replayed from its start: {names:?}");
+    assert!(names.contains(&"message.delta"), "and the deltas it missed: {names:?}");
+    let start = seen.first().expect("a frame").1.clone();
+    assert_eq!(start["turn_id"], turn_id, "the replayed start names the running turn: {start}");
+    assert!(
+        seen.iter().any(|(name, data)| name == "message.done" && data["turn_id"] == turn_id),
+        "the turn ends on the stream it was replayed into: {names:?}"
+    );
+    // Every frame is numbered, and the numbers are dense from 1 — that is what `Last-Event-ID` is.
+    let ids: Vec<u64> = seen
+        .iter()
+        .filter_map(|(_, data)| data["__id"].as_str().and_then(|id| id.parse().ok()))
+        .collect();
+    assert_eq!(ids.len(), seen.len(), "every frame carries an id: {names:?}");
+    assert_eq!(ids.first(), Some(&1), "the replay starts at the turn's first frame");
+    for pair in ids.windows(2) {
+        assert_eq!(pair[1], pair[0] + 1, "ids are dense and in order: {ids:?}");
+    }
+}
+
+/// A stream that ends mid-turn is resumed, not restarted: `Last-Event-ID` says where the client
+/// stopped, and the dial delivers everything after it — no second `message.start`, no gap.
+#[test]
+fn a_reconnect_resumes_from_last_event_id() {
+    let (server, home) = serve("replay-resume", "turn");
+    let server = server;
+    write_binding(&home, "aria", r#"{"harness":"opencode"}"#);
+
+    let rx = open_stream(server.addr, "aria", &server.token);
+    let (status, _) = request(
+        server.addr,
+        "POST",
+        "/v1/bots/aria/messages",
+        &server.token,
+        Some(&serde_json::json!({"text": "split"})),
+    );
+    assert_eq!(status, 200);
+
+    // Read until the first delta, then drop the socket — the stream "closed" mid-turn.
+    let mut last_id = String::new();
+    let mut first_start = -1i64;
+    loop {
+        let event = rx.recv_timeout(Duration::from_secs(30)).expect("a frame");
+        if event.0 == "message.start" && first_start < 0 {
+            first_start = event.1["__id"].as_str().and_then(|id| id.parse().ok()).unwrap_or(-1);
+        }
+        if let Some(id) = event.1["__id"].as_str() {
+            last_id = id.to_string();
+        }
+        if event.0 == "message.delta" {
+            break;
+        }
+    }
+    let resumed_at: u64 = last_id.parse().expect("an id to resume from");
+    assert!(first_start == 1, "the turn started at id 1, saw {first_start}");
+
+    let rx2 = open_stream_from(server.addr, "aria", &server.token, Some(&last_id));
+    let seen = drain_until(&rx2, "turn.idle");
+    let names: Vec<&str> = seen.iter().map(|(name, _)| name.as_str()).collect();
+    assert!(
+        !names.contains(&"message.start"),
+        "a resume must not replay the frames the client already has: {names:?}"
+    );
+    assert!(names.contains(&"message.done"), "and it must carry the rest of the turn: {names:?}");
+    let first = seen
+        .first()
+        .and_then(|(_, data)| data["__id"].as_str())
+        .and_then(|id| id.parse::<u64>().ok())
+        .expect("an id on the first resumed frame");
+    assert_eq!(first, resumed_at + 1, "the resume picks up exactly after the last id seen");
+}
+
+/// An idle stream says it is alive: a comment line arrives on the heartbeat interval, so a client
+/// can tell "quiet" from "dead" without re-dialling.
+#[test]
+fn an_idle_stream_carries_a_heartbeat_comment() {
+    // One second instead of ten: the contract is the same, the test does not wait for it.
+    let (server, home) = serve_with("heartbeat", "turn", &[("DUNE_EVENTS_HEARTBEAT", "1")]);
+    let server = server;
+    write_binding(&home, "aria", r#"{"harness":"opencode"}"#);
+
+    let rx = open_stream(server.addr, "aria", &server.token);
+    // Nothing published, nothing running: the only thing on the stream is the heartbeat. Two of
+    // them, so this is a repeating comment and not a one-off from the first flush.
+    for n in 0..2 {
+        loop {
+            match rx.recv_timeout(Duration::from_secs(6)) {
+                Ok(event) if event.0 == ":comment" => break,
+                Ok(_) => continue,
+                Err(error) => panic!("idle stream carried no heartbeat #{n}: {error}"),
+            }
+        }
+    }
+}
+
+/// The second message to a bot does not pay for the first message's session: the child stays, the
+/// session stays, and the next prompt goes to the one that is open. The fake child reports how many
+/// `session/new` calls it has seen, so this is not inferred from a timer — `new#1 prompt#2` is the
+/// same session answering twice.
+#[test]
+fn a_second_turn_reuses_the_warm_child_and_the_live_session() {
+    let (server, home) = serve("warm", "turn");
+    let server = server;
+    write_binding(&home, "aria", r#"{"harness":"opencode"}"#);
+    let rx = open_stream(server.addr, "aria", &server.token);
+
+    let (_, first) = send_and_wait(server.addr, &server.token, "first", &rx);
+    assert!(first["text"].as_str().unwrap_or_default().contains("session: new#1 prompt#1"),
+            "the first turn opened the session: {first}");
+
+    let (_, second) = send_and_wait(server.addr, &server.token, "second", &rx);
+    assert!(
+        second["text"].as_str().unwrap_or_default().contains("session: new#1 prompt#2"),
+        "the second turn prompted the session it found, and did not open another: {second}"
+    );
+
+    // The line is written when the turn ends; wait for it rather than racing the socket close.
+    wait_for_log(&home, "child=warm", Duration::from_secs(5));
+    let lines = turn_lines(&home);
+    assert_eq!(lines.len(), 2, "one line per turn: {lines:?}");
+    assert_eq!(field(&lines[0], "child"), "cold", "{}", lines[0]);
+    assert_eq!(field(&lines[1], "child"), "warm", "{}", lines[1]);
+    assert_eq!(field(&lines[1], "session_reuse"), "true", "{}", lines[1]);
+    assert_eq!(field(&lines[1], "spawn_ms"), "0", "no process was spawned: {}", lines[1]);
+    assert_eq!(field(&lines[1], "initialize_ms"), "0", "no initialize round trip: {}", lines[1]);
+    assert_eq!(field(&lines[1], "session_new_ms"), "0", "no session/new: {}", lines[1]);
+    // The prompt is only this turn's words: nothing is re-sent into a live session.
+    let bytes: usize = field(&lines[1], "prompt_bytes").parse().expect("a byte count");
+    assert!(bytes > 0 && bytes < 200, "a reuse sends this turn's words only: {}", lines[1]);
+    assert!(
+        field(&lines[1], "first_token_ms") != "-",
+        "the turn reports when the model first spoke: {}",
+        lines[1]
+    );
+}
+
+/// With pooling off, every turn is cold and every turn opens its own session — the old behaviour,
+/// kept reachable so the saving is a choice rather than a rewrite.
+#[test]
+fn pooling_off_spawns_a_child_and_a_session_for_every_turn() {
+    let (server, home) = serve_with("cold", "turn", &[("DUNE_HARNESS_WARM_IDLE", "0")]);
+    let server = server;
+    write_binding(&home, "aria", r#"{"harness":"opencode"}"#);
+    let rx = open_stream(server.addr, "aria", &server.token);
+
+    let (_, first) = send_and_wait(server.addr, &server.token, "first", &rx);
+    let (_, second) = send_and_wait(server.addr, &server.token, "second", &rx);
+    assert!(first["text"].as_str().unwrap_or_default().contains("session: new#1 prompt#1"));
+    assert!(
+        second["text"].as_str().unwrap_or_default().contains("session: new#1 prompt#1"),
+        "a fresh child means a fresh session: {second}"
+    );
+
+    let lines = turn_lines(&home);
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    for line in &lines {
+        assert_eq!(field(line, "child"), "cold", "{line}");
+        assert_eq!(field(line, "session_reuse"), "false", "{line}");
+    }
+}
+
+/// One send, then the turn it started, drained until the bot is idle again.
+fn send_and_wait(port: u16, token: &str, text: &str, rx: &Receiver<Sse>) -> (Vec<(String, Value)>, Value) {
+    let (status, accepted) = request(
+        port,
+        "POST",
+        "/v1/bots/aria/messages",
+        token,
+        Some(&serde_json::json!({ "text": text })),
+    );
+    assert_eq!(status, 200, "{accepted}");
+    let (seen, done) = wait_turn_done(rx);
+    (seen, done)
 }

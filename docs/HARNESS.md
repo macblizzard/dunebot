@@ -756,8 +756,57 @@ The stream is attributed to the conversation the app has open for the bot (`star
 because the pane is keyed by the id its `session.resume` returned while the daemon writes
 `harness-<bot>`. A reconnect re-dials with exponential backoff (0.5 s doubling, capped at 30 s,
 `BotEventsBackoff`), honouring a `retry:` hint when the daemon sends one and replaying the last
-`id:` as `Last-Event-ID`. The current route emits no ids, so the header is a promise kept for the
-day it does; what a reconnect misses is recovered from the transcript, not from the stream.
+`id:` as `Last-Event-ID`.
+
+### A late subscriber is served, not dropped
+
+Every frame is numbered (`id: N`, per bot, monotonic from 1) and every bot keeps a ring of its last
+256 frames / 1 MiB (`harness_turn::EVENT_RING_FRAMES`, `EVENT_RING_BYTES`). On connect the route
+subscribes **first** and snapshots **second**, then replays, dropping the overlap by id:
+
+| the client's `Last-Event-ID` | what it is sent |
+|---|---|
+| `N` | every buffered frame with id > N, then the live ones |
+| none, a turn is running | that turn from its `message.start`, then the live ones |
+| none, the bot is idle | live frames only — a finished turn is the transcript's job |
+
+When the requested range has already rolled out of the ring the stream says so with a
+`replay.gap` frame (`{bot, from, oldest, detail}`) and still replays what it has: a short turn that
+names its own gap, never a turn that silently starts mid-sentence. The transcript
+(`GET …/messages`) remains the durable copy for anything older than the ring.
+
+An idle stream carries a `:` comment every 10 s (`DUNE_EVENTS_HEARTBEAT` overrides it for tests), so
+a client can tell *quiet* from *dead* without re-dialling and a proxy cannot time it out. The app
+re-dials only when the comments stop for 30 s (`BotEventsClient.heartbeatTimeout`); a 20-second
+quiet turn is normal and is never re-dialled.
+
+### One stream, opened before the send
+
+`AppModel.submitTurn` awaits `BotEventsClient.ensureStream` — the stream **open**, not merely
+requested — before it POSTs. One stream per bot is kept alive while the bot is selected; a turn does
+not open, close or re-dial it. With the ring above, a stream that opens late is no longer fatal, but
+a stream that is open first is a turn that never needs replaying.
+
+Both sides log one line per turn so a slow turn can be attributed rather than guessed at:
+
+```
+duned turn bot=aria driver=opencode child=warm session_reuse=true spawn_ms=0 initialize_ms=0   session_new_ms=0 prompt_bytes=64 first_token_ms=1180 first_text_ms=1195 total_ms=2400 stop=end_turn
+turn stage bot=aria stream_open_ms=0 post_ms=18 first_delta_ms=1213
+```
+
+### The warm child and the live session
+
+A bot's ACP process — and the session open in it — is kept for `DUNE_HARNESS_WARM_IDLE` seconds
+(default 60, `0` disables pooling) after a turn. The next message to that bot prompts the **live
+session** on the same child: no spawn, no `initialize`, no `session/new`, and no re-sent context, so
+the provider's prompt cache survives. The session's MCP entry is the host and bearer it was created
+with (ACP has no "update the tools" call), so that host keeps serving and its token is *renewed* per
+turn with that turn's grant rather than re-minted.
+
+A session is only reused inside the conversation that opened it: a `/conversation/reset` starts a
+new conversation id, so the old session is not offered. A turn that failed, was cancelled, or whose
+child closed parks nothing, and the next send spawns fresh. The child is keyed by bot and checked
+against the driver — one bot's process can never answer another bot's turn.
 
 ### Answering a request
 

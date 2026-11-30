@@ -131,8 +131,9 @@ class TheHarnessSendNeverTouchesTheSocket(unittest.TestCase):
                       "the relay branch is where `prompt.submit` goes")
         self.assertNotIn("client.submit", harness_branch,
                          "a harness turn may never be written to the relay socket")
-        # The harness branch is the daemon's own route: subscribe, then POST.
-        self.assertIn("await events.start(bot: bot, session: sid)", harness_branch)
+        # The harness branch is the daemon's own route: subscribe **and wait for the stream**, then
+        # POST — a send that beats the dial is a turn whose words go out with nobody attached.
+        self.assertIn("try await events.ensureStream(bot: bot, session: sid)", harness_branch)
         self.assertIn("_ = try await events.send(bot: bot, text: text)", harness_branch)
         # And nothing upstream in the function can write a turn either.
         self.assertNotIn("client.submit", head)
@@ -196,14 +197,22 @@ class TheDeltasRenderFromTheEventsStream(unittest.TestCase):
         self.assertLess(started, posted,
                         "the composer shows a working state between send and the first delta")
 
-    def test_the_stream_is_subscribed_before_the_prompt_is_posted(self) -> None:
+    def test_the_stream_is_open_before_the_prompt_is_posted(self) -> None:
+        """Subscribing first is not enough: the dial has to have finished.
+
+        `start` only *begins* the dial. The owner's log showed a POST that landed 15 s before the
+        stream opened, and the turn's frames went out with nobody attached — so the send path waits
+        for the stream (`ensureStream`), not merely for the request to be launched.
+        """
         submit = function(
             MODEL,
             "private func submitTurn(sid: SessionID, text: String) async throws -> TurnDelivery {")
-        subscribe = submit.index("await events.start(bot: bot, session: sid)")
+        subscribe = submit.index("try await events.ensureStream(bot: bot, session: sid)")
         post = submit.index("_ = try await events.send(bot: bot, text: text)")
         self.assertLess(subscribe, post,
                         "a turn published before the stream is attached loses its first deltas")
+        self.assertNotIn("await events.start(bot: bot, session: sid)\n        harnessStreamBot", submit,
+                         "the send path must not race the dial")
 
     def test_a_turn_that_ends_clears_the_working_state_even_if_the_stream_dropped(self) -> None:
         settle = function(CLIENT, "private func settleTurnIfEnded(bot: String, generation gen: Int) async {")
@@ -228,12 +237,14 @@ class TheDeltasRenderFromTheEventsStream(unittest.TestCase):
         # And that same route is dialled with the credential, not bare: a stream without a bearer is
         # a 401 the pump used to swallow on its backoff ladder.
         self.assertIn("endpoint.credential.openStream(request)", read)
-        # The model's silence handler re-dials the stream for a harness bot before it ever reaches
-        # the socket read.
+        # The model's silence handler must **not** re-dial a harness stream: that clock counts
+        # socket frames, and a 20-second quiet turn is normal. Re-dialling there is how the app used
+        # to lose a running turn's frames — the new dial landed after they had been published.
         silence = function(MODEL, "func noteWireSilence() async {")
-        harness = "if let bot = selectedBotID, harnessOwns(bot), let events = botEvents {"
+        harness = "if let bot = selectedBotID, harnessOwns(bot), botEvents != nil {"
         self.assertIn(harness, silence)
-        self.assertIn("await events.redial()", silence)
+        self.assertNotIn("await events.redial()", silence,
+                         "quiet is not dead: the stream's heartbeat decides that")
         self.assertLess(silence.index(harness), silence.index("let read = await refreshTranscript(sid)"),
                         "a harness stall is never read back over the relay")
 
