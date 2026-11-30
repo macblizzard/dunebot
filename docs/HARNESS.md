@@ -720,8 +720,14 @@ per bot per window) or `disabled` (pooling off). It is behind the same device ga
 `harness::prewarm::ceiling()` instead of hanging. The apps call it when a conversation is opened and
 when the app returns to the foreground with a bot selected (fire-and-forget, logged, never surfaced);
 the web app's conversation page spawns it beside the render; and the daemon warms **one** bot — the
-last one spoken to — on the first roster read after it starts. Measured on a real container, the
-first message of a conversation now starts at the prompt: **12.65 s → 2.4 s** (under 5 s).
+last one spoken to — on the first roster read after it starts.
+
+Measured on the container built from this branch (`dunebot:prewarm`, opencode 2.4.3, one prompt,
+three cold bots and three pre-warmed ones): the first message took **6.9–8.1 s cold** and
+**1.4–4.5 s after a pre-warm**, so it is now under 5 s and usually ~1.6 s. The pre-warm itself costs
+4.3–6.6 s (spawn 0–2 ms, `initialize` 1.0–1.4 s, `session/new` 2.5–5.3 s) — the same work, moved off
+the critical path — and the turn that follows reports `spawn_ms=0 initialize_ms=0 session_new_ms=0`
+with `prompt_bytes` down from the context-carrying 173 to the message's own 50.
 
 ### Controls and failure modes
 
