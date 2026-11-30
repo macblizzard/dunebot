@@ -113,14 +113,14 @@ class ReadinessIsTheOnlyDecider(unittest.TestCase):
         self.assertIn(".accessibilityHidden(readiness.showsBootScreen)", source)
 
 
-class TheLaunchScreenIsStill(unittest.TestCase):
-    """The launch screen is a still picture, and costs nothing per frame.
+class TheLaunchScreenMovesOnlyItsEyes(unittest.TestCase):
+    """The launch screen is a still picture with a blinking pair of eyes, and nothing else.
 
-    It used to carry a blink (asked for 2026-11-17) — two eyelids measured from the retired 790 x 770
-    mark. The artwork is the brand's own splash and lockup now (`DunebotSplash`, `DunebotLockup`; see
-    `test_boot_mark.py`), whose eyes are in their own places, so what this class pins is the scope
-    that survived: no breathing face, no TimelineView, no repeating animation and no timer — nothing
-    per frame on the one screen that is supposed to cost nothing.
+    It carried no blink for a while: the retired 790 x 770 mark's eyelid rectangles could not be
+    placed over the brand's own artwork. The eyes are drawn *as the boot screen's own* eyes now
+    (`BootEyes`, fractions of the artwork in `BootScreen.eye`), so the blink is a lid over the ember
+    rather than a fade of the picture — and what this class pins is that it stayed that narrow: no
+    breathing face, no repeating animation, no timer, and no motion on the mark itself.
     """
 
     def test_it_draws_the_brand_artwork_and_not_a_bot_face(self) -> None:
@@ -131,12 +131,25 @@ class TheLaunchScreenIsStill(unittest.TestCase):
                          "a bot face here would claim there was a bot before the roster was read")
         self.assertNotIn("BotAvatarMotion.bodyPose", source)
 
-    def test_nothing_animates_it(self) -> None:
+    def test_the_only_animation_is_the_blink(self) -> None:
+        # Two `withAnimation` calls are the whole animation: the lid down and the lid up. A
+        # `TimelineView` would keep a frame clock alive on the launch screen, `repeatForever` would
+        # never let the eyes rest, and an implicit `.animation(...)` on the subtree would put the
+        # artwork and the wordmark in motion too.
         source = read(BOOT_SCREEN)
-        for forbidden in ("withAnimation(", "TimelineView(", ".repeatForever", ".animation(",
-                          "PhaseAnimator", "CABasicAnimation", "Task.sleep"):
+        self.assertEqual(source.count("withAnimation("), 2,
+                         "one blink is a lid down and a lid up, and nothing else animates")
+        for forbidden in ("TimelineView(", ".repeatForever", ".animation(", "CABasicAnimation",
+                          "Timer.scheduledTimer", "DispatchQueue.main.asyncAfter"):
             self.assertNotIn(forbidden, source,
-                             f"a launch screen that costs nothing per frame has no business with {forbidden}")
+                             f"the launch screen's motion is the blink alone — no {forbidden}")
+
+    def test_the_artwork_itself_never_moves(self) -> None:
+        # The blink is real because it is a lid, not because the logo is being transformed.
+        source = read(BOOT_SCREEN)
+        for forbidden in ("scaleEffect", "rotationEffect", "rotation3DEffect", ".blur(", ".offset("):
+            self.assertNotIn(forbidden, source,
+                             f"nothing on the mark may move but the eyes: {forbidden}")
 
     def test_it_fills_with_the_boot_surface(self) -> None:
         # The boot screen paints the brand's night, not a theme canvas: the launch art's own field

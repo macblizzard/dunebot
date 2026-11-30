@@ -87,6 +87,10 @@ public struct LaunchGateView<Boot: View, Content: View>: View {
             // outlive the fade — a second answer to "is the launch screen up?", which is exactly
             // what this view exists to avoid.
             boot
+                // Whether the splash is still on show, so its eyes stop blinking when it goes: the
+                // gate fades this view out rather than removing it, and a blink behind an invisible
+                // screen would loop for the life of the app.
+                .environment(\.bootScreenIsShowing, readiness.showsBootScreen)
                 .opacity(readiness.showsBootScreen ? 1 : 0)
                 .animation(.easeInOut(duration: fadeOut), value: readiness.showsBootScreen)
                 .allowsHitTesting(false)

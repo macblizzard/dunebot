@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+<!-- The mark with its two eyes blinking, for the web app's first paint only (the sign-in card).
+     It is `mark.svg` plus a stylesheet: the artwork, its colours and its baked field are identical,
+     and only the two ember ellipses move. The favicon and the rail keep `mark.svg` — a favicon that
+     blinks is a tab that never settles.
+
+     A blink is the ember closing into the night socket that is already drawn behind it: 65 ms down,
+     65 ms up, then nothing for several seconds, with one double in the cycle. The cycle is 13 s
+     (1% = 130 ms); the blinks sit at irregular points in it so the rhythm does not read as a
+     metronome. Reduce Motion stops them — the eyes stay open — because the brand's motion rule is
+     that Reduce Motion stops motion rather than shortening it. -->
+<style>
+  .eye {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: blink 13s infinite;
+  }
+  @keyframes blink {
+    0%     { transform: scaleY(1); animation-timing-function: ease-in; }
+    5.45%  { transform: scaleY(0.06); animation-timing-function: ease-out; }
+    6.05%  { transform: scaleY(1); }
+    42.45% { transform: scaleY(1); animation-timing-function: ease-in; }
+    43.0%  { transform: scaleY(0.06); animation-timing-function: ease-out; }
+    43.6%  { transform: scaleY(1); }
+    60.45% { transform: scaleY(1); animation-timing-function: ease-in; }
+    61.0%  { transform: scaleY(0.06); animation-timing-function: ease-out; }
+    61.6%  { transform: scaleY(1); }
+    64.95% { transform: scaleY(1); animation-timing-function: ease-in; }
+    65.5%  { transform: scaleY(0.06); animation-timing-function: ease-out; }
+    66.1%  { transform: scaleY(1); }
+    89.45% { transform: scaleY(1); animation-timing-function: ease-in; }
+    90.0%  { transform: scaleY(0.06); animation-timing-function: ease-out; }
+    90.6%  { transform: scaleY(1); }
+    100%   { transform: scaleY(1); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .eye { animation: none; }
+  }
+</style>
+<defs><linearGradient id="body" x1="0.25" y1="0.1" x2="0.75" y2="1"><stop offset="0" stop-color="#F8E3C0"/><stop offset="0.5" stop-color="#E3B77F"/><stop offset="1" stop-color="#B87A44"/></linearGradient><radialGradient id="ember" cx="0.4" cy="0.35" r="0.7"><stop offset="0" stop-color="#FFD9A8"/><stop offset="0.5" stop-color="#F0904A"/><stop offset="1" stop-color="#C4551F"/></radialGradient></defs><rect width="1024" height="1024" fill="#0B1020"/>
+<path d="M 150 812 C 250 706 330 566 512 474 C 624 418 706 470 764 546 C 816 614 852 722 884 812 Z" fill="url(#body)"/><ellipse cx="452" cy="586" rx="39" ry="44" fill="#0B1020"/><ellipse class="eye" cx="452" cy="586" rx="33" ry="38" fill="url(#ember)"/><ellipse cx="572" cy="586" rx="39" ry="44" fill="#0B1020"/><ellipse class="eye" cx="572" cy="586" rx="33" ry="38" fill="url(#ember)"/></svg>

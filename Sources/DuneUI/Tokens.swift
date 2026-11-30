@@ -51,6 +51,18 @@ public enum Tokens {
     public static var textPlaceholder: Color { ThemeRuntime.active.textPlaceholder }
     public static var textGroupedSecondary: Color { ThemeRuntime.active.textGroupedSecondary }
 
+    // MARK: The mark's ink
+
+    /// The brand's ember (`#E07A3F`, `--db-ember` in `docs/brand/tokens.css` / `tokens.json`): the
+    /// eyes of the mark, and the full stop after the wordmark.
+    ///
+    /// A constant rather than a palette entry, for the same reason `bootSurface` is one: the mark is
+    /// brand, not chrome, so it keeps its ember under every theme. The eyes double as the status
+    /// light wherever a bot is drawn, but that is `BotStateBadge`'s business — this is the ink the
+    /// boot screen's own eyes are drawn in, and a blink in it means nothing.
+    /// `Tests/test_boot_blink.py` pins it to `docs/brand/tokens.json`.
+    public static let ember = Color(hex: 0xE07A3F)
+
     // MARK: Accent and status
     public static var accent: Color { ThemeRuntime.active.accent }
     public static var accentHover: Color { ThemeRuntime.active.accentHover }
