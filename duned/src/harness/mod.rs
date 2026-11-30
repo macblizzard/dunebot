@@ -13,6 +13,9 @@
 //! * [`drivers`] — the driver table. One struct entry per harness; the table is data, and a test proves
 //!   a new entry needs no other code change.
 //! * [`mcp_host`] — the loopback MCP server with the per-turn token and the five host tools.
+//! * [`images`] — the attachments a turn carries: the `@image:`/`@file:` references the apps already
+//!   send (and `--attach` paths) becoming ACP image content blocks, or an honest text notice when
+//!   the agent did not negotiate images.
 //! * [`binding`] — which harness/model/persona a bot runs, and the per-bot home that isolates its login.
 //!
 //! A turn is: binding → MCP host on `127.0.0.1:0` → spawn the driver with the bot's `HOME` → ACP
@@ -23,6 +26,7 @@
 pub mod acp;
 pub mod binding;
 pub mod drivers;
+pub mod images;
 pub mod mcp_host;
 
 use crate::cli::HarnessCommand;
@@ -266,6 +270,8 @@ pub struct TurnOutcome {
 pub async fn run_turn(
     bot: &binding::BoundBot,
     prompt: &str,
+    attached: &[String],
+    engine_home: &Path,
     emit: &mut dyn FnMut(Value),
 ) -> Result<TurnOutcome, HarnessError> {
     bot.prepare()
@@ -299,7 +305,7 @@ pub async fn run_turn(
         }
     };
 
-    let result = drive(&client, bot, prompt, &host, emit).await;
+    let result = drive(&client, bot, prompt, attached, engine_home, &host, emit).await;
 
     // Order matters: `drive` drops the turn token on every exit path (including its own errors), then
     // the listener closes, then the child gets its signal. A retry arriving mid-shutdown therefore finds
@@ -314,6 +320,8 @@ async fn drive(
     client: &acp::AcpClient,
     bot: &binding::BoundBot,
     prompt: &str,
+    attached: &[String],
+    engine_home: &Path,
     host: &mcp_host::McpHost,
     emit: &mut dyn FnMut(Value),
 ) -> Result<TurnOutcome, HarnessError> {
@@ -358,6 +366,34 @@ async fn drive(
         "workspace": bot.workspace.to_string_lossy(),
     }));
 
+    // The attachments this turn carries: the references the stored message already names, plus the
+    // explicit `--attach` paths the caller added. Reference lines are host bookkeeping the model
+    // should not read twice, so they come out of the text that is sent.
+    let (cleaned, references) = images::parse_references(prompt);
+    let mut attachments = references;
+    attachments.extend(attached.iter().map(|path| images::Attachment::from_path(path)));
+    let route = images::ImageRoute::decide(
+        bot.driver.capabilities.images,
+        initialized.agent_capabilities.prompt_capabilities.image,
+    );
+    let plan = images::plan(
+        &attachments,
+        &route,
+        &engine_home.join("profiles"),
+        &bot.bot_id,
+    );
+    if !attachments.is_empty() {
+        // Which route was taken, and why — recorded on the event, never hidden in a comment.
+        emit(json!({
+            "type": "attachments",
+            "route": plan.route_name,
+            "reason": plan.route_reason,
+            "negotiatedImage": route.negotiated,
+            "tableImages": route.claimed,
+            "items": plan.items,
+        }));
+    }
+
     // One token, one bot, one turn. It is minted here — after the child exists, immediately before the
     // frame that carries it — and dropped on every exit path below.
     let grant = mcp_host::Grant {
@@ -367,6 +403,9 @@ async fn drive(
         workspace: bot.workspace.clone(),
         harness_home: bot.harness_home.clone(),
         issued: std::time::Instant::now(),
+        // Whatever resolved to a real file is readable through fs_read this turn, in base64 mode,
+        // whichever route the images took.
+        attachments: plan.granted_paths.clone(),
     };
     let token = host.store().issue(grant);
     let mcp_servers = json!([{
@@ -384,9 +423,22 @@ async fn drive(
         && (initialized.agent_capabilities.accepts_system_prompt() || bot.driver.capabilities.system_prompt);
     let system_prompt = if send_system_prompt { persona } else { None };
     let prompt_text = match (persona, send_system_prompt) {
-        (Some(persona), false) => format!("{persona}\n\n---\n\n{prompt}"),
-        _ => prompt.to_string(),
+        (Some(persona), false) => format!("{persona}\n\n---\n\n{cleaned}"),
+        _ => cleaned,
     };
+
+    // The turn's content blocks: the request text first, then the image blocks the agent
+    // negotiated, then one text block per refusal. The text fallback prepends its notice, so the
+    // agent reads the attachments it may fetch through fs_read before the request that needs them.
+    let mut blocks: Vec<Value> = Vec::new();
+    if let Some(notice) = &plan.notice {
+        blocks.push(json!({"type": "text", "text": notice}));
+    }
+    blocks.push(json!({"type": "text", "text": prompt_text}));
+    blocks.extend(plan.image_blocks.iter().cloned());
+    if !plan.refusals.is_empty() {
+        blocks.push(json!({"type": "text", "text": plan.refusals.join("\n")}));
+    }
 
     if client.is_closed() {
         return Err(HarnessError::new(
@@ -406,7 +458,7 @@ async fn drive(
     // The prompt future borrows the session id for the life of the turn; the clone is so the id can
     // still be moved into the outcome afterwards.
     let prompt_session = session_id.clone();
-    let mut prompt_future = Box::pin(client.session_prompt(&prompt_session, &prompt_text, timeout));
+    let mut prompt_future = Box::pin(client.session_prompt(&prompt_session, &blocks, timeout));
     let stop_reason = loop {
         tokio::select! {
             reply = &mut prompt_future => match reply {
@@ -488,7 +540,7 @@ async fn drive(
 
 /// `duned harness …`. Returns the process exit code, so `main` stays a one-liner and the CLI's error
 /// contract (non-zero on failure) lives in one place.
-pub async fn run_cli(dune_home: &Path, command: HarnessCommand) -> i32 {
+pub async fn run_cli(dune_home: &Path, engine_home: &Path, command: HarnessCommand) -> i32 {
     match command {
         HarnessCommand::Probe { driver, json: as_json } => match probe(&driver, dune_home).await {
             Ok(report) => {
@@ -507,7 +559,7 @@ pub async fn run_cli(dune_home: &Path, command: HarnessCommand) -> i32 {
                 1
             }
         },
-        HarnessCommand::Run { bot_id, prompt, driver } => {
+        HarnessCommand::Run { bot_id, prompt, attachments, driver } => {
             let mut bot = match binding::load(dune_home, &bot_id) {
                 Ok(bot) => bot,
                 Err(error) => {
@@ -546,7 +598,7 @@ pub async fn run_cli(dune_home: &Path, command: HarnessCommand) -> i32 {
             let mut emit = |event: Value| {
                 println!("{event}");
             };
-            match run_turn(&bot, &prompt, &mut emit).await {
+            match run_turn(&bot, &prompt, &attachments, engine_home, &mut emit).await {
                 Ok(outcome) => {
                     eprintln!(
                         "duned harness run: {} finished ({}, {} updates, {} permission requests, session {})",

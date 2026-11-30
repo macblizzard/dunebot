@@ -14,6 +14,8 @@ is ignored.
 """
 
 import json
+import os
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -111,10 +113,32 @@ def prompt_text(params):
     return "".join(parts)
 
 
+def prompt_kinds(params):
+    """The block types the frame actually carried, in order."""
+    return ",".join(
+        (block.get("type") or "?") for block in (params.get("prompt") or [])
+    )
+
+
+def attachment_paths(text):
+    """The paths the fallback notice names: `- <name> at <path> (<mime>, <size> bytes)`."""
+    return re.findall(r"- \S+ at (\S+) \(", text)
+
+
 def handle_prompt(message_id, params, state):
     session_id = params.get("sessionId")
     text = prompt_text(params)
     chunk(session_id, "fake: starting: " + text)
+    # What actually arrived, so a test can prove the blocks reached the session/prompt frame:
+    # the types in order, and for a picture its mime and the base64 length (never the data).
+    chunk(session_id, "blocks: " + prompt_kinds(params))
+    for block in params.get("prompt") or []:
+        if block.get("type") == "image":
+            chunk(
+                session_id,
+                "image: %s %s b64chars"
+                % (block.get("mimeType", "?"), len(block.get("data", ""))),
+            )
 
     # A non-text update, so the gateway has to pass an unmodelled shape through untouched.
     update(
@@ -139,6 +163,19 @@ def handle_prompt(message_id, params, state):
             # A traversal must be refused by the server, and the agent must be told so, not crashed.
             refused = mcp_call(server, "fs_read", {"path": "../bruno/workspace/secret.txt"})
             chunk(session_id, "escape: " + ("refused" if refused.get("isError") else "ALLOWED"))
+            # The text-fallback path: the notice named each attachment and its path, so the
+            # agent reads it back in base64 mode, exactly as the notice tells it to.
+            for path in attachment_paths(text):
+                try:
+                    read = mcp_call(server, "fs_read", {"path": path, "mode": "base64"})
+                    payload = json.loads(mcp_text(read))
+                    chunk(
+                        session_id,
+                        "attached: %s base64len=%d"
+                        % (path.rsplit("/", 1)[-1], len(payload.get("base64", ""))),
+                    )
+                except (urllib.error.URLError, RuntimeError, ValueError) as error:
+                    chunk(session_id, "attached: %s failed: %s" % (path, error))
         except (urllib.error.URLError, RuntimeError, ValueError) as error:
             chunk(session_id, "mcp failed: %s" % error)
 
@@ -208,8 +245,10 @@ def main():
                         "protocolVersion": PROTOCOL_VERSION,
                         "agentCapabilities": {
                             "loadSession": False,
+                            # FAKE_ACP_IMAGE=1 advertises image support, so a test can prove
+                            # what the gateway does with a driver that negotiates picture blocks.
                             "promptCapabilities": {
-                                "image": False,
+                                "image": bool(int(os.environ.get("FAKE_ACP_IMAGE", "0"))),
                                 "audio": False,
                                 "embeddedContext": False,
                             },

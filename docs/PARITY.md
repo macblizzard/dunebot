@@ -27,15 +27,15 @@ Where the owner is `engine`, the **Seam** column names the JSON-RPC method or ro
 
 ## Totals
 
-**88 features.** `WORKS_AS_IS` 40 · `NEEDS_DAEMON_WORK` 24 · `NEEDS_HARNESS_ADAPTER` 7 · `NEEDS_HOST_CAPABILITY` 5 · `AT_RISK` 12
+**88 features.** `WORKS_AS_IS` 41 · `NEEDS_DAEMON_WORK` 24 · `NEEDS_HARNESS_ADAPTER` 7 · `NEEDS_HOST_CAPABILITY` 5 · `AT_RISK` 11
 
 | Status | Count |
 |---|---|
-| `WORKS_AS_IS` | 40 |
+| `WORKS_AS_IS` | 41 |
 | `NEEDS_DAEMON_WORK` | 24 |
 | `NEEDS_HARNESS_ADAPTER` | 7 |
 | `NEEDS_HOST_CAPABILITY` | 5 |
-| `AT_RISK` | 12 |
+| `AT_RISK` | 11 |
 | `DROP` | 0 |
 
 `DROP` has no rows: nothing on this list is being dropped.
@@ -115,7 +115,7 @@ Bytes in and bytes out of a turn.
 | `att-office` | Excel, Word and PDF: text extracted on the host and sent with the turn | `daemon` | `WORKS_AS_IS` | none | duned/src/office.rs; duned/src/bot_message.rs (documents on a delivery); Apps/DuneMac/Conversation/MacAttachmentQuickLook.swift |
 | `att-thumbnails` | Thumbnails and full-size pictures in a transcript, cached on the device | `daemon` | `WORKS_AS_IS` | none | duned/src/parity_gaps.rs (attachment_file); duned/src/attachment_refs.rs; Sources/DuneKit/AttachmentImageStore.swift; Apps/DuneMobile/Views/AttachmentThumbnail.swift |
 | `att-upload` | Upload a file to the host (25 MiB, raw body) | `daemon` | `WORKS_AS_IS` | none | duned/src/routes.rs (upload_attachment, download_attachment, delete_attachment); duned/src/attachments.rs |
-| `att-vision` | A picture the model can actually see | `engine` | `AT_RISK` | both drivers report images:false and the gateway sends text blocks only, so the model never receives pixels **Mitigation:** OCR the picture on the host into the prompt (lossy, no layout), or wait for a driver that negotiates ACP image content blocks — probe reports it the day one does | duned/src/harness/drivers.rs (Capabilities.images); docs/HARNESS.md ("Images, audio, embedded resources"); Sources/DuneKit/ImageTranscoding.swift |
+| `att-vision` | A picture the model can actually see | `daemon` | `WORKS_AS_IS` | none | duned/src/harness/images.rs; duned/src/harness/mod.rs (the attachments event); duned/src/harness/mcp_host.rs (fs_read bytes/base64); duned/tests/fixtures/fake_acp.py; docs/HARNESS.md (Images the model can see) |
 
 ## Cards & rich surfaces
 
@@ -214,7 +214,7 @@ How full the window is, and what the session is doing with it.
 
 ## Appendix: the engine seam, in one list
 
-29 features are engine-owned today. Each rides a JSON-RPC method (or an engine→app server request) that must be re-implemented in duned, mapped onto ACP, or retired — this is the worklist a harness adapter is measured against.
+28 features are engine-owned today. Each rides a JSON-RPC method (or an engine→app server request) that must be re-implemented in duned, mapped onto ACP, or retired — this is the worklist a harness adapter is measured against.
 
 | Feature | Status | Seam |
 |---|---|---|
@@ -231,7 +231,6 @@ How full the window is, and what the session is doing with it.
 | `chat-transcript-store` | `NEEDS_DAEMON_WORK` | session.resume, session.history, session.events.since (engine's profiles/<bot>/state.db) |
 | `comp-model-pill` | `NEEDS_DAEMON_WORK` | model.options, profiles.configure (model pin) |
 | `comp-slash` | `NEEDS_DAEMON_WORK` | commands.catalog, complete.slash, complete.path |
-| `att-vision` | `AT_RISK` | image.attach_bytes (a host path the app must never reach directly) |
 | `card-theme` | `AT_RISK` | engine→app request theme.pick |
 | `dec-approvals` | `NEEDS_HARNESS_ADAPTER` | engine→app request approval; app→engine approval.respond |
 | `dec-clarify` | `AT_RISK` | engine→app request clarify; app→engine clarify.respond |
@@ -250,7 +249,7 @@ How full the window is, and what the session is doing with it.
 
 ## Appendix: everything at risk, with the only way it survives
 
-12 features cannot be provided by ACP v1 as it stands. Each names the mitigation that would keep it — or the sentence to tell the owner if it goes.
+11 features cannot be provided by ACP v1 as it stands. Each names the mitigation that would keep it — or the sentence to tell the owner if it goes.
 
 ### `chat-session-verbs` — /compress, /branch, /undo, /context as composer commands
 
@@ -265,13 +264,6 @@ How full the window is, and what the session is doing with it.
 - **Seam:** prompt.submit busy policy, session.steer
 - **Mitigation:** queue in duned and submit as the next prompt (loses steer/redirect); per-driver, since a harness that offers a queue is the only real fix
 - **Evidence:** Sources/DuneUI/Composer.swift; Sources/DuneAppKit/AppModel.swift (steer); Sources/DuneKit/GatewayClientActor.swift
-
-### `att-vision` — A picture the model can actually see
-
-- **Why:** both drivers report images:false and the gateway sends text blocks only, so the model never receives pixels
-- **Seam:** image.attach_bytes (a host path the app must never reach directly)
-- **Mitigation:** OCR the picture on the host into the prompt (lossy, no layout), or wait for a driver that negotiates ACP image content blocks — probe reports it the day one does
-- **Evidence:** duned/src/harness/drivers.rs (Capabilities.images); docs/HARNESS.md ("Images, audio, embedded resources"); Sources/DuneKit/ImageTranscoding.swift
 
 ### `card-theme` — A theme card the agent can push at the app (theme.pick)
 

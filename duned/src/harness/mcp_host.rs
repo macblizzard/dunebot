@@ -26,8 +26,10 @@
 //! bot's own `workspace/`: absolute paths, `..` components and symlinks (at any depth) are refused —
 //! symlinks because a link named `notes.md` that points at `~/.ssh/id_ed25519` is otherwise a complete
 //! escape, and refusing to *follow* them is simpler to keep right than checking where they lead.
-//! `shell_exec` takes argv, never a command string: the gateway builds no shell, so nothing in a model
-//! response can be interpolated into one.
+//! The one exception is exact: a token may also read the files listed in its `Grant.attachments` —
+//! the attachment files the turn's prompt carried — through `fs_read` in `bytes`/`base64` mode, by
+//! their absolute path and nothing else. `shell_exec` takes argv, never a command string: the gateway
+//! builds no shell, so nothing in a model response can be interpolated into one.
 
 use axum::body::Bytes;
 use axum::extract::State;
@@ -58,6 +60,12 @@ pub const MAX_TOKEN_LIFETIME: Duration = Duration::from_secs(60 * 60);
 
 pub const MAX_READ_BYTES: u64 = 1024 * 1024;
 pub const DEFAULT_READ_BYTES: u64 = 64 * 1024;
+/// How many bytes of one attachment `fs_read` may return in `bytes`/`base64` mode, per call. The
+/// same ceiling as the image block path's per-image cap, so a file the gateway would have sent as
+/// a block is also one an agent can pull whole; a bigger file says so instead of truncating into
+/// an unreadable fragment.
+pub const MAX_ATTACHMENT_READ_BYTES: u64 = 8 * 1024 * 1024;
+pub const DEFAULT_ATTACHMENT_READ_BYTES: u64 = 1024 * 1024;
 pub const MAX_LIST_ENTRIES: usize = 500;
 pub const MAX_LIST_DEPTH: u8 = 3;
 pub const MAX_SHELL_ARGV: usize = 64;
@@ -80,6 +88,11 @@ pub struct Grant {
     pub workspace: PathBuf,
     pub harness_home: PathBuf,
     pub issued: Instant,
+    /// The attachment files this turn's prompt carries, as the gateway resolved them. These are
+    /// the *only* paths outside `workspace/` this token may read, and only through `fs_read` in
+    /// bytes/base64 mode: the owner attached them to this turn, so the agent may work with them,
+    /// while everything else outside the workspace stays refused. Empty for a text-only turn.
+    pub attachments: Vec<PathBuf>,
 }
 
 /// The live tokens, one per running turn.
@@ -402,12 +415,13 @@ pub fn tool_specs() -> Vec<Value> {
         }),
         json!({
             "name": "fs_read",
-            "description": "Read one UTF-8 text file from the bot's workspace, relative to its root.",
+            "description": "Read one file from the bot's workspace (relative path), or one of this turn's attached files (absolute path). mode: \"text\" (default) decodes as UTF-8, \"bytes\"/\"base64\" return binary content for attachments and other non-UTF-8 files.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "path": {"type": "string"},
-                    "max_bytes": {"type": "integer", "minimum": 1, "maximum": MAX_READ_BYTES}
+                    "mode": {"type": "string", "enum": ["text", "bytes", "base64"], "description": "How the content is returned (default text)"},
+                    "max_bytes": {"type": "integer", "minimum": 1, "maximum": MAX_ATTACHMENT_READ_BYTES, "description": "Cap on bytes returned (default 64 KiB for text, 1 MiB for bytes/base64)"}
                 },
                 "required": ["path"],
                 "additionalProperties": false
@@ -675,31 +689,107 @@ fn read_tool(grant: &Grant, arguments: &Value) -> Result<Value, String> {
         .get("path")
         .and_then(Value::as_str)
         .ok_or_else(|| "`path` is required".to_string())?;
+    let mode = arguments
+        .get("mode")
+        .and_then(Value::as_str)
+        .unwrap_or("text");
+    if !matches!(mode, "text" | "bytes" | "base64") {
+        return Err(format!(
+            "`mode` must be one of \"text\", \"bytes\", \"base64\" (got `{mode}`)"
+        ));
+    }
+    // `text` keeps its old default and ceiling; binary modes default to one mebibyte, because a
+    // picture at the per-image cap is exactly one call.
+    let default_bytes = if mode == "text" { DEFAULT_READ_BYTES } else { DEFAULT_ATTACHMENT_READ_BYTES };
+    let max_allowed = if mode == "text" { MAX_READ_BYTES } else { MAX_ATTACHMENT_READ_BYTES };
     let max_bytes = arguments
         .get("max_bytes")
         .and_then(Value::as_u64)
-        .unwrap_or(DEFAULT_READ_BYTES)
-        .clamp(1, MAX_READ_BYTES);
-    let root = grant.workspace.canonicalize().map_err(|e| {
-        format!("the bot workspace {} is not readable: {e}", grant.workspace.display())
-    })?;
-    let path = confined(&root, requested)?;
+        .unwrap_or(default_bytes)
+        .clamp(1, max_allowed);
+
+    // Two homes a path can live in, decided by its shape and never by guessing:
+    //   * a relative path is workspace-confined, exactly as it always was;
+    //   * an absolute path is only ever served when it is one of *this turn's* granted
+    //     attachment files — the files the owner attached and the prompt named. Anything else
+    //     absolute is refused with the rule, so an absolute path cannot widen the token's reach.
+    let (path, granted) = if requested.starts_with('/') {
+        (granted_attachment(grant, requested)?, true)
+    } else {
+        let root = grant.workspace.canonicalize().map_err(|e| {
+            format!("the bot workspace {} is not readable: {e}", grant.workspace.display())
+        })?;
+        (confined(&root, requested)?, false)
+    };
+
     let meta = std::fs::metadata(&path).map_err(|e| format!("{requested}: {e}"))?;
     if !meta.is_file() {
         return Err(format!("`{requested}` is not a regular file"));
     }
     let bytes = std::fs::read(&path).map_err(|e| format!("{requested}: {e}"))?;
+    let root = if granted { None } else { grant.workspace.canonicalize().ok() };
+    let shown = match (&root, granted) {
+        (Some(r), _) => relative_to(r, &path),
+        _ => requested.to_string(),
+    };
     let truncated = bytes.len() as u64 > max_bytes;
     let slice = &bytes[..std::cmp::min(bytes.len(), max_bytes as usize)];
     let is_binary = std::str::from_utf8(slice).is_err();
-    Ok(json!({
-        "path": relative_to(&root, &path),
+    if truncated && mode != "text" {
+        // Binary modes refuse instead of truncating: half a picture is not a picture, and the
+        // caller is told how to get the rest (or the whole) instead of receiving a fragment.
+        return Err(format!(
+            "`{requested}` is {} bytes; raise `max_bytes` (up to {max_allowed}) or read it in a second call",
+            bytes.len()
+        ));
+    }
+    let mut result = json!({
+        "path": shown,
         "size": meta.len(),
         "bytes_read": slice.len(),
         "truncated": truncated,
         "is_binary": is_binary,
-        "text": String::from_utf8_lossy(slice),
-    }))
+    });
+    if mode == "text" {
+        result["text"] = json!(String::from_utf8_lossy(slice));
+    } else if mode == "bytes" {
+        result["bytes"] = json!(slice);
+    } else {
+        result["base64"] = json!(base64::engine::general_purpose::STANDARD.encode(slice));
+    }
+    Ok(result)
+}
+
+/// Resolve an absolute path against the turn's granted attachment files. Exact match on the
+/// canonical form, symlink refusal, regular file — the same three checks `confined` applies, so a
+/// granted path cannot become a wider read than the one file it names.
+fn granted_attachment(grant: &Grant, requested: &str) -> Result<PathBuf, String> {
+    if grant.attachments.is_empty() {
+        return Err(format!(
+            "`{requested}` is absolute; paths are relative to the bot's workspace"
+        ));
+    }
+    let path = Path::new(requested);
+    if let Ok(meta) = std::fs::symlink_metadata(path) {
+        if meta.file_type().is_symlink() {
+            return Err(format!("`{requested}` is a symlink; symlinks are never followed"));
+        }
+    }
+    let real = path.canonicalize().map_err(|e| {
+        format!(
+            "`{requested}` is not one of this turn's attached files and cannot be read: {e}"
+        )
+    })?;
+    for granted in &grant.attachments {
+        if let Ok(g) = granted.canonicalize() {
+            if g == real {
+                return Ok(real);
+            }
+        }
+    }
+    Err(format!(
+        "`{requested}` is absolute and not one of this turn's attached files; paths are relative to the bot's workspace"
+    ))
 }
 
 // --- shell_exec -------------------------------------------------------------------------------
@@ -852,6 +942,7 @@ mod tests {
             workspace,
             harness_home: root.join(bot).join("harness"),
             issued: Instant::now(),
+            attachments: Vec::new(),
         }
     }
 
@@ -1020,6 +1111,88 @@ mod tests {
             assert!(confined(&real, "harmless.txt").is_err());
             assert!(confined(&real, "escapecd/secret.txt").is_err());
         }
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[tokio::test]
+    async fn fs_read_modes_and_granted_attachments() {
+        let root = scratch("fs-read-modes");
+        let host = McpHost::start().await.expect("host");
+        let url = host.url();
+
+        let mut grant = grant_for(&root, "aria");
+        // The picture a prompt attached, outside the workspace: granted for this turn only.
+        let attachment_dir = root.join("attachments");
+        fs::create_dir_all(&attachment_dir).unwrap();
+        let png = attachment_dir.join("upload_a.png");
+        fs::write(&png, b"\x89PNG\r\n\x1a\nrest").unwrap();
+        // And a file in the workspace, for the relative-path modes.
+        fs::write(grant.workspace.join("note.txt"), "hello").unwrap();
+        grant.attachments = vec![png.clone()];
+        let token = host.store().issue(grant);
+
+        // Text mode, unchanged shape.
+        let (is_error, text) = tool(&url, token.value(), "fs_read", json!({"path": "note.txt"})).await;
+        assert!(!is_error, "{text}");
+        let result: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(result["text"], "hello");
+        assert!(result.get("base64").is_none(), "text mode did not grow a base64 field");
+
+        // base64 mode on a granted attachment, by its absolute path.
+        let (is_error, text) = tool(
+            &url,
+            token.value(),
+            "fs_read",
+            json!({"path": png.to_string_lossy(), "mode": "base64"}),
+        )
+        .await;
+        assert!(!is_error, "{text}");
+        let result: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            result["base64"],
+            base64::engine::general_purpose::STANDARD.encode(b"\x89PNG\r\n\x1a\nrest")
+        );
+        assert_eq!(result["truncated"], false);
+
+        // bytes mode carries the raw bytes.
+        let (is_error, text) = tool(
+            &url,
+            token.value(),
+            "fs_read",
+            json!({"path": png.to_string_lossy(), "mode": "bytes"}),
+        )
+        .await;
+        assert!(!is_error, "{text}");
+        let result: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(result["bytes"], json!(b"\x89PNG\r\n\x1a\nrest"));
+
+        // Binary content in text mode is reported, not mangled silently.
+        let (is_error, text) = tool(
+            &url,
+            token.value(),
+            "fs_read",
+            json!({"path": png.to_string_lossy(), "mode": "text"}),
+        )
+        .await;
+        assert!(!is_error, "{text}");
+        let result: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(result["is_binary"], true);
+
+        // An absolute path that is *not* granted stays refused — the grant is per file, not a pass.
+        for path in [
+            root.join("attachments").join("other.png").to_string_lossy().to_string(),
+            "/etc/hostname".to_string(),
+        ] {
+            let (is_error, text) = tool(&url, token.value(), "fs_read", json!({"path": path, "mode": "base64"})).await;
+            assert!(is_error, "an ungranted absolute path was served: {text}");
+        }
+
+        // A bogus mode is a named error, not a silent text fallback.
+        let (is_error, text) = tool(&url, token.value(), "fs_read", json!({"path": "note.txt", "mode": "binary"})).await;
+        assert!(is_error, "{text}");
+        assert!(text.contains("mode"), "{text}");
+
+        host.shutdown().await;
         fs::remove_dir_all(&root).ok();
     }
 

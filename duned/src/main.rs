@@ -215,8 +215,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         // The harness gateway runs in the foreground and exits: it binds an ephemeral loopback port for
         // its own MCP server and never the service's, so it cannot collide with a running `duned`.
         cli::Command::Harness(command) => {
-            let home = state_home();
-            std::process::exit(harness::run_cli(&home, command).await);
+            // The engine home matters here too: a stored `@image:`/`@file:` reference is resolved
+            // into the bot's own profile folders, which live there.
+            let (home, engine_home) = cli::resolve_paths();
+            std::process::exit(harness::run_cli(&home, &engine_home, command).await);
         }
         cli::Command::Serve | cli::Command::GatewayCheck => {}
     }

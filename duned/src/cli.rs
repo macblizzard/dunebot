@@ -44,8 +44,9 @@ pub enum Command {
 pub enum HarnessCommand {
     /// Spawn a driver, negotiate, print what it supports, exit non-zero on failure.
     Probe { driver: String, json: bool },
-    /// One turn for one bot, events as JSON lines on stdout.
-    Run { bot_id: String, prompt: String, driver: Option<String> },
+    /// One turn for one bot, events as JSON lines on stdout. `attachments` are the host paths
+    /// passed with `--attach` (repeatable), on top of the references the prompt text itself carries.
+    Run { bot_id: String, prompt: String, attachments: Vec<String>, driver: Option<String> },
 }
 
 /// The subcommands `help <topic>` knows. Anything else is a usage error, not a silent full usage dump.
@@ -71,7 +72,7 @@ USAGE
   duned healthcheck                One GET to the loopback /v1/health; exit 0 when it answers 200.
                                      This is the container image's HEALTHCHECK (no shell there).
   duned harness probe <driver>     Spawn a coding-agent CLI over ACP, print what it negotiates.
-  duned harness run BOTID --prompt TEXT
+  duned harness run BOTID --prompt TEXT [--attach PATH]…
                                      One turn for one bot; events as JSON lines on stdout.
   duned help [COMMAND]             Print this text (or one command's), then exit.
 
@@ -84,6 +85,9 @@ FLAGS
       --host H                       (pair) Name this host in the pairing URL instead of the value
                                      the service reports (DUNED_PUBLIC_HOST).
       --prompt TEXT                  (harness run) The turn's user message.
+      --attach PATH                  (harness run) A local file to attach to the turn. Repeatable:
+                                     pictures become image blocks when the harness negotiated
+                                     them, everything becomes readable through fs_read.
       --driver ID                    (harness run) Use this harness for the turn instead of the
                                      one the bot's binding names.
 
@@ -185,7 +189,7 @@ fn harness_usage() -> String {
 
 USAGE
   duned harness probe <driver> [--json]
-  duned harness run BOTID --prompt TEXT [--driver ID]
+  duned harness run BOTID --prompt TEXT [--attach PATH]… [--driver ID]
 
 Both commands run in the foreground and print JSON lines on stdout; diagnostics go to stderr.
 
@@ -201,7 +205,15 @@ error {type, code, message} on failure, with a non-zero exit.
 
   --json        (probe) Print one JSON object instead of the human summary. `run` always prints JSON
                 lines, so the flag is accepted there and changes nothing.
-  --prompt      (run) The user message for this turn. Required.
+  --prompt      (run) The user message for this turn. Required. It may carry the attachment
+                references a stored message already has (`@image:<path>` / `@file:<path>` lines,
+                and a `📎` Attached Context block) — those are read as attachments, not prose.
+  --attach      (run) Attach a local file to the turn, by host path. Repeatable. A picture
+                (png/jpeg/heic/heif/webp, at most 8 MiB, at most 4 images per turn) becomes an ACP
+                image content block when the harness negotiated promptCapabilities.image; otherwise
+                the prompt carries a text notice naming each file and its path, and the agent reads
+                the file through the fs_read tool in base64 mode. A refused attachment is named
+                with its reason in the prompt — never silently dropped, never a crash.
   --driver      (run) Override the harness the binding names, for this turn only.
 
 BINDING
@@ -238,6 +250,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
     let mut json = false;
     let mut host: Option<String> = None;
     let mut prompt: Option<String> = None;
+    let mut attached: Vec<String> = Vec::new();
     let mut driver_flag: Option<String> = None;
     let mut positional: Vec<String> = Vec::new();
 
@@ -269,6 +282,17 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             }
             _ if arg.starts_with("--prompt=") => {
                 prompt = Some(arg["--prompt=".len()..].to_string());
+            }
+            "--attach" => {
+                let value = args.get(i + 1).ok_or_else(|| {
+                    "`--attach` needs a host path, e.g. `--attach /root/.hermes/profiles/cody/images/upload_a.png`"
+                        .to_string()
+                })?;
+                attached.push(value.clone());
+                i += 1;
+            }
+            _ if arg.starts_with("--attach=") => {
+                attached.push(arg["--attach=".len()..].to_string());
             }
             "--driver" => {
                 let value = args.get(i + 1).ok_or_else(|| {
@@ -309,9 +333,9 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
 
     let command = match command {
         None => {
-            if prompt.is_some() || driver_flag.is_some() {
+            if prompt.is_some() || !attached.is_empty() || driver_flag.is_some() {
                 return Err(
-                    "`--prompt` and `--driver` belong to `duned harness run`, not the service"
+                    "`--prompt`, `--attach` and `--driver` belong to `duned harness run`, not the service"
                         .to_string(),
                 );
             }
@@ -335,6 +359,9 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             if prompt.is_some() {
                 return Err("`--prompt` belongs to `duned harness run`".to_string());
             }
+            if !attached.is_empty() {
+                return Err("`--attach` belongs to `duned harness run`".to_string());
+            }
             if driver_flag.is_some() {
                 return Err("`--driver` belongs to `duned harness run`".to_string());
             }
@@ -356,6 +383,9 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             if prompt.is_some() {
                 return Err("`--prompt` belongs to `duned harness run`".to_string());
             }
+            if !attached.is_empty() {
+                return Err("`--attach` belongs to `duned harness run`".to_string());
+            }
             if driver_flag.is_some() {
                 return Err("`--driver` belongs to `duned harness run`".to_string());
             }
@@ -373,9 +403,9 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
                 return Err("`--json` belongs to `duned pair` and `duned status`, not the service"
                     .to_string());
             }
-            if prompt.is_some() || driver_flag.is_some() {
+            if prompt.is_some() || !attached.is_empty() || driver_flag.is_some() {
                 return Err(
-                    "`--prompt` and `--driver` belong to `duned harness run`, not the service"
+                    "`--prompt`, `--attach` and `--driver` belong to `duned harness run`, not the service"
                         .to_string(),
                 );
             }
@@ -393,6 +423,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
                 (host.is_some(), "`--host`"),
                 (gateway_check, "`--gateway-check`"),
                 (prompt.is_some(), "`--prompt`"),
+                (!attached.is_empty(), "`--attach`"),
                 (driver_flag.is_some(), "`--driver`"),
             ] {
                 if flag {
@@ -433,6 +464,9 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
                     if prompt.is_some() {
                         return Err("`--prompt` belongs to `duned harness run`, not `probe`".to_string());
                     }
+                    if !attached.is_empty() {
+                        return Err("`--attach` belongs to `duned harness run`, not `probe`".to_string());
+                    }
                     if driver_flag.is_some() {
                         return Err(
                             "`--driver` belongs to `duned harness run`, not `probe`".to_string()
@@ -461,6 +495,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
                     Ok(Command::Harness(HarnessCommand::Run {
                         bot_id: bot_id.clone(),
                         prompt,
+                        attachments: attached,
                         driver: driver_flag,
                     }))
                 }

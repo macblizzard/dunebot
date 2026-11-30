@@ -48,6 +48,7 @@ negotiated capabilities, exit non-zero if that fails. Run it before trusting `ru
 | `initialized` | after ACP `initialize` | `driver`, `protocolVersion`, `agent{name,version}`, `capabilities{mcp.http,systemPrompt,loadSession}` |
 | `binding` | after `initialize`, before the session | `bot`, `harness`, `model`, `config` (the binding file path), `fromDefault`, `workspace` |
 | `session` | after `session/new` | `sessionId`, `bot` |
+| `attachments` | when the turn carries attachments, before the prompt is sent | `route` (`image_blocks` or `text_fallback`), `reason` (the sentence the route decision made), `negotiatedImage`, `tableImages`, `items[{name,path,mime,bytes,outcome,reason}]` |
 | `update` | every `session/update` | `sessionId`, `kind` (e.g. `agent_message_chunk`), `text` when it is text, `update` (the raw object) |
 | `permission` | every `session/request_permission` | `sessionId`, `toolCallId`, `title`, `kind`, `decision` (option id, or `null` = cancelled) |
 | `notification` | any other agent notification | `method`, `params` |
@@ -94,6 +95,54 @@ driver `x` cannot receive mcpServers on session/new; host tools would be unreach
 Those two invariants are hard errors, not warnings: without them the harness is a process that cannot
 do the one thing the gateway exists for.
 
+## Images the model can see
+
+A picture a device attaches is stored **on the host**, and the stored message carries a *reference*
+to it — `@image:<path>` on its own line, or a `📎 @file:<path> (mime, size)` line inside the engine's
+`📎 … — Attached Context —` block. `Sources/DuneKit/MessageAttachments.swift` is the Swift parser for
+that shape; `duned/src/harness/images.rs` is the gateway's parser for the same shape. `run` accepts
+both the references already inside the prompt text and explicit `--attach PATH` flags (repeatable),
+and decides per turn:
+
+**The negotiation decides.** ACP `initialize` says what the agent accepts
+(`promptCapabilities.image`); the driver table claims what we believe (`Capabilities.images`). When
+the two disagree the **negotiation wins** and the `attachments` event says so: a stale table must
+not stop the model from seeing a picture, and an agent that negotiated `promptCapabilities.image`
+`false` gets text no matter what the table claims. (OpenCode 2.4.2 negotiates `prompt.image=true`,
+so the table's `images:false` there is stale evidence waiting for a probe to correct it — the
+negotiation is the only thing that outranks the table.)
+
+**The `image_blocks` route** (negotiated `true`):
+
+* each picture becomes one ACP content block — `{"type": "image", "data": "<base64>",
+  "mimeType": …}` — sent after the request text in the same `session/prompt` frame;
+* a whitelist: png, jpeg, heic, heif, webp — and the bytes must *be* the claimed type. The magic is
+  checked (PNG signature, JPEG `FF D8 FF`, WebP `RIFF…WEBP`, HEIC/HEIF `ftyp` brand), so a binary
+  named `.png` is refused rather than sent to the model as `image/png`;
+* caps: at most **4 images per turn**, at most **8 MiB each** (the upload route's own cap), and
+  **24 MiB total** across the turn's images;
+* every refusal is a text line appended to the prompt — `[attachment not sent: <name> — <reason>;
+  the file is at <path>, readable with fs_read in "base64" mode]` — covering too large, wrong type,
+  missing file, over the per-turn count, over the budget. Never a crash, never a silent drop;
+* the file is also granted to `fs_read` (base64 mode) for that turn, so the agent can still process
+  a picture it was refused as a block.
+
+**The `text_fallback` route** (negotiated `false`): no pretending. One short text block is
+**prepended**, naming every attachment and its host path, and every file is granted to `fs_read` in
+`base64` mode — the agent can decode, convert or read the picture, it just does not receive the
+pixels in-band. Which route ran, and why, is on the `attachments` event.
+
+**What is deliberately not done.** No EXIF re-encode: stripping metadata means re-encoding, which
+needs an image codec crate — a larger dependency than this whole slice, for a transformation that
+risks corrupting a picture we cannot verify afterwards. The original bytes are forwarded, and the
+size cap bounds the exposure instead. A document (`@file:` of a PDF, XLSX, …) is never sent as an
+image block even on the image route: it is refused with a reason and exposed through `fs_read`.
+
+**The honest limit.** A harness without image support can still *work with* a picture — read its
+bytes, decode them, shell out to a converter — but it cannot *see* it: the model's context receives
+text about the file, not the pixels. Whether a driver truly accepts blocks is the negotiation's
+answer, not an assumption; `duned harness probe <driver>` prints what it negotiated.
+
 ## Per-bot binding
 
 ```
@@ -131,7 +180,7 @@ an unknown method is `-32601`.
 |---|---|---|
 | `host_time` | — | `now_unix`, `now_iso8601` (host zone), `utc_offset_minutes`, `host` |
 | `fs_list` | `path` (default `.`), `depth` 1–3 | `path`, `entries[{name,path,kind,size}]` (`kind`: `file`/`dir`/`symlink`), `truncated` (cap 500) |
-| `fs_read` | `path`, `max_bytes` 1–1 MiB (default 64 KiB) | `path`, `size`, `bytes_read`, `truncated`, `is_binary`, `text` |
+| `fs_read` | `path`, `mode` (`text` default, `bytes`, `base64`), `max_bytes` 1 MiB cap (default 64 KiB; binary modes default 1 MiB, cap 8 MiB) | `path`, `size`, `bytes_read`, `truncated`, `is_binary`, plus `text` (text mode), `bytes` (bytes mode) or `base64` (base64 mode) |
 | `shell_exec` | `argv` (1–64 strings, each ≤ 4 KiB), `timeout_ms` ≤ 120 s (default 10 s) | `exit_code`, `stdout`, `stderr`, `truncated{stdout,stderr}`, `timed_out`, `duration_ms` |
 | `bot_state` | — | `bot`, `driver`, `model`, `workspace`, `harness_home`, `turn_active` |
 
@@ -149,6 +198,13 @@ and retry.
    simpler to keep right than checking where each one leads; `fs_list` reports a link as `kind:
    "symlink"` and does not descend it;
 5. as the last word, `canonicalize` + `starts_with(root)`.
+
+The one exception is exact: an **absolute** path is served only when it canonicalizes to one of the
+turn's granted attachment files (`Grant.attachments`) — the files the owner attached and the prompt
+named — and never through a symlink. The grant is per file, not a pass, so `/etc/hostname` is refused
+even while a granted `/srv/dune/profiles/cody/images/upload_a.png` is served. Binary modes refuse
+an over-cap read instead of truncating it: half a picture is not a picture, and the error says how to
+raise `max_bytes`.
 
 ### `shell_exec` is argv, never a string
 
@@ -191,6 +247,7 @@ of enforcing a policy.
 | `duned/src/harness/acp.rs` | ACP v1 client: framing, id correlation, notifications, typed `initialize`, updates, permission events, timeouts, SIGTERM→SIGKILL |
 | `duned/src/harness/drivers.rs` | the driver table and its validation |
 | `duned/src/harness/mcp_host.rs` | loopback MCP server, token store, the five tools, path confinement |
+| `duned/src/harness/images.rs` | attachments on a turn: reference parsing, caps, refusals, image blocks or the text notice |
 | `duned/src/harness/binding.rs` | per-bot binding, per-bot home, model merge |
 | `duned/src/harness/mod.rs` | `probe`, `run_turn`, `duned harness …` |
 | `duned/tests/harness.rs` | integration tests through the real binary |
@@ -216,8 +273,8 @@ docker run --rm -v "$PWD":/repo -w /repo/duned \
 * **Session continuity.** Every `run` is a new session; `loadSession` is `false` in the table and the
   gateway never calls `session/load`.
 * **A UI for permissions.** The CLI auto-answers; the event carries the id a UI would answer with.
-* **Images, audio, embedded resources.** Prompt blocks are text only, and the client advertises no
-  filesystem or terminal capability to the agent.
+* **Audio and embedded resources.** Prompt blocks are text and (when the agent negotiated them)
+  images; the client still advertises no filesystem or terminal capability to the agent.
 * **Model selection over ACP.** opencode reads it from its config file (merged, see above); `omp` is
   left to its own profile.
 * **A real login.** A turn that needs a provider credential cannot be verified without one; `probe`

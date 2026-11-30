@@ -614,10 +614,14 @@ impl AcpClient {
 
     /// One turn. Resolves with the agent's `stopReason`; updates arrive on [`AcpClient::events`]
     /// while this is pending.
+    ///
+    /// `prompt` is the content-block array itself — one text block, plus image blocks when the
+    /// agent negotiated them (`harness::images` builds it). It is sent as given: what the caller
+    /// assembled is what the session receives, with no re-shaping here that could drop a block.
     pub async fn session_prompt(
         &self,
         session_id: &str,
-        text: &str,
+        prompt: &[Value],
         timeout: Duration,
     ) -> Result<String, AcpError> {
         let value = self
@@ -625,7 +629,7 @@ impl AcpClient {
                 "session/prompt",
                 json!({
                     "sessionId": session_id,
-                    "prompt": [{"type": "text", "text": text}]
+                    "prompt": prompt,
                 }),
                 timeout,
             )
@@ -958,6 +962,47 @@ mod tests {
         assert_eq!(first["result"]["outcome"]["optionId"], "ok");
         let second: Value = serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
         assert_eq!(second["result"]["outcome"]["outcome"], "cancelled");
+    }
+
+    #[tokio::test]
+    async fn the_prompt_blocks_travel_verbatim_to_session_prompt() {
+        // The block array is the caller's assembled turn: text first, then an image block. A
+        // re-shaping here is how a picture is silently dropped, so the frame is asserted whole.
+        let (client_side, agent_side) = tokio::io::duplex(64 * 1024);
+        let (cr, cw) = tokio::io::split(client_side);
+        let client = AcpClient::from_parts(cw, cr);
+        let (ar, mut aw) = tokio::io::split(agent_side);
+        let seen = Arc::new(StdMutex::new(None::<Value>));
+        let captured = Arc::clone(&seen);
+        let agent = tokio::spawn(async move {
+            let line = BufReader::new(ar).lines().next_line().await.unwrap().unwrap();
+            let frame: Value = serde_json::from_str(&line).unwrap();
+            *captured.lock().unwrap() = Some(frame.clone());
+            let id = frame["id"].as_u64().unwrap();
+            let reply = json!({"jsonrpc":"2.0","id":id,"result":{"stopReason":"end_turn"}});
+            aw.write_all(format!("{reply}\n").as_bytes()).await.unwrap();
+            aw.flush().await.unwrap();
+        });
+        let blocks = vec![
+            json!({"type": "text", "text": "what is in this chart?"}),
+            json!({"type": "image", "data": "aWNvbg==", "mimeType": "image/png"}),
+        ];
+        let reason = client
+            .session_prompt("s1", &blocks, Duration::from_secs(5))
+            .await
+            .expect("prompt");
+        assert_eq!(reason, "end_turn");
+        agent.await.unwrap();
+        let frame = seen.lock().unwrap().clone().expect("frame");
+        assert_eq!(frame["method"], "session/prompt");
+        assert_eq!(frame["params"]["sessionId"], "s1");
+        assert_eq!(
+            frame["params"]["prompt"],
+            json!([
+                {"type": "text", "text": "what is in this chart?"},
+                {"type": "image", "data": "aWNvbg==", "mimeType": "image/png"}
+            ])
+        );
     }
 
     #[tokio::test]
