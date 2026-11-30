@@ -70,6 +70,13 @@ public actor HostCredential {
                 return why
             case .refused(let status, let detail):
                 let suffix = detail.map { ": \($0)" } ?? ""
+                // A 5xx is not the token's fault: `/v1/token` answers 200 or 401 and nothing else
+                // (`duned/src/routes.rs`), so a 502 came from the proxy in front of a host that was
+                // not there. Calling it "the host refused the device token (502)" is what sent the
+                // last reader hunting a credential problem that did not exist.
+                if status >= 500 {
+                    return "the host could not answer for a device token (\(status))\(suffix)"
+                }
                 return "the host refused the device token (\(status))\(suffix)"
             case .malformed(let why):
                 return "the host's token response was not readable: \(why)"
