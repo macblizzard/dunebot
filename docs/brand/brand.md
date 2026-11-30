@@ -25,6 +25,11 @@ idle warm, thinking hotter, blocked red, done pale. One shape carries the identi
 
 Contrast: cream on night 17.8:1, sand on night 9.9:1, ember on night 6.4:1, mute on night 4.9:1.
 
+Boot/splash background: every launch and splash surface — the Mac boot screen, the iPhone launch
+screen, the app's own first-run splash and the web app's first paint — paints `night` (`#0B1020`,
+`--db-night`), the one value the launch art's field is baked in; no boot or splash asset may bake any
+other background, and no view may put a theme canvas behind the artwork.
+
 ## Type
 - **Display** Inter Display 600, `-0.02em` — wordmark, screen titles.
 - **UI** Inter 400/500/600 — everything in the product.
