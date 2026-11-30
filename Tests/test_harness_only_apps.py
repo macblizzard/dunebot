@@ -235,7 +235,9 @@ class TheInterruptUsesTheRunningTurn(unittest.TestCase):
         interrupt = block(MODEL, "public func interrupt() async {", "// MARK: Sessions (macOS workspace additions)")
         self.assertIn("guard let turn = await events.turnID(for: bot) else {", interrupt)
         self.assertIn("_ = try await events.cancel(bot: bot, turnID: turn)", interrupt)
-        self.assertIn("if let bot = selectedBotID, harnessOwns(bot), let events = botEvents {", interrupt)
+        # The harness branch is the capability's `host` path (`HostRoute.cancel`), not a second
+        # boolean: the table decides, and the engine branch below is the `.engine` one.
+        self.assertIn("if let bot = selectedBotID, case .host = path(for: .cancel, bot: bot),", interrupt)
         # And the engine path is still there, after the harness branch.
         self.assertIn("try? await client.interrupt(session: sid)", interrupt)
         self.assertLess(interrupt.index("events.cancel(bot: bot, turnID: turn)"),
@@ -258,7 +260,7 @@ class AttachmentsAndPersonaComeFromTheHost(unittest.TestCase):
 
     def test_send_uses_the_reference_for_a_harness_bot_and_the_socket_for_an_engine_one(self):
         send = block(MODEL, "var refs: [String] = []", "var outgoing = text.isEmpty")
-        self.assertIn("let harness = selectedBotID.map { harnessOwns($0) } ?? false", send)
+        self.assertIn("let harness = selectedBotID.map { !isEnginePath(.attach, bot: $0) } ?? false", send)
         self.assertIn("let uploaded = try await events.upload(bot: bot, name: attachment.name,", send)
         self.assertIn("refs.append(uploaded.reference)", send)
         self.assertIn("let receipt = try await client.attach(session: sid, name: attachment.name,", send)
@@ -270,7 +272,9 @@ class AttachmentsAndPersonaComeFromTheHost(unittest.TestCase):
             self.assertIn(field, block(GATEWAY, "public struct Bot: Identifiable", "/// First letter of the name"))
         describe = block(MODEL, "public func describeBot(_ profile: String) async throws -> ProfileDescription {",
                          "/// Every skill this host offers this bot")
-        self.assertIn("if harnessOwns(profile), let row = harnessRoster.first(where: { $0.id == profile }) {", describe)
+        # The roster row is the description on the `.host` path; the engine's is `.engine`.
+        self.assertIn("switch path(for: .botEdit, bot: profile) {", describe)
+        self.assertIn("guard let row = harnessRoster.first(where: { $0.id == profile }) else {", describe)
         self.assertIn("soul: row.persona ?? \"\"", describe)
         self.assertIn("model: row.model", describe)
         self.assertIn("return try await client.describeProfile(profile)", describe)
@@ -282,10 +286,11 @@ class AttachmentsAndPersonaComeFromTheHost(unittest.TestCase):
 class NoSurfaceWaitsForTheEngine(unittest.TestCase):
     def test_the_session_list_is_not_asked_for_a_harness_bot(self):
         sessions = block(MODEL, "public func loadSessions() async {", "/// Fill in the bot list's preview lines")
-        harness = block(sessions, "if let bot, harnessOwns(bot) {", "do {")
+        harness = block(sessions, "if let bot, case .host = path(for: .sessionsList, bot: bot) {", "do {")
         self.assertIn("sessions = [SessionSummary(id: session,", harness)
         self.assertIn("return", harness)
-        self.assertLess(sessions.index("harnessOwns(bot)"), sessions.index("client.listSessions"),
+        self.assertLess(sessions.index("path(for: .sessionsList, bot: bot)"),
+                        sessions.index("client.listSessions"),
                         "the harness branch answers before the engine is asked")
 
     def test_the_session_list_asks_the_route_before_the_engine(self):

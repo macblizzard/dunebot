@@ -1124,6 +1124,27 @@ public final class AppModel: ObservableObject {
         if case .unavailable = path(for: route, bot: bot) { throw HostRouteRefusal(route) }
     }
 
+    /// Whether this capability takes the **engine's** path for `bot` — the table's answer as a Bool.
+    ///
+    /// For the two shapes a `switch` cannot serve: a `filter` over bots, and a `guard` at the top of
+    /// a best-effort call. It is `path(for:)` with nothing added, so a capability added to the table
+    /// is answered for here without a second list.
+    private func isEnginePath(_ route: HostRoute, bot: BotID? = nil) -> Bool {
+        if case .engine = path(for: route, bot: bot) { return true }
+        return false
+    }
+
+    /// Refuse by name unless the engine is this capability's path on this host.
+    ///
+    /// The engine-conversation verbs below are reached only for a bot the engine serves. Asking the
+    /// table first is what keeps that true: a call site cannot dial the socket without naming its
+    /// capability, and a host with no engine reads a sentence instead of a dead socket. A typed
+    /// helper that named no capability is how a soul save reported a failure over a route that
+    /// worked — the helpers are now `HostRoute.engineMethods`, and this is the door they come by.
+    private func requireEngineRoute(_ route: HostRoute, bot: BotID? = nil) throws {
+        guard isEnginePath(route, bot: bot) else { throw HostRouteRefusal(route) }
+    }
+
     /// The frame feed from `botEvents`, consumed for as long as this model lives.
     private var harnessEventTask: Task<Void, Never>?
 
@@ -1686,9 +1707,10 @@ public final class AppModel: ObservableObject {
         }
         var engine: [Bot] = []
         var engineError: Error?
-        // Not asked at all when the host has said it has no engine: `profiles.list` is the engine's
-        // route, and on that host it is a request that cannot answer.
-        if enginePresence != .absent {
+        // Not asked at all when the host has said it has no engine: `profiles.list` is the
+        // capability's engine path (`HostRoute.botsList` with no bot in hand), and on that host the
+        // table answers `.host` — the daemon's own list, which was just read above.
+        if case .engine = hostPath(for: .botsList) {
             do {
                 engine = try await client.listBots()
                 enginePresence = .present
@@ -1889,7 +1911,7 @@ public final class AppModel: ObservableObject {
         // A harness bot has no engine session list. `session.list` is the engine's, and asking it on
         // a host with no engine answered "bad response from the server" over a bot that was working.
         // Its conversation is the one the daemon stores, so the list is that one row.
-        if let bot, harnessOwns(bot) {
+        if let bot, case .host = path(for: .sessionsList, bot: bot) {
             guard epoch == botEpoch else { return }
             let session = BotEventsClient.transcriptSession(for: bot)
             sessions = [SessionSummary(id: session,
@@ -1902,7 +1924,7 @@ public final class AppModel: ObservableObject {
         }
         // No engine, no `session.list`: it is the engine's route, and on a host without one it is a
         // request that can only wait for a reconnection that never comes.
-        guard enginePresence != .absent else {
+        guard case .engine = path(for: .sessionsList, bot: bot) else {
             guard epoch == botEpoch else { return }
             sessions = []
             return
@@ -2052,7 +2074,8 @@ public final class AppModel: ObservableObject {
         // empty third line. A harness bot is skipped: `session.list` is the engine's, and the roster
         // has already answered for it.
         let wanted = ids.filter {
-            !covered.contains($0) && !harnessOwns($0) && (force || botPreviews[$0] == nil)
+            !covered.contains($0) && isEnginePath(.sessionsList, bot: $0)
+                && (force || botPreviews[$0] == nil)
         }
         guard !wanted.isEmpty else { return }
         let client = self.client
@@ -2453,6 +2476,9 @@ public final class AppModel: ObservableObject {
         // relay up, and its bots' transcripts are read on open over HTTP — there is nothing here to
         // warm and no engine to ask.
         guard await transportIsUp(), bots.count > 1, !isPrefetching else { return }
+        // The two calls this sweep makes are the engine's: the live-session read that decides what
+        // is already somebody's pane, and the release that follows it. Both are asked of the table.
+        guard isEnginePath(.sessionsList), isEnginePath(.sessionClose) else { return }
         // A sweep is a convenience; an open is what the person asked for. Never start one behind an
         // open, and never begin one at all while the screen is not idle.
         guard openingBotID == nil, !Task.isCancelled else { return }
@@ -3854,7 +3880,9 @@ public final class AppModel: ObservableObject {
             // own profile folders and answers with the `@image:`/`@file:` line the daemon parses
             // (`harness/images.rs`). The relay's `session.attach` is the engine's RPC, and on a host
             // with no engine it answered "bad response from the server".
-            let harness = selectedBotID.map { harnessOwns($0) } ?? false
+            // A harness bot's attachments go to the daemon's route; an engine bot's are the
+            // socket's `file.attach`/`image.attach_bytes`. `HostRoute.attach` lists both names.
+            let harness = selectedBotID.map { !isEnginePath(.attach, bot: $0) } ?? false
             do {
                 for attachment in pendingAttachments {
                     if harness, let events = botEvents, let bot = selectedBotID {
@@ -4269,7 +4297,8 @@ public final class AppModel: ObservableObject {
         // A harness turn is stopped on the daemon's own route, addressed by the turn `message.start`
         // announced. The relay's `session.interrupt` is the engine's, and with no engine there is
         // nothing behind it — the button looked live and did nothing.
-        if let bot = selectedBotID, harnessOwns(bot), let events = botEvents {
+        if let bot = selectedBotID, case .host = path(for: .cancel, bot: bot),
+           let events = botEvents {
             guard let turn = await events.turnID(for: bot) else {
                 // No `message.start` seen: there is no turn this app can name, and the client never
                 // posts a cancel against a remembered id. The stream's own `turn.idle` clears the
@@ -4332,7 +4361,12 @@ public final class AppModel: ObservableObject {
             isStreaming = false
             pendingRequests = []
             lastSendError = nil
-            sessions = try await client.listSessions(limit: 50, profile: selectedBotID, includeHidden: true)
+            if isEnginePath(.sessionsList, bot: selectedBotID) {
+                sessions = try await client.listSessions(limit: 50, profile: selectedBotID,
+                                                         includeHidden: true)
+            } else {
+                sessions = []
+            }
         } catch {
             lastSendError = "could not start a session: \(error.localizedDescription)"
             ClientLog.note("session.create failed: \(error.localizedDescription)",
@@ -4793,6 +4827,9 @@ public final class AppModel: ObservableObject {
             return cached
         }
         guard connection.isLive else { return canonicalChatIDCache[botID] }
+        // The Bot Chat is the engine's own row; a bot the daemon serves has one conversation and no
+        // name to look up.
+        guard isEnginePath(.sessionsList, bot: botID) else { return canonicalChatIDCache[botID] }
         do {
             let sessions = try await client.listSessions(limit: 20, profile: botID, includeHidden: true)
             guard let id = sessions.first(where: { $0.title == CanonicalBotChat.title })?.id else {
@@ -4815,6 +4852,7 @@ public final class AppModel: ObservableObject {
     /// blank chat, and their history was only reachable through All Sessions. The roster can answer this
     /// — one read, newest first — so the recovery adopts it instead of inventing a new one.
     func newestExistingConversation(for botID: String) async -> SessionID? {
+        guard isEnginePath(.sessionsList, bot: botID) else { return nil }
         do {
             let sessions = try await client.listSessions(limit: 20, profile: botID, includeHidden: true)
             // The Bot Chat by name first — that is the host's own identity for the endless chat. Then
@@ -4836,6 +4874,9 @@ public final class AppModel: ObservableObject {
     /// Never throws and never surfaces an error: an identity read that failed must not put a message
     /// in front of a conversation that can still open from the cache.
     private func canonicalChatState(for botID: String) async -> CanonicalBotChat.HostState {
+        // `profiles.list`'s canonical-chat answer is the engine's; a bot this host serves has one
+        // conversation, so there is nothing to ask and nothing to share.
+        guard case .engine = path(for: .botsList, bot: botID) else { return .unavailable }
         do {
             return try await client.canonicalBotChat(forProfile: botID)
         } catch {
@@ -4856,6 +4897,7 @@ public final class AppModel: ObservableObject {
     /// Best-effort by design: a failure here leaves the conversation open and working, just not
     /// shared with Desktop and the official app, which is strictly better than refusing to open it.
     private func adoptAsCanonicalChat(_ stored: SessionID, botID: String) async {
+        guard isEnginePath(.sessionTitle, bot: botID) else { return }
         do {
             try await client.titleSession(stored, title: CanonicalBotChat.title, profile: botID)
             ClientLog.note("named \(stored) “\(CanonicalBotChat.title)” for \(botID): this bot's "
@@ -4888,6 +4930,7 @@ public final class AppModel: ObservableObject {
     /// * the gateway is too old to accept `title`/`hidden` at create — fall back to the
     ///   pre-canonical plain create rather than leaving the user with no conversation at all.
     private func mintCanonicalChat(for botID: String, retrying: Bool = false) async -> SessionID? {
+        guard isEnginePath(.sessionCreate, bot: botID) else { return nil }
         do {
             let created = try await client.createCanonicalSession(profile: botID,
                                                                  idempotencyKey: "bot-chat:\(botID)")
@@ -4926,6 +4969,7 @@ public final class AppModel: ObservableObject {
 
     /// The pre-canonical create: no title, no hidden flag. Only reached on a host that refuses both.
     private func mintPlainConversation(for botID: String) async -> SessionID? {
+        guard isEnginePath(.sessionCreate, bot: botID) else { return nil }
         do {
             let created = try await client.createSession(model: nil, provider: nil, profile: botID,
                                                          idempotencyKey: "bot-chat:\(botID)")
@@ -4960,6 +5004,8 @@ public final class AppModel: ObservableObject {
     /// expected — and logged quietly — for the hidden case, where the identity guard declines by
     /// design.
     private func retireCanonicalChat(_ stored: SessionID, botID: String) async {
+        guard isEnginePath(.sessionArchive, bot: botID),
+              isEnginePath(.sessionTitle, bot: botID) else { return }
         do {
             try await client.archiveSession(stored, profile: botID)
         } catch {
@@ -5513,6 +5559,7 @@ public final class AppModel: ObservableObject {
     /// Deliberately one call: the exact-title read is one row, and it is asked once per open — never
     /// per turn, and never while the owner is typing.
     func hostBotChatRow(for botID: String) async -> BotChatRow? {
+        guard isEnginePath(.sessionsList, bot: botID) else { return nil }
         do {
             return try await client.botChatRow(profile: botID)
         } catch {
@@ -5594,6 +5641,11 @@ public final class AppModel: ObservableObject {
 
     /// The roll itself, once ``rollBotChatIfNeeded(for:)`` has decided it may happen.
     private func rollBotChat(_ row: BotChatRow, count: Int, botID: String) async -> SessionID? {
+        // A roll is the engine's canonical-chat protocol: archive, hide, mint. A bot the daemon
+        // serves has one conversation and its reset is `POST …/conversation/reset`.
+        guard isEnginePath(.sessionArchive, bot: botID),
+              isEnginePath(.sessionHidden, bot: botID),
+              isEnginePath(.sessionCreate, bot: botID) else { return nil }
         let archived = row.id
         // 0. The journal, before anything moves: if this process dies between the host's commit
         //    and the list write below, the next open finishes the job (see `settleRollJournal`).
@@ -5703,6 +5755,7 @@ public final class AppModel: ObservableObject {
     ///   leave it unreachable.
     @discardableResult
     private func unarchive(_ stored: SessionID, botID: String) async -> Bool {
+        guard isEnginePath(.sessionArchive, bot: botID) else { return false }
         do {
             try await client.unarchiveSession(stored, profile: botID)
             ClientLog.note("un-archived \(stored) for \(botID): the roll was undone",
@@ -6055,7 +6108,7 @@ public final class AppModel: ObservableObject {
         // A harness bot's model is its binding's, stated by `GET /v1/bots`; there is no engine
         // catalogue to ask, and `model.options` on a host with no engine answered nothing — or, worse,
         // the gateway's default profile's model, a name the bot is not running.
-        if let bot = selectedBotID, harnessOwns(bot) {
+        if selectedBotID != nil, !isEnginePath(.botEdit) {
             modelLabel = selectedBot?.model
             modelProvider = nil
             return
@@ -7021,7 +7074,10 @@ public final class AppModel: ObservableObject {
     /// The model menu for one bot. Scoped, because each profile has its own catalogue and its own
     /// current model — asking globally answers for whichever profile the host defaults to.
     public func modelCatalog(for botID: String) async throws -> ModelCatalog {
-        try await client.modelCatalog(profile: botID)
+        // `model.options` is the engine's catalogue; a bot the daemon serves states its model in
+        // its binding, and `PATCH /v1/bots/{bot}` is how it is changed (`HostRoute.botEdit`).
+        try requireEngineRoute(.botEdit, bot: botID)
+        return try await client.modelCatalog(profile: botID)
     }
 
     /// Set a bot's profile default model.
@@ -7217,14 +7273,24 @@ public final class AppModel: ObservableObject {
     /// describe: the answer is composed from the roster, so the settings surface shows what the bot
     /// actually runs instead of failing with the engine's absence.
     public func describeBot(_ profile: String) async throws -> ProfileDescription {
-        if harnessOwns(profile), let row = harnessRoster.first(where: { $0.id == profile }) {
+        switch path(for: .botEdit, bot: profile) {
+        case .host:
+            // The roster row **is** the description here: `GET /v1/bots` carries the binding's name,
+            // persona and model, and the settings sheet has already read it. A second route for the
+            // same three fields would be a copy that can disagree with the list.
+            guard let row = harnessRoster.first(where: { $0.id == profile }) else {
+                throw BotEventsError.notHarnessBacked
+            }
             return ProfileDescription(name: row.name,
                                       description: row.problem ?? "",
                                       soul: row.persona ?? "",
                                       model: row.model,
                                       provider: nil)
+        case .engine:
+            return try await client.describeProfile(profile)
+        case .unavailable:
+            throw HostRouteRefusal(.botEdit)
         }
-        return try await client.describeProfile(profile)
     }
 
     /// Every skill this host offers this bot, flattened — what the Skills panel lists.
@@ -7245,6 +7311,7 @@ public final class AppModel: ObservableObject {
     /// silently re-enable everything else.
     public func setSkill(_ name: String, enabled: Bool, for profile: String,
                          using description: ProfileDescription) async throws {
+        try requireEngineRoute(.botEdit, bot: profile)
         var disabled = Set(description.skills.filter { !$0.enabled }.map(\.name))
         if enabled { disabled.remove(name) } else { disabled.insert(name) }
         try await client.configureFeatures(profile: profile,
@@ -7255,6 +7322,7 @@ public final class AppModel: ObservableObject {
     /// Turn one MCP server on or off for a bot. Same replace rule, on `enabled_mcp_servers`.
     public func setMCPServer(_ name: String, enabled: Bool, for profile: String,
                              using description: ProfileDescription) async throws {
+        try requireEngineRoute(.botEdit, bot: profile)
         var servers = Set(description.mcpServers.filter(\.enabled).map(\.name))
         if enabled { servers.insert(name) } else { servers.remove(name) }
         try await client.configureFeatures(profile: profile,
@@ -7262,10 +7330,53 @@ public final class AppModel: ObservableObject {
                                            enabledMCPServers: Array(servers).sorted())
     }
 
-    /// Replace a bot's SOUL.md. The host caches the prompt per session, so a running conversation
-    /// keeps the old soul until it is reset — the editor says so rather than pretending.
-    public func saveSoul(_ text: String, for profile: String) async throws {
-        try await client.configureSoul(profile: profile, soul: text)
+    /// A bot's soul — the text it is told to be — read from the store that serves this bot.
+    ///
+    /// On a Dunebot host the soul **is** the persona: `binding.json`'s own field, which
+    /// `harness::run_turn_with` reads on every turn (`duned/src/instructions.rs`). The app used to
+    /// answer this from the roster row, which is the same field but a copy taken at the last
+    /// `GET /v1/bots`; reading the instructions route means the editor opens with the host's text,
+    /// not with what the list happened to hold. An engine-held bot still asks its profile.
+    public func soul(for profile: BotID) async throws -> String {
+        switch path(for: .botSoul, bot: profile) {
+        case .host:
+            guard let events = botEvents else { throw BotEventsError.notHarnessBacked }
+            return try await events.getInstructions(bot: profile).persona.text
+        case .engine:
+            // The engine's soul is its profile's, and `describeBot` is the one read for it.
+            return try await describeBot(profile).soul
+        case .unavailable:
+            // The table decided this host cannot serve it; the refusal is its sentence, not a
+            // socket error dressed up as one.
+            throw HostRouteRefusal(.botSoul)
+        }
+    }
+
+    /// Replace a bot's soul, through whichever route this host serves it on, and answer with the
+    /// text the host now holds.
+    ///
+    /// The soul is the persona on a host with no engine, so the write is
+    /// `PUT /v1/bots/{bot}/instructions` — what the bot reads on its **next** turn. The route's own
+    /// answer is returned rather than the text that was sent: the editor draws what the host
+    /// stored, which is the whole point of saving to a host. An engine bot keeps
+    /// `profiles.configure`, whose soul field is its profile's prompt.
+    @discardableResult
+    public func saveSoul(_ text: String, for profile: BotID) async throws -> String {
+        switch path(for: .botSoul, bot: profile) {
+        case .host:
+            guard let events = botEvents else { throw BotEventsError.notHarnessBacked }
+            let document = try await events.putInstructions(bot: profile, name: nil, text: text)
+            // The roster row carries the persona and three surfaces draw it — the list, the
+            // settings header and `describeBot`. One roster read in the same turn the sheet closes
+            // is what makes them show the saved text instead of the one they opened with.
+            await loadBots()
+            return document.text
+        case .engine:
+            try await client.configureSoul(profile: profile, soul: text)
+            return text
+        case .unavailable:
+            throw HostRouteRefusal(.botSoul)
+        }
     }
 
     /// Delete a bot on the host.
@@ -7354,20 +7465,131 @@ public final class AppModel: ObservableObject {
 
     /// What this bot carries into every turn, read fresh: memory is rewritten by the agent whenever
     /// it learns something, so a cached copy would be a copy of what it knew last week.
-    public func memory(for profile: String) async throws -> BotMemory {
-        try await client.memory(profile)
+    ///
+    /// On a Dunebot host "memory" is the **`memory` instruction document** — one named document of
+    /// `GET /v1/bots/{bot}/instructions`, replayed into every turn's context. The bridge's own
+    /// `/v1/bots/{bot}/memory` is a different store with a stricter name rule, and on this host it
+    /// answered `422` for the names the pane shows while the bot's real text sat in its documents.
+    /// The pane's second row is the `user` document, whose absence is an ordinary empty state.
+    public func memory(for profile: BotID) async throws -> BotMemory {
+        switch path(for: .botMemory, bot: profile) {
+        case .host:
+            let instructions = try await hostInstructions(for: profile)
+            return BotMemory(memory: Self.memoryDocument(named: Self.memoryName,
+                                                        in: instructions),
+                             user: Self.memoryDocument(named: Self.userMemoryName,
+                                                       in: instructions))
+        case .engine:
+            return try await client.memory(profile)
+        case .unavailable:
+            throw HostRouteRefusal(.botMemory)
+        }
     }
 
     /// One memory document, read fresh as the editor opens.
-    public func memoryDocument(named name: String, for profile: String) async throws -> BotMemoryDocument {
-        try await client.memoryDocument(profile, name: name)
+    public func memoryDocument(named name: String, for profile: BotID) async throws -> BotMemoryDocument {
+        switch path(for: .botMemory, bot: profile) {
+        case .host:
+            guard let events = botEvents else { throw BotEventsError.notHarnessBacked }
+            do {
+                let document = try await events.getInstructions(bot: profile, name: name)
+                return Self.memoryDocument(document, named: name)
+            } catch let refusal as BotEventsError {
+                // A document nobody has written yet is a `404`, which is the ordinary state of a new
+                // bot: the editor opens empty and the first save creates it. Anything else is the
+                // host's refusal and travels unchanged.
+                guard case .hostRefused(let status, _) = refusal, status == 404 else { throw refusal }
+                return Self.emptyMemoryDocument(named: name)
+            }
+        case .engine:
+            return try await client.memoryDocument(profile, name: name)
+        case .unavailable:
+            throw HostRouteRefusal(.botMemory)
+        }
     }
 
     /// Write one memory document back. The host answers with the document it now holds, so the pane's
     /// count, size and edited time come from the file rather than from what was sent.
     public func saveMemoryDocument(_ text: String, named name: String,
-                                   for profile: String) async throws -> BotMemoryDocument {
-        try await client.saveMemoryDocument(text, name: name, for: profile)
+                                   for profile: BotID) async throws -> BotMemoryDocument {
+        switch path(for: .botMemory, bot: profile) {
+        case .host:
+            guard let events = botEvents else { throw BotEventsError.notHarnessBacked }
+            let saved = try await events.putInstructions(bot: profile, name: name, text: text)
+            return Self.memoryDocument(saved, named: name)
+        case .engine:
+            return try await client.saveMemoryDocument(text, name: name, for: profile)
+        case .unavailable:
+            throw HostRouteRefusal(.botMemory)
+        }
+    }
+
+    // MARK: A bot's memory, as the host's instruction documents
+
+    /// The document a Dunebot host keeps a bot's memory in, and the one beside it for what the bot
+    /// knows about its owner. Slugs, because that is what the route stores and what its editor
+    /// sends back — the `.md` the pane prints is the file's name, not a second name for the route.
+    public static let memoryName = "memory"
+    public static let userMemoryName = "user"
+
+    /// The instructions resource for a bot the host serves, or the table's refusal.
+    private func hostInstructions(for bot: BotID) async throws -> HostInstructions {
+        guard case .host = path(for: .botMemory, bot: bot) else {
+            throw HostRouteRefusal(.botMemory)
+        }
+        guard let events = botEvents else { throw BotEventsError.notHarnessBacked }
+        return try await events.getInstructions(bot: bot)
+    }
+
+    /// One instruction document as the memory pane's own shape.
+    ///
+    /// The name is the document's slug — what a save sends back — and the label is the pane's
+    /// sentence: the host labels a document with its own name, which would print twice in a row
+    /// that already shows the name in monospace.
+    private static func memoryDocument(_ document: HostInstructionDocument,
+                                       named name: String) -> BotMemoryDocument {
+        BotMemoryDocument(name: name,
+                          label: memoryLabel(for: name),
+                          text: document.text,
+                          chars: document.chars,
+                          bytes: document.bytes,
+                          limit: document.limit,
+                          present: document.present,
+                          modifiedAt: document.modifiedAt,
+                          error: document.error)
+    }
+
+    /// One instruction document the host has and this list does not: not written yet.
+    ///
+    /// The ceiling is the route's own (`MAX_DOCUMENT_BYTES` in `duned/src/instructions.rs`), so the
+    /// footer shows the budget a save will actually be held to instead of no number at all.
+    private static func emptyMemoryDocument(named name: String) -> BotMemoryDocument {
+        BotMemoryDocument(name: name,
+                          label: memoryLabel(for: name),
+                          text: "",
+                          chars: 0,
+                          bytes: 0,
+                          limit: MemoryBudget.instructionMaxBytes,
+                          present: false)
+    }
+
+    private static func memoryLabel(for name: String) -> String {
+        switch name {
+        case "memory": return "What it noted for itself"
+        case "user": return "What it knows about you"
+        default: return name
+        }
+    }
+
+    /// The document with `name`'s text out of an instructions list, or the empty document that
+    /// stands for "not written yet". Never a third store: a row this host does not have is a row
+    /// whose first save creates it.
+    private static func memoryDocument(named name: String,
+                                       in instructions: HostInstructions) -> BotMemoryDocument {
+        guard let document = instructions.documents.first(where: { $0.name == name }) else {
+            return emptyMemoryDocument(named: name)
+        }
+        return memoryDocument(document, named: name)
     }
 
     /// Where this device's banners go while the app is shut.
@@ -7647,6 +7869,11 @@ public final class AppModel: ObservableObject {
     /// on a cold profile — `fixtures/NOTES.md` §4.) A host that never answers publishes
     /// **nothing**: the chip keeps its label without a number instead of inventing one.
     public func refreshLatency(budget: TimeInterval = 6) async {
+        // `ping` is the handshake's own wire name: a host with no engine has no socket to time.
+        guard isEnginePath(.capabilities) else {
+            latencyMS = nil
+            return
+        }
         guard connection.isLive else {
             latencyMS = nil
             return
@@ -8450,7 +8677,8 @@ public final class AppModel: ObservableObject {
         // A harness conversation pages on the daemon's own route. `session.history` is the engine's,
         // and it does not know a row this store wrote — so asking it was one more "bad response"
         // over a conversation that was right there.
-        if let bot = selectedBotID, harnessOwns(bot), let events = botEvents {
+        if let bot = selectedBotID, case .host = path(for: .transcript, bot: bot),
+           let events = botEvents {
             guard let cursor = earlierCursor else { return }
             do {
                 let page = try await events.transcript(bot: bot, before: Int64(cursor), limit: limit)
@@ -8476,6 +8704,7 @@ public final class AppModel: ObservableObject {
         // does not move the cursor means there is nothing older, so the row stops offering it.
         for attempt in 1...2 {
             guard let cursor = earlierCursor, cursor > 0 else { return }
+            guard case .engine = path(for: .transcript, bot: selectedBotID) else { return }
             do {
                 let page = try await client.historyPage(sid, profile: selectedBotID,
                                                         cursor: cursor, limit: limit)

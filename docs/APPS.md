@@ -257,6 +257,14 @@ any bot the host serves, and keep the engine's RPCs for a bot the engine holds:
 | Steer | `POST /v1/bots/{bot}/messages/{turn}/steer` | A second send while a turn is running offers **Send as correction**. `202` means the turn queued it and wrote the row — the app re-reads and the correction appears at the point it was sent. `501 steer_unsupported` is the host's sentence, shown as-is, with the text back in the composer. |
 | Instructions | `GET`+`PUT` `/v1/bots/{bot}/instructions` | The Skills sheet, for a bot the host serves: the persona (`binding.json`'s own field, so a save is read on the next turn) and each named document. No toggles — there is no index to turn an entry off in; a document is text the bot follows. |
 
+**Soul = persona, memory = the `memory` document.** The two editors a bot's settings opens use
+exactly the routes above, for a bot the host serves — the same two the Skills/Instructions panel
+reads: **soul** is the bot's persona (`GET`/`PUT` `/v1/bots/{bot}/instructions`, `binding.json`'s own
+field, so a save is what the next turn reads) and **memory** is the `memory` instruction document
+(`GET`/`PUT` `/v1/bots/{bot}/instructions/memory`, with `user` beside it), which the route replays into
+every turn's context. Both are `HostRoute` capabilities (`botSoul`, `botMemory`), so a host with no
+engine never reaches `profiles.configure`, and a refusal reaches the sheet verbatim.
+
 **Steering is the one verb the app does not decide for the host.** ACP has no steering notification,
 so whether a driver queues a second `session/prompt` is a property of the CLI rather than of the
 protocol. The app therefore always calls the route and shows the answer: a driver that gains

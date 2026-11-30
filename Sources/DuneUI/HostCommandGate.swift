@@ -28,7 +28,9 @@ public extension DuneCommandAction {
         case .compact:
             return [.sessionCompress]
         case .memory:
-            return [.memoryRead, .memoryWrite]
+            // One capability, not two: a bot's memory is the `memory` instruction document, and the
+            // pane reads and writes it through the same route either way.
+            return [.botMemory]
         case .help, .insertOnly, .model, .reasoning, .status:
             // Nothing this window asks the engine for: help is local, `/model` and `/reasoning`
             // open a sheet whose own route is `botEdit`, and the rest are text for the host.

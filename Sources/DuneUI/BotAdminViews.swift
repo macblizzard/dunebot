@@ -363,14 +363,20 @@ public struct ManageBotsSheet: View {
 
 // MARK: - SOUL.md
 
-/// The bot's real `SOUL.md`, loaded from the host and written back to it.
+/// The bot's soul — its `SOUL.md`, which on a Dunebot host *is* the persona — loaded from the host
+/// and written back to it.
 ///
-/// A running conversation keeps the prompt it started with, so saving is not the same as the bot
-/// behaving differently mid-thread. The footnote says that instead of letting the owner wonder.
+/// `save` answers with the text the host now holds, not with nothing: the sheet draws the host's
+/// copy of what was just written (it may have been trimmed or capped) and stays open, so "saved"
+/// is something the reader can see rather than something they have to reopen the sheet to check. A
+/// refusal is the host's own sentence, shown unchanged — a `422` on a name, a `409` on a symlink.
+///
+/// A turn that is already running keeps the soul it started with; the next one reads this text.
+/// The footnote says that instead of letting the owner wonder.
 public struct SoulEditorSheet: View {
     private let botName: String
     private let load: () async throws -> String
-    private let save: (String) async throws -> Void
+    private let save: (String) async throws -> String
 
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
@@ -378,10 +384,11 @@ public struct SoulEditorSheet: View {
     @State private var loading = true
     @State private var saving = false
     @State private var failure: String?
+    @State private var saved = false
 
     public init(botName: String,
                 load: @escaping () async throws -> String,
-                save: @escaping (String) async throws -> Void) {
+                save: @escaping (String) async throws -> String) {
         self.botName = botName
         self.load = load
         self.save = save
@@ -400,7 +407,9 @@ public struct SoulEditorSheet: View {
                         .scrollContentBackground(.hidden)
                         .padding(12)
                         .background(Tokens.canvas)
-                    Text("Saved to the host. A conversation already open keeps the soul it started with until it is reset.")
+                    Text(saved
+                         ? "Saved — this is the text \(botName) reads on its next turn."
+                         : "A turn already running keeps the soul it started with; the next turn reads this.")
                         .font(TypeScale.font(TypeScale.micro))
                         .foregroundStyle(Tokens.textDim)
                         .padding(.horizontal, 14)
@@ -420,7 +429,11 @@ public struct SoulEditorSheet: View {
             .sheetSizing(minWidth: 560, minHeight: 520)
             .inlineSheetTitle()
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() }.duneFocusQuiet() }
+                // Once the file on the host is the file in the editor, the way out is Done: the
+                // button that closed without saving is no longer the only exit.
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(dirty || saving ? "Cancel" : "Done") { dismiss() }.duneFocusQuiet()
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     if saving {
                         ProgressView()
@@ -431,25 +444,37 @@ public struct SoulEditorSheet: View {
                 }
             }
             .task {
-                do {
-                    let loaded = try await load()
-                    text = loaded
-                    original = loaded
-                } catch {
-                    failure = error.localizedDescription
-                }
-                loading = false
+                await readFresh()
             }
         }
+    }
+
+    /// The host's text, read as the sheet opens: not a copy the settings list was already holding,
+    /// which can be a roster read old.
+    private func readFresh() async {
+        do {
+            let loaded = try await load()
+            text = loaded
+            original = loaded
+            failure = nil
+        } catch {
+            // The host's sentence, not a paraphrase: an engine-free host refusing this names the
+            // route it would not take, and that is the thing worth reading.
+            failure = error.localizedDescription
+        }
+        loading = false
     }
 
     private func commit() async {
         saving = true
         failure = nil
         do {
-            try await save(text)
-            original = text
-            dismiss()
+            // What the host stored, which is what the next turn reads — the editor draws that, not
+            // the local string that produced it.
+            let stored = try await save(text)
+            text = stored
+            original = stored
+            saved = true
         } catch {
             failure = error.localizedDescription
         }

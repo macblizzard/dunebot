@@ -147,8 +147,14 @@ public enum MemoryBudget {
     /// The separator the runtime joins entries with (`ENTRY_DELIMITER`).
     public static let entryDelimiter = "\n§\n"
 
-    /// The largest document the host will accept, in bytes (`MAX_DOCUMENT_BYTES` in duned).
+    /// The largest memory document the bridge accepts, in bytes (`MAX_DOCUMENT_BYTES` in duned).
     public static let maxBytes = 256 * 1024
+
+    /// The largest *instruction* document a Dunebot host will accept (`MAX_DOCUMENT_BYTES` in
+    /// `duned/src/instructions.rs`). A memory on that host is one of these documents, so this is the
+    /// ceiling a save is actually held to — and the number a document the host has not written yet
+    /// is opened with, since there is no file to read a limit from.
+    public static let instructionMaxBytes = 64 * 1024
 
     /// The characters the runtime would count in `text`: each entry trimmed, empties dropped, rejoined.
     public static func counted(_ text: String) -> Int {
@@ -185,6 +191,12 @@ public enum MemoryFailure {
         if error is URLError {
             return "The host could not be reached, so nothing was changed."
         }
+        // The host's own words, unchanged. A refusal names what it refused — a document too large,
+        // a symlink it would not write through, a name its route does not take — and paraphrasing
+        // that is how "can't save anything" took a week to read as a `422` on a name the route had
+        // never accepted. The reader is looking at the reason, not at this app's summary of it.
+        if let refused = error as? BotEventsError { return refused.message }
+        if let refusal = error as? HostRouteRefusal { return refusal.message }
         if error is BotAdminUnavailable {
             return "This host's bridge does not edit memory yet, so nothing was changed. "
                 + "Update duned on the host."

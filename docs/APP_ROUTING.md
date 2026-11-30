@@ -32,8 +32,8 @@ case there, with:
 | `cancel` | `POST /v1/bots/{bot}/messages/{turn}/cancel` | `session.interrupt` | `host` |
 | `answer` | `POST /v1/bots/{bot}/messages/{turn}/answer` | — (JSON-RPC response) | `host` |
 | `attach` | `POST /v1/bots/{bot}/attachments` | `file.attach`, `image.attach_bytes` | `host` |
-| `memoryRead` | `GET /v1/bots/{bot}/memory` | — (bridge route) | `host` |
-| `memoryWrite` | `PUT /v1/bots/{bot}/memory/{name}` | — (bridge route) | `host` |
+| `botSoul` | `GET`+`PUT` `/v1/bots/{bot}/instructions` | `profiles.configure` | `host` |
+| `botMemory` | `GET`+`PUT` `/v1/bots/{bot}/instructions/{name}` | — (bridge route) | `host` |
 | `providers` | `GET /v1/harness/providers` | — (HTTP) | `host` |
 | `credentials` | `POST /v1/harness/{driver}/credentials` | — (HTTP) | `host` |
 | `sessionsList` | `GET /v1/bots/{bot}/messages` | `session.list` | `host` |
@@ -72,6 +72,15 @@ A bot's instructions are one resource with two names: `GET|PUT /v1/bots/{bot}/in
 the persona and lists the documents, and `GET|PUT /v1/bots/{bot}/instructions/{name}` reads or
 replaces one of them (`persona` or a document slug). The `{name}` route is the same capability, so the
 table names the resource once.
+
+**A bot's soul is that persona, and its memory is one of those documents.** `botSoul` is the persona
+— `binding.json`'s own field, read by `harness::run_turn_with` on every turn, so a save is what the
+next turn reads — and `botMemory` is the `memory` document (`user` beside it), which the route
+replays into the turn's context. Both controls the apps draw (the soul sheet, the memory pane, the
+`/memory` verb) ask `path(for:)` first, so a host with no engine never reaches
+`profiles.configure`. The bridge's `/v1/bots/{bot}/memory` is a *different* store with a stricter
+name rule, which is where the two `memoryRead`/`memoryWrite` rows used to point; it is not what the
+apps read any more.
 
 **Steering is the one refusal the app does not pre-judge.** `sessionSteer` is `host` because the
 app must *call* the route: the daemon answers `202` when the running turn queued the correction and

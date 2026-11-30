@@ -313,9 +313,14 @@ class EngineOnlyRoutesAreSkippedOnce(unittest.TestCase):
         ):
             body = function(MODEL, signature)
             self.assertTrue(body, signature)
-            self.assertIn("enginePresence != .absent", body,
-                          f"{signature} must not ask the engine on a host that has none")
-            self.assertLess(body.index("enginePresence != .absent"), body.index(call),
+            # The gate is the table's answer for that capability — `enginePresence != .absent` for
+            # the two reads whose capability has no route of its own yet, `path(for:)`/`hostPath`
+            # for the ones it does. Either way the question is asked before the call.
+            gates = ["enginePresence != .absent", "path(for: .sessionsList, bot: bot)",
+                     "hostPath(for: .botsList)"]
+            gate = next((g for g in gates if g in body), None)
+            self.assertIsNotNone(gate, f"{signature} must not ask the engine on a host that has none")
+            self.assertLess(body.index(gate), body.index(call),
                             f"{call} is reached only after the gate")
 
     def test_a_refusal_teaches_the_app_and_the_next_call_is_skipped(self) -> None:

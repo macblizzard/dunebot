@@ -33,7 +33,9 @@ class TheSheetIsTheRealEditor(unittest.TestCase):
     def test_it_loads_and_saves_through_the_host(self) -> None:
         # A palette door that opened a local-only editor would look identical until the bot restarted.
         self.assertIn("SoulEditorSheet(", ROOT_VIEW)
-        self.assertIn("describeBot(bot.id).soul", ROOT_VIEW)
+        # Through the routing table, not the roster copy: `soul(for:)` reads the persona on a host
+        # with no engine and the profile on one with an engine, and `path(for:)` decides which.
+        self.assertIn("soul(for: bot.id)", ROOT_VIEW)
         self.assertIn("saveSoul($0, for: bot.id)", ROOT_VIEW)
 
 

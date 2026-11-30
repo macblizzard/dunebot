@@ -421,9 +421,10 @@ class TheFailure(unittest.TestCase):
         roll = function_body(app, "private func rollBotChat(_ row: BotChatRow, count: Int, botID: String)")
         record = roll.index("recordPrevious(")
         before = roll[:record]
-        # Three ways to die before anything is recorded: the archive refused, the create refused,
-        # and the host still calling the archived row this bot's chat.
-        self.assertEqual(before.count("return nil"), 3)
+        # Four ways to die before anything is recorded: the table says this bot's conversation is
+        # the daemon's (so there is no roll to do), the archive refused, the create refused, and the
+        # host still calling the archived row this bot's chat.
+        self.assertEqual(before.count("return nil"), 4)
         for phrase in ("could not archive", "was refused", "did not take"):
             self.assertIn(phrase, before)
         self.assertEqual(before.count("await unarchive(archived, botID: botID)"), 2,

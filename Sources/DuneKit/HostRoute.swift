@@ -48,9 +48,12 @@ public enum HostRoute: String, CaseIterable, Sendable {
     case answer
     case attach
 
-    // What a bot remembers.
-    case memoryRead
-    case memoryWrite
+    // What a bot is, and what it remembers. Two editors the owner opens on both shells, and both of
+    // them used to take a path the host could not serve (the engine's `profiles.configure` for the
+    // soul, the bridge's `/v1/bots/{bot}/memory` for the memory — a 422 on this host's name rule
+    // while the bot's own text sat untouched in its instruction documents).
+    case botSoul
+    case botMemory
 
     // The host's own logins for its drivers.
     case providers
@@ -151,8 +154,13 @@ public extension HostRoute {
         case .cancel: return "POST /v1/bots/{bot}/messages/{turn}/cancel"
         case .answer: return "POST /v1/bots/{bot}/messages/{turn}/answer"
         case .attach: return "POST /v1/bots/{bot}/attachments"
-        case .memoryRead: return "GET /v1/bots/{bot}/memory"
-        case .memoryWrite: return "PUT /v1/bots/{bot}/memory/{name}"
+        // A bot's soul and its memory are one resource on a Dunebot host: the persona
+        // (`GET|PUT /v1/bots/{bot}/instructions`, `duned/src/instructions.rs`) and one named
+        // document behind it. The bridge's `/v1/bots/{bot}/memory` is a *different* store with a
+        // stricter name rule (it answered 422 for the names these apps show), which is why the
+        // memory pane reads and writes `instructions/memory` instead.
+        case .botSoul: return "GET|PUT /v1/bots/{bot}/instructions"
+        case .botMemory: return "GET|PUT /v1/bots/{bot}/instructions/{name}"
         case .providers: return "GET /v1/harness/providers"
         case .credentials: return "POST /v1/harness/{driver}/credentials"
         case .sessionsList: return "GET /v1/bots/{bot}/messages"
@@ -182,8 +190,8 @@ public extension HostRoute {
     /// The engine method this capability used before there was a host route.
     ///
     /// `nil` where the engine's answer is not an RPC at all (`answer` is the JSON-RPC *response*
-    /// the app sends, `memoryRead`/`memoryWrite`/`providers`/`credentials`/`botDelete` were always
-    /// the bridge's HTTP routes).
+    /// the app sends; `botMemory`, `providers`, `credentials` and `botDelete` were always HTTP
+    /// routes — the bridge's `/v1/bots/{bot}/memory` for the first of those).
     var engineRPC: EngineRPC? {
         switch self {
         case .botsList: return .profilesList
@@ -195,7 +203,12 @@ public extension HostRoute {
         case .cancel: return .sessionInterrupt
         case .answer: return nil
         case .attach: return .fileAttach
-        case .memoryRead, .memoryWrite, .providers, .credentials: return nil
+        // A bot's soul used to be `profiles.configure`'s `soul` field, and that is still the
+        // engine's answer for a profile the engine holds. On a host with no engine there is no
+        // profile: the persona in `binding.json` is the same text, reached by a route.
+        case .botSoul: return .profilesConfigure
+        case .botMemory: return nil
+        case .providers, .credentials: return nil
         case .sessionsList: return .sessionList
         case .sessionCreate: return .sessionCreate
         case .sessionArchive: return .sessionArchive
@@ -217,11 +230,75 @@ public extension HostRoute {
     /// `Tests/test_engine_routes.py` checks it against the adapter's call sites.
     var engineRPCs: [EngineRPC] {
         switch self {
-        case .transcript: return [.sessionResume, .sessionHistory]
+        case .transcript: return [.sessionResume, .sessionHistory, .sessionEventsSince]
         case .attach: return [.fileAttach, .imageAttachBytes]
+        // A bot's settings are read before they are written, and the model field is chosen from a
+        // catalogue: three more names for the one resource `PATCH /v1/bots/{bot}` already owns.
+        case .botEdit: return [.profilesConfigure, .profilesDescribe, .modelOptions]
+        // The hub's live ids are the session list's own answer (`session.active_list`).
+        case .sessionsList: return [.sessionList, .sessionActiveList]
+        // The handshake, whole: what this client can do, and whether the socket is still there.
+        case .capabilities: return [.clientCapabilities, .ping]
         default: return engineRPC.map { [$0] } ?? []
         }
     }
+
+    /// Every transport method that performs an engine RPC, and the capability it carries.
+    ///
+    /// The table answered *which routes exist* but not *who may dial them*, so a typed helper could
+    /// sit outside it and still call the engine: `configureSoul` was exactly that, and a soul save on
+    /// a host with no engine reported a failure over a route that worked. The table is now the whole
+    /// inventory in both directions — a wire method with no capability, or a capability nobody
+    /// calls, is a red test (`Tests/test_wire_surface_inventory.py` derives this set out of
+    /// `GatewayClientActor` and fails if the two disagree).
+    ///
+    /// A method belongs to the capability whose `engineRPCs` contains the wire name it sends; when a
+    /// method sends more than one (`attach` picks `file.attach` or `image.attach_bytes`) the
+    /// capability lists both. Transport plumbing with no capability of its own is folded into the
+    /// one it serves: the event replay is the transcript's, the keepalive is the handshake's.
+    static let engineMethods: [String: HostRoute] = [
+        // The roster, and the one create.
+        "listBots": .botsList,
+        "canonicalBotChat": .botsList,
+        "createProfile": .botCreate,
+        // One bot's settings: described, and each field written.
+        "describeProfile": .botEdit,
+        "configureDescription": .botEdit,
+        "configureModel": .botEdit,
+        "configureFeatures": .botEdit,
+        "modelCatalog": .botEdit,
+        "modelOptions": .botEdit,
+        // The soul, which on a host with no engine is the persona.
+        "configureSoul": .botSoul,
+        // One bot's skills index.
+        "availableSkills": .skillsManage,
+        // The conversation: its transcript, its events, its sends.
+        "performResume": .transcript,
+        "history": .transcript,
+        "historyPage": .transcript,
+        "eventReplay": .transcript,
+        "submit": .send,
+        "rewind": .send,
+        "steer": .sessionSteer,
+        "interrupt": .cancel,
+        "attach": .attach,
+        // The conversation's own lifecycle.
+        "listSessions": .sessionsList,
+        "botChatRow": .sessionsList,
+        "liveSessionIDs": .sessionsList,
+        "createSession": .sessionCreate,
+        "createCanonicalSession": .sessionCreate,
+        "titleSession": .sessionTitle,
+        "archiveSession": .sessionArchive,
+        "unarchiveSession": .sessionArchive,
+        "closeSession": .sessionClose,
+        "compress": .sessionCompress,
+        "setSessionHidden": .sessionHidden,
+        // The handshake.
+        "ping": .capabilities,
+        "advertiseCapabilities": .capabilities,
+        "keepaliveTick": .capabilities,
+    ]
 
     /// Whether a person can operate this from a control in the UI (as opposed to plumbing the app
     /// runs on its own: the handshake, a hidden flag, a steer the composer never sends).
@@ -229,7 +306,7 @@ public extension HostRoute {
         switch self {
         case .botsList, .botCreate, .botEdit, .botDelete: return true
         case .transcript, .send, .cancel, .answer, .attach: return true
-        case .memoryRead, .memoryWrite, .providers, .credentials: return true
+        case .botSoul, .botMemory, .providers, .credentials: return true
         case .sessionsList: return true
         // New conversation, compact, rename, archive and a correction into a running turn are all
         // things a person presses; the hidden flag is the roster's, not a control's.
@@ -244,7 +321,7 @@ public extension HostRoute {
         switch self {
         case .botsList, .botCreate, .botEdit, .botDelete,
              .transcript, .send, .cancel, .answer, .attach,
-             .memoryRead, .memoryWrite, .providers, .credentials,
+             .botSoul, .botMemory, .providers, .credentials,
              .sessionsList:
             return .host
         case .sessionCreate, .sessionArchive, .sessionTitle, .sessionCompress, .sessionHidden,

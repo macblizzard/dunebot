@@ -199,7 +199,7 @@ struct WorkspaceRoot: View {
             case .soul(let bot):
                 SoulEditorSheet(
                     botName: bot.displayName,
-                    load: { try await store.model.describeBot(bot.id).soul },
+                    load: { try await store.model.soul(for: bot.id) },
                     save: { try await store.model.saveSoul($0, for: bot.id) })
             case .model(let bot):
                 MacModelSheet(model: store.model,

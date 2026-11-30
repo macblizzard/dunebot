@@ -106,7 +106,7 @@ struct MacBotSettingsSheet: View {
         .sheet(isPresented: $showingSoul) {
             SoulEditorSheet(
                 botName: bot.displayName,
-                load: { try await model.describeBot(bot.id).soul },
+                load: { try await model.soul(for: bot.id) },
                 save: { try await model.saveSoul($0, for: bot.id) })
             .duneSheetChrome()
         }

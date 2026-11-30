@@ -48,7 +48,9 @@ DOC_SRC = DOC.read_text(encoding="utf-8")
 ROUTER_SRC = ROUTER.read_text(encoding="utf-8")
 
 #: Capabilities whose engine-side answer was never a JSON-RPC call, so the table records none.
-BRIDGE_ONLY = {"answer", "botDelete", "memoryRead", "memoryWrite", "providers", "credentials"}
+#: `botMemory` is the newest: a bot's memory was the bridge's own HTTP route and is a named
+#: instruction document on a Dunebot host — never an RPC, on either kind of host.
+BRIDGE_ONLY = {"answer", "botDelete", "botMemory", "providers", "credentials"}
 
 
 # --------------------------------------------------------------------------- helpers
@@ -261,7 +263,8 @@ class TheTableIsData(unittest.TestCase):
                             ("imageAttachBytes", "image.attach_bytes")):
             self.assertEqual(declared.get(token), wire)
         source = block(strip_comments(TABLE), "var engineRPCs: [EngineRPC] {", "\n    }")
-        self.assertIn("case .transcript: return [.sessionResume, .sessionHistory]", source)
+        self.assertIn("case .transcript: return [.sessionResume, .sessionHistory, .sessionEventsSince]",
+                      source)
         self.assertIn("case .attach: return [.fileAttach, .imageAttachBytes]", source)
 
 
