@@ -1287,6 +1287,7 @@ async fn set_model(
 ) -> Response {
     let session = match gate(&web, &headers) {
         Gate::Ok(_, session) => session,
+        Gate::Unset => return Redirect::to("/setup").into_response(),
         Gate::Anonymous => return forbidden("Sign in before changing a bot's model."),
     };
     if !csrf_ok(&session, &form) {

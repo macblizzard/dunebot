@@ -818,7 +818,7 @@ mod tests {
             Some(Json(json!({
                 "device_id": "dev-legacy",
                 "refresh_token": "not-the-token",
-            })),
+            }))),
         )
         .await;
         assert_eq!(refused.unwrap_err().0, StatusCode::UNAUTHORIZED);
