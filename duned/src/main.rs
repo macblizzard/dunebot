@@ -64,6 +64,7 @@ mod store;
 mod update;
 mod vault;
 mod voice;
+mod web;
 mod workspace;
 
 use axum::routing::{delete, get, post};
@@ -719,6 +720,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             audit::log_http,
         ))
         .with_state(Arc::clone(&state));
+
+    // The web app is a second state (`web::Web`) on the same listener, so it is merged after the API
+    // router has been turned into a state-free `Router<()>`. Same origin, same cookie scope: `/app`
+    // reads what `/v1` owns. See docs/WEB-APP.md.
+    let app = app.merge(web::router(Arc::clone(&state), home.clone()));
 
     let addr: SocketAddr = format!("{bind}:{port}").parse()?;
     // Bound before the main listener prints READY: a service that boots with the sign-in channel

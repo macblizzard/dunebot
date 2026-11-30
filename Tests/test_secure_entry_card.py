@@ -69,18 +69,20 @@ class TheHostStoresWhatTheOwnerTypes(unittest.TestCase):
         self.assertIn("save_as names one value, so the card asks for one field", create)
 
     def test_an_answered_store_card_keeps_a_name_and_no_value(self) -> None:
-        answer = body(CREDENTIALS, "pub async fn answer_card", "pub async fn cancel_card")
+        # The route delegates to `answer`, so the body these assertions are about lives there: the
+        # split exists because the web app's form must take the same path, not a copy of it.
+        answer = body(CREDENTIALS, "pub(crate) fn answer(", "pub async fn cancel_card")
         self.assertIn('let store = card.get("store").and_then(Value::as_bool).unwrap_or(false);', answer)
-        self.assertIn("crate::secrets::put(&st, &name, text)", answer)
+        self.assertIn("crate::secrets::put(st, &name, text)", answer)
         self.assertIn('stored.push(json!({ "field": field, "name": name }));', answer)
         # The value is dropped from the card document the moment it is in the vault.
         self.assertIn('card["values"] = Value::Null;', answer)
         self.assertIn('card["stored"] = json!(stored);', answer)
         # …and the acknowledgement is a state, never a value.
-        self.assertIn('Ok(Json(json!({ "id": card_id, "state": "answered" })))', answer)
+        self.assertIn('Ok(json!({ "id": card_id, "state": "answered" }))', answer)
 
     def test_a_value_is_bounded_and_the_refusal_does_not_quote_it(self) -> None:
-        answer = body(CREDENTIALS, "pub async fn answer_card", "pub async fn cancel_card")
+        answer = body(CREDENTIALS, "pub(crate) fn answer(", "pub async fn cancel_card")
         self.assertIn("crate::secrets::MAX_VALUE_BYTES", answer)
         self.assertIn("StatusCode::PAYLOAD_TOO_LARGE", answer)
         # The detail names the limit. It is built from the constant, so it cannot carry the text.

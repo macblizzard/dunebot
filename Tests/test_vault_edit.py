@@ -250,7 +250,8 @@ class TheSheetStartsBlankAndSaysSo(unittest.TestCase):
         put = block(code(SECRETS_RS), "pub fn put(")
         self.assertIn("value.is_empty()", put)
         self.assertIn("nothing to store", put)
-        answer = block(code(CREDENTIALS_RS), "pub async fn answer_card(")
+        # The route is a delegate; the body it shares with the web app's form is `answer`.
+        answer = block(code(CREDENTIALS_RS), "pub(crate) fn answer(")
         self.assertIn("values.is_empty()", answer)
         self.assertIn("no answers for that request", answer)
 
