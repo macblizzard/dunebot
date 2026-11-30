@@ -16,9 +16,9 @@
 //! native app are never told different things about the same request.
 
 use crate::harness::owner::{OwnerEvent, OwnerHub};
-use crate::harness::{self, binding, Approver};
+use crate::harness::{self, binding, Approver, CancelFlag};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::broadcast;
@@ -52,6 +52,84 @@ pub struct TurnState {
     pub done: bool,
     pub error: Option<String>,
     pub stop_reason: Option<String>,
+    /// The turn as the transcript will keep it: what was said, what was thought and what ran, in
+    /// the order it happened. The Mac's transcript draws user, bot, reasoning and tool rows; this
+    /// is the same four, recorded as they arrive rather than reconstructed afterwards.
+    pub segments: Vec<Segment>,
+}
+
+/// One stretch of the turn that becomes one transcript row.
+#[derive(Debug, Clone)]
+pub struct Segment {
+    /// `assistant`, `reasoning` or `tool`.
+    pub role: String,
+    pub text: String,
+    pub status: Option<String>,
+}
+
+impl TurnState {
+    /// Append text to the last segment when it is the same kind, otherwise start a new one. A tool
+    /// call is always its own row; the answer either side of it is two rows, as it is on the Mac.
+    fn push(&mut self, role: &str, text: &str, status: Option<String>) {
+        if role != "tool" {
+            if let Some(last) = self.segments.last_mut() {
+                if last.role == role {
+                    last.text.push_str(text);
+                    return;
+                }
+            }
+        }
+        self.segments.push(Segment {
+            role: role.to_string(),
+            text: text.to_string(),
+            status,
+        });
+    }
+
+    /// A tool row is keyed by its call id: a `tool_call_update` for the same call rewrites the row
+    /// rather than adding a second one, which is what the app's `ToolCard` does with a status flip.
+    fn tool(&mut self, id: &str, title: &str, status: &str, output: Option<&str>) {
+        let mapped = match status {
+            "completed" | "done" | "success" => "done",
+            "failed" | "error" => "failed",
+            _ => "running",
+        };
+        let key = if id.is_empty() { title } else { id };
+        let marker = format!("\u{1}{key}");
+        if let Some(existing) = self
+            .segments
+            .iter_mut()
+            .find(|s| s.role == "tool" && s.text.ends_with(&marker))
+        {
+            // The key rides invisibly at the end of the row's text; only this method writes it.
+            // The title is whatever the call was announced as; a later update only moves the status.
+            if existing.text.trim_end_matches(&marker).trim().is_empty() {
+                existing.text = format!("{title}{marker}");
+            }
+            existing.status = Some(mapped.to_string());
+            return;
+        }
+        let mut text = if title.is_empty() { "tool".to_string() } else { title.to_string() };
+        if let Some(output) = output {
+            text.push('\n');
+            text.push_str(output);
+        }
+        text.push('\u{1}');
+        text.push_str(key);
+        self.segments.push(Segment {
+            role: "tool".to_string(),
+            text,
+            status: Some(mapped.to_string()),
+        });
+    }
+}
+
+/// Strip the invisible call-id key a tool row carries, so the page never draws it.
+pub fn tool_text(text: &str) -> &str {
+    match text.find('\u{1}') {
+        Some(cut) => &text[..cut],
+        None => text,
+    }
 }
 
 pub struct Turn {
@@ -67,6 +145,9 @@ pub struct Turn {
     /// requests into the `approval` event this page already draws, and the form's answer is routed
     /// back through `OwnerHub::answer` by the request's own id.
     pub hub: Arc<OwnerHub>,
+    /// The one switch `harness::run_turn_with` watches. Pressing Stop in the browser sets it, and
+    /// the turn loop answers the agent's own `session/cancel` rather than being killed.
+    pub cancel: CancelFlag,
 }
 
 impl Turn {
@@ -80,7 +161,17 @@ impl Turn {
             started: super::store::now(),
             finished: AtomicBool::new(false),
             hub: OwnerHub::new(),
+            cancel: CancelFlag::default(),
         }
+    }
+
+    /// Ask the running turn to stop. Idempotent: the second press does nothing the first did not.
+    pub fn cancel(&self) {
+        self.cancel.trigger();
+    }
+
+    pub fn cancelled(&self) -> bool {
+        self.cancel.cancelled()
     }
 
     /// Stamp, keep and publish one event. `n` is the only ordering a subscriber needs: the replay
@@ -296,8 +387,15 @@ pub struct Registry {
     pub home: std::path::PathBuf,
     turns: Mutex<HashMap<String, Arc<Turn>>>,
     active: Mutex<HashMap<String, String>>,
+    /// Prompts the reader sent while a turn was running. The Mac's busy policy is "steer,
+    /// redirect or queue"; the harness turn route has no steer verb, so this path queues — and the
+    /// page says so above the composer, which is the honest half of that promise.
+    pending: Mutex<HashMap<String, VecDeque<String>>>,
     seq: AtomicU64,
 }
+
+/// How many queued messages one bot may hold. A browser tab cannot fill the daemon's heap.
+pub const QUEUE_CAP: usize = 4;
 
 impl Registry {
     pub fn new(home: std::path::PathBuf) -> Self {
@@ -305,8 +403,43 @@ impl Registry {
             home,
             turns: Mutex::new(HashMap::new()),
             active: Mutex::new(HashMap::new()),
+            pending: Mutex::new(HashMap::new()),
             seq: AtomicU64::new(1),
         }
+    }
+
+    /// Hold a message for the next turn. `Err` says the queue is full, in the sentence the page
+    /// shows; `Ok(position)` is the message's place in the queue, one-based.
+    pub fn queue(&self, bot: &str, prompt: &str) -> Result<usize, String> {
+        let mut pending = self.pending.lock().unwrap();
+        let queue = pending.entry(bot.to_string()).or_default();
+        if queue.len() >= QUEUE_CAP {
+            return Err(format!(
+                "{bot} already has {QUEUE_CAP} messages waiting. Wait for one, or cancel the turn."
+            ));
+        }
+        queue.push_back(prompt.to_string());
+        Ok(queue.len())
+    }
+
+    /// What is waiting for this bot, oldest first — the strip above the composer.
+    pub fn pending(&self, bot: &str) -> Vec<String> {
+        self.pending
+            .lock()
+            .unwrap()
+            .get(bot)
+            .map(|q| q.iter().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    fn dequeue(&self, bot: &str) -> Option<String> {
+        let mut pending = self.pending.lock().unwrap();
+        let queue = pending.get_mut(bot)?;
+        let next = queue.pop_front();
+        if queue.is_empty() {
+            pending.remove(bot);
+        }
+        next
     }
 
     pub fn get(&self, id: &str) -> Option<Arc<Turn>> {
@@ -404,13 +537,37 @@ async fn run(registry: Arc<Registry>, turn: Arc<Turn>, bot: String, prompt: Stri
             }
             if event.get("type").and_then(Value::as_str) == Some("update") {
                 let kind = event.get("kind").and_then(Value::as_str).unwrap_or("");
+                let text = event.get("text").and_then(Value::as_str);
+                let thought = event.get("thought").and_then(Value::as_str);
+                let raw = event.get("update");
                 // The answer only. A `agent_thought_chunk` is the model thinking, and the page
                 // reads it (if at all) from `message.thought`; it must not be appended here.
                 if kind == harness::acp::SessionUpdate::ASSISTANT_TEXT {
-                    if let Some(text) = event.get("text").and_then(Value::as_str) {
+                    if let Some(text) = text {
                         let mut state = turn.state.lock().unwrap();
                         state.assistant.push_str(text);
+                        state.push("assistant", text, None);
                     }
+                } else if kind == harness::acp::SessionUpdate::THOUGHT
+                    || kind == harness::acp::SessionUpdate::THOUGHT_MESSAGE
+                {
+                    // Reasoning is its own row in the transcript, folded on the page: the same
+                    // `sparkles` row the Mac keeps for a finished turn.
+                    if let Some(thought) = thought {
+                        turn.state.lock().unwrap().push("reasoning", thought, None);
+                    }
+                } else if kind == harness::acp::SessionUpdate::TOOL_CALL
+                    || kind == harness::acp::SessionUpdate::TOOL_RESULT
+                {
+                    let update = raw.cloned().unwrap_or(Value::Null);
+                    let id = update.get("toolCallId").and_then(Value::as_str).unwrap_or("");
+                    let title = update.get("title").and_then(Value::as_str).unwrap_or("");
+                    let status = update.get("status").and_then(Value::as_str).unwrap_or("");
+                    let output = update
+                        .get("content")
+                        .and_then(Value::as_str)
+                        .filter(|s| !s.trim().is_empty());
+                    turn.state.lock().unwrap().tool(id, title, status, output);
                 }
             }
             turn.publish(event);
@@ -428,21 +585,13 @@ async fn run(registry: Arc<Registry>, turn: Arc<Turn>, bot: String, prompt: Stri
         &prompt,
         &[],
         &registry.home.join("engine"),
-        &harness::TurnContext::default(),
+        &harness::TurnContext { cancel: turn.cancel.clone(), ..Default::default() },
         &mut emit,
         Some(&approver),
     )
     .await {
         Ok(outcome) => {
-            let text = {
-                let state = turn.state.lock().unwrap();
-                state.assistant.clone()
-            };
-            if !text.trim().is_empty() {
-                if let Err(e) = transcript.append(&bot, "assistant", &text, Some(&turn.id), Vec::new()) {
-                    eprintln!("web: could not record the answer for {bot}: {e}");
-                }
-            }
+            record_segments(&turn, &transcript, &bot);
             {
                 let mut state = turn.state.lock().unwrap();
                 state.done = true;
@@ -459,21 +608,53 @@ async fn run(registry: Arc<Registry>, turn: Arc<Turn>, bot: String, prompt: Stri
             turn.finished.store(true, Ordering::SeqCst);
         }
         Err(error) => {
-            let text = {
-                let state = turn.state.lock().unwrap();
-                state.assistant.clone()
-            };
             // Whatever the agent did say before it failed is kept: a partial answer is still the
             // answer, and throwing it away would hide where the turn actually stopped.
-            if !text.trim().is_empty() {
-                let _ = transcript.append(&bot, "assistant", &text, Some(&turn.id), Vec::new());
-            }
+            record_segments(&turn, &transcript, &bot);
             finish_with_error(&turn, &transcript, &bot, error.message);
         }
     }
     let mut active = registry.active.lock().unwrap();
     if active.get(&bot).map(String::as_str) == Some(turn.id.as_str()) {
         active.remove(&bot);
+    }
+    drop(active);
+    // A message the reader sent while this turn ran waits here, and starts the moment the bot is
+    // free. Nothing is dropped, and nothing is interleaved into a child that has gone.
+    if let Some(next) = registry.dequeue(&bot) {
+        if let Err(error) = registry.start(&bot, &next) {
+            eprintln!("web: could not start the queued turn for {bot}: {error}");
+        }
+    }
+}
+
+/// Write what the turn actually produced, in the order it happened: reasoning, tool calls and the
+/// answer. The answer keeps its own row even when it is empty — a turn that only ran tools is still
+/// a turn that said something about what it did.
+fn record_segments(turn: &Turn, transcript: &Transcript, bot: &str) {
+    let segments = {
+        let state = turn.state.lock().unwrap();
+        state.segments.clone()
+    };
+    for segment in segments {
+        if segment.text.trim().is_empty() {
+            continue;
+        }
+        let text = if segment.role == "tool" {
+            tool_text(&segment.text).to_string()
+        } else {
+            segment.text.clone()
+        };
+        if let Err(e) = transcript.append_full(
+            bot,
+            &segment.role,
+            &text,
+            Some(&turn.id),
+            Vec::new(),
+            segment.status.clone(),
+        ) {
+            eprintln!("web: could not record the {} row for {bot}: {e}", segment.role);
+        }
     }
 }
 

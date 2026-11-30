@@ -1,9 +1,10 @@
 # The web app
 
 `duned` serves a browser app at **`/app`** on the same listener, same origin and same port as `/v1`.
-It is the same product in a browser: the bot list, a conversation you can send into and watch stream,
-attachments, and the two things that pause a bot — an approval and a request for a credential or a
-choice.
+It is the same product in a browser: the roster, a conversation you can send into and watch stream,
+the tool calls and reasoning a turn produces, the two things that pause a bot (an approval and a
+request for a credential or a choice), attachments, bot management, the host's provider logins, and
+a settings page for the session this tab is using.
 
 Nothing extra is installed for it. There is no second service, no static-site container and no
 reverse-proxy rule: the daemon that already answers the apps answers the browser.
@@ -33,26 +34,71 @@ is cheaper, and the only thing a SPA buys (rich client state across navigation) 
 a message and watch an answer. Maud is a proc-macro: `html! { … }` compiles to Rust that writes bytes.
 There is no template file to read at run time and no template engine in the image.
 
-The script is ~150 lines of plain JavaScript (one `EventSource`, one `fetch`, one textarea), embedded
-with `include_str!` from `duned/src/web/assets.rs`. It is deliberately inline in Rust rather than a
-`.js` file in the tree: `Tests/test_rust_first.py` treats every `.js` file as an interpreter shipped
-on the runtime path, and the answer to that is not to widen the allowlist but to stop pretending
-browser code is container code.
+The script is plain JavaScript (one `EventSource`, a few `fetch` calls, one textarea), embedded as a
+Rust string in `duned/src/web/assets.rs`. It is deliberately not a `.js` file in the tree:
+`Tests/test_rust_first.py` treats every `.js` file as an interpreter shipped on the runtime path, and
+the answer to that is not to widen the allowlist but to stop pretending browser code is container code.
 
 Nothing served references another host. That is both a rule and a test —
 `web::assets::tests::nothing_served_reaches_another_host` and, on the served pages,
-`web::tests::every_page_renders_for_a_signed_in_browser_and_reaches_no_other_host`. The CSP the daemon
-sends says the same thing to the browser:
+`web::tests::every_page_renders_for_a_signed_in_browser_and_reaches_no_other_host` plus
+`every_page_has_one_stylesheet_one_script_and_no_inline_script`. The CSP the daemon sends says the
+same thing to the browser:
 
 ```
 default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self';
 connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'
 ```
 
+## The web app mirrors the desktop layout by construction
+
+The browser app is not a lookalike; it is the same layout with the same values, and the values live in
+one place each.
+
+**Where the shared values live**
+
+| what | the desktop's declaration | the web's declaration |
+|---|---|---|
+| palette | `docs/brand/tokens.css`, mirrored by `Sources/DuneUI/Theme.swift` | the `--db-*` block at the top of `duned/assets/web/app.css` |
+| radii | `Tokens.radiusGrouped/Card/Control/Small/Bubble/Composer/Picker` (`Sources/DuneUI/Tokens.swift`) | `--r-grouped/--r-card/--r-control/--r-small/--r-bubble/--r-composer/--r-picker` |
+| type scale | `Tokens.textSM/MD/LG/XL`, `chatBodyMacOS`/`chatLineMacOS`, `rosterName`, `rosterMeta`, `chatHeaderTitle` | `--t-sm/--t-md/--t-lg/--t-xl/--t-chat/--t-chatline/--t-roster/--t-meta/--t-header` |
+| geometry | `Geometry` — sidebar, roster row, search field, chat header, reading column, composer | `--sidebar`, `--roster-row`, `--search-h`, `--head`, `--measure`/`--inset`, `--composer-h`/`--ctl` |
+| motion | `docs/brand/brand.md` §Motion | `--ease`, `--dur`, `--quick` |
+
+The numbers are pinned twice, on purpose: `web::tests::the_stylesheet_carries_the_desktops_own_token_values`
+asserts each one against the value the desktop declares, and
+`Tests/test_web_app_surface.py` asserts the same table from the CSS alone. A change to one side fails
+a test on the other until both are moved together.
+
+**Secondary text is a contrast target, not a taste.** `web::tests::secondary_text_clears_five_point_three_to_one_on_both_surfaces`
+computes WCAG ratios from the hexes the stylesheet actually ships and fails under 5.3:1 on both the
+canvas and the sidebar surface. `--db-soft` (cream at 72 %, flattened) is the scan-in-passing tier and
+`--text-muted` (cream at 62 %) the caption tier; the palette's `sandDeep` stays the quiet mark on the
+canvas because it measures 5.15:1 on the sidebar surface.
+
+**The rule: a new desktop component ships with its web equivalent, in the same change.** If the
+component is interactive, the web version must work with JavaScript off (a form, a link, a `<details>`
+or a server-rendered state) and the script may only add to it. If the component cannot exist in a
+browser, the parity table below gets a row saying so and naming the substitute — a capability with no
+row is the one kind of gap this app does not allow.
+
+## Shape
+
+* `/` redirects to `/app`; `/app` to `/app/bots`, or to the login page when there is no session.
+* A **session** is a cookie this process minted after the owner proved they hold a pairing secret.
+  The secret is the code `duned pair` printed (redeemed through the same `pairing` store the apps
+  use), the host's local token, or an already-paired device's `device_id` + refresh token. No new
+  credential type exists: what is new is only that a browser may hold the result in a cookie.
+* Every state-changing form carries the session's CSRF token and is refused without it.
+* A turn runs in this process (`harness::run_turn_with`) and streams to the page over SSE. A
+  permission request becomes a real form; the turn waits for the answer.
+* The shell is two panes — a sidebar (roster, search, sections, floor) and a pane (header, transcript,
+  composer) — and collapses to one pane under 720 px, with a back control in the conversation's
+  header. Nothing but the transcript scrolls.
+
 ## Signing in
 
-A browser becomes a session by proving it holds a pairing secret. There are three ways in, and all
-three are credentials that already existed:
+Three ways in, all of them credentials that already existed:
 
 1. **A pairing code.** Run `duned pair` on the host and type the six digits at `/app/login`. The code
    is redeemed through the same `pairing` store `POST /v1/pair/claim` uses, and the browser becomes a
@@ -66,116 +112,104 @@ The host's own local token (`<state>/local.token`) is also accepted, for the sam
 scripts can call `/v1`: it is a service-owned principal no device can impersonate.
 
 What the browser keeps afterwards is a session cookie, `dune_web`: `HttpOnly`, `SameSite=Strict`,
-`Path=/`, seven days. The session lives in the daemon's memory, so a restart signs everyone out. No
-new credential type was added — the new part is only that a browser may hold the result in a cookie.
+`Path=/`, seven days. The session lives in the daemon's memory, so a restart signs everyone out.
 
 **No conversation is readable without a session.** Every page is behind it; the only anonymous routes
-are `/app/login` and `/app/assets/*`. `GET /app/bots`, `/app/bots/{bot}`, `/app/cards` and the
-attachment pages all answer `303` to the login. `/app/bots/{bot}/events/{turn}` (the stream) and the
-attachment download answer `401` rather than redirecting, because a stream cannot follow a redirect.
+are `/app/login` and `/app/assets/*`.
 
 **CSRF.** Every state-changing form carries the session's own token in `_csrf` and is refused with
-`403` without it: send, upload, approve, answer a card, dismiss a card, sign out. The comparison is
-constant-time.
+`403` without it: send, upload, approve, answer a card, title, reset, compact, cancel, edit a bot,
+create a bot, delete a bot, a provider login, sign out. The comparison is constant-time.
 
-## What is here
+## Routes
 
 | surface | route | state |
 |---|---|---|
-| bot list | `GET /app/bots` | every `bots/<id>` and every engine `profiles/<id>`; harness and model; live marker |
+| roster | `GET /app/bots` | every `bots/<id>` and every engine `profiles/<id>`; harness and model; a new-bot form; edit and delete per row |
 | conversation | `GET /app/bots/{bot}` | newest 40 messages, `?before=<seq>` for older pages |
-| send | `POST /app/bots/{bot}/send` | starts one harness turn for that bot |
-| streaming | `GET /app/bots/{bot}/events/{turn}` | SSE; whole turn replayed from `n=1`, then live |
-| approvals | `GET`/`POST /app/bots/{bot}/approvals/{key}` | an owner request from the turn's `OwnerHub` — ACP `session/request_permission` or the harness's `ask_owner` — as a real form; the turn waits |
-| attachments | `GET`/`POST /app/bots/{bot}/attachments` | 25 MB cap, stored on disk, listed, downloadable |
-| secure entry | `GET /app/cards` | credential cards, masked fields, `store` writes to the vault |
-| clarify | `GET /app/cards` | a `clarify` card with options, answered with the option clicked |
+| send | `POST /app/bots/{bot}/send` | starts one harness turn; **queues** the message when a turn is running |
+| stream | `GET /app/bots/{bot}/events/{turn}` | SSE; whole turn replayed from `n=1`, then live |
+| stop | `POST /app/bots/{bot}/cancel` | sets the turn's `CancelFlag`; the agent gets its own `session/cancel` |
+| title | `POST /app/bots/{bot}/title` | the roster's second line and the header's name |
+| reset | `POST /app/bots/{bot}/reset` | archives the conversation, starts an empty one |
+| compress | `POST /app/bots/{bot}/compact` | folds all but the newest 8 rows into the archive |
+| archive | `GET /app/bots/{bot}/archive` | the histories a reset or a compaction moved aside, `?id=` for one |
+| edit a bot | `GET`/`POST /app/bots/{bot}/edit` | through `bot_admin::edit`, the same implementation `PATCH /v1/bots/{bot}` calls |
+| approvals | `GET`/`POST /app/bots/{bot}/approvals/{key}` | an owner request from the turn's `OwnerHub`, as a real form; the turn waits |
+| attachments | `GET`/`POST /app/bots/{bot}/attachments` | 25 MB cap, stored on disk, listed, drawn inline when an image, downloadable |
+| requests | `GET /app/cards` | credential cards, masked fields, `store` writes to the vault; clarify options |
+| providers | `GET`/`POST /app/providers`, `POST /app/providers/delete` | one harness login per driver, listed as a mask, added for any slug (including `opencode-go`), removed |
+| settings | `GET /app/settings` | providers, connection, appearance, notifications, sign out |
+| search | `GET /app/search?q=` | bot names and the words in their conversations |
+| unread | `GET /app/unread` | the roster's counts as JSON, for a tab that comes back |
 | assets | `GET /app/assets/{file}` | CSS, JS, brand mark — embedded in the binary |
 
 A turn is `harness::run_turn_with` — the same code `duned harness run` uses — with the shared owner
 store (`harness::owner::OwnerHub`) as its `Approver`, so a permission request and an `ask_owner` call
-are the same request, answered the same way. So the stream is the harness's own event stream
-(`initialized`, `binding`, `session`, `update`, `approval_request`, `permission`, `turn_done`), not a
-re-imagining of it. One turn per bot: a second `POST /send` while one is running is refused rather
-than interleaved into the same child.
+are the same request, answered the same way. One turn per bot: a second send while one is running is
+queued, and the page says so above the composer.
 
-The conversation is stored at `$DUNE_HOME/web/conversations/<bot>.jsonl`, one message per line, and
-the shelf at `$DUNE_HOME/web/attachments/<bot>/`. Both are plain files: readable with `tail`, no
-schema migration, nothing to vacuum.
+The conversation is stored at `$DUNE_HOME/web/conversations/<bot>.jsonl`, one row per line, with
+`<bot>.meta.json` beside it for the title, the read marker and the compaction point; archived
+histories go to `web/conversations/archive/`, and the shelf to `$DUNE_HOME/web/attachments/<bot>/`.
+All plain files: readable with `tail`, no schema migration, nothing to vacuum.
 
-## What is not here yet (the parity gap list)
+## Capability parity
 
-This is a first slice that a person can use, and the list below is what it is not. Each line is a real
-difference from the Mac and iOS apps, not a styling gap.
+One row per capability. **yes** — the browser does it, the same way the app does. **substitute** — the
+browser cannot do it as written; this is what shipped instead. **impossible** — the browser has no
+route to it at all, and the substitute column says what a person sees instead. No row is blank.
 
-1. **It does not join the apps' conversation.** The apps read the engine's sessions over the relay
-   (`session.resume`, transcripts, edit/delete, reactions, search), and the daemon's own HTTP turn
-   route writes harness turns to its `harness_messages` table. This slice runs the harness path and
-   keeps a third transcript of its own (`$DUNE_HOME/web/conversations/<bot>.jsonl`), so the same bot
-   can have three conversations. Closing this means one session store every path writes to — the
-   largest single piece of work, and the reason `web-chat` and `chat-transcript-store` are separate
-   rows in the map.
-2. **No *engine* server requests.** `theme.pick`, `setup_beat`, `tour` and the rest arrive as
-   JSON-RPC server requests on the relay. The web app does not sit on the relay, so those cannot
-   reach it. It does answer the **harness's** owner requests (`ask_owner`: `approval`, `clarify`,
-   `sudo`, `secret`, `vault.code`, `terminal.read`) through the same `OwnerHub` the HTTP turn route
-   uses — one store, one timeout, two ways of drawing the card.
-3. **Attachments are stored, not sent to the agent.** Upload, list and download are real, and a
-   picture is drawn nowhere: the shelf is a table of name, MIME, size, date and a download link
-   (`web-thumbnails`). The harness turn *would* carry the bytes — `harness/images.rs` turns an
-   `@image:`/`@file:` line in the prompt into a content block, or a sentence explaining why not — but
-   the page offers no way to write that line, so the bytes never reach the turn. The transcript keeps
-   the label so nothing pretends otherwise.
-4. **No markdown or code rendering.** Messages are drawn as pre-wrapped text. The apps render markdown,
-   cards (`card.v1`), A2UI surfaces and attachments inline; none of that is here.
-5. **No bot administration.** Create/rename/delete a bot, edit its persona or model, memory, notes,
-   routines, categories, icons, voice, local computers, display/takeover: all absent. The web app runs
-   the bots that exist; it does not manage them.
-6. **No reactions, edit/delete, search, rooms, transfers, backup, update.** The routes exist on
-   `/v1`; none is wired to a web surface.
-7. **No push, no notification, no unread state.** A tab that is closed learns nothing until it is
-   opened again.
-8. **One harness turn, no session continuity.** This slice calls `harness::run_turn_with` with
-   `TurnContext::default()`: no resume id, no cancel switch, no attachments. Each send is a fresh
-   child and a fresh session, and the child remembers the previous turn only through what the page's
-   transcript shows. The daemon's `/v1/bots/{bot}/messages` route already does better — it mints or
-   `session/load`s one session per bot and injects the newest rows when a driver cannot load — which
-   is what `chat-transcript-store` and `chat-paging` record as client work.
-9. **No streaming of tool activity.** Tool-call updates are on the wire but not drawn: the page shows
-   the assistant's text and the approval form, not a running tool log.
-10. **Sessions do not survive a restart** (they are in memory), and there is no "remember this browser"
-    beyond the seven-day cookie.
-11. **No i18n, no themes, no keyboard shortcuts beyond Enter-to-send.** The page listens for one key
-    (`duned/src/web/assets.rs`: Enter sends, Shift+Enter is a newline, IME composition is respected).
-    No command palette, no reply jump, no re-recordable table.
+| capability | status | what the web app does |
+|---|---|---|
+| two-pane layout, collapse to one | yes | sidebar + pane; under 720 px one pane with a back control in the header |
+| bot rows: face, name, preview, time, unread | yes | the same four facts, drawn from the transcript's own files |
+| transcript: user / bot bubbles | yes | 20 px radius and sand tint for the owner, 16 px and surface for the bot; timestamps under |
+| streaming deltas | yes | SSE → the stream bubble; text only |
+| tool cards | yes | one folded card per call, status dot, output folded past 12 lines |
+| folded reasoning row | yes | a `<details>` with the reasoning behind it, dim and recessed |
+| approvals, answer and deny | yes | the host's options as buttons, the refusing one quiet; a typed secure-entry field |
+| secure entry (secret, sudo, code) | yes | a password field, posted once, never echoed |
+| attachments: upload, view, download | yes | the shelf; images drawn inline in the transcript, files as chips |
+| message timestamps | yes | `<time>` in UTC, rewritten to the reader's zone by the script; hover brightens |
+| create / edit / delete a bot | yes | the roster's forms and `bot_admin`, the API's own implementation |
+| providers: list, add any slug, delete | yes | masked list; a text field takes any provider id the CLI accepts |
+| conversation title | yes | stored per bot, shown in the header and the row |
+| reset (history archived) | yes | archives the file, starts a new conversation |
+| archive list | yes | per bot, with counts, and a readable copy of each |
+| compress context | substitute | the turn path carries no context between sends, so a compaction folds the *visible* history into the archive and keeps the newest 8 rows; it does not shrink a model window that was never filled |
+| cancel a running turn | yes | `POST /cancel` sets the harness's own `CancelFlag`; Escape does the same |
+| mid-turn steering | substitute | the harness turn route has no steer verb, so a message sent mid-turn is **queued** (4 deep) and starts when the turn ends; the page shows the queue above the composer |
+| settings: providers, connection, notifications, sign out | yes | `GET /app/settings` |
+| settings: appearance / theme | substitute | the palette is the product and is fixed; the page says so, and Reduce Motion is honoured |
+| unread badges | yes | counted from the last open; refreshed on focus by `/app/unread` |
+| bot search | yes | `GET /app/search` over names and message text |
+| keyboard: send, newline, cancel, focus search | yes | Enter sends, Shift+Enter breaks the line, ⌘/Ctrl+Enter sends, Escape stops, `/` focuses search |
+| desktop notifications | substitute | no Web Push subscription exists on this host; the roster's dot and the tab title are the notification, and the settings page asks for the browser's own permission for an in-tab banner |
+| push while the tab is closed | impossible | nothing is delivered to a closed tab; the unread dot is what a return shows |
+| voice capture / dictation | impossible | the audio control is drawn and disabled: transcription needs a paired device's ticket, and a cookie session does not mint one. Use the desktop or mobile app |
+| read-aloud / voice conversation | impossible | the same pairing, and no microphone lifecycle a page can own |
+| local computer control, display take-over | impossible | `/v1/display/*` is device-issued; a browser session is not a display client. The apps are the way in |
+| Live Activities, Dynamic Island, menu-bar extras | impossible | no OS surface for a page; the tab title carries the count instead |
+| pets | impossible | a pet is a macOS panel and an iOS widget; the roster's live dot is all a browser sees |
 
 ### Against the feature map
 
-`docs/PARITY.md` carries one row per surface under **Web app** (`web-*`), each with a status, so the
-gap list above and the map cannot drift apart. The seven surfaces the browser has are `WORKS_AS_IS`
-— `web-signin`, `web-bots`, `web-chat`, `web-approvals`, `web-cards`, `web-attachments`,
-`web-paging` — and these are the ones it does not:
-
-| row | status | the difference from the native apps |
-|---|---|---|
-| `web-voice` | `NEEDS_APP_WORK` | `/v1/voice/transcribe` and `/v1/voice/synthesize` are ready; the page has no recorder, no VAD loop, no barge-in and no read-aloud. |
-| `web-computer` | `NEEDS_APP_WORK` | `/v1/display/*` and the RFB socket exist; the browser draws no viewer and has no observe or take-over. |
-| `web-push` | `NEEDS_DAEMON_WORK` | The watcher pushes to Bark and still polls `state.db`; a closed tab learns nothing, and there is no Web Push subscription to send to. |
-| `web-routines` | `NEEDS_DAEMON_WORK` | duned has no routine store of its own yet (row `work-routines`), and there is no routines page. |
-| `web-vault` | `NEEDS_APP_WORK` | `/v1/vault` lists, edits and deletes without ever returning a value; the page has no vault surface. |
-| `web-pets` | `NEEDS_APP_WORK` | A pet is a macOS panel and an iOS widget; the bot list's live marker is all the activity a browser sees. |
-| `web-live-activity` | `NEEDS_APP_WORK` | A tab has no Live Activity and no Dynamic Island, and it does not even set a title-bar count. |
-| `web-shortcuts` | `NEEDS_APP_WORK` | One keydown listener: Enter to send. No palette, no re-recording. |
-| `web-thumbnails` | `NEEDS_APP_WORK` | Pictures are never drawn and nothing is cached: every look is a download. |
+`docs/PARITY.md` carries one row per surface under **Web app** (`web-*`), each with a status, so this
+table and the map cannot drift apart.
 
 ## Testing
 
-* `duned/src/web/tests.rs` — one test per page, the auth refusals, the CSRF refusals on every
-  state-changing form, an upload, a stored credential answer, a clarify answer, paging, and the
-  "nothing reaches another host" scan.
+* `duned/src/web/tests.rs` — one test per page and per control, the auth refusals, the CSRF refusals
+  on every state-changing form, an upload, a stored credential answer, a clarify answer, paging, the
+  token/contrast proofs, the two-pane shell, the roster row's four facts, the composer's four
+  affordances, the transcript's six row kinds, the conversation controls, bot editing, search,
+  settings, the unread endpoint, and the "nothing reaches another host, one stylesheet, one script"
+  scan.
 * `duned/tests/web.rs` — one full turn through the web app against `tests/fixtures/fake_acp.py`:
   pairing, login, send, SSE, the approval form answered mid-turn, and the transcript after the reload.
-  It skips when `python3` is absent (the fixture is a Python program), and says so.
+* `Tests/test_web_app_surface.py` — the guards that do not need a server: the token table, the
+  contrast pairs, the four composer affordances, the two panes, and the parity table's completeness.
 
 Run them:
 
@@ -183,25 +217,5 @@ Run them:
 docker run --rm -v <clone>:/repo -v /root/jobs/.cargo-cache:/cargo -w /repo/duned \
   -e CARGO_HOME=/cargo -e CARGO_TARGET_DIR=/tmp/target -e CARGO_INCREMENTAL=0 \
   rust:1-slim sh -c 'cargo test --locked'
+python3 -m pytest Tests -q
 ```
-
-## The cost, measured
-
-Adding the web app added no crate that runs at runtime: `maud` is a proc-macro (build-time only), and
-`axum`'s `multipart`/`reqwest`'s `stream` features are features of crates already linked. The binary
-delta and the embedded asset bytes are in the table below; see `docs/WEB-APP.md` in the release notes
-for the method (`size` on the release binary, before and after).
-
-| | bytes |
-|---|---|
-| CSS (`duned/assets/web/app.css`) | 8,467 |
-| script (`duned/src/web/assets.rs`) | 4,101 |
-| brand mark (`duned/assets/web/mark.svg`) | 912 |
-| **embedded assets** | **13,480** |
-| release binary delta | measured with `size` on the release binary, before and after |
-
-One thing this slice fixed on the way through: `harness::drive` could lose the agent's last frames.
-`select!` is free to take the prompt's reply before the `session/update` frames queued behind it, and
-the CLI never noticed because it prints as it goes. A page that stops at `turn_done` then reloads into
-a conversation missing its last sentence — which is exactly how the web integration test found it. The
-turn loop now drains what is queued before declaring the turn done.

@@ -251,6 +251,15 @@ pub(crate) fn router_with(web: Arc<Web>) -> Router {
         .route("/app/logout", post(logout))
         .route("/app/bots", get(bot_list).post(create_bot))
         .route("/app/bots/{bot}", get(conversation))
+        .route("/app/bots/{bot}/edit", get(edit_bot_page).post(edit_bot))
+        .route("/app/bots/{bot}/title", post(set_title))
+        .route("/app/bots/{bot}/reset", post(reset_conversation))
+        .route("/app/bots/{bot}/compact", post(compact_conversation))
+        .route("/app/bots/{bot}/cancel", post(cancel_turn))
+        .route("/app/bots/{bot}/archive", get(archive_page))
+        .route("/app/search", get(search_page))
+        .route("/app/settings", get(settings_page))
+        .route("/app/unread", get(unread_json))
         .route("/app/bots/{bot}/send", post(send))
         // Two steps on purpose: a GET renders the question, a POST with `confirm=delete` answers it.
         // That is a confirm step with no JavaScript, which is what this app's CSP allows.
@@ -801,11 +810,13 @@ fn bot_list_page(web: &Web, session: &Session, notice: Option<(StatusCode, Strin
         None,
         Section::Bots,
         html! {
-            div class="topbar" {
+            header class="topbar" {
                 h1 { "Bots" }
                 span class="spacer" {}
+                span class="meta" { (rows.len()) " on this host" }
             }
-            div class="page" {
+            div class="transcript" {
+                div class="reading" {
                 @if let Some((_, message)) = &notice {
                     div class="notice bad" { (message) }
                 }
@@ -866,6 +877,8 @@ fn bot_list_page(web: &Web, session: &Session, notice: Option<(StatusCode, Strin
                                     td class="mono" { (row.harness) }
                                     td class="mono meta" { (row.model.as_deref().unwrap_or("driver default")) }
                                     td {
+                                        a class="meta" href={ "/app/bots/" (row.id) "/edit" } { "Edit" }
+                                        " · "
                                         a class="meta" href={ "/app/bots/" (row.id) "/delete" } { "Delete" }
                                     }
                                 }
@@ -875,6 +888,7 @@ fn bot_list_page(web: &Web, session: &Session, notice: Option<(StatusCode, Strin
                             }
                         }
                     }
+                }
                 }
             }
         },
@@ -993,6 +1007,36 @@ struct ConversationQuery {
     before: Option<u64>,
     #[serde(default)]
     turn: Option<String>,
+    #[serde(default)]
+    queued: Option<String>,
+    #[serde(default)]
+    reset: Option<String>,
+    #[serde(default)]
+    cancelled: Option<String>,
+    #[serde(default)]
+    compacted: Option<String>,
+    #[serde(default)]
+    kept: Option<String>,
+}
+
+/// The one line a control leaves behind: what the press did, in the page's own voice.
+fn notice_for(query: &ConversationQuery) -> Option<String> {
+    if query.queued.is_some() {
+        return Some("Queued. It will be sent the moment the current turn ends.".to_string());
+    }
+    if query.reset.is_some() {
+        return Some("Fresh conversation. The previous one is in the archive.".to_string());
+    }
+    if query.cancelled.is_some() {
+        return Some("Stopping the turn. Whatever it said so far is kept.".to_string());
+    }
+    if let Some(folded) = &query.compacted {
+        let kept = query.kept.clone().unwrap_or_default();
+        return Some(format!(
+            "Context compressed: {folded} older messages folded into the archive, {kept} kept here."
+        ));
+    }
+    None
 }
 
 async fn conversation(
@@ -1012,28 +1056,82 @@ async fn conversation(
     };
     let approvals = active.as_ref().map(|t| t.approvals()).unwrap_or_default();
     let attachment_rows = web.shelf.list(&bot);
+    let title = web.transcript.title(&bot).unwrap_or_else(|| bot.clone());
+    let queued = web.turns.pending(&bot);
+    // `needsYou` outranks `running`: a bot waiting on an answer is not working, it is waiting.
+    let presence = if !approvals.is_empty() {
+        "needsYou"
+    } else if active.is_some() {
+        "running"
+    } else {
+        "idle"
+    };
+    // Opening the conversation is reading it — the roster's dot for this bot is already clear.
+    web.transcript.mark_read(&bot);
 
     Html(shell(
         &web,
         &session,
-        &bot,
+        &title,
         Some(&bot),
         Section::Bots,
         html! {
-            // One title, and the harness as a quiet fact beside it. Nothing is said twice.
-            header class="topbar" {
-                h1 { (bot) }
-                span class="pill" title="harness" { (row.harness) }
+            // The header is a pill, not a bar: face, name, what answers, how it is, and one menu.
+            header class="chathead" {
+                a class="chatback" href="/app/bots" aria-label="All bots" title="All bots" {
+                    (maud::PreEscaped(ICON_BACK))
+                }
+                div class="chatwho" {
+                    span class="chatface" { (face(&bot, presence, 28)) }
+                    div class="chatname" {
+                        h1 title=(title) { (title) }
+                        span class="chatmeta" {
+                            (row.harness)
+                            @if let Some(model) = &row.model { " · " (model) }
+                        }
+                    }
+                }
+                span class={ "status " (presence) } {
+                    span class="dot" {}
+                    @if presence == "needsYou" { "needs you" } @else if presence == "running" { "working" } @else { "ready" }
+                }
                 span class="spacer" {}
+                details class="menu" id="chat-menu" {
+                    summary aria-label="Conversation actions" title="Conversation actions" { "⋯" }
+                    div class="menupane" {
+                        form method="post" action={ "/app/bots/" (bot) "/title" } class="menuform" {
+                            input type="hidden" name="_csrf" value=(session.csrf);
+                            label class="menulabel" { span { "Title" }
+                                input type="text" name="title" value=(title) autocomplete="off" maxlength="80";
+                            }
+                            button type="submit" class="ghost small" { "Save title" }
+                        }
+                        form method="post" action={ "/app/bots/" (bot) "/compact" } class="menuform" {
+                            input type="hidden" name="_csrf" value=(session.csrf);
+                            button type="submit" class="ghost small" { "Compress context" }
+                        }
+                        form method="post" action={ "/app/bots/" (bot) "/reset" } class="menuform" {
+                            input type="hidden" name="_csrf" value=(session.csrf);
+                            button type="submit" class="ghost small" { "Reset conversation" }
+                        }
+                        a class="menulink" href={ "/app/bots/" (bot) "/archive" } { "Archive" }
+                        a class="menulink" href={ "/app/bots/" (bot) "/attachments" } { "Attachments" }
+                        a class="menulink" href={ "/app/bots/" (bot) "/edit" } { "Edit bot" }
+                        a class="menulink danger" href={ "/app/bots/" (bot) "/delete" } { "Delete bot" }
+                    }
+                }
             }
-            // The transcript scrolls inside this region and nothing else does, so a long
-            // conversation never moves the composer.
-            div class="chat-body" id="chat-body" {
-                div class="chat-inner" {
+            // The transcript is the only scroller. The header and the composer are the pane's fixed
+            // ends, so a long conversation can never move the thing you type into.
+            div class="transcript" id="chat-body" tabindex="-1" {
+                div class="reading" {
+                    @if let Some(notice) = notice_for(&query) {
+                        div class="notice" role="status" { (notice) }
+                    }
                     @if let Some(problem) = &row.problem {
                         div class="notice bad" { (problem) }
                     }
-                    div id="approvals" {
+                    div id="approvals" aria-live="polite" {
                         @for (key, title, kind, options) in &approvals {
                             (approval_markup(&session, &bot, key, title, kind, options))
                         }
@@ -1045,21 +1143,29 @@ async fn conversation(
                             }
                         }
                         @if page.items.is_empty() {
-                            div class="empty" { p { "No messages yet. Say something." } }
+                            div class="empty" {
+                                p { "No messages yet." }
+                                p class="meta" { "Say something below — this is " (title) "'s conversation." }
+                            }
                         }
                         @for message in &page.items {
-                            (message_markup(&bot, message))
+                            (message_markup(&bot, message, &attachment_rows))
                         }
                         @if active.is_some() {
-                            div class="msg assistant stream" id="stream" {
-                                div class="who" { "Answering…" }
+                            div class="turn bot streaming" id="stream" aria-live="polite" {
                                 div class="bubble" id="stream-bubble" {}
+                                div class="rowmeta" {
+                                    span class="whoface" { (face(&bot, "running", 20)) }
+                                    span class="who" { (title) }
+                                    span class="msgtime" { "answering…" }
+                                }
                             }
+                            div class="toolslot" id="stream-tools" {}
                         }
                     }
                 }
             }
-            (composer_markup(&session, &bot, active.is_some(), &attachment_rows))
+            (composer_markup(&session, &bot, active.is_some(), &attachment_rows, &queued))
         },
     ))
     .into_response()
@@ -1069,26 +1175,28 @@ async fn conversation(
 /// no second origin; `currentColor` keeps it in the control's own colour.
 const CLIP: &str = r#"<svg class="clip" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.4 11.1l-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"/></svg>"#;
 
-/// The composer: one row, one baseline. The shelf control is part of the form and the send button
-/// is the height of the row, so nothing sits above or below the line the message is typed on.
-fn composer_markup(session: &Session, bot: &str, busy: bool, shelf: &[store::Attachment]) -> Markup {
+/// The composer: the Mac's bar, in one row. A plus that opens the shelf, a field that grows to a
+/// bound, the audio control the browser cannot honour (drawn, disabled, and explained), and the
+/// send arrow — which becomes Stop while a turn runs, with send-into-the-turn beside it.
+fn composer_markup(
+    session: &Session,
+    bot: &str,
+    busy: bool,
+    shelf: &[store::Attachment],
+    queued: &[String],
+) -> Markup {
     html! {
-        div class="composer" {
-            form method="post" action={ "/app/bots/" (bot) "/send" } id="composer" class="composer-form" {
-                input type="hidden" name="_csrf" value=(session.csrf);
-                div class="composer-row" {
-                    a class="attach" href={ "/app/bots/" (bot) "/attachments" }
-                      aria-label=(if shelf.is_empty() { "Attachments".to_string() } else { format!("Attachments, {}", shelf.len()) })
-                      title=(if shelf.is_empty() { "Attachments".to_string() } else { format!("Attachments ({})", shelf.len()) }) {
-                        (maud::PreEscaped(CLIP))
+        div class="composerwrap" {
+            @if !queued.is_empty() {
+                div class="queued" role="status" aria-live="polite" {
+                    span class="queuedlabel" { (queued.len()) " queued" }
+                    @for text in queued {
+                        span class="queueditem" { (text) }
                     }
-                    @if busy {
-                        textarea name="text" rows="1" placeholder="Wait for the current answer to finish…" disabled {}
-                    } @else {
-                        textarea name="text" rows="1" placeholder=(format!("Message {bot}…")) required autofocus {}
-                    }
-                    button type="submit" disabled[busy] { "Send" }
                 }
+            }
+            form method="post" action={ "/app/bots/" (bot) "/send" } id="composer" class="composer" {
+                input type="hidden" name="_csrf" value=(session.csrf);
                 @if !shelf.is_empty() {
                     details class="shelf" {
                         summary { "Attach from this bot's shelf" }
@@ -1102,12 +1210,40 @@ fn composer_markup(session: &Session, bot: &str, busy: bool, shelf: &[store::Att
                         }
                     }
                 }
+                div class="composer-row" {
+                    a class="composerbtn attach" href={ "/app/bots/" (bot) "/attachments" }
+                      aria-label=(if shelf.is_empty() { "Attach a file".to_string() } else { format!("Attach a file, {} on the shelf", shelf.len()) })
+                      title="Attach a file" {
+                        (maud::PreEscaped(ICON_PLUS))
+                    }
+                    textarea name="text" rows="1" placeholder=(format!("Message {bot}"))
+                              aria-label=(format!("Message {bot}")) autocomplete="off" {}
+                    // The one control the browser cannot honour. A tab can record, but confirming
+                    // dictation needs the device's voice ticket, which a cookie session does not
+                    // mint; it is drawn, disabled and honest rather than missing.
+                    button type="button" class="composerbtn voice" aria-disabled="true"
+                           title="Dictation needs a paired device: use the desktop or mobile app"
+                           aria-label="Dictation needs a paired device" disabled {
+                        (maud::PreEscaped(ICON_MIC))
+                    }
+                    @if busy {
+                        button type="submit" class="send stop" formaction={ "/app/bots/" (bot) "/cancel" }
+                               formnovalidate aria-label="Stop the turn" title="Stop" {
+                            (maud::PreEscaped(ICON_STOP))
+                        }
+                    }
+                    button type="submit" class="send" aria-label="Send message" title="Send — Enter" {
+                        (maud::PreEscaped(ICON_SEND))
+                    }
+                }
             }
         }
     }
 }
 
-fn message_markup(bot: &str, message: &Message) -> Markup {
+/// One transcript row. Six kinds, drawn as the Mac draws them: the owner's bubble, the bot's
+/// bubble, the folded reasoning row, a tool card, a system line and a failed turn.
+fn message_markup(bot: &str, message: &Message, shelf: &[store::Attachment]) -> Markup {
     // A failed turn is the run failing, not the bot talking. It gets a rule and a fold, never a
     // bubble: a reader must be able to tell "the bot said this" from "the turn stopped".
     if message.role == "error" {
@@ -1124,29 +1260,113 @@ fn message_markup(bot: &str, message: &Message) -> Markup {
             }
         };
     }
-    let who = if message.role == "user" { "you" } else { bot };
-    html! {
-        div class={ "msg " (message.role) } {
-            div class="who" {
-                span { (who) }
+
+    // The model's reasoning: recessed, quiet, and folded. It explains the answer rather than
+    // competing with it, which is why it is a `<details>` and not a bubble.
+    if message.role == "reasoning" {
+        return html! {
+            details class="reasoning" {
+                summary {
+                    span class="reasonmark" aria-hidden="true" { "✦" }
+                    span { "Reasoning" }
+                    span class="reasonlen" { (message.text.chars().count()) " chars" }
+                }
+                div class="reasonbody" { (message.text) }
+            }
+        };
+    }
+
+    // A tool call: what ran and whether it worked. Long output opens folded, the same 12-line rule
+    // the Mac's `ToolCard` uses.
+    if message.role == "tool" {
+        let status = message.status.as_deref().unwrap_or("done");
+        let lines = message.text.lines().count();
+        return html! {
+            details class={ "tool " (status) } open[lines <= 12] {
+                summary {
+                    span class="tooldot" aria-hidden="true" {}
+                    span class="toolname" { (message.text.lines().next().unwrap_or("tool")) }
+                    span class="toolstatus" { (status) }
+                }
+                @if lines > 1 {
+                    pre class="toolout" { (message.text) }
+                }
+            }
+        };
+    }
+
+    if message.role == "system" {
+        return html! {
+            div class="sysline" {
+                span class="rule" {}
+                span { (message.text) }
                 (stamp_markup(message.at))
             }
-            div class="bubble" { (message.text) }
-            @if !message.attachments.is_empty() {
-                div class="chips" {
-                    @for name in &message.attachments { span class="meta" { "📎 " (name) } }
+        };
+    }
+
+    let user = message.role == "user";
+    html! {
+        div class={ "turn " (if user { "user" } else { "bot" }) } {
+            div class="bubble" {
+                @if user {
+                    (message.text)
+                } @else {
+                    div class="prose" { (message.text) }
                 }
+            }
+            @if !message.attachments.is_empty() {
+                div class="attachrow" {
+                    @for name in &message.attachments {
+                        @if let Some(found) = shelf.iter().find(|a| &a.name == name) {
+                            @if found.mime.starts_with("image/") {
+                                a class="thumb" href={ "/app/bots/" (bot) "/attachments/" (found.id) }
+                                  title=(found.name) {
+                                    img src={ "/app/bots/" (bot) "/attachments/" (found.id) } alt=(found.name) loading="lazy";
+                                }
+                            } @else {
+                                a class="filechip" href={ "/app/bots/" (bot) "/attachments/" (found.id) } {
+                                    span class="paperclip" aria-hidden="true" { "📎" }
+                                    span { (found.name) }
+                                    span class="meta" { (human_bytes(found.bytes)) }
+                                }
+                            }
+                        } @else {
+                            span class="filechip" { (name) }
+                        }
+                    }
+                }
+            }
+            div class="rowmeta" {
+                @if !user {
+                    span class="whoface" { (face(bot, "idle", 20)) }
+                    span class="who" { (bot) }
+                } @else {
+                    span class="who" { "you" }
+                }
+                (stamp_markup(message.at))
             }
         }
     }
 }
 
+fn is_refusal(label: &str) -> bool {
+    let lowered = label.to_lowercase();
+    ["deny", "reject", "cancel", "refuse", "no"].iter().any(|word| {
+        lowered == *word || lowered.starts_with(&format!("{word} ")) || lowered.contains(&format!(" {word}"))
+    })
+}
+
 fn approval_markup(session: &Session, bot: &str, key: &str, title: &str, kind: &str, options: &[(String, String)]) -> Markup {
     html! {
-        div class="card" id={ "approval-" (key) } {
-            h2 { "Approval needed" }
+        section class="card" data-card="approval" id={ "approval-" (key) } {
+            div class="row" {
+                h2 { "Approval needed" }
+                span class="spacer" {}
+                span class="meta" { (kind) }
+            }
             p { (title) }
-            p class="meta" { "The bot is paused until you answer. Tool kind: " (kind) }
+            p class="meta" { "The bot is paused until you answer." }
             form method="post" action={ "/app/bots/" (bot) "/approvals/" (key) } {
                 input type="hidden" name="_csrf" value=(session.csrf);
                 @if options.is_empty() {
@@ -1155,11 +1375,16 @@ fn approval_markup(session: &Session, bot: &str, key: &str, title: &str, kind: &
                     div class="row" {
                         input type="password" name="value" autocomplete="off" placeholder="The value the bot is waiting for";
                         button type="submit" { "Send" }
+                        button type="submit" class="ghost" formaction={ "/app/bots/" (bot) "/cancel" } formnovalidate { "Deny and stop" }
                     }
                 } @else {
                     div class="row" {
                         @for (id, name) in options {
-                            button type="submit" name="option" value=(id) { (name) }
+                            @if is_refusal(name) {
+                                button type="submit" class="ghost" name="option" value=(id) { (name) }
+                            } @else {
+                                button type="submit" name="option" value=(id) { (name) }
+                            }
                         }
                     }
                 }
@@ -1168,6 +1393,9 @@ fn approval_markup(session: &Session, bot: &str, key: &str, title: &str, kind: &
     }
 }
 
+/// `POST /app/bots/{bot}/send` — start one turn, or queue the message when a turn is already
+/// running. The Mac's busy policy is "steer, redirect or queue"; the harness turn route has no steer
+/// verb, so the honest half of that promise is a queue the page shows above the composer.
 async fn send(
     State(web): State<Arc<Web>>,
     Path(bot): Path<String>,
@@ -1201,6 +1429,19 @@ async fn send(
         .map(|a| a.name.clone())
         .collect();
 
+    // Busy: hold the message rather than refusing it. It starts the moment the running turn ends.
+    let busy = web
+        .turns
+        .active_turn(&bot)
+        .map(|turn| !turn.finished.load(std::sync::atomic::Ordering::SeqCst))
+        .unwrap_or(false);
+    if busy {
+        return match web.turns.queue(&bot, &text) {
+            Ok(_) => Redirect::to(&format!("/app/bots/{bot}?queued=1")).into_response(),
+            Err(message) => problem(&message),
+        };
+    }
+
     match web.turns.start(&bot, &text) {
         Ok(turn) => {
             let _ = web.transcript.append(&bot, "user", &text, Some(&turn.id), attached);
@@ -1208,6 +1449,529 @@ async fn send(
         }
         Err(message) => problem(&message),
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Conversation controls: title, reset, compaction, cancel, archive
+// ---------------------------------------------------------------------------------------------
+
+/// `POST /app/bots/{bot}/title` — the name the roster shows, and the header carries.
+async fn set_title(
+    State(web): State<Arc<Web>>,
+    Path(bot): Path<String>,
+    headers: HeaderMap,
+    Form(form): Form<HashMap<String, String>>,
+) -> Response {
+    let session = page_or_login!(&web, &headers, &urlencoding::encode(&format!("/app/bots/{bot}")));
+    if !csrf_ok(&session, &form) {
+        return csrf_failure();
+    }
+    if find_bot(&web, &bot).is_none() {
+        return not_found(&format!("There is no bot called `{bot}` on this host."));
+    }
+    web.transcript.set_title(&bot, form.get("title").map(String::as_str).unwrap_or(""));
+    Redirect::to(&format!("/app/bots/{bot}")).into_response()
+}
+
+/// `POST /app/bots/{bot}/reset` — a fresh conversation, the old one archived rather than destroyed.
+async fn reset_conversation(
+    State(web): State<Arc<Web>>,
+    Path(bot): Path<String>,
+    headers: HeaderMap,
+    Form(form): Form<HashMap<String, String>>,
+) -> Response {
+    let session = page_or_login!(&web, &headers, &urlencoding::encode(&format!("/app/bots/{bot}")));
+    if !csrf_ok(&session, &form) {
+        return csrf_failure();
+    }
+    if find_bot(&web, &bot).is_none() {
+        return not_found(&format!("There is no bot called `{bot}` on this host."));
+    }
+    // A reset while a turn is writing would race the archive with the append; the turn is the one
+    // thing that has to stop first, exactly as the Mac refuses a reset mid-answer.
+    if let Some(turn) = web.turns.active_turn(&bot) {
+        if !turn.finished.load(std::sync::atomic::Ordering::SeqCst) {
+            return problem("That bot is answering right now. Stop the turn, then reset.");
+        }
+    }
+    match web.transcript.archive(&bot) {
+        Ok(_) => Redirect::to(&format!("/app/bots/{bot}?reset=1")).into_response(),
+        Err(error) => problem(&format!("The conversation could not be archived: {error}")),
+    }
+}
+
+/// `POST /app/bots/{bot}/compact` — fold the older rows into the archive and keep the newest turn's
+/// worth in the conversation.
+async fn compact_conversation(
+    State(web): State<Arc<Web>>,
+    Path(bot): Path<String>,
+    headers: HeaderMap,
+    Form(form): Form<HashMap<String, String>>,
+) -> Response {
+    let session = page_or_login!(&web, &headers, &urlencoding::encode(&format!("/app/bots/{bot}")));
+    if !csrf_ok(&session, &form) {
+        return csrf_failure();
+    }
+    if find_bot(&web, &bot).is_none() {
+        return not_found(&format!("There is no bot called `{bot}` on this host."));
+    }
+    if let Some(turn) = web.turns.active_turn(&bot) {
+        if !turn.finished.load(std::sync::atomic::Ordering::SeqCst) {
+            return problem("That bot is answering right now. Stop the turn, then compress.");
+        }
+    }
+    match web.transcript.compact(&bot, COMPACT_KEEP) {
+        Ok((folded, kept)) => {
+            Redirect::to(&format!("/app/bots/{bot}?compacted={folded}&kept={kept}")).into_response()
+        }
+        Err(error) => problem(&format!("The conversation could not be compressed: {error}")),
+    }
+}
+
+/// How many rows a compaction leaves in the conversation. Two turns' worth: enough that the reader
+/// still has the answer they were looking at when they pressed the button.
+pub const COMPACT_KEEP: usize = 8;
+
+/// `POST /app/bots/{bot}/cancel` — Stop. The turn loop answers the agent's own `session/cancel`
+/// rather than killing the child, so a cancelled turn still reports a stop reason.
+async fn cancel_turn(
+    State(web): State<Arc<Web>>,
+    Path(bot): Path<String>,
+    headers: HeaderMap,
+    Form(form): Form<HashMap<String, String>>,
+) -> Response {
+    let session = page_or_login!(&web, &headers, &urlencoding::encode(&format!("/app/bots/{bot}")));
+    if !csrf_ok(&session, &form) {
+        return csrf_failure();
+    }
+    match web.turns.active_turn(&bot) {
+        Some(turn) if !turn.finished.load(std::sync::atomic::Ordering::SeqCst) => {
+            turn.cancel();
+            web.audit(&session, "web.turn_cancelled", &bot, "requested", &turn.id);
+            Redirect::to(&format!("/app/bots/{bot}?cancelled=1")).into_response()
+        }
+        _ => problem("That bot is not answering anything right now."),
+    }
+}
+
+/// `GET /app/bots/{bot}/archive` — every history a reset or a compaction moved aside, and one of
+/// them in full when `?id=` names it.
+async fn archive_page(
+    State(web): State<Arc<Web>>,
+    Path(bot): Path<String>,
+    Query(query): Query<HashMap<String, String>>,
+    headers: HeaderMap,
+) -> Response {
+    let session = page_or_login!(&web, &headers, &urlencoding::encode(&format!("/app/bots/{bot}/archive")));
+    if find_bot(&web, &bot).is_none() {
+        return not_found(&format!("There is no bot called `{bot}` on this host."));
+    }
+    let title = web.transcript.title(&bot).unwrap_or_else(|| bot.clone());
+    let rows = web.transcript.archives(&bot);
+    let opened = query
+        .get("id")
+        .and_then(|id| web.transcript.archive_read(&bot, id).map(|m| (id.clone(), m)));
+
+    Html(shell(
+        &web,
+        &session,
+        &format!("{title} · archive"),
+        Some(&bot),
+        Section::Bots,
+        html! {
+            header class="chathead" {
+                a class="chatback" href={ "/app/bots/" (bot) } aria-label="Back to the conversation"
+                  title="Back to the conversation" { (maud::PreEscaped(ICON_BACK)) }
+                div class="chatwho" {
+                    div class="chatname" { h1 { "Archive" } span class="chatmeta" { (title) } }
+                }
+                span class="spacer" {}
+            }
+            div class="transcript" {
+                div class="reading" {
+                    @if let Some((id, rows)) = &opened {
+                        div class="card" {
+                            h2 { "Archived conversation " (id) }
+                            p class="meta" { a href={ "/app/bots/" (bot) "/archive" } { "← all archives" } }
+                        }
+                        div class="thread" {
+                            @for message in rows {
+                                (message_markup(&bot, message, &[]))
+                            }
+                        }
+                    } @else if rows.is_empty() {
+                        div class="empty" {
+                            p { "Nothing archived yet." }
+                            p class="meta" { "A reset and a compaction both keep what they moved aside, here." }
+                        }
+                    } @else {
+                        p class="sect" { "SAVED HISTORIES" }
+                        @for row in &rows {
+                            a class="archiverow" href={ "/app/bots/" (bot) "/archive?id=" (row.id) } {
+                                span class="rowtext" {
+                                    span class="rowtop" {
+                                        span class="rowname" { (stamp(row.at)) }
+                                        span class="rowtime" { (human_bytes(row.bytes)) }
+                                    }
+                                    span class="rowpreview" { (row.messages) " messages" }
+                                }
+                                span class="chev" { "›" }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+    ))
+    .into_response()
+}
+
+// ---------------------------------------------------------------------------------------------
+// Bot administration: edit
+// ---------------------------------------------------------------------------------------------
+
+/// `GET /app/bots/{bot}/edit` — the bot's own settings: what answers, which model, and the standing
+/// instructions. The same `bot_admin::edit` the API route calls writes it, so the form cannot accept
+/// a driver or a model the route refuses.
+async fn edit_bot_page(
+    State(web): State<Arc<Web>>,
+    Path(bot): Path<String>,
+    headers: HeaderMap,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    let session = page_or_login!(&web, &headers, &urlencoding::encode(&format!("/app/bots/{bot}/edit")));
+    if find_bot(&web, &bot).is_none() {
+        return not_found(&format!("There is no bot called `{bot}` on this host."));
+    }
+    edit_page_body(&web, &session, &bot, query.get("error").cloned())
+}
+
+fn edit_page_body(web: &Web, session: &Session, bot: &str, notice: Option<String>) -> Response {
+    let view = crate::bot_admin::view(&web.home, bot).ok();
+    let field = |name: &str| {
+        view.as_ref()
+            .and_then(|v| v.get(name))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+    let harness = field("harness");
+    let model = field("model");
+    let persona = field("persona");
+    let drivers = crate::harness::drivers::ids();
+    let title = web.transcript.title(bot).unwrap_or_else(|| bot.to_string());
+    Html(shell(
+        web,
+        session,
+        &format!("Edit {bot}"),
+        Some(bot),
+        Section::Bots,
+        html! {
+            header class="chathead" {
+                a class="chatback" href={ "/app/bots/" (bot) } aria-label="Back to the conversation"
+                  title="Back to the conversation" { (maud::PreEscaped(ICON_BACK)) }
+                div class="chatwho" {
+                    span class="chatface" { (face(bot, "idle", 28)) }
+                    div class="chatname" { h1 { "Edit " (bot) } span class="chatmeta" { (title) } }
+                }
+                span class="spacer" {}
+            }
+            div class="transcript" {
+                div class="reading" {
+                    @if let Some(message) = &notice {
+                        div class="notice bad" { (message) }
+                    }
+                    section class="card" {
+                        h2 { "What answers" }
+                        p class="meta" {
+                            "The harness and the model belong to this bot; the login behind the harness "
+                            "is the host's, shared by every bot on it (see Providers)."
+                        }
+                        form method="post" action={ "/app/bots/" (bot) "/edit" } autocomplete="off" {
+                            input type="hidden" name="_csrf" value=(session.csrf);
+                            label class="field" {
+                                span { "Harness" }
+                                select name="harness" {
+                                    @for id in &drivers {
+                                        option value=(id) selected[id == &harness] { (id) }
+                                    }
+                                }
+                            }
+                            label class="field" {
+                                span { "Model" }
+                                input type="text" name="model" value=(model) spellcheck="false"
+                                      placeholder="optional — the driver decides";
+                            }
+                            label class="field" {
+                                span { "Persona" }
+                                textarea name="persona" rows="5" placeholder="optional instructions this bot always follows" { (persona) }
+                            }
+                            button type="submit" { "Save changes" }
+                        }
+                    }
+                    section class="card" {
+                        h2 { "This bot's other pages" }
+                        p { a href={ "/app/bots/" (bot) "/attachments" } { "Attachments" } " · "
+                            a href={ "/app/bots/" (bot) "/archive" } { "Archive" } " · "
+                            a class="danger" href={ "/app/bots/" (bot) "/delete" } { "Delete this bot" } }
+                    }
+                }
+            }
+        },
+    ))
+    .into_response()
+}
+
+/// `POST /app/bots/{bot}/edit` — through `bot_admin::edit`, which refuses a driver this host does
+/// not have, a model that is not a model, and an edit while the bot is answering.
+async fn edit_bot(
+    State(web): State<Arc<Web>>,
+    Path(bot): Path<String>,
+    headers: HeaderMap,
+    Form(form): Form<HashMap<String, String>>,
+) -> Response {
+    let session = page_or_login!(&web, &headers, &urlencoding::encode(&format!("/app/bots/{bot}/edit")));
+    if !csrf_ok(&session, &form) {
+        return csrf_failure();
+    }
+    let Some(view) = crate::bot_admin::view(&web.home, &bot).ok() else {
+        return not_found(&format!("There is no bot called `{bot}` on this host."));
+    };
+    let current = |name: &str| view.get(name).and_then(Value::as_str).map(str::to_string);
+    let harness = form.get("harness").map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    let model = form.get("model").map(|s| s.trim().to_string()).unwrap_or_default();
+    let persona = form.get("persona").map(|s| s.trim().to_string()).unwrap_or_default();
+    let mut changes = crate::bot_admin::BotEdit::default();
+    if harness.is_some() && harness != current("harness") {
+        changes.harness = harness;
+    }
+    // An absent field is "leave it alone"; an emptied field is "the driver decides".
+    if model != current("model").unwrap_or_default() {
+        changes.model = Some(if model.is_empty() { None } else { Some(model) });
+    }
+    if persona != current("persona").unwrap_or_default() {
+        changes.persona = Some(if persona.is_empty() { None } else { Some(persona) });
+    }
+    if changes.harness.is_none() && changes.model.is_none() && changes.persona.is_none() {
+        return Redirect::to(&format!("/app/bots/{bot}/edit")).into_response();
+    }
+    match crate::bot_admin::edit(&web.home, &bot, &changes) {
+        Ok(_) => Redirect::to(&format!("/app/bots/{bot}/edit")).into_response(),
+        Err(error) => edit_page_body(&web, &session, &bot, Some(error.detail)),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Search and settings
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+struct SearchQuery {
+    #[serde(default)]
+    q: String,
+}
+
+/// `GET /app/search?q=` — the roster's filter, over bot names and the words in their conversations.
+/// The Mac's search does the same two things; this one reads the transcript files it already owns.
+async fn search_page(
+    State(web): State<Arc<Web>>,
+    Query(query): Query<SearchQuery>,
+    headers: HeaderMap,
+) -> Response {
+    let session = page_or_login!(&web, &headers, "%2Fapp%2Fsearch");
+    let needle = query.q.trim().to_lowercase();
+    let mut hits: Vec<(String, String, f64, String)> = Vec::new();
+    if !needle.is_empty() {
+        for row in bots(&web) {
+            let title = web.transcript.title(&row.id).unwrap_or_else(|| row.id.clone());
+            if row.id.to_lowercase().contains(&needle) || title.to_lowercase().contains(&needle) {
+                let why = web
+                    .transcript
+                    .preview(&row.id)
+                    .map(|(text, _)| text)
+                    .unwrap_or_else(|| "a bot on this host".to_string());
+                hits.push((row.id.clone(), title.clone(), 0.0, why));
+            }
+            for message in web.transcript.read(&row.id) {
+                if message.text.to_lowercase().contains(&needle) {
+                    let line: String = message.text.split_whitespace().collect::<Vec<_>>().join(" ");
+                    hits.push((row.id.clone(), title.clone(), message.at, line.chars().take(180).collect()));
+                    break;
+                }
+            }
+        }
+    }
+    Html(shell(
+        &web,
+        &session,
+        "Search",
+        None,
+        Section::Bots,
+        html! {
+            header class="chathead" {
+                div class="chatwho" { div class="chatname" { h1 { "Search" }
+                    span class="chatmeta" { @if needle.is_empty() { "bots and their conversations" } @else { (hits.len()) " results" } } } }
+                span class="spacer" {}
+            }
+            div class="transcript" {
+                div class="reading" {
+                    form class="searchbig" method="get" action="/app/search" role="search" {
+                        input type="search" name="q" value=(query.q) placeholder="Search bots and messages"
+                              aria-label="Search bots and messages" autofocus;
+                        button type="submit" { "Search" }
+                    }
+                    @if needle.is_empty() {
+                        div class="empty" { p { "Type something to search bot names and what they have said." } }
+                    } @else if hits.is_empty() {
+                        div class="empty" { p { "Nothing matched " (query.q) "." } }
+                    } @else {
+                        @for (bot, title, at, line) in &hits {
+                            a class="hitrow" href={ "/app/bots/" (bot) } {
+                                span class="facewrap" { (face(bot, "idle", 28)) }
+                                span class="rowtext" {
+                                    span class="rowtop" {
+                                        span class="rowname" { (title) }
+                                        @if *at > 0.0 { time class="rowtime" data-at=(format!("{}", at.floor() as i64)) { (stamp(*at)) } }
+                                    }
+                                    span class="rowpreview" { (line) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+    ))
+    .into_response()
+}
+
+/// `GET /app/unread` — the roster's counts as JSON, so a tab that comes back can refresh its dots
+/// without reloading the page. There is no Web Push on this host; this is the honest substitute.
+async fn unread_json(State(web): State<Arc<Web>>, headers: HeaderMap) -> Response {
+    if !matches!(gate(&web, &headers), Gate::Ok(..)) {
+        return (StatusCode::UNAUTHORIZED, "sign in to read the roster").into_response();
+    }
+    let mut counts = Map::new();
+    let mut total = 0u64;
+    for row in bots(&web) {
+        let unread = web.transcript.unread(&row.id);
+        if unread > 0 {
+            total += unread as u64;
+            counts.insert(row.id, json!(unread));
+        }
+    }
+    let body = json!({ "bots": counts, "total": total }).to_string();
+    (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "application/json; charset=utf-8"), (header::CACHE_CONTROL, "no-store")],
+        body,
+    )
+        .into_response()
+}
+
+/// `GET /app/settings` — the sections a host can actually answer for a browser: the logins, the
+/// connection this tab is using, how it looks (fixed, and why), what a tab may do about
+/// notifications, and the way out.
+async fn settings_page(State(web): State<Arc<Web>>, headers: HeaderMap) -> Response {
+    let session = page_or_login!(&web, &headers, "%2Fapp%2Fsettings");
+    let path_env = std::env::var_os("PATH");
+    let drivers = crate::harness::credentials::list(&web.home, path_env.as_deref()).unwrap_or_default();
+    let logins: Vec<(String, String, String)> = drivers
+        .iter()
+        .flat_map(|driver| {
+            driver.providers.iter().map(move |entry| {
+                (
+                    driver.display_name.clone(),
+                    entry.provider.clone(),
+                    entry.mask.clone(),
+                )
+            })
+        })
+        .collect();
+    Html(shell(
+        &web,
+        &session,
+        "Settings",
+        None,
+        Section::Settings,
+        html! {
+            header class="chathead" {
+                div class="chatwho" { div class="chatname" { h1 { "Settings" } span class="chatmeta" { "this browser on this host" } } }
+                span class="spacer" {}
+            }
+            div class="transcript" {
+                div class="reading" {
+                    section class="card" {
+                        h2 { "Providers" }
+                        p class="meta" {
+                            "One login per harness for the whole host. The page never shows a key, only "
+                            "the mask the daemon stores beside it."
+                        }
+                        @if logins.is_empty() {
+                            p { "No harness login is configured yet." }
+                        } @else {
+                            ul class="plainlist" {
+                                @for (driver, provider, mask) in &logins {
+                                    li { span class="mono" { (provider) } " on " (driver) span class="mono meta" { " " (mask) } }
+                                }
+                            }
+                        }
+                        p { a href="/app/providers" { "Manage providers" } }
+                    }
+                    section class="card" {
+                        h2 { "Connection" }
+                        dl class="facts" {
+                            dt { "Host" } dd class="mono" { (web.app.public_host) }
+                            dt { "This device" } dd class="mono" { (session.device) }
+                            dt { "Signed in" } dd { "browser session, " (SESSION_TTL_SECONDS as i64 / 3600) " hours" }
+                            dt { "Engine" } dd class="mono" { (web.app.engine_ws) }
+                        }
+                        p class="meta" {
+                            "A browser session is a device on this host: revoke it from the apps like any "
+                            "other, and signing out ends it here."
+                        }
+                    }
+                    section class="card" {
+                        h2 { "Appearance" }
+                        p {
+                            "One palette. The web app wears the same tokens as the desktop app — the "
+                            "night/sand surfaces, the ember accent and the status eyes — and does not "
+                            "follow a system theme, because the palette is the product."
+                        }
+                        p class="meta" {
+                            "Reduce Motion is honoured: with it on, the page stops animating rather than "
+                            "animating faster."
+                        }
+                    }
+                    section class="card" {
+                        h2 { "Notifications" }
+                        p {
+                            "A closed tab cannot receive a push: there is no Web Push subscription on this "
+                            "host, so the roster's unread dot is the notification. It is refreshed when "
+                            "this tab is in front, and the tab's title carries the count."
+                        }
+                        p class="row" {
+                            button type="button" class="ghost" data-action="notify-permission" {
+                                "Allow browser notifications"
+                            }
+                            span class="meta" id="notify-state" {
+                                "The browser can raise one while this tab is open."
+                            }
+                        }
+                    }
+                    section class="card" {
+                        h2 { "This session" }
+                        form method="post" action="/app/logout" class="inline" {
+                            input type="hidden" name="_csrf" value=(session.csrf);
+                            button type="submit" { "Sign out" }
+                        }
+                        p class="meta" { "Signing out is immediate and there is nothing to remember." }
+                    }
+                }
+            }
+        },
+    ))
+    .into_response()
 }
 
 /// SSE. The log is replayed first and the live channel continues from where it stopped, so a page
@@ -1952,8 +2716,8 @@ async fn asset(Path(file): Path<String>) -> Response {
 // Pages
 // ---------------------------------------------------------------------------------------------
 
-/// Which of the two tabs is the current one. Passed by the handler, never guessed from a URL, so a
-/// page cannot light the wrong tab.
+/// Which of the destinations is the current one. Passed by the handler, never guessed from a URL, so
+/// a page cannot light the wrong row.
 #[derive(Clone, Copy, PartialEq)]
 enum Section {
     Bots,
@@ -1961,55 +2725,214 @@ enum Section {
     /// The host's harness logins — one per driver, for every bot. Host-level like `Requests`, and
     /// deliberately not inside a bot's page: the credential is not a bot's.
     Providers,
+    /// Where this browser's session, the host's address and the notification preference live.
+    Settings,
 }
 
-fn nav(web: &Web, session: &Session, active: Option<&str>, section: Section) -> Markup {
-    let rows = bots(web);
-    let bots_tab = if section == Section::Bots { "tab active" } else { "tab" };
-    let cards_tab = if section == Section::Requests { "tab active" } else { "tab" };
-    let providers_tab = if section == Section::Providers { "tab active" } else { "tab" };
-    html! {
-        aside class="rail" {
-            div class="brandrow" {
-                img src="/app/assets/mark.svg" alt="" width="30" height="30";
-                span class="word" { "Dunebot" }
-                span class="host meta" title="device" { (truncate(&session.device, 10)) }
+/// One row of the roster, resolved once per page: the name, the last thing said and when, and how
+/// much arrived since the reader last had it open. The same four facts the Mac's sidebar row draws.
+struct RosterItem {
+    id: String,
+    title: String,
+    preview: String,
+    at: f64,
+    unread: usize,
+    live: bool,
+}
+
+fn roster(web: &Web, active: Option<&str>) -> Vec<RosterItem> {
+    bots(web)
+        .into_iter()
+        .map(|row| {
+            let preview = web.transcript.preview(&row.id);
+            let title = web.transcript.title(&row.id).unwrap_or_else(|| row.id.clone());
+            RosterItem {
+                unread: if active == Some(row.id.as_str()) { 0 } else { web.transcript.unread(&row.id) },
+                title,
+                preview: preview.as_ref().map(|(text, _)| text.clone()).unwrap_or_else(|| {
+                    if row.harness == "—" { "no harness".to_string() } else { row.harness.clone() }
+                }),
+                at: preview.map(|(_, at)| at).unwrap_or(0.0),
+                live: row.live,
+                id: row.id,
             }
-            ul class="bots" {
+        })
+        .collect()
+}
+
+/// A timestamp the way a roster reads it: `now`, `4m`, `3h`, `2d`. Nothing longer is a relative
+/// time any more, so a week-old row says the date the record carries instead.
+fn relative(at: f64) -> String {
+    if at <= 0.0 {
+        return String::new();
+    }
+    let delta = (store::now() - at).max(0.0);
+    if delta < 60.0 {
+        "now".to_string()
+    } else if delta < 3600.0 {
+        format!("{}m", (delta / 60.0) as i64)
+    } else if delta < 86_400.0 {
+        format!("{}h", (delta / 3600.0) as i64)
+    } else if delta < 7.0 * 86_400.0 {
+        format!("{}d", (delta / 86_400.0) as i64)
+    } else {
+        format!("{}w", (delta / (7.0 * 86_400.0)) as i64)
+    }
+}
+
+/// The bot's face: a dune silhouette and two ember eyes — the brand's one shape, and the eyes are
+/// the status light (`docs/brand/brand.md`). Four silhouettes and six sand-family tints, picked by
+/// the bot's id so a bot keeps one face for the life of the host. Drawn as SVG on the server, so
+/// there is no icon font, no sprite sheet and no second origin.
+const DUNE_SHAPES: [&str; 4] = [
+    "M4 31c5-12 9-19 16-19s11 8 16 19z",
+    "M3 30c5-7 8-19 15-19s8 10 12 14c3 3 5 4 7 5z",
+    "M4 32c4-5 8-10 12-10s6 4 8 1c3-5 7-9 12-10v19z",
+    "M5 31c6 0 7-10 12-10 3 0 3 5 7 5s5-7 10-7v12z",
+];
+const DUNE_TINTS: [&str; 6] = ["#E3B77F", "#F8E3C0", "#B87A44", "#F0904A", "#E07A3F", "#F5EFE6"];
+
+fn pick(value: &str, count: usize) -> usize {
+    // FNV-1a: stable across builds and hosts, which a `DefaultHasher` is not.
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in value.as_bytes() {
+        hash ^= *byte as u64;
+        hash = hash.wrapping_mul(0x100_0000_01b3);
+    }
+    (hash % count as u64) as usize
+}
+
+/// `idle` ember, `running` hotter, `needsYou` blocked, `done` pale — the eyes say the state.
+fn eye_colour(state: &str) -> &'static str {
+    match state {
+        "running" => "#F0904A",
+        "needsYou" => "#C0392B",
+        "done" => "#F8E3C0",
+        _ => "#E07A3F",
+    }
+}
+
+fn face(bot: &str, state: &str, size: u32) -> Markup {
+    let shape = DUNE_SHAPES[pick(bot, DUNE_SHAPES.len())];
+    let tint = DUNE_TINTS[pick(&format!("tint{bot}"), DUNE_TINTS.len())];
+    let eyes = eye_colour(state);
+    // `path {}` and not `path;`: maud only writes a void tag for HTML void elements, and SVG's
+    // `path` is not one — a bare `path;` would open a node and nest the eyes inside it.
+    html! {
+        svg class="face" viewBox="0 0 40 40" width=(size) height=(size) aria-hidden="true" focusable="false" {
+            path d=(shape) fill=(tint) {}
+            circle cx="16" cy="25.5" r="1.6" fill=(eyes) {}
+            circle cx="24" cy="25.5" r="1.6" fill=(eyes) {}
+        }
+    }
+}
+
+/// The icon set, inline: the CSP allows no icon font and no other origin. Every glyph is a path in
+/// the control's own colour, so hover states come from `currentColor`.
+const ICON_SEARCH: &str = r#"<svg class="glyph" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>"#;
+const ICON_GEAR: &str = r#"<svg class="glyph" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M12 2.8v2.4M12 18.8v2.4M4.5 4.5l1.7 1.7M17.8 17.8l1.7 1.7M2.8 12h2.4M18.8 12h2.4M4.5 19.5l1.7-1.7M17.8 6.2l1.7-1.7"/></svg>"#;
+const ICON_KEY: &str = r#"<svg class="glyph" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="4"/><path d="M11 11l9 9M17 17l2-2M14 14l2-2"/></svg>"#;
+const ICON_INBOX: &str = r#"<svg class="glyph" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 13l3-8h12l3 8v6H3z"/><path d="M3 13h5l1.5 2.5h5L16 13h5"/></svg>"#;
+const ICON_SEND: &str = r#"<svg class="glyph" viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>"#;
+const ICON_PLUS: &str = r#"<svg class="glyph" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>"#;
+const ICON_MIC: &str = r#"<svg class="glyph" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0013 0M12 18v3"/></svg>"#;
+const ICON_STOP: &str = r#"<svg class="glyph" viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2.2"/></svg>"#;
+const ICON_BACK: &str = r#"<svg class="glyph" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 5.5L8 12l6.5 6.5"/></svg>"#;
+
+/// The rail: a face and a name per bot, the two sections that matter, and the host's own doors at
+/// the floor. The Mac's sidebar, in HTML — one list, one search field, one sign-out.
+fn nav(web: &Web, session: &Session, active: Option<&str>, section: Section) -> Markup {
+    let rows = roster(web, active);
+    let waiting = credentials::pending(&web.app).len();
+    html! {
+        aside class="sidebar" id="sidebar" aria-label="Bots and host" {
+            div class="sidebrand" {
+                img class="mark" src="/app/assets/mark.svg" alt="" width="26" height="26";
+                span class="wordmark" { "Dunebot" }
+                span class="hostchip" title="this host" { (truncate(&session.device, 10)) }
+            }
+            nav class="roster" aria-label="Bots" {
+                p class="sect" { "BOTS" }
+                @if rows.is_empty() {
+                    p class="rosterempty" { "No bots on this host yet." }
+                }
                 @for row in &rows {
-                    li {
-                        a href={ "/app/bots/" (row.id) }
-                          class=(if active == Some(row.id.as_str()) { "navlink active" } else { "navlink" })
-                          aria-current=(if active == Some(row.id.as_str()) { "page" } else { "false" }) {
-                            span class=(if row.live { "dot live" } else { "dot" }) {}
-                            span class="name" { (row.id) }
+                    a class="botrow" href={ "/app/bots/" (row.id) }
+                      aria-current=(if active == Some(row.id.as_str()) { "page" } else { "false" })
+                      aria-label=(format!("{}, {}{}", row.title,
+                          if row.unread > 0 { format!("{}, ", row.unread) } else { String::new() },
+                          if row.preview.is_empty() { "no messages yet" } else { &row.preview })) {
+                        span class="facewrap" {
+                            (face(&row.id, if row.live { "running" } else { "idle" }, 38))
+                            @if row.unread > 0 {
+                                span class="count" { (if row.unread > 9 { "9+".to_string() } else { row.unread.to_string() }) }
+                            }
+                        }
+                        span class="rowtext" {
+                            span class="rowtop" {
+                                span class="rowname" { (row.title) }
+                                @if !row.live && row.at > 0.0 {
+                                    time class="rowtime" datetime=(iso(row.at)) data-at=(format!("{}", row.at.floor() as i64)) { (relative(row.at)) }
+                                }
+                            }
+                            span class="rowpreview" { (row.preview) }
+                        }
+                        @if row.live {
+                            span class="dot live" title="answering" {}
+                        } @else if row.unread > 0 {
+                            span class="dot unread" title="unread" {}
                         }
                     }
                 }
-                @if rows.is_empty() {
-                    li { span class="meta pad" { "No bots" } }
+                @if waiting > 0 {
+                    p class="sect" { "WAITING" }
+                    a class="botrow waiting" href="/app/cards" {
+                        span class="facewrap" { span class="waiticon" { (maud::PreEscaped(ICON_INBOX)) } }
+                        span class="rowtext" {
+                            span class="rowtop" { span class="rowname" { "Requests" } }
+                            span class="rowpreview" {
+                                (waiting) " waiting for you"
+                            }
+                        }
+                        span class="dot needsyou" {}
+                    }
                 }
             }
-            div class="railfoot" {
-                // Two destinations, drawn as tabs so the current one is obvious at a glance.
-                nav class="tabs" aria-label="Sections" {
-                    a href="/app/bots" class=(bots_tab)
-                      aria-current=(if section == Section::Bots { "page" } else { "false" }) { "All bots" }
-                    a href="/app/cards" class=(cards_tab)
-                      aria-current=(if section == Section::Requests { "page" } else { "false" }) { "Requests" }
-                    // The host's logins: one per harness, used by every bot. Beside Requests because
-                    // both are host-level, and outside a bot's page because the credential is not a
-                    // bot's.
-                    a href="/app/providers" class=(providers_tab)
-                      aria-current=(if section == Section::Providers { "page" } else { "false" }) { "Providers" }
+            div class="sidefoot" {
+                form class="search" method="get" action="/app/search" role="search" {
+                    label class="searchbox" {
+                        span class="searchicon" { (maud::PreEscaped(ICON_SEARCH)) }
+                        input type="search" name="q" placeholder="Search" aria-label="Search bots and messages"
+                              autocomplete="off" id="search-input";
+                    }
                 }
-                // Signing out ends the session; it is not a third place to be.
-                form method="post" action="/app/logout" class="inline" {
+                div class="footrow" {
+                    a class="footbtn" href="/app/settings" aria-current=(if section == Section::Settings { "page" } else { "false" })
+                      title="Settings" { (maud::PreEscaped(ICON_GEAR)) span { "Settings" } }
+                    a class="footbtn" href="/app/providers" aria-current=(if section == Section::Providers { "page" } else { "false" })
+                      title="Providers" { (maud::PreEscaped(ICON_KEY)) span { "Providers" } }
+                    a class="footbtn" href="/app/cards" aria-current=(if section == Section::Requests { "page" } else { "false" })
+                      title="Requests" {
+                        (maud::PreEscaped(ICON_INBOX)) span { "Requests" }
+                        @if waiting > 0 { span class="count" { (waiting) } }
+                    }
+                }
+                form method="post" action="/app/logout" class="inline signoutform" {
                     input type="hidden" name="_csrf" value=(session.csrf);
                     button type="submit" class="signout" { "Sign out" }
                 }
             }
         }
+    }
+}
+
+/// `YYYY-MM-DDTHH:MM:SSZ` — the machine-readable half of a stamp.
+fn iso(at: f64) -> String {
+    match broken_down(at) {
+        Some((year, month, day, hour, minute, second)) => {
+            format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
+        }
+        None => String::new(),
     }
 }
 
@@ -2088,7 +3011,10 @@ fn shell(web: &Web, session: &Session, title: &str, active: Option<&str>, sectio
                 script src={ "/app/assets/app.js?v=" (env!("CARGO_PKG_VERSION")) } defer {}
             }
             body {
-                div class="shell" {
+                // Which pane a narrow screen shows. The Mac narrows to the conversation and keeps
+                // its sidebar one gesture away; here the roster is the index and the conversation
+                // is what you opened, so the flag is the conversation's existence.
+                div class="shell" data-pane=(if active.is_some() { "chat" } else { "roster" }) {
                     (nav(web, session, active, section))
                     main class="main" { (body) }
                 }
