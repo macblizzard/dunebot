@@ -202,7 +202,10 @@ class TheComposerNamesTheModelAndItsContext(unittest.TestCase):
 
     def test_the_numbers_come_from_the_host_and_the_shared_token_rule(self) -> None:
         # `TokenCount`, the rule the phone's header already prints, not a second rounding.
-        self.assertEqual(self.LINE.count("TokenCount.short("), 3)
+        # Four uses of the one rounding: the model line's `provider/model`, the context pair with
+        # and without a limit, and the session total with its `+turn` tail. A fifth formatter
+        # elsewhere would still be a second answer; this counts the rule's own call sites.
+        self.assertEqual(self.LINE.count("TokenCount.short("), 5)
         self.assertIn('"\\(TokenCount.short(used))/\\(TokenCount.short(limit)) Tokens"', self.LINE)
         self.assertIn('"\\(TokenCount.short(used)) Tokens"', self.LINE)
         # A provider and a model, in the host's own words; a name that already carries a slash is

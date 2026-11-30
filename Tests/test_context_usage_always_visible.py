@@ -147,7 +147,9 @@ class TheRestoreComesFirst(unittest.TestCase):
 
     def test_the_one_formatter_is_still_the_composer_rows(self) -> None:
         self.assertIn("SessionLine.context(used: used, limit: limit)", ROW)
-        self.assertNotIn("Tokens", code(MODEL),
+        # The literal unit is the row's: a property may be *named* `sessionTokens` (the host's own
+        # sum), but the model must never print one.
+        self.assertNotIn('" Tokens"', code(MODEL),
                          "the model formats the number nowhere: `SessionLine`/`TokenCount` are the only ones")
         self.assertNotIn("TokenCount", code(MODEL), "a second formatter is a second answer")
 

@@ -390,6 +390,67 @@ pub struct TurnOutcome {
     pub stop_reason: String,
     pub updates: u64,
     pub permission_requests: u64,
+    /// What the model cost, when the driver said. `None` is "it reported nothing", never zero: a
+    /// counter that shows `0` for a turn nobody measured is a number the owner would trust.
+    pub usage: Option<TurnUsage>,
+}
+
+/// One turn's tokens and money, normalised from whatever the driver called its fields.
+///
+/// ACP's `PromptResponse.usage` is optional and its key names have moved (`inputTokens` in the v1
+/// schema, `input_tokens` in the snake_case dialects, `promptTokens` in the OpenAI-shaped ones), so
+/// [`usage_from_reply`] accepts all of them and this struct is what the rest of the daemon sees.
+/// Tokens are the driver's own numbers; nothing here estimates a token from a character count.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TurnUsage {
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub total_tokens: u64,
+    pub cost_usd: Option<f64>,
+}
+
+impl TurnUsage {
+    /// `false` when the block named nothing at all — an empty `{}` is not a measurement of zero.
+    pub fn is_empty(&self) -> bool {
+        self.input_tokens == 0 && self.output_tokens == 0 && self.total_tokens == 0 && self.cost_usd.is_none()
+    }
+}
+
+/// A number from a JSON value: a real number, or a string one (some agents send `"1234"`).
+fn number(value: Option<&Value>) -> Option<f64> {
+    match value? {
+        Value::Number(n) => n.as_f64(),
+        Value::String(s) => s.trim().parse::<f64>().ok(),
+        _ => None,
+    }
+}
+
+/// The first of `keys` the block carries as a number.
+fn numbered(block: &Value, keys: &[&str]) -> Option<f64> {
+    keys.iter().find_map(|key| number(block.get(*key)))
+}
+
+/// One usage block, in the shape ACP v1 and its dialects send it.
+///
+/// A block that names a total but no halves keeps the total and reports the halves as zero (the
+/// driver did not say); a block with halves and no total gets their sum. A cost is only ever what
+/// the driver stated — no price table lives here, because a made-up price is exactly the number
+/// nobody can check.
+pub fn usage_from_reply(usage: &Value) -> Option<TurnUsage> {
+    let input = numbered(usage, &["inputTokens", "input_tokens", "promptTokens", "prompt_tokens"])
+        .unwrap_or(0.0);
+    let output = numbered(usage, &["outputTokens", "output_tokens", "completionTokens", "completion_tokens"])
+        .unwrap_or(0.0);
+    let total = numbered(usage, &["totalTokens", "total_tokens"]).unwrap_or(input + output);
+    let cost = numbered(usage, &["cost", "totalCost", "total_cost", "costUsd", "cost_usd"]);
+    let tokens = |value: f64| value.max(0.0).round() as u64;
+    let parsed = TurnUsage {
+        input_tokens: tokens(input),
+        output_tokens: tokens(output),
+        total_tokens: tokens(total.max(input + output)),
+        cost_usd: cost.filter(|c| c.is_finite() && *c >= 0.0),
+    };
+    (!parsed.is_empty()).then_some(parsed)
 }
 
 /// Where one turn's time went, measured from the moment [`run_turn_with`] was called.
@@ -1114,7 +1175,7 @@ async fn drive(
     // The prompt future borrows the session id for the life of the turn; the clone is so the id can
     // still be moved into the outcome afterwards.
     let prompt_session = session_id.clone();
-    let mut prompt_future = Box::pin(client.session_prompt(&prompt_session, &blocks, timeout));
+    let mut prompt_future = Box::pin(client.session_prompt_with_usage(&prompt_session, &blocks, timeout));
     // Cancel handling, one flag and two stages: the first tick the caller's switch is seen fires
     // `session/cancel` (the ACP way, a notification — the agent answers the in-flight prompt with
     // `stopReason: "cancelled"`), and the deadline is the arm that ends the wait without the agent's
@@ -1131,10 +1192,10 @@ async fn drive(
     // to the same drain below: a child that says something and then dies (or is cancelled) has
     // already put those words on the event queue, and dropping them would lose the partial answer
     // the transcript is supposed to keep.
-    let stopped: Result<String, HarnessError> = loop {
+    let stopped: Result<acp::PromptReply, HarnessError> = loop {
         tokio::select! {
             reply = &mut prompt_future => match reply {
-                Ok(reason) => break Ok(reason),
+                Ok(reply) => break Ok(reply),
                 Err(acp::AcpError::Timeout { .. }) => {
                     // The clock ran out here; say so at the agent too, so it is not left mid-turn with a
                     // live model socket until the child is killed.
@@ -1309,19 +1370,33 @@ async fn drive(
     }
     // Only a finished turn has a stop reason to report; an errored one has already had its queued
     // words emitted above, and the caller turns the error into its own event.
-    let stop_reason = stopped?;
-    emit(json!({
+    let reply = stopped?;
+    let stop_reason = reply.stop_reason;
+    // The driver's own numbers, when it sent any. Emitted with `turn_done` so `duned harness run`
+    // shows them too, and returned in the outcome so both turn pipelines can record them.
+    let usage = reply.usage.as_ref().and_then(usage_from_reply);
+    let mut done = json!({
         "type": "turn_done",
         "sessionId": session_id,
         "stopReason": stop_reason,
         "updates": updates,
         "permissionRequests": permission_requests,
-    }));
+    });
+    if let Some(usage) = usage {
+        done["usage"] = json!({
+            "input_tokens": usage.input_tokens,
+            "output_tokens": usage.output_tokens,
+            "total_tokens": usage.total_tokens,
+            "cost_usd": usage.cost_usd,
+        });
+    }
+    emit(done);
     Ok(TurnOutcome {
         session_id,
         stop_reason,
         updates,
         permission_requests,
+        usage,
     })
 }
 

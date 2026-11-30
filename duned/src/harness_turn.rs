@@ -859,6 +859,39 @@ async fn drive_turn(st: Arc<AppState>, input: TurnInput) {
                 if loadable {
                     st.store.conversation_set_resume(&bot, &session, Some(&outcome.session_id));
                 }
+                // What the turn cost, when the driver said. Recorded before the frame is published so
+                // the conversation's own total (the frame's `session_total_tokens`) already includes
+                // this turn: a reader that adds the delta to the total must not count it twice.
+                let usage_frame = match outcome.usage {
+                    Some(usage) => {
+                        st.store.record_turn_usage(
+                            &bot,
+                            &session,
+                            &turn_id,
+                            bound.binding.model.as_deref(),
+                            usage.input_tokens as i64,
+                            usage.output_tokens as i64,
+                            usage.total_tokens as i64,
+                            usage.cost_usd,
+                            "acp",
+                        );
+                        let totals = st.store.usage_for_conversation(&session);
+                        json!({
+                            "input_tokens": usage.input_tokens,
+                            "output_tokens": usage.output_tokens,
+                            "total_tokens": usage.total_tokens,
+                            "cost_usd": usage.cost_usd,
+                            "model": bound.binding.model,
+                            "source": "acp",
+                            // The running totals the composer draws, from the same row set: this
+                            // conversation's whole spend, and how many turns it covers.
+                            "session_total_tokens": totals.total_tokens,
+                            "session_total_cost_usd": totals.cost_usd,
+                            "session_turns": totals.turns,
+                        })
+                    }
+                    None => Value::Null,
+                };
                 hub().publish(
                     &bot,
                     "message.done",
@@ -869,6 +902,7 @@ async fn drive_turn(st: Arc<AppState>, input: TurnInput) {
                         "stop_reason": outcome.stop_reason,
                         "updates": outcome.updates,
                         "permission_requests": outcome.permission_requests,
+                        "usage": usage_frame,
                     }),
                 );
                 hub().publish(&bot, "turn.idle", &json!({"bot": bot, "turn_id": turn_id}));

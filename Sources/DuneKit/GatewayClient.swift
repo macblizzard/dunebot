@@ -475,6 +475,20 @@ public protocol GatewayClientProtocol: AnyObject, Sendable {
     /// profile answers for whichever profile the gateway happens to default to.
     func modelCatalog(profile: String?) async throws -> ModelCatalog
 
+    /// `GET /v1/models?bot=` — the catalogue **the host's driver** can run, with this bot's pin as
+    /// `current`.
+    ///
+    /// A host with no engine cannot answer `model.options`; its catalogue comes from the driver's
+    /// own cache/config (or a marked built-in stub). Defaulted to a refusal so a client that has no
+    /// bridge behind it says so instead of drawing an empty sheet.
+    func hostModelCatalogue(bot: String) async throws -> ModelCatalog
+
+    /// `GET /v1/bots/{bot}/usage` — what this bot and its conversation have spent.
+    ///
+    /// Defaulted to a refusal for the same reason: a counter that drew `0` for a host it never
+    /// asked would be a number the owner would trust.
+    func botUsage(bot: String) async throws -> BotUsage
+
     /// Set a bot's **profile default** model (`profiles.configure`, model section only).
     ///
     /// This does not touch an existing conversation: a live session may carry its own model
@@ -888,6 +902,14 @@ public struct Bot: Identifiable, Hashable, Sendable {
         Bot(id: id, name: name, displayName: displayName, label: label,
             avatarInitials: avatarInitials, description: value,
             model: model, persona: persona)
+    }
+
+    /// A copy carrying a new pin, so the roster row a pill reads matches what `PATCH` just wrote
+    /// without waiting for the next roster read. `nil` clears it back to the driver's default.
+    public func withModel(_ value: String?) -> Bot {
+        Bot(id: id, name: name, displayName: displayName, label: label,
+            avatarInitials: avatarInitials, description: description,
+            model: value, persona: persona)
     }
 
     /// First letter of the name, or of its first two words ("assistant" → "C", "night-ops" → "NO").
@@ -1321,6 +1343,67 @@ public enum ProfileModelChange: Equatable, Sendable {
 /// "model":"deepseek-v4.1-flash", "provider":"opencode-go"}`. The top-level pair is the answer to
 /// "what am I talking to"; `providers[].models[]` is a menu, in host order, and its first entry is
 /// not the current model.
+/// What one scope has spent, as `GET /v1/bots/{bot}/usage` states it.
+///
+/// `costUSD` is `nil` when no turn in the scope was priced — "the driver said nothing about money"
+/// is a different fact from "it cost nothing", and the counter draws them differently (a number, or
+/// nothing at all).
+public struct UsageTotals: Equatable, Sendable {
+    public let turns: Int
+    public let inputTokens: Int
+    public let outputTokens: Int
+    public let totalTokens: Int
+    public let costUSD: Double?
+
+    public init(turns: Int, inputTokens: Int, outputTokens: Int, totalTokens: Int, costUSD: Double?) {
+        self.turns = turns
+        self.inputTokens = inputTokens
+        self.outputTokens = outputTokens
+        self.totalTokens = totalTokens
+        self.costUSD = costUSD
+    }
+}
+
+/// One turn's own numbers, from the `last` row of the usage answer.
+public struct TurnUsageRecord: Equatable, Sendable {
+    public let turnID: String
+    public let inputTokens: Int
+    public let outputTokens: Int
+    public let totalTokens: Int
+    public let costUSD: Double?
+
+    public init(turnID: String, inputTokens: Int, outputTokens: Int, totalTokens: Int, costUSD: Double?) {
+        self.turnID = turnID
+        self.inputTokens = inputTokens
+        self.outputTokens = outputTokens
+        self.totalTokens = totalTokens
+        self.costUSD = costUSD
+    }
+}
+
+/// `GET /v1/bots/{bot}/usage` — the conversation's totals, the bot's, and the newest turn.
+///
+/// This is the durable half of the counter: the `usage` block on a turn's final frame moves the
+/// number while the turn is on screen, and this route is what a launch (or a second device) reads
+/// before any frame arrives.
+public struct BotUsage: Equatable, Sendable {
+    public let bot: String
+    /// The conversation the `conversation` totals describe, when the bot has one.
+    public let conversationID: String?
+    public let conversation: UsageTotals
+    public let total: UsageTotals
+    public let last: TurnUsageRecord?
+
+    public init(bot: String, conversationID: String?, conversation: UsageTotals,
+                total: UsageTotals, last: TurnUsageRecord?) {
+        self.bot = bot
+        self.conversationID = conversationID
+        self.conversation = conversation
+        self.total = total
+        self.last = last
+    }
+}
+
 public struct ModelCatalog: Equatable, Sendable {
     /// The model the next turn will use. `nil` when the host did not name one.
     public let current: ModelOption?
@@ -1367,6 +1450,13 @@ public enum ClientEvent: Sendable {
     /// `message.complete`'s `usage`: how full the context is. `percent` is the host's own rounded
     /// figure when it sent one.
     case contextUsage(session: SessionID, used: Int, max: Int, percent: Double?)
+    /// What the turn that just ended cost, from the `usage` block on the daemon's `message.done`.
+    ///
+    /// Its own case rather than part of `.messageComplete` because the two facts arrive on the same
+    /// frame but are drawn in different places: the answer is the transcript's, the numbers are the
+    /// composer's counter. `sessionTotal` is the conversation's running total *including* this turn,
+    /// so a reader adds nothing to it.
+    case turnUsage(session: SessionID, input: Int, output: Int, total: Int, sessionTotal: Int)
     case request(ServerRequest)
     case requestCancelled(id: ServerRequestID, reason: String?)
     case sessionUpdated(SessionID)
@@ -1415,6 +1505,18 @@ public extension GatewayClientProtocol {
     /// model" rather than guessing `options.first` — guessing is the chip bug.
     func modelCatalog() async throws -> ModelCatalog {
         ModelCatalog(current: nil, options: try await modelOptions())
+    }
+
+    /// A client with no bridge behind it has no host catalogue to read, and no usage to total.
+    /// Both refuse rather than answer an empty list or a zero, which the UI would draw as fact.
+    func hostModelCatalogue(bot: String) async throws -> ModelCatalog {
+        _ = bot
+        throw BotAdminUnavailable()
+    }
+
+    func botUsage(bot: String) async throws -> BotUsage {
+        _ = bot
+        throw BotAdminUnavailable()
     }
 
     /// Compaction is a host capability this build may not have (an unpaired client has no host at

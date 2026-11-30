@@ -93,6 +93,36 @@ pub struct ArchivedConversation {
 /// summary.
 pub const COMPRESS_KEEP_RECENT: i64 = 4;
 
+/// What one bot, one conversation, or the whole host has spent in harness turns.
+///
+/// `cost_usd` is a sum over the turns that named a cost (`priced_turns`), because a driver that
+/// reports none must not make the total look free. `None` — not `0` — when no turn was priced at
+/// all, so a reader can tell "nothing was priced" from "it cost nothing".
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct UsageTotals {
+    pub turns: i64,
+    pub input_tokens: i64,
+    pub output_tokens: i64,
+    pub total_tokens: i64,
+    pub cost_usd: Option<f64>,
+    pub priced_turns: i64,
+}
+
+impl UsageTotals {
+    /// The shape every usage route answers with, so the bot, conversation and host totals cannot
+    /// drift into three slightly different objects.
+    pub fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "turns": self.turns,
+            "input_tokens": self.input_tokens,
+            "output_tokens": self.output_tokens,
+            "total_tokens": self.total_tokens,
+            "cost_usd": self.cost_usd,
+            "priced_turns": self.priced_turns,
+        })
+    }
+}
+
 /// What one compaction did, for the route's response and its test.
 #[derive(Clone, Debug, Serialize)]
 pub struct CompressReport {
@@ -123,7 +153,10 @@ const CARD_SNAPSHOT_RETENTION_SECONDS: f64 = 180.0 * 86_400.0;
 /// 3 — `conversations`, and the two columns on `harness_messages` that hang a row off one
 ///     (`docs/CONVERSATIONS.md`): a row now belongs to a conversation, and a row folded into a
 ///     compaction's summary is marked rather than deleted.
-pub(crate) const SCHEMA_VERSION: i32 = 3;
+/// 4 — `turn_usage`: what one harness turn cost, per turn, so the composer's counter and
+///     `GET /v1/bots/{bot}/usage` can answer from a fact rather than a running estimate. One row
+///     per turn id; a turn whose driver reported no usage has no row and is counted nowhere.
+pub(crate) const SCHEMA_VERSION: i32 = 4;
 
 impl Store {
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
@@ -141,6 +174,9 @@ impl Store {
         }
         if from < 3 {
             conn.execute_batch(SCHEMA_V3)?;
+        }
+        if from < 4 {
+            conn.execute_batch(SCHEMA_V4)?;
         }
         if from < SCHEMA_VERSION {
             // A const integer formatted into a pragma: there is no bound-parameter form for this one.
@@ -331,6 +367,35 @@ const SCHEMA_V3: &str = "
            MIN(timestamp), MAX(timestamp), NULL
     FROM harness_messages
     GROUP BY bot, conversation_id;
+";
+
+/// Schema 4 — what a turn cost. One row per turn id, written once when the turn ends.
+///
+/// The numbers are exactly what the driver reported (`harness::TurnUsage`): input and output
+/// tokens, the total it stated or the sum, and a cost when it named one. `source` says where the
+/// numbers came from (`acp`, `driver`, or `none` when the row exists but carried nothing), so a
+/// reader can tell "the driver said zero" from "the driver said nothing". A turn with no usage is
+/// simply absent — the counter shows no number rather than a zero it invented.
+///
+/// `conversation_id` is the conversation the turn spoke in, so both totals the composer draws —
+/// this turn, and this conversation — come from one table. The host total is the same table with
+/// no filter, which is why there is no second ledger to drift from this one.
+const SCHEMA_V4: &str = "
+    CREATE TABLE IF NOT EXISTS turn_usage (
+        turn_id         TEXT PRIMARY KEY,
+        bot             TEXT NOT NULL,
+        conversation_id TEXT NOT NULL DEFAULT '',
+        model           TEXT,
+        input_tokens    INTEGER NOT NULL DEFAULT 0,
+        output_tokens   INTEGER NOT NULL DEFAULT 0,
+        total_tokens    INTEGER NOT NULL DEFAULT 0,
+        cost_usd        REAL,
+        source          TEXT NOT NULL DEFAULT 'acp',
+        recorded_at     REAL NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_turn_usage_bot ON turn_usage(bot);
+    CREATE INDEX IF NOT EXISTS idx_turn_usage_conversation
+        ON turn_usage(conversation_id);
 ";
 
 /// Map one `conversations` row, selected in the order every reader above asks for it.
@@ -1190,6 +1255,160 @@ impl Store {
         .ok()
     }
 
+    // ---- what a turn cost ------------------------------------------------------
+    // One row per turn (`turn_usage`, schema 4). The writers are the two turn pipelines
+    // (`harness_turn::drive_turn` and `web::turn::run`); the readers are the totals below, which
+    // serve `GET /v1/bots/{bot}/usage` and the per-conversation line the composer draws.
+
+    /// Record one turn's usage. Idempotent by turn id: a retried write replaces the row rather than
+    /// counting the turn twice, which is what makes the totals safe to recompute.
+    pub fn record_turn_usage(
+        &self,
+        bot: &str,
+        conversation_id: &str,
+        turn_id: &str,
+        model: Option<&str>,
+        input_tokens: i64,
+        output_tokens: i64,
+        total_tokens: i64,
+        cost_usd: Option<f64>,
+        source: &str,
+    ) {
+        let conn = self.conn.lock().unwrap();
+        let _ = conn.execute(
+            "INSERT INTO turn_usage
+                (turn_id, bot, conversation_id, model, input_tokens, output_tokens,
+                 total_tokens, cost_usd, source, recorded_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+             ON CONFLICT(turn_id) DO UPDATE SET
+                input_tokens = excluded.input_tokens,
+                output_tokens = excluded.output_tokens,
+                total_tokens = excluded.total_tokens,
+                cost_usd = excluded.cost_usd,
+                model = excluded.model,
+                source = excluded.source,
+                recorded_at = excluded.recorded_at",
+            params![
+                turn_id,
+                bot,
+                conversation_id,
+                model,
+                input_tokens,
+                output_tokens,
+                total_tokens,
+                cost_usd,
+                source,
+                now(),
+            ],
+        );
+    }
+
+    /// The totals over one `WHERE` clause, so bot, conversation and host totals are one query shape.
+    fn usage_where(&self, clause: &str, arg: &str) -> UsageTotals {
+        let conn = self.conn.lock().unwrap();
+        let sql = format!(
+            "SELECT COUNT(*), COALESCE(SUM(input_tokens), 0), COALESCE(SUM(output_tokens), 0),
+                    COALESCE(SUM(total_tokens), 0), SUM(cost_usd), COUNT(cost_usd)
+             FROM turn_usage WHERE {clause}"
+        );
+        conn.query_row(&sql, params![arg], |r| {
+            Ok(UsageTotals {
+                turns: r.get(0)?,
+                input_tokens: r.get(1)?,
+                output_tokens: r.get(2)?,
+                total_tokens: r.get(3)?,
+                cost_usd: r.get(4)?,
+                priced_turns: r.get(5)?,
+            })
+        })
+        .unwrap_or_default()
+    }
+
+    /// Every turn this bot has run, in every conversation it has had.
+    pub fn usage_for_bot(&self, bot: &str) -> UsageTotals {
+        self.usage_where("bot = ?1", bot)
+    }
+
+    /// One conversation of one bot — what the composer's session counter shows.
+    pub fn usage_for_conversation(&self, conversation_id: &str) -> UsageTotals {
+        self.usage_where("conversation_id = ?1", conversation_id)
+    }
+
+    /// The whole host, split by bot, newest spend first. Ties break on the bot name so the order is
+    /// stable across two reads of the same data.
+    pub fn usage_by_bot(&self) -> Vec<(String, UsageTotals)> {
+        let bots: Vec<String> = {
+            let conn = self.conn.lock().unwrap();
+            let mut stmt = match conn.prepare("SELECT DISTINCT bot FROM turn_usage ORDER BY bot") {
+                Ok(stmt) => stmt,
+                Err(_) => return Vec::new(),
+            };
+            stmt.query_map([], |r| r.get::<_, String>(0))
+                .map(|rows| rows.flatten().collect())
+                .unwrap_or_default()
+        };
+        let mut out: Vec<(String, UsageTotals)> =
+            bots.into_iter().map(|bot| {
+                let totals = self.usage_for_bot(&bot);
+                (bot, totals)
+            }).collect();
+        out.sort_by(|a, b| b.1.total_tokens.cmp(&a.1.total_tokens).then_with(|| a.0.cmp(&b.0)));
+        out
+    }
+
+    /// One turn's own row, as the turn record a caller can read back.
+    pub fn usage_for_turn(&self, turn_id: &str) -> Option<serde_json::Value> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT bot, conversation_id, model, input_tokens, output_tokens, total_tokens,
+                    cost_usd, source, recorded_at
+             FROM turn_usage WHERE turn_id = ?1",
+            params![turn_id],
+            |r| {
+                let model: Option<String> = r.get(2)?;
+                let cost: Option<f64> = r.get(6)?;
+                Ok(serde_json::json!({
+                    "turn_id": turn_id,
+                    "bot": r.get::<_, String>(0)?,
+                    "conversation_id": r.get::<_, String>(1)?,
+                    "model": model,
+                    "input_tokens": r.get::<_, i64>(3)?,
+                    "output_tokens": r.get::<_, i64>(4)?,
+                    "total_tokens": r.get::<_, i64>(5)?,
+                    "cost_usd": cost,
+                    "source": r.get::<_, String>(7)?,
+                    "recorded_at": r.get::<_, f64>(8)?,
+                }))
+            },
+        )
+        .ok()
+    }
+
+    /// The newest turn this bot has, optionally narrowed to one conversation. `None` when it has
+    /// run no turns (or none in that conversation), which is what makes `"last"` answer null.
+    pub fn latest_turn_usage(&self, bot: &str, conversation_id: Option<&str>) -> Option<String> {
+        let conn = self.conn.lock().unwrap();
+        match conversation_id {
+            Some(conversation) => conn
+                .query_row(
+                    "SELECT turn_id FROM turn_usage
+                     WHERE bot = ?1 AND conversation_id = ?2
+                     ORDER BY recorded_at DESC, rowid DESC LIMIT 1",
+                    params![bot, conversation],
+                    |r| r.get::<_, String>(0),
+                )
+                .ok(),
+            None => conn
+                .query_row(
+                    "SELECT turn_id FROM turn_usage WHERE bot = ?1
+                     ORDER BY recorded_at DESC, rowid DESC LIMIT 1",
+                    params![bot],
+                    |r| r.get::<_, String>(0),
+                )
+                .ok(),
+        }
+    }
+
     /// Delete every row this daemon's store holds per bot: the transcript, the shared session
     /// pointer, the pet's own session, the push bookkeeping. Returns the number of transcript rows
     /// removed, because that is what a delete destroys that a directory listing cannot show.
@@ -1208,6 +1427,8 @@ impl Store {
         let _ = conn.execute("DELETE FROM pet_sessions WHERE profile = ?1", params![bot]);
         let _ = conn.execute("DELETE FROM push_watch WHERE profile = ?1", params![bot]);
         let _ = conn.execute("DELETE FROM push_prompts WHERE profile = ?1", params![bot]);
+        // A deleted bot leaves no spend behind: a later bot with the same name starts at zero.
+        let _ = conn.execute("DELETE FROM turn_usage WHERE bot = ?1", params![bot]);
         messages
     }
 
@@ -1681,4 +1902,110 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
         diff |= x ^ y;
     }
     diff == 0
+}
+
+#[cfg(test)]
+mod usage_tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn scratch(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "duned-store-usage-{tag}-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("scratch");
+        dir
+    }
+
+    fn store(tag: &str) -> (Store, PathBuf) {
+        let dir = scratch(tag);
+        let store = Store::open(&dir.join("bridge.db")).expect("store");
+        (store, dir)
+    }
+
+    #[test]
+    fn a_turn_is_recorded_and_totalled_per_bot_per_conversation_and_for_the_host() {
+        let (store, dir) = store("totals");
+        store.record_turn_usage("aria", "harness-aria", "t1", Some("opencode-go/m"), 100, 20, 120, Some(0.01), "acp");
+        store.record_turn_usage("aria", "harness-aria", "t2", Some("opencode-go/m"), 200, 40, 240, None, "acp");
+        store.record_turn_usage("bruno", "harness-bruno", "t3", None, 10, 5, 15, Some(0.002), "acp");
+
+        let aria = store.usage_for_bot("aria");
+        assert_eq!(aria.turns, 2);
+        assert_eq!(aria.input_tokens, 300);
+        assert_eq!(aria.output_tokens, 60);
+        assert_eq!(aria.total_tokens, 360);
+        // One priced turn out of two: the total is that one, and it says how many it summed.
+        assert_eq!(aria.priced_turns, 1);
+        assert!((aria.cost_usd.expect("a price") - 0.01).abs() < 1e-9);
+
+        let conversation = store.usage_for_conversation("harness-aria");
+        assert_eq!(conversation.turns, 2);
+        assert_eq!(conversation.total_tokens, 360);
+        assert!(store.usage_for_conversation("nothing-here").turns == 0);
+
+        let host = store.usage_by_bot();
+        assert_eq!(host.len(), 2);
+        // Sorted by spend, so the busiest bot is the first row a reader sees.
+        assert_eq!(host[0].0, "aria");
+        assert_eq!(host[0].1.total_tokens, 360);
+
+        let turn = store.usage_for_turn("t1").expect("t1's record");
+        assert_eq!(turn["bot"], "aria");
+        assert_eq!(turn["total_tokens"], 120);
+        assert!(store.usage_for_turn("nope").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_replayed_turn_replaces_its_row_instead_of_counting_twice() {
+        let (store, dir) = store("idempotent");
+        store.record_turn_usage("aria", "c", "t1", None, 10, 1, 11, None, "acp");
+        store.record_turn_usage("aria", "c", "t1", None, 10, 1, 11, None, "acp");
+        let totals = store.usage_for_bot("aria");
+        assert_eq!(totals.turns, 1, "a retried write must not double the count");
+        assert_eq!(totals.total_tokens, 11);
+        // No priced turn anywhere: the total is unknown, not zero.
+        assert!(totals.cost_usd.is_none(), "an unpriced bot must not read as free");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn deleting_a_bot_takes_its_spend_with_it() {
+        let (store, dir) = store("forget");
+        store.record_turn_usage("aria", "c", "t1", None, 10, 1, 11, None, "acp");
+        assert_eq!(store.usage_for_bot("aria").turns, 1);
+        store.forget_bot("aria");
+        assert_eq!(store.usage_for_bot("aria").turns, 0);
+        assert!(store.usage_by_bot().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_database_written_before_usage_opens_and_gains_the_table() {
+        let dir = scratch("upgrade");
+        let path = dir.join("bridge.db");
+        {
+            // A v3 database: everything the old ladder wrote, and `user_version = 3`.
+            let conn = Connection::open(&path).expect("open");
+            conn.execute_batch(SCHEMA_V1).unwrap();
+            conn.execute_batch(SCHEMA_V2).unwrap();
+            conn.execute_batch(SCHEMA_V3).unwrap();
+            conn.execute_batch("PRAGMA user_version = 3").unwrap();
+        }
+        let store = Store::open(&path).expect("an old state directory upgrades in place");
+        store.record_turn_usage("aria", "c", "t1", None, 1, 2, 3, None, "acp");
+        assert_eq!(store.usage_for_bot("aria").total_tokens, 3);
+        let version: i32 = {
+            let conn = store.conn.lock().unwrap();
+            conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap()
+        };
+        assert_eq!(version, SCHEMA_VERSION);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

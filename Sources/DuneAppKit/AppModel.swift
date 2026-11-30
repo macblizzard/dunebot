@@ -315,6 +315,18 @@ public final class AppModel: ObservableObject {
     @Published public private(set) var contextUsed: Int?
     @Published public private(set) var contextMax: Int?
 
+    /// Tokens this conversation has spent, as the host totals them (`GET /v1/bots/{bot}/usage` and
+    /// the `usage` block on a turn's final frame). `nil` means "the host has not said" — the counter
+    /// then draws nothing, rather than a zero that reads as a measurement.
+    ///
+    /// Kept apart from `contextUsed`/`contextMax` on purpose: those are a *window* (how full the
+    /// context is, against a limit), and this pair is a *sum* (what the conversation has cost). A
+    /// harness host reports one and not the other, so merging them would make one of the two a lie.
+    @Published public private(set) var sessionTokens: Int?
+    /// The turn that just landed, so the composer can show `+1.2k` beside the conversation's total.
+    /// Cleared when the next send starts: a `+` that outlived its turn would describe the wrong one.
+    @Published public private(set) var turnTokens: Int?
+
     /// The last `usage` the host reported for a bot, with the conversation it described.
     ///
     /// The session id travels with the numbers on purpose: a count restored for a conversation the
@@ -2892,6 +2904,12 @@ public final class AppModel: ObservableObject {
         // keyed to the session it was measured on — or draws nothing at all when it never had one.
         // When a snapshot is here too, its own numbers (captured with its session) outrank the disk.
         restoreContextUsage(for: botID, session: conversationCache[botID]?.sessionID)
+        // …and the durable sum, off the host's own route, without blocking the paint: the number a
+        // harness host reports is the conversation's total (`GET /v1/bots/{bot}/usage`), and a
+        // launch that has never heard a frame still draws it a moment later. Started, never waited
+        // on: this method is synchronous on purpose (see `docs/APPS.md`), and a host that cannot
+        // answer leaves the row as it was.
+        requestUsageRefresh(for: botID)
         guard let snapshot = conversationCache[botID] else {
             ClientLog.note("no cached conversation for \(botID): the pane has to wait for a resume",
                            level: .info, category: "cache")
@@ -3199,8 +3217,8 @@ public final class AppModel: ObservableObject {
         case .messageDelta, .messageComplete, .thinkingDelta, .interimMessage,
              .toolStart, .toolProgress, .toolComplete:
             return true
-        case .ready, .state, .request, .requestCancelled, .contextUsage, .sessionUpdated,
-             .reactionUpdated, .error, .unknown:
+        case .ready, .state, .request, .requestCancelled, .contextUsage, .turnUsage,
+             .sessionUpdated, .reactionUpdated, .error, .unknown:
             return false
         }
     }
@@ -3216,6 +3234,7 @@ public final class AppModel: ObservableObject {
              .toolProgress(let session, _, _),
              .toolComplete(let session, _, _, _, _, _),
              .contextUsage(let session, _, _, _),
+             .turnUsage(let session, _, _, _, _),
              .sessionUpdated(let session):
             return session
         case .ready, .state, .request, .requestCancelled, .reactionUpdated, .error, .unknown:
@@ -7263,9 +7282,48 @@ public final class AppModel: ObservableObject {
     /// current model — asking globally answers for whichever profile the host defaults to.
     public func modelCatalog(for botID: String) async throws -> ModelCatalog {
         // `model.options` is the engine's catalogue; a bot the daemon serves states its model in
-        // its binding, and `PATCH /v1/bots/{bot}` is how it is changed (`HostRoute.botEdit`).
-        try requireEngineRoute(.botEdit, bot: botID)
-        return try await client.modelCatalog(profile: botID)
+        // its binding, and `PATCH /v1/bots/{bot}` is how it is changed (`HostRoute.botEdit`). The
+        // same capability has two answers, and `path(for:)` picks: the daemon's own route reads the
+        // driver's cache/config (`GET /v1/models?bot=`), the engine's reads `model.options`.
+        switch path(for: .botEdit, bot: botID) {
+        case .host:
+            return try await client.hostModelCatalogue(bot: botID)
+        case .engine:
+            return try await client.modelCatalog(profile: botID)
+        case .unavailable:
+            throw HostRouteRefusal(.botEdit)
+        }
+    }
+
+    /// Ask for the durable usage without making the caller wait: the synchronous open path calls
+    /// this, and the task does the reading.
+    private func requestUsageRefresh(for botID: String) {
+        Task { @MainActor [weak self] in
+            await self?.refreshUsage(for: botID)
+        }
+    }
+
+    /// What this bot and its conversation have spent (`GET /v1/bots/{bot}/usage`).
+    ///
+    /// The durable half of the counter: a launch reads it before any frame arrives, and the
+    /// conversation totals are what "session total" means. A host that cannot answer (an engine
+    /// host, an older bridge) reports nothing rather than a zero.
+    @discardableResult
+    public func refreshUsage(for botID: String) async -> BotUsage? {
+        guard case .host = path(for: .botEdit, bot: botID) else { return nil }
+        do {
+            let usage = try await client.botUsage(bot: botID)
+            guard botID == selectedBotID else { return usage }
+            // Only the conversation's total, and only when it is a real measurement. The `+N`
+            // beside it is a *frame's* news — the turn that just landed — so a launch that reads
+            // the store does not claim one: the newest turn may be from yesterday.
+            sessionTokens = usage.conversation.totalTokens > 0 ? usage.conversation.totalTokens : nil
+            return usage
+        } catch {
+            ClientLog.note("usage for \(botID) is not readable: \(error.localizedDescription)",
+                           level: .info, category: "usage")
+            return nil
+        }
     }
 
     /// Set a bot's profile default model.
@@ -7280,7 +7338,17 @@ public final class AppModel: ObservableObject {
         // `PATCH /v1/bots/{bot}` is the route that writes it (`HostRoute.botEdit`).
         if case .host = path(for: .botEdit, bot: botID) {
             try await client.editBot(botID, persona: nil, model: model, driver: nil)
-            if botID == selectedBotID { await loadModelLabel() }
+            // The roster is the authority the apps read for a host bot's model, so the row is
+            // mirrored here: the pill and the list show the new pin immediately, instead of the old
+            // one until the next roster read. `provider` is the sheet's own field; the binding keeps
+            // the `provider/model` id, which is what the next turn hands the driver.
+            if let index = bots.firstIndex(where: { $0.id == botID }) {
+                bots[index] = bots[index].withModel(model)
+            }
+            if botID == selectedBotID {
+                modelLabel = model
+                modelProvider = provider.isEmpty ? nil : provider
+            }
             // The daemon has no expensive-model confirmation: it stores the pin and the next turn
             // either runs or the driver's own login says no.
             return .applied(model: model, provider: provider)
@@ -8483,6 +8551,16 @@ public final class AppModel: ObservableObject {
             // The pair, the claim and the stored copy move together: the number the user reads,
             // the conversation it was measured on, and what the next launch restores.
             claimContextUsage(used: used, max: max, session: session, botID: selectedBotID)
+        case .turnUsage(let session, _, _, let total, let sessionTotal):
+            // The daemon's counter, on the frame that ended the turn. It is a *sum*, not a window:
+            // the conversation's running total in the number the row has room for, and this turn's
+            // own tokens beside it. Nothing is derived — both came off the frame.
+            guard session == selectedSessionID, sessionTotal > 0 else { return }
+            sessionTokens = sessionTotal
+            turnTokens = total > 0 ? total : nil
+            // The same number feeds the context pair the header and the row already print: a harness
+            // host has no window to report, so the running total is the honest fill it can give.
+            claimContextUsage(used: sessionTotal, max: 0, session: session, botID: selectedBotID)
         case .toolStart(let session, let name, let callID, let input):
             guard session == selectedSessionID else { return }
             beginLiveTurn()
@@ -8629,7 +8707,7 @@ public final class AppModel: ObservableObject {
     private static func shapesTurn(_ event: ClientEvent) -> Bool {
         switch event {
         case .messageDelta, .messageComplete, .thinkingDelta, .interimMessage,
-             .toolStart, .toolProgress, .toolComplete, .contextUsage,
+             .toolStart, .toolProgress, .toolComplete, .contextUsage, .turnUsage,
              .request, .requestCancelled, .error:
             return true
         case .ready, .state, .sessionUpdated, .reactionUpdated, .unknown:
@@ -8671,10 +8749,11 @@ public final class AppModel: ObservableObject {
             guard let bot = session.flatMap({ sessionBots[$0] }) ?? selectedBotID else { return }
             botActivityTracker.apply(event, bot: bot)
             holdDone(for: bot)
-        case .ready, .state, .requestCancelled, .contextUsage, .sessionUpdated,
+        case .ready, .state, .requestCancelled, .contextUsage, .turnUsage, .sessionUpdated,
              .reactionUpdated, .unknown:
             // A transport state is not a bot's state, and a reaction is an emoji rather than work
-            // in flight.
+            // in flight. A usage frame is what a finished turn cost, which `messageComplete`
+            // already settled.
             break
         }
     }
@@ -8740,6 +8819,9 @@ public final class AppModel: ObservableObject {
         guard !isStreaming else { return }
         flushLiveTools()
         turnRowStart = transcript.count
+        // The previous turn's `+N` describes a turn that is over; it goes when a new one starts so
+        // the row never shows two turns' numbers at once.
+        turnTokens = nil
     }
 
     /// Where this turn's rows begin in `transcript`, so "the same words again" can be judged against

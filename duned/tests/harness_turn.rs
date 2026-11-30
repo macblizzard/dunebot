@@ -1461,3 +1461,84 @@ fn send_and_wait(port: u16, token: &str, text: &str, rx: &Receiver<Sse>) -> (Vec
     let (seen, done) = wait_turn_done(rx);
     (seen, done)
 }
+
+// ---------------------------------------------------------------------------------------------
+// What a turn cost
+// ---------------------------------------------------------------------------------------------
+
+/// A driver that reports usage puts it on the frame that ends the turn, and the same numbers are
+/// the conversation's durable record — reached by a page that was not open when the frame went out.
+#[test]
+fn a_turn_carries_its_usage_on_the_final_frame_and_in_the_stored_totals() {
+    let (server, home) = serve_with("usage", "turn", &[("FAKE_ACP_USAGE", "1")]);
+    let server = server;
+    write_binding(&home, "aria", r#"{"harness":"opencode","persona":"be brief"}"#);
+    let rx = open_stream(server.addr, "aria", &server.token);
+
+    let (status, accepted) = request(
+        server.addr,
+        "POST",
+        "/v1/bots/aria/messages",
+        &server.token,
+        Some(&serde_json::json!({"text": "what did that cost"})),
+    );
+    assert_eq!(status, 200, "{accepted}");
+    let turn_id = accepted["turn_id"].as_str().expect("turn_id").to_string();
+
+    let (seen, done) = wait_turn_done(&rx);
+    // `message.done` is the turn's final frame (before `turn.idle`), and it is where the numbers
+    // ride: the same event names the app already finalises a reply on, so nothing new is drawn.
+    assert!(
+        seen.iter().any(|(name, _)| name == "message.done"),
+        "the turn ends with message.done: {:?}",
+        seen.iter().map(|(n, _)| n).collect::<Vec<_>>()
+    );
+    let usage = &done["usage"];
+    assert_eq!(usage["input_tokens"], 120, "{done}");
+    assert_eq!(usage["output_tokens"], 30, "{done}");
+    assert_eq!(usage["total_tokens"], 150, "{done}");
+    assert!((usage["cost_usd"].as_f64().unwrap_or(0.0) - 0.00042).abs() < 1e-9, "{done}");
+    assert_eq!(usage["source"], "acp", "{done}");
+    // The conversation's running total, already including this turn: a client that adds the delta to
+    // it would count 150 twice if this were the pre-turn value.
+    assert_eq!(usage["session_total_tokens"], 150, "{done}");
+    assert_eq!(usage["session_turns"], 1, "{done}");
+
+    // The durable record: the same numbers, for a reader that arrives later.
+    let (status, body) = request(server.addr, "GET", "/v1/bots/aria/usage", &server.token, None);
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["conversation_id"], "harness-aria", "{body}");
+    assert_eq!(body["conversation"]["turns"], 1, "{body}");
+    assert_eq!(body["conversation"]["total_tokens"], 150, "{body}");
+    assert_eq!(body["total"]["total_tokens"], 150, "{body}");
+    assert_eq!(body["last"]["turn_id"], turn_id, "{body}");
+    assert_eq!(body["last"]["input_tokens"], 120, "{body}");
+
+    // A second turn adds to the same conversation's total, and the host total sees both.
+    let rx2 = open_stream(server.addr, "aria", &server.token);
+    let (_, done2) = send_and_wait(server.addr, &server.token, "and again", &rx2);
+    assert_eq!(done2["usage"]["session_total_tokens"], 300, "{done2}");
+    assert_eq!(done2["usage"]["session_turns"], 2, "{done2}");
+    let (_, body) = request(server.addr, "GET", "/v1/bots/aria/usage", &server.token, None);
+    assert_eq!(body["total"]["turns"], 2, "{body}");
+    assert_eq!(body["total"]["output_tokens"], 60, "{body}");
+    let (_, host) = request(server.addr, "GET", "/v1/usage", &server.token, None);
+    assert_eq!(host["host"]["turns"], 2, "{host}");
+    assert_eq!(host["host"]["total_tokens"], 300, "{host}");
+    assert_eq!(host["bots"][0]["bot"], "aria", "{host}");
+}
+
+/// A driver that says nothing about cost leaves `usage` null — never a zero someone would trust.
+#[test]
+fn a_turn_with_no_reported_usage_carries_null_and_records_nothing() {
+    let (server, home) = serve("no-usage", "turn");
+    let server = server;
+    write_binding(&home, "aria", r#"{"harness":"opencode"}"#);
+    let rx = open_stream(server.addr, "aria", &server.token);
+    let (_, done) = send_and_wait(server.addr, &server.token, "hello", &rx);
+    assert!(done["usage"].is_null(), "no report is `null`, not zero: {done}");
+    let (_, body) = request(server.addr, "GET", "/v1/bots/aria/usage", &server.token, None);
+    assert_eq!(body["total"]["turns"], 0, "{body}");
+    assert!(body["total"]["cost_usd"].is_null(), "{body}");
+    assert!(body["last"].is_null(), "{body}");
+}

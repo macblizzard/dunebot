@@ -248,7 +248,25 @@ public enum BotEventDecoder {
             // `text` is the daemon's final assistant row — the same words the deltas built, so a
             // completion that carries none still finalises with what the bubble already shows
             // (`AppModel` falls back to `streamedText`).
-            return [.messageComplete(session: session, text: body["text"]?.stringValue ?? "")]
+            //
+            // `usage` rides the same frame, and is reported *before* the completion so a reader
+            // that stops at "the turn is over" already has the numbers. The block is optional: a
+            // driver that reports nothing sends `null`, and a completion with no numbers must not
+            // be drawn as "0 tokens".
+            var events: [ClientEvent] = []
+            if let usage = body["usage"]?.objectValue,
+               let total = usage["total_tokens"]?.intValue {
+                events.append(.turnUsage(session: session,
+                                         input: Int(usage["input_tokens"]?.intValue ?? 0),
+                                         output: Int(usage["output_tokens"]?.intValue ?? 0),
+                                         total: Int(total),
+                                         // The daemon's running total already includes this turn;
+                                         // a host that omits it (an older build) falls back to the
+                                         // turn itself rather than to zero.
+                                         sessionTotal: Int(usage["session_total_tokens"]?.intValue ?? total)))
+            }
+            events.append(.messageComplete(session: session, text: body["text"]?.stringValue ?? ""))
+            return events
 
         case "tool.update":
             guard let callID = body["tool_call_id"]?.stringValue, !callID.isEmpty else { return [] }

@@ -983,6 +983,11 @@ mod tests {
     }
 
     // ---- pairing boundary ----------------------------------------------------------------------
+    //
+    // Pairing was removed with the account sign-in (`docs/ACCOUNTS.md`): `POST /v1/pair/start` and
+    // `/v1/pair/claim` answer 410, and the tests that drove the removed handlers went with them —
+    // they could not compile against the routes that are left. What is worth asserting is the
+    // contract a caller on an older build actually meets.
 
     const KEY: &str = "pairing-key-0123456789abcdef0123456789abcdef-pairing-key";
 
@@ -996,6 +1001,18 @@ mod tests {
         headers.insert("x-forwarded-for", "203.0.113.9".parse().unwrap());
         headers.insert("tailscale-user-login", "mo@example.com".parse().unwrap());
         headers
+    }
+
+    #[tokio::test]
+    async fn the_removed_pairing_routes_answer_gone_with_a_sentence() {
+        let (status, Json(body)) = pairing_removed().await;
+        assert_eq!(status, StatusCode::GONE);
+        let detail = body["detail"].as_str().unwrap_or_default();
+        assert!(
+            detail.contains("sign in"),
+            "the sentence has to name what replaced it: {detail}"
+        );
+        assert!(detail.contains("duned user add"), "{detail}");
     }
 
     /// Inconclusive keeps today's behaviour: the probe could not answer, so the token is still read

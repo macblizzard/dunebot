@@ -278,6 +278,12 @@ struct MacComposerBar: View {
                                                     model: model.modelLabel,
                                                     used: model.contextUsed,
                                                     limit: model.contextMax,
+                                                    // The host's own sum for this conversation, and
+                                                    // the turn that just landed (`+1.2k`). Both
+                                                    // are nil until the host has reported one, so
+                                                    // the row falls back to the window pair above.
+                                                    session: model.sessionTokens,
+                                                    turn: model.turnTokens,
                                                     isEnabled: model.selectedBot != nil,
                                                     onOpen: openModelPicker),
                      onSend: { store.send() },

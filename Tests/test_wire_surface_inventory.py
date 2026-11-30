@@ -73,6 +73,10 @@ BRIDGE_METHODS: dict[str, str | None] = {
     "deleteBot": "botDelete",
     "createBot": "botCreate",
     "editBot": "botEdit",
+    # The model catalogue and the usage totals are the host's own reads: `model.options` is the
+    # engine's catalogue and has no usage at all, so neither has an engine twin.
+    "hostModelCatalogue": None,
+    "botUsage": None,
     # No engine twin.
     "answerCredentialCard": None,
     "approvalSettings": None,

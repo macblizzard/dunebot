@@ -224,7 +224,7 @@ class BlockedClearsOnANewTurn(unittest.TestCase):
         self.assertIn(".error(let session, _, _):", track)
         self.assertIn("botActivityTracker.apply(event, bot: bot)", track)
         # …and no longer files it under "not a bot's state".
-        self.assertIn("case .ready, .state, .requestCancelled, .contextUsage, .sessionUpdated,",
+        self.assertIn("case .ready, .state, .requestCancelled, .contextUsage, .turnUsage, .sessionUpdated,",
                       track)
         self.assertIn(".reactionUpdated, .unknown:", track)
 

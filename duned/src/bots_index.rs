@@ -85,14 +85,15 @@ pub(crate) fn row(
     marks: &HashMap<String, f64>,
 ) -> Value {
     let loaded = binding::load(home, bot);
-    let (harness, model, persona, problem) = match &loaded {
+    let (harness, model, persona, effort, problem) = match &loaded {
         Ok(bound) => (
             bound.driver.id.to_string(),
             bound.binding.model.clone(),
             bound.binding.persona.clone(),
+            bound.binding.effort.clone(),
             Value::Null,
         ),
-        Err(error) => ("—".to_string(), None, None, json!(error.message)),
+        Err(error) => ("—".to_string(), None, None, None, json!(error.message)),
     };
     let last = store.harness_preview(bot).map(|row| {
         json!({
@@ -116,6 +117,9 @@ pub(crate) fn row(
         "name": bot,
         "harness": harness,
         "model": model,
+        // The pinned reasoning effort, when the sheet set one — so the picker's tick survives a
+        // relaunch and a second device, from the roster the apps already fetch.
+        "effort": effort,
         "persona": persona,
         "bound": true,
         "live": crate::harness_turn::is_running(bot),

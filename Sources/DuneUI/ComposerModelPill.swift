@@ -34,6 +34,23 @@ public enum SessionLine {
         guard let limit, limit > 0 else { return "\(TokenCount.short(used)) Tokens" }
         return "\(TokenCount.short(used))/\(TokenCount.short(limit)) Tokens"
     }
+
+    /// `12.4k Tokens` — the conversation's running total — and `· +1.2k` when a turn just landed.
+    ///
+    /// The total is the host's own sum over the conversation's turns (`GET /v1/bots/{bot}/usage`,
+    /// and the `usage` block on a turn's final frame); the tail is that frame's own tokens. Both
+    /// numbers come from the host, and `nil` for the total means the host has never said — the row
+    /// then falls back to the window pair above rather than drawing a zero.
+    ///
+    /// The tail is deliberately quieter than the total and disappears the moment the next send
+    /// starts (`AppModel.turnTokens`), so the row has one number most of the time and a second only
+    /// for as long as it is news.
+    public static func tokens(session: Int?, turn: Int?) -> String? {
+        guard let session, session > 0 else { return nil }
+        let total = "\(TokenCount.short(session)) Tokens"
+        guard let turn, turn > 0 else { return total }
+        return "\(total) · +\(TokenCount.short(turn))"
+    }
 }
 
 /// The session's model — and the door to its picker — as a pill in the composer's own control row.

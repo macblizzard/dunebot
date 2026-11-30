@@ -308,19 +308,39 @@ its host route, the engine RPC it used to be, and whether a host with no engine 
 table itself is `HostRoute` in `Sources/DuneKit/HostRoute.swift`, and adding a capability there is
 what makes it routable.
 
-## The model pill
+## The model pill, the picker and the token counter
 
-On its own row under the message field, both apps show one pill: the bot's `provider/model` and how full
-its context is, as `540k/1M Tokens`. It sits under the field rather than inside it, so it never reads as
-part of what you type. Press it and the model picker opens — the same sheet the bot panel's **Model** row
-opens on the Mac, and the drawer's on the phone.
+On its own row under the message field, both apps show one pill: the bot's `provider/model`, and beside
+it what the conversation has spent. It sits under the field rather than inside it, so it never reads as
+part of what you type.
 
-- **The count arrives with a turn.** Usage comes back when a turn completes, so before the first reply
-  the pill names the model alone rather than a made-up zero.
-- **It never pushes the box around.** Typing cannot re-lay it out, and on a narrow phone it truncates
-  to the model name instead of wrapping.
-- **It replaces two chips.** The provider and the context count used to sit in separate chips under the
-  pill; there is now one rule for the phone and the Mac.
+**The picker.** Press the pill and the model sheet opens — the same sheet the bot panel's **Model** row
+opens on the Mac, and the drawer's on the phone. On a Dunebot host the list is the *host's*:
+
+- `GET /v1/models?bot=<bot>` answers what the driver can actually run (from the driver's own cached
+  model registry, else its config, else a marked built-in stub), with the bot's pin as `current`.
+- Choosing one sends `PATCH /v1/bots/<bot> {"model": "provider/model"}`. The host validates the name
+  against that catalogue and stores it in the bot's binding, so the **next turn** runs it.
+- A refusal is the host's own sentence — "`nobody/nothing` is not a model `opencode` can run on this
+  host …" — shown in the sheet, with the old model still the one on the pill. Nothing is cleared by a
+  refused change.
+- The pin is read back from the roster (`GET /v1/bots`), not from a second route: the row the bot list
+  already fetches carries `model` and `effort`.
+
+**The counter.** Beside the pill, in the same row: `12.4k Tokens` — the conversation's total — and,
+for as long as it is news, `· +150` for the turn that just landed.
+
+- **Both numbers come from the host.** The turn's own numbers ride the `usage` block on the final
+  `message.done` frame of its stream; the conversation total is that same block's
+  `session_total_tokens`, and `GET /v1/bots/<bot>/usage` is the durable copy a launch (or a second
+  device) reads before any frame arrives.
+- **It never pushes the box around.** The count is one line, fixed-width, monospaced digits: a number
+  landing cannot re-flow the pill or the field.
+- **No number is invented.** A driver that reports nothing sends `null`, and the row draws the window
+  pair it does have (`540k/1M Tokens`) or nothing at all — never a zero.
+- **The page has the same two.** On `/app` the picker is a `<select>` beside the composer (a form post,
+  because the page's CSP allows no inline script) and the count is server-rendered from the same rows;
+  the turn's `turn_done` frame moves it before the reload.
 
 ## The bell, and what is waiting
 

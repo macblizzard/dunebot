@@ -1366,6 +1366,8 @@ struct ConversationScreen: View {
                                                     model: model.modelLabel,
                                                     used: model.contextUsed,
                                                     limit: model.contextMax,
+                                                    session: model.sessionTokens,
+                                                    turn: model.turnTokens,
                                                     isEnabled: sessionID != nil,
                                                     onOpen: { showModel = true }),
                      onSend: { Task { await model.send() } },
