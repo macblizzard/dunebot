@@ -266,6 +266,12 @@ public protocol GatewayClientProtocol: AnyObject, Sendable {
     /// bridge archives the profile before Dunebot removes it.
     func deleteBot(_ profile: String) async throws
 
+    /// Open a bot's harness child and ACP session on the host **before** the owner types
+    /// (`POST /v1/bots/{profile}/prewarm`). Idempotent on the host, a no-op when it cannot answer,
+    /// and refused (409) while the bot is answering a turn — a pre-warm is a hint, never a
+    /// dependency: the turn path never waits on it.
+    func prewarmBot(_ profile: String) async throws
+
     /// Turn a bot off — its scheduled jobs paused — or back on.
     func setBotEnabled(_ profile: String, enabled: Bool) async throws
 
@@ -545,6 +551,12 @@ public protocol GatewayClientProtocol: AnyObject, Sendable {
 }
 
 extension GatewayClientProtocol {
+    /// A client with no bridge behind it has no child to warm. Silent on purpose: an app opening a
+    /// conversation must not surface a hint it could not give, and every turn path is unchanged.
+    public func prewarmBot(_ profile: String) async throws {
+        _ = profile
+    }
+
     /// A client with one profile to resolve against answers the scoped read with the unscoped one.
     /// Declared as a default so every stub conformance stays valid while the real client's own
     /// three-argument `history` dispatches dynamically.

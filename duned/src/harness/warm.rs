@@ -160,6 +160,22 @@ impl Inner {
         None
     }
 
+    /// Whether a usable child is parked for this bot — asked **without** taking it.
+    ///
+    /// `take` is the turn's claim and removes the entry; a pre-warm asking "is this bot already
+    /// covered?" must not disturb the turn that will claim it, so this reads the same three facts
+    /// `take` decides on (bot, driver, liveness, window) and leaves the entry where it is.
+    fn peek(&self, bot: &str, driver: &str) -> bool {
+        if !self.enabled() {
+            return false;
+        }
+        let entries = Self::lock(self.entries.lock());
+        match entries.get(bot) {
+            Some(warm) => warm.driver == driver && !warm.client.is_closed() && warm.idle_for() < self.idle,
+            None => false,
+        }
+    }
+
     fn put(&self, warm: Warm) -> bool {
         if !self.enabled() || warm.client.is_closed() {
             return false;
@@ -241,6 +257,19 @@ impl Pool {
         self.inner.take(bot, driver)
     }
 
+    /// Is this bot already sitting in the pool? The pre-warm route's idempotence check: a bot that
+    /// is already warm answers without spawning a second child, and the entry is left for the turn
+    /// that will claim it.
+    pub fn peek(&self, bot: &str, driver: &str) -> bool {
+        self.inner.peek(bot, driver)
+    }
+
+    /// The idle window this pool keeps a child for. The pre-warm throttle uses the same window, so
+    /// "one pre-warm per bot per window" and "a parked child is kept this long" cannot drift apart.
+    pub fn idle(&self) -> Duration {
+        self.inner.idle
+    }
+
     /// Park a child for the next turn. `false` means it was not kept — pooling is off, or the child
     /// is already dead — and the caller must close it.
     pub fn put(&self, warm: Warm) -> bool {
@@ -278,7 +307,11 @@ impl Pool {
 }
 
 /// `DUNE_HARNESS_WARM_IDLE`, in seconds. Unset is [`DEFAULT_IDLE`]; `0` disables pooling.
-fn idle_window() -> Duration {
+///
+/// Public because the pre-warm throttle measures its window with the same number: a pre-warm that
+/// outlived the pool's own window would be a child nobody keeps, and two clocks for one promise is
+/// how a "warm" bot gets spawned twice.
+pub fn idle_window() -> Duration {
     std::env::var("DUNE_HARNESS_WARM_IDLE")
         .ok()
         .and_then(|value| value.trim().parse::<u64>().ok())

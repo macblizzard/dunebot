@@ -140,6 +140,14 @@ pub async fn list_bots(
         .iter()
         .map(|bot| row(&st.home, &st.store, bot, &marks))
         .collect();
+    // The roster's first read is the daemon's first chance to make the *next* message fast, and it
+    // knows which bot that will be: the one the owner last spoke to. One bot, one time per process —
+    // never every bot in the roster (that would be eighteen children for one conversation), and
+    // never a second time (the pool's own idle window governs repeats after this). Spawned, not
+    // awaited: a roster read must answer at the speed of a SQLite query.
+    if let Some(bot) = first_roster_prewarm(&st) {
+        crate::harness_turn::prewarm_in_background(&st, &bot);
+    }
     Ok(Json(json!({
         "bots": bots,
         "count": bots.len(),
@@ -147,6 +155,22 @@ pub async fn list_bots(
         // not know this route" — a 404 is the latter and falls back to `profiles.list` alone.
         "harness": true,
     })))
+}
+
+/// The bot to pre-warm on this process's **first** roster read, or `None` afterwards.
+///
+/// `swap` is the whole idempotence: the first caller flips it and gets the answer, every later one
+/// gets `None`. The bot comes from the transcript, so a host that has never answered a harness turn
+/// pre-warms nothing rather than picking a bot out of the roster and spawning a child nobody asked
+/// for.
+fn first_roster_prewarm(st: &AppState) -> Option<String> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static ONCE: AtomicBool = AtomicBool::new(false);
+    if ONCE.swap(true, Ordering::SeqCst) {
+        return None;
+    }
+    let bot = st.store.harness_last_bot()?;
+    binding::has_binding_file(&st.home, &bot).then_some(bot)
 }
 
 #[cfg(test)]

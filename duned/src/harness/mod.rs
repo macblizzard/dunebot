@@ -24,6 +24,9 @@
 //! * [`warm`] — the warm child **and its live session**: one ACP process per bot, kept for an idle
 //!   window after a turn, so the next message to that bot starts at `session/prompt` instead of at
 //!   `spawn` — no process, no `initialize`, no `session/new`, and no re-sent context.
+//! * [`prewarm`] — the same opening, done *before* the owner types: the apps' conversation open and
+//!   the roster's first read ask this host to park a child and a session for one bot, so the first
+//!   message of a conversation does not pay for `spawn` + `initialize` + `session/new` either.
 //!
 //! A turn is: binding → MCP host on `127.0.0.1:0` → a warm child or a fresh spawn → ACP
 //! `initialize` (fresh only) → `session/load` when the caller offered a resume id and the agent
@@ -44,6 +47,7 @@ pub mod drivers;
 pub mod images;
 pub mod mcp_host;
 pub mod owner;
+pub mod prewarm;
 pub mod warm;
 
 use crate::cli::HarnessCommand;
@@ -280,6 +284,21 @@ pub fn unix_now() -> f64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs_f64())
         .unwrap_or(0.0)
+}
+
+/// The persona a session should be **born** with, if this driver reads one at `session/new`.
+///
+/// Two callers depend on this agreeing: a turn (which prepends the persona to the prompt when the
+/// agent will not take a system prompt) and a pre-warm (which opens the session the first turn will
+/// reuse). A reused session is never handed a persona afterwards, so a pre-warm that skipped this
+/// would make the bot answer its first message as somebody else.
+pub fn persona_for_session<'a>(
+    bot: &'a binding::BoundBot,
+    initialized: &acp::InitializeResult,
+) -> Option<&'a str> {
+    let persona = bot.binding.persona.as_deref().filter(|p| !p.trim().is_empty())?;
+    (initialized.agent_capabilities.accepts_system_prompt() || bot.driver.capabilities.system_prompt)
+        .then_some(persona)
 }
 
 pub fn turn_timeout() -> Duration {
@@ -584,6 +603,16 @@ pub async fn run_turn(
 /// `--attach` paths, the engine home the attachment planner reads profiles from, and an [`Approver`]
 /// when a human (or a UI standing in for one) is watching. `run_turn` is this with none of them —
 /// the CLI's shape, unchanged.
+///
+/// ## A warm session that is gone does not fail the send
+///
+/// The pool hands back a child **and the session it holds**, but the session lives at the provider,
+/// and a provider can drop it (an idle reclaim, a restarted agent server, a session that outlived
+/// its own model context). The owner must never see that: a send that failed because a *pre-warmed*
+/// session had expired would make the optimization a liability. So a turn that prompted a parked
+/// session, was refused before saying a word, and was not cancelled is retried **once, cold** — a
+/// fresh child, a fresh session, the caller's context injected as it would have been on any first
+/// message. The retry is announced on the daemon's log and nowhere else; the app sees one turn.
 pub async fn run_turn_with(
     bot: &binding::BoundBot,
     prompt: &str,
@@ -593,6 +622,83 @@ pub async fn run_turn_with(
     // `Send`: the route layer runs a turn as its own task, so the emitter crosses await points.
     emit: &mut (dyn FnMut(Value) + Send),
     approver: Option<&dyn Approver>,
+) -> Result<TurnOutcome, HarnessError> {
+    let (outcome, timing) =
+        run_turn_attempt(bot, prompt, attached, engine_home, ctx, emit, approver, true).await;
+    let Err(error) = outcome else {
+        return outcome;
+    };
+    // Only a *reused* session can be stale, and only a turn that said nothing can be replayed
+    // without the app drawing the answer twice. A cancelled turn is the owner's decision, never a
+    // stale session, and a failure after the first delta is the answer's own problem.
+    let stale = timing.session_reuse
+        && timing.first_text.is_none()
+        && !ctx.cancel.cancelled()
+        && matches!(
+            error.code,
+            "harness_refused" | "harness_closed" | "harness_protocol"
+        );
+    if !stale {
+        return Err(error);
+    }
+    eprintln!(
+        "duned harness: bot={} driver={} warm session={} was refused ({}: {}); \
+         starting a cold one instead",
+        bot.bot_id, bot.driver.id, timing.session, error.code, error.message
+    );
+    // Cold on purpose: the pool entry was already claimed (and closed) by the attempt above, so
+    // this cannot take a second stale one, even if another pre-warm lands while it runs.
+    let (retried, _) =
+        run_turn_attempt(bot, prompt, attached, engine_home, ctx, emit, approver, false).await;
+    retried
+}
+
+/// One attempt at a turn: [`run_turn_with`]'s whole body, with the decision "may this turn use a
+/// parked child?" made by the caller so a stale session can be retried without one.
+///
+/// The timing comes back with the result — it is what decides whether a failure is worth retrying
+/// (`session_reuse` and `first_text`), and it is the line the turn logs either way.
+#[allow(clippy::too_many_arguments)]
+async fn run_turn_attempt(
+    bot: &binding::BoundBot,
+    prompt: &str,
+    attached: &[String],
+    engine_home: &Path,
+    ctx: &TurnContext,
+    emit: &mut (dyn FnMut(Value) + Send),
+    approver: Option<&dyn Approver>,
+    use_warm: bool,
+) -> (Result<TurnOutcome, HarnessError>, TurnTiming) {
+    let mut timing = TurnTiming::default();
+    let outcome = run_turn_body(
+        bot,
+        prompt,
+        attached,
+        engine_home,
+        ctx,
+        emit,
+        approver,
+        use_warm,
+        &mut timing,
+    )
+    .await;
+    timing.log(bot, outcome.as_ref().ok());
+    (outcome, timing)
+}
+
+/// The attempt proper. Every `?` in it means "this attempt failed", which is exactly what the
+/// wrapper above turns into the tuple [`run_turn_with`] decides on.
+#[allow(clippy::too_many_arguments)]
+async fn run_turn_body(
+    bot: &binding::BoundBot,
+    prompt: &str,
+    attached: &[String],
+    engine_home: &Path,
+    ctx: &TurnContext,
+    emit: &mut (dyn FnMut(Value) + Send),
+    approver: Option<&dyn Approver>,
+    use_warm: bool,
+    timing: &mut TurnTiming,
 ) -> Result<TurnOutcome, HarnessError> {
     bot.prepare()
         .map_err(|e| HarnessError::new("workspace", format!("{}: {e}", bot.workspace.display())))?;
@@ -626,15 +732,19 @@ pub async fn run_turn_with(
             .map_err(|e| HarnessError::new("mcp_bind", format!("could not bind 127.0.0.1:0: {e}")))?,
     );
 
-    let mut timing = TurnTiming::default();
     // This turn's owner channel: a warm host may have been pointed at the previous turn's, so it is
     // re-pointed before anything can ask.
     host.set_owner(Arc::clone(&owner));
 
     // A child — and its session — kept warm from this bot's last turn. The pool is keyed by bot and
     // checked against the driver, so one bot's process can never answer another bot's turn; a child
-    // that died, or whose idle window passed, is refused here and respawned below.
-    let warm = warm::Pool::shared().take(&bot.bot_id, bot.driver.id);
+    // that died, or whose idle window passed, is refused here and respawned below. A retry of a turn
+    // whose warm session was refused passes `use_warm: false` so it cannot claim a stale one.
+    let warm = if use_warm {
+        warm::Pool::shared().take(&bot.bot_id, bot.driver.id)
+    } else {
+        None
+    };
     // The session this turn may prompt directly. A warm child whose session belongs to another
     // conversation (a reset happened) offers none: the turn opens a new session in the same child.
     let offered = warm
@@ -723,7 +833,7 @@ pub async fn run_turn_with(
         &mut used,
         emit,
         approver,
-        &mut timing,
+        timing,
     )
     .await;
 
@@ -756,7 +866,6 @@ pub async fn run_turn_with(
         let _ = client.close().await;
     }
 
-    timing.log(bot, result.as_ref().ok());
     result
 }
 
@@ -889,9 +998,8 @@ async fn drive(
     // agent advertises `sessionCapabilities.systemPrompt`, and neither driver in the table does today,
     // so the common path is instructions prepended to the turn's own text.
     let persona = bot.binding.persona.as_deref().filter(|p| !p.trim().is_empty());
-    let send_system_prompt = persona.is_some()
-        && (initialized.agent_capabilities.accepts_system_prompt() || bot.driver.capabilities.system_prompt);
-    let system_prompt = if send_system_prompt { persona } else { None };
+    let system_prompt = persona_for_session(bot, initialized);
+    let send_system_prompt = system_prompt.is_some();
     // Session continuity. `ctx.resume` is only honoured when the agent actually advertised
     // `loadSession` (or the driver table claims it): an ACP agent that never advertised the
     // capability answers `session/load` with a validation error, and a turn lost to that is worse

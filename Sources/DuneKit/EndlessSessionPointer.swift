@@ -111,6 +111,18 @@ public protocol BotSessionPointerStore: Sendable {
     /// route must fail loudly rather than pretend a bot was deleted.
     func deleteBot(_ profile: String) async throws
 
+    /// `POST /v1/bots/{profile}/prewarm` — open the bot's harness child **and its ACP session** on
+    /// the host now, so the owner's first message of the conversation does not pay for `spawn`,
+    /// `initialize` and `session/new` (measured: 12.65 s → under 5 s for the first frame).
+    ///
+    /// No turn runs and no prompt is sent: this is the host opening its own door early. The route
+    /// is idempotent — a bot already warm, or warmed inside the idle window, answers without
+    /// spawning — and refuses (409) while the bot is answering a turn.
+    ///
+    /// Defaulted to doing nothing: a store that predates the route has nothing to warm, and a
+    /// pre-warm is a hint the app must be able to skip silently.
+    func prewarm(profile: String) async throws
+
     /// `POST /v1/bots` — create a bot the daemon owns (a harness binding, not an engine profile).
     ///
     /// The one capability that used to exist only on the engine: a host with no engine could list
@@ -499,6 +511,13 @@ public struct BotAdminUnavailable: LocalizedError {
 extension BotSessionPointerStore {
     public func previews() async throws -> [String: BotConversationPreview] { [:] }
 
+    /// A store that predates the route has no child to warm. Doing nothing is the right answer: the
+    /// turn path is unchanged either way, and the app must never show an error for a hint it could
+    /// not give.
+    public func prewarm(profile: String) async throws {
+        _ = profile
+    }
+
     /// A store that cannot create a bot on the host must not pretend it did.
     public func createBot(name: String, persona: String?, driver: String?,
                           model: String?) async throws -> String {
@@ -620,6 +639,20 @@ enum Failure: Error, Equatable, LocalizedError {
         guard (200..<300).contains(http.statusCode) else {
             throw Failure.rejected(status: http.statusCode, detail: Self.detail(from: data))
         }
+    }
+
+    /// `POST /v1/bots/{profile}/prewarm` — the host opens the harness early.
+    ///
+    /// Nothing is returned but success: the answer names the stage timings and whether the bot was
+    /// already warm, and none of that changes what this app does — the point is that the *next*
+    /// message is fast, not that the app learns a number. A refusal (409 while the bot answers a
+    /// turn, 404 on a build without the route) throws, and the caller logs it; a pre-warm is a
+    /// hint, never a dependency.
+    public func prewarm(profile: String) async throws {
+        let name = try Self.pathComponent(profile)
+        // A child boot plus one `session/new`: long enough that a slow host must not be cut off at
+        // the ordinary read timeout, short enough that an abandoned call does not outlive the tap.
+        _ = try await bridgePOST("v1/bots/\(name)/prewarm", body: [:], timeout: 45)
     }
 
     /// `GET /v1/bots/previews` — one request for every bot's newest message.

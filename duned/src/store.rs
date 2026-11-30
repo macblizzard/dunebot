@@ -1174,6 +1174,22 @@ impl Store {
         .ok()
     }
 
+    /// The bot whose transcript was written to most recently — the bot the owner last spoke to.
+    ///
+    /// Used by the roster's one-shot pre-warm: after a daemon restart, the bot that is most likely
+    /// to be opened is the one that was open. `None` on a host that has never had a harness turn —
+    /// there is nothing to warm yet, and guessing a bot would spawn a child for nobody.
+    pub fn harness_last_bot(&self) -> Option<String> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT bot FROM harness_messages WHERE length(trim(content)) > 0
+             ORDER BY id DESC LIMIT 1",
+            [],
+            |r| r.get::<_, String>(0),
+        )
+        .ok()
+    }
+
     /// Delete every row this daemon's store holds per bot: the transcript, the shared session
     /// pointer, the pet's own session, the push bookkeeping. Returns the number of transcript rows
     /// removed, because that is what a delete destroys that a directory listing cannot show.

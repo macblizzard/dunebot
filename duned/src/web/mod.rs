@@ -1006,6 +1006,11 @@ async fn conversation(
         return not_found(&format!("There is no bot called `{bot}` on this host."));
     };
     let page = web.transcript.page(&bot, query.before, store::PAGE);
+    // Opening a conversation is the moment the next message becomes likely, so the harness behind it
+    // is warmed here — spawned, never awaited: a page render must not sit behind an agent boot, and
+    // its failure is a log line in the daemon, not an error on a page the owner just opened. A
+    // browser refresh that lands twice is free: the pool's own check answers "already warm".
+    crate::harness_turn::prewarm_in_background(&web.app, &bot);
     let active = match query.turn.as_deref().and_then(|id| web.turns.get(id)).or_else(|| web.turns.active_turn(&bot)) {
         Some(turn) if !turn.state.lock().unwrap().done => Some(turn),
         _ => None,

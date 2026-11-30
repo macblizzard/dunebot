@@ -697,6 +697,16 @@ public actor GatewayClient: GatewayClientProtocol {
         try await sessionPointer.deleteBot(profile)
     }
 
+    /// `POST /v1/bots/{profile}/prewarm` — ask the host to open the bot's harness now.
+    ///
+    /// Fire-and-forget from the app's side: the daemon spawns the child and opens the ACP session
+    /// so the next message starts at the prompt. No store means no bridge, and a bridge with no
+    /// such route answers 404 — both are swallowed by the caller, which logs instead of surfacing.
+    public func prewarmBot(_ profile: String) async throws {
+        guard let sessionPointer else { return }
+        try await sessionPointer.prewarm(profile: profile)
+    }
+
     /// `POST /v1/bots` — the host's own create, for a bot the daemon owns.
     ///
     /// The routing table's `botCreate` (`HostRoute.botCreate`): on a host with no engine this is

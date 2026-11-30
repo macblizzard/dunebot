@@ -64,7 +64,7 @@ TRANSPORT_FILES = {
 #: method for any of them (the bridge's `sessionPointer` is an HTTP client), so unlike the memory
 #: pane — which *did* have a second store and pointed at the wrong one — there is nothing here that
 #: can silently become an engine call. They are listed so the inventory is closed: a bridge helper
-#: added without a row is a red test.
+#: added **in the same commit** must add its row here, and a helper without one is a red test.
 BRIDGE_METHODS: dict[str, str | None] = {
     # A capability of the table, served over HTTP on every host.
     "memory": "botMemory",
@@ -106,6 +106,10 @@ BRIDGE_METHODS: dict[str, str | None] = {
     "makePairingInvite": None,
     "modelSettings": None,
     "notes": None,
+    # `POST /v1/bots/{profile}/prewarm` — the daemon opens its own harness child and ACP session
+    # early. Nothing on the engine answers to it: an engine bot has no child to warm, and the route
+    # answers 404 for one. No engine twin, by construction.
+    "prewarmBot": None,
     "publishSharedSessionID": None,
     "reactions": None,
     "registerPushRelay": None,

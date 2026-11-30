@@ -266,6 +266,9 @@ struct BotListScreen: View {
                     // replays a missed turn, so the foreground is where the open chat catches up.
                     // One read, only when the host's newest row is one this pane does not hold.
                     await model.refreshOpenConversation("the app came back")
+                    // And the harness behind it is warmed now rather than when the owner types:
+                    // fire-and-forget, so coming back to the app is never held behind a boot.
+                    model.prewarmSelectedConversation()
                     // A room's badge is only as fresh as its refresh: coming back to the app is
                     // exactly when the other bots' replies landed.
                     await model.refreshRooms()

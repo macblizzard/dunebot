@@ -1215,6 +1215,239 @@ fn pooling_off_spawns_a_child_and_a_session_for_every_turn() {
     }
 }
 
+/// Every line of the daemon's log that contains `needle`.
+fn log_lines(home: &Path, needle: &str) -> Vec<String> {
+    std::fs::read_to_string(home.join("duned.log"))
+        .unwrap_or_default()
+        .lines()
+        .filter(|line| line.contains(needle))
+        .map(str::to_string)
+        .collect()
+}
+
+/// `POST /v1/bots/{bot}/prewarm` — no body, the answer names what happened.
+fn prewarm(port: u16, token: &str, bot: &str) -> (u16, Value) {
+    request(port, "POST", &format!("/v1/bots/{bot}/prewarm"), token, None)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Pre-warm: the session is opened before the owner types
+// ---------------------------------------------------------------------------------------------
+
+/// Opening a conversation (the apps' `POST …/prewarm`) parks a child *and its session*, and the
+/// message that follows pays neither: it is the first turn of its conversation and still reports
+/// `child=warm session_reuse=true spawn_ms=0 initialize_ms=0 session_new_ms=0`.
+///
+/// The second call is the idempotence contract: same bot, still parked, nothing spawned — proved by
+/// the daemon's own log holding exactly one `warm=warmed` line, not by a timer.
+#[test]
+fn a_prewarm_opens_the_session_and_the_first_send_pays_nothing_for_it() {
+    let (server, home) = serve("prewarm", "turn");
+    let server = server;
+    write_binding(&home, "aria", r#"{"harness":"opencode","persona":"be brief"}"#);
+
+    let (status, warmed) = prewarm(server.addr, &server.token, "aria");
+    assert_eq!(status, 200, "{warmed}");
+    assert_eq!(warmed["bot"], "aria", "{warmed}");
+    assert_eq!(warmed["status"], "warmed", "{warmed}");
+    assert_eq!(warmed["alreadyWarm"], false, "{warmed}");
+    assert_eq!(warmed["conversation"], "harness-aria", "{warmed}");
+    assert!(
+        !warmed["session"].as_str().unwrap_or_default().is_empty(),
+        "the session it parked is named in the answer: {warmed}"
+    );
+    // The three stages a cold turn pays, reported as what the pre-warm cost instead.
+    for stage in ["spawnMs", "initializeMs", "sessionNewMs", "totalMs"] {
+        assert!(warmed[stage].as_u64().is_some(), "the answer reports {stage}: {warmed}");
+    }
+
+    let (status, again) = prewarm(server.addr, &server.token, "aria");
+    assert_eq!(status, 200, "an idempotent call is not an error: {again}");
+    assert_eq!(again["status"], "already_warm", "{again}");
+    assert_eq!(again["alreadyWarm"], true, "{again}");
+
+    let spawned = log_lines(&home, "duned prewarm ")
+        .into_iter()
+        .filter(|line| line.contains("warm=warmed"))
+        .count();
+    assert_eq!(spawned, 1, "two calls, one child: {:?}", log_lines(&home, "duned prewarm "));
+
+    // The first message of the conversation, after the pre-warm: no process, no initialize, no
+    // session/new — and it is still the session that was opened, `new#1 prompt#1`.
+    let rx = open_stream(server.addr, "aria", &server.token);
+    let (_, done) = send_and_wait(server.addr, &server.token, "hello", &rx);
+    let text = done["text"].as_str().unwrap_or_default();
+    assert!(text.contains("session: new#1 prompt#1"), "{done}");
+    assert_eq!(done["stop_reason"], "end_turn", "{done}");
+
+    wait_for_log(&home, "child=warm", Duration::from_secs(10));
+    let turns = turn_lines(&home);
+    assert_eq!(turns.len(), 1, "one turn, one line: {turns:?}");
+    for (key, want) in [
+        ("child", "warm"),
+        ("session_reuse", "true"),
+        ("spawn_ms", "0"),
+        ("initialize_ms", "0"),
+        ("session_new_ms", "0"),
+    ] {
+        assert_eq!(field(&turns[0], key), want, "{}", turns[0]);
+    }
+}
+
+/// A pre-warm must never queue behind a turn: the route refuses (409) while the bot is answering,
+/// and it answers *while the turn is still running* — a hanging harness would otherwise turn
+/// "open a conversation" into a wait as long as the turn.
+#[test]
+fn a_prewarm_is_refused_while_the_bot_is_answering() {
+    let (server, home) = serve("prewarm-busy", "hang");
+    let server = server;
+    write_binding(&home, "aria", r#"{"harness":"opencode"}"#);
+
+    let (status, accepted) = request(
+        server.addr,
+        "POST",
+        "/v1/bots/aria/messages",
+        &server.token,
+        Some(&serde_json::json!({"text": "go"})),
+    );
+    assert_eq!(status, 200, "{accepted}");
+    let turn_id = accepted["turn_id"].as_str().expect("turn_id").to_string();
+
+    let started = std::time::Instant::now();
+    let (status, refused) = prewarm(server.addr, &server.token, "aria");
+    let took = started.elapsed();
+    assert_eq!(status, 409, "a turn in flight is a refusal, not a queue: {refused}");
+    assert_eq!(refused["error"], "turn_running", "{refused}");
+    assert!(
+        took < Duration::from_secs(5),
+        "it refused instead of waiting for the turn: {took:?}"
+    );
+
+    // Still refused a second later, and still not blocking: the hung child has not moved.
+    let (status, still) = prewarm(server.addr, &server.token, "aria");
+    assert_eq!(status, 409, "{still}");
+
+    // The turn is untouched by the refusals — cancel it and the bot is idle again.
+    let rx = open_stream(server.addr, "aria", &server.token);
+    let (status, cancelled) = request(
+        server.addr,
+        "POST",
+        &format!("/v1/bots/aria/messages/{turn_id}/cancel"),
+        &server.token,
+        None,
+    );
+    assert_eq!(status, 200, "{cancelled}");
+    let (_, done) = wait_turn_done(&rx);
+    assert_eq!(done["stop_reason"], "cancelled", "{done}");
+}
+
+/// One pre-warm per bot per idle window. After a cancelled turn there is nothing parked (a turn that
+/// did not finish parks nothing), so the pool is empty — and the second call must still not spawn:
+/// the window, not the pool, is what bounds it.
+#[test]
+fn only_one_prewarm_per_bot_runs_inside_the_idle_window() {
+    let (server, home) = serve_with("prewarm-window", "hang", &[("DUNE_HARNESS_WARM_IDLE", "120")]);
+    let server = server;
+    write_binding(&home, "aria", r#"{"harness":"opencode"}"#);
+
+    let (status, warmed) = prewarm(server.addr, &server.token, "aria");
+    assert_eq!(status, 200, "{warmed}");
+    assert_eq!(warmed["status"], "warmed", "{warmed}");
+
+    // A turn claims the parked child and is cancelled: nothing is parked afterwards, so the next
+    // pre-warm finds an empty pool.
+    let (status, accepted) = request(
+        server.addr,
+        "POST",
+        "/v1/bots/aria/messages",
+        &server.token,
+        Some(&serde_json::json!({"text": "go"})),
+    );
+    assert_eq!(status, 200, "{accepted}");
+    let turn_id = accepted["turn_id"].as_str().expect("turn_id").to_string();
+    let rx = open_stream(server.addr, "aria", &server.token);
+    let (status, _) = request(
+        server.addr,
+        "POST",
+        &format!("/v1/bots/aria/messages/{turn_id}/cancel"),
+        &server.token,
+        None,
+    );
+    assert_eq!(status, 200);
+    let (_, done) = wait_turn_done(&rx);
+    assert_eq!(done["stop_reason"], "cancelled", "{done}");
+
+    let (status, again) = prewarm(server.addr, &server.token, "aria");
+    assert_eq!(status, 200, "{again}");
+    assert_eq!(
+        again["status"], "recently_warmed",
+        "an empty pool inside the window still spawns nothing: {again}"
+    );
+    let spawned = log_lines(&home, "duned prewarm ")
+        .into_iter()
+        .filter(|line| line.contains("warm=warmed"))
+        .count();
+    assert_eq!(spawned, 1, "one pre-warm per window: {:?}", log_lines(&home, "duned prewarm "));
+}
+
+/// The honest half of the pool: the session lives at the provider, so it can be *gone* by the time
+/// the next message arrives. That must never surface at the owner — the turn falls back to a cold
+/// start, says nothing on the wire, and answers normally.
+///
+/// The fixture refuses the second prompt on any session it already answered (`FAKE_ACP_EXPIRE_REUSED`),
+/// which is exactly what a dropped provider session looks like from here.
+#[test]
+fn a_warm_session_the_provider_dropped_is_retried_cold_and_the_send_still_answers() {
+    let (server, home) = serve_with(
+        "prewarm-expiry",
+        "turn",
+        &[("FAKE_ACP_EXPIRE_REUSED", "1"), ("DUNE_HARNESS_WARM_IDLE", "120")],
+    );
+    let server = server;
+    write_binding(&home, "aria", r#"{"harness":"opencode"}"#);
+    let (status, warmed) = prewarm(server.addr, &server.token, "aria");
+    assert_eq!(status, 200, "{warmed}");
+    assert_eq!(warmed["status"], "warmed", "{warmed}");
+
+    let rx = open_stream(server.addr, "aria", &server.token);
+    let (_, first) = send_and_wait(server.addr, &server.token, "first", &rx);
+    assert!(
+        first["text"].as_str().unwrap_or_default().contains("session: new#1 prompt#1"),
+        "{first}"
+    );
+
+    // The second message prompts the session the provider has dropped: refused, then retried cold.
+    let (seen, second) = send_and_wait(server.addr, &server.token, "second", &rx);
+    assert_eq!(second["stop_reason"], "end_turn", "the send answered: {second}");
+    let text = second["text"].as_str().unwrap_or_default();
+    assert!(
+        text.contains("session: new#1 prompt#1"),
+        "a fresh child opens a fresh session for the retry: {second}"
+    );
+    // Nothing failed on the wire: the owner sees one turn, and no error frame at all.
+    assert!(
+        seen.iter().all(|(name, _)| name != "error"),
+        "the fallback is silent to the app: {:?}",
+        seen.iter().map(|(name, _)| name.clone()).collect::<Vec<_>>()
+    );
+
+    wait_for_log(&home, "was refused", Duration::from_secs(10));
+    wait_for_log(&home, "stop=failed", Duration::from_secs(10));
+    let turns = turn_lines(&home);
+    assert_eq!(
+        turns.len(),
+        3,
+        "the first turn, the refused warm attempt, and the cold retry: {turns:?}"
+    );
+    assert_eq!(field(&turns[0], "child"), "warm", "{}", turns[0]);
+    assert_eq!(field(&turns[0], "stop"), "end_turn", "{}", turns[0]);
+    assert_eq!(field(&turns[1], "child"), "warm", "{}", turns[1]);
+    assert_eq!(field(&turns[1], "stop"), "failed", "{}", turns[1]);
+    assert_eq!(field(&turns[2], "child"), "cold", "{}", turns[2]);
+    assert_eq!(field(&turns[2], "session_reuse"), "false", "{}", turns[2]);
+    assert_eq!(field(&turns[2], "stop"), "end_turn", "{}", turns[2]);
+}
+
 /// One send, then the turn it started, drained until the bot is idle again.
 fn send_and_wait(port: u16, token: &str, text: &str, rx: &Receiver<Sse>) -> (Vec<(String, Value)>, Value) {
     let (status, accepted) = request(

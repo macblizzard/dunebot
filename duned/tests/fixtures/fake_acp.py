@@ -27,6 +27,10 @@ PROTOCOL_VERSION = 1
 # `session/cancel` (FAKE_ACP_MODE=hang), and one that dies mid-turn (FAKE_ACP_MODE=die).
 MODE = os.environ.get("FAKE_ACP_MODE", "turn").strip().lower()
 
+# Stages a provider that dropped a session between two turns: see `handle_prompt`. Off by default,
+# so every existing test keeps the session it opened.
+EXPIRE_REUSED = os.environ.get("FAKE_ACP_EXPIRE_REUSED", "0").strip() == "1"
+
 
 def log(message):
     sys.stderr.write("fake-acp: %s\n" % message)
@@ -239,6 +243,24 @@ def attachment_paths(text):
 def handle_prompt(message_id, params, state):
     session_id = params.get("sessionId")
     text = prompt_text(params)
+
+    # FAKE_ACP_EXPIRE_REUSED=1 stages the one thing a warm pool cannot promise: the provider's
+    # session is gone by the time the next prompt arrives (an idle reclaim, a restarted agent
+    # server). The first prompt on a session answers normally; a second prompt on the *same*
+    # session is refused with the JSON-RPC error a real agent gives for a session it no longer
+    # knows. The gateway's contract is that a send never fails because of it.
+    if EXPIRE_REUSED and session_id in state.setdefault("answered", set()):
+        log("refusing a prompt on expired session %s" % session_id)
+        send(
+            {
+                "jsonrpc": "2.0",
+                "id": message_id,
+                "error": {"code": -32002, "message": "session not found: %s" % session_id},
+            }
+        )
+        return
+    state.setdefault("answered", set()).add(session_id)
+
     state["prompts"] = state.get("prompts", 0) + 1
 
     # The thought-leak scenarios. A driver interleaves its reasoning with its answer and its tool

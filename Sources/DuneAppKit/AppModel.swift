@@ -2298,7 +2298,49 @@ public final class AppModel: ObservableObject {
         let alreadyHolding = transcriptOwner == botID && !transcript.isEmpty
         let restored = alreadyHolding || restoreConversation(for: botID)
         isOpeningConversation = !restored
+        // The host can open this bot's harness while the owner reads the transcript and types: the
+        // first message of a conversation then starts at the prompt instead of paying for a process,
+        // an `initialize` and a `session/new` (12.65 s → under 5 s, measured). Fire and forget, so
+        // the open above is never held behind it — see `prewarmConversation`.
+        prewarmConversation(botID)
         return true
+    }
+
+    /// Ask the host to open this bot's harness **before** the owner types.
+    ///
+    /// On the harness path the first message of a conversation is the slow one — the child is
+    /// spawned, `initialize`d and given a session only when a message arrives — while the second
+    /// message reuses all three (12.65 s vs 1.68 s on a live container). The app knows the
+    /// conversation is about to be used several seconds early, so this asks the daemon for exactly
+    /// what a turn's opening does, and nothing else.
+    ///
+    /// Deliberately fire-and-forget: never awaited by a tap, never retried, and *never* surfaced.
+    /// The host answers 409 while the bot is answering a turn, 404 on a build without the route,
+    /// and an older bridge has nothing to warm — every one of those is a line in this device's log,
+    /// because a hint that did not land must not become an error on a screen the owner just opened.
+    public func prewarmConversation(_ botID: String) {
+        // An engine bot has no child to warm; the route would 404 and this would be a wasted call
+        // per open.
+        guard harnessOwns(botID) else { return }
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.client.prewarmBot(botID)
+                ClientLog.note("prewarm \(botID): the host opened the session", level: .info,
+                               category: "session")
+            } catch {
+                ClientLog.note("prewarm \(botID) not taken: \(error.localizedDescription)",
+                               level: .info, category: "session")
+            }
+        }
+    }
+
+    /// The app came back to the foreground with a bot on screen: the conversation is about to be
+    /// used, so the same pre-warm is asked for here. Both shells' `scenePhase` calls this beside
+    /// `refreshOpenConversation`, and it returns immediately.
+    public func prewarmSelectedConversation() {
+        guard let botID = selectedBotID else { return }
+        prewarmConversation(botID)
     }
 
     /// Finish the open `beginOpen` started, on a deadline, with a failure the screen can offer a Retry for.

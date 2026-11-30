@@ -116,6 +116,9 @@ struct WorkspaceRoot: View {
                 // engine there is no socket to replay a missed turn, so the foreground is the one
                 // place the open chat can catch up. One read, only when the host is ahead of it.
                 Task { await store.model.refreshOpenConversation("the window came back") }
+                // The harness behind the conversation on screen is warmed now, not when the owner
+                // types: fire-and-forget, so the foreground is never held behind a boot.
+                store.model.prewarmSelectedConversation()
                 ReplyNotifier.shared.refreshAuthorization()
             }
             // And presence follows the window: a hidden or minimised app is not reading a chat, and

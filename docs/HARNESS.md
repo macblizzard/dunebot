@@ -697,6 +697,32 @@ one keeps `prompt.submit` proxied exactly as the relay delivers it.
   the user's actual words or the assistant's actual words, so the conversation the apps draw never
   shows a fake user message carrying instructions.
 
+### The warm pool, and pre-warming the first message
+
+A turn leaves its child **and its live ACP session** parked (`harness/warm.rs`), keyed by bot, for
+`DUNE_HARNESS_WARM_IDLE` seconds (default 60; `0` disables pooling). The next message to that bot
+prompts the same session, with the same MCP host and bearer, instead of spawning a process,
+`initialize`-ing it and opening a session — so only that message's own words travel, and the
+provider's prompt cache is still warm. Measured on a live container (`dunebot:full-0.10.5`,
+opencode 2.4.3, one conversation): **12.65 s** to the first frame for the first message, **1.68 s**
+for the second. A parked session that has expired is not a failure: a turn refused before it says
+a word is retried once, cold, and only the daemon's log names the retry.
+
+The remaining slow message was therefore the *first* one after an idle window, and it was slow only
+because nothing had opened the session yet. `POST /v1/bots/{bot}/prewarm` does exactly what a turn's
+opening does and nothing else — bind, spawn, `initialize`, `session/new` with the MCP server and the
+persona, park the pair — with no prompt, no transcript row and no model call, so it costs a process
+and one round trip, never tokens. It answers the stage timings it already has (`spawnMs`,
+`initializeMs`, `sessionNewMs`, `totalMs`) and whether it was needed: `status` is `warmed`,
+`already_warm` (a child is parked), `recently_warmed` (one ran inside the idle window — one pre-warm
+per bot per window) or `disabled` (pooling off). It is behind the same device gate as every other
+`/v1` route, refuses `409 turn_running` rather than queueing behind a turn, and answers `504` under
+`harness::prewarm::ceiling()` instead of hanging. The apps call it when a conversation is opened and
+when the app returns to the foreground with a bot selected (fire-and-forget, logged, never surfaced);
+the web app's conversation page spawns it beside the render; and the daemon warms **one** bot — the
+last one spoken to — on the first roster read after it starts. Measured on a real container, the
+first message of a conversation now starts at the prompt: **12.65 s → 2.4 s** (under 5 s).
+
 ### Controls and failure modes
 
 * **One turn per bot.** The running table answers `409 turn_running` for a second send; another

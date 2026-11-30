@@ -602,6 +602,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .route("/v1/bots/{profile}/events", get(harness_turn::events))
         .route("/v1/bots/{profile}/turn", get(harness_turn::turn_status))
+        // Open the bot's harness before the owner types: no prompt, no turn, just the child and its
+        // ACP session parked in the warm pool. Idempotent, and refused (409) while a turn runs — the
+        // apps call this when a conversation is opened or the app comes back, and never wait on it.
+        // See docs/HARNESS.md.
+        .route("/v1/bots/{profile}/prewarm", post(harness_turn::prewarm_bot))
         // The host's harness login: **one credential per driver**, set from any app and read by every
         // bot on this host. No bot id in any path; the value arrives in a body, is written 0600, and
         // is answered only as a mask. See harness/credentials.rs and docs/HARNESS.md.

@@ -1030,6 +1030,102 @@ async fn engine_path(
     })))
 }
 
+/// `POST /v1/bots/{bot}/prewarm` — open the child and its session **now**, so the owner's first
+/// message does not pay for them.
+///
+/// This is the whole point of the route: `spawn` + `initialize` + `session/new` are what make the
+/// first message after an idle window take ~12 s while the second takes ~1.7 s. The apps know a
+/// conversation is about to be used several seconds before a message is sent, so this does exactly
+/// what a turn's opening does — and nothing else: no prompt, no transcript row, no model call. The
+/// pair is parked in the warm pool, where the turn that follows claims it (`child=warm
+/// session_reuse=true spawn_ms=0 initialize_ms=0 session_new_ms=0`).
+///
+/// Three answers that are not a spawn, because idempotence is the contract:
+/// `status: "already_warm"` (this bot is in the pool), `"recently_warmed"` (one ran inside the idle
+/// window) and `"disabled"` (pooling off). A bot that is *answering* is refused with 409 rather than
+/// queued behind — a pre-warm must never be a reason a turn waits. The whole thing is under
+/// [`harness::prewarm::ceiling`], so a wedged driver answers 504 instead of hanging the app.
+pub async fn prewarm_bot(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(bot): Path<String>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    require_device(&st, &headers)?;
+    if !valid_bot(&bot) {
+        return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "invalid bot"));
+    }
+    if disabled(&st, &bot) {
+        return Err(bad(StatusCode::CONFLICT, format!("{bot} is disabled")));
+    }
+    if !binding::has_binding_file(&st.home, &bot) {
+        // Not "no such bot": an engine bot has no child to warm, and pretending otherwise would
+        // have a client believe the first message is warm when nothing was opened.
+        return Err(bad(
+            StatusCode::NOT_FOUND,
+            format!("{bot} does not run on a harness, so there is nothing to warm"),
+        ));
+    }
+    if let Some(turn_id) = hub().running_turn(&bot).map(|(id, _, _)| id) {
+        return Err(refused(
+            StatusCode::CONFLICT,
+            "turn_running",
+            format!("{bot} is answering turn {turn_id} — a pre-warm would fight it"),
+        ));
+    }
+    let bound = binding::load(&st.home, &bot)
+        .map_err(|e| refused(StatusCode::SERVICE_UNAVAILABLE, e.code, e.message))?;
+    let conversation = st.store.conversation_ensure(&bot);
+    match tokio::time::timeout(
+        harness::prewarm::ceiling(),
+        harness::prewarm::warm(&bound, &conversation.id),
+    )
+    .await
+    {
+        Ok(Ok(report)) => {
+            report.log();
+            Ok(Json(report.to_json()))
+        }
+        Ok(Err(e)) => Err(refused(StatusCode::SERVICE_UNAVAILABLE, e.code, e.message)),
+        Err(_) => Err(refused(
+            StatusCode::GATEWAY_TIMEOUT,
+            "prewarm_timeout",
+            format!(
+                "{bot}'s harness did not open within {}s",
+                harness::prewarm::ceiling().as_secs()
+            ),
+        )),
+    }
+}
+
+/// Warm one bot without waiting for it.
+///
+/// The two callers are paths that must never be held behind an agent boot: the roster's **first**
+/// read after the daemon starts (the bot the owner last spoke to is the one they are most likely to
+/// open) and the web app's conversation page (a refresh must paint, not wait). Both pass the bot
+/// they already resolved; a failure here is one log line and nothing else, because a pre-warm is a
+/// hint — the turn path never requires it.
+pub(crate) fn prewarm_in_background(st: &Arc<AppState>, bot: &str) {
+    if is_running(bot) || !binding::has_binding_file(&st.home, bot) {
+        return;
+    }
+    let st = Arc::clone(st);
+    let bot = bot.to_string();
+    tokio::spawn(async move {
+        let bound = match binding::load(&st.home, &bot) {
+            Ok(bound) => bound,
+            Err(e) => {
+                eprintln!("duned prewarm bot={bot} skipped: {}", e.message);
+                return;
+            }
+        };
+        let conversation = st.store.conversation_ensure(&bot);
+        match harness::prewarm::warm(&bound, &conversation.id).await {
+            Ok(report) => report.log(),
+            Err(e) => eprintln!("duned prewarm bot={bot} failed ({}): {}", e.code, e.message),
+        }
+    });
+}
+
 /// `POST /v1/bots/{bot}/messages/{turn_id}/cancel` — end the running turn.
 ///
 /// Stage one is ACP's own `session/cancel`; if the agent does not answer the in-flight prompt
