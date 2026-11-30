@@ -184,11 +184,23 @@ class ThePaneLandsOnWhatArrived(unittest.TestCase):
         self.mac = SCROLL.read_text(encoding="utf-8")
         self.ios = IOS_SCREEN.read_text(encoding="utf-8")
 
-    def test_the_mac_has_the_phone_s_handler_for_a_re_read(self) -> None:
+    def test_both_shells_answer_a_re_read_without_moving_the_reader(self) -> None:
+        # The Mac used to have no handler at all, and the fix was to copy the phone's: force
+        # `followsBottom` and jump to the newest message. That landed the rows, and it also moved the
+        # transcript under anyone reading history — a turn now ends *and* a foreground arrives, so
+        # this fires on a clock the reader did not ask for. The rule is the same in both shells: a
+        # re-read keeps the reading position, and only a reader already at the end follows.
         self.assertIn(".onChange(of: model.transcriptReloads)", self.ios)
+        ios_body = self.ios.split(".onChange(of: model.transcriptReloads)", 1)[1].split(".onChange(", 1)[0]
+        self.assertIn("if followsStream { settleAtBottom(proxy) }", ios_body)
+        self.assertNotIn("followsStream = true", ios_body)
+
+        self.assertIn(".onChange(of: model.transcriptReloads)", self.mac)
         body = self.mac.split(".onChange(of: model.transcriptReloads)", 1)[1].split(".onChange(", 1)[0]
-        self.assertIn("scrollRequest += 1", body, "the re-read's rows must be landed on")
-        self.assertIn("followsBottom = true", body)
+        self.assertIn("anchorHold.hold(pinnedToBottom: followsBottom", body,
+                      "the reader's place is held, not abandoned")
+        self.assertNotIn("followsBottom = true", body,
+                         "a re-read must not turn into a jump to the newest message")
 
     def test_it_is_wired_next_to_the_other_follow_doors(self) -> None:
         body = self.mac.split(".onChange(of: model.isStreaming)", 1)[1].split(".onChange(of: search.query)", 1)[0]

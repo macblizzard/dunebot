@@ -112,6 +112,10 @@ struct WorkspaceRoot: View {
             // The other device's turn shows up here the moment the window comes back.
             if phase == .active {
                 Task { await store.model.loadBotPreviews() }
+                // …and the conversation *on screen* is checked in the same pass: on a host with no
+                // engine there is no socket to replay a missed turn, so the foreground is the one
+                // place the open chat can catch up. One read, only when the host is ahead of it.
+                Task { await store.model.refreshOpenConversation("the window came back") }
                 ReplyNotifier.shared.refreshAuthorization()
             }
             // And presence follows the window: a hidden or minimised app is not reading a chat, and

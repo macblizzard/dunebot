@@ -262,6 +262,10 @@ struct BotListScreen: View {
                     // transcript waited out the reconnect backoff the suspension caused.
                     await model.connectNow(reason: "foreground")
                     await model.loadBotPreviews()
+                    // The conversation on screen, in the same pass: a host with no engine never
+                    // replays a missed turn, so the foreground is where the open chat catches up.
+                    // One read, only when the host's newest row is one this pane does not hold.
+                    await model.refreshOpenConversation("the app came back")
                     // A room's badge is only as fresh as its refresh: coming back to the app is
                     // exactly when the other bots' replies landed.
                     await model.refreshRooms()
@@ -369,7 +373,9 @@ struct BotListScreen: View {
                 categoryID: { model.categoryID(for: $0) },
                 onSetCategory: { profile, category in
                     try await model.setBotCategory(profile, to: category)
-                })
+                },
+                // The Active switch is the engine's; on a host with no engine it is not drawn.
+                engineBacked: model.enginePresence != .absent)
             .duneSheetChrome()
         }
         .mobileConnectionBanner(connection: app.visibleConnection,

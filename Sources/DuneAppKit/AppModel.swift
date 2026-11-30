@@ -719,6 +719,9 @@ public final class AppModel: ObservableObject {
     /// A queued re-read of the open conversation, triggered by a content event for a session this app
     /// could not place (see `apply`). One at a time: a burst of deltas must not become a burst of reads.
     private var pendingOpenRefresh: Task<Void, Never>?
+    /// Whether a re-read of the open conversation is in flight (`refreshOpenConversation`). A second
+    /// request is dropped rather than queued: the read that is running answers the same question.
+    private var openRefreshInFlight = false
     private var unseenSessionOrder: [SessionID] = []
     /// Bounded: an app left running must not accumulate every session the host ever mentioned.
     private static let unseenSessionLimit = 32
@@ -1030,6 +1033,15 @@ public final class AppModel: ObservableObject {
         let text = why.lowercased()
         return text.contains("engine unreachable") || text.contains("engine unavailable")
             || text.contains("(502)") || text.contains("status 502")
+    }
+
+    /// Whether a failure is the relay's absence rather than the host's: the socket is not open, so an
+    /// engine-only RPC could not be sent. The host may still be answering HTTP, which is why a create
+    /// that fails this way is retried on the daemon's own route instead of being reported.
+    static func meansNotConnected(_ error: Error) -> Bool {
+        if let gateway = error as? GatewayError, gateway == .notConnected { return true }
+        let text = error.localizedDescription.lowercased()
+        return text == "not connected" || text.contains("not connected")
     }
 
     /// Whether a bot is served by the daemon's HTTP path.
@@ -2036,17 +2048,48 @@ public final class AppModel: ObservableObject {
     /// conversation, so the open chat was the one place that stayed behind while the row and the
     /// banner moved on (reported 2026-11-16). The refresh is in place: it neither clears the pane nor
     /// drops the pages already loaded, and `adoptResume` merges.
-    private func reconcileOpenChatWithHost() async {
-        // The transport first: a refresh woken while the socket is down can only fail, and the
-        // failure is a line in the log for a fault already recorded. See `transportIsUp`.
-        guard await transportIsUp(),
-              let bot = selectedBotID, let sid = selectedSessionID,
+    ///
+    /// **The gate is the conversation's own transport, not the relay.** `transportIsUp()` is false on
+    /// a host with no engine — the socket is never dialled there — so this read, which is the only
+    /// thing that repairs a missed turn, could not run on exactly the host that reports "the reply is
+    /// in the notification but not in the chat". A harness conversation is the daemon's HTTP route
+    /// (`GET /v1/bots/{bot}/messages`) and answers with no socket at all.
+    private func reconcileOpenChatWithHost(_ reason: String = "the sweep") async {
+        guard let bot = selectedBotID, let sid = selectedSessionID,
               !isStreaming, !sending, !isCompressing,
               !draftSessionIDs.contains(sid),
               latestHostStamp(for: bot) > (transcriptHostStamp[bot] ?? .distantPast) else { return }
-        ClientLog.note("sweep saw a newer host message for \(bot): re-reading the open chat",
+        // The transport after the cheap checks: a harness bot is served over HTTP, an engine bot
+        // needs the socket, and a refresh woken with neither can only fail. Written as an `if`
+        // rather than `harnessOwns(bot) || await transportIsUp()` because `await` may not appear in
+        // `||`'s autoclosure.
+        if !harnessOwns(bot) {
+            guard await transportIsUp() else { return }
+        }
+        ClientLog.note("\(reason) saw a newer host message for \(bot): re-reading the open chat",
                        level: .info, category: "cache")
         await refreshTranscript(sid)
+    }
+
+    /// One re-read of the conversation on screen — and the only door to one.
+    ///
+    /// Three callers, no timer: a turn that just ended (`apply`, `.messageComplete`), the app coming
+    /// back to the foreground with a bot selected (both shells' `scenePhase`), and the roster sweep
+    /// (`loadBotPreviews`). Each asks the same question of the host — "is your newest row one this
+    /// pane does not hold?" — so nothing is read when the pane is already current, and
+    /// `openRefreshInFlight` collapses a burst into a single read. Deliberately not a poll: a clock
+    /// re-reading a quiet conversation is a socket's job, and on a host with no engine there is no
+    /// socket to be quiet.
+    public func refreshOpenConversation(_ reason: String) async {
+        guard !openRefreshInFlight else { return }
+        openRefreshInFlight = true
+        defer { openRefreshInFlight = false }
+        // On a host with no engine the roster is the only clock, and it is where the stamp this read
+        // is gated on comes from. One HTTP read first — `GET /v1/bots` — so the question "is the host
+        // ahead of this pane?" is asked of the host's own answer rather than of a number the last
+        // sweep left behind.
+        if enginePresence == .absent { await refreshHarnessRoster() }
+        await reconcileOpenChatWithHost(reason)
     }
 
     /// Retry a dropped connection without losing the open session.
@@ -3980,7 +4023,19 @@ public final class AppModel: ObservableObject {
             let hostIDs = Set(rows.map(\.id))
             // A row this device is still holding that the page predates (a message sent a moment
             // before the read) stays at the end: the host has it, this read was simply earlier.
-            let pending = transcript.filter { !hostIDs.contains($0.id) }
+            //
+            // A row whose **words** the page now carries is not pending — it is that row, appended
+            // here under a local id when the completion event landed before the host's row was
+            // readable — and keeping both printed the reply twice. That is what a re-read at the end
+            // of a turn made the pane do, so the completion's own row is matched by text before it is
+            // kept.
+            let said = Set(rows.filter { $0.role == .assistant }
+                .map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) })
+            let pending = transcript.filter { entry in
+                guard !hostIDs.contains(entry.id) else { return false }
+                guard entry.role == .assistant else { return true }
+                return !said.contains(entry.text.trimmingCharacters(in: .whitespacesAndNewlines))
+            }
             transcript = rows + pending
             transcriptOwner = botID
             historyTotal = max(page.total, rows.count)
@@ -6559,8 +6614,23 @@ public final class AppModel: ObservableObject {
     /// Write a bot's human-readable description to the host, then mirror it locally so the list's
     /// subtitle changes immediately. The host stays the source of truth for the next `loadBots()`,
     /// which is also what makes the text sync to other devices.
+    ///
+    /// A harness bot's description **is** its binding's persona, and the host's own route is
+    /// `PATCH /v1/bots/{bot}`. `profiles.configure` is the engine's, and reaching for it here is the
+    /// same mistake the Add bot sheet made: on a host with no engine it can only answer
+    /// `not connected`, so an edit was offered and then refused.
     public func configureDescription(botID: String, description: String) async throws {
         let text = description.trimmingCharacters(in: .whitespacesAndNewlines)
+        if harnessOwns(botID), let events = botEvents {
+            let row = try await events.editBot(botID, persona: .some(text.isEmpty ? nil : text))
+            if let index = harnessRoster.firstIndex(where: { $0.id == botID }) {
+                harnessRoster[index] = row
+            }
+            if let index = bots.firstIndex(where: { $0.id == botID }) {
+                bots[index] = bots[index].withDescription(text)
+            }
+            return
+        }
         try await client.configureDescription(profile: botID, description: text)
         if let index = bots.firstIndex(where: { $0.id == botID }) {
             bots[index] = bots[index].withDescription(text)
@@ -6579,23 +6649,117 @@ public final class AppModel: ObservableObject {
         if let names = try? await client.disabledBots() { disabledBots = names }
     }
 
-    /// Create a bot on the host (`profiles.create`) and return the name it created.
+    /// Create a bot and return the name it created.
+    ///
+    /// **The host's own route first, and it needs no socket.** `POST /v1/bots` writes one binding and
+    /// one home (`duned/src/bot_admin.rs`) and answers with or without an engine, so a containerised
+    /// host can make a bot from the app at all. `profiles.create` is the *engine's* route: it goes
+    /// over the relay, and on a host with no engine that socket is never dialled — so the sheet used
+    /// to sit under a red `not connected` and Create did nothing, which was the whole report.
+    ///
+    /// The order is therefore: no engine → the host route; an engine → the engine's route, with the
+    /// host route as the answer when the socket is down (the gate is whether the host answers, not
+    /// whether a relay socket happens to be open).
+    ///
+    /// `description` is the host's `persona` (the binding is where a harness bot's persona lives), and
+    /// `driver`/`model` are named only when the caller has a preference. Left nil, the host picks the
+    /// first driver whose program it can actually execute — the app must not invent one.
     ///
     /// The face is the app's business, not the model's: the icon is a bridge-side preference keyed
     /// by bot id, so the caller stores it once it has the id — and a failure there only costs the
     /// default portrait.
     @discardableResult
-    public func addBot(name: String, description: String, soul: String) async throws -> String {
+    public func addBot(name: String, description: String, soul: String,
+                       driver: String? = nil, model: String? = nil) async throws -> String {
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedDescription = description.trimmingCharacters(in: .whitespacesAndNewlines)
-        let created = try await client.createProfile(
-            name: trimmedName.lowercased().replacingOccurrences(of: " ", with: "-"),
-            description: trimmedDescription.isEmpty ? nil : trimmedDescription,
-            soul: soul.isEmpty ? nil : soul
-        )
-        await loadBots()
-        await refreshDisabledBots()
-        return created
+        let slug = trimmedName.lowercased().replacingOccurrences(of: " ", with: "-")
+        if botEvents != nil, enginePresence == .absent {
+            return try await createBotOnHost(slug, persona: trimmedDescription,
+                                             driver: driver, model: model)
+        }
+        do {
+            let created = try await client.createProfile(
+                name: slug,
+                description: trimmedDescription.isEmpty ? nil : trimmedDescription,
+                soul: soul.isEmpty ? nil : soul
+            )
+            await loadBots()
+            await refreshDisabledBots()
+            return created
+        } catch {
+            // The socket is the channel, not the gate. A host whose relay is down (or which never
+            // had one) still answers `POST /v1/bots`, and refusing here is what made Create look
+            // broken on a perfectly healthy host.
+            guard botEvents != nil, Self.meansNoEngine(error.localizedDescription)
+                    || Self.meansNotConnected(error) else { throw error }
+            return try await createBotOnHost(slug, persona: trimmedDescription,
+                                             driver: driver, model: model)
+        }
+    }
+
+    /// `POST /v1/bots`, then make the answer visible: the roster, the bot list and the route.
+    ///
+    /// A create is a *write the host answered with the bot*, so the app paints that answer rather than
+    /// re-listing: the row is in the sidebar in the same turn the sheet closes, with no refresh button
+    /// and no second round trip to race. `turnRoutes` is set from the same answer, because a bot the
+    /// host created is a harness bot — and `rememberRoute` stops the next send from asking
+    /// `GET /v1/bots/{bot}/turn` a question this launch already knows.
+    private func createBotOnHost(_ name: String, persona: String, driver: String?,
+                                 model: String?) async throws -> String {
+        guard let events = botEvents else { throw BotEventsError.notHarnessBacked }
+        // Naming the driver explicitly is what the route asks for, and `??`'s autoclosure cannot
+        // carry an `await`, so the fallback is spelled out.
+        let chosen: String?
+        if let driver, !driver.isEmpty {
+            chosen = driver
+        } else {
+            chosen = await firstInstalledDriver()
+        }
+        let row = try await events.createBot(name: name,
+                                             persona: persona.isEmpty ? nil : persona,
+                                             driver: chosen,
+                                             model: model)
+        await adoptHostBot(row)
+        return row.id
+    }
+
+    /// The driver a fresh bot will run: the first one the host can actually execute.
+    ///
+    /// Asked of the host (`GET /v1/harness/providers` lists `installed` per driver) rather than
+    /// assumed: naming a driver the host has not got is the 422 that used to greet a new bot. A host
+    /// that cannot answer leaves it nil, and the daemon makes the same choice itself.
+    private func firstInstalledDriver() async -> String? {
+        guard let events = botEvents, let drivers = try? await events.providerCredentials() else {
+            return nil
+        }
+        return drivers.first(where: { $0.installed })?.driver
+    }
+
+    /// Paint a bot the host just created, and open it.
+    ///
+    /// Three writes, in this order and all of them published: the roster row (what every other surface
+    /// reads), the merged bot list (the sidebar), and the turn route (what a send consults). The open
+    /// is a normal open — the conversation is empty because the bot is new, and the first prompt is
+    /// the ordinary `POST /v1/bots/{bot}/messages`.
+    private func adoptHostBot(_ row: HarnessBot) async {
+        turnRoutes[row.id] = .harness
+        await botEvents?.rememberRoute(.harness, for: row.id)
+        if let index = harnessRoster.firstIndex(where: { $0.id == row.id }) {
+            harnessRoster[index] = row
+        } else {
+            harnessRoster.append(row)
+        }
+        bots = Self.mergeBots(engine: bots, harness: [row])
+        botPreviews[row.id] = nil
+        unreadCounts[row.id] = 0
+        unreadBots.remove(row.id)
+        await selectBot(row.id)
+        // Then open it, through the same door a row tap uses: `harness-<bot>` becomes the session on
+        // screen, the stream is subscribed *before* the first prompt can be sent, and the pane shows
+        // the empty conversation rather than the "pick a conversation" state. `GET /v1/bots/{bot}/messages`
+        // answers `200` with no rows for a bot that has never spoken, so this is one read, not a 404.
+        await openNow(row.id)
     }
 
     /// `POST /v1/bots/{profile}/ask` — one question to a bot, answered in the same turn.
@@ -6661,11 +6825,32 @@ public final class AppModel: ObservableObject {
         try await client.configureSoul(profile: profile, soul: text)
     }
 
-    /// Delete a bot's profile on the host (the bridge archives it first).
+    /// Delete a bot on the host.
+    ///
+    /// A harness bot goes to the daemon's own `DELETE /v1/bots/{bot}` (which removes its home and its
+    /// history); an engine profile keeps the bridge's archived delete. The choice is the bot's route,
+    /// not a preference: on a host with no engine the engine route can only answer `not connected`.
     public func deleteBot(_ profile: String) async throws {
-        try await client.deleteBot(profile)
+        if harnessOwns(profile), let events = botEvents {
+            try await events.deleteHostBot(profile)
+            harnessRoster.removeAll { $0.id == profile }
+            turnRoutes[profile] = nil
+            bots.removeAll { $0.id == profile }
+        } else {
+            try await client.deleteBot(profile)
+        }
         hiddenBots.remove(profile)
         disabledBots.remove(profile)
+        if selectedBotID == profile {
+            // The pane cannot outlive the bot it was drawing: the row is gone, so the list's own
+            // choice takes over rather than a conversation with no bot behind it.
+            // [B2 navigation] the delete removed the conversation on screen: the replacement is
+            // chosen for the reader, like a row tap whose row no longer exists.
+            selectedBotID = Self.defaultBot(in: bots, hostName: hostName)?.id
+            transcript = []
+            transcriptOwner = nil
+            selectedSessionID = nil
+        }
         await loadBots()
     }
 
@@ -7430,6 +7615,15 @@ public final class AppModel: ObservableObject {
             // would tear down the state the lines above are still writing.
             if let bot = selectedBotID {
                 Task { @MainActor [weak self] in await self?.rollBotChatAfterTurn(for: bot) }
+            }
+            // **The one read at the end of a turn.** The completion above is the fast path — it puts
+            // the words on screen the moment they exist. This is the check that the pane holds what
+            // the *host* holds: one read, only when the host's newest row is one this pane does not
+            // have (`reconcileOpenChatWithHost`), and coalesced with the foreground door, so a turn
+            // whose deltas were missed while the app was suspended is repaired without a poll. It is
+            // deferred for the same reason the roll is: the reply on screen is finished with first.
+            Task { @MainActor [weak self] in
+                await self?.refreshOpenConversation("the turn ended")
             }
         case .contextUsage(let session, let used, let max, _):
             guard session == selectedSessionID else { return }

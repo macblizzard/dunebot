@@ -253,16 +253,15 @@ struct TranscriptScroll: View {
             .onChange(of: model.streamingText) { _, _ in follow(proxy) }
             .onChange(of: model.isStreaming) { _, _ in follow(proxy) }
             .onChange(of: model.selectedSessionID) { _, _ in openSession(proxy) }
-            // A read replaced the rows in place: a foreground, a re-read after an event this app could
-            // not place, or a turn the host said was finished. The scroll view keeps the offset it
-            // had, so rows that arrived *below* the viewport stayed there — the reply was on screen in
-            // the model and out of sight in the pane, which reads exactly like "the message only
-            // appears when I switch away and back". The phone has landed at the newest message on this
-            // signal since its own re-read; the Mac had no handler for it at all.
+            // A read replaced the rows in place: a turn ending, a foreground, a re-read after an
+            // event this app could not place. The scroll view keeps the offset it had, so rows that
+            // arrived *below* the viewport stayed there — and the old answer here was to force
+            // `followsBottom` and jump to the newest message, which moved the transcript under a
+            // reader who was in the middle of history. A re-read is not a navigation: the reader
+            // keeps their place, the anchor holds it if the rows above them changed, and only a
+            // reader who was already at the end follows the new rows.
             .onChange(of: model.transcriptReloads) { _, _ in
-                followsBottom = true
-                anchorHold.release(because: "the transcript was re-read")
-                scrollRequest += 1
+                anchorHold.hold(pinnedToBottom: followsBottom, reason: "the transcript was re-read")
             }
             .onChange(of: search.query) { _, _ in
                 // The cursor has already been reset to the first result by the state's own

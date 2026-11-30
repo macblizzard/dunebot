@@ -825,11 +825,12 @@ struct ConversationScreen: View {
                 settleAtBottom(proxy)
             }
             .onChange(of: model.transcriptReloads) {
-                // A foreground re-reads the transcript. The rows are replaced in place, so the scroll
-                // view keeps the offset it had — which is what put the reader in the middle of the
-                // chat after minimizing the app. Newest message, same rule as opening it.
-                followsStream = true
-                settleAtBottom(proxy)
+                // A re-read replaced the rows in place: a turn ending, a foreground, a re-read after
+                // an event this app could not place. It is not a navigation — the reader keeps their
+                // place. This used to jump to the newest message every time, so a catch-up moved the
+                // transcript under someone reading history; a view already at the end still follows
+                // the rows that arrived, which is what `follow` is for.
+                if followsStream { settleAtBottom(proxy) }
             }
             .onChange(of: model.transcript.count) {
                 // Older rows arriving is the one change that is *above* the reading position:
