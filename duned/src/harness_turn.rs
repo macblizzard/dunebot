@@ -858,6 +858,12 @@ pub async fn turn_status(
     }))
 }
 
+/// Whether this bot is answering a turn right now — for the roster (`bots_index`), which shows the
+/// same "live" dot the web app does. One authority: the hub's own record, never a timer.
+pub fn is_running(bot: &str) -> bool {
+    hub().running_turn(bot).is_some()
+}
+
 /// The hub, exposed for the integration test that must watch a turn end before it asserts.
 #[cfg(test)]
 pub(crate) fn test_hub() -> &'static TurnHub {

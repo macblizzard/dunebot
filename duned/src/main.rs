@@ -17,10 +17,12 @@ mod attachments;
 mod audit;
 mod auth;
 mod bot_admin;
+mod bot_attachments;
 mod bot_avatar;
 mod bot_docs;
 mod bot_message;
 mod bot_sessions;
+mod bots_index;
 mod browser;
 mod bridge_routes;
 mod cards;
@@ -495,6 +497,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             axum::routing::put(bridge_routes::put_icon),
         )
         .route("/v1/bots/disabled", get(bridge_routes::get_disabled))
+        // The host's own roster: bots that carry a harness binding, with the harness, model,
+        // persona, last line and unread count read from this daemon's store. A host with no engine
+        // has no `profiles.list` to ask; this is the list the apps get instead, and they merge it
+        // with the engine's when both answer. See bots_index.rs.
+        .route("/v1/bots", get(bots_index::list_bots))
+        .route(
+            "/v1/bots/{profile}/attachments",
+            // Raw bytes in, a `@image:`/`@file:` reference out — the shape a harness prompt parses
+            // and the folders `harness::images` resolves into. Engine bots use the socket's attach
+            // instead; this route answers 404 for them. See bot_attachments.rs.
+            post(bot_attachments::upload)
+                .layer(axum::extract::DefaultBodyLimit::max(routes::MAX_ATTACHMENT_BYTES + 1024)),
+        )
         // What a bot remembers: `memories/MEMORY.md` and `memories/USER.md`, read whole and written
         // whole. The name in the path is an allow-list of exactly those two files (never a path), a
         // save is refused over the runtime's own character budget, and the write is temp+rename so a
