@@ -182,7 +182,7 @@ struct ProviderCredentialSheet: View {
                 Section {
                     if let report {
                         Text(report.headline)
-                            .font(TypeScale.font(TypeScale.body, weight: .medium))
+                            .font(TypeScale.font(TypeScale.md, weight: .medium))
                         Text(report.message)
                             .font(TypeScale.font(TypeScale.caption))
                             .foregroundStyle(Tokens.textMuted)
