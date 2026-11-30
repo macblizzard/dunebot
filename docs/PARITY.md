@@ -8,7 +8,7 @@ Every user-facing feature the Dunebot apps have today, who owns it now, and what
 
 | Owner today | What that means |
 |---|---|
-| `app` | app-only — Swift, no host code involved |
+| `app` | a client surface only — the Swift apps, or the browser app duned serves at `/app` |
 | `daemon` | duned owns it (Rust, SQLite, files, or a translator route) |
 | `engine` | the agent engine owns it — the seam is a JSON-RPC method over /v1/ws |
 | `harness` | would come from OpenCode/omp itself |
@@ -17,6 +17,7 @@ Every user-facing feature the Dunebot apps have today, who owns it now, and what
 | Status | What that means |
 |---|---|
 | `WORKS_AS_IS` | nothing to build; the app and duned already do this and neither depends on the engine |
+| `NEEDS_APP_WORK` | the host side is done — a client surface must call it (the Swift apps still take the relay, or a browser page is missing) |
 | `NEEDS_DAEMON_WORK` | duned must gain, lose or rewrite code before this survives |
 | `NEEDS_HARNESS_ADAPTER` | the ACP gateway must negotiate, map or supply something per driver |
 | `NEEDS_HOST_CAPABILITY` | a machine capability must be exposed to the harness (MCP tool, OS service) |
@@ -27,15 +28,16 @@ Where the owner is `engine`, the **Seam** column names the JSON-RPC method or ro
 
 ## Totals
 
-**88 features.** `WORKS_AS_IS` 41 · `NEEDS_DAEMON_WORK` 24 · `NEEDS_HARNESS_ADAPTER` 7 · `NEEDS_HOST_CAPABILITY` 5 · `AT_RISK` 11
+**104 features.** `WORKS_AS_IS` 56 · `NEEDS_APP_WORK` 12 · `NEEDS_DAEMON_WORK` 20 · `NEEDS_HARNESS_ADAPTER` 4 · `NEEDS_HOST_CAPABILITY` 5 · `AT_RISK` 7
 
 | Status | Count |
 |---|---|
-| `WORKS_AS_IS` | 41 |
-| `NEEDS_DAEMON_WORK` | 24 |
-| `NEEDS_HARNESS_ADAPTER` | 7 |
+| `WORKS_AS_IS` | 56 |
+| `NEEDS_APP_WORK` | 12 |
+| `NEEDS_DAEMON_WORK` | 20 |
+| `NEEDS_HARNESS_ADAPTER` | 4 |
 | `NEEDS_HOST_CAPABILITY` | 5 |
-| `AT_RISK` | 11 |
+| `AT_RISK` | 7 |
 | `DROP` | 0 |
 
 `DROP` has no rows: nothing on this list is being dropped.
@@ -64,8 +66,8 @@ The roster: creating, naming, sorting, drawing and deleting the things you talk 
 | `bot-disable-delete` | Hide, disable (pauses schedules) and delete a bot, with an archive first | `daemon` | `WORKS_AS_IS` | none | duned/src/bot_admin.rs; duned/src/bridge_routes.rs (bots/disabled); Sources/DuneUI/BotAdminViews.swift |
 | `bot-face-states` | The eight activity words, on the badge, the face, the header and the pet | `app` | `WORKS_AS_IS` | none | Sources/DuneUI/BotStateBadge.swift; Sources/DuneKit/BotStateWord.swift; Sources/DuneKit/BotActivityTracker.swift; Sources/DuneUI/BotAvatarMotion.swift |
 | `bot-icons` | Bot icon: a picture, or a shape and a palette | `daemon` | `WORKS_AS_IS` | none | duned/src/bridge_routes.rs (bot-icons); duned/src/bot_avatar.rs; Sources/DuneUI/BotIconGallery.swift; Apps/DuneMobile/Views/BotIconPicker.swift |
-| `bot-list` | Bot list with each bot's newest line, unread dot and counts | `daemon` | `NEEDS_DAEMON_WORK` | read previews and unread from a transcript store duned owns, not the engine's state.db | duned/src/previews.rs; duned/src/bridge_routes.rs; Apps/DuneMobile/Views/BotListScreen.swift; Apps/DuneMac/Sidebar/SidebarBotList.swift |
-| `bot-persona` | A bot's soul / persona text | `engine` | `NEEDS_HARNESS_ADAPTER` | no driver advertises sessionCapabilities.systemPrompt, so the persona is prepended to every prompt | duned/src/bridge_routes.rs (put_defaults_soul); duned/src/harness/binding.rs; docs/HARNESS.md; Sources/DuneUI/BotSettingsPanes.swift |
+| `bot-list` | Bot list with each bot's newest line, unread dot and counts | `daemon` | `WORKS_AS_IS` | none | duned/src/previews.rs (build — the harness branch); duned/src/store.rs (harness_preview, harness_unread); Apps/DuneMobile/Views/BotListScreen.swift; Apps/DuneMac/Sidebar/SidebarBotList.swift |
+| `bot-persona` | A bot's soul / persona text | `app` | `NEEDS_APP_WORK` | the persona is a field in the bot's binding.json and the turn prepends it (or sends systemPrompt when the driver advertised one); the apps' editor still writes the engine's soul through profiles.configure | duned/src/harness/binding.rs (persona); duned/src/harness_turn.rs (persona prepended, context injected); duned/src/bridge_routes.rs (put_defaults_soul); Sources/DuneUI/BotSettingsPanes.swift |
 | `bot-search` | Filter the roster from the sidebar | `app` | `WORKS_AS_IS` | none | Sources/DuneAppKit/SidebarSearch.swift; Sources/DuneKit/BotSearch.swift; Apps/DuneMac/Views/MacSidebarSearchField.swift |
 | `bot-sessions-sheet` | A bot's conversation list: switch, archive, close | `engine` | `NEEDS_DAEMON_WORK` | duned owns the session index and its archive flag instead of translating session.list/archive | Apps/DuneMobile/Views/BotSessionsSheet.swift; Apps/DuneMac/Sidebar/BotSessionsSheet.swift; duned/src/bot_sessions.rs |
 | `bot-settings` | Per-bot settings panes (identity, model, tools, computer, pet) | `daemon` | `NEEDS_DAEMON_WORK` | re-point the panes from profiles.configure/describe at the binding file and duned's own records | Sources/DuneUI/BotSettingsPanes.swift; Apps/DuneMac/Views/MacBotSettingsSheet.swift; Apps/DuneMobile/Views/BotSettingsDoor.swift; duned/src/bridge_routes.rs |
@@ -78,19 +80,19 @@ One conversation: how a turn arrives, how it is drawn, and how it is kept.
 |---|---|---|---|---|---|
 | `chat-endless` | Endless conversation: one chat per bot that rolls instead of overflowing | `daemon` | `NEEDS_DAEMON_WORK` | keep the stored pointer, but mint and retire sessions in duned; session.create/archive no longer exist | Sources/DuneKit/EndlessSessionPointer.swift; duned/src/bot_sessions.rs; docs/ENDLESS-CHAT.md; Sources/DuneAppKit/AppModel.swift |
 | `chat-image-viewer` | Paged image viewer with zoom | `app` | `WORKS_AS_IS` | none | Sources/DuneUI/ImageViewer.swift; Sources/DuneUI/AttachmentPictureThumbnail.swift |
-| `chat-interrupt` | Stop a turn that is running | `engine` | `NEEDS_HARNESS_ADAPTER` | session/cancel is ACP's own verb and every driver claims it; map it to prompt.cancel's UX | duned/src/harness/acp.rs; duned/src/harness/drivers.rs (session_cancel); Sources/DuneAppKit/AppModel.swift (interrupt) |
+| `chat-interrupt` | Stop a turn that is running | `app` | `NEEDS_APP_WORK` | the daemon's POST /v1/bots/{bot}/messages/{turn_id}/cancel ships — ACP session/cancel, then SIGTERM and SIGKILL after the grace; the apps' stop button still calls session.interrupt on the relay, so it never reaches a harness turn | duned/src/harness_turn.rs (cancel_turn); duned/src/harness/mod.rs (session/cancel, CANCEL_GRACE, kill ladder); Sources/DuneAppKit/AppModel.swift (interrupt); Sources/DuneKit/GatewayClientActor.swift (session.interrupt) |
 | `chat-message-actions` | Copy, edit-and-resend, delete a message | `daemon` | `NEEDS_DAEMON_WORK` | the soft-retire writes engine columns (active/compacted); it becomes a write to duned's own rows | duned/src/messages.rs; Sources/DuneKit/MessageRetire.swift; Sources/DuneUI/MessageMenuRow.swift |
-| `chat-paging` | Older history pages in a very long conversation | `daemon` | `NEEDS_DAEMON_WORK` | page out of duned's own store; the relay's rewrite of session.resume has nothing to rewrite | duned/src/history.rs; Sources/DuneKit/TranscriptPaging.swift; Sources/DuneUI/EarlierHistoryRow.swift |
+| `chat-paging` | Older history pages in a very long conversation | `app` | `NEEDS_APP_WORK` | GET /v1/bots/{bot}/messages?before=&limit= pages duned's own rows and returns a cursor (the web app already walks it with ?before=); the apps' earlier-history row still pages session.resume, so nothing on that path asks the new route | duned/src/harness_turn.rs (get_messages, PageQuery); duned/src/store.rs (harness_page, Page); duned/src/web/mod.rs (conversation `?before=`); Sources/DuneUI/EarlierHistoryRow.swift |
 | `chat-reactions` | One emoji per message, agreed by every device | `daemon` | `WORKS_AS_IS` | none | duned/src/reactions.rs; Sources/DuneKit/Reactions.swift; Sources/DuneUI/QuickReactionRow.swift |
 | `chat-render` | Markdown, tables, code with syntax colour, diffs, very long messages | `app` | `WORKS_AS_IS` | none | Sources/DuneRender/*.swift; Sources/DuneUI/LongMessageBody.swift; Apps/DuneMac/Conversation/MacBlockView.swift; Apps/DuneMac/Conversation/MacCodePalette.swift |
 | `chat-search` | Search across every bot's messages | `daemon` | `NEEDS_DAEMON_WORK` | query duned's own store; search.rs today opens each profile's engine state.db read-only | duned/src/search.rs; Sources/DuneKit/ConversationSearch.swift; Sources/DuneKit/TranscriptSearchState.swift |
-| `chat-session-verbs` | /compress, /branch, /undo, /context as composer commands | `engine` | `AT_RISK` | these are engine session surgery; ACP exposes no compress, branch, undo or usage call **Mitigation:** drop from the catalogue or forward as text for a harness that honours it; compaction becomes the harness's own policy, so /compress at best reports what it did | Sources/DuneUI/DuneCommandCatalogue.swift; Sources/DuneAppKit/AppModel.swift; duned/src/relay.rs CLIENT_METHODS |
-| `chat-steer` | Send while the bot is busy — steer, queue or redirect the running turn | `engine` | `AT_RISK` | ACP v1 has no mid-turn injection: a prompt is one frame and the turn ends on its own **Mitigation:** queue in duned and submit as the next prompt (loses steer/redirect); per-driver, since a harness that offers a queue is the only real fix | Sources/DuneUI/Composer.swift; Sources/DuneAppKit/AppModel.swift (steer); Sources/DuneKit/GatewayClientActor.swift |
-| `chat-streaming` | A reply that streams in as it is written | `engine` | `NEEDS_DAEMON_WORK` | map ACP session/update agent_message_chunk onto message.delta/message.complete and persist the result | duned/src/relay.rs; duned/src/harness/acp.rs; Sources/DuneKit/GatewayEventDecoder.swift; Sources/DuneAppKit/AppModel.swift |
-| `chat-thinking` | Thinking / reasoning deltas, folded under the reply | `engine` | `NEEDS_HARNESS_ADAPTER` | map the ACP agent_thought_chunk update kind onto reasoning.delta; no driver has been seen to send one | Sources/DuneKit/GatewayEventDecoder.swift; Sources/DuneRender/IncrementalMarkdown.swift; duned/src/harness/acp.rs |
+| `chat-session-verbs` | /compress, /branch, /undo, /context as composer commands | `engine` | `AT_RISK` | these are engine session surgery; ACP exposes no compress, branch, undo or usage call, and a harness turn is one child per prompt **Mitigation:** drop from the catalogue or forward as text for a harness that honours it; compaction becomes the harness's own policy, so /compress at best reports what it did | Sources/DuneUI/DuneCommandCatalogue.swift; Sources/DuneAppKit/AppModel.swift; duned/src/relay.rs CLIENT_METHODS; duned/src/harness/mod.rs |
+| `chat-steer` | Send while the bot is busy — steer, queue or redirect the running turn | `engine` | `AT_RISK` | ACP v1 has no mid-turn injection: a prompt is one frame and the turn ends on its own, and the harness turn route refuses a second send with 409 turn_running rather than queueing it **Mitigation:** queue in duned and submit as the next prompt — that loses steer and redirect, and today nothing is even queued (the second send is refused); steer proper needs a harness that accepts input mid-turn | Sources/DuneUI/Composer.swift; Sources/DuneAppKit/AppModel.swift (steer, submitTurn → .unknown); duned/src/harness_turn.rs (claim, turn_running); duned/src/harness/mod.rs |
+| `chat-streaming` | A reply that streams in as it is written | `daemon` | `WORKS_AS_IS` | none | duned/src/harness_turn.rs (post_message, events — one turn per bot, message.delta); duned/src/harness/mod.rs (run_turn_with); Sources/DuneKit/BotEventsClient.swift; Sources/DuneAppKit/AppModel.swift (submitTurn, observeHarnessEvents) |
+| `chat-thinking` | Thinking / reasoning deltas, folded under the reply | `engine` | `NEEDS_HARNESS_ADAPTER` | no driver has been seen to send an agent_thought_chunk; when one does, the turn puts its text on the update event and harness_turn publishes that as message.delta — so reasoning would land in the reply rather than a folded reasoning.delta | duned/src/harness/mod.rs (the update event carries update.text() for any text chunk); duned/src/harness_turn.rs (kind is only consulted for tool_call*); duned/src/harness/acp.rs; Sources/DuneKit/GatewayEventDecoder.swift |
 | `chat-todo-strip` | The agent's task checklist, pinned above the composer | `engine` | `NEEDS_HARNESS_ADAPTER` | TodoBoard parses a {todos:[…]} tool payload; opencode's todo tool must be mapped to that exact shape | Sources/DuneUI/TaskChecklistView.swift; Sources/DuneKit/TodoBoard.swift; duned/src/harness/mcp_host.rs (tool list) |
-| `chat-tool-cards` | Tool call cards, grouped into one collapsible run | `engine` | `NEEDS_DAEMON_WORK` | emit tool.start/progress/complete from ACP tool_call and tool_call_update updates | Sources/DuneUI/ToolCard.swift; Sources/DuneUI/ToolRunGroup.swift; Sources/DuneRender/ToolOutputVirtualizer.swift; docs/HARNESS.md |
-| `chat-transcript-store` | The transcript itself: kept, reopened and shared by both apps | `engine` | `NEEDS_DAEMON_WORK` | the single largest build: duned must own a transcript store — today eight modules read the engine's state.db | duned/src/history.rs; duned/src/previews.rs; duned/src/search.rs; duned/src/messages.rs; duned/src/push.rs; duned/src/cards.rs |
+| `chat-tool-cards` | Tool call cards, grouped into one collapsible run | `daemon` | `WORKS_AS_IS` | none | duned/src/harness_turn.rs (tool.update from every tool_call* update); duned/src/harness/mod.rs (update events); Sources/DuneKit/BotEventsClient.swift (BotEventDecoder — tool.update → .tool); Sources/DuneUI/ToolCard.swift; Sources/DuneUI/ToolRunGroup.swift |
+| `chat-transcript-store` | The transcript itself: kept, reopened and shared by both apps | `app` | `NEEDS_APP_WORK` | duned's own harness_messages table stores a harness bot's turns and GET /v1/bots/{bot}/messages serves them paged; the apps still reopen a conversation with session.resume, so a harness bot's history never reaches them | duned/src/store.rs (harness_messages, append_harness_message, harness_page); duned/src/harness_turn.rs (get_messages); Apps/DuneAppKit/AppModel.swift |
 
 ## Composer & input
 
@@ -98,7 +100,7 @@ The box you type in and the things bolted to it.
 
 | ID | Feature | Owner today | Status | Work required | File evidence |
 |---|---|---|---|---|---|
-| `comp-attachments` | Attach pictures and files from the composer | `daemon` | `NEEDS_DAEMON_WORK` | duned stores the bytes already; the turn must carry the reference instead of file.attach/image.attach_bytes | Apps/DuneMobile/Views/AttachmentPicker.swift; Apps/DuneMac/Conversation/MacAttachmentMenu.swift; Sources/DuneKit/MessageAttachments.swift; duned/src/routes.rs (upload_attachment) |
+| `comp-attachments` | Attach pictures and files from the composer | `app` | `NEEDS_APP_WORK` | POST /v1/attachments stores the bytes and the turn already turns an @image:/@file: line in the prompt into an ACP content block (or an honest text notice); the composer still calls file.attach/image.attach_bytes on the relay, so a harness bot receives nothing | duned/src/routes.rs (upload_attachment, download_attachment, delete_attachment); duned/src/harness/images.rs; Sources/DuneAppKit/AppModel.swift (attach, outgoing with refs); Sources/DuneKit/GatewayClientActor.swift (file.attach, image.attach_bytes) |
 | `comp-model-pill` | The model pill: provider/model, and the picker behind it | `engine` | `NEEDS_DAEMON_WORK` | duned already reads model.options; the pick must write the binding's model into the driver's config file | Sources/DuneUI/ComposerModelPill.swift; duned/src/providers.rs; duned/src/harness/binding.rs; Apps/DuneMac/Views/MacModelSheet.swift |
 | `comp-prefs` | Composer preferences and drafts, per device | `app` | `WORKS_AS_IS` | none | Sources/DuneUI/ComposerPreferences.swift; Sources/DuneKit/SentAttachment.swift; Sources/DuneKit/CanonicalBotChat.swift |
 | `comp-session-row` | The session row: which conversation, which model, how full | `app` | `WORKS_AS_IS` | none | Sources/DuneUI/ComposerSessionRow.swift; Sources/DuneUI/StatusChip.swift; Sources/DuneUI/TokenCount.swift |
@@ -115,7 +117,7 @@ Bytes in and bytes out of a turn.
 | `att-office` | Excel, Word and PDF: text extracted on the host and sent with the turn | `daemon` | `WORKS_AS_IS` | none | duned/src/office.rs; duned/src/bot_message.rs (documents on a delivery); Apps/DuneMac/Conversation/MacAttachmentQuickLook.swift |
 | `att-thumbnails` | Thumbnails and full-size pictures in a transcript, cached on the device | `daemon` | `WORKS_AS_IS` | none | duned/src/parity_gaps.rs (attachment_file); duned/src/attachment_refs.rs; Sources/DuneKit/AttachmentImageStore.swift; Apps/DuneMobile/Views/AttachmentThumbnail.swift |
 | `att-upload` | Upload a file to the host (25 MiB, raw body) | `daemon` | `WORKS_AS_IS` | none | duned/src/routes.rs (upload_attachment, download_attachment, delete_attachment); duned/src/attachments.rs |
-| `att-vision` | A picture the model can actually see | `daemon` | `WORKS_AS_IS` | none | duned/src/harness/images.rs; duned/src/harness/mod.rs (the attachments event); duned/src/harness/mcp_host.rs (fs_read bytes/base64); duned/tests/fixtures/fake_acp.py; docs/HARNESS.md (Images the model can see) |
+| `att-vision` | A picture the model can actually see | `daemon` | `WORKS_AS_IS` | none | duned/src/harness/images.rs (route: image_blocks or text_fallback, with the reason); duned/src/harness/mod.rs (the attachments event); duned/src/harness/mcp_host.rs (fs_read bytes/base64); duned/tests/fixtures/fake_acp.py; docs/HARNESS.md (Images the model can see) |
 
 ## Cards & rich surfaces
 
@@ -134,13 +136,13 @@ Every place a turn stops and needs the owner.
 
 | ID | Feature | Owner today | Status | Work required | File evidence |
 |---|---|---|---|---|---|
-| `dec-approvals` | The approvals inbox and the dangerous-command card | `engine` | `NEEDS_HARNESS_ADAPTER` | opencode asks session/request_permission (omp does not); the gateway must surface it as an approval the app answers | Apps/DuneMac/Conversation/ApprovalInbox.swift; Apps/DuneMac/Conversation/ApprovalRequestView.swift; Apps/DuneMobile/Views/MobileApproval.swift; duned/src/harness/acp.rs |
-| `dec-clarify` | A clarify card: the bot asks a question with options and waits | `engine` | `AT_RISK` | ACP has no question/answer request; a harness agent that needs an answer just ends its turn **Mitigation:** a duned MCP host tool (ask_owner) that posts the same server request and blocks on the answer — the app UI is unchanged, the agent must be told to call it | Apps/DuneMac/Views/MacClarifyCard.swift; Sources/DuneKit/GatewayClientActor.swift (clarify.respond); Sources/DuneAppKit/AppModel.swift |
+| `dec-approvals` | The approvals inbox and the dangerous-command card | `daemon` | `WORKS_AS_IS` | none | duned/src/harness/owner.rs (ask_permission, OwnerApprover, allow-once/always/deny); duned/src/harness/acp.rs (PermissionRequest); duned/src/harness_turn.rs (attach_owner_stream, answer_request); Apps/DuneMac/Conversation/ApprovalInbox.swift; Apps/DuneMobile/Views/MobileApproval.swift; docs/HARNESS.md (driver table: omp asks nothing) |
+| `dec-clarify` | A clarify card: the bot asks a question with options and waits | `daemon` | `WORKS_AS_IS` | none | duned/src/harness/owner.rs (ask — the blocking wait, the timeout, request.cancel); duned/src/harness/mcp_host.rs (ask_owner, kind `clarify`); duned/src/harness_turn.rs (server_request / request.cancel); Apps/DuneMac/Views/MacClarifyCard.swift; duned/src/web/mod.rs (cards_page) |
 | `dec-cred-cards` | Login cards: the bot asks, the owner answers, the bot consumes — once | `daemon` | `WORKS_AS_IS` | none | duned/src/credentials.rs; duned/src/secrets.rs; Apps/DuneMac/Credentials/CredentialCards.swift; Apps/DuneMobile/Views/MobileCredentialCard.swift |
-| `dec-secret` | A secret request: the owner pastes a key the bot needs | `engine` | `AT_RISK` | the request is an engine server request; nothing in ACP carries it **Mitigation:** reuse the credential cards duned already owns (request → answer → consume once) and expose them as an MCP tool | Apps/DuneMac/Conversation/ApprovalRequestView.swift; Sources/DuneKit/VaultItems.swift; duned/src/credentials.rs (the parallel card system) |
-| `dec-sudo` | A sudo prompt for a command that needs root | `engine` | `AT_RISK` | no harness knows about sudo on this host; the shell tool it runs is unprivileged **Mitigation:** drop to a documented 'run it in a terminal' path, or add a duned MCP tool that runs one argv under a fixed sudoers rule and reports its exit | Sources/DuneUI/ApprovalCard.swift; Apps/DuneMac/Support/ServerRequestPresentation.swift; duned/src/harness/mcp_host.rs (shell_exec) |
-| `dec-terminal` | Terminal read-back: the live tail of a command on the owner's screen | `engine` | `AT_RISK` | terminal.read is an engine request carrying engine-owned PTY state **Mitigation:** the tool card already renders stdout/stderr from shell_exec; keep that and retire the live tail | Apps/DuneMobile/Views/MobileApproval.swift (terminal.read); Sources/DuneKit/GatewayClientActor.swift |
-| `dec-vault-code` | A vault code card: one-time code entry for a stored login | `engine` | `AT_RISK` | engine server request; no harness equivalent **Mitigation:** fold into the credential-card mechanism (a card with a single `code` field), which duned already owns end to end | Sources/DuneKit/GatewayClientActor.swift (vault.code); duned/src/vault.rs; duned/src/secrets.rs |
+| `dec-secret` | A secret request: the owner pastes a key the bot needs | `daemon` | `WORKS_AS_IS` | none | duned/src/harness/owner.rs (secret_result, OwnerGrant — Debug redacts, the value never rides a result); duned/src/harness/mcp_host.rs (ask_owner kind `secret`, use_secret, DUNE_OWNER_SECRET); duned/src/web/mod.rs (masked field); Apps/DuneMac/Conversation/ApprovalRequestView.swift |
+| `dec-sudo` | A sudo prompt for a command that needs root | `daemon` | `WORKS_AS_IS` | none | duned/src/harness/owner.rs (kind `sudo`, the `password` field); duned/src/harness/mcp_host.rs (use_secret runs one argv with the value in its environment, never in argv); docs/HARNESS.md (the secret rule) |
+| `dec-terminal` | Terminal read-back: the live tail of a command on the owner's screen | `engine` | `AT_RISK` | there is no PTY behind a harness turn: the engine streamed a live tail, while ask_owner kind `terminal.read` can only ask the owner to read their own screen and answer **Mitigation:** keep the two replacements that do work — the tool card's tool.update output for shell_exec, and the terminal.read card for the question what does your screen say — and say the live tail itself is retired | duned/src/harness/mcp_host.rs (kind `terminal.read`); duned/src/harness/owner.rs; Apps/DuneMobile/Views/MobileApproval.swift (terminal.read); Sources/DuneUI/ToolCard.swift (shell_exec output) |
+| `dec-vault-code` | A vault code card: one-time code entry for a stored login | `daemon` | `WORKS_AS_IS` | none | duned/src/harness/owner.rs (kind `vault.code`, the `code` field becomes the grant); duned/src/harness/mcp_host.rs (use_secret spends it once); duned/src/vault.rs; duned/src/secrets.rs; Apps/DuneMac/Conversation/ApprovalRequestView.swift |
 
 ## Work surfaces
 
@@ -169,7 +171,7 @@ Speech, the shared screen, the owner's Mac, the browser, banners.
 | `host-notify-local` | A banner and a badge while the app is open | `app` | `WORKS_AS_IS` | none | Sources/DuneAppKit/ReplyNotifications.swift; Apps/DuneMac/Support/ReplyNotifier.swift; Apps/DuneMobile/App/ReplyNotifications.swift |
 | `host-notify-push` | A push banner when the app is closed (the Bark relay) | `daemon` | `NEEDS_DAEMON_WORK` | the watcher polls each profile's engine state.db on a ~10 s timer; it must poll duned's own store | duned/src/push.rs; Sources/DuneUI/PushRelaySettings.swift; Apps/DuneMobile/Views/SettingsScreen.swift |
 | `host-screenshot` | A picture of the shared screen inside the chat and the bot's own view | `engine` | `NEEDS_HOST_CAPABILITY` | display.thumbnail is the engine's; a harness agent also needs a computer_use/screenshot MCP tool to see anything at all | duned/src/display.rs (thumbnail); Apps/DuneMac/LocalComputer/ComputerObserver.swift; Sources/DuneKit/BotComputerViewer.swift |
-| `host-shell-fs` | Shell and file access for the agent on the host | `host` | `NEEDS_HARNESS_ADAPTER` | the harness brings its own tools; duned's five MCP tools overlap them, and only these are confined to the bot's workspace | duned/src/harness/mcp_host.rs (host_time, fs_list, fs_read, shell_exec, bot_state); docs/HARNESS.md |
+| `host-shell-fs` | Shell and file access for the agent on the host | `host` | `NEEDS_HARNESS_ADAPTER` | the harness brings its own tools; duned's seven MCP tools overlap them, and only these are confined to the bot's workspace and bounded by the turn's token | duned/src/harness/mcp_host.rs (host_time, fs_list, fs_read, shell_exec, bot_state, ask_owner, use_secret); docs/HARNESS.md |
 | `host-voice-loop` | Hands-free mode: VAD, endpointing, barge-in, stop phrase, spoken replies | `app` | `WORKS_AS_IS` | none | Sources/DuneVoice/VoiceLoopController.swift; Sources/DuneVoice/VoiceVAD.swift; Sources/DuneVoice/VoiceLoopStatusBar.swift; Apps/DuneMac/Conversation/MacVoiceController.swift |
 | `host-voice-stt` | Voice dictation: speech to text, per request | `daemon` | `WORKS_AS_IS` | none | duned/src/voice.rs (transcribe, Groq whisper-large-v3); Apps/DuneMobile/Networking/VoiceService.swift; Apps/DuneMobile/Views/VoiceController.swift |
 | `host-voice-tts` | Read a reply aloud | `daemon` | `WORKS_AS_IS` | none | duned/src/voice.rs (synthesize, ElevenLabs); Apps/DuneMac/Support/SpeechReader.swift |
@@ -212,32 +214,45 @@ How full the window is, and what the session is doing with it.
 |---|---|---|---|---|---|
 | `work-usage` | The context gauge: 540k/1M tokens, and /context's breakdown | `engine` | `AT_RISK` | ACP reports no token usage; the number in the pill comes from the engine's session.usage **Mitigation:** show the model alone (the pill already does before the first turn) and count what duned can see — prompt bytes and turns — labelled as an estimate, never as a context window | Sources/DuneUI/ComposerModelPill.swift; Sources/DuneUI/TokenCount.swift; Sources/DuneKit/TranscriptBuildMeter.swift |
 
+## Web app
+
+The browser client duned serves at `/app`: the surfaces it has, and the ones it does not.
+
+| ID | Feature | Owner today | Status | Work required | File evidence |
+|---|---|---|---|---|---|
+| `web-approvals` | An approval or owner question as a real form the turn waits on | `app` | `WORKS_AS_IS` | none | duned/src/web/mod.rs (approval_form, approval_answer); duned/src/web/turn.rs (Approvals as the turn's Approver, answer_text); duned/src/harness/owner.rs (one OwnerHub, one timeout) |
+| `web-attachments` | Upload, list and download a bot's files from the browser (25 MB) | `app` | `WORKS_AS_IS` | none | duned/src/web/mod.rs (attachments_page, upload_attachment, download_attachment); duned/src/web/store.rs (Shelf, safe_name) |
+| `web-bots` | The bot list, and one conversation page per bot | `app` | `WORKS_AS_IS` | none | duned/src/web/mod.rs (bots, bot_list, conversation); duned/src/harness/binding.rs (bound_bots) |
+| `web-cards` | Secure entry from the browser: credential and clarify cards | `app` | `WORKS_AS_IS` | none | duned/src/web/mod.rs (cards_page, card_markup, card_answer, card_cancel, field_is_masked); duned/src/credentials.rs; duned/src/secrets.rs |
+| `web-chat` | Send from the page and watch the reply stream in | `app` | `WORKS_AS_IS` | none | duned/src/web/mod.rs (send, events — SSE, whole turn replayed from n=1); duned/src/web/turn.rs (run: one harness turn per bot, owner hub attached); duned/src/web/assets.rs (the EventSource script) |
+| `web-computer` | The bot's computer: live screen, observe and take-over, in the browser | `app` | `NEEDS_APP_WORK` | the display routes and the RFB socket exist on the daemon (/v1/display/status, /start, /stop, /thumbnail, /v1/display/ws); the web app draws no viewer and has no observe/take-over switch | duned/src/display.rs (status, start, stop, thumbnail, /v1/display/ws); duned/src/main.rs (the routes); duned/src/web/mod.rs (no display route); Sources/DuneUI/BotComputerPane.swift |
+| `web-live-activity` | A turn on the lock screen and in the Dynamic Island | `app` | `NEEDS_APP_WORK` | a browser tab has no Live Activity and no Dynamic Island; the nearest equivalent is a title-bar count, which the page does not set either | Apps/DuneLiveActivity/DuneTurnLiveActivity.swift; Apps/DuneMobile/Views/LiveActivityCoordinator.swift; duned/src/web/assets.rs (no document.title update) |
+| `web-paging` | Older pages of a long conversation in the browser | `app` | `WORKS_AS_IS` | none | duned/src/web/mod.rs (conversation, `?before=`); duned/src/web/store.rs (page, Page — dense seq, backwards walk) |
+| `web-pets` | The desktop pet on the browser's own wallpaper | `app` | `NEEDS_APP_WORK` | a pet is a macOS panel and an iOS widget; the page has no pet, no balloon and no badge — the bot list's live marker is the only activity a browser sees | Apps/DuneMac/Pets/DesktopPetController.swift; duned/src/web/mod.rs (bot_list `live` only); docs/PETS.md |
+| `web-push` | A notification while the tab is closed, and an unread marker | `daemon` | `NEEDS_DAEMON_WORK` | the watcher pushes to Bark and still polls each profile's engine state.db; a closed tab learns nothing — the browser needs a Web Push subscription the daemon can send to, and a store the watcher can read | duned/src/push.rs (spawn_watcher, state.db); duned/src/web/mod.rs (no service worker, no unread state); duned/src/store.rs (harness_unread exists, unused by push) |
+| `web-routines` | Routines: see, pause, resume and edit a bot's scheduled prompts | `daemon` | `NEEDS_DAEMON_WORK` | no routine store of duned's own exists yet (rows `work-routines`); the web app has no routines surface at all, so a browser user cannot see or edit a schedule | duned/src/routines.rs (cron.manage passthrough); duned/src/web/mod.rs (no routines page); Sources/DuneUI/BotRoutinesSheet.swift |
+| `web-shortcuts` | Keyboard shortcuts beyond Enter-to-send | `app` | `NEEDS_APP_WORK` | the page listens for one key: Enter sends, Shift+Enter is a newline (and IME composing is respected); there is no command palette, no reply jump and no re-recordable table | duned/src/web/assets.rs (the single keydown listener); Sources/DuneKit/ShortcutRegistry.swift; Apps/DuneMac/Palette/CommandPaletteView.swift |
+| `web-signin` | Sign in from a browser: pairing code, a ?code= link, a paired device, or the host token | `app` | `WORKS_AS_IS` | none | duned/src/web/mod.rs (login_page, login, claim, verify_device); duned/src/pairing.rs (the same store POST /v1/pair/claim redeems); duned/src/local_token.rs |
+| `web-thumbnails` | Pictures drawn inline in the browser, with a cached thumbnail | `app` | `NEEDS_APP_WORK` | the shelf lists name, MIME, size, date and a download link; a picture is never drawn and there is no device cache, so every look is a full download | duned/src/web/mod.rs (attachments_page markup — a table, no img); duned/src/web/store.rs (Shelf); Sources/DuneUI/AttachmentPictureThumbnail.swift |
+| `web-vault` | The Vault pane in the browser: list, rename, replace, delete | `app` | `NEEDS_APP_WORK` | GET/PATCH/DELETE /v1/vault exist and never return a value; the page has no vault surface, so a secret can be answered in a card but never looked at | duned/src/vault.rs (list, edit_item, delete_item); duned/src/main.rs (the routes); duned/src/web/mod.rs (no vault page); Apps/DuneMac/Credentials/VaultPane.swift |
+| `web-voice` | Dictation, hands-free mode and read-aloud in the browser | `app` | `NEEDS_APP_WORK` | duned's voice routes are ready (POST /v1/voice/transcribe, /v1/voice/synthesize); the page has no recorder, no VAD loop, no barge-in and no read-aloud, so a browser user types or nothing | duned/src/voice.rs (transcribe, synthesize); duned/src/main.rs (the two routes); duned/src/web/assets.rs (no MediaRecorder, no Audio, no speech API); Sources/DuneVoice/VoiceLoopController.swift |
+
 ## Appendix: the engine seam, in one list
 
-28 features are engine-owned today. Each rides a JSON-RPC method (or an engine→app server request) that must be re-implemented in duned, mapped onto ACP, or retired — this is the worklist a harness adapter is measured against.
+18 features are engine-owned today. Each rides a JSON-RPC method (or an engine→app server request) that must be re-implemented in duned, mapped onto ACP, or retired — this is the worklist a harness adapter is measured against.
 
 | Feature | Status | Seam |
 |---|---|---|
 | `bot-create` | `NEEDS_DAEMON_WORK` | profiles.create, profiles.list, profiles.describe |
-| `bot-persona` | `NEEDS_HARNESS_ADAPTER` | profiles.configure (soul), profiles.describe |
 | `bot-sessions-sheet` | `NEEDS_DAEMON_WORK` | session.list, session.active_list, session.archive, session.close, session.title |
-| `chat-interrupt` | `NEEDS_HARNESS_ADAPTER` | prompt.cancel, session.interrupt |
 | `chat-session-verbs` | `AT_RISK` | session.compress, session.branch, session.undo, session.usage |
 | `chat-steer` | `AT_RISK` | prompt.submit busy policy, session.steer |
-| `chat-streaming` | `NEEDS_DAEMON_WORK` | prompt.submit → message.delta / message.interim / message.complete |
 | `chat-thinking` | `NEEDS_HARNESS_ADAPTER` | reasoning.delta, thinking.delta |
 | `chat-todo-strip` | `NEEDS_HARNESS_ADAPTER` | the engine's todo_list tool, read back out of the transcript |
-| `chat-tool-cards` | `NEEDS_DAEMON_WORK` | tool.start, tool.progress, tool.complete |
-| `chat-transcript-store` | `NEEDS_DAEMON_WORK` | session.resume, session.history, session.events.since (engine's profiles/<bot>/state.db) |
 | `comp-model-pill` | `NEEDS_DAEMON_WORK` | model.options, profiles.configure (model pin) |
 | `comp-slash` | `NEEDS_DAEMON_WORK` | commands.catalog, complete.slash, complete.path |
 | `card-theme` | `AT_RISK` | engine→app request theme.pick |
-| `dec-approvals` | `NEEDS_HARNESS_ADAPTER` | engine→app request approval; app→engine approval.respond |
-| `dec-clarify` | `AT_RISK` | engine→app request clarify; app→engine clarify.respond |
-| `dec-secret` | `AT_RISK` | engine→app request secret |
-| `dec-sudo` | `AT_RISK` | engine→app request sudo |
 | `dec-terminal` | `AT_RISK` | engine→app request terminal.read |
-| `dec-vault-code` | `AT_RISK` | engine→app request vault.code |
 | `work-mcp` | `NEEDS_DAEMON_WORK` | profiles.describe (mcp_servers[]), profiles.configure |
 | `work-routines` | `NEEDS_DAEMON_WORK` | cron.manage (list / add / pause / resume / remove) |
 | `work-skills` | `NEEDS_HARNESS_ADAPTER` | skills.manage (list/search), profiles.describe (skills[]), profiles.configure |
@@ -249,21 +264,21 @@ How full the window is, and what the session is doing with it.
 
 ## Appendix: everything at risk, with the only way it survives
 
-11 features cannot be provided by ACP v1 as it stands. Each names the mitigation that would keep it — or the sentence to tell the owner if it goes.
+7 features cannot be provided by ACP v1 as it stands. Each names the mitigation that would keep it — or the sentence to tell the owner if it goes.
 
 ### `chat-session-verbs` — /compress, /branch, /undo, /context as composer commands
 
-- **Why:** these are engine session surgery; ACP exposes no compress, branch, undo or usage call
+- **Why:** these are engine session surgery; ACP exposes no compress, branch, undo or usage call, and a harness turn is one child per prompt
 - **Seam:** session.compress, session.branch, session.undo, session.usage
 - **Mitigation:** drop from the catalogue or forward as text for a harness that honours it; compaction becomes the harness's own policy, so /compress at best reports what it did
-- **Evidence:** Sources/DuneUI/DuneCommandCatalogue.swift; Sources/DuneAppKit/AppModel.swift; duned/src/relay.rs CLIENT_METHODS
+- **Evidence:** Sources/DuneUI/DuneCommandCatalogue.swift; Sources/DuneAppKit/AppModel.swift; duned/src/relay.rs CLIENT_METHODS; duned/src/harness/mod.rs
 
 ### `chat-steer` — Send while the bot is busy — steer, queue or redirect the running turn
 
-- **Why:** ACP v1 has no mid-turn injection: a prompt is one frame and the turn ends on its own
+- **Why:** ACP v1 has no mid-turn injection: a prompt is one frame and the turn ends on its own, and the harness turn route refuses a second send with 409 turn_running rather than queueing it
 - **Seam:** prompt.submit busy policy, session.steer
-- **Mitigation:** queue in duned and submit as the next prompt (loses steer/redirect); per-driver, since a harness that offers a queue is the only real fix
-- **Evidence:** Sources/DuneUI/Composer.swift; Sources/DuneAppKit/AppModel.swift (steer); Sources/DuneKit/GatewayClientActor.swift
+- **Mitigation:** queue in duned and submit as the next prompt — that loses steer and redirect, and today nothing is even queued (the second send is refused); steer proper needs a harness that accepts input mid-turn
+- **Evidence:** Sources/DuneUI/Composer.swift; Sources/DuneAppKit/AppModel.swift (steer, submitTurn → .unknown); duned/src/harness_turn.rs (claim, turn_running); duned/src/harness/mod.rs
 
 ### `card-theme` — A theme card the agent can push at the app (theme.pick)
 
@@ -272,40 +287,12 @@ How full the window is, and what the session is doing with it.
 - **Mitigation:** duned can emit the same server request itself on a bot's first turn (it already holds every app socket); the card and the handler keep working unchanged
 - **Evidence:** Apps/DuneMac/Conversation/ApprovalRequestView.swift (theme.pick); duned/src/relay.rs (server_request_allowed); Sources/DuneUI/ThemePicker.swift
 
-### `dec-clarify` — A clarify card: the bot asks a question with options and waits
-
-- **Why:** ACP has no question/answer request; a harness agent that needs an answer just ends its turn
-- **Seam:** engine→app request clarify; app→engine clarify.respond
-- **Mitigation:** a duned MCP host tool (ask_owner) that posts the same server request and blocks on the answer — the app UI is unchanged, the agent must be told to call it
-- **Evidence:** Apps/DuneMac/Views/MacClarifyCard.swift; Sources/DuneKit/GatewayClientActor.swift (clarify.respond); Sources/DuneAppKit/AppModel.swift
-
-### `dec-secret` — A secret request: the owner pastes a key the bot needs
-
-- **Why:** the request is an engine server request; nothing in ACP carries it
-- **Seam:** engine→app request secret
-- **Mitigation:** reuse the credential cards duned already owns (request → answer → consume once) and expose them as an MCP tool
-- **Evidence:** Apps/DuneMac/Conversation/ApprovalRequestView.swift; Sources/DuneKit/VaultItems.swift; duned/src/credentials.rs (the parallel card system)
-
-### `dec-sudo` — A sudo prompt for a command that needs root
-
-- **Why:** no harness knows about sudo on this host; the shell tool it runs is unprivileged
-- **Seam:** engine→app request sudo
-- **Mitigation:** drop to a documented 'run it in a terminal' path, or add a duned MCP tool that runs one argv under a fixed sudoers rule and reports its exit
-- **Evidence:** Sources/DuneUI/ApprovalCard.swift; Apps/DuneMac/Support/ServerRequestPresentation.swift; duned/src/harness/mcp_host.rs (shell_exec)
-
 ### `dec-terminal` — Terminal read-back: the live tail of a command on the owner's screen
 
-- **Why:** terminal.read is an engine request carrying engine-owned PTY state
+- **Why:** there is no PTY behind a harness turn: the engine streamed a live tail, while ask_owner kind `terminal.read` can only ask the owner to read their own screen and answer
 - **Seam:** engine→app request terminal.read
-- **Mitigation:** the tool card already renders stdout/stderr from shell_exec; keep that and retire the live tail
-- **Evidence:** Apps/DuneMobile/Views/MobileApproval.swift (terminal.read); Sources/DuneKit/GatewayClientActor.swift
-
-### `dec-vault-code` — A vault code card: one-time code entry for a stored login
-
-- **Why:** engine server request; no harness equivalent
-- **Seam:** engine→app request vault.code
-- **Mitigation:** fold into the credential-card mechanism (a card with a single `code` field), which duned already owns end to end
-- **Evidence:** Sources/DuneKit/GatewayClientActor.swift (vault.code); duned/src/vault.rs; duned/src/secrets.rs
+- **Mitigation:** keep the two replacements that do work — the tool card's tool.update output for shell_exec, and the terminal.read card for the question what does your screen say — and say the live tail itself is retired
+- **Evidence:** duned/src/harness/mcp_host.rs (kind `terminal.read`); duned/src/harness/owner.rs; Apps/DuneMobile/Views/MobileApproval.swift (terminal.read); Sources/DuneUI/ToolCard.swift (shell_exec output)
 
 ### `work-subagents` — Subagents: /review, and the agents list
 

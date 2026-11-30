@@ -5,6 +5,7 @@
   "generated_from": "the FEATURES list in that file — edit the list, not this document",
   "statuses": [
     "WORKS_AS_IS",
+    "NEEDS_APP_WORK",
     "NEEDS_DAEMON_WORK",
     "NEEDS_HARNESS_ADAPTER",
     "NEEDS_HOST_CAPABILITY",
@@ -13,6 +14,7 @@
   ],
   "status_meaning": {
     "WORKS_AS_IS": "nothing to build; the app and duned already do this and neither depends on the engine",
+    "NEEDS_APP_WORK": "the host side is done — a client surface must call it (the Swift apps still take the relay, or a browser page is missing)",
     "NEEDS_DAEMON_WORK": "duned must gain, lose or rewrite code before this survives",
     "NEEDS_HARNESS_ADAPTER": "the ACP gateway must negotiate, map or supply something per driver",
     "NEEDS_HOST_CAPABILITY": "a machine capability must be exposed to the harness (MCP tool, OS service)",
@@ -27,7 +29,7 @@
     "host"
   ],
   "owner_meaning": {
-    "app": "app-only — Swift, no host code involved",
+    "app": "a client surface only — the Swift apps, or the browser app duned serves at `/app`",
     "daemon": "duned owns it (Rust, SQLite, files, or a translator route)",
     "engine": "the agent engine owns it — the seam is a JSON-RPC method over /v1/ws",
     "harness": "would come from OpenCode/omp itself",
@@ -81,17 +83,22 @@
     {
       "name": "Usage & context",
       "summary": "How full the window is, and what the session is doing with it."
+    },
+    {
+      "name": "Web app",
+      "summary": "The browser client duned serves at `/app`: the surfaces it has, and the ones it does not."
     }
   ],
   "counts": {
-    "WORKS_AS_IS": 41,
-    "NEEDS_DAEMON_WORK": 24,
-    "NEEDS_HARNESS_ADAPTER": 7,
+    "WORKS_AS_IS": 56,
+    "NEEDS_APP_WORK": 12,
+    "NEEDS_DAEMON_WORK": 20,
+    "NEEDS_HARNESS_ADAPTER": 4,
     "NEEDS_HOST_CAPABILITY": 5,
-    "AT_RISK": 11,
+    "AT_RISK": 7,
     "DROP": 0
   },
-  "total": 88,
+  "total": 104,
   "features": [
     {
       "id": "boot-gate",
@@ -268,11 +275,11 @@
       "area": "Bots & identity",
       "feature": "Bot list with each bot's newest line, unread dot and counts",
       "owner": "daemon",
-      "status": "NEEDS_DAEMON_WORK",
-      "work": "read previews and unread from a transcript store duned owns, not the engine's state.db",
+      "status": "WORKS_AS_IS",
+      "work": "none",
       "evidence": [
-        "duned/src/previews.rs",
-        "duned/src/bridge_routes.rs",
+        "duned/src/previews.rs (build — the harness branch)",
+        "duned/src/store.rs (harness_preview, harness_unread)",
         "Apps/DuneMobile/Views/BotListScreen.swift",
         "Apps/DuneMac/Sidebar/SidebarBotList.swift"
       ],
@@ -283,16 +290,16 @@
       "id": "bot-persona",
       "area": "Bots & identity",
       "feature": "A bot's soul / persona text",
-      "owner": "engine",
-      "status": "NEEDS_HARNESS_ADAPTER",
-      "work": "no driver advertises sessionCapabilities.systemPrompt, so the persona is prepended to every prompt",
+      "owner": "app",
+      "status": "NEEDS_APP_WORK",
+      "work": "the persona is a field in the bot's binding.json and the turn prepends it (or sends systemPrompt when the driver advertised one); the apps' editor still writes the engine's soul through profiles.configure",
       "evidence": [
+        "duned/src/harness/binding.rs (persona)",
+        "duned/src/harness_turn.rs (persona prepended, context injected)",
         "duned/src/bridge_routes.rs (put_defaults_soul)",
-        "duned/src/harness/binding.rs",
-        "docs/HARNESS.md",
         "Sources/DuneUI/BotSettingsPanes.swift"
       ],
-      "seam": "profiles.configure (soul), profiles.describe",
+      "seam": "",
       "mitigation": ""
     },
     {
@@ -375,15 +382,16 @@
       "id": "chat-interrupt",
       "area": "Chat, streaming & rendering",
       "feature": "Stop a turn that is running",
-      "owner": "engine",
-      "status": "NEEDS_HARNESS_ADAPTER",
-      "work": "session/cancel is ACP's own verb and every driver claims it; map it to prompt.cancel's UX",
+      "owner": "app",
+      "status": "NEEDS_APP_WORK",
+      "work": "the daemon's POST /v1/bots/{bot}/messages/{turn_id}/cancel ships — ACP session/cancel, then SIGTERM and SIGKILL after the grace; the apps' stop button still calls session.interrupt on the relay, so it never reaches a harness turn",
       "evidence": [
-        "duned/src/harness/acp.rs",
-        "duned/src/harness/drivers.rs (session_cancel)",
-        "Sources/DuneAppKit/AppModel.swift (interrupt)"
+        "duned/src/harness_turn.rs (cancel_turn)",
+        "duned/src/harness/mod.rs (session/cancel, CANCEL_GRACE, kill ladder)",
+        "Sources/DuneAppKit/AppModel.swift (interrupt)",
+        "Sources/DuneKit/GatewayClientActor.swift (session.interrupt)"
       ],
-      "seam": "prompt.cancel, session.interrupt",
+      "seam": "",
       "mitigation": ""
     },
     {
@@ -405,15 +413,16 @@
       "id": "chat-paging",
       "area": "Chat, streaming & rendering",
       "feature": "Older history pages in a very long conversation",
-      "owner": "daemon",
-      "status": "NEEDS_DAEMON_WORK",
-      "work": "page out of duned's own store; the relay's rewrite of session.resume has nothing to rewrite",
+      "owner": "app",
+      "status": "NEEDS_APP_WORK",
+      "work": "GET /v1/bots/{bot}/messages?before=&limit= pages duned's own rows and returns a cursor (the web app already walks it with ?before=); the apps' earlier-history row still pages session.resume, so nothing on that path asks the new route",
       "evidence": [
-        "duned/src/history.rs",
-        "Sources/DuneKit/TranscriptPaging.swift",
+        "duned/src/harness_turn.rs (get_messages, PageQuery)",
+        "duned/src/store.rs (harness_page, Page)",
+        "duned/src/web/mod.rs (conversation `?before=`)",
         "Sources/DuneUI/EarlierHistoryRow.swift"
       ],
-      "seam": "session.resume (result is truncated and paged by the relay)",
+      "seam": "",
       "mitigation": ""
     },
     {
@@ -468,11 +477,12 @@
       "feature": "/compress, /branch, /undo, /context as composer commands",
       "owner": "engine",
       "status": "AT_RISK",
-      "work": "these are engine session surgery; ACP exposes no compress, branch, undo or usage call",
+      "work": "these are engine session surgery; ACP exposes no compress, branch, undo or usage call, and a harness turn is one child per prompt",
       "evidence": [
         "Sources/DuneUI/DuneCommandCatalogue.swift",
         "Sources/DuneAppKit/AppModel.swift",
-        "duned/src/relay.rs CLIENT_METHODS"
+        "duned/src/relay.rs CLIENT_METHODS",
+        "duned/src/harness/mod.rs"
       ],
       "seam": "session.compress, session.branch, session.undo, session.usage",
       "mitigation": "drop from the catalogue or forward as text for a harness that honours it; compaction becomes the harness's own policy, so /compress at best reports what it did"
@@ -483,29 +493,30 @@
       "feature": "Send while the bot is busy — steer, queue or redirect the running turn",
       "owner": "engine",
       "status": "AT_RISK",
-      "work": "ACP v1 has no mid-turn injection: a prompt is one frame and the turn ends on its own",
+      "work": "ACP v1 has no mid-turn injection: a prompt is one frame and the turn ends on its own, and the harness turn route refuses a second send with 409 turn_running rather than queueing it",
       "evidence": [
         "Sources/DuneUI/Composer.swift",
-        "Sources/DuneAppKit/AppModel.swift (steer)",
-        "Sources/DuneKit/GatewayClientActor.swift"
+        "Sources/DuneAppKit/AppModel.swift (steer, submitTurn → .unknown)",
+        "duned/src/harness_turn.rs (claim, turn_running)",
+        "duned/src/harness/mod.rs"
       ],
       "seam": "prompt.submit busy policy, session.steer",
-      "mitigation": "queue in duned and submit as the next prompt (loses steer/redirect); per-driver, since a harness that offers a queue is the only real fix"
+      "mitigation": "queue in duned and submit as the next prompt — that loses steer and redirect, and today nothing is even queued (the second send is refused); steer proper needs a harness that accepts input mid-turn"
     },
     {
       "id": "chat-streaming",
       "area": "Chat, streaming & rendering",
       "feature": "A reply that streams in as it is written",
-      "owner": "engine",
-      "status": "NEEDS_DAEMON_WORK",
-      "work": "map ACP session/update agent_message_chunk onto message.delta/message.complete and persist the result",
+      "owner": "daemon",
+      "status": "WORKS_AS_IS",
+      "work": "none",
       "evidence": [
-        "duned/src/relay.rs",
-        "duned/src/harness/acp.rs",
-        "Sources/DuneKit/GatewayEventDecoder.swift",
-        "Sources/DuneAppKit/AppModel.swift"
+        "duned/src/harness_turn.rs (post_message, events — one turn per bot, message.delta)",
+        "duned/src/harness/mod.rs (run_turn_with)",
+        "Sources/DuneKit/BotEventsClient.swift",
+        "Sources/DuneAppKit/AppModel.swift (submitTurn, observeHarnessEvents)"
       ],
-      "seam": "prompt.submit → message.delta / message.interim / message.complete",
+      "seam": "",
       "mitigation": ""
     },
     {
@@ -514,11 +525,12 @@
       "feature": "Thinking / reasoning deltas, folded under the reply",
       "owner": "engine",
       "status": "NEEDS_HARNESS_ADAPTER",
-      "work": "map the ACP agent_thought_chunk update kind onto reasoning.delta; no driver has been seen to send one",
+      "work": "no driver has been seen to send an agent_thought_chunk; when one does, the turn puts its text on the update event and harness_turn publishes that as message.delta — so reasoning would land in the reply rather than a folded reasoning.delta",
       "evidence": [
-        "Sources/DuneKit/GatewayEventDecoder.swift",
-        "Sources/DuneRender/IncrementalMarkdown.swift",
-        "duned/src/harness/acp.rs"
+        "duned/src/harness/mod.rs (the update event carries update.text() for any text chunk)",
+        "duned/src/harness_turn.rs (kind is only consulted for tool_call*)",
+        "duned/src/harness/acp.rs",
+        "Sources/DuneKit/GatewayEventDecoder.swift"
       ],
       "seam": "reasoning.delta, thinking.delta",
       "mitigation": ""
@@ -542,50 +554,48 @@
       "id": "chat-tool-cards",
       "area": "Chat, streaming & rendering",
       "feature": "Tool call cards, grouped into one collapsible run",
-      "owner": "engine",
-      "status": "NEEDS_DAEMON_WORK",
-      "work": "emit tool.start/progress/complete from ACP tool_call and tool_call_update updates",
+      "owner": "daemon",
+      "status": "WORKS_AS_IS",
+      "work": "none",
       "evidence": [
+        "duned/src/harness_turn.rs (tool.update from every tool_call* update)",
+        "duned/src/harness/mod.rs (update events)",
+        "Sources/DuneKit/BotEventsClient.swift (BotEventDecoder — tool.update → .tool)",
         "Sources/DuneUI/ToolCard.swift",
-        "Sources/DuneUI/ToolRunGroup.swift",
-        "Sources/DuneRender/ToolOutputVirtualizer.swift",
-        "docs/HARNESS.md"
+        "Sources/DuneUI/ToolRunGroup.swift"
       ],
-      "seam": "tool.start, tool.progress, tool.complete",
+      "seam": "",
       "mitigation": ""
     },
     {
       "id": "chat-transcript-store",
       "area": "Chat, streaming & rendering",
       "feature": "The transcript itself: kept, reopened and shared by both apps",
-      "owner": "engine",
-      "status": "NEEDS_DAEMON_WORK",
-      "work": "the single largest build: duned must own a transcript store — today eight modules read the engine's state.db",
+      "owner": "app",
+      "status": "NEEDS_APP_WORK",
+      "work": "duned's own harness_messages table stores a harness bot's turns and GET /v1/bots/{bot}/messages serves them paged; the apps still reopen a conversation with session.resume, so a harness bot's history never reaches them",
       "evidence": [
-        "duned/src/history.rs",
-        "duned/src/previews.rs",
-        "duned/src/search.rs",
-        "duned/src/messages.rs",
-        "duned/src/push.rs",
-        "duned/src/cards.rs"
+        "duned/src/store.rs (harness_messages, append_harness_message, harness_page)",
+        "duned/src/harness_turn.rs (get_messages)",
+        "Apps/DuneAppKit/AppModel.swift"
       ],
-      "seam": "session.resume, session.history, session.events.since (engine's profiles/<bot>/state.db)",
+      "seam": "",
       "mitigation": ""
     },
     {
       "id": "comp-attachments",
       "area": "Composer & input",
       "feature": "Attach pictures and files from the composer",
-      "owner": "daemon",
-      "status": "NEEDS_DAEMON_WORK",
-      "work": "duned stores the bytes already; the turn must carry the reference instead of file.attach/image.attach_bytes",
+      "owner": "app",
+      "status": "NEEDS_APP_WORK",
+      "work": "POST /v1/attachments stores the bytes and the turn already turns an @image:/@file: line in the prompt into an ACP content block (or an honest text notice); the composer still calls file.attach/image.attach_bytes on the relay, so a harness bot receives nothing",
       "evidence": [
-        "Apps/DuneMobile/Views/AttachmentPicker.swift",
-        "Apps/DuneMac/Conversation/MacAttachmentMenu.swift",
-        "Sources/DuneKit/MessageAttachments.swift",
-        "duned/src/routes.rs (upload_attachment)"
+        "duned/src/routes.rs (upload_attachment, download_attachment, delete_attachment)",
+        "duned/src/harness/images.rs",
+        "Sources/DuneAppKit/AppModel.swift (attach, outgoing with refs)",
+        "Sources/DuneKit/GatewayClientActor.swift (file.attach, image.attach_bytes)"
       ],
-      "seam": "file.attach, image.attach_bytes",
+      "seam": "",
       "mitigation": ""
     },
     {
@@ -733,7 +743,7 @@
       "status": "WORKS_AS_IS",
       "work": "none",
       "evidence": [
-        "duned/src/harness/images.rs",
+        "duned/src/harness/images.rs (route: image_blocks or text_fallback, with the reason)",
         "duned/src/harness/mod.rs (the attachments event)",
         "duned/src/harness/mcp_host.rs (fs_read bytes/base64)",
         "duned/tests/fixtures/fake_acp.py",
@@ -808,32 +818,36 @@
       "id": "dec-approvals",
       "area": "Decisions & secure entry",
       "feature": "The approvals inbox and the dangerous-command card",
-      "owner": "engine",
-      "status": "NEEDS_HARNESS_ADAPTER",
-      "work": "opencode asks session/request_permission (omp does not); the gateway must surface it as an approval the app answers",
+      "owner": "daemon",
+      "status": "WORKS_AS_IS",
+      "work": "none",
       "evidence": [
+        "duned/src/harness/owner.rs (ask_permission, OwnerApprover, allow-once/always/deny)",
+        "duned/src/harness/acp.rs (PermissionRequest)",
+        "duned/src/harness_turn.rs (attach_owner_stream, answer_request)",
         "Apps/DuneMac/Conversation/ApprovalInbox.swift",
-        "Apps/DuneMac/Conversation/ApprovalRequestView.swift",
         "Apps/DuneMobile/Views/MobileApproval.swift",
-        "duned/src/harness/acp.rs"
+        "docs/HARNESS.md (driver table: omp asks nothing)"
       ],
-      "seam": "engine→app request approval; app→engine approval.respond",
+      "seam": "",
       "mitigation": ""
     },
     {
       "id": "dec-clarify",
       "area": "Decisions & secure entry",
       "feature": "A clarify card: the bot asks a question with options and waits",
-      "owner": "engine",
-      "status": "AT_RISK",
-      "work": "ACP has no question/answer request; a harness agent that needs an answer just ends its turn",
+      "owner": "daemon",
+      "status": "WORKS_AS_IS",
+      "work": "none",
       "evidence": [
+        "duned/src/harness/owner.rs (ask — the blocking wait, the timeout, request.cancel)",
+        "duned/src/harness/mcp_host.rs (ask_owner, kind `clarify`)",
+        "duned/src/harness_turn.rs (server_request / request.cancel)",
         "Apps/DuneMac/Views/MacClarifyCard.swift",
-        "Sources/DuneKit/GatewayClientActor.swift (clarify.respond)",
-        "Sources/DuneAppKit/AppModel.swift"
+        "duned/src/web/mod.rs (cards_page)"
       ],
-      "seam": "engine→app request clarify; app→engine clarify.respond",
-      "mitigation": "a duned MCP host tool (ask_owner) that posts the same server request and blocks on the answer — the app UI is unchanged, the agent must be told to call it"
+      "seam": "",
+      "mitigation": ""
     },
     {
       "id": "dec-cred-cards",
@@ -855,31 +869,32 @@
       "id": "dec-secret",
       "area": "Decisions & secure entry",
       "feature": "A secret request: the owner pastes a key the bot needs",
-      "owner": "engine",
-      "status": "AT_RISK",
-      "work": "the request is an engine server request; nothing in ACP carries it",
+      "owner": "daemon",
+      "status": "WORKS_AS_IS",
+      "work": "none",
       "evidence": [
-        "Apps/DuneMac/Conversation/ApprovalRequestView.swift",
-        "Sources/DuneKit/VaultItems.swift",
-        "duned/src/credentials.rs (the parallel card system)"
+        "duned/src/harness/owner.rs (secret_result, OwnerGrant — Debug redacts, the value never rides a result)",
+        "duned/src/harness/mcp_host.rs (ask_owner kind `secret`, use_secret, DUNE_OWNER_SECRET)",
+        "duned/src/web/mod.rs (masked field)",
+        "Apps/DuneMac/Conversation/ApprovalRequestView.swift"
       ],
-      "seam": "engine→app request secret",
-      "mitigation": "reuse the credential cards duned already owns (request → answer → consume once) and expose them as an MCP tool"
+      "seam": "",
+      "mitigation": ""
     },
     {
       "id": "dec-sudo",
       "area": "Decisions & secure entry",
       "feature": "A sudo prompt for a command that needs root",
-      "owner": "engine",
-      "status": "AT_RISK",
-      "work": "no harness knows about sudo on this host; the shell tool it runs is unprivileged",
+      "owner": "daemon",
+      "status": "WORKS_AS_IS",
+      "work": "none",
       "evidence": [
-        "Sources/DuneUI/ApprovalCard.swift",
-        "Apps/DuneMac/Support/ServerRequestPresentation.swift",
-        "duned/src/harness/mcp_host.rs (shell_exec)"
+        "duned/src/harness/owner.rs (kind `sudo`, the `password` field)",
+        "duned/src/harness/mcp_host.rs (use_secret runs one argv with the value in its environment, never in argv)",
+        "docs/HARNESS.md (the secret rule)"
       ],
-      "seam": "engine→app request sudo",
-      "mitigation": "drop to a documented 'run it in a terminal' path, or add a duned MCP tool that runs one argv under a fixed sudoers rule and reports its exit"
+      "seam": "",
+      "mitigation": ""
     },
     {
       "id": "dec-terminal",
@@ -887,28 +902,32 @@
       "feature": "Terminal read-back: the live tail of a command on the owner's screen",
       "owner": "engine",
       "status": "AT_RISK",
-      "work": "terminal.read is an engine request carrying engine-owned PTY state",
+      "work": "there is no PTY behind a harness turn: the engine streamed a live tail, while ask_owner kind `terminal.read` can only ask the owner to read their own screen and answer",
       "evidence": [
+        "duned/src/harness/mcp_host.rs (kind `terminal.read`)",
+        "duned/src/harness/owner.rs",
         "Apps/DuneMobile/Views/MobileApproval.swift (terminal.read)",
-        "Sources/DuneKit/GatewayClientActor.swift"
+        "Sources/DuneUI/ToolCard.swift (shell_exec output)"
       ],
       "seam": "engine→app request terminal.read",
-      "mitigation": "the tool card already renders stdout/stderr from shell_exec; keep that and retire the live tail"
+      "mitigation": "keep the two replacements that do work — the tool card's tool.update output for shell_exec, and the terminal.read card for the question what does your screen say — and say the live tail itself is retired"
     },
     {
       "id": "dec-vault-code",
       "area": "Decisions & secure entry",
       "feature": "A vault code card: one-time code entry for a stored login",
-      "owner": "engine",
-      "status": "AT_RISK",
-      "work": "engine server request; no harness equivalent",
+      "owner": "daemon",
+      "status": "WORKS_AS_IS",
+      "work": "none",
       "evidence": [
-        "Sources/DuneKit/GatewayClientActor.swift (vault.code)",
+        "duned/src/harness/owner.rs (kind `vault.code`, the `code` field becomes the grant)",
+        "duned/src/harness/mcp_host.rs (use_secret spends it once)",
         "duned/src/vault.rs",
-        "duned/src/secrets.rs"
+        "duned/src/secrets.rs",
+        "Apps/DuneMac/Conversation/ApprovalRequestView.swift"
       ],
-      "seam": "engine→app request vault.code",
-      "mitigation": "fold into the credential-card mechanism (a card with a single `code` field), which duned already owns end to end"
+      "seam": "",
+      "mitigation": ""
     },
     {
       "id": "work-library",
@@ -1133,9 +1152,9 @@
       "feature": "Shell and file access for the agent on the host",
       "owner": "host",
       "status": "NEEDS_HARNESS_ADAPTER",
-      "work": "the harness brings its own tools; duned's five MCP tools overlap them, and only these are confined to the bot's workspace",
+      "work": "the harness brings its own tools; duned's seven MCP tools overlap them, and only these are confined to the bot's workspace and bounded by the turn's token",
       "evidence": [
-        "duned/src/harness/mcp_host.rs (host_time, fs_list, fs_read, shell_exec, bot_state)",
+        "duned/src/harness/mcp_host.rs (host_time, fs_list, fs_read, shell_exec, bot_state, ask_owner, use_secret)",
         "docs/HARNESS.md"
       ],
       "seam": "",
@@ -1446,6 +1465,246 @@
       ],
       "seam": "session.usage",
       "mitigation": "show the model alone (the pill already does before the first turn) and count what duned can see — prompt bytes and turns — labelled as an estimate, never as a context window"
+    },
+    {
+      "id": "web-approvals",
+      "area": "Web app",
+      "feature": "An approval or owner question as a real form the turn waits on",
+      "owner": "app",
+      "status": "WORKS_AS_IS",
+      "work": "none",
+      "evidence": [
+        "duned/src/web/mod.rs (approval_form, approval_answer)",
+        "duned/src/web/turn.rs (Approvals as the turn's Approver, answer_text)",
+        "duned/src/harness/owner.rs (one OwnerHub, one timeout)"
+      ],
+      "seam": "",
+      "mitigation": ""
+    },
+    {
+      "id": "web-attachments",
+      "area": "Web app",
+      "feature": "Upload, list and download a bot's files from the browser (25 MB)",
+      "owner": "app",
+      "status": "WORKS_AS_IS",
+      "work": "none",
+      "evidence": [
+        "duned/src/web/mod.rs (attachments_page, upload_attachment, download_attachment)",
+        "duned/src/web/store.rs (Shelf, safe_name)"
+      ],
+      "seam": "",
+      "mitigation": ""
+    },
+    {
+      "id": "web-bots",
+      "area": "Web app",
+      "feature": "The bot list, and one conversation page per bot",
+      "owner": "app",
+      "status": "WORKS_AS_IS",
+      "work": "none",
+      "evidence": [
+        "duned/src/web/mod.rs (bots, bot_list, conversation)",
+        "duned/src/harness/binding.rs (bound_bots)"
+      ],
+      "seam": "",
+      "mitigation": ""
+    },
+    {
+      "id": "web-cards",
+      "area": "Web app",
+      "feature": "Secure entry from the browser: credential and clarify cards",
+      "owner": "app",
+      "status": "WORKS_AS_IS",
+      "work": "none",
+      "evidence": [
+        "duned/src/web/mod.rs (cards_page, card_markup, card_answer, card_cancel, field_is_masked)",
+        "duned/src/credentials.rs",
+        "duned/src/secrets.rs"
+      ],
+      "seam": "",
+      "mitigation": ""
+    },
+    {
+      "id": "web-chat",
+      "area": "Web app",
+      "feature": "Send from the page and watch the reply stream in",
+      "owner": "app",
+      "status": "WORKS_AS_IS",
+      "work": "none",
+      "evidence": [
+        "duned/src/web/mod.rs (send, events — SSE, whole turn replayed from n=1)",
+        "duned/src/web/turn.rs (run: one harness turn per bot, owner hub attached)",
+        "duned/src/web/assets.rs (the EventSource script)"
+      ],
+      "seam": "",
+      "mitigation": ""
+    },
+    {
+      "id": "web-computer",
+      "area": "Web app",
+      "feature": "The bot's computer: live screen, observe and take-over, in the browser",
+      "owner": "app",
+      "status": "NEEDS_APP_WORK",
+      "work": "the display routes and the RFB socket exist on the daemon (/v1/display/status, /start, /stop, /thumbnail, /v1/display/ws); the web app draws no viewer and has no observe/take-over switch",
+      "evidence": [
+        "duned/src/display.rs (status, start, stop, thumbnail, /v1/display/ws)",
+        "duned/src/main.rs (the routes)",
+        "duned/src/web/mod.rs (no display route)",
+        "Sources/DuneUI/BotComputerPane.swift"
+      ],
+      "seam": "",
+      "mitigation": ""
+    },
+    {
+      "id": "web-live-activity",
+      "area": "Web app",
+      "feature": "A turn on the lock screen and in the Dynamic Island",
+      "owner": "app",
+      "status": "NEEDS_APP_WORK",
+      "work": "a browser tab has no Live Activity and no Dynamic Island; the nearest equivalent is a title-bar count, which the page does not set either",
+      "evidence": [
+        "Apps/DuneLiveActivity/DuneTurnLiveActivity.swift",
+        "Apps/DuneMobile/Views/LiveActivityCoordinator.swift",
+        "duned/src/web/assets.rs (no document.title update)"
+      ],
+      "seam": "",
+      "mitigation": ""
+    },
+    {
+      "id": "web-paging",
+      "area": "Web app",
+      "feature": "Older pages of a long conversation in the browser",
+      "owner": "app",
+      "status": "WORKS_AS_IS",
+      "work": "none",
+      "evidence": [
+        "duned/src/web/mod.rs (conversation, `?before=`)",
+        "duned/src/web/store.rs (page, Page — dense seq, backwards walk)"
+      ],
+      "seam": "",
+      "mitigation": ""
+    },
+    {
+      "id": "web-pets",
+      "area": "Web app",
+      "feature": "The desktop pet on the browser's own wallpaper",
+      "owner": "app",
+      "status": "NEEDS_APP_WORK",
+      "work": "a pet is a macOS panel and an iOS widget; the page has no pet, no balloon and no badge — the bot list's live marker is the only activity a browser sees",
+      "evidence": [
+        "Apps/DuneMac/Pets/DesktopPetController.swift",
+        "duned/src/web/mod.rs (bot_list `live` only)",
+        "docs/PETS.md"
+      ],
+      "seam": "",
+      "mitigation": ""
+    },
+    {
+      "id": "web-push",
+      "area": "Web app",
+      "feature": "A notification while the tab is closed, and an unread marker",
+      "owner": "daemon",
+      "status": "NEEDS_DAEMON_WORK",
+      "work": "the watcher pushes to Bark and still polls each profile's engine state.db; a closed tab learns nothing — the browser needs a Web Push subscription the daemon can send to, and a store the watcher can read",
+      "evidence": [
+        "duned/src/push.rs (spawn_watcher, state.db)",
+        "duned/src/web/mod.rs (no service worker, no unread state)",
+        "duned/src/store.rs (harness_unread exists, unused by push)"
+      ],
+      "seam": "",
+      "mitigation": ""
+    },
+    {
+      "id": "web-routines",
+      "area": "Web app",
+      "feature": "Routines: see, pause, resume and edit a bot's scheduled prompts",
+      "owner": "daemon",
+      "status": "NEEDS_DAEMON_WORK",
+      "work": "no routine store of duned's own exists yet (rows `work-routines`); the web app has no routines surface at all, so a browser user cannot see or edit a schedule",
+      "evidence": [
+        "duned/src/routines.rs (cron.manage passthrough)",
+        "duned/src/web/mod.rs (no routines page)",
+        "Sources/DuneUI/BotRoutinesSheet.swift"
+      ],
+      "seam": "",
+      "mitigation": ""
+    },
+    {
+      "id": "web-shortcuts",
+      "area": "Web app",
+      "feature": "Keyboard shortcuts beyond Enter-to-send",
+      "owner": "app",
+      "status": "NEEDS_APP_WORK",
+      "work": "the page listens for one key: Enter sends, Shift+Enter is a newline (and IME composing is respected); there is no command palette, no reply jump and no re-recordable table",
+      "evidence": [
+        "duned/src/web/assets.rs (the single keydown listener)",
+        "Sources/DuneKit/ShortcutRegistry.swift",
+        "Apps/DuneMac/Palette/CommandPaletteView.swift"
+      ],
+      "seam": "",
+      "mitigation": ""
+    },
+    {
+      "id": "web-signin",
+      "area": "Web app",
+      "feature": "Sign in from a browser: pairing code, a ?code= link, a paired device, or the host token",
+      "owner": "app",
+      "status": "WORKS_AS_IS",
+      "work": "none",
+      "evidence": [
+        "duned/src/web/mod.rs (login_page, login, claim, verify_device)",
+        "duned/src/pairing.rs (the same store POST /v1/pair/claim redeems)",
+        "duned/src/local_token.rs"
+      ],
+      "seam": "",
+      "mitigation": ""
+    },
+    {
+      "id": "web-thumbnails",
+      "area": "Web app",
+      "feature": "Pictures drawn inline in the browser, with a cached thumbnail",
+      "owner": "app",
+      "status": "NEEDS_APP_WORK",
+      "work": "the shelf lists name, MIME, size, date and a download link; a picture is never drawn and there is no device cache, so every look is a full download",
+      "evidence": [
+        "duned/src/web/mod.rs (attachments_page markup — a table, no img)",
+        "duned/src/web/store.rs (Shelf)",
+        "Sources/DuneUI/AttachmentPictureThumbnail.swift"
+      ],
+      "seam": "",
+      "mitigation": ""
+    },
+    {
+      "id": "web-vault",
+      "area": "Web app",
+      "feature": "The Vault pane in the browser: list, rename, replace, delete",
+      "owner": "app",
+      "status": "NEEDS_APP_WORK",
+      "work": "GET/PATCH/DELETE /v1/vault exist and never return a value; the page has no vault surface, so a secret can be answered in a card but never looked at",
+      "evidence": [
+        "duned/src/vault.rs (list, edit_item, delete_item)",
+        "duned/src/main.rs (the routes)",
+        "duned/src/web/mod.rs (no vault page)",
+        "Apps/DuneMac/Credentials/VaultPane.swift"
+      ],
+      "seam": "",
+      "mitigation": ""
+    },
+    {
+      "id": "web-voice",
+      "area": "Web app",
+      "feature": "Dictation, hands-free mode and read-aloud in the browser",
+      "owner": "app",
+      "status": "NEEDS_APP_WORK",
+      "work": "duned's voice routes are ready (POST /v1/voice/transcribe, /v1/voice/synthesize); the page has no recorder, no VAD loop, no barge-in and no read-aloud, so a browser user types or nothing",
+      "evidence": [
+        "duned/src/voice.rs (transcribe, synthesize)",
+        "duned/src/main.rs (the two routes)",
+        "duned/src/web/assets.rs (no MediaRecorder, no Audio, no speech API)",
+        "Sources/DuneVoice/VoiceLoopController.swift"
+      ],
+      "seam": "",
+      "mitigation": ""
     }
   ]
 }

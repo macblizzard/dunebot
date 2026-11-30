@@ -109,18 +109,23 @@ This is a first slice that a person can use, and the list below is what it is no
 difference from the Mac and iOS apps, not a styling gap.
 
 1. **It does not join the apps' conversation.** The apps read the engine's sessions over the relay
-   (`session.resume`, transcripts, edit/delete, reactions, search). This slice runs the harness path
-   and keeps its own transcript. The same bot therefore has two conversations: the apps' and the
-   web's. Closing this means one session store both paths write to — the largest single piece of work.
+   (`session.resume`, transcripts, edit/delete, reactions, search), and the daemon's own HTTP turn
+   route writes harness turns to its `harness_messages` table. This slice runs the harness path and
+   keeps a third transcript of its own (`$DUNE_HOME/web/conversations/<bot>.jsonl`), so the same bot
+   can have three conversations. Closing this means one session store every path writes to — the
+   largest single piece of work, and the reason `web-chat` and `chat-transcript-store` are separate
+   rows in the map.
 2. **No *engine* server requests.** `theme.pick`, `setup_beat`, `tour` and the rest arrive as
    JSON-RPC server requests on the relay. The web app does not sit on the relay, so those cannot
    reach it. It does answer the **harness's** owner requests (`ask_owner`: `approval`, `clarify`,
    `sudo`, `secret`, `vault.code`, `terminal.read`) through the same `OwnerHub` the HTTP turn route
    uses — one store, one timeout, two ways of drawing the card.
-3. **Attachments are stored, not sent to the agent.** Upload, list and download are real; the bytes
-   are not yet passed to the harness as content blocks (ACP `embeddedContext`/image prompt
-   capabilities), and the prompt does not mention them. The transcript keeps the label so nothing
-   pretends otherwise.
+3. **Attachments are stored, not sent to the agent.** Upload, list and download are real, and a
+   picture is drawn nowhere: the shelf is a table of name, MIME, size, date and a download link
+   (`web-thumbnails`). The harness turn *would* carry the bytes — `harness/images.rs` turns an
+   `@image:`/`@file:` line in the prompt into a content block, or a sentence explaining why not — but
+   the page offers no way to write that line, so the bytes never reach the turn. The transcript keeps
+   the label so nothing pretends otherwise.
 4. **No markdown or code rendering.** Messages are drawn as pre-wrapped text. The apps render markdown,
    cards (`card.v1`), A2UI surfaces and attachments inline; none of that is here.
 5. **No bot administration.** Create/rename/delete a bot, edit its persona or model, memory, notes,
@@ -130,14 +135,38 @@ difference from the Mac and iOS apps, not a styling gap.
    `/v1`; none is wired to a web surface.
 7. **No push, no notification, no unread state.** A tab that is closed learns nothing until it is
    opened again.
-8. **One harness turn, no session continuity.** Each send spawns a fresh harness session (that is what
-   the harness path does today); the child does not remember the previous turn except through what the
-   transcript shows. `session/load` is not used.
+8. **One harness turn, no session continuity.** This slice calls `harness::run_turn_with` with
+   `TurnContext::default()`: no resume id, no cancel switch, no attachments. Each send is a fresh
+   child and a fresh session, and the child remembers the previous turn only through what the page's
+   transcript shows. The daemon's `/v1/bots/{bot}/messages` route already does better — it mints or
+   `session/load`s one session per bot and injects the newest rows when a driver cannot load — which
+   is what `chat-transcript-store` and `chat-paging` record as client work.
 9. **No streaming of tool activity.** Tool-call updates are on the wire but not drawn: the page shows
    the assistant's text and the approval form, not a running tool log.
 10. **Sessions do not survive a restart** (they are in memory), and there is no "remember this browser"
     beyond the seven-day cookie.
-11. **No i18n, no themes, no keyboard shortcuts beyond Enter-to-send.**
+11. **No i18n, no themes, no keyboard shortcuts beyond Enter-to-send.** The page listens for one key
+    (`duned/src/web/assets.rs`: Enter sends, Shift+Enter is a newline, IME composition is respected).
+    No command palette, no reply jump, no re-recordable table.
+
+### Against the feature map
+
+`docs/PARITY.md` carries one row per surface under **Web app** (`web-*`), each with a status, so the
+gap list above and the map cannot drift apart. The seven surfaces the browser has are `WORKS_AS_IS`
+— `web-signin`, `web-bots`, `web-chat`, `web-approvals`, `web-cards`, `web-attachments`,
+`web-paging` — and these are the ones it does not:
+
+| row | status | the difference from the native apps |
+|---|---|---|
+| `web-voice` | `NEEDS_APP_WORK` | `/v1/voice/transcribe` and `/v1/voice/synthesize` are ready; the page has no recorder, no VAD loop, no barge-in and no read-aloud. |
+| `web-computer` | `NEEDS_APP_WORK` | `/v1/display/*` and the RFB socket exist; the browser draws no viewer and has no observe or take-over. |
+| `web-push` | `NEEDS_DAEMON_WORK` | The watcher pushes to Bark and still polls `state.db`; a closed tab learns nothing, and there is no Web Push subscription to send to. |
+| `web-routines` | `NEEDS_DAEMON_WORK` | duned has no routine store of its own yet (row `work-routines`), and there is no routines page. |
+| `web-vault` | `NEEDS_APP_WORK` | `/v1/vault` lists, edits and deletes without ever returning a value; the page has no vault surface. |
+| `web-pets` | `NEEDS_APP_WORK` | A pet is a macOS panel and an iOS widget; the bot list's live marker is all the activity a browser sees. |
+| `web-live-activity` | `NEEDS_APP_WORK` | A tab has no Live Activity and no Dynamic Island, and it does not even set a title-bar count. |
+| `web-shortcuts` | `NEEDS_APP_WORK` | One keydown listener: Enter to send. No palette, no re-recording. |
+| `web-thumbnails` | `NEEDS_APP_WORK` | Pictures are never drawn and nothing is cached: every look is a download. |
 
 ## Testing
 

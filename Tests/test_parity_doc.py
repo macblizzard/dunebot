@@ -36,6 +36,7 @@ GENERATOR = ROOT / "Tools" / "parity" / "build_parity.py"
 
 STATUSES = {
     "WORKS_AS_IS",
+    "NEEDS_APP_WORK",
     "NEEDS_DAEMON_WORK",
     "NEEDS_HARNESS_ADAPTER",
     "NEEDS_HOST_CAPABILITY",
@@ -208,6 +209,39 @@ class EveryRiskHasAWayOut(unittest.TestCase):
         for record in read_json_records().values():
             if record["status"] == "AT_RISK":
                 self.assertTrue(rows[record["id"]]["mitigation"], f"{record['id']}: mitigation not in the table")
+
+
+class TheWebAppIsOnTheMap(unittest.TestCase):
+    """The browser app at `/app` is a third client, so it gets its own section and its own rows.
+
+    Every row in it must say where it stands, because the section exists to be read as a gap list:
+    a `web-` row with no status (or a status outside the enum) would parse as nothing and quietly
+    vanish from the table, which is the one failure a reader would never notice.
+    """
+
+    def test_the_web_section_exists_and_every_web_row_states_a_status(self):
+        text = MD.read_text(encoding="utf-8")
+        self.assertIn("\n## Web app\n", text, "docs/PARITY.md has no `## Web app` section")
+
+        document = json.loads(JSON.read_text(encoding="utf-8"))
+        self.assertIn("Web app", {area["name"] for area in document["areas"]})
+
+        listed = [line for line in text.splitlines() if re.match(r"^\|\s*`web-", line)]
+        self.assertGreaterEqual(len(listed), 8, "the web section is a gesture, not a map")
+        for line in listed:
+            match = ROW.match(line)
+            self.assertIsNotNone(match, f"a web row does not parse: {line[:80]}")
+            self.assertIn(
+                match.group("status"),
+                STATUSES,
+                f"{match.group('id')} states no status from the enum",
+            )
+        rows = read_markdown_rows()
+        self.assertEqual(
+            sorted(row for row in rows if row.startswith("web-")),
+            sorted(match.group("id") for match in (ROW.match(line) for line in listed)),
+            "the web rows on disk and the web rows the parser reads have drifted apart",
+        )
 
 
 class NeitherFileHasDrifted(unittest.TestCase):
