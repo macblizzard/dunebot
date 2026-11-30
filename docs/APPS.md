@@ -116,6 +116,30 @@ door: `host:port` would then be an address no phone can reach. Without a `url`, 
 `http://host:port`, lists it, checks `/v1/health`, and says plainly that the address must be a tailnet
 name before it can pair.
 
+## A message to a harness bot travels over HTTP
+
+A harness-bound bot — one with a `harness/binding.json` on the host — is not the relay's. Its turn
+is the daemon's own: the app `POST`s to `/v1/bots/{bot}/messages`, which answers `accepted` in
+milliseconds, and the reply arrives on `GET /v1/bots/{bot}/events` as server-sent events — deltas
+as the model writes them, then one `message.done`. Stopping it is
+`POST /v1/bots/{bot}/messages/{turn_id}/cancel` with the id `message.start` announced.
+
+**The relay socket is the engine's channel.** It is dialled for engine bots only: `session.*`,
+`profiles.list`, `rooms.list`, `bots.categories` and every attach route are its calls. A harness
+bot's turn is never written to it, and the app never switches transports mid-turn — a stream that
+drops is re-dialled on the same events route, and a turn that ends clears the working state even if
+its `message.done` was on the connection that dropped.
+
+**A host with no engine is a supported shape, not a degraded one.** The daemon answers
+`GET /v1/health`, `GET /v1/bots`, `GET /v1/bots/{bot}/messages` and the turn, events and cancel
+routes with no engine behind it, so a bot on such a host lists, opens, sends, streams, stops and
+takes attachments exactly as it does anywhere else. Its roster answers `harness: true` and every
+bot the roster names is the daemon's, whatever the engine turns out to be. When the host reports
+no engine — an engine route answers `502 engine unreachable`, or the relay closes with that same
+reason — the app stops dialling the relay, schedules no reconnect, and skips the engine-only reads
+(`rooms.list`, `bots.categories`, `profiles.list`, `session.list`) quietly, once, and remembers
+that host for the next launch.
+
 ## The model pill
 
 On its own row under the message field, both apps show one pill: the bot's `provider/model` and how full

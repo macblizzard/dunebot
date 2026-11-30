@@ -366,6 +366,14 @@ public actor BotEventsClient {
     public typealias Sleeper = @Sendable (TimeInterval) async throws -> Void
 
     private let endpoint: Endpoint
+    /// The host's origin, with no credential in it.
+    ///
+    /// The health route takes none, and the endpoint closure *mints a ticket* — which a host that
+    /// only ever handed out a one-use pairing ticket cannot do. Reading health through the minting
+    /// closure made a healthy host report `device management requires a device ID and refresh token`
+    /// on the connection probe, so the one route that needs no credential is the one route that
+    /// asks for none.
+    private let origin: @Sendable () async -> URL?
     private let session: URLSession
     private let sleep: Sleeper
     private nonisolated let hub = ClientEventHub()
@@ -390,12 +398,14 @@ public actor BotEventsClient {
     private var routes: [String: BotTurnRoute] = [:]
 
     public init(endpoint: @escaping Endpoint,
+                origin: @escaping @Sendable () async -> URL? = { nil },
                 session: URLSession = .shared,
                 timeout: TimeInterval = 20,
                 sleep: @escaping Sleeper = { seconds in
                     try await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))
                 }) {
         self.endpoint = endpoint
+        self.origin = origin
         self.session = session
         self.timeout = timeout
         self.sleep = sleep
@@ -482,6 +492,29 @@ public actor BotEventsClient {
         return try Self.statusURL(bot: bot, base: endpoint.baseURL)
     }
 
+    /// `GET /v1/bots/{bot}/turn` — whether the daemon still has a turn running for `bot`.
+    ///
+    /// Read **once** per stream that ends, never on a clock: this is the answer to "did the turn
+    /// finish while my connection was down", not a poll loop standing in for a stream.
+    public func turnStatus(bot: String) async throws -> HarnessTurnStatus {
+        let name = bot.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { throw BotEventsError.noBot }
+        let (data, response) = try await send(.get, url: try statusURL(bot: name))
+        guard let http = response as? HTTPURLResponse else { throw BotEventsError.notHTTP }
+        switch http.statusCode {
+        case 200:
+            let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            let running = (object?["running"] as? Bool)
+                ?? (object?["running"] as? NSNumber)?.boolValue
+                ?? false
+            return HarnessTurnStatus(running: running, turnID: object?["turn_id"] as? String)
+        case 404:
+            throw BotEventsError.notHarnessBacked
+        default:
+            throw BotEventsError.rejected(status: http.statusCode, detail: Self.detail(from: data))
+        }
+    }
+
     // MARK: The stream
 
     /// Subscribe to `bot`'s frames, attributed to `session` (the conversation the app draws).
@@ -546,6 +579,13 @@ public actor BotEventsClient {
             } catch {
                 // Anything else — a refused status, a dropped connection — climbs the ladder.
             }
+            // The connection ended. If a turn this client saw start was still open, ask the turn
+            // route **once** whether it is over — not on a clock, and never over another transport.
+            // A turn that finished while the stream was down has no `message.done` left to deliver,
+            // so one completion is published for the bubble the deltas built; a turn still running
+            // keeps its working state and the dial below carries the rest. This is also what stops a
+            // dropped stream from leaving a spinner up for ever.
+            await settleTurnIfEnded(bot: bot, generation: gen)
             if Task.isCancelled || gen != generation { return }
             attempt += 1
             do {
@@ -553,6 +593,36 @@ public actor BotEventsClient {
             } catch {
                 return
             }
+        }
+    }
+
+    /// One turn-status read after a stream ends, and a completion only when the host says the turn
+    /// is over. `generation` is re-checked because the subscription may have moved while the read
+    /// was in flight — a completion for the bot that left would close the wrong bubble.
+    private func settleTurnIfEnded(bot: String, generation gen: Int) async {
+        guard liveTurnIDs[bot] != nil else { return }
+        guard let status = try? await turnStatus(bot: bot) else { return }
+        guard gen == generation, !Task.isCancelled else { return }
+        guard !status.running else { return }
+        liveTurnIDs.removeValue(forKey: bot)
+        // Empty text: the deltas already said whatever was said, and `AppModel` finalises the
+        // bubble with what it holds rather than printing a second, blank row.
+        hub.yield(.messageComplete(session: attribution, text: ""))
+    }
+
+    /// Tear the current connection down and dial `GET /v1/bots/{bot}/events` again, keeping the bot
+    /// and the conversation the frames are drawn into.
+    ///
+    /// The same `text/event-stream` route, a new connection: a stream that is open but silent is
+    /// re-dialled here rather than being replaced by a different transport. `Last-Event-ID` is
+    /// kept, because it is the same subscription that is being resumed.
+    public func redial() async {
+        guard let bot = subscribed, !bot.isEmpty else { return }
+        stopPump()
+        generation += 1
+        let gen = generation
+        pump = Task { [weak self] in
+            await self?.run(bot: bot, generation: gen)
         }
     }
 
@@ -606,6 +676,12 @@ public actor BotEventsClient {
            !turn.isEmpty,
            let bot = subscribed {
             liveTurnIDs[bot] = turn
+        }
+        // A turn that has ended cannot have a live id: keeping one would make the next stream that
+        // drops believe a turn is still open and publish a completion over a finished bubble.
+        if frame.event == "message.done" || frame.event == "error" || frame.event == "turn.idle",
+           let bot = subscribed {
+            liveTurnIDs.removeValue(forKey: bot)
         }
         guard let events = BotEventDecoder.events(frame: frame, session: attribution) else {
             hub.yield(.unknown(type: frame.event, payload: BotEventDecoder.payload(frame) ?? .null))
@@ -807,6 +883,35 @@ public struct HarnessBot: Sendable, Equatable {
     }
 }
 
+/// What `GET /v1/bots` answered: the host's own harness bots **and** the route's own claim.
+///
+/// The top-level `harness: true` is the daemon saying "this host lists its own bots" — the signal
+/// the app uses to stop asking the engine for a roster it will never answer. A 404 is the other
+/// answer, and it throws `notHarnessBacked` rather than returning an empty document, because
+/// "an older host" and "a host with no bots" are different facts.
+public struct HarnessRosterDocument: Sendable, Equatable {
+    public let bots: [HarnessBot]
+    /// The route's top-level `harness` flag. Defaults to `true` when a host answers rows without
+    /// it: a route that lists bots is a route that serves them.
+    public let harness: Bool
+
+    public init(bots: [HarnessBot], harness: Bool = true) {
+        self.bots = bots
+        self.harness = harness
+    }
+}
+
+/// What `GET /v1/bots/{bot}/turn` answered: `{running, turn_id}`, or a 404 for a bot with no binding.
+public struct HarnessTurnStatus: Sendable, Equatable {
+    public let running: Bool
+    public let turnID: String?
+
+    public init(running: Bool, turnID: String? = nil) {
+        self.running = running
+        self.turnID = turnID
+    }
+}
+
 /// One row of `GET /v1/bots/{bot}/messages`.
 public struct HarnessTranscriptRow: Sendable, Equatable {
     public let id: Int64
@@ -885,18 +990,32 @@ extension BotEventsClient {
 
     // MARK: Health
 
-    /// `GET /v1/health` — the one route that answers on a host with no engine.
+    /// `GET /v1/health` — the one route that answers on a host with no engine, and the one route
+    /// that takes **no credential at all**.
     ///
     /// This is what "connected" means now: the host answered. The relay socket is a second channel
     /// for engine bots, not the gate — a harness-only host never sends `gateway.ready`, so a client
     /// that waited for it showed "Not connected" over a host that was answering this route all
     /// along.
+    ///
+    /// The route is deliberately not read through `endpoint()`: that closure mints a ticket, and a
+    /// pairing that is a one-use ticket (or a device whose token has been revoked) throws there —
+    /// which surfaced as `device management requires a device ID and refresh token, not a one-use
+    /// ticket` on the *health probe*, over a host that answers this route to anyone. `origin` is the
+    /// plain origin; only when this client was built without one does the minting closure supply it.
     public func health() async throws -> Bool {
-        let endpoint = try await endpoint()
-        var request = URLRequest(url: Self.healthURL(base: endpoint.baseURL))
+        let base: URL
+        if let known = await origin() {
+            base = known
+        } else {
+            base = try await endpoint().baseURL
+        }
+        var request = URLRequest(url: Self.healthURL(base: base))
         request.httpMethod = "GET"
         request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Accept")
+        // No `Authorization`: the daemon's `health` says only that the service is alive, and the
+        // ticket this client holds is good for one upgrade elsewhere.
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw BotEventsError.notHTTP }
         guard http.statusCode == 200 else {
@@ -919,7 +1038,11 @@ extension BotEventsClient {
 
     /// `GET /v1/bots` — the host's own roster of harness bots, with the caller's read marks applied
     /// so the unread counts mean the same thing they do on the engine path.
-    public func listBots(since marks: [String: Double] = [:]) async throws -> [HarnessBot] {
+    ///
+    /// The route's answer, not just its rows: its top-level `harness: true` is how a daemon says
+    /// "this host lists its own bots" (`duned/src/bots_index.rs`). A 404 is an older host that does
+    /// not know the route at all, and is the one answer that means "ask the engine instead".
+    public func roster(since marks: [String: Double] = [:]) async throws -> HarnessRosterDocument {
         let endpoint = try await endpoint()
         var components = URLComponents(url: Self.botsURL(base: endpoint.baseURL),
                                        resolvingAgainstBaseURL: false)
@@ -947,7 +1070,11 @@ extension BotEventsClient {
             guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let rows = object["bots"] as? [[String: Any]]
             else { throw BotEventsError.malformedResponse }
-            return rows.compactMap(Self.harnessBot)
+            let bots = rows.compactMap(Self.harnessBot)
+            // A route this build does not know (`harness` absent) still answers rows, and taking
+            // that as "no harness" would push every bot on it back to the relay.
+            let harness = (object["harness"] as? Bool) ?? (object["harness"] as? NSNumber)?.boolValue ?? true
+            return HarnessRosterDocument(bots: bots, harness: harness)
         case 404:
             // An older host: no roster route at all, and the engine's list is the only one.
             throw BotEventsError.notHarnessBacked
@@ -956,19 +1083,30 @@ extension BotEventsClient {
         }
     }
 
+    /// The roster's rows, for the callers that only ever wanted the list.
+    public func listBots(since marks: [String: Double] = [:]) async throws -> [HarnessBot] {
+        try await roster(since: marks).bots
+    }
+
     /// One roster row. A row without an id is skipped rather than invented: a nameless bot cannot be
     /// opened, and a made-up id is the placeholder this route exists to remove.
+    ///
+    /// `harness` is accepted as the driver's name **or** as the boolean the route may use to say
+    /// "this bot runs on the daemon": both mean the same thing to the app, and a row that says
+    /// `harness: true` used to decode as no driver at all.
     static func harnessBot(_ row: [String: Any]) -> HarnessBot? {
         guard let id = (row["bot"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
               !id.isEmpty
         else { return nil }
         let last = row["last"] as? [String: Any]
+        let flag = (row["harness"] as? Bool) ?? (row["harness"] as? NSNumber)?.boolValue ?? false
+        let driver = (row["harness"] as? String) ?? (flag ? "harness" : "")
         return HarnessBot(id: id,
                           name: row["name"] as? String,
-                          harness: (row["harness"] as? String) ?? "",
+                          harness: driver,
                           model: (row["model"] as? String).flatMap(Self.nonEmpty),
                           persona: (row["persona"] as? String).flatMap(Self.nonEmpty),
-                          bound: (row["bound"] as? Bool) ?? true,
+                          bound: (row["bound"] as? Bool) ?? (flag || !driver.isEmpty),
                           live: (row["live"] as? Bool) ?? false,
                           lastText: (last?["text"] as? String).flatMap(Self.nonEmpty),
                           lastRole: last?["role"] as? String,
