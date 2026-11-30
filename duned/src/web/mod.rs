@@ -155,6 +155,25 @@ impl Web {
         ))
     }
 
+    /// One audit record for a write made from this page.
+    ///
+    /// The browser's principal is the session's device; the record carries the driver, the provider
+    /// id and the outcome, and — like every `audit::Event` — has no field a value could travel in.
+    /// The JSON routes audit themselves, from the caller `require_device` returned; this is the same
+    /// stream from the same daemon, so one file answers "who set the login".
+    fn audit(&self, session: &Session, event: &str, driver: &str, outcome: &str, reason: &str) {
+        self.app.audit.emit(
+            event,
+            crate::audit::Event {
+                device: Some(session.device.as_str()),
+                method: Some(driver),
+                outcome: Some(outcome),
+                reason: Some(reason),
+                ..Default::default()
+            },
+        );
+    }
+
     fn close_session(&self, sid: &str) {
         self.sessions.lock().unwrap().remove(sid);
     }
@@ -243,6 +262,8 @@ pub(crate) fn router_with(web: Arc<Web>) -> Router {
             get(attachments_page).post(upload_attachment),
         )
         .route("/app/bots/{bot}/attachments/{id}", get(download_attachment))
+        .route("/app/providers", get(providers_page).post(set_provider))
+        .route("/app/providers/delete", post(delete_provider))
         .route("/app/cards", get(cards_page))
         .route("/app/cards/{id}/answer", post(card_answer))
         .route("/app/cards/{id}/cancel", post(card_cancel))
@@ -793,7 +814,8 @@ fn bot_list_page(web: &Web, session: &Session, notice: Option<(StatusCode, Strin
                     p class="meta" {
                         "A name is a directory on this host: lowercase letters, digits, "
                         code { "-" } " and " code { "_" } ", at most 64 characters. Each bot gets its "
-                        "own home, so its harness login is its own."
+                        "own home for its sessions and workspace; the harness login is the host's, "
+                        "shared by every bot that runs that driver (see Providers)."
                     }
                     form method="post" action="/app/bots" {
                         input type="hidden" name="_csrf" value=(session.csrf);
@@ -1650,6 +1672,262 @@ async fn card_cancel(
 // Assets
 // ---------------------------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------------------------
+// Providers — the host's harness login, one per driver
+// ---------------------------------------------------------------------------------------------
+
+/// The provider ids a picker offers. Not an allowlist: the text field beside the picker takes any
+/// slug, because opencode supports providers this build has never heard of and refusing a new one
+/// would be the wrong trade. The route checks the *shape*, never membership.
+const PROVIDERS: &[&str] = &[
+    "anthropic",
+    "openai",
+    "google",
+    "github-copilot",
+    "openrouter",
+    "xai",
+    "deepseek",
+    "groq",
+    "mistral",
+    "azure",
+];
+
+/// `GET /app/providers` — the host's logins, as masks, with the form that adds one.
+async fn providers_page(State(web): State<Arc<Web>>, headers: HeaderMap) -> Response {
+    let session = page_or_login!(&web, &headers, "%2Fapp%2Fproviders");
+    providers_page_body(&web, &session, None)
+}
+
+fn providers_page_body(web: &Web, session: &Session, notice: Option<(StatusCode, String)>) -> Response {
+    let path_env = std::env::var_os("PATH");
+    let drivers = crate::harness::credentials::list(&web.home, path_env.as_deref()).unwrap_or_default();
+    let writable: Vec<_> = drivers.iter().filter(|d| d.supported).collect();
+    let status = notice.as_ref().map(|(status, _)| *status).unwrap_or(StatusCode::OK);
+    let body = Html(shell(
+        web,
+        session,
+        "Providers",
+        None,
+        Section::Providers,
+        html! {
+            div class="topbar" {
+                h1 { "Providers" }
+                span class="spacer" {}
+            }
+            div class="page" {
+                @if let Some((status, message)) = &notice {
+                    @if status.is_success() {
+                        div class="notice" { (message) }
+                    } @else {
+                        div class="notice bad" { (message) }
+                    }
+                }
+                section class="card" {
+                    h2 { "The harness login" }
+                    p class="meta" {
+                        "One login per harness for this whole host — the single "
+                        code { "opencode" } " account every bot uses. It is written where the CLI "
+                        "reads it, owner-only, and it is never shown again: this page and the apps "
+                        "only ever see a mask."
+                    }
+                    @if writable.is_empty() {
+                        div class="notice bad" {
+                            "No harness on this host has a login file this build knows how to write."
+                        }
+                    } @else {
+                        form method="post" action="/app/providers" autocomplete="off" {
+                            input type="hidden" name="_csrf" value=(session.csrf);
+                            label class="field" {
+                                span { "Harness" }
+                                select name="driver" {
+                                    @for driver in &writable {
+                                        option value=(driver.driver) {
+                                            (driver.display_name)
+                                            @if !driver.installed { " (not installed)" }
+                                        }
+                                    }
+                                }
+                            }
+                            label class="field" {
+                                span { "Provider" }
+                                select name="provider" {
+                                    @for id in PROVIDERS {
+                                        option value=(id) { (id) }
+                                    }
+                                    option value="" { "Other — type it below" }
+                                }
+                            }
+                            label class="field" {
+                                span { "Or the provider id" }
+                                input type="text" name="provider_other" autocomplete="off"
+                                      spellcheck="false" placeholder="any provider slug, e.g. zhipu";
+                            }
+                            label class="field" {
+                                span { "API key" }
+                                // The only place the value exists in this page: a password field,
+                                // posted once, never echoed into the markup.
+                                input type="password" name="key" required autocomplete="new-password"
+                                      spellcheck="false" placeholder="sk-…";
+                            }
+                            label class="field" {
+                                span { "Label (optional)" }
+                                input type="text" name="label" autocomplete="off"
+                                      placeholder="e.g. team key";
+                            }
+                            button type="submit" { "Save login" }
+                        }
+                    }
+                }
+                @for driver in &drivers {
+                    section class="card" {
+                        h2 { (driver.display_name) }
+                        p class="meta" {
+                            code { (driver.driver) }
+                            " · "
+                            @if driver.installed { "installed" } @else { "not installed on this host" }
+                            " · file " code { (driver.path) }
+                        }
+                        @if !driver.supported {
+                            p class="meta" {
+                                "This harness reads no credential file this build knows about, so
+                                 there is nowhere to put a login. Configure it with its own CLI."
+                            }
+                        } @else if driver.providers.is_empty() {
+                            p class="meta" { "No login stored for this harness yet." }
+                        } @else {
+                            table {
+                                thead { tr { th { "Provider" } th { "Key" } th { "Label" } th {} } }
+                                tbody {
+                                    @for entry in &driver.providers {
+                                        tr {
+                                            td class="mono" { (entry.provider) }
+                                            td class="mono" { (entry.mask) }
+                                            td class="meta" { (entry.label.as_deref().unwrap_or("")) }
+                                            td {
+                                                form method="post" action="/app/providers/delete" class="inline" {
+                                                    input type="hidden" name="_csrf" value=(session.csrf);
+                                                    input type="hidden" name="driver" value=(driver.driver);
+                                                    input type="hidden" name="provider" value=(entry.provider);
+                                                    button type="submit" class="signout" { "Remove" }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+    ));
+    (status, body).into_response()
+}
+
+/// `POST /app/providers` — the form. Same implementation the API calls, so the page cannot accept a
+/// provider the route refuses, and the check after the write is the same check the apps see.
+async fn set_provider(
+    State(web): State<Arc<Web>>,
+    headers: HeaderMap,
+    Form(form): Form<HashMap<String, String>>,
+) -> Response {
+    let session = page_or_login!(&web, &headers, "%2Fapp%2Fproviders");
+    if !csrf_ok(&session, &form) {
+        return csrf_failure();
+    }
+    let driver_id = form.get("driver").map(|s| s.trim()).unwrap_or("");
+    let typed = form.get("provider_other").map(|s| s.trim()).unwrap_or("");
+    let picked = form.get("provider").map(|s| s.trim()).unwrap_or("");
+    let provider = if typed.is_empty() { picked } else { typed };
+    let key = form.get("key").map(String::as_str).unwrap_or("");
+    let label = form.get("label").map(|s| s.trim()).filter(|s| !s.is_empty());
+
+    if key.is_empty() {
+        return providers_page_body(
+            &web,
+            &session,
+            Some((StatusCode::UNPROCESSABLE_ENTITY, "The key was empty; nothing was changed.".to_string())),
+        );
+    }
+
+    let entry = match crate::harness::credentials::set(
+        &web.home,
+        driver_id,
+        provider,
+        key,
+        label,
+        false,
+    ) {
+        Ok(entry) => entry,
+        Err(error) => {
+            web.audit(&session, "harness.credential_set", driver_id, "refused", provider);
+            return providers_page_body(
+                &web,
+                &session,
+                Some((StatusCode::from_u16(error.status).unwrap_or(StatusCode::BAD_REQUEST), error.message)),
+            );
+        }
+    };
+    web.audit(&session, "harness.credential_set", driver_id, "stored", &entry.provider);
+
+    // The driver's own check, the same one the JSON route runs: "saved" is not "accepted".
+    let check = match crate::harness::credentials::driver(driver_id) {
+        Ok(driver) => crate::harness::credentials::verify(&web.home, driver).await,
+        Err(error) => crate::harness::credentials::Check {
+            ran: false,
+            ok: false,
+            message: error.message,
+        },
+    };
+    let message = format!(
+        "{}: saved {} for {} ({}). {}",
+        driver_id,
+        entry.provider,
+        if label.is_some() { "with a label" } else { "without a label" },
+        entry.mask,
+        check.message
+    );
+    providers_page_body(&web, &session, Some((StatusCode::OK, message)))
+}
+
+/// `POST /app/providers/delete` — remove one provider's login. A form, because the web app has no
+/// inline script and a delete must be a press with the session's CSRF token, like every other write.
+async fn delete_provider(
+    State(web): State<Arc<Web>>,
+    headers: HeaderMap,
+    Form(form): Form<HashMap<String, String>>,
+) -> Response {
+    let session = page_or_login!(&web, &headers, "%2Fapp%2Fproviders");
+    if !csrf_ok(&session, &form) {
+        return csrf_failure();
+    }
+    let driver_id = form.get("driver").map(|s| s.trim()).unwrap_or("");
+    let provider = form.get("provider").map(|s| s.trim()).unwrap_or("");
+    match crate::harness::credentials::remove(&web.home, driver_id, Some(provider)) {
+        Ok(removed) if removed > 0 => {
+            web.audit(&session, "harness.credential_removed", driver_id, "removed", provider);
+            providers_page_body(
+                &web,
+                &session,
+                Some((StatusCode::OK, format!("Removed {provider} from {driver_id}."))),
+            )
+        }
+        Ok(_) => providers_page_body(
+            &web,
+            &session,
+            Some((StatusCode::NOT_FOUND, format!("{driver_id} holds no login for {provider}."))),
+        ),
+        Err(error) => {
+            web.audit(&session, "harness.credential_removed", driver_id, "refused", provider);
+            providers_page_body(
+                &web,
+                &session,
+                Some((StatusCode::from_u16(error.status).unwrap_or(StatusCode::BAD_REQUEST), error.message)),
+            )
+        }
+    }
+}
+
 async fn asset(Path(file): Path<String>) -> Response {
     let (body, mime) = match assets::get(&file) {
         Some(found) => found,
@@ -1677,12 +1955,16 @@ async fn asset(Path(file): Path<String>) -> Response {
 enum Section {
     Bots,
     Requests,
+    /// The host's harness logins — one per driver, for every bot. Host-level like `Requests`, and
+    /// deliberately not inside a bot's page: the credential is not a bot's.
+    Providers,
 }
 
 fn nav(web: &Web, session: &Session, active: Option<&str>, section: Section) -> Markup {
     let rows = bots(web);
     let bots_tab = if section == Section::Bots { "tab active" } else { "tab" };
     let cards_tab = if section == Section::Requests { "tab active" } else { "tab" };
+    let providers_tab = if section == Section::Providers { "tab active" } else { "tab" };
     html! {
         aside class="rail" {
             div class="brandrow" {
@@ -1712,6 +1994,11 @@ fn nav(web: &Web, session: &Session, active: Option<&str>, section: Section) -> 
                       aria-current=(if section == Section::Bots { "page" } else { "false" }) { "All bots" }
                     a href="/app/cards" class=(cards_tab)
                       aria-current=(if section == Section::Requests { "page" } else { "false" }) { "Requests" }
+                    // The host's logins: one per harness, used by every bot. Beside Requests because
+                    // both are host-level, and outside a bot's page because the credential is not a
+                    // bot's.
+                    a href="/app/providers" class=(providers_tab)
+                      aria-current=(if section == Section::Providers { "page" } else { "false" }) { "Providers" }
                 }
                 // Signing out ends the session; it is not a third place to be.
                 form method="post" action="/app/logout" class="inline" {

@@ -61,6 +61,29 @@ struct SettingsScreen: View {
         }
     }
 
+    /// The harness logins: one per driver for the whole host. Reachable from settings rather than
+    /// from a bot's page because the login is not a bot's — every bot that runs that driver uses it.
+    private var providersSection: some View {
+        Section {
+            NavigationLink {
+                ProviderLoginsScreen(model: model)
+            } label: {
+                Label("Providers", systemImage: "key.horizontal")
+            }
+            .listRowBackground(Tokens.surface)
+            .duneFocusQuiet()
+        } header: {
+            Text("Harness logins")
+                .font(TypeScale.font(TypeScale.label))
+                .foregroundStyle(Tokens.textGroupedSecondary)
+                .textCase(nil)
+        } footer: {
+            Text("The one OpenCode login this host gives every bot. Written owner-only where the CLI "
+                 + "reads it; never shown again.")
+                .font(TypeScale.font(TypeScale.label))
+        }
+    }
+
     /// The host's vault: one row, one tap, the same as Integrations above — the pane itself is
     /// `VaultScreen`, which lists names and never a value (asked for 2026-11-25).
     private var vaultSection: some View {
@@ -225,6 +248,7 @@ struct SettingsScreen: View {
             connectionSection
             approvalsSection
             accountsSection
+            providersSection
             vaultSection
             appearanceSection
             storageSection

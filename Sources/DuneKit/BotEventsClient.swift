@@ -44,6 +44,9 @@ public enum BotEventsError: Error, Sendable, Equatable, LocalizedError {
     case notWaiting
     /// A 2xx whose body did not carry the shape the contract promises.
     case malformedResponse
+    /// `404`/`405` on the provider-credential routes: this host is older than the feature. Said as
+    /// "update the host" rather than as a failure, because nothing the person did was wrong.
+    case providersUnavailable
 
     public var message: String {
         switch self {
@@ -64,6 +67,8 @@ public enum BotEventsError: Error, Sendable, Equatable, LocalizedError {
             return "that request is no longer waiting"
         case .malformedResponse:
             return "the host's turn answer was not readable"
+        case .providersUnavailable:
+            return "this host does not take harness logins from an app yet — update it, or run `duned auth set` on the host"
         }
     }
 
@@ -332,7 +337,15 @@ public struct HarnessTurn: Sendable, Equatable {
 /// GET  /v1/bots/{bot}/turn                        → {running, turn_id} | 404 (no binding)
 /// POST /v1/bots/{bot}/messages                    → {turn_id, status:"accepted"} | 409 turn_running
 /// POST /v1/bots/{bot}/messages/{turn_id}/answer    → {answered:true} | 409 request_not_waiting
+/// GET    /v1/harness/providers                      → {drivers:[{driver,…,providers:[{provider,mask}]}]}
+/// POST   /v1/harness/{driver}/credentials           → {…,mask,stored,configured,message} | 409 | 422
+/// DELETE /v1/harness/{driver}/credentials/{provider} → {removed,configured:false} | 404
 /// ```
+///
+/// The last three are the **host's** harness login, not a bot's: one credential per driver, shared by
+/// every bot on the host (`docs/HARNESS.md`). They are here because they are the daemon's HTTP
+/// surface and use the same bearer, and because a save screen is the only place a key should be
+/// typed — never a chat message, never a shell.
 ///
 /// No third-party dependency: `URLSession.bytes(for:)` is the stream, and `SSEFrameParser` is the
 /// framing. Cancellation is the task's cancellation — `stop()` cancels the pump, which tears down
@@ -1057,6 +1070,128 @@ extension BotEventsClient {
             return true
         case 404, 409:
             return false
+        default:
+            throw BotEventsError.rejected(status: http.statusCode, detail: Self.detail(from: data))
+        }
+    }
+
+    // MARK: The host's harness logins
+
+    /// `GET /v1/harness/providers` — one row per driver, with the masks this host holds.
+    ///
+    /// Host-scoped, with no bot in the path: one credential serves every bot that runs that driver.
+    public static func providersURL(base: URL) -> URL {
+        base.appendingPathComponent("v1")
+            .appendingPathComponent("harness")
+            .appendingPathComponent("providers")
+    }
+
+    /// `POST|DELETE /v1/harness/{driver}/credentials[/{provider}]`.
+    ///
+    /// Component by component, so a driver id with anything odd is percent-encoded rather than
+    /// reshaping the path. The host validates both ids whatever is built here — this is not the
+    /// check, the route is.
+    public static func providerCredentialURL(driver: String, provider: String? = nil,
+                                             base: URL) -> URL {
+        var url = base.appendingPathComponent("v1")
+            .appendingPathComponent("harness")
+            .appendingPathComponent(driver)
+            .appendingPathComponent("credentials")
+        if let provider, !provider.isEmpty {
+            url = url.appendingPathComponent(provider)
+        }
+        return url
+    }
+
+    /// What this host holds, as masks. No subprocess on the host and no value anywhere.
+    public func providerCredentials() async throws -> [ProviderDriver] {
+        let endpoint = try await endpoint()
+        var request = URLRequest(url: Self.providersURL(base: endpoint.baseURL))
+        request.httpMethod = "GET"
+        request.timeoutInterval = timeout
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(endpoint.ticket)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw BotEventsError.notHTTP }
+        switch http.statusCode {
+        case 200..<300:
+            guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let rows = object["drivers"] as? [[String: Any]]
+            else { throw BotEventsError.malformedResponse }
+            return rows.compactMap(ProviderDriver.decode)
+        case 404, 405:
+            throw BotEventsError.providersUnavailable
+        default:
+            throw BotEventsError.rejected(status: http.statusCode, detail: Self.detail(from: data))
+        }
+    }
+
+    /// `POST /v1/harness/{driver}/credentials` — store one provider's key.
+    ///
+    /// The key travels in this body and nowhere else: not in a URL, not in a header, not in a log
+    /// line. The host writes it where the CLI reads it and answers with a mask plus what the CLI's own
+    /// check said. The timeout is longer than a read because the host *starts the CLI* to answer
+    /// "accepted or not" before replying.
+    public func setProviderCredential(driver: String, provider: String, key: String,
+                                      label: String? = nil, replace: Bool = false)
+        async throws -> ProviderCredentialReport {
+        let name = driver.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { throw BotEventsError.malformedResponse }
+        let endpoint = try await endpoint()
+        var request = URLRequest(url: Self.providerCredentialURL(driver: name, base: endpoint.baseURL))
+        request.httpMethod = "POST"
+        request.timeoutInterval = max(timeout, 45)
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(endpoint.ticket)", forHTTPHeaderField: "Authorization")
+        var body: [String: Any] = ["provider": provider, "key": key]
+        if let label, !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            body["label"] = label
+        }
+        if replace { body["replace"] = true }
+        request.httpBody = try JSONSerialization.data(withJSONObject: body)
+
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw BotEventsError.notHTTP }
+        switch http.statusCode {
+        case 200..<300:
+            guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let report = ProviderCredentialReport.decode(object)
+            else { throw BotEventsError.malformedResponse }
+            return report
+        case 404, 405:
+            throw BotEventsError.providersUnavailable
+        default:
+            // The host's refusal never quotes the body, so this detail is safe to show.
+            throw BotEventsError.rejected(status: http.statusCode, detail: Self.detail(from: data))
+        }
+    }
+
+    /// `DELETE /v1/harness/{driver}/credentials/{provider}` — remove one login.
+    ///
+    /// `false` — not an error — when the host answers `404`: another device already removed it, and
+    /// the row should disappear rather than an alert appear.
+    @discardableResult
+    public func deleteProviderCredential(driver: String, provider: String) async throws -> Bool {
+        let name = driver.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { throw BotEventsError.malformedResponse }
+        let endpoint = try await endpoint()
+        var request = URLRequest(url: Self.providerCredentialURL(driver: name,
+                                                                provider: provider,
+                                                                base: endpoint.baseURL))
+        request.httpMethod = "DELETE"
+        request.timeoutInterval = timeout
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("Bearer \(endpoint.ticket)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw BotEventsError.notHTTP }
+        switch http.statusCode {
+        case 200..<300:
+            return true
+        case 404:
+            return false
+        case 405:
+            throw BotEventsError.providersUnavailable
         default:
             throw BotEventsError.rejected(status: http.statusCode, detail: Self.detail(from: data))
         }

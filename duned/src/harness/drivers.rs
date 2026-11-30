@@ -88,6 +88,14 @@ pub struct Driver {
     pub capabilities: Capabilities,
     pub home: HomeStrategy,
     pub model_config: ModelConfig,
+    /// Where the CLI reads the provider login it was given, **relative to the home its environment
+    /// gives it** (`{home}/.local/share/opencode/auth.json` is `.local/share/opencode/auth.json`).
+    ///
+    /// The host keeps one such file per driver (`harness::credentials`) and points every bot's copy at
+    /// it with a symlink, so one login serves every bot on a host. A driver with no known on-disk
+    /// credential file is `None`: the credential routes refuse it by name instead of writing a file
+    /// nothing reads.
+    pub auth_file: Option<&'static str>,
     /// Why the flags above are what they are. Printed by `probe --json` next to the negotiated
     /// capabilities so the two can be compared without reading this file.
     pub notes: &'static str,
@@ -127,6 +135,9 @@ pub const OPENCODE: Driver = Driver {
     },
     home: HomeStrategy::IsolatedHome,
     model_config: ModelConfig::JsonFile { path: "{home}/.config/opencode/opencode.json", key: "model" },
+    // The file `opencode` writes for `opencode auth login`, under XDG_DATA_HOME (which the per-bot
+    // home redirects). One host-level copy is linked into every bot's home by `credentials::link`.
+    auth_file: Some(".local/share/opencode/auth.json"),
     notes: "ACP v1 core (prompt/update/cancel/mcpServers). loadSession, image and audio blocks have \
             not been observed; the persona is prepended to the prompt because sessionCapabilities\
             .systemPrompt postdates this CLI.",
@@ -162,6 +173,8 @@ pub const OMP: Driver = Driver {
     },
     home: HomeStrategy::IsolatedHome,
     model_config: ModelConfig::None,
+    // No on-disk credential file has been observed for this CLI; its login is its own business.
+    auth_file: None,
     notes: "ACP v1 core only. Permission flow unobserved, so the gateway does not rely on one; \
             model selection is left to the CLI's own profile.",
 };
@@ -214,6 +227,13 @@ impl Driver {
             ModelConfig::JsonFile { key, .. } => Some(key),
             ModelConfig::None => None,
         }
+    }
+
+    /// The file this CLI reads its provider login from, under `home` — the same relative path in a
+    /// bot's home and in the host-level harness directory (`credentials::host_dir`). `None` when the
+    /// driver has no known on-disk credential file.
+    pub fn auth_file_path(&self, home: &Path) -> Option<PathBuf> {
+        self.auth_file.map(|rel| home.join(rel))
     }
 }
 
@@ -268,6 +288,17 @@ pub fn validate(driver: &Driver) -> Result<(), String> {
             }
         }
         ModelConfig::None => {}
+    }
+    // The credential file is relative to the home the driver's environment gives it, so it must not
+    // be able to name anything outside it: an absolute path or a `..` here would make one bot's
+    // symlink point at a file the daemon never wrote.
+    if let Some(rel) = driver.auth_file {
+        let path = std::path::Path::new(rel);
+        if rel.is_empty() || path.is_absolute() || rel.contains("..") || rel.ends_with('/') {
+            return Err(format!(
+                "driver `{id}` credential file `{rel}` must be a relative file path inside {{home}}"
+            ));
+        }
     }
     // A turn cannot be run at all without these two: text in, updates out. Rejecting the entry here
     // is the difference between "the table is documentation" and "the table is checked".
@@ -352,6 +383,7 @@ mod tests {
             },
             home: HomeStrategy::IsolatedHome,
             model_config: ModelConfig::JsonFile { path: "{home}/.config/aider/settings.json", key: "model" },
+            auth_file: Some(".local/share/aider/auth.json"),
             notes: "hypothetical entry, used to prove the table is data",
         };
         validate(&AIDER).expect("a well-formed entry needs no other change");

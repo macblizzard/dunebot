@@ -5730,6 +5730,37 @@ public final class AppModel: ObservableObject {
                                               note: note)
     }
 
+    // MARK: - The host's harness logins (one per driver, every bot)
+
+    /// `GET /v1/harness/providers` — the host's logins, as masks.
+    ///
+    /// Host-level, not per bot: `opencode` has one login on this machine and every bot that runs it
+    /// uses that one. A host older than the route throws `.providersUnavailable`, which the sheet
+    /// draws as "update the host" rather than as an error the person could fix.
+    public func providerCredentials() async throws -> [ProviderDriver] {
+        guard let botEvents else { throw BotEventsError.providersUnavailable }
+        return try await botEvents.providerCredentials()
+    }
+
+    /// Store one provider's key for one driver, then read what the driver said about it.
+    ///
+    /// The key is an argument and nothing else: it is not stored on the model, not published, and not
+    /// kept after the call. The sheet clears its own field the moment this returns.
+    public func setProviderCredential(driver: String, provider: String, key: String,
+                                      label: String? = nil,
+                                      replace: Bool = false) async throws -> ProviderCredentialReport {
+        guard let botEvents else { throw BotEventsError.providersUnavailable }
+        return try await botEvents.setProviderCredential(driver: driver, provider: provider,
+                                                         key: key, label: label, replace: replace)
+    }
+
+    /// Remove one login. `false` means another device already did, which is not an error.
+    @discardableResult
+    public func deleteProviderCredential(driver: String, provider: String) async throws -> Bool {
+        guard let botEvents else { throw BotEventsError.providersUnavailable }
+        return try await botEvents.deleteProviderCredential(driver: driver, provider: provider)
+    }
+
     /// One native agent card (`GET /v1/cards/{id}?session=…&message=…`) — the document a `::card{…}`
     /// line in a reply names.
     ///

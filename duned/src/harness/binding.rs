@@ -10,11 +10,18 @@
 //! }
 //! ```
 //!
-//! The **home is the security boundary**, so it is derived here and nowhere else: every harness
+//! The **home is the isolation boundary**, so it is derived here and nowhere else: every harness
 //! process for `BOTID` gets `$DUNE_HOME/bots/BOTID/harness` as `HOME` (plus that driver's XDG
-//! variables, see `drivers::Driver::home_env`). Two bots therefore hold two logins; a bot cannot
-//! read the other's credentials because its `HOME` does not point at them, and the MCP file tools are
-//! confined to the `workspace/` inside that same directory.
+//! variables, see `drivers::Driver::home_env`), which is what keeps one bot's session, config and
+//! workspace out of another's, and keeps the MCP file tools confined to the `workspace/` inside that
+//! same directory.
+//!
+//! The **provider login is deliberately not one of the things a home isolates**. `opencode` has one
+//! API login on this machine, so `harness/credentials.rs` keeps a single host-level `auth.json` per
+//! driver and [`BoundBot::prepare`] points this bot's own path at it with a symlink
+//! (`$DUNE_HOME/bots/BOTID/harness/.local/share/opencode/auth.json` → `$DUNE_HOME/harness/opencode/auth.json`).
+//! Every bot on the host therefore uses the login the owner typed once in the app; there is no
+//! per-bot copy to drift and no per-bot override to get wrong.
 //!
 //! Validation is deliberately strict at the edge and forgiving in the middle: an unknown `harness`
 //! is a hard error that names the drivers that do exist (a typo must not silently boot the default
@@ -51,6 +58,9 @@ pub struct Binding {
 #[derive(Debug, Clone)]
 pub struct BoundBot {
     pub bot_id: String,
+    /// `$DUNE_HOME` this binding was loaded from — the root the host-level credential file lives
+    /// under (`harness/<driver>/auth.json`), which the turn needs to link at.
+    pub dune_home: PathBuf,
     pub binding: Binding,
     pub driver: &'static Driver,
     pub harness_home: PathBuf,
@@ -273,6 +283,7 @@ pub fn load(dune_home: &Path, bot_id: &str) -> Result<BoundBot, BindingError> {
     let model = model.or_else(|| driver.default_model.map(str::to_string));
     Ok(BoundBot {
         bot_id: bot_id.to_string(),
+        dune_home: dune_home.to_path_buf(),
         binding: Binding { harness, model, persona: binding.persona },
         driver,
         workspace: home.join("workspace"),
@@ -283,13 +294,21 @@ pub fn load(dune_home: &Path, bot_id: &str) -> Result<BoundBot, BindingError> {
 }
 
 impl BoundBot {
-    /// Create the two directories the turn needs. Separate from [`load`] so that reading a binding
-    /// (for `bot_state`, or a dry run) writes nothing.
+    /// Create the directories the turn needs, and point this bot's credential path at the host-level
+    /// login.
+    ///
+    /// Separate from [`load`] so that reading a binding (for `bot_state`, or a dry run) writes
+    /// nothing. The credential link is made here rather than at bot-creation time because the login
+    /// may be set long after the bot was made — and it is re-made on every turn, so a bot whose link
+    /// was removed (a restored backup, a hand-edited home) fixes itself. Failing to make it is not
+    /// fatal: the driver may be configured by an environment variable, and a `prepare` that refused
+    /// to run a turn over a missing login would report the wrong error.
     pub fn prepare(&self) -> std::io::Result<()> {
         std::fs::create_dir_all(&self.workspace)?;
         if let Some(parent) = self.driver.model_config_path(&self.harness_home).and_then(|p| p.parent().map(Path::to_path_buf)) {
             std::fs::create_dir_all(parent)?;
         }
+        let _ = crate::harness::credentials::link(&self.dune_home, &self.harness_home, self.driver);
         Ok(())
     }
 
