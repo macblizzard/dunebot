@@ -1326,8 +1326,9 @@ fn nav(web: &Web, session: &Session, active: Option<&str>) -> Markup {
             ul class="bots" {
                 @for row in &rows {
                     li {
-                        a href={ "/app/bots/" (row.id) } class="navlink" .active[active == Some(row.id.as_str())] {
-                            span class="dot" .live[row.live] {}
+                        a href={ "/app/bots/" (row.id) }
+                          class=(if active == Some(row.id.as_str()) { "navlink active" } else { "navlink" }) {
+                            span class=(if row.live { "dot live" } else { "dot" }) {}
                             span class="name" { (row.id) }
                         }
                     }

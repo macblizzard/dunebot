@@ -161,8 +161,14 @@ for the method (`size` on the release binary, before and after).
 
 | | bytes |
 |---|---|
-| CSS | 8,225 |
-| script | 6,411 |
-| brand mark | 912 |
-| **embedded assets** | **15,548** |
-| release binary delta | measured with `size -A`, see the pull request body |
+| CSS (`duned/assets/web/app.css`) | 8,467 |
+| script (`duned/src/web/assets.rs`) | 4,101 |
+| brand mark (`duned/assets/web/mark.svg`) | 912 |
+| **embedded assets** | **13,480** |
+| release binary delta | measured with `size` on the release binary, before and after |
+
+One thing this slice fixed on the way through: `harness::drive` could lose the agent's last frames.
+`select!` is free to take the prompt's reply before the `session/update` frames queued behind it, and
+the CLI never noticed because it prints as it goes. A page that stops at `turn_done` then reloads into
+a conversation missing its last sentence — which is exactly how the web integration test found it. The
+turn loop now drains what is queued before declaring the turn done.

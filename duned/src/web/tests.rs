@@ -143,6 +143,26 @@ async fn boot(tag: &str) -> (Browser, Arc<Web>, Arc<AppState>, PathBuf) {
     (Browser::new(format!("http://{addr}")), web, app, dir)
 }
 
+/// Every tag carries each attribute once. Maud's conditional-class shorthand emits its own `class`
+/// attribute, so `class="x" .y[cond]` renders `class="y" class="x"` — invalid HTML that a browser
+/// halves silently and an eyeball misses. This catches that shape anywhere on a page.
+fn no_duplicate_attributes(path: &str, body: &str) {
+    for tag in body.split('<').skip(1) {
+        let end = match tag.find('>') {
+            Some(end) => end,
+            None => continue,
+        };
+        let head = &tag[..end];
+        for attribute in ["class=", "href=", "id=", "name=", "value="] {
+            let count = head.matches(attribute).count();
+            assert!(
+                count <= 1,
+                "{path}: <{head}> carries {attribute} {count} times"
+            );
+        }
+    }
+}
+
 fn no_external_host(path: &str, body: &str) {
     for needle in ["http://", "https://", "//cdn", "src=\"//", "href=\"//"] {
         assert!(
@@ -266,6 +286,7 @@ async fn every_page_renders_for_a_signed_in_browser_and_reaches_no_other_host() 
     assert!(bots_body.contains("aria"), "the bot list names the bot");
     assert!(bots_body.contains("opencode"), "the bot list says which harness runs it");
     no_external_host("/app/bots", &bots_body);
+    no_duplicate_attributes("/app/bots", &bots_body);
 
     let conversation = browser.get("/app/bots/aria").send().await.expect("conversation");
     assert_eq!(conversation.status(), reqwest::StatusCode::OK);
@@ -275,6 +296,7 @@ async fn every_page_renders_for_a_signed_in_browser_and_reaches_no_other_host() 
     assert!(body.contains(&format!("value=\"{csrf}\"")) || body.contains("_csrf"), "forms carry the token");
     assert!(body.contains("name=\"text\""), "the composer is on the page");
     no_external_host("/app/bots/aria", &body);
+    no_duplicate_attributes("/app/bots/aria", &body);
 
     let attachments = browser.get("/app/bots/aria/attachments").send().await.expect("attachments");
     assert_eq!(attachments.status(), reqwest::StatusCode::OK);
@@ -282,12 +304,14 @@ async fn every_page_renders_for_a_signed_in_browser_and_reaches_no_other_host() 
     assert!(body.contains("note.txt"));
     assert!(body.contains(&shelf.id));
     no_external_host("/app/bots/aria/attachments", &body);
+    no_duplicate_attributes("/app/bots/aria/attachments", &body);
 
     let cards = browser.get("/app/cards").send().await.expect("cards");
     assert_eq!(cards.status(), reqwest::StatusCode::OK);
     let body = cards.text().await.expect("body");
     assert!(body.contains("Nothing is waiting"));
     no_external_host("/app/cards", &body);
+    no_duplicate_attributes("/app/cards", &body);
 
     let download = browser
         .get(&format!("/app/bots/aria/attachments/{}", shelf.id))
