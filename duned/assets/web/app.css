@@ -361,6 +361,42 @@ td.meta { color: var(--db-quiet); }
 .login .card { width: min(420px, 100%); }
 .login img.mark { width: 56px; height: 56px; border-radius: 12px; display: block; margin-bottom: 14px; }
 
+/* ---- first boot ------------------------------------------------------------ */
+
+/* The wizard is the sign-in frame, wider: two choices with a sentence each do not fit 420 px, and
+   the page is read once, carefully, by the person who is about to own the host. */
+.login .card.wide { width: min(640px, 100%); }
+
+/* One choice: a radio, its name, and the sentence that says what it costs. The border is the whole
+   affordance — no script decides it, `:has` is only a tint where the browser supports it. */
+.choice {
+  display: block;
+  margin: 0 0 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--db-dusk);
+  border-radius: 12px;
+  background: var(--db-night);
+  cursor: pointer;
+  transition: border-color 0.18s var(--ease);
+}
+.choice:hover { border-color: var(--db-sandDeep); }
+.choice:has(input:checked) { border-color: var(--db-sand); background: rgba(227, 183, 127, 0.08); }
+.choice input { margin: 0 8px 0 0; accent-color: var(--db-ember); }
+.choice strong { font-size: 14px; }
+.choice .meta { display: block; margin: 4px 0 0 24px; }
+
+/* The Change control on Settings: a `<details>` that opens without a line of script. */
+.card details { margin: 4px 0 0; }
+.card details > summary {
+  cursor: pointer;
+  color: var(--db-sand);
+  font-size: 13px;
+  display: inline-block;
+  padding: 6px 0;
+}
+.card details > summary:hover { color: var(--db-sandLight); }
+.card details form { margin-top: 6px; }
+
 /* ---- phone ---------------------------------------------------------------- */
 
 @media (max-width: 760px) {

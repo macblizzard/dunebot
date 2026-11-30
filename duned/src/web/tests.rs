@@ -137,12 +137,32 @@ impl Browser {
     }
 }
 
-/// Boot the app on an ephemeral port. Returns the base URL and the `Web` the routes are using.
-async fn boot(tag: &str) -> (Browser, Arc<Web>, Arc<AppState>, PathBuf) {
+/// A host with no user shows the setup wizard instead of the app, so a test that is about the
+/// signed-out *app* has to have an account first. This is the smallest way to say "setup is done".
+fn seed_user(app: &AppState) {
+    if app.store.count_users() == 0 {
+        let hash = crate::accounts::hash_password("a-good-password").expect("hash");
+        assert!(app
+            .store
+            .create_user("user-1", "mo", &hash, &crate::accounts::params_label()));
+    }
+}
+
+/// The password the wizard's tests type twice. The sign-in helper (`Browser::sign_in`) uses the same
+/// one, so a host either way ends up with an account this file knows how to open.
+const SETUP_PASSWORD: &str = "a-good-password";
+
+/// A state directory and its `AppState`, before anything is served.
+fn boot_dir(tag: &str) -> (PathBuf, Arc<AppState>) {
     let dir = scratch(tag);
     let app = state(&dir);
     std::fs::create_dir_all(app.engine_home.join("profiles")).expect("engine home");
-    let web = Web::new(Arc::clone(&app), dir.clone());
+    (dir, app)
+}
+
+/// Serve a `Web` on an ephemeral port. Returns the base URL and the `Web` the routes are using.
+async fn serve(web: Arc<Web>, dir: PathBuf) -> (Browser, Arc<Web>, Arc<AppState>, PathBuf) {
+    let app = Arc::clone(&web.app);
     let router = router_with(Arc::clone(&web));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("addr");
@@ -152,6 +172,30 @@ async fn boot(tag: &str) -> (Browser, Arc<Web>, Arc<AppState>, PathBuf) {
             .expect("serve");
     });
     (Browser::new(format!("http://{addr}")), web, app, dir)
+}
+
+/// Boot the app. The host has no account yet: every page test signs in through `sign_in`, which
+/// creates the owner the way `duned user add` would — and that is also what closes the wizard.
+async fn boot(tag: &str) -> (Browser, Arc<Web>, Arc<AppState>, PathBuf) {
+    let (dir, app) = boot_dir(tag);
+    serve(Web::new(Arc::clone(&app), dir.clone()), dir).await
+}
+
+/// Boot a host with no account at all and leave it that way: every `/app` page is a redirect to
+/// `/setup`.
+async fn boot_fresh(tag: &str) -> (Browser, Arc<Web>, Arc<AppState>, PathBuf) {
+    let (dir, app) = boot_dir(tag);
+    serve(Web::new(Arc::clone(&app), dir.clone()), dir).await
+}
+
+/// The same, with a stated reading of the environment — the tailnet cases cannot be reached by
+/// setting a process-wide variable in a test binary that runs in parallel.
+async fn boot_fresh_with_tailnet(
+    tag: &str,
+    tailnet: crate::setup::Tailnet,
+) -> (Browser, Arc<Web>, Arc<AppState>, PathBuf) {
+    let (dir, app) = boot_dir(tag);
+    serve(Web::new_with_tailnet(Arc::clone(&app), dir.clone(), tailnet), dir).await
 }
 
 /// Every tag carries each attribute once. Maud's conditional-class shorthand emits its own `class`
@@ -185,7 +229,8 @@ fn no_external_host(path: &str, body: &str) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn anonymous_page_requests_are_sent_to_the_login_and_nothing_else_is_served() {
-    let (browser, _web, _app, dir) = boot("anon").await;
+    let (browser, _web, app, dir) = boot("anon").await;
+    seed_user(&app);
     for path in ["/app/bots", "/app/bots/aria", "/app/cards", "/app/bots/aria/attachments"] {
         let response = browser.get(path).send().await.expect("get");
         assert_eq!(response.status(), reqwest::StatusCode::SEE_OTHER, "{path}");
@@ -204,7 +249,8 @@ async fn anonymous_page_requests_are_sent_to_the_login_and_nothing_else_is_serve
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_login_page_is_the_only_anonymous_page_and_it_reaches_no_other_host() {
-    let (browser, _web, _app, dir) = boot("login").await;
+    let (browser, _web, app, dir) = boot("login").await;
+    seed_user(&app);
     let response = browser.get("/app/login").send().await.expect("login");
     assert_eq!(response.status(), reqwest::StatusCode::OK);
     let csp = response.headers()["content-security-policy"].to_str().unwrap().to_string();
@@ -229,7 +275,8 @@ async fn the_login_page_is_the_only_anonymous_page_and_it_reaches_no_other_host(
 /// says pairing was removed, and mints no cookie on the way.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_retired_code_link_lands_on_the_sign_in_page_with_the_sentence() {
-    let (browser, _web, _app, dir) = boot("retired-code").await;
+    let (browser, _web, app, dir) = boot("retired-code").await;
+    seed_user(&app);
     let response = browser.get("/app?code=123456").send().await.expect("app");
     assert_eq!(response.status(), reqwest::StatusCode::SEE_OTHER);
     let location = response.headers()["location"].to_str().unwrap().to_string();
@@ -259,7 +306,8 @@ async fn a_username_and_password_is_the_only_sign_in_and_writes_a_session_not_a_
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_retired_pairing_code_cannot_sign_in() {
-    let (browser, _web, _app, dir) = boot("badcode").await;
+    let (browser, _web, app, dir) = boot("badcode").await;
+    seed_user(&app);
     let response = browser
         .post("/app/login")
         .form(&[("code", "123456")])
@@ -708,16 +756,12 @@ async fn every_timestamp_carries_its_stored_value_for_the_browser_to_localise() 
 async fn a_password_sign_in_on_the_page_is_a_session_that_can_be_revoked() {
     let (mut browser, _web, app, dir) = boot("account-page").await;
 
+    seed_user(&app);
     let body = browser.get("/app/login").send().await.expect("page").text().await.expect("body");
     assert!(body.contains(r#"name="username""#), "the page must offer a username field");
     assert!(body.contains(r#"name="password""#), "the page must offer a password field");
     assert!(!body.contains(r#"name="code""#), "there is no pairing code form any more");
     assert!(!body.contains(r#"name="device""#), "there is no device-pair form any more");
-
-    let hash = crate::accounts::hash_password("a-good-password").expect("hash");
-    assert!(app
-        .store
-        .create_user("user-1", "mo", &hash, &crate::accounts::params_label()));
 
     let response = browser
         .post("/app/login")
@@ -766,6 +810,369 @@ async fn a_password_sign_in_on_the_page_is_a_session_that_can_be_revoked() {
         after.status(),
         reqwest::StatusCode::SEE_OTHER,
         "a revoked session must not keep rendering pages"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+// ---------------------------------------------------------------------------------------------
+// First boot: the wizard, and the settings page that reads what it wrote
+// ---------------------------------------------------------------------------------------------
+
+/// The wizard as a browser gets it: the cookie it minted and the token its form carries.
+async fn wizard_token(browser: &Browser) -> (String, String) {
+    let response = browser.get("/setup").send().await.expect("setup");
+    assert_eq!(response.status(), reqwest::StatusCode::OK, "the wizard is served before setup");
+    let set_cookie = response
+        .headers()
+        .get("set-cookie")
+        .expect("the wizard mints its own form token")
+        .to_str()
+        .expect("cookie text")
+        .to_string();
+    assert!(set_cookie.contains("HttpOnly"), "the token is not readable by script");
+    assert!(set_cookie.contains("SameSite=Strict"), "the token does not ride a cross-site form");
+    assert!(set_cookie.contains("Path=/setup"), "scoped to the one page that uses it");
+    let cookie = set_cookie.split(';').next().unwrap().to_string();
+    let body = response.text().await.expect("body");
+    let marker = "name=\"_csrf\" value=\"";
+    let start = body.find(marker).expect("the form carries the token") + marker.len();
+    let token = body[start..start + body[start..].find('"').expect("token end")].to_string();
+    (cookie, token)
+}
+
+/// Take the `dune_web` cookie out of a response, the way a browser keeps it.
+fn session_cookie(response: &reqwest::Response) -> String {
+    response
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .find(|value| value.starts_with("dune_web="))
+        .map(|value| value.split(';').next().unwrap().to_string())
+        .expect("a session cookie")
+}
+
+/// Run the wizard end to end and return the browser it signed in.
+async fn run_wizard(
+    browser: &mut Browser,
+    username: &str,
+    host_name: &str,
+    exposure: &str,
+) -> reqwest::Response {
+    let (cookie, token) = wizard_token(browser).await;
+    browser.cookie = Some(cookie);
+    browser
+        .post("/setup")
+        .form(&[
+            ("_csrf", token.as_str()),
+            ("username", username),
+            ("password", SETUP_PASSWORD),
+            ("confirmation", SETUP_PASSWORD),
+            ("host_name", host_name),
+            ("exposure", exposure),
+        ])
+        .send()
+        .await
+        .expect("post setup")
+}
+
+/// Before the first account, every page is the wizard's — including the sign-in page — and the
+/// wizard is one screen with the two choices and the honest warning about what the password is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn before_the_first_user_every_page_is_the_wizard() {
+    let (mut browser, _web, app, dir) = boot_fresh("setup-only").await;
+    for path in [
+        "/app",
+        "/app/bots",
+        "/app/bots/aria",
+        "/app/cards",
+        "/app/providers",
+        "/app/settings",
+        "/app/login",
+    ] {
+        let response = browser.get(path).send().await.expect("get");
+        assert_eq!(response.status(), reqwest::StatusCode::SEE_OTHER, "{path}");
+        assert_eq!(
+            response.headers()["location"],
+            "/setup",
+            "{path} must send a browser with no account to the wizard"
+        );
+        assert!(response.headers().get("set-cookie").is_none(), "{path} must not mint a session");
+    }
+    assert_eq!(browser.get("/").send().await.expect("root").headers()["location"], "/app");
+
+    let response = browser.get("/setup").send().await.expect("setup");
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
+    let csp = response.headers()["content-security-policy"].to_str().unwrap().to_string();
+    assert!(csp.contains("script-src 'self'"), "the wizard is under the same CSP: {csp}");
+    let body = response.text().await.expect("body");
+    assert!(body.contains("Set up Dunebot"), "{body}");
+    assert!(body.contains("Your account"));
+    assert!(body.contains("How will you reach this host?"));
+    assert!(body.contains("This computer or my LAN"));
+    assert!(body.contains("Tailscale"));
+    assert!(
+        body.contains("the password is the whole perimeter"),
+        "the LAN choice must say what it costs"
+    );
+    assert!(body.contains("duned user reset"), "the recovery note names the only remedy");
+    assert!(body.contains("TS_AUTHKEY"), "the tailnet choice says what it takes");
+    assert!(!body.contains("<script>"), "no inline script on the wizard");
+    no_duplicate_attributes("/setup", &body);
+    assert_eq!(app.store.count_users(), 0, "reading the wizard creates nothing");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// POST creates the owner, signs the browser in, writes the record — and then the wizard is gone for
+/// good: a second visit and a second POST are both 404, and there is exactly one account.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_wizard_creates_the_owner_and_marks_setup_complete() {
+    let (mut browser, _web, app, dir) = boot_fresh("setup-create").await;
+    let response = run_wizard(&mut browser, "mo", "studio", "lan").await;
+    assert_eq!(response.status(), reqwest::StatusCode::SEE_OTHER);
+    assert_eq!(response.headers()["location"], "/app/bots", "setup lands in the app");
+    let cookie = session_cookie(&response);
+    browser.cookie = Some(cookie);
+
+    // The browser is signed in: the bot list renders rather than redirecting.
+    assert_eq!(browser.get("/app/bots").send().await.expect("bots").status(), reqwest::StatusCode::OK);
+
+    // One account, hashed with the same parameters as `duned user add`.
+    assert_eq!(app.store.count_users(), 1);
+    let user = app.store.user_by_username("mo").expect("the owner exists");
+    assert!(user.pw_hash.starts_with("$argon2id$"));
+    assert!(crate::accounts::verify_password(&user.pw_hash, SETUP_PASSWORD));
+    assert!(!user.pw_hash.contains(SETUP_PASSWORD), "the password is never stored in the clear");
+
+    // What setup recorded, in one document: the choice, what was observed, the name, and when.
+    let record = crate::setup::load(&app.store).expect("the setup record");
+    assert_eq!(record.exposure, crate::setup::Exposure::Lan);
+    assert_eq!(record.observed, crate::setup::Exposure::Lan);
+    assert_eq!(record.host_name, "studio");
+    assert!(record.completed_at > 0.0);
+    assert_eq!(
+        app.store
+            .doc_or(crate::setup::DOCUMENT_KEY, serde_json::Value::Null)
+            .get("exposure")
+            .and_then(|value| value.as_str()),
+        Some("lan"),
+        "the record is a documents row, readable without this build"
+    );
+
+    // Gone: no second first owner, by either verb.
+    assert_eq!(browser.get("/setup").send().await.expect("again").status(), reqwest::StatusCode::NOT_FOUND);
+    let again = browser
+        .post("/setup")
+        .form(&[
+            ("_csrf", "whatever"),
+            ("username", "someone"),
+            ("password", SETUP_PASSWORD),
+            ("confirmation", SETUP_PASSWORD),
+        ])
+        .send()
+        .await
+        .expect("post again");
+    assert_eq!(again.status(), reqwest::StatusCode::NOT_FOUND, "the wizard never renders again");
+    assert_eq!(app.store.count_users(), 1, "there is one owner and there is no second first user");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A bad password, a mismatch and a missing token change nothing, and the password is never echoed
+/// back into the page.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_wizard_refuses_what_it_cannot_use_and_never_echoes_the_password() {
+    let (mut browser, _web, app, dir) = boot_fresh("setup-refuse").await;
+    let (cookie, token) = wizard_token(&browser).await;
+    browser.cookie = Some(cookie);
+
+    // Too short.
+    let short = browser
+        .post("/setup")
+        .form(&[
+            ("_csrf", token.as_str()),
+            ("username", "mo"),
+            ("password", "sevench"),
+            ("confirmation", "sevench"),
+        ])
+        .send()
+        .await
+        .expect("post setup");
+    assert_eq!(short.status(), reqwest::StatusCode::UNPROCESSABLE_ENTITY);
+    let body = short.text().await.expect("body");
+    assert!(body.contains("at least 8"), "{body}");
+    assert!(!body.contains("sevench"), "the password must never be echoed into the page");
+
+    // The confirmation does not match.
+    let mismatch = browser
+        .post("/setup")
+        .form(&[
+            ("_csrf", token.as_str()),
+            ("username", "mo"),
+            ("password", SETUP_PASSWORD),
+            ("confirmation", "set-up-passwerd"),
+        ])
+        .send()
+        .await
+        .expect("post setup");
+    assert_eq!(mismatch.status(), reqwest::StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(mismatch.text().await.unwrap().contains("do not match"));
+
+    // A form this process did not hand out — no cookie at all.
+    let bare = Browser::new(browser.base.clone())
+        .post("/setup")
+        .form(&[
+            ("_csrf", token.as_str()),
+            ("username", "mo"),
+            ("password", SETUP_PASSWORD),
+            ("confirmation", SETUP_PASSWORD),
+        ])
+        .send()
+        .await
+        .expect("post without a token");
+    assert_eq!(bare.status(), reqwest::StatusCode::FORBIDDEN);
+    assert!(bare.text().await.unwrap().contains("Reload the setup page"));
+
+    // And a token that does not match the cookie it was sent with.
+    let wrong = browser
+        .post("/setup")
+        .form(&[
+            ("_csrf", "not-the-token"),
+            ("username", "mo"),
+            ("password", SETUP_PASSWORD),
+            ("confirmation", SETUP_PASSWORD),
+        ])
+        .send()
+        .await
+        .expect("post with a wrong token");
+    assert_eq!(wrong.status(), reqwest::StatusCode::FORBIDDEN);
+
+    assert_eq!(app.store.count_users(), 0, "nothing was created by any refused form");
+    assert!(crate::setup::load(&app.store).is_none(), "a refused form records nothing");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The settings page shows the mode setup recorded and the mode the host is running, and the Change
+/// control refuses a switch this process cannot see — silently recording "Tailscale" on a plain port
+/// is exactly the lie this test exists to prevent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn settings_shows_the_recorded_mode_and_refuses_a_switch_it_cannot_see() {
+    let (mut browser, _web, app, dir) = boot_fresh("settings-mode").await;
+    let response = run_wizard(&mut browser, "mo", "studio", "lan").await;
+    browser.cookie = Some(session_cookie(&response));
+
+    let page = browser.get("/app/settings").send().await.expect("settings");
+    assert_eq!(page.status(), reqwest::StatusCode::OK);
+    let body = page.text().await.expect("body");
+    assert!(body.contains("Connection"));
+    assert!(body.contains("This computer or my LAN"), "the recorded mode is shown: {body}");
+    assert!(body.contains("studio"), "the host's name is shown");
+    assert!(body.contains("Change"), "there is a Change control");
+    assert!(body.contains("it cannot switch it"), "the control explains what it is");
+    no_duplicate_attributes("/app/settings", &body);
+
+    let csrf = browser.csrf_from("/app/settings").await;
+    let refused = browser
+        .post("/app/settings/exposure")
+        .form(&[("_csrf", csrf.as_str()), ("exposure", "tailscale")])
+        .send()
+        .await
+        .expect("switch");
+    assert_eq!(refused.status(), reqwest::StatusCode::CONFLICT, "a mode it cannot see is refused");
+    let refusal = refused.text().await.expect("body");
+    assert!(refusal.contains("Nothing was changed"), "{refusal}");
+    assert!(
+        refusal.contains("This computer or my LAN"),
+        "the refusal names what is running: {refusal}"
+    );
+    assert_eq!(
+        crate::setup::load(&app.store).expect("record").exposure,
+        crate::setup::Exposure::Lan,
+        "a refused switch leaves the record alone"
+    );
+
+    // Recording what is actually running is allowed, and is not a "silent" switch: it is a form.
+    let saved = browser
+        .post("/app/settings/exposure")
+        .form(&[("_csrf", csrf.as_str()), ("exposure", "lan")])
+        .send()
+        .await
+        .expect("record");
+    assert_eq!(saved.status(), reqwest::StatusCode::OK);
+    assert!(saved.text().await.unwrap().contains("Recorded"));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// With the sidecar running, the wizard says so and gives the address — and never claims to have
+/// joined anything. Choosing Tailscale then records Tailscale, because it is what is running.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_wizard_says_when_the_sidecar_is_running_and_never_claims_a_join() {
+    let tailnet = crate::setup::Tailnet {
+        sidecar: true,
+        authkey: true,
+        dns_name: Some("studio.tail1234.ts.net".to_string()),
+    };
+    let (mut browser, _web, app, dir) = boot_fresh_with_tailnet("setup-sidecar", tailnet).await;
+    let body = browser.get("/setup").send().await.expect("setup").text().await.expect("body");
+    assert!(body.contains("The tailscale sidecar is running"), "{body}");
+    assert!(body.contains("https://studio.tail1234.ts.net/"), "the address to open: {body}");
+    assert!(!body.contains("has joined"), "nothing here joins a tailnet");
+    assert!(!body.contains("configured Tailscale for you"));
+
+    let response = run_wizard(&mut browser, "mo", "studio", "tailscale").await;
+    assert_eq!(response.status(), reqwest::StatusCode::SEE_OTHER);
+    let record = crate::setup::load(&app.store).expect("record");
+    assert_eq!(record.exposure, crate::setup::Exposure::Tailscale);
+    assert_eq!(record.observed, crate::setup::Exposure::Tailscale);
+    assert_eq!(record.tailnet_name.as_deref(), Some("studio.tail1234.ts.net"));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// No sidecar, no key: the tailnet is described as something to start, not something that happened.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_wizard_does_not_pretend_a_tailnet_was_configured() {
+    let (browser, _web, _app, dir) = boot_fresh("setup-no-tailnet").await;
+    let body = browser.get("/setup").send().await.expect("setup").text().await.expect("body");
+    assert!(body.contains("No tailnet is configured on this host"), "{body}");
+    assert!(body.contains("start the compose profile"), "it says what to do: {body}");
+    assert!(body.contains("Nothing here joins a tailnet"));
+    assert!(!body.contains("has joined"));
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A host set up by `duned user add` has no record — and says so rather than inventing one. The
+/// settings page then records what is running, which is how a headless host gets a name and a mode.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cli_set_up_host_has_no_record_and_can_record_what_is_running() {
+    let (dir, state) = boot_dir("setup-cli");
+    let hash = crate::accounts::hash_password(SETUP_PASSWORD).expect("hash");
+    assert!(state
+        .store
+        .create_user("cli-owner", "mo", &hash, &crate::accounts::params_label()));
+    let (mut browser, _web, app, dir) =
+        serve(Web::new(Arc::clone(&state), dir.clone()), dir).await;
+
+    // The wizard is already gone; the sign-in page is the ordinary one.
+    let setup = browser.get("/setup").send().await.expect("setup");
+    assert_eq!(setup.status(), reqwest::StatusCode::NOT_FOUND);
+
+    // Sign in the one way there is: the account `duned user add` wrote.
+    browser.sign_in(&app).await;
+
+    let body = browser.get("/app/settings").send().await.expect("settings").text().await.expect("body");
+    assert!(body.contains("No setup record on this host"), "{body}");
+    assert!(body.contains("duned user add"), "the page says how it was set up: {body}");
+
+    let csrf = browser.csrf_from("/app/settings").await;
+    let saved = browser
+        .post("/app/settings/exposure")
+        .form(&[("_csrf", csrf.as_str()), ("exposure", "lan")])
+        .send()
+        .await
+        .expect("record");
+    assert_eq!(saved.status(), reqwest::StatusCode::OK);
+    assert_eq!(
+        crate::setup::load(&app.store).expect("a record now exists").exposure,
+        crate::setup::Exposure::Lan
     );
     std::fs::remove_dir_all(&dir).ok();
 }

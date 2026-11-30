@@ -483,7 +483,7 @@ final class LocalComputerService: ObservableObject {
     private static func noRequestReason(_ error: Error, route: String,
                                         address: PairingAddress?) -> String {
         if address == nil {
-            return "Pair a host first — the instructions are written on the host."
+            return "Sign in to a host first — the instructions are written on the host."
         }
         if case LocalComputerRequestError.legacyRecord = error {
             return "This Mac's saved pairing holds a one-use ticket, not a device credential. "

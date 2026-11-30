@@ -69,6 +69,13 @@ What it does, in order:
 Re-running the same command is the **upgrade** path: same paths, same state, new binary, unit and
 plugin replaced, service restarted.
 
+**First boot.** The installer creates no account, on purpose. Open `http://127.0.0.1:8788/setup` (or
+the tailnet address it printed) and the host asks for one screen: the username and password you will
+sign in with, how the host is reached, and what it is called. That is the only time the wizard is
+served — after it, `/setup` is a `404`. A headless host uses `duned user add <name>` instead; `duned
+status` says which of the two is still pending. `docs/ACCOUNTS.md` §0 has the details, including why
+there is no second run.
+
 **Versions.** `duned` numbers itself (`0.2.x`) and moves only when `duned/src/` or its bundled
 skills change — a client release does not bump it, and CI refuses a source change that leaves the
 version alone (`Tools/check_duned_version_bump.py`). The apps keep their own `0.1.<run>`. So

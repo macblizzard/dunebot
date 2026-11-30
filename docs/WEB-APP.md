@@ -54,8 +54,9 @@ connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'
 A browser becomes a session with a **username and a password** — the same account the apps use. There
 is no pairing code and no device-token form on the page any more.
 
-1. Create the account on the host with `duned user add <name>` (or, from a loopback browser on a fresh
-   host, the first sign-in creates it). The page states this command.
+1. Create the account on the host: open `/setup` on the machine itself (first boot, one screen — see
+   `docs/ACCOUNTS.md` §0) or run `duned user add <name>` with no browser near it. The sign-in page says
+   both, and a fresh host redirects there before it shows the form at all.
 2. Sign in at `/app/login`. The handler is `accounts::create_or_login`, the same function
    `POST /v1/account/login` calls, so throttling, hashing and the failure sentence cannot drift. The
    session is a real row in `/v1/account/sessions` and can be revoked from an app.
@@ -69,8 +70,12 @@ What the browser keeps afterwards is a session cookie, `dune_web`: `HttpOnly`, `
 `Path=/`, seven days. The session lives in the daemon's memory, so a restart signs everyone out. No
 new credential type was added — the new part is only that a browser may hold the result in a cookie.
 
+**First boot is the exception, and only once.** While the store holds no user, every `/app` page —
+`/app/login` included — redirects to `/setup`, which creates the owner and records how the host is
+reached. The moment an account exists the wizard answers `404`; there is no re-run.
+
 **No conversation is readable without a session.** Every page is behind it; the only anonymous routes
-are `/app/login` and `/app/assets/*`. `GET /app/bots`, `/app/bots/{bot}`, `/app/cards` and the
+are `/setup` (once), `/app/login` and `/app/assets/*`. `GET /app/bots`, `/app/bots/{bot}`, `/app/cards` and the
 attachment pages all answer `303` to the login. `/app/bots/{bot}/events/{turn}` (the stream) and the
 attachment download answer `401` rather than redirecting, because a stream cannot follow a redirect.
 
@@ -90,6 +95,8 @@ constant-time.
 | attachments | `GET`/`POST /app/bots/{bot}/attachments` | 25 MB cap, stored on disk, listed, downloadable |
 | secure entry | `GET /app/cards` | credential cards, masked fields, `store` writes to the vault |
 | clarify | `GET /app/cards` | a `clarify` card with options, answered with the option clicked |
+| first boot | `GET`/`POST /setup` | the one-time wizard: account, connection mode, host name. `404` once a user exists |
+| settings | `GET /app/settings` | this host's name, and the connection mode first boot recorded, with a Change control that records only what the host is running |
 | assets | `GET /app/assets/{file}` | CSS, JS, brand mark — embedded in the binary |
 
 A turn is `harness::run_turn_with` — the same code `duned harness run` uses — with the shared owner

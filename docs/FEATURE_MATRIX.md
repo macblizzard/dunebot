@@ -265,6 +265,9 @@ can grep for `| MISSING`.
 | Sign out | `duned/src/web/mod.rs` (`logout`) | web (server-rendered) | `POST /app/logout` | host |
 | The bot list | `duned/src/web/mod.rs` (`bot_list`) | web (server-rendered) | `GET /app/bots`, `GET /app` | host |
 | The two host keys (Composio, Tailscale) from the page | `duned/src/web/mod.rs` (`integrations_page`) | web (server-rendered) | `POST /app/integrations/{page}`, `POST /app/integrations/{page}/delete` | host |
+| Set the host up the first time | `duned/src/web/setup.rs` (`setup_page`, `setup_submit`) | web (server-rendered) | `GET /setup`, `POST /setup` | host |
+| See and change how the host is reached | `duned/src/web/setup.rs` (`settings_page`) | web (server-rendered) | `GET /app/settings`, `POST /app/settings/exposure` | host |
+| Name the host | same settings page (`host name` form) | web (server-rendered) | `POST /app/settings/name` | host |
 | Create a bot, and delete one (with a confirm page) | `duned/src/web/mod.rs` (`create_bot`, `delete_bot`) | web (server-rendered) | `POST /app/bots`, `GET /app/bots/{bot}/delete`, `POST /app/bots/{bot}/delete` | host |
 | A bot's conversation, and older pages of it | `duned/src/web/mod.rs` (`conversation`, `?before=`) | web (server-rendered) | `GET /app/bots/{bot}` | host |
 | Send from the page | `duned/src/web/mod.rs` (`send`), `duned/src/web/assets.rs` | web (server-rendered) | `POST /app/bots/{bot}/send` | host |

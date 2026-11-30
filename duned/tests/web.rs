@@ -94,6 +94,31 @@ fn spawn_duned(home: &Path, path: &str, port: u16, browser_port: u16) -> Child {
         .expect("spawn duned")
 }
 
+/// First boot, the headless way: the owner exists before the daemon serves.
+///
+/// The page that creates the first account is `/setup` (`docs/ACCOUNTS.md` §0), and this test is
+/// about the turn pipeline rather than about the wizard — so the host is set up the way a container
+/// is, `duned user add` with the password on stdin, and the sign-in below is an ordinary one.
+fn set_up(home: &Path) {
+    use std::io::Write;
+    fs::create_dir_all(home).expect("home");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_duned"))
+        .args(["user", "add", "mo"])
+        .env("DUNE_HOME", home)
+        .env("DUNED_HOME", home)
+        .env("HOME", home)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("duned user add");
+    {
+        let stdin = child.stdin.as_mut().expect("stdin");
+        writeln!(stdin, "a-good-password").expect("password");
+    }
+    assert!(child.wait().expect("wait").success(), "`duned user add` created the owner");
+}
+
 fn boot(home: &Path, path: &str) -> Server {
     // A port picked by binding port 0 and closing it can be taken by another test's child in the
     // moment between. The whole suite runs several `duned` processes at once, so a boot that loses
@@ -205,11 +230,12 @@ async fn a_full_turn_streams_asks_for_approval_and_lands_in_the_conversation() {
         shim.display(),
         std::env::var("PATH").unwrap_or_default()
     );
+    set_up(&home);
     let server = boot(&home, &path);
     let http = client();
 
-    // 1. Sign-in: the first account on this fresh host, created by a loopback sign-in with the
-    //    credentials the form posts. This is the only way in — there is no pairing code.
+    // 1. Sign-in: the account set up above, through the form the browser posts. It is the only way
+    //    in — there is no pairing code.
     let login = http
         .post(format!("{}/app/login", server.base))
         .form(&[("username", "mo"), ("password", "a-good-password")])
@@ -380,6 +406,7 @@ async fn a_full_turn_streams_asks_for_approval_and_lands_in_the_conversation() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_api_and_the_web_app_are_one_origin_with_two_kinds_of_auth() {
     let home = scratch("origin");
+    set_up(&home);
     let server = boot(&home, &std::env::var("PATH").unwrap_or_default());
     let http = client();
 
