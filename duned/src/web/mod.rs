@@ -230,9 +230,12 @@ pub(crate) fn router_with(web: Arc<Web>) -> Router {
         .route("/app", get(app_root))
         .route("/app/login", get(login_page).post(login))
         .route("/app/logout", post(logout))
-        .route("/app/bots", get(bot_list))
+        .route("/app/bots", get(bot_list).post(create_bot))
         .route("/app/bots/{bot}", get(conversation))
         .route("/app/bots/{bot}/send", post(send))
+        // Two steps on purpose: a GET renders the question, a POST with `confirm=delete` answers it.
+        // That is a confirm step with no JavaScript, which is what this app's CSP allows.
+        .route("/app/bots/{bot}/delete", get(delete_confirm).post(delete_bot))
         .route("/app/bots/{bot}/events/{turn_id}", get(events))
         .route("/app/bots/{bot}/approvals/{key}", get(approval_form).post(approval_answer))
         .route(
@@ -743,12 +746,36 @@ fn find_bot(web: &Web, id: &str) -> Option<BotRow> {
     bots(web).into_iter().find(|b| b.id == id)
 }
 
+/// Remove what the browser app recorded about a bot that no longer exists: its conversation file and
+/// its attachment shelf. Both are keyed by the bot's name and both live beside the state directory
+/// rather than inside the bot's home, so `bot_admin::delete` calls this after it removes the home.
+pub(crate) fn forget_bot(home: &FsPath, bot: &str) {
+    if !binding::valid_bot_id(bot) {
+        return;
+    }
+    store::Transcript::in_home(home).forget(bot);
+    store::Shelf::in_home(home).forget(bot);
+}
+
 async fn bot_list(State(web): State<Arc<Web>>, headers: HeaderMap) -> Response {
     let session = page_or_login!(&web, &headers, "%2Fapp%2Fbots");
-    let rows = bots(&web);
-    Html(shell(
-        &web,
-        &session,
+    bot_list_page(&web, &session, None)
+}
+
+/// The bots page: the roster, the new-bot form, and the way to each bot's delete question.
+///
+/// The form posts to `POST /app/bots`, which is `bot_admin::create` — the same implementation the
+/// API route calls, so the form cannot accept a name or a driver the API refuses.
+///
+/// A refusal is drawn on this same page with the status the API would have answered: the person is
+/// still looking at the form they need to correct.
+fn bot_list_page(web: &Web, session: &Session, notice: Option<(StatusCode, String)>) -> Response {
+    let rows = bots(web);
+    let drivers = crate::harness::drivers::ids();
+    let status = notice.as_ref().map(|(status, _)| *status).unwrap_or(StatusCode::OK);
+    let body = Html(shell(
+        web,
+        session,
         "Bots",
         None,
         Section::Bots,
@@ -758,18 +785,54 @@ async fn bot_list(State(web): State<Arc<Web>>, headers: HeaderMap) -> Response {
                 span class="spacer" {}
             }
             div class="page" {
+                @if let Some((_, message)) = &notice {
+                    div class="notice bad" { (message) }
+                }
+                section class="card" {
+                    h2 { "New bot" }
+                    p class="meta" {
+                        "A name is a directory on this host: lowercase letters, digits, "
+                        code { "-" } " and " code { "_" } ", at most 64 characters. Each bot gets its "
+                        "own home, so its harness login is its own."
+                    }
+                    form method="post" action="/app/bots" {
+                        input type="hidden" name="_csrf" value=(session.csrf);
+                        label class="field" {
+                            span { "Name" }
+                            input type="text" name="name" required autocomplete="off" spellcheck="false" placeholder="aria";
+                        }
+                        label class="field" {
+                            span { "Harness" }
+                            select name="harness" {
+                                option value="" { "First installed driver" }
+                                @for id in &drivers {
+                                    option value=(id) { (id) }
+                                }
+                            }
+                        }
+                        label class="field" {
+                            span { "Model" }
+                            input type="text" name="model" autocomplete="off" placeholder="optional — the driver decides";
+                        }
+                        label class="field" {
+                            span { "Persona" }
+                            textarea name="persona" rows="3" placeholder="optional instructions this bot always follows" {}
+                        }
+                        button type="submit" { "Create bot" }
+                    }
+                }
                 @if rows.is_empty() {
                     div class="empty" {
                         p { "No bots on this host yet." }
                         p class="meta" {
-                            "A bot is a directory under " code { "bots/" } " with a harness binding, or a
-                             profile in the engine home. " code { "duned harness probe opencode" }
-                            " checks that the harness itself is installed."
+                            "Create one above. A bot is a directory under " code { "bots/" } " with a
+                             harness binding, or a profile in the engine home. "
+                            code { "duned harness probe opencode" } " checks that a harness itself is installed."
                         }
                     }
                 } @else {
                     table {
-                        thead { tr { th { "Bot" } th { "Harness" } th { "Model" } } }
+                        thead { tr { th { "Bot" } th { "Harness" } th { "Model" } th {} } }
                         tbody {
                             @for row in &rows {
                                 tr {
@@ -780,9 +843,12 @@ async fn bot_list(State(web): State<Arc<Web>>, headers: HeaderMap) -> Response {
                                     }
                                     td class="mono" { (row.harness) }
                                     td class="mono meta" { (row.model.as_deref().unwrap_or("driver default")) }
+                                    td {
+                                        a class="meta" href={ "/app/bots/" (row.id) "/delete" } { "Delete" }
+                                    }
                                 }
                                 @if let Some(problem) = &row.problem {
-                                    tr { td colspan="3" class="notice bad" { (problem) } }
+                                    tr { td colspan="4" class="notice bad" { (problem) } }
                                 }
                             }
                         }
@@ -790,8 +856,109 @@ async fn bot_list(State(web): State<Arc<Web>>, headers: HeaderMap) -> Response {
                 }
             }
         },
+    ));
+    (status, body).into_response()
+}
+
+/// `POST /app/bots` — the new-bot form. Validates through `bot_admin::create`, then returns to the
+/// list, where the new bot is its first row.
+async fn create_bot(
+    State(web): State<Arc<Web>>,
+    headers: HeaderMap,
+    Form(form): Form<HashMap<String, String>>,
+) -> Response {
+    let session = page_or_login!(&web, &headers, "%2Fapp%2Fbots");
+    if !csrf_ok(&session, &form) {
+        return csrf_failure();
+    }
+    let new = crate::bot_admin::NewBot {
+        name: form.get("name").cloned().unwrap_or_default(),
+        persona: form.get("persona").cloned().filter(|p| !p.trim().is_empty()),
+        harness: form.get("harness").cloned().filter(|h| !h.trim().is_empty()),
+        model: form.get("model").cloned().filter(|m| !m.trim().is_empty()),
+    };
+    let path_env = std::env::var_os("PATH");
+    match crate::bot_admin::create(&web.home, &web.app.engine_home, path_env.as_deref(), &new) {
+        Ok(_) => Redirect::to("/app/bots").into_response(),
+        Err(error) => bot_list_page(&web, &session, Some((error.status, error.detail))),
+    }
+}
+
+/// `GET /app/bots/{bot}/delete` — the question. The only thing that can answer it is the form below,
+/// so a link, a prefetch or a crawler can never delete a bot.
+async fn delete_confirm(
+    State(web): State<Arc<Web>>,
+    Path(bot): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    let session = page_or_login!(
+        &web,
+        &headers,
+        &urlencoding::encode(&format!("/app/bots/{bot}/delete"))
+    );
+    let Some(row) = find_bot(&web, &bot) else {
+        return not_found(&format!("There is no bot called `{bot}` on this host."));
+    };
+    Html(shell(
+        &web,
+        &session,
+        "Delete bot",
+        Some(&bot),
+        Section::Bots,
+        html! {
+            div class="topbar" {
+                a class="button ghost" href="/app/bots" { "Bots" }
+                h1 { "Delete bot" }
+            }
+            div class="page" {
+                section class="card" {
+                    h2 { "Delete " (bot) "?" }
+                    p {
+                        "Its binding, its harness home and its conversation are removed from this "
+                        "host. That cannot be undone."
+                    }
+                    @if row.live {
+                        div class="notice bad" {
+                            "It is answering a turn right now. Wait for the turn, or cancel it, then delete."
+                        }
+                    }
+                    form method="post" action={ "/app/bots/" (bot) "/delete" } {
+                        input type="hidden" name="_csrf" value=(session.csrf);
+                        input type="hidden" name="confirm" value="delete";
+                        button type="submit" { "Delete bot" }
+                    }
+                    p class="meta" { a href={ "/app/bots/" (bot) } { "Keep it" } }
+                }
+            }
+        },
     ))
     .into_response()
+}
+
+/// `POST /app/bots/{bot}/delete` — the answer. `confirm=delete` is required in addition to the CSRF
+/// token: one names the action, the other proves the form came from this session.
+async fn delete_bot(
+    State(web): State<Arc<Web>>,
+    Path(bot): Path<String>,
+    headers: HeaderMap,
+    Form(form): Form<HashMap<String, String>>,
+) -> Response {
+    let session = page_or_login!(
+        &web,
+        &headers,
+        &urlencoding::encode(&format!("/app/bots/{bot}/delete"))
+    );
+    if !csrf_ok(&session, &form) {
+        return csrf_failure();
+    }
+    if form.get("confirm").map(String::as_str) != Some("delete") {
+        return problem("That delete was not confirmed. Open the bot's Delete page and try again.");
+    }
+    match crate::bot_admin::delete(&web.home, &web.app.store, &bot) {
+        Ok(_) => Redirect::to("/app/bots").into_response(),
+        Err(error) if error.status == StatusCode::NOT_FOUND => not_found(&error.detail),
+        Err(error) => fail(error.status, &error.detail),
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

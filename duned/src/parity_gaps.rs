@@ -480,18 +480,11 @@ const PNG_MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
 const JPEG_MAGIC: &[u8] = b"\xff\xd8\xff";
 
 /// A profile name is a directory name: letters, digits, dash, underscore; 64 at most.
+///
+/// One authority for the rule: [`crate::harness::binding::valid_bot_name`], because a bot an
+/// operator creates and an engine profile must pass exactly the same test.
 pub(crate) fn valid_profile(name: &str) -> bool {
-    let bytes = name.as_bytes();
-    let Some(first) = bytes.first() else { return false };
-    if bytes.len() > 64 {
-        return false;
-    }
-    if !(first.is_ascii_lowercase() || first.is_ascii_digit()) {
-        return false;
-    }
-    bytes
-        .iter()
-        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-' || *b == b'_')
+    crate::harness::binding::valid_bot_name(name)
 }
 
 #[derive(Deserialize)]

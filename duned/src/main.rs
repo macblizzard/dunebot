@@ -530,7 +530,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         // persona, last line and unread count read from this daemon's store. A host with no engine
         // has no `profiles.list` to ask; this is the list the apps get instead, and they merge it
         // with the engine's when both answer. See bots_index.rs.
-        .route("/v1/bots", get(bots_index::list_bots))
+        //
+        // `POST` is the other half: such a host could list bots but never make one, so its list
+        // stayed empty forever. Creating is the host's own write too (`bot_admin::create`) — one
+        // binding and one home per bot, exactly what the roster and the turn pipeline read.
+        .route(
+            "/v1/bots",
+            get(bots_index::list_bots).post(bot_admin::create_route),
+        )
+        // One bot's settings, and the two ways to change it. `disabled` is a static sibling and the
+        // router prefers it over `{profile}`, so this never shadows it.
+        .route(
+            "/v1/bots/{profile}",
+            get(bot_admin::read_route)
+                .patch(bot_admin::edit_route)
+                .delete(bot_admin::delete_route),
+        )
         .route(
             "/v1/bots/{profile}/attachments",
             // Raw bytes in, a `@image:`/`@file:` reference out — the shape a harness prompt parses

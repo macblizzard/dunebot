@@ -73,8 +73,18 @@ pub fn parse_marks(raw: Option<&str>) -> HashMap<String, f64> {
 
 /// One bot, as the apps draw it. The field names are the ones the app's `HarnessBot` decodes, and
 /// the same names `GET /v1/bots/{bot}/turn` and the transcript route already speak.
-fn row(st: &AppState, bot: &str, marks: &HashMap<String, f64>) -> Value {
-    let loaded = binding::load(&st.home, bot);
+///
+/// Takes the state roots rather than [`AppState`]: a roster is host state, and a host that serves
+/// harness bots has no engine to reach for. `pub(crate)` because the bot lifecycle's tests assert
+/// that a bot created through the route is already in this shape — the roster is the acceptance
+/// criterion for a create, not a separate view.
+pub(crate) fn row(
+    home: &std::path::Path,
+    store: &crate::store::Store,
+    bot: &str,
+    marks: &HashMap<String, f64>,
+) -> Value {
+    let loaded = binding::load(home, bot);
     let (harness, model, persona, problem) = match &loaded {
         Ok(bound) => (
             bound.driver.id.to_string(),
@@ -84,7 +94,7 @@ fn row(st: &AppState, bot: &str, marks: &HashMap<String, f64>) -> Value {
         ),
         Err(error) => ("—".to_string(), None, None, json!(error.message)),
     };
-    let last = st.store.harness_preview(bot).map(|row| {
+    let last = store.harness_preview(bot).map(|row| {
         json!({
             "text": row.content,
             "role": row.role,
@@ -93,7 +103,7 @@ fn row(st: &AppState, bot: &str, marks: &HashMap<String, f64>) -> Value {
     });
     let unread = marks
         .get(bot)
-        .map(|since| st.store.harness_unread(bot, *since))
+        .map(|since| store.harness_unread(bot, *since))
         .unwrap_or(0);
     json!({
         "bot": bot,
@@ -121,7 +131,7 @@ pub async fn list_bots(
     let marks = parse_marks(query.since.as_deref());
     let bots: Vec<Value> = binding::bound_bots(&st.home)
         .iter()
-        .map(|bot| row(&st, bot, &marks))
+        .map(|bot| row(&st.home, &st.store, bot, &marks))
         .collect();
     Ok(Json(json!({
         "bots": bots,
