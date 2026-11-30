@@ -1399,6 +1399,13 @@ final class WorkspaceStore: ObservableObject {
             guard !address.isTicketOnly else { throw MacDeviceService.Failure.devicePairingRequired }
             return (try address.apiOrigin(), try await address.mintedTicket())
         })
+        // The daemon's turn stream: a bot that runs on the harness is sent to over HTTP and its
+        // reply and approval cards arrive on `GET /v1/bots/{bot}/events`. The bearer is minted per
+        // request, like every other bridge call, because a ticket is spent by exactly one request.
+        model.botEvents = BotEventsClient(endpoint: {
+            guard !address.isTicketOnly else { throw MacDeviceService.Failure.devicePairingRequired }
+            return (try address.apiOrigin(), try await address.mintedTicket())
+        })
         return model
     }
 }

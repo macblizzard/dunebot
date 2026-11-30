@@ -919,6 +919,42 @@ public final class AppModel: ObservableObject {
     /// conversation must not be able to delay a log upload, and an upload must not take a slot.
     public var clientLogUploader: ClientLogUploadClient?
 
+    /// The daemon's HTTP turn path (`Sources/DuneKit/BotEventsClient.swift`): a server-sent event
+    /// stream in, a message out, an approval answer back.
+    ///
+    /// Injected by each app like `attachmentClient`, for the same reason: the model owns no pairing
+    /// and mints no tickets. `nil` — the unpaired preview, a test double, a host too old to have the
+    /// routes — means every bot stays on the relay path, which is what it was before this existed.
+    public var botEvents: BotEventsClient?
+
+    /// Which path each bot's turns take, as the host answered (`GET /v1/bots/{bot}/turn`).
+    ///
+    /// **One bot, one path.** A bot is either the daemon's (a `harness/binding.json` on the host) or
+    /// the engine's, and mixing the two would draw every reply twice and close turns the other path
+    /// is still writing. The map is the enforcement: `apply(_:from:)` drops a frame whose origin is
+    /// not the bot's route, so a relay `message.delta` cannot land in a harness transcript and a
+    /// harness `message.done` cannot end a relay turn. Absent means `.relay`, which is every bot
+    /// until the host says otherwise.
+    @Published public private(set) var turnRoutes: [BotID: BotTurnRoute] = [:]
+
+    /// Which path `bot`'s turns take. `.relay` until the host has said otherwise.
+    public func turnRoute(for bot: BotID) -> BotTurnRoute { turnRoutes[bot] ?? .relay }
+
+    /// The frame feed from `botEvents`, consumed for as long as this model lives.
+    private var harnessEventTask: Task<Void, Never>?
+
+    /// The bot the harness stream is open for, so a bot switch closes the old one before opening
+    /// the new. One bot at a time: the app draws one at a time.
+    private var harnessStreamBot: BotID?
+
+    /// Cards a harness turn is waiting on, kept per bot.
+    ///
+    /// `select` clears `pendingRequests` — for an engine turn a resume answers with `open_requests`,
+    /// so nothing is lost. A harness stream sends `server_request` once and does not repeat it, so
+    /// without this a person who glanced at another bot came back to a card that had vanished while
+    /// the harness was still blocked on it. A withdrawal removes it from here too.
+    private var harnessPending: [BotID: [ServerRequest]] = [:]
+
     /// A local file a viewer can open, for a file the chat names.
     ///
     /// An upload never changes, so its cached bytes answer immediately — the copy was written when
@@ -1770,6 +1806,14 @@ public final class AppModel: ObservableObject {
         activeRoom = nil
         if let resolved { restoreConversation(for: resolved) }
         await loadSessions()
+        // The bot's turn path decides which transport feeds this pane; the stream follows the
+        // selection so one bot is subscribed at a time (see `syncTurnStream`).
+        if let resolved { await syncTurnStream(bot: resolved) }
+        // Back to a harness bot: the cards its turn is still blocked on, as they were. A relay bot
+        // keeps whatever `select`'s resume put there.
+        if let resolved, turnRoute(for: resolved) == .harness {
+            pendingRequests = harnessPending[resolved] ?? []
+        }
     }
 
     /// Run the sweep under a task this model owns, so a tap can cancel it.
@@ -2807,6 +2851,10 @@ public final class AppModel: ObservableObject {
     /// Idle: just re-select. Mid-turn: give the socket's replay (`session.events.since`) a beat,
     /// then adopt the host's view *without* discarding locally received text.
     private func reconcile(afterReconnect sid: SessionID) async {
+        // A harness bot has no engine session to resume: its transcript is the daemon's and its
+        // authority is the event stream's own frames. Asking the engine would answer 4001 and paint
+        // a failure over a pane that is healthy.
+        if let bot = selectedBotID, turnRoute(for: bot) == .harness { return }
         guard !isStreaming else {
             let localText = streamedText
             try? await Task.sleep(nanoseconds: 1_500_000_000)
@@ -3121,6 +3169,12 @@ public final class AppModel: ObservableObject {
         // with the draft restored.
         sending = true
         defer { sending = false }
+        // Which path this bot's turns take, asked before the first frame of the launch. A send that
+        // went down the wrong one is a lost turn, not a rendering bug: the daemon's engine branch
+        // would forward it to an engine that has no session, and the harness branch would 404.
+        if let bot = selectedBotID, botEvents != nil, turnRoutes[bot] == nil {
+            await resolveTurnRoute(for: bot)
+        }
         // An edit in progress retires the old message — and everything painted after it — **before**
         // this turn is sent, so the model is fed one ask and one answer. It runs before the draft is
         // cleared: a refusal here leaves the words exactly where they are
@@ -3247,7 +3301,7 @@ public final class AppModel: ObservableObject {
             runningSessions.insert(sid)
         }
         do {
-            let delivery = try await client.submit(session: sid, text: outgoing)
+            let delivery = try await submitTurn(sid: sid, text: outgoing)
             if isMidTurn { announce(delivery) }
             // The first prompt is what persists a draft into a real row, so from now on this
             // session resumes like any other.
@@ -3268,7 +3322,7 @@ public final class AppModel: ObservableObject {
                                                                              publish: true) {
                     Self.defaults.set(reopened, forKey: Self.endlessKey(botID))
                     do {
-                        let delivery = try await client.submit(session: reopened, text: outgoing)
+                        let delivery = try await submitTurn(sid: reopened, text: outgoing)
                         if isMidTurn { announce(delivery) }
                         draftSessionIDs.remove(reopened)
                         return
@@ -3289,6 +3343,70 @@ public final class AppModel: ObservableObject {
         }
     }
 
+    // MARK: Which path runs this bot's turns
+
+    /// Hand one prompt to whichever path runs this bot's turns.
+    ///
+    /// A harness bot's prompt is the daemon's own route (`POST /v1/bots/{bot}/messages`): it claims
+    /// the turn, persists the rows and streams the reply on the bot's event stream — the same stream
+    /// `AppModel` already applies. `.unknown` is the honest delivery there: the daemon answers
+    /// `accepted` or `409 turn_running`, and neither is one of the engine's four mid-turn
+    /// dispositions, so nothing is announced that the daemon did not say.
+    private func submitTurn(sid: SessionID, text: String) async throws -> TurnDelivery {
+        guard let bot = selectedBotID, harnessOwns(bot), let events = botEvents else {
+            return try await client.submit(session: sid, text: text)
+        }
+        // Subscribe **before** the prompt. The daemon publishes a turn's frames to whoever is
+        // attached at that moment; a stream that opened one tick late would miss the first deltas
+        // and the reply would only appear on the next transcript read. `start` is idempotent for
+        // this bot and conversation, so a stream already open costs nothing.
+        await events.start(bot: bot, session: sid)
+        harnessStreamBot = bot
+        observeHarnessEvents()
+        _ = try await events.send(bot: bot, text: text)
+        return .unknown
+    }
+
+    /// Ask the host which path serves `bot`, and remember the answer for this launch.
+    ///
+    /// `GET /v1/bots/{bot}/turn` is the daemon's own statement — `200` for a bot with a harness
+    /// binding, `404` for one without — so the client never infers the path from a reply or a guess.
+    /// A host that cannot answer (offline, 5xx) caches nothing: the bot stays on the relay path it
+    /// has always had, and the question is asked again on the next send.
+    private func resolveTurnRoute(for bot: BotID) async {
+        guard let events = botEvents else { return }
+        guard let route = try? await events.route(for: bot) else { return }
+        turnRoutes[bot] = route
+    }
+
+    /// Point the event stream at the bot on screen, or at nothing when that bot runs on the relay.
+    ///
+    /// Called when a bot is selected and before the first send. `start` is idempotent for the same
+    /// bot and conversation, so a re-appearing view cannot open a second stream and double a delta.
+    private func syncTurnStream(bot: BotID) async {
+        guard let events = botEvents else { return }
+        await resolveTurnRoute(for: bot)
+        guard turnRoute(for: bot) == .harness else {
+            if harnessStreamBot != nil {
+                await events.stop()
+                harnessStreamBot = nil
+            }
+            return
+        }
+        // The conversation the frames are drawn into: the one on screen for this bot, or the
+        // daemon's own `harness-<bot>` when nothing is open yet — without an id the frames would
+        // land nowhere, and a turn started on another device must still be visible here.
+        let session: SessionID
+        if selectedBotID == bot, let open = selectedSessionID {
+            session = open
+        } else {
+            session = BotEventsClient.transcriptSession(for: bot)
+        }
+        await events.start(bot: bot, session: session)
+        harnessStreamBot = bot
+        observeHarnessEvents()
+    }
+
     /// Say what the host did with a mid-turn message, in the composer's own words, then let it go.
     private func announce(_ delivery: TurnDelivery) {
         let text: String
@@ -3298,6 +3416,15 @@ public final class AppModel: ObservableObject {
         case .queued: text = "Queued — it runs as soon as this turn ends"
         case .streaming, .unknown: text = "Sent — joining the turn that is running"
         }
+        announceNote(text)
+    }
+
+    /// One acknowledgement line in the composer, cleared on its own.
+    ///
+    /// The same surface `announce` uses, for sentences that are news rather than errors — "that
+    /// request is no longer waiting" is a race between two devices, and an error banner over a card
+    /// that simply expired would be a lie about what the person did wrong.
+    private func announceNote(_ text: String) {
         deliveryNotice = text
         Task { [weak self] in
             try? await Task.sleep(nanoseconds: 6_000_000_000)
@@ -6231,22 +6358,14 @@ public final class AppModel: ObservableObject {
     // MARK: Approvals
 
     public func answer(_ request: ServerRequest, choice: String) async {
-        do {
-            try await client.answer(request.id, with: .object(["choice": .string(choice)]))
-            pendingRequests.removeAll { $0.id == request.id }
-        } catch {
-            lastSendError = "could not send the answer: \(error.localizedDescription)"
-        }
+        await deliver(.object(["choice": .string(choice)]), for: request,
+                      failure: "could not send the answer")
     }
 
     public func answers(_ request: ServerRequest, _ answers: [String: String]) async {
         let value = JSONValue.object(answers.mapValues { JSONValue.string($0) })
-        do {
-            try await client.answer(request.id, with: .object(["answers": value]))
-            pendingRequests.removeAll { $0.id == request.id }
-        } catch {
-            lastSendError = "could not send the answers: \(error.localizedDescription)"
-        }
+        await deliver(.object(["answers": value]), for: request,
+                      failure: "could not send the answers")
     }
 
     /// Refuse a request the client cannot render *at all*.
@@ -6254,13 +6373,24 @@ public final class AppModel: ObservableObject {
     /// This sends JSON-RPC `-32601`, and Dunebot deliberately reads that as "no client here can
     /// answer this" — it *withdraws* the queued approval and tells the agent to update the app.
     /// It is NOT a denial: nothing was refused. Use `deny(_:)` when the user pressed Deny.
+    ///
+    /// A harness turn has no socket to answer on and no `-32601` to send: the card is dropped here
+    /// and the turn's own ask timeout withdraws it with `request.cancel`, which is the same
+    /// withdrawal the engine performs. Nothing is pretended: the agent still reads a refusal.
     public func decline(_ request: ServerRequest) async {
-        do {
-            try await client.decline(request.id, with: .methodNotFound)
-            pendingRequests.removeAll { $0.id == request.id }
-        } catch {
-            lastSendError = "could not withdraw the request: \(error.localizedDescription)"
+        guard let bot = botFor(request), harnessOwns(bot) else {
+            do {
+                try await client.decline(request.id, with: .methodNotFound)
+                pendingRequests.removeAll { $0.id == request.id }
+            } catch {
+                lastSendError = "could not withdraw the request: \(error.localizedDescription)"
+            }
+            return
         }
+        pendingRequests.removeAll { $0.id == request.id }
+        harnessPending[bot]?.removeAll { $0.id == request.id }
+        ClientLog.note("\(request.method) cannot be drawn by this build; the turn will withdraw it",
+                       level: .info, category: "approvals")
     }
 
     // MARK: Answering an approval
@@ -6294,12 +6424,62 @@ public final class AppModel: ObservableObject {
             "choice": .string(choice),
             "all": .bool(all),
         ])
-        do {
-            try await client.answer(request.id, with: params)
-            pendingRequests.removeAll { $0.id == request.id }
-        } catch {
-            lastSendError = "could not send the answer: \(error.localizedDescription)"
+        await deliver(params, for: request, failure: "could not send the answer")
+    }
+
+    /// Where an answer goes, and what a refusal means on that path.
+    ///
+    /// An engine turn's card is answered on the relay socket, exactly as before. A harness turn has
+    /// no socket request to answer: the frame arrived on the bot's event stream and the answer is
+    /// the daemon's own route (`POST /v1/bots/{bot}/messages/{turn_id}/answer`), addressed by the
+    /// turn `message.start` announced. `BotEventsClient` refuses to post without that id, so an
+    /// answer can never be addressed to "whatever turn is running".
+    ///
+    /// The row is cleared on success and on `409 request_not_waiting` — both mean "this card is
+    /// finished with" — and only a real transport failure leaves it on screen with a banner.
+    private func deliver(_ result: JSONValue, for request: ServerRequest, failure: String) async {
+        // The route of the bot that *asked*, not necessarily the one on screen: a card can outlive
+        // a bot switch, and its answer belongs to the turn that opened it.
+        guard let bot = botFor(request), harnessOwns(bot), let events = botEvents else {
+            do {
+                try await client.answer(request.id, with: result)
+                pendingRequests.removeAll { $0.id == request.id }
+            } catch {
+                lastSendError = "\(failure): \(error.localizedDescription)"
+            }
+            return
         }
+        do {
+            try await events.answer(bot: bot, request: request.id, result: result)
+            pendingRequests.removeAll { $0.id == request.id }
+            harnessPending[bot]?.removeAll { $0.id == request.id }
+        } catch BotEventsError.notWaiting {
+            // Answered on the other device, or withdrawn after its timeout, or never this turn's.
+            // That is a stale card, not a failure to fix: say so and drop it, no error banner.
+            ClientLog.note("\(request.id) is no longer waiting; the card was stale",
+                           level: .info, category: "approvals")
+            pendingRequests.removeAll { $0.id == request.id }
+            harnessPending[bot]?.removeAll { $0.id == request.id }
+            announceNote(BotEventsError.notWaiting.message)
+        } catch {
+            lastSendError = "\(failure): \(error.localizedDescription)"
+        }
+    }
+
+    /// The bot a `server_request` came from.
+    ///
+    /// An engine request names its session, and `sessionBots` maps that to the bot. A harness frame
+    /// names no session (the stream is already scoped to one bot), so the stream's bot is the
+    /// answer while it is open. `selectedBotID` is the last resort for a request that names nothing.
+    private func botFor(_ request: ServerRequest) -> BotID? {
+        if let named = Self.sessionID(of: request), let bot = sessionBots[named] { return bot }
+        if let streaming = harnessStreamBot, turnRoute(for: streaming) == .harness { return streaming }
+        return selectedBotID
+    }
+
+    /// Whether `bot`'s turns — and therefore its frames — come from the daemon's HTTP path.
+    private func harnessOwns(_ bot: BotID) -> Bool {
+        botEvents != nil && turnRoute(for: bot) == .harness
     }
 
     /// Allow, in the strongest form the host offered (`once` by default).
@@ -6335,12 +6515,39 @@ public final class AppModel: ObservableObject {
         eventTask = Task { [weak self] in
             for await event in events {
                 guard let self else { return }
-                await self.apply(event)
+                await self.apply(event, from: .relay)
             }
         }
     }
 
-    private func apply(_ event: ClientEvent) async {
+    /// The daemon's own turn frames for the bot on screen, folded into the same `apply` the socket
+    /// uses.
+    ///
+    /// One observer per launch: the stream belongs to the model, not to a pane, so switching bots
+    /// replaces the subscription underneath it (`syncTurnStream`) rather than racing a second
+    /// reader. The frames carry the same `ClientEvent` cases the relay does, which is why the
+    /// transcript, the streaming bubble and the approval cards need no second code path.
+    private func observeHarnessEvents() {
+        guard harnessEventTask == nil, let events = botEvents else { return }
+        harnessEventTask = Task { [weak self] in
+            for await event in events.events {
+                guard let self else { return }
+                // Harness frames are attributed to the conversation on screen, so `apply`'s
+                // `session == selectedSessionID` guards (and every card's) match unchanged.
+                await self.apply(event, from: .harness)
+            }
+        }
+    }
+
+    /// Apply one frame, but only if it came from the path this bot's turns take.
+    ///
+    /// The coexistence rule, in one line of code: **a bot is served by exactly one path, so a frame
+    /// from the other path is dropped whole** — before the transcript, the pending-request store or
+    /// the activity tracker see it. Without this a harness bot's reply could be drawn twice (once
+    /// by each transport) and a `message.complete` from the path that did not run could close a turn
+    /// the other one is still writing.
+    private func apply(_ event: ClientEvent, from source: BotTurnRoute) async {
+        guard admits(event, from: source) else { return }
         noteWireEvent(event)
         // Before any of the branches below: an event for a bot the user is not looking at is still
         // *that bot's* activity, and those branches return early for exactly that reason.
@@ -6577,8 +6784,19 @@ public final class AppModel: ObservableObject {
             }
             guard !pendingRequests.contains(where: { $0.id == request.id }) else { return }
             pendingRequests.append(request)
+            if source == .harness, let bot = botFor(request) {
+                harnessPending[bot, default: []].removeAll { $0.id == request.id }
+                harnessPending[bot, default: []].append(request)
+            }
         case .requestCancelled(let id, _):
+            // A withdrawal is a dismissal on every surface at once — the card, and the copy kept
+            // for a bot switch. It is never turned into a deny.
             pendingRequests.removeAll { $0.id == id }
+            for bot in Array(harnessPending.keys) {
+                guard let kept = harnessPending[bot] else { continue }
+                let remaining = kept.filter { $0.id != id }
+                harnessPending[bot] = remaining.isEmpty ? nil : remaining
+            }
         case .sessionUpdated:
             // The event carries no detail the pane can use: the transcript it would refresh is
             // reloaded by `resumeSession`, and re-listing every session here turned one host
@@ -6625,6 +6843,39 @@ public final class AppModel: ObservableObject {
             ClientLog.note("host reported an error: \(message)", level: .error, category: "gateway")
         case .unknown:
             break
+        }
+    }
+
+    /// Whether a frame may be applied, given where it came from.
+    ///
+    /// Transport-wide signals (`ready`, `state`) and frames that only decorate a row
+    /// (`sessionUpdated`, `reactionUpdated`) belong to no turn, so they pass either way. Everything
+    /// that shapes the conversation — deltas, completions, tool cards, context, requests and their
+    /// withdrawals — belongs to whoever runs the bot's turns, and the host already said who that is.
+    private func admits(_ event: ClientEvent, from source: BotTurnRoute) -> Bool {
+        guard Self.shapesTurn(event) else { return true }
+        // The bot the frame is *about*: the conversation it names when this launch knows whose it
+        // is, otherwise the one on screen — a harness stream is per bot, so its frames are the
+        // open bot's even when they name no session.
+        let named: SessionID?
+        if case .request(let request) = event {
+            named = Self.sessionID(of: request)
+        } else {
+            named = Self.session(of: event)
+        }
+        guard let bot = named.flatMap({ sessionBots[$0] }) ?? selectedBotID else { return true }
+        return turnRoute(for: bot) == source
+    }
+
+    /// The events that write to a transcript, a card or a run flag — the ones the routing rule owns.
+    private static func shapesTurn(_ event: ClientEvent) -> Bool {
+        switch event {
+        case .messageDelta, .messageComplete, .thinkingDelta, .interimMessage,
+             .toolStart, .toolProgress, .toolComplete, .contextUsage,
+             .request, .requestCancelled, .error:
+            return true
+        case .ready, .state, .sessionUpdated, .reactionUpdated, .unknown:
+            return false
         }
     }
 

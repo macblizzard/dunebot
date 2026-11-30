@@ -110,9 +110,14 @@ class AuditHardening(unittest.TestCase):
                         body.index("_ = await endlessSession(for: bot, select: true)"))
 
     def test_approval_answers_report_send_failures(self) -> None:
+        # Shape updated 2026-11-30 (harness turn stream): the answer now goes through one seam,
+        # `deliver`, because a harness turn has no socket request to answer and posts to the
+        # daemon's own route instead. The words are unchanged, and a real failure still reaches
+        # the banner; only `409 request_not_waiting` is the neutral acknowledgement, not an error.
         app = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text()
-        self.assertIn('lastSendError = "could not send the answer:', app)
-        self.assertIn('lastSendError = "could not send the answers:', app)
+        self.assertIn('lastSendError = "\\(failure): \\(error.localizedDescription)"', app)
+        self.assertIn('failure: "could not send the answer"', app)
+        self.assertIn('failure: "could not send the answers"', app)
         self.assertIn('lastSendError = "could not withdraw the request:', app)
 
     def test_visible_transcript_is_cached_until_the_transcript_changes(self) -> None:

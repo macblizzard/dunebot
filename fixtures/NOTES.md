@@ -137,3 +137,20 @@ Two related facts from the same session:
 - `session.delete` refuses a session the gateway still holds live (`4023 cannot delete an active
   session`), even after `session.close`, until the owning process drops it. Restart the gateway (or
   let the turn fully settle) before deleting.
+
+## 8. The harness turn stream (`fixtures/bot-events.sse`)
+
+**Not a recording.** Everything above is bytes a real gateway sent; this one is written from the
+contract in `docs/HARNESS.md` (*The turn pipeline*), because no `duned` on this host has a harness
+child to run a turn with. It is here so the client's framing and decoding can be exercised from a
+file instead of from an invented one-line string, and it is labelled for what it is — the point of
+this directory is that a fixture never quietly becomes a claim about the wire.
+
+What it carries, in order: `message.start` (the turn id), two `message.delta` chunks, a
+`tool.update` pair (running → completed), a `server_request` with the six-kind card vocabulary, a
+`request.cancel` withdrawal, `message.done`, and `turn.idle`, with two `: keepalive` comments where
+axum's `KeepAlive` would write them. It deliberately has **no `id:` lines**: the current route
+numbers no frames, so `Last-Event-ID` is a client-side promise kept for the day it does.
+
+`Tests/test_bot_events_client.py` parses it with a line-for-line mirror of `SSEFrameParser`, one
+byte at a time, and asserts each frame's name and payload.

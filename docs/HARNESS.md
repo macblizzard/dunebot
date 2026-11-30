@@ -477,6 +477,83 @@ one keeps `prompt.submit` proxied exactly as the relay delivers it.
 * `GET /v1/bots/{bot}/turn` reports `running` and the turn id — the heartbeat a client can poll
   instead of holding the stream.
 
+## How the apps receive turns
+
+Both the Mac app and the iOS app can now be served by the daemon's HTTP turn path. The client is
+`Sources/DuneKit/BotEventsClient.swift` (Foundation only, no package): a `URLSession` byte stream
+in, a `POST` out, an answer back.
+
+### One bot, one path
+
+A bot's turns come from exactly one place, and the host says which: `GET /v1/bots/{bot}/turn`
+answers `200` for a bot that carries `harness/binding.json` and `404` for one that does not. The
+apps ask that question once per bot per launch, remember the answer
+(`AppModel.turnRoutes`, `BotTurnRoute.harness` / `.relay`) and then keep to it:
+
+* `.harness` — the bot's prompt goes to `POST /v1/bots/{bot}/messages`, its reply and its cards
+  arrive on `GET /v1/bots/{bot}/events`.
+* `.relay` — nothing changed: the socket, `prompt.submit`, `session.resume`.
+
+The rule is enforced in code, not by convention. `AppModel.apply(_:from:)` drops any frame that
+shapes a turn — delta, completion, tool card, context, server request, withdrawal, error — when its
+origin is not the bot's route, *before* the transcript or the pending-request store sees it. A reply
+therefore cannot be drawn twice, and a `message.done` from the path that did not run cannot close a
+turn the other path is still writing. Transport frames (`ready`, `state`) and row decorations
+(`session.updated`, `reaction.updated`) pass either way: they belong to no turn.
+
+### The stream
+
+`BotEventsClient.start(bot:session:)` subscribes with the same device bearer every other bridge call
+mints (one ticket per request, a fresh one per reconnect). Frames are parsed by `SSEFrameParser`
+(LF/CRLF lines, `:`-comments from `KeepAlive`, multi-line `data:`, and a chunk boundary inside a
+UTF-8 character are all handled) and decoded by `BotEventDecoder` into the `ClientEvent` values the
+apps already apply — no second vocabulary, no second set of switches:
+
+| `event:` | becomes | drawn as |
+|---|---|---|
+| `message.start` | (nothing) | records the turn id the answers are posted under |
+| `message.delta` | `.messageDelta` | appended to the in-flight assistant bubble |
+| `message.done` | `.messageComplete` | finalises the bubble, writes the row, ends the turn |
+| `tool.update` | `.toolStart` / `.toolComplete` | the tool cards, by `status` |
+| `server_request` | `.request(ServerRequest)` | the approval / clarify / secure-entry card that method draws |
+| `request.cancel` | `.requestCancelled` | the card is **dismissed** — a withdrawal is not a deny |
+| `error` | `.error` **then** `.messageComplete` | the reason, then the partial text is kept as a row and the turn is finished |
+| `turn.idle` | (nothing) | the turn is over; the transcript is the durable copy |
+
+The stream is attributed to the conversation the app has open for the bot (`start(bot:session:)`),
+because the pane is keyed by the id its `session.resume` returned while the daemon writes
+`harness-<bot>`. A reconnect re-dials with exponential backoff (0.5 s doubling, capped at 30 s,
+`BotEventsBackoff`), honouring a `retry:` hint when the daemon sends one and replaying the last
+`id:` as `Last-Event-ID`. The current route emits no ids, so the header is a promise kept for the
+day it does; what a reconnect misses is recovered from the transcript, not from the stream.
+
+### Answering a request
+
+`server_request` carries the exact JSON-RPC frame the relay forwards for an engine turn
+(`{jsonrpc, id, method, params}`), so the card is the one that already existed. The answer goes to
+
+```
+POST /v1/bots/{bot}/messages/{turn_id}/answer
+{"id": "srq-9f2c1a4b77e0", "result": {"choice": "once"}}
+```
+
+with `result` the shape the app already sends (`{"choice": …}` or `{"answers": {…}}`). The
+`{turn_id}` is the one `message.start` announced for the bot — never a stored id, never the reply to
+the send — and `BotEventsClient.answer` refuses to post at all when no start frame has been seen
+(`BotEventsError.noTurn`).
+
+`200` clears the pending row. `409 request_not_waiting` means the card is stale — answered on the
+other device, withdrawn after its ask timeout, or never this turn's — so the row is cleared and the
+composer says **"that request is no longer waiting"**; it is not an error, and nothing is sent to
+the agent. A real transport failure keeps the card and shows the banner, as before.
+
+### What is deliberately not here
+
+The apps still open a conversation with `session.resume`, which a harness bot has no engine session
+for. This slice delivers a live turn (stream, cards, answers); reading a harness bot's *past*
+transcript means calling `GET /v1/bots/{bot}/messages`, which the panes do not call yet. Until they
+do, a harness bot's pane draws what its stream draws this launch.
+
 ## What this slice does not do (yet)
 
 * **`duned harness run` continuity.** The CLI's `run` is still one turn, one session; continuity
