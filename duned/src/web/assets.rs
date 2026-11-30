@@ -11,9 +11,26 @@ pub const CSS: &str = include_str!("../../assets/web/app.css");
 pub const MARK: &str = include_str!("../../assets/web/mark.svg");
 
 /// The whole client script. No framework, no build step: an EventSource for the turn, a fetch for an
-/// approval card that arrives mid-turn, and a textarea that submits on Enter.
+/// approval card that arrives mid-turn, timestamps in the reader's own zone, and a textarea that
+/// submits on Enter. Served from this origin, because the CSP is `script-src 'self'`: an inline
+/// `<script>` would be refused by the page's own headers.
 pub const JS: &str = r#""use strict";
 (function () {
+  // The server writes every stamp in UTC, so the page is correct before a byte of script runs. The
+  // reader is not in UTC, so each one is rewritten in the browser's own zone. The stored value stays
+  // on the element (`data-at`, and `datetime` for machines); only the text a person reads changes.
+  var stamps = document.querySelectorAll("time[data-at]");
+  for (var i = 0; i < stamps.length; i++) {
+    var epoch = parseFloat(stamps[i].getAttribute("data-at"));
+    if (!epoch) continue;
+    var when = new Date(epoch * 1000);
+    if (isNaN(when.getTime())) continue;
+    stamps[i].textContent = when.toLocaleString(undefined, {
+      year: "numeric", month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit"
+    });
+    stamps[i].setAttribute("title", when.toString());
+  }
+
   var thread = document.getElementById("thread");
 
   function el(tag, cls) {
@@ -22,12 +39,22 @@ pub const JS: &str = r#""use strict";
     return node;
   }
 
-  function atBottom(container) {
-    return container.scrollHeight - container.scrollTop - container.clientHeight < 160;
+  // The transcript is the only thing that scrolls: the header and the composer are the page frame.
+  var scroller =
+    document.getElementById("chat-body") ||
+    document.scrollingElement ||
+    document.documentElement;
+
+  function atBottom() {
+    return scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 160;
   }
 
-  function scrollToEnd() {
-    window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
+  function scrollToEnd(smooth) {
+    if (smooth) {
+      scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" });
+    } else {
+      scroller.scrollTop = scroller.scrollHeight;
+    }
   }
 
   function notice(text, bad) {
@@ -60,7 +87,7 @@ pub const JS: &str = r#""use strict";
   if (thread) {
     var bot = thread.getAttribute("data-bot");
     var turn = thread.getAttribute("data-turn");
-    scrollToEnd();
+    scrollToEnd(false);
 
     var bubble = document.getElementById("stream-bubble");
     if (turn) {
@@ -78,11 +105,11 @@ pub const JS: &str = r#""use strict";
       source.addEventListener("turn", function (message) {
         var event;
         try { event = JSON.parse(message.data); } catch (error) { return; }
-        var keep = atBottom(document.scrollingElement || document.documentElement);
+        var keep = atBottom();
 
         if (event.type === "update" && event.kind === "agent_message_chunk" && event.text && bubble) {
           bubble.appendChild(document.createTextNode(event.text));
-          if (keep) scrollToEnd();
+          if (keep) scrollToEnd(true);
         } else if (event.type === "approval") {
           approvalCard(bot, event.key);
         } else if (event.type === "approval_expired") {
@@ -112,7 +139,11 @@ pub const JS: &str = r#""use strict";
       if (box) {
         var grow = function () {
           box.style.height = "auto";
-          box.style.height = Math.min(box.scrollHeight, window.innerHeight * 0.4) + "px";
+          // scrollHeight excludes the border, and the box is border-box: +2 keeps a grown box from
+          // growing a scrollbar for its own border.
+          var wanted = Math.min(box.scrollHeight + 2, window.innerHeight * 0.4);
+          box.style.height = wanted + "px";
+          box.style.overflowY = box.scrollHeight + 2 > window.innerHeight * 0.4 ? "auto" : "hidden";
         };
         box.addEventListener("input", grow);
         box.addEventListener("keydown", function (event) {
