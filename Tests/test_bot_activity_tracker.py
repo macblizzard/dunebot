@@ -174,7 +174,9 @@ class OneTrackerOneAccessor(unittest.TestCase):
     def test_events_are_reduced_before_the_open_conversation_guards(self) -> None:
         # Every branch of `apply` returns early for a session that is not on screen. The tracker is
         # fed first, so a turn on a bot you are not looking at still moves that bot's row.
-        block = body("private func apply(_ event: ClientEvent) async", APP_MODEL)
+        # The signature gained its origin when the daemon's HTTP turn stream joined: one bot is
+        # served by one path, and `apply` is where a frame from the other path is dropped.
+        block = body("private func apply(_ event: ClientEvent, from source: BotTurnRoute) async", APP_MODEL)
         self.assertLess(block.index("trackActivity(event)"), block.index("switch event"))
         self.assertIn("defer { syncActivityWithRunState() }", block)
 

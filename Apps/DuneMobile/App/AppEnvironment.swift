@@ -147,6 +147,16 @@ final class AppEnvironment: ObservableObject {
                                                              refreshToken: credentials.token)
             return (credentials.host.baseURL, ticket)
         })
+        // The daemon's turn stream: a bot that runs on the harness is sent to over HTTP and its
+        // reply and approval cards arrive on `GET /v1/bots/{bot}/events`. Resolved per request for
+        // the same reason as the rest — a subscription re-dials with a fresh single-use ticket.
+        self.model.botEvents = BotEventsClient(endpoint: {
+            guard let credentials = await box.credentials() else { throw BridgeError.noHost }
+            let ticket = try await BotIconService.mintTicket(baseURL: credentials.host.baseURL,
+                                                             deviceID: credentials.host.deviceID,
+                                                             refreshToken: credentials.token)
+            return (credentials.host.baseURL, ticket)
+        })
         self.updates = UpdateChecker()
     }
 
