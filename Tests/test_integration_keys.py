@@ -174,3 +174,37 @@ class BothShellsHaveTheCard(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class EveryServiceOffersAConnection(unittest.TestCase):
+    """A card with no control is a dead end, and that is what shipped once.
+
+    The footer's branches are: connected (rename/remove), busy/waiting, a key-based service
+    ("Connect with a key"), and an ordinary Composio service ("Connect"). The last one had lost its
+    button and left a stray modifier chain, so Gmail and Calendar drew a status and a blurb and
+    nothing to press.
+    """
+
+    def setUp(self) -> None:
+        self.source = pathlib.Path("Apps/DuneMac/Views/IntegrationsTab.swift").read_text()
+
+    def test_the_ordinary_connect_button_exists(self) -> None:
+        self.assertIn('Button("Connect")', self.source)
+
+    def test_the_key_based_button_exists(self) -> None:
+        self.assertIn('Button("Connect with a key")', self.source)
+
+    def test_the_oauth_branch_is_reachable_and_not_a_stray_chain(self) -> None:
+        # The two branches must be siblings: `else if service.keyBased` followed by a plain `else`.
+        key = self.source.index("} else if service.keyBased {")
+        tail = self.source[key:]
+        end = tail.index("\n        }\n")
+        branch = tail[:end]
+        self.assertIn('Button("Connect with a key")', branch)
+        self.assertIn("} else {", branch, "the ordinary Connect branch is back")
+        self.assertNotIn(".controlSize(.mini)\n                .controlSize(.small)", branch)
+
+    def test_every_card_explains_a_disabled_button(self) -> None:
+        # A button the owner cannot press has to say why, in words, on the card.
+        self.assertIn("Add a Composio key above first", self.source)
+        self.assertIn("does not offer", self.source)
+

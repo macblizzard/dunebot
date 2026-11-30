@@ -369,11 +369,30 @@ struct IntegrationsTab: View {
             Button("Connect with a key") {
                 keyService = service
             }
-            .controlSize(.mini)
+            .controlSize(.small)
             .disabled(busy != nil || !configured || !service.available)
-                .controlSize(.small)
-                .disabled(busy != nil || !configured || !service.available)
-                .duneFocusQuiet()
+            .duneFocusQuiet()
+        } else {
+            // The ordinary Composio service: one press, the browser opens, the host hears the answer.
+            // This button is what a whole card was missing — the branch had lost it and left only a
+            // stray modifier chain, so Gmail and Calendar drew no control at all.
+            Button("Connect") {
+                Task { await connect(service, alias: naming[service.slug]) }
+            }
+            .controlSize(.small)
+            .disabled(busy != nil || !configured || !service.available)
+            .duneFocusQuiet()
+        }
+        if !configured {
+            Text("Add a Composio key above first — it is what connects these.")
+                .font(.caption2)
+                .foregroundStyle(Tokens.textMuted)
+                .fixedSize(horizontal: false, vertical: true)
+        } else if !service.available {
+            Text("This host does not offer \(service.name) yet.")
+                .font(.caption2)
+                .foregroundStyle(Tokens.textMuted)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
