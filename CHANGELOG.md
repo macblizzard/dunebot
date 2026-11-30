@@ -9,6 +9,8 @@ from the repository's history and the published release pages.
 
 ## [Unreleased]
 
+## [0.1.709] — 2026-11-30
+
 - **A conversation has its own verbs on a host with no engine.** The apps used to get these from the
   engine; on a Dunebot host they are the daemon's own routes, all behind the device gate and all
   serving only a harness-bound bot: `POST …/conversation/reset` starts a fresh conversation and
