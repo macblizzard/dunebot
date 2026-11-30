@@ -65,6 +65,7 @@ mod routines;
 mod reactions;
 mod rooms;
 mod routes;
+mod setup;
 mod skills;
 mod skills_dialect;
 mod store;
@@ -415,8 +416,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // so this command is the whole of "let me in": the sign-in page says the same sentence.
     if store.count_users() == 0 {
         eprintln!(
-            "accounts: no user yet — create one with `duned user add <name>` (reads the password \
-             from stdin or a prompt)"
+            "accounts: no user yet — open /setup in a browser on this host (it creates the owner \
+             and records how the host is reached), or run `duned user add <name>` for a headless host"
         );
     }
 

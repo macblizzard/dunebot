@@ -37,6 +37,16 @@ From a checkout of this repository:
 cd deploy/docker
 docker compose up -d          # builds the slim image from this checkout the first time
 docker compose ps             # STATUS: Up (healthy)
+open http://127.0.0.1:8788/setup   # first boot: the owner's account, and how the host is reached
+```
+
+`/setup` is served only while there is no account. It creates the first owner, records the connection
+mode (this computer / LAN, or the tailnet sidecar) and the host's display name, then disappears for
+good — every `/app` page is its own after that, and the browser it was completed in is signed in.
+
+A host with no browser near it makes the account on the command line instead:
+
+```sh
 docker compose exec -it duned duned user add mo   # prompts twice; the first account
 ```
 

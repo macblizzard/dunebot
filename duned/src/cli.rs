@@ -1239,6 +1239,27 @@ pub async fn run_status(target: &Target, json_out: bool) -> i32 {
         )
     };
 
+    // 8. First boot. A host with no account has not been set up, and its web app answers every
+    //    `/app` page with a redirect to `/setup`. One line here explains that redirect without the
+    //    operator having to read the log.
+    let accounts = account_count(&target.home);
+    let (setup_mark, setup_detail) = match accounts {
+        Some(0) => (
+            Mark::Warn,
+            "setup is pending — no account yet: open /setup in a browser, or `duned user add <name>`"
+                .to_string(),
+        ),
+        Some(1) => (Mark::Ok, "1 account".to_string()),
+        Some(count) => (Mark::Ok, format!("{count} accounts")),
+        None => (
+            Mark::Warn,
+            format!(
+                "could not read {} (run as the service's user)",
+                target.home.join("bridge.db").display()
+            ),
+        ),
+    };
+
     // A service that answers is not enough: a request this command could not authenticate leaves the
     // screen saying so, and the exit code non-zero. A check that could not be evaluated at all is a
     // `fail` line, and a `fail` that exits 0 is a lie — so it counts here too.
@@ -1298,6 +1319,11 @@ pub async fn run_status(target: &Target, json_out: bool) -> i32 {
                 "active": devices_active,
                 "total": devices_total,
             },
+            "setup": {
+                "pending": accounts == Some(0),
+                "accounts": accounts,
+                "detail": setup_detail,
+            },
             "gateway_check": {
                 "verdict": gateway_status.verdict.as_str(),
                 "spawn_gateway": spawn_requested,
@@ -1329,6 +1355,7 @@ pub async fn run_status(target: &Target, json_out: bool) -> i32 {
         line(&auth_mark, "authentication", &auth_detail);
         line(&browser, "browser channel", &browser_detail);
         line(&device_mark, "devices", &device_detail);
+        line(&setup_mark, "setup", &setup_detail);
         line(&gateway, "gateway-check", &gateway_detail);
         // A refusal names the pids that own the ticker and the remedy; that is the whole value of the
         // check, so it is printed rather than folded into one line.
@@ -1371,7 +1398,39 @@ pub fn target(home: PathBuf, engine_home: PathBuf) -> Target {
     }
 }
 
-/// Paths as `pair`/`status` should discover them, without the side effects of boot.
+/// How many accounts this host has — read without creating anything.
+///
+/// `status` must be safe on a host where nothing has started yet, so this opens `bridge.db`
+/// read-only, treats a missing file as "no account", and treats a database too old to have a `users`
+/// table the same way. `None` means the file exists and could not be read (usually: another user
+/// owns it), which is different from zero and is printed as such.
+fn account_count(home: &Path) -> Option<i64> {
+    let path = home.join("bridge.db");
+    if !path.exists() {
+        return Some(0);
+    }
+    let conn = rusqlite::Connection::open_with_flags(
+        &path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .ok()?;
+    // A database from before accounts existed has no `users` table: that is a host with no account,
+    // not a host whose accounts cannot be counted.
+    let table: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'users'",
+            [],
+            |row| row.get(0),
+        )
+        .ok()?;
+    if table == 0 {
+        return Some(0);
+    }
+    conn.query_row("SELECT COUNT(*) FROM users", [], |row| row.get::<_, i64>(0))
+        .ok()
+}
+
+/// Paths as `duned` should discover them, without the side effects of boot.
 pub fn resolve_paths() -> (PathBuf, PathBuf) {
     let home = crate::state_home();
     let engine_home = std::env::var("DUNED_ENGINE_HOME")

@@ -9,6 +9,22 @@ from the repository's history and the published release pages.
 
 ## [Unreleased]
 
+## [0.1.710] — 2026-11-30
+
+- **A host sets itself up in the browser.** While the store holds no user, `duned` serves a
+  first-boot wizard at `/setup` and redirects every `/app` page — the sign-in page included — there;
+  the moment an account exists the wizard answers `404` and is never served again. One screen creates
+  the owner (username, password twice, the same argon2id hashing as `duned user add`), asks how the
+  host is reached — *this computer or my LAN*, plain HTTP where the password is the whole perimeter,
+  or *Tailscale*, which the wizard can only report on: it reads `DUNED_TRUST_PROXY` / `TS_AUTHKEY`
+  and a DNS name from the environment and says whether the sidecar is running, never that it joined
+  one — and records the host's display name. The choice, what the process could see at the time, the
+  name and when are one `documents` row; **Settings → Connection** shows them and records only what
+  the host is running, so a mode cannot be switched silently. `duned user add` still sets up a
+  headless host, and `duned status` prints one line saying setup is pending while there is no
+  account. `docs/ACCOUNTS.md` §0 is the written version, including that there is no supported way to
+  run first boot twice.
+
 ## [0.1.709] — 2026-11-30
 
 - **A conversation has its own verbs on a host with no engine.** The apps used to get these from the

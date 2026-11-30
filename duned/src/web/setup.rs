@@ -1,0 +1,606 @@
+//! `/setup` — first boot — and `/app/settings`, the page that reads what setup recorded.
+//!
+//! ## The wizard
+//!
+//! Served only while the store holds no user ([`crate::setup::needs_setup`]); every other page
+//! redirects here in that state (`super::gate`). Once a user exists both the GET and the POST answer
+//! `404`, so there is no re-run: the first boot happens once, and this file has no path that creates
+//! a second first owner.
+//!
+//! ## The CSRF token without a session
+//!
+//! Every other form on this site carries a token derived from a signed-in session's cookie. The
+//! wizard runs before any session can exist, so it mints its own short-lived cookie — random 192
+//! bits, `HttpOnly`, `SameSite=Strict`, scoped to `Path=/setup` — and derives the form token from it
+//! with the same one-way function the rest of the app uses ([`super::csrf_for`]). A POST with no
+//! cookie, or a token that does not match the cookie it carried, changes nothing. That is a CSRF
+//! token, not a session: it grants nothing, lives only as long as the form, and is cleared when the
+//! account is created.
+//!
+//! ## What it does not do
+//!
+//! It does not switch Tailscale on. The daemon cannot join a tailnet (see `crate::setup`), so the
+//! page prints what the environment says — the sidecar is running, or an auth key is configured, or
+//! neither — and the sentence it prints never claims a join that has not happened.
+
+use super::{
+    cookie_header, cookie_value, csrf_for, same_token, shell, shell_plain, shell_plain_with, stamp,
+    Session, Web,
+};
+use crate::setup::{self, Exposure, Tailnet};
+use axum::extract::{Form, State};
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::{Html, IntoResponse, Redirect, Response};
+use maud::{html, Markup};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+/// The wizard's own cookie. Scoped to `/setup` so it is never sent to a page that does real work.
+pub(super) const SETUP_COOKIE: &str = "dune_setup";
+
+/// One hour: long enough to read the two choices and type a password twice, short enough that an
+/// abandoned tab's token is worthless by tomorrow.
+const SETUP_COOKIE_MAX_AGE: u64 = 3600;
+
+fn setup_cookie(token: &str) -> String {
+    format!(
+        "{SETUP_COOKIE}={token}; Path=/setup; HttpOnly; SameSite=Strict; Max-Age={SETUP_COOKIE_MAX_AGE}"
+    )
+}
+
+fn clear_setup_cookie() -> header::HeaderValue {
+    header::HeaderValue::from_static("dune_setup=; Path=/setup; HttpOnly; SameSite=Strict; Max-Age=0")
+}
+
+/// `404` once setup is done — for the GET, the POST, and anything else that reaches this module.
+fn settled() -> Response {
+    super::not_found("Setup is finished on this host.")
+}
+
+fn stale_form() -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        Html(shell_plain(
+            "Set up",
+            html! {
+                section class="card" {
+                    h1 class="title" { "That form was stale" }
+                    div class="notice bad" {
+                        "This form did not carry the page's token. Reload the setup page and try \
+                         again — nothing was created."
+                    }
+                    p { a href="/setup" { "Back to setup" } }
+                }
+            },
+        )),
+    )
+        .into_response()
+}
+
+/// What a failed POST re-renders: everything the owner typed except the password, which is never
+/// carried into markup, never logged, and never stored before it is hashed.
+struct Draft {
+    username: String,
+    host_name: String,
+    exposure: Exposure,
+    refusal: Option<setup::Refusal>,
+}
+
+// ---------------------------------------------------------------------------------------------
+// GET /setup
+// ---------------------------------------------------------------------------------------------
+
+pub(super) async fn page(State(web): State<Arc<Web>>, headers: HeaderMap) -> Response {
+    if !setup::needs_setup(&web.app.store) {
+        return settled();
+    }
+    let existing = cookie_value(&headers, SETUP_COOKIE).filter(|value| value.len() >= 16);
+    let (token, minted) = match existing {
+        Some(token) => (token, false),
+        None => (crate::auth::random_token(24), true),
+    };
+
+    let draft = Draft {
+        username: String::new(),
+        host_name: setup::default_host_name(),
+        exposure: web.tailnet.observed(),
+        refusal: None,
+    };
+    let mut response =
+        Html(render(&web, &token, &draft)).into_response();
+    if minted {
+        if let Ok(value) = header::HeaderValue::from_str(&setup_cookie(&token)) {
+            response.headers_mut().append(header::SET_COOKIE, value);
+        }
+    }
+    response
+}
+
+/// The page, given the wizard's **cookie value**. What the form carries is the token derived from it
+/// — never the cookie itself: the cookie is the secret, the form field is the one-way proof of it,
+/// and `submit` compares the two the same way.
+fn render(web: &Web, cookie: &str, draft: &Draft) -> String {
+    let token = csrf_for(cookie);
+    let body = html! {
+        section class="card wide" {
+            img class="mark" src="/app/assets/mark.svg" alt="" width="56" height="56";
+            h1 class="title" { "Set up Dunebot" }
+            p class="meta" {
+                "One screen: the account you will sign in with, and how this host is reached. \
+                 It is shown once — after this page there is no way back to it."
+            }
+            @if let Some(refusal) = &draft.refusal {
+                div class="notice bad" { (refusal.message) }
+            }
+            form method="post" action="/setup" autocomplete="off" {
+                input type="hidden" name="_csrf" value=(token);
+
+                h2 { "Your account" }
+                label class="field" {
+                    span { "Username" }
+                    input type="text" name="username" value=(draft.username) required autofocus
+                          autocapitalize="none" spellcheck="false" maxlength="64";
+                }
+                label class="field" {
+                    span { "Password" }
+                    input type="password" name="password" autocomplete="new-password"
+                          minlength="8" maxlength="1024" required;
+                }
+                label class="field" {
+                    span { "Password again" }
+                    input type="password" name="confirmation" autocomplete="new-password"
+                          minlength="8" maxlength="1024" required;
+                }
+                // The honest note. Not a warning that can be dismissed and not a promise this build
+                // cannot keep: there is no mailer, no recovery question and no second factor.
+                p class="meta" {
+                    "This password is the only way in. There is no email reset and no recovery \
+                     question — if it is lost, the only fix is "
+                    code { "duned user reset <name>" }
+                    " on the host itself."
+                }
+
+                h2 { "How will you reach this host?" }
+                (choices(draft.exposure))
+                (tailnet_note(&web.tailnet))
+
+                h2 { "This host's name" }
+                p class="meta" {
+                    "What the app calls this host. It is only a label; it changes nothing about \
+                     how the host is reached."
+                }
+                label class="field" {
+                    span { "Display name" }
+                    input type="text" name="host_name" value=(draft.host_name)
+                          maxlength=(setup::MAX_HOST_NAME_CHARS) placeholder="e.g. studio-mac";
+                }
+
+                button type="submit" { "Create the account" }
+            }
+        }
+    };
+    // The sign-in page's frame: same head, same one stylesheet, same brand mark. The wizard needs no
+    // script of its own, and the only script the page loads is the app's own file from this origin —
+    // nothing inline runs on this page, which is what the CSP's `script-src 'self'` allows.
+    shell_plain_with("Set up", None, body)
+}
+
+/// The two choices, one sentence each. The classes are the ones the stylesheet already has; nothing
+/// new is invented for this page and no script runs on it.
+fn choices(selected: Exposure) -> Markup {
+    html! {
+        label class="choice" {
+            input type="radio" name="exposure" value="lan" checked[selected == Exposure::Lan];
+            strong { (Exposure::Lan.label()) }
+            span class="meta" {
+                "Works right now: plain HTTP on port 8788. Anyone who can reach that port gets a \
+                 password prompt — and the password is the whole perimeter. No TLS, no client \
+                 certificate, no second factor."
+            }
+        }
+        label class="choice" {
+            input type="radio" name="exposure" value="tailscale" checked[selected == Exposure::Tailscale];
+            strong { (Exposure::Tailscale.label()) }
+            span class="meta" {
+                "Tailnet-only HTTPS, in front of this host by a tailscale sidecar. Recommended \
+                 when the host is reachable from more than this machine."
+            }
+        }
+    }
+}
+
+/// What the environment says about the tailnet, in the words the reading supports and no further.
+/// Three states, three sentences: the sidecar is running; an auth key is configured but the sidecar
+/// is not up; neither. Never "configured for you".
+fn tailnet_note(tailnet: &Tailnet) -> Markup {
+    html! {
+        @if tailnet.sidecar {
+            div class="notice" {
+                strong { "The tailscale sidecar is running. " }
+                @if let Some(url) = tailnet.https_url() {
+                    "Open " code { (url) } " — that is the address on your tailnet. "
+                } @else {
+                    "Open the tailnet HTTPS address that " code { "tailscale serve status" }
+                    " prints. "
+                }
+                "The port this page is on stays reachable until it is unpublished; this record says \
+                 which way in you mean to keep, it does not close the other."
+            }
+        } @else if tailnet.authkey {
+            div class="notice bad" {
+                strong { "An auth key is configured, but the sidecar is not running here. " }
+                "Start the profile that runs it, then reload this page — it will say the sidecar is \
+                 running and give you the tailnet address. This wizard cannot join a tailnet for \
+                 you; the key is used by the sidecar, not by this process."
+            }
+        } @else {
+            div class="notice bad" {
+                strong { "No tailnet is configured on this host. " }
+                "To use one: put a tailscale auth key in " code { "TS_AUTHKEY" } " and start the \
+                 compose profile that runs the sidecar, then reload this page. Nothing here joins a \
+                 tailnet — the sidecar does that, and this page will say when it is running."
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// POST /setup
+// ---------------------------------------------------------------------------------------------
+
+pub(super) async fn submit(
+    State(web): State<Arc<Web>>,
+    headers: HeaderMap,
+    Form(form): Form<HashMap<String, String>>,
+) -> Response {
+    if !setup::needs_setup(&web.app.store) {
+        return settled();
+    }
+    // The token is bound to the cookie this browser was given. No cookie, or a token that is not the
+    // one derived from it, is a form this process did not hand out.
+    let Some(cookie) = cookie_value(&headers, SETUP_COOKIE) else {
+        return stale_form();
+    };
+    let presented = form.get("_csrf").map(String::as_str).unwrap_or("");
+    if !same_token(presented, &csrf_for(&cookie)) {
+        return stale_form();
+    }
+
+    let field = |name: &str| form.get(name).map(|v| v.trim().to_string()).unwrap_or_default();
+    let username = field("username");
+    let mut draft = Draft {
+        username: username.clone(),
+        host_name: field("host_name"),
+        exposure: Exposure::parse(&field("exposure")).unwrap_or_else(|| web.tailnet.observed()),
+        refusal: None,
+    };
+    if draft.host_name.is_empty() {
+        draft.host_name = setup::default_host_name();
+    }
+    if !setup::valid_host_name(&draft.host_name) {
+        draft.refusal = Some(setup::Refusal {
+            field: "host_name",
+            message: "The display name must be 1-64 characters and on one line.".to_string(),
+        });
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Html(render(&web, &cookie, &draft)),
+        )
+            .into_response();
+    }
+
+    // One writer at a time: two tabs pressing Create must not both find zero users.
+    let _one_at_a_time = web.first_boot.lock().unwrap();
+    if !setup::needs_setup(&web.app.store) {
+        return settled();
+    }
+
+    let password = form.get("password").map(String::as_str).unwrap_or("");
+    let confirmation = form.get("confirmation").map(String::as_str).unwrap_or("");
+    let user_id = match setup::create_owner(&web.app.store, &username, password, confirmation) {
+        Ok(id) => id,
+        Err(refusal) => {
+            // The password is dropped here, not carried into the re-rendered page.
+            draft.refusal = Some(refusal);
+            return (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Html(render(&web, &cookie, &draft)),
+            )
+                .into_response();
+        }
+    };
+
+    let record = setup::Record {
+        exposure: draft.exposure,
+        observed: web.tailnet.observed(),
+        host_name: draft.host_name.clone(),
+        tailnet_name: web.tailnet.dns_name.clone(),
+        completed_at: super::store::now(),
+    };
+    let recorded = setup::save(&web.app.store, &record);
+    if !recorded {
+        // The account exists and setup is therefore over; only the record is missing, and saying so
+        // is better than a page that claims a write that did not land.
+        eprintln!("setup: the account was created but the setup record could not be written");
+    }
+
+    let issued = crate::accounts::issue(&web.app.store, Some(&user_id), "Web (first boot)");
+    let session = Session {
+        device: issued.session_id.clone(),
+        csrf: String::new(),
+        created: super::store::now(),
+    };
+    web.audit(
+        &session,
+        "setup.completed",
+        draft.exposure.as_str(),
+        if recorded { "recorded" } else { "account_only" },
+        &draft.host_name,
+    );
+    eprintln!(
+        "setup: owner {:?} created — reachable by {}",
+        username.trim(),
+        draft.exposure.as_str()
+    );
+
+    let mut response = Redirect::to("/app/bots").into_response();
+    if let Ok(value) = header::HeaderValue::from_str(&cookie_header(&issued.token)) {
+        response.headers_mut().append(header::SET_COOKIE, value);
+    }
+    response.headers_mut().append(header::SET_COOKIE, clear_setup_cookie());
+    response
+}
+
+// ---------------------------------------------------------------------------------------------
+// /app/settings — the record, and the one control that may change it
+// ---------------------------------------------------------------------------------------------
+
+pub(super) async fn settings_page(State(web): State<Arc<Web>>, headers: HeaderMap) -> Response {
+    let session = match super::gate(&web, &headers) {
+        super::Gate::Ok(_, session) => session,
+        super::Gate::Unset => return Redirect::to("/setup").into_response(),
+        super::Gate::Anonymous => {
+            return Redirect::to(&format!("/app/login?next={}", urlencoding::encode("/app/settings")))
+                .into_response()
+        }
+    };
+    settings_body(&web, &session, None)
+}
+
+fn settings_body(web: &Web, session: &Session, notice: Option<(StatusCode, String)>) -> Response {
+    let record = setup::load(&web.app.store);
+    let running = web.tailnet.observed();
+    let username = web.app.store.list_users().first().map(|u| u.username.clone());
+    let status = notice.as_ref().map(|(status, _)| *status).unwrap_or(StatusCode::OK);
+    let body = Html(shell(
+        web,
+        session,
+        "Settings",
+        None,
+        super::Section::Settings,
+        html! {
+            div class="topbar" {
+                h1 { "Settings" }
+                span class="spacer" {}
+            }
+            div class="page" {
+                @if let Some((status, message)) = &notice {
+                    @if status.is_success() {
+                        div class="notice" { (message) }
+                    } @else {
+                        div class="notice bad" { (message) }
+                    }
+                }
+                section class="card" {
+                    h2 { "This host" }
+                    p class="meta" {
+                        "Called "
+                        strong { (record.as_ref().map(|r| r.host_name.clone()).unwrap_or_else(setup::default_host_name)) }
+                        @if let Some(username) = &username {
+                            " · you sign in as " code { (username) }
+                        }
+                    }
+                    @if let Some(record) = &record {
+                        p class="meta" {
+                            "Set up " (stamp(record.completed_at)) " UTC."
+                        }
+                    } @else {
+                        div class="notice" {
+                            "No setup record on this host: it was set up from the command line \
+                             (" code { "duned user add" } "), so nothing recorded how it is reached. \
+                             Choose below and it will be recorded now."
+                        }
+                    }
+                    form method="post" action="/app/settings/name" autocomplete="off" {
+                        input type="hidden" name="_csrf" value=(session.csrf);
+                        label class="field" {
+                            span { "Display name" }
+                            input type="text" name="host_name" maxlength=(setup::MAX_HOST_NAME_CHARS)
+                                  required value=(record.as_ref().map(|r| r.host_name.clone()).unwrap_or_else(setup::default_host_name));
+                        }
+                        button type="submit" class="ghost" { "Save the name" }
+                    }
+                }
+                section class="card" {
+                    h2 { "Connection" }
+                    @if let Some(record) = &record {
+                        p class="meta" {
+                            "Recorded: " strong { (record.exposure.label()) }
+                            " · what this host is running now: " strong { (running.label()) }
+                        }
+                        @if record.exposure != running {
+                            div class="notice bad" {
+                                "The record and the running host disagree. "
+                                @if record.exposure == Exposure::Tailscale {
+                                    "Tailscale was chosen, but no sidecar is running here, so the \
+                                     host is on its plain port. Start the tailnet profile, then \
+                                     record it below — or record " strong { "This computer or my LAN" }
+                                    " to say plainly what is running."
+                                } @else {
+                                    "The LAN was chosen, but this host is behind the tailscale \
+                                     sidecar. Open the tailnet address, or record Tailscale below."
+                                }
+                            }
+                        }
+                    } @else {
+                        p class="meta" {
+                            "This host is running on " strong { (running.label()) } "."
+                        }
+                    }
+                    p class="meta" {
+                        @if running == Exposure::Tailscale {
+                            "Requests arrive through the tailscale sidecar: HTTPS, tailnet-only. The \
+                             port is not published on the host."
+                        } @else {
+                            "Requests arrive on the host's own port as plain HTTP. The password is the \
+                             whole perimeter."
+                        }
+                    }
+                    // A `<details>` is the Change control: it opens without a line of script, and
+                    // the form inside it is the only thing that may rewrite the record.
+                    details {
+                        summary class="tab" { "Change" }
+                        p class="meta" {
+                            "This page records what the host is running; it cannot switch it. To \
+                             move to Tailscale, put a key in " code { "TS_AUTHKEY" } " and start the \
+                             compose profile that runs the sidecar — then come back and record \
+                             Tailscale, which will then match. To move back, stop that profile and \
+                             publish the port again, and say so here."
+                        }
+                        form method="post" action="/app/settings/exposure" {
+                            input type="hidden" name="_csrf" value=(session.csrf);
+                            (choices(record.as_ref().map(|r| r.exposure).unwrap_or(running)))
+                            button type="submit" { "Record this mode" }
+                        }
+                    }
+                }
+            }
+        },
+    ));
+    (status, body).into_response()
+}
+
+pub(super) async fn save_exposure(
+    State(web): State<Arc<Web>>,
+    headers: HeaderMap,
+    Form(form): Form<HashMap<String, String>>,
+) -> Response {
+    let session = match super::gate(&web, &headers) {
+        super::Gate::Ok(_, session) => session,
+        super::Gate::Unset => return Redirect::to("/setup").into_response(),
+        super::Gate::Anonymous => return Redirect::to("/app/login").into_response(),
+    };
+    if !super::csrf_ok(&session, &form) {
+        return super::csrf_failure();
+    }
+    let wanted = form
+        .get("exposure")
+        .and_then(|value| Exposure::parse(value))
+        .unwrap_or_else(|| web.tailnet.observed());
+    let running = web.tailnet.observed();
+
+    // The one rule: the record follows what the process can see. A mode it cannot see is refused
+    // with the reason, so a switch is never recorded silently and "Tailscale" can never be written
+    // down while the host is still on a plain port.
+    if wanted != running {
+        web.audit(&session, "setup.exposure_refused", wanted.as_str(), "refused", running.as_str());
+        return settings_body(
+            &web,
+            &session,
+            Some((
+                StatusCode::CONFLICT,
+                format!(
+                    "Nothing was changed: this host is running {}. Switch the deployment first \
+                     (start the tailnet profile, or unpublish the port), then record it here — this \
+                     page records what is running, it does not switch it.",
+                    running.label()
+                ),
+            )),
+        );
+    }
+
+    let existing = setup::load(&web.app.store);
+    let record = setup::Record {
+        exposure: wanted,
+        observed: running,
+        host_name: existing
+            .as_ref()
+            .map(|r| r.host_name.clone())
+            .unwrap_or_else(setup::default_host_name),
+        tailnet_name: web.tailnet.dns_name.clone(),
+        completed_at: existing.map(|r| r.completed_at).unwrap_or_else(super::store::now),
+    };
+    let saved = setup::save(&web.app.store, &record);
+    web.audit(
+        &session,
+        "setup.exposure_recorded",
+        wanted.as_str(),
+        if saved { "recorded" } else { "refused" },
+        running.as_str(),
+    );
+    if !saved {
+        return settings_body(
+            &web,
+            &session,
+            Some((StatusCode::INTERNAL_SERVER_ERROR, "The record could not be written.".to_string())),
+        );
+    }
+    settings_body(
+        &web,
+        &session,
+        Some((
+            StatusCode::OK,
+            format!("Recorded: {}. That is what this host is running.", wanted.label()),
+        )),
+    )
+}
+
+pub(super) async fn save_name(
+    State(web): State<Arc<Web>>,
+    headers: HeaderMap,
+    Form(form): Form<HashMap<String, String>>,
+) -> Response {
+    let session = match super::gate(&web, &headers) {
+        super::Gate::Ok(_, session) => session,
+        super::Gate::Unset => return Redirect::to("/setup").into_response(),
+        super::Gate::Anonymous => return Redirect::to("/app/login").into_response(),
+    };
+    if !super::csrf_ok(&session, &form) {
+        return super::csrf_failure();
+    }
+    let name = form.get("host_name").map(|v| v.trim().to_string()).unwrap_or_default();
+    if !setup::valid_host_name(&name) {
+        return settings_body(
+            &web,
+            &session,
+            Some((
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "The name must be 1-64 characters and on one line. Nothing was changed.".to_string(),
+            )),
+        );
+    }
+    let existing = setup::load(&web.app.store);
+    let record = setup::Record {
+        exposure: existing
+            .as_ref()
+            .map(|r| r.exposure)
+            .unwrap_or_else(|| web.tailnet.observed()),
+        observed: web.tailnet.observed(),
+        host_name: name.clone(),
+        tailnet_name: web.tailnet.dns_name.clone(),
+        completed_at: existing.map(|r| r.completed_at).unwrap_or_else(super::store::now),
+    };
+    if !setup::save(&web.app.store, &record) {
+        return settings_body(
+            &web,
+            &session,
+            Some((StatusCode::INTERNAL_SERVER_ERROR, "The name could not be written.".to_string())),
+        );
+    }
+    web.audit(&session, "setup.host_name", "", "recorded", &name);
+    settings_body(
+        &web,
+        &session,
+        Some((StatusCode::OK, format!("This host is called {name:?} now."))),
+    )
+}

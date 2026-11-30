@@ -1,8 +1,9 @@
 # Accounts: username, password, and the session behind it
 
 The host has **one way in**: an **account** — a username, a password, and a session that outlives the
-page. Pairing codes, QR codes and invite links were removed. `duned user add` creates the first
-account; every app and the web app sign in with a username and password.
+page. Pairing codes, QR codes and invite links were removed. The first account is created on the host
+itself: by the **`/setup` wizard** in a browser on first boot (§0), or by `duned user add` when there
+is no browser near it. Every app and the web app then sign in with a username and password.
 
 A session row is the same credential everywhere. The only legacy path kept is a device that was
 paired *before* the removal: its saved `{device_id, refresh_token}` still mints an access token from
@@ -16,6 +17,83 @@ GET  /app/login             the same login route ─┼─► sessions (one row 
                                                   │        └─► GET /v1/account/sessions (the list)
 POST /v1/token              a session bearer      ─┘   (a legacy device pair still exchanges too)
 ```
+
+---
+
+## 0. First boot: the setup wizard
+
+A host with **no user** is not signed-in-able and not useful. It presents one page instead: `/setup`,
+served by `duned` itself. Every `/app` page — the sign-in page included — answers `303` to it while
+the account table is empty, and the moment an account exists the wizard answers `404` and is never
+served again. There is no re-run, no flag that reopens it and no way to make a second first owner.
+
+### The two paths
+
+| How | For | What happens |
+|---|---|---|
+| **The wizard** — open `http://<host>:8788/setup` (or the host's LAN address) in a browser | the machine most people have: `docker compose up -d`, then a browser | creates the account, records how the host is reached, signs the browser in and lands on the bot list |
+| **The CLI** — `printf '%s\n' "$PW" \| duned user add mo` | a headless host, a script, a state directory with no browser near it | creates the account only; the wizard is gone the next time the app is opened, and Settings records the mode later |
+
+`duned status` says which one is pending, in one line:
+
+```
+warn  setup            setup is pending — no account yet: open /setup in a browser, or `duned user add <name>`
+```
+
+### What the wizard asks, and what it writes
+
+One screen, one POST, no script (`script-src 'self'`, and the page carries none of its own):
+
+1. **The account.** Username, password, password again. The same validation and the same argon2id
+   hashing as `duned user add` (`accounts::valid_username`, `accounts::valid_password`,
+   `accounts::hash_password` — 64 MiB, t=3, p=1): one `users` row, `pw_hash` a PHC string, and the
+   password itself is never stored, never echoed back into the page and never logged. The page says
+   plainly that this password is the only way in and that there is no recovery except
+   `duned user reset` on the host.
+2. **How this host is reached.** *This computer or my LAN* — plain HTTP on the published port, where
+   **the password is the whole perimeter**. Or *Tailscale* — tailnet-only HTTPS behind the
+   `tailscale serve` sidecar. The daemon cannot join a tailnet itself, so the page reads the
+   environment (`DUNED_TRUST_PROXY` for the sidecar, `TS_AUTHKEY`/`TS_AUTH_KEY` for a configured key,
+   and a DNS name from `DUNED_TAILNET_NAME`/`TS_DNS_NAME`/`TS_HOSTNAME`/`DUNED_PUBLIC_HOST`) and says
+   one of three true things: the sidecar is running (and here is the address), an auth key is
+   configured but the sidecar is not running (start the profile and reload), or no tailnet is
+   configured (put a key in `TS_AUTHKEY` and start the profile). It never claims to have joined one.
+3. **The host's name.** Optional; defaults to the container's hostname. Shown in the rail and on
+   Settings instead of a placeholder.
+
+What it writes, besides the `users` row:
+
+| Where | Field | Meaning |
+|---|---|---|
+| `documents` row `setup` | `exposure` | what the owner chose: `lan` or `tailscale` |
+| | `observed_at_setup` | what the process could see when setup completed — `lan` when the sidecar was not up yet, so the record can be checked rather than believed |
+| | `host_name` | the display name |
+| | `tailnet_name` | the address the wizard saw, when there was one |
+| | `completed_at` | when |
+
+A `documents` row because it is written once and read by one key; it survives an engine swap like
+every other bridge-owned fact, and a missing or half-written one is treated as "no record" rather than
+guessed at.
+
+### Changing it afterwards
+
+**Settings → Connection** shows the recorded choice, the mode the host is actually running, and a
+**Change** control that explains what to do. It cannot switch anything: it records what the process can
+see. Asking it to record `tailscale` while no sidecar is running is refused (`409`) with the reason —
+so "Tailscale" can never be written down on a host that is still on a plain port, and no switch happens
+silently. To actually move, change the deployment (start the tailnet compose profile, or unpublish the
+port), then record the mode it is running.
+
+### Redoing it
+
+**There is no supported way to run first boot twice.** The wizard keys on "no users", so it is gone for
+good once an account exists. What exists instead:
+
+* a forgotten password: `duned user reset <name>` on the host (revokes that user's sessions);
+* a wrong connection mode: Settings → Connection, above;
+* a wrong host name: Settings, any time;
+* a fresh start: point `DUNED_HOME` at an empty directory (a new volume, a new `/data`). That is a new
+  host — the old accounts, sessions, bots and transcripts do not come with it.
 
 ---
 
@@ -101,11 +179,12 @@ lands here with the sentence that pairing was removed.
 * **Indistinguishable failure.** One sentence, one status: `401 {"detail": "incorrect username or
   password"}`. Wrong user and wrong password take the same path to the same bytes.
 
-**First run.** The daemon creates nothing. On a fresh state directory it logs one line and serves:
+**First run.** The daemon creates nothing. On a fresh state directory it logs one line, serves the
+wizard at `/setup` (§0), and redirects every `/app` page there:
 
 ```
-accounts: no user yet — create one with `duned user add <name>` (reads the password from stdin or a
-prompt)
+accounts: no user yet — open /setup in a browser on this host (it creates the owner and records how
+the host is reached), or run `duned user add <name>` for a headless host
 ```
 
 ```
@@ -119,8 +198,10 @@ The password is **never an argument**: an argument is in `ps` for every process 
 shell's history file. `duned user reset` is the whole leak-response procedure: new password plus every
 session of that user revoked, in one command.
 
-**Who may bootstrap over HTTP.** `POST /v1/account/login` (and the sign-in page) creates the first
-account only when the request comes from a loopback peer that did not arrive through a proxy
+**Who may bootstrap over HTTP.** The web app no longer offers this: the sign-in page redirects to
+`/setup` while no account exists, and the wizard is the only page that creates the first owner.
+`POST /v1/account/login` — the route an app or a script calls — still creates the first account, and
+only when the request comes from a loopback peer that did not arrive through a proxy
 (`tailscale serve` sets `X-Forwarded-For` / `Tailscale-User-Login`, which is how a request that arrives
 over the tailnet is recognised) — or when `DUNED_ACCOUNT_BOOTSTRAP=1` is set explicitly on the service.
 A public or tailnet caller can therefore never claim an empty host by being the first to connect. With
@@ -140,8 +221,9 @@ an authenticating proxy in front of it. Nothing else in this section replaces th
    TLS of its own; the documented deployment is `tailscale serve`, which terminates TLS 1.3 and adds
    the device identity. If the port is published beyond loopback, a reverse proxy with a real
    certificate is **yours to run** — a password sent over plain HTTP is a password given away.
-2. **Create the first user before exposing the port**, with `duned user add <name>`. That closes the
-   bootstrap window entirely, whatever `DUNED_ACCOUNT_BOOTSTRAP` says.
+2. **Create the first user before exposing the port**, with the `/setup` wizard (§0) or
+   `duned user add <name>`. That closes the bootstrap window entirely, whatever
+   `DUNED_ACCOUNT_BOOTSTRAP` says.
 3. **Reset rather than delete.** There is no `user delete` on purpose: `duned user reset <name>`
    replaces the password and revokes every session of that user, which is what "this account may have
    leaked" needs. Deleting the row would leave the sessions behind (they are keyed on the user id).

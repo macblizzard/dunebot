@@ -24,6 +24,7 @@
 //! engine's own server requests never reach it, because it is not on the relay.
 
 mod assets;
+mod setup;
 mod store;
 mod turn;
 
@@ -68,10 +69,28 @@ pub struct Web {
     pub turns: Arc<turn::Registry>,
     pub transcript: store::Transcript,
     pub shelf: store::Shelf,
+    /// What this process is allowed to believe about the tailnet sidecar (`crate::setup::Tailnet`).
+    /// Read once at boot from the environment and never re-derived: it describes the deployment this
+    /// process is running in, not a setting anyone can change from a page.
+    pub tailnet: crate::setup::Tailnet,
+    /// One writer at a time through the first-boot wizard. Two tabs pressing Create must not both
+    /// see "no users" and both insert.
+    pub first_boot: Mutex<()>,
 }
 
 impl Web {
     pub fn new(app: Arc<AppState>, home: PathBuf) -> Arc<Self> {
+        Self::new_with_tailnet(app, home, crate::setup::Tailnet::from_env())
+    }
+
+    /// The same app around a stated reading of the environment, so a test can describe the
+    /// deployment it is testing instead of mutating the process's own environment (which would race
+    /// every other test in the binary).
+    pub fn new_with_tailnet(
+        app: Arc<AppState>,
+        home: PathBuf,
+        tailnet: crate::setup::Tailnet,
+    ) -> Arc<Self> {
         Arc::new(Self {
             turns: Arc::new(turn::Registry::new(home.clone())),
             transcript: store::Transcript::in_home(&home),
@@ -79,6 +98,8 @@ impl Web {
             home,
             app,
             sessions: Mutex::new(HashMap::new()),
+            tailnet,
+            first_boot: Mutex::new(()),
         })
     }
 
@@ -270,6 +291,13 @@ pub(crate) fn router_with(web: Arc<Web>) -> Router {
         .route("/app/cards", get(cards_page))
         .route("/app/cards/{id}/answer", post(card_answer))
         .route("/app/cards/{id}/cancel", post(card_cancel))
+        // The first-boot wizard. Both verbs answer 404 the moment a user exists; while none does,
+        // every `/app` page redirects here (`gate`).
+        .route("/setup", get(setup::page).post(setup::submit))
+        // What setup recorded: the mode this host runs, and the only control that may rewrite it.
+        .route("/app/settings", get(setup::settings_page))
+        .route("/app/settings/exposure", post(setup::save_exposure))
+        .route("/app/settings/name", post(setup::save_name))
         .route("/app/assets/{file}", get(asset))
         .layer(axum::middleware::from_fn(headers_layer))
         .with_state(web)
@@ -305,11 +333,17 @@ enum Gate {
     Ok(String, Session),
     /// A page request with no session: send the browser to the login form.
     Anonymous,
+    /// No account exists on this host at all. Every page is the wizard's until setup is done — and
+    /// the wizard is the only way in from a browser, so the sign-in page redirects too.
+    Unset,
 }
 
 fn gate(web: &Web, headers: &HeaderMap) -> Gate {
     match web.session(headers) {
         Some((sid, session)) => Gate::Ok(sid, session),
+        // Checked only for an anonymous caller: a host that already has a user pays one COUNT(*)
+        // per signed-out request, never per page render.
+        None if crate::setup::needs_setup(&web.app.store) => Gate::Unset,
         None => Gate::Anonymous,
     }
 }
@@ -319,6 +353,7 @@ macro_rules! page_or_login {
     ($web:expr, $headers:expr, $next:expr) => {
         match gate($web, $headers) {
             Gate::Ok(_sid, session) => session,
+            Gate::Unset => return Redirect::to("/setup").into_response(),
             Gate::Anonymous => return Redirect::to(&format!("/app/login?next={}", $next)).into_response(),
         }
     };
@@ -384,8 +419,11 @@ async fn app_root(
     headers: HeaderMap,
     Query(query): Query<EntryQuery>,
 ) -> Response {
-    if matches!(gate(&web, &headers), Gate::Ok(..)) {
-        return Redirect::to("/app/bots").into_response();
+    match gate(&web, &headers) {
+        Gate::Ok(..) => return Redirect::to("/app/bots").into_response(),
+        // Nothing is set up: the wizard comes before any sentence about a retired link.
+        Gate::Unset => return Redirect::to("/setup").into_response(),
+        Gate::Anonymous => {}
     }
     let asked = query.code.or(query.token).map(|c| c.trim().to_string()).filter(|c| !c.is_empty());
     match asked {
@@ -427,9 +465,10 @@ fn login_form(error: Option<&str>, next: &str) -> Markup {
                 button type="submit" { "Sign in" }
             }
             p class="meta" {
-                "No account yet? On the host, run " code { "duned user add <name>" }
-                " — it prompts for a password and creates the account. There is no default account \
-                 and no password to look up."
+                "No account yet? The host's first boot creates it: open " code { "/setup" }
+                " on this machine — one screen, and it is never served again. A host with no browser \
+                 near it uses " code { "duned user add <name>" }
+                " instead. There is no default account and no password to look up."
             }
         }
     }
@@ -440,8 +479,12 @@ async fn login_page(
     Query(query): Query<EntryQuery>,
     headers: HeaderMap,
 ) -> Response {
-    if matches!(gate(&web, &headers), Gate::Ok(..)) {
-        return Redirect::to("/app/bots").into_response();
+    match gate(&web, &headers) {
+        Gate::Ok(..) => return Redirect::to("/app/bots").into_response(),
+        // The sign-in page redirects too: with no user there is nothing to sign in to, and the
+        // wizard is where the first account is made.
+        Gate::Unset => return Redirect::to("/setup").into_response(),
+        Gate::Anonymous => {}
     }
     let error = query.error.as_deref().filter(|e| !e.trim().is_empty());
     Html(shell_plain_with(
@@ -468,6 +511,11 @@ async fn login(
     Form(form): Form<HashMap<String, String>>,
 ) -> Response {
     let next = safe_next(form.get("next").map(String::as_str));
+    // The form on the sign-in page cannot create the first owner any more: `/setup` is where that
+    // happens, so a direct POST to this route — or an old form still open on it — goes there.
+    if crate::setup::needs_setup(&web.app.store) {
+        return Redirect::to("/setup").into_response();
+    }
     // The same function the JSON route calls (`POST /v1/account/login`), so the page and an API
     // client cannot disagree about throttling, hashing or what a failure says. Pairing codes are
     // gone: there is no other mode to dispatch on.
@@ -542,6 +590,7 @@ async fn login(
 async fn logout(State(web): State<Arc<Web>>, headers: HeaderMap, Form(form): Form<HashMap<String, String>>) -> Response {
     let session = match gate(&web, &headers) {
         Gate::Ok(_, session) => session,
+        Gate::Unset => return Redirect::to("/setup").into_response(),
         Gate::Anonymous => return Redirect::to("/app/login").into_response(),
     };
     if !csrf_ok(&session, &form) {
@@ -1053,6 +1102,7 @@ async fn send(
 ) -> Response {
     let session = match gate(&web, &headers) {
         Gate::Ok(_, session) => session,
+        Gate::Unset => return forbidden("Sign in before sending a message. Setup this host first."),
         Gate::Anonymous => return forbidden("Sign in before sending a message."),
     };
     if !csrf_ok(&session, &form) {
@@ -1172,6 +1222,7 @@ struct StreamState {
 async fn approval_form(State(web): State<Arc<Web>>, Path((bot, key)): Path<(String, String)>, headers: HeaderMap) -> Response {
     let session = match gate(&web, &headers) {
         Gate::Ok(_, session) => session,
+        Gate::Unset => return forbidden("Sign in to answer. Setup this host first."),
         Gate::Anonymous => return forbidden("Sign in to answer."),
     };
     let Some(turn) = web.turns.active_turn(&bot) else {
@@ -1194,6 +1245,7 @@ async fn approval_answer(
 ) -> Response {
     let session = match gate(&web, &headers) {
         Gate::Ok(_, session) => session,
+        Gate::Unset => return forbidden("Sign in to answer. Setup this host first."),
         Gate::Anonymous => return forbidden("Sign in to answer."),
     };
     if !csrf_ok(&session, &form) {
@@ -1299,6 +1351,7 @@ async fn upload_attachment(
 ) -> Response {
     let session = match gate(&web, &headers) {
         Gate::Ok(_, session) => session,
+        Gate::Unset => return forbidden("Sign in to upload. Setup this host first."),
         Gate::Anonymous => return forbidden("Sign in to upload."),
     };
     if find_bot(&web, &bot).is_none() {
@@ -1492,6 +1545,7 @@ async fn card_answer(
 ) -> Response {
     let session = match gate(&web, &headers) {
         Gate::Ok(_, session) => session,
+        Gate::Unset => return forbidden("Sign in to answer. Setup this host first."),
         Gate::Anonymous => return forbidden("Sign in to answer."),
     };
     if !csrf_ok(&session, &form) {
@@ -1534,6 +1588,7 @@ async fn card_cancel(
 ) -> Response {
     let session = match gate(&web, &headers) {
         Gate::Ok(_, session) => session,
+        Gate::Unset => return forbidden("Sign in to answer. Setup this host first."),
         Gate::Anonymous => return forbidden("Sign in to answer."),
     };
     if !csrf_ok(&session, &form) {
@@ -1975,6 +2030,8 @@ enum Section {
     /// The host's harness logins — one per driver, for every bot. Host-level like `Requests`, and
     /// deliberately not inside a bot's page: the credential is not a bot's.
     Providers,
+    /// The host itself: its name, and the connection mode first boot recorded.
+    Settings,
 }
 
 fn nav(web: &Web, session: &Session, active: Option<&str>, section: Section) -> Markup {
@@ -1982,12 +2039,16 @@ fn nav(web: &Web, session: &Session, active: Option<&str>, section: Section) -> 
     let bots_tab = if section == Section::Bots { "tab active" } else { "tab" };
     let cards_tab = if section == Section::Requests { "tab active" } else { "tab" };
     let providers_tab = if section == Section::Providers { "tab active" } else { "tab" };
+    let settings_tab = if section == Section::Settings { "tab active" } else { "tab" };
     html! {
         aside class="rail" {
             div class="brandrow" {
                 img src="/app/assets/mark.svg" alt="" width="30" height="30";
                 span class="word" { "Dunebot" }
-                span class="host meta" title="device" { (truncate(&session.device, 10)) }
+                // The host's own name — the one setup recorded, or the one its environment gives
+                // it — in the place a placeholder used to sit.
+                span class="host meta"
+                     title=(format!("this browser's session: {}", session.device)) { (host_name(web)) }
             }
             ul class="bots" {
                 @for row in &rows {
@@ -2016,6 +2077,10 @@ fn nav(web: &Web, session: &Session, active: Option<&str>, section: Section) -> 
                     // bot's.
                     a href="/app/providers" class=(providers_tab)
                       aria-current=(if section == Section::Providers { "page" } else { "false" }) { "Providers" }
+                    // The host itself: what it is called, and how it is reached. Last, because it is
+                    // the least-visited and the one that changes least.
+                    a href="/app/settings" class=(settings_tab)
+                      aria-current=(if section == Section::Settings { "page" } else { "false" }) { "Settings" }
                 }
                 // Signing out ends the session; it is not a third place to be.
                 form method="post" action="/app/logout" class="inline" {
@@ -2027,8 +2092,12 @@ fn nav(web: &Web, session: &Session, active: Option<&str>, section: Section) -> 
     }
 }
 
-fn truncate(value: &str, len: usize) -> String {
-    value.chars().take(len).collect()
+/// What this host is called: the name first boot recorded, or the one its environment gives it.
+/// One function so the rail, the settings page and any later page cannot say three different things.
+fn host_name(web: &Web) -> String {
+    crate::setup::load(&web.app.store)
+        .map(|record| record.host_name)
+        .unwrap_or_else(crate::setup::default_host_name)
 }
 
 /// `YYYY-MM-DD HH:MM` in UTC, from the epoch seconds a record stores. Hand-rolled for the same
