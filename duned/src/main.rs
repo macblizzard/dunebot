@@ -244,6 +244,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             let home = state_home();
             std::process::exit(accounts::run_user(&home, &command));
         }
+        // The harness login: one provider credential per driver, written where the CLI reads it and
+        // read by every bot on this host. The key comes from stdin, never from an argument.
+        cli::Command::Auth(command) => {
+            let home = state_home();
+            std::process::exit(harness::credentials::run_auth(&home, &command).await);
+        }
         cli::Command::Serve | cli::Command::GatewayCheck => {}
     }
 
@@ -587,6 +593,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .route("/v1/bots/{profile}/events", get(harness_turn::events))
         .route("/v1/bots/{profile}/turn", get(harness_turn::turn_status))
+        // The host's harness login: **one credential per driver**, set from any app and read by every
+        // bot on this host. No bot id in any path; the value arrives in a body, is written 0600, and
+        // is answered only as a mask. See harness/credentials.rs and docs/HARNESS.md.
+        .route("/v1/harness/providers", get(harness::credentials::list_route))
+        .route(
+            "/v1/harness/{driver}/credentials",
+            post(harness::credentials::set_route).delete(harness::credentials::delete_all_route),
+        )
+        .route(
+            "/v1/harness/{driver}/credentials/{provider}",
+            delete(harness::credentials::delete_route),
+        )
         .route(
             "/v1/bots/{profile}/session",
             // The shared pointer two paired devices agree on. An unknown bot answers 200/null,

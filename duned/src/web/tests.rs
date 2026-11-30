@@ -1526,4 +1526,95 @@ async fn a_delete_asks_first_and_needs_the_confirmation() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+
+}
+
+/// The provider page's own tests, in their own module: a host-level page, tested apart from the
+/// bot pages it shares a shell with.
+mod providers_page {
+    use super::*;
+
+    /// The host's logins, as a page: one password field, one form that posts, a mask afterwards.
+    ///
+    /// The value is never on the page — not in the confirm step, not in the table, not in a hidden
+    /// input — and a form without the session's token writes nothing, exactly like every other write
+    /// in this app.
+    #[tokio::test]
+    async fn the_providers_page_takes_a_key_and_shows_only_a_mask_afterwards() {
+        const KEY: &str = "sk-ant-0123456789abcdef";
+        let (mut browser, web, app, dir) = boot("providers").await;
+        let csrf = browser.sign_in_with_code(&app).await;
+
+        let page = browser.get("/app/providers").send().await.expect("page");
+        assert_eq!(page.status(), reqwest::StatusCode::OK);
+        let body = page.text().await.expect("body");
+        // A password field, and no script: the CSP allows neither inline script nor an attribute.
+        assert!(body.contains(r#"type="password" name="key""#), "{body}");
+        assert!(body.contains(r#"action="/app/providers""#), "{body}");
+        // The page's one script is the shell's own external asset (the CSP is `script-src 'self'`);
+        // nothing is inline and nothing is an attribute handler.
+        assert_eq!(body.matches("<script").count(), body.matches(r#"<script src="/app/assets/app.js"#).count(), "{body}");
+        for banned in ["onclick=", "onsubmit=", "javascript:"] {
+            assert!(!body.contains(banned), "{banned} is not allowed on this page: {body}");
+        }
+        assert!(body.contains("Providers"), "{body}");
+        no_duplicate_attributes("/app/providers", &body);
+
+        // A form with no CSRF token is refused before anything is written.
+        let stale = browser
+            .post("/app/providers")
+            .form(&[("driver", "opencode"), ("provider", "anthropic"), ("key", KEY)])
+            .send()
+            .await
+            .expect("stale form");
+        assert_eq!(stale.status(), reqwest::StatusCode::FORBIDDEN);
+        assert!(!web.home.join("harness/opencode/auth.json").exists());
+
+        // The real form.
+        let saved = browser
+            .post("/app/providers")
+            .form(&[
+                ("_csrf", csrf.as_str()),
+                ("driver", "opencode"),
+                ("provider", "anthropic"),
+                ("key", KEY),
+                ("label", "team key"),
+            ])
+            .send()
+            .await
+            .expect("save");
+        assert_eq!(saved.status(), reqwest::StatusCode::OK);
+        let body = saved.text().await.expect("body");
+        assert!(!body.contains(KEY), "the key came back in the page: {body}");
+        assert!(body.contains("••••cdef"), "the mask is on the page: {body}");
+        assert!(body.contains("team key"), "{body}");
+
+        // On disk: private, and the shape the CLI reads.
+        let path = web.home.join("harness/opencode/auth.json");
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).expect("file").permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "the login is owner-only");
+        let stored: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).expect("read")).expect("json");
+        assert_eq!(stored["anthropic"]["key"], KEY);
+
+        // Reading the page again shows the mask and a remove button, never the value.
+        let body = browser.get("/app/providers").send().await.expect("page").text().await.expect("body");
+        assert!(!body.contains(KEY), "{body}");
+        assert!(body.contains("••••cdef"), "{body}");
+        assert!(body.contains(r#"action="/app/providers/delete""#), "{body}");
+
+        // Remove, and the page says so.
+        let gone = browser
+            .post("/app/providers/delete")
+            .form(&[("_csrf", csrf.as_str()), ("driver", "opencode"), ("provider", "anthropic")])
+            .send()
+            .await
+            .expect("remove");
+        assert_eq!(gone.status(), reqwest::StatusCode::OK);
+        let body = gone.text().await.expect("body");
+        assert!(!body.contains("••••cdef"), "{body}");
+        assert!(!path.exists(), "the file is gone");
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }

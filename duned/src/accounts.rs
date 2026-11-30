@@ -558,7 +558,7 @@ pub async fn revoke_session(
 /// Two modes, one rule: the password is never an argument. An argument is in `ps` for every process
 /// on the box and in the shell's history file; a pipe is what a container's first boot uses
 /// (`printf '%s\n' "$PW" | duned user add mo`), and a TTY is what a person uses.
-fn read_secret(prompt: &str) -> std::io::Result<String> {
+pub(crate) fn read_secret(prompt: &str) -> std::io::Result<String> {
     use std::io::{BufRead, Write};
     let mut line = String::new();
     if stdin_is_tty() {

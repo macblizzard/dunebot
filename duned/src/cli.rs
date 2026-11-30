@@ -41,6 +41,24 @@ pub enum Command {
     /// from stdin or a prompt — never from an argument, because an argument is in `ps` and in the
     /// shell's history file.
     User(UserCommand),
+    /// The host's harness login: one provider credential per driver, written where the CLI reads it.
+    /// The key is read from stdin or a prompt, never from an argument, and never printed back.
+    Auth(AuthCommand),
+}
+
+/// `duned auth <subcommand>` — the operator's side of `harness/credentials.rs`.
+///
+/// One credential per **driver** on this host (not per bot): `duned auth set opencode anthropic`
+/// stores the key every `opencode` bot will use. The key comes from stdin (or a prompt with echo
+/// off), the same rule `duned user` follows and for the same reason.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AuthCommand {
+    /// Store one provider's key for one driver, then run the driver's own check.
+    Set { driver: String, provider: String, json: bool },
+    /// What this host holds, per driver, as masks.
+    List { json: bool },
+    /// Remove one provider, or every provider the driver holds when none is named.
+    Remove { driver: String, provider: Option<String>, json: bool },
 }
 
 /// `duned user <subcommand>`.
@@ -73,6 +91,7 @@ pub enum Topic {
     Healthcheck,
     Harness,
     User,
+    Auth,
 }
 
 pub fn usage() -> String {
@@ -95,6 +114,11 @@ USAGE
                                      read from stdin or a prompt, never from an argument.
   duned user reset NAME            Replace that password and revoke every session of that user.
   duned user list [--json]         The accounts on this host, newest first.
+  duned auth set DRIVER PROVIDER   Store a provider login for one harness. The key is read from
+                                     stdin or a prompt (echo off) — never from an argument — and is
+                                     never printed back. One login serves every bot on this host.
+  duned auth list [--json]         Which drivers hold a login, and its mask.
+  duned auth rm DRIVER [PROVIDER]  Remove one provider, or every provider for that driver.
   duned help [COMMAND]             Print this text (or one command's), then exit.
 
 FLAGS
@@ -102,7 +126,8 @@ FLAGS
   -V, --version                      Print the version and exit.
       --gateway-check                Exit 0 when no other gateway owns the engine home, 75 when one
                                      does. Never spawns or kills a process.
-      --json                         (pair, status, harness) Print the object a script can parse.
+      --json                         (pair, status, harness, user, auth) Print the object a script
+                                     can parse.
       --host H                       (pair) Name this host in the pairing URL instead of the value
                                      the service reports (DUNED_PUBLIC_HOST).
       --prompt TEXT                  (harness run) The turn's user message.
@@ -292,6 +317,50 @@ NOTE
     .to_string()
 }
 
+fn auth_usage() -> String {
+    "duned auth — the harness login this host gives every bot
+
+USAGE
+  duned auth set DRIVER PROVIDER [--json]
+  duned auth list [--json]
+  duned auth rm DRIVER [PROVIDER] [--json]
+
+A harness bot cannot answer until its CLI has a provider credential. There is **one** such
+credential per driver on this host — the single `opencode` login — and every bot that runs that
+driver uses it. It is written where the CLI reads it:
+
+    $DUNE_HOME/harness/opencode/auth.json     0600, the shape `opencode` itself writes
+
+and each bot's own path is a symlink to it, so no bot holds a copy and none can drift.
+
+set reads the key from the terminal with echo off (or from stdin when the command is piped, which is
+how a container is scripted):
+
+    duned auth set opencode anthropic
+    printf '%s\\n' \"$OPENCODE_ANTHROPIC_KEY\" | duned auth set opencode anthropic
+
+The key is never an argument: an argument is in `ps`, in the shell's history file, and in whatever
+compose file someone copied it into. It is also never printed — `set`, `list` and `rm` answer with a
+mask (`••••` and the last four characters), and the audit line records the driver and the provider
+only.
+
+After a write, set starts the driver with the login in place and speaks the ACP handshake the gateway
+uses. That answers \"the CLI accepted this login\", not \"the provider will bill this key\": only a
+turn can prove the second. The exit status still says the credential was stored, because it was.
+
+The routes behind this are host-scoped and the apps use the same ones:
+`GET /v1/harness/providers`, `POST|DELETE /v1/harness/{driver}/credentials[/{provider}]`.
+
+EXIT STATUS
+  0  done (stored/listed/removed). 1  refused, or there was nothing to remove. 2  usage error.
+
+NOTE
+  In the container image: `docker exec -it dunebot duned auth set opencode anthropic`. Without a
+  shell to spare, the app's Settings → Providers screen does the same thing over the same routes.
+"
+    .to_string()
+}
+
 pub fn usage_for(topic: Option<Topic>) -> String {
     match topic {
         None => usage(),
@@ -300,6 +369,7 @@ pub fn usage_for(topic: Option<Topic>) -> String {
         Some(Topic::Healthcheck) => healthcheck_usage(),
         Some(Topic::Harness) => harness_usage(),
         Some(Topic::User) => user_usage(),
+        Some(Topic::Auth) => auth_usage(),
     }
 }
 
@@ -386,6 +456,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             Some("healthcheck") => Some(Topic::Healthcheck),
             Some("harness") => Some(Topic::Harness),
             Some("user") => Some(Topic::User),
+            Some("auth") => Some(Topic::Auth),
             Some(other) => {
                 return Err(format!("unknown command `{other}` (try `duned --help`)"));
             }
@@ -616,6 +687,89 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
                 Some(other) => Err(format!(
                     "unknown `harness` subcommand `{other}` (try `probe` or `run`)"
                 )),
+            }
+        }
+        "auth" => {
+            if gateway_check {
+                return Err("`--gateway-check` is a flag of the service, not of `auth`".to_string());
+            }
+            if host.is_some() {
+                return Err("`--host` belongs to `duned pair`, not `auth`".to_string());
+            }
+            if prompt.is_some() || !attached.is_empty() || driver_flag.is_some() {
+                return Err(
+                    "`--prompt`, `--attach` and `--driver` belong to `duned harness run`, not `auth`"
+                        .to_string(),
+                );
+            }
+            match positional.get(1).map(String::as_str) {
+                Some("list") => {
+                    if let Some(extra_arg) = positional.get(2) {
+                        return Err(format!("`duned auth list` takes no arguments (got `{extra_arg}`)"));
+                    }
+                    Ok(Command::Auth(AuthCommand::List { json }))
+                }
+                Some("set") => {
+                    let Some(driver) = positional.get(2) else {
+                        return Err(
+                            "`duned auth set` needs a driver and a provider, \
+                             e.g. `duned auth set opencode anthropic`"
+                                .to_string(),
+                        );
+                    };
+                    let Some(provider) = positional.get(3) else {
+                        return Err(format!(
+                            "`duned auth set {driver}` needs the provider id as a second argument, \
+                             e.g. `duned auth set {driver} anthropic` — a login is meaningless \
+                             without the provider it belongs to"
+                        ));
+                    };
+                    if positional.get(4).is_some() {
+                        // Deliberately does not echo the extra word: the commonest reason for a
+                        // third argument here is a key typed by mistake, and stderr is a log.
+                        return Err(
+                            "`duned auth set` takes a driver and a provider and nothing else — \
+                             the key is read from stdin or a prompt, never from an argument"
+                                .to_string(),
+                        );
+                    }
+                    if driver.starts_with('-') || provider.starts_with('-') {
+                        return Err("that is a flag, not a driver or provider id".to_string());
+                    }
+                    Ok(Command::Auth(AuthCommand::Set {
+                        driver: driver.clone(),
+                        provider: provider.clone(),
+                        json,
+                    }))
+                }
+                Some("rm") => {
+                    let Some(driver) = positional.get(2) else {
+                        return Err(
+                            "`duned auth rm` needs a driver, e.g. `duned auth rm opencode`".to_string()
+                        );
+                    };
+                    if let Some(extra_arg) = positional.get(4) {
+                        return Err(format!(
+                            "`duned auth rm` takes at most two arguments (got `{extra_arg}`)"
+                        ));
+                    }
+                    if driver.starts_with('-') {
+                        return Err("that is a flag, not a driver id".to_string());
+                    }
+                    Ok(Command::Auth(AuthCommand::Remove {
+                        driver: driver.clone(),
+                        provider: positional.get(3).cloned(),
+                        json,
+                    }))
+                }
+                Some(other) => Err(format!(
+                    "unknown `duned auth` subcommand `{other}` (try `set DRIVER PROVIDER`, `list` \
+                     or `rm DRIVER`)"
+                )),
+                None => Err(
+                    "`duned auth` needs a subcommand: `set DRIVER PROVIDER`, `list` or `rm DRIVER`"
+                        .to_string(),
+                ),
             }
         }
         other => Err(format!("unknown command `{other}` (try `duned --help`)")),

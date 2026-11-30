@@ -294,10 +294,132 @@ $DUNE_HOME/bots/BOTID/harness/binding.json
 * `bot_id` becomes a path segment, so it is validated as one: letters, digits, `-`, `_`, ≤ 64 chars.
 
 **The home is the isolation boundary.** Every harness process for `BOTID` gets
-`$DUNE_HOME/bots/BOTID/harness` as `HOME`, plus that driver's XDG variables pointing inside it. Two
-bots therefore hold two logins; one bot's process cannot read the other's credentials because its
-`HOME` does not point at them, and the MCP file tools are confined to `workspace/` inside that same
-directory.
+`$DUNE_HOME/bots/BOTID/harness` as `HOME`, plus that driver's XDG variables pointing inside it. One
+bot's process cannot see another's session, config or workspace, and the MCP file tools are confined
+to `workspace/` inside that same directory.
+
+The **provider login is not one of the things that home isolates** — see the next section. There is
+one of those for the whole host.
+
+## Provider logins
+
+A harness cannot answer until its CLI has a provider credential, and the only way to give it one used
+to be `opencode auth login` in a shell **on the host** — a container the owner may never shell into.
+So the daemon owns the file, and the apps can write it:
+
+```
+$DUNE_HOME/harness/opencode/auth.json        the login, 0600, in the shape `opencode` itself reads
+$DUNE_HOME/harness/opencode/meta.json        labels and set-times, 0600 (never a value)
+$DUNE_HOME/bots/BOT/harness/.local/share/opencode/auth.json
+                                             → symlink to the file above
+```
+
+**One credential, every bot.** The login is *host-global and per driver*: `opencode` has one API
+login on this machine, and **every bot on the host that runs `opencode` uses it**. Each bot's own path
+is a **symlink** to the one file, made when the bot's home is prepared (`binding::prepare`) and
+re-made after every write, so there is no per-bot copy to drift, no per-bot override to get wrong, and
+rotating the key is one write rather than one per bot.
+
+The file is exactly what the CLI writes for itself — a top-level object keyed by provider id:
+
+```json
+{
+  "anthropic": { "type": "api", "key": "sk-ant-…" },
+  "openai":    { "type": "api", "key": "sk-…" }
+}
+```
+
+Our own bookkeeping (the label, the time) lives beside it in `meta.json`, so a field `opencode` does
+not know can never make its parser reject the login.
+
+### Routes
+
+Host-scoped — there is **no bot id in any path**, because the credential is not a bot's. All three sit
+behind the same bearer/device gate as the rest of `/v1`:
+
+```
+GET    /v1/harness/providers                      → {drivers:[{driver,displayName,installed,
+                                                     supported,path,providers:[{provider,label,
+                                                     mask,kind,updated_at}]}], maxKeyBytes}
+POST   /v1/harness/{driver}/credentials            {provider,key,label?,replace?}
+                                                  → 200 {driver,provider,label?,mask,stored,
+                                                         installed,configured,message,check,path}
+                                                    409 credential_exists       (no `replace`)
+                                                    409 credentials_unparsable  (file left as it was)
+                                                    422 unknown_driver / invalid_provider /
+                                                        invalid_key / invalid_label /
+                                                        no_credential_file
+DELETE /v1/harness/{driver}/credentials            → {driver,removed,configured:false}
+DELETE /v1/harness/{driver}/credentials/{provider} → {driver,provider,removed,configured}
+                                                    404 credential_missing
+```
+
+* **The answer never contains the key.** A mask (`••••` plus the last four characters, or `••••`
+  alone for a short key) is the only form it leaves the daemon in.
+* **A refusal never echoes the body.** Neither the driver id nor the provider value is quoted back:
+  both are fields a key ends up in when someone pastes into the wrong box.
+* **A second entry for a provider that is already there is refused** (`409 credential_exists`) unless
+  the caller sends `replace: true`. Silently overwriting the only working login on the host is the one
+  mistake this route must not make by default. Adding a *different* provider always keeps the first.
+* **A file that is not a JSON object is never rewritten** — it may be the only copy of a login.
+* **The write is atomic and private**: a temp file created `0600` (not `chmod`ed afterwards),
+  fsynced, renamed over the target. No version of the file was ever world-readable, and a driver
+  reading mid-write sees the old file or the new one.
+* Every write and delete appends one `audit.jsonl` line — `harness.credential_set` /
+  `harness.credential_removed` — carrying the driver, the provider id and the outcome. The audit
+  record has no field a value could travel in.
+
+### The check after a write
+
+`saved` is not `accepted`. After a write the daemon starts the driver with the login in place and
+speaks the same ACP `initialize` handshake `duned harness probe` uses, in a throwaway home whose
+credential path is a symlink to the real file. The answer separates the two facts:
+
+* `stored: true` — the credential is on disk (it always is, on a 200);
+* `installed` — the CLI is on `PATH`;
+* `configured` — the CLI accepted it (started and answered the handshake);
+* `message` — the driver's own words, **scrubbed** of anything the stored file holds before they are
+  returned.
+
+The check creates no session and sends no prompt, so it cannot prove the *provider* will accept the
+key: only a turn can. The `message` says so in as many words rather than implying more than was tested.
+
+### From a shell
+
+```
+duned auth set opencode anthropic      # key from stdin, or a prompt with echo off
+printf '%s\n' "$KEY" | duned auth set opencode anthropic
+duned auth list                        # drivers, provider ids, masks — never a value
+duned auth rm opencode anthropic       # one provider
+duned auth rm opencode                 # every provider for that driver
+```
+
+The key is **never an argument** (an argument is in `ps`, in the shell's history file and in whatever
+compose file someone copied it into) and is never printed. `set` runs the same check the route runs.
+
+### In the apps
+
+Settings → **Providers** (Mac), Settings → **Harness logins → Providers** (iPhone), and
+**Providers** in the browser app's rail: one masked list, one form, one delete. `POST` goes through
+`BotEventsClient`/`AppModel`; the field is a platform `SecureField` on both apps and a
+`type="password"` input on the web page, which carries the session's CSRF token and no inline script.
+A host older than these routes (`404`/`405`) says "this host does not take harness logins from an app
+yet — update it" instead of showing a status code.
+
+### What a host owner can and cannot recover
+
+* **Can**: read the key. `$DUNE_HOME/harness/<driver>/auth.json` is `0600` and it is the owner's file
+  — `cat` it, copy it to a password manager, or delete it. Anyone who can read that file (root, the
+  service user) has the credential; that is the point of the file, and why it is not in a chat log.
+* **Can**: rotate it. One `POST` (or `duned auth set`) rewrites the file and every bot's symlink
+  follows it on the next turn. Nothing per bot has to be touched.
+* **Cannot**: recover a value from anything the daemon ever *answered*. A mask is four characters and
+  a label; the check's message is scrubbed; the audit line carries names. There is no route, log line
+  or response that will read a stored key back — so a lost key must be replaced at the provider, not
+  retrieved from here.
+* **Cannot**: use a bot to read another bot's login *through the apps* — there is only one login per
+  driver, so there is nothing per bot to leak. A bot's own process can read the file it is given (the
+  CLI must, to use it), which is why the file is the security boundary and why its mode matters.
 
 ## Creating the first bot on a fresh container
 

@@ -18,7 +18,9 @@
 //! * [`images`] — the attachments a turn carries: the `@image:`/`@file:` references the apps already
 //!   send (and `--attach` paths) becoming ACP image content blocks, or an honest text notice when
 //!   the agent did not negotiate images.
-//! * [`binding`] — which harness/model/persona a bot runs, and the per-bot home that isolates its login.
+//! * [`binding`] — which harness/model/persona a bot runs, and the per-bot home its turn runs in.
+//! * [`credentials`] — the host-level provider login, one file per driver, written from the app and
+//!   read by every bot on the host (never typed into a shell, a chat or a log).
 //!
 //! A turn is: binding → MCP host on `127.0.0.1:0` → spawn the driver with the bot's `HOME` → ACP
 //! `initialize` → `session/load` when the caller offered a resume id and the agent advertised
@@ -32,6 +34,7 @@
 
 pub mod acp;
 pub mod binding;
+pub mod credentials;
 pub mod drivers;
 pub mod images;
 pub mod mcp_host;

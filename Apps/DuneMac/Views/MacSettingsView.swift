@@ -47,6 +47,12 @@ struct MacSettingsView: View {
             VaultSettingsTab(store: store)
                 .tabItem { Label("Vault", systemImage: "lock.shield") }
 
+            // The harness logins: one per driver for the whole host, typed once here instead of in a
+            // shell on a box the owner may never open. Next to Vault because both are the owner's own
+            // credentials, and separate because these are the *harness's*, shared by every bot.
+            ProvidersSettingsTab(store: store)
+                .tabItem { Label("Providers", systemImage: "key.horizontal") }
+
             // The Mac as a local computer. Same pattern as the other native clients: a toggle in
             // settings, no inbound port and no SSH.
             LocalComputerSettingsView(store: store)
