@@ -33,6 +33,18 @@ pub struct Store {
     conn: Mutex<Connection>,
 }
 
+/// One row of a harness transcript (`harness_messages`), as any reader of this bot's conversation
+/// sees it.
+#[derive(Clone, Debug, Serialize)]
+pub struct HarnessRow {
+    pub id: i64,
+    pub session_id: String,
+    pub turn_id: String,
+    pub role: String,
+    pub content: String,
+    pub timestamp: f64,
+}
+
 /// One card's JSON, capped at the card contract's own ceiling (32 KB).
 const CARD_SNAPSHOT_MAX_BYTES: u64 = 32 * 1024;
 
@@ -126,7 +138,23 @@ impl Store {
                  PRIMARY KEY (session_id, message_id, card_id)
              );
              CREATE INDEX IF NOT EXISTS idx_card_snapshots_updated
-                 ON card_snapshots(updated_at);",
+                 ON card_snapshots(updated_at);
+             -- A harness-backed bot's transcript, owned by *this* service: the harness child holds
+             -- no database, so history, paging, search previews and unread counts read this table
+             -- (`harness_turn.rs`, `previews.rs`). Same five fields the engine's own `messages`
+             -- table carries, minus the display bookkeeping a transcript nobody compacts does not
+             -- need. One row per half of a turn, in the order it was written.
+             CREATE TABLE IF NOT EXISTS harness_messages (
+                 id         INTEGER PRIMARY KEY AUTOINCREMENT,
+                 bot        TEXT NOT NULL,
+                 session_id TEXT NOT NULL,
+                 turn_id    TEXT NOT NULL,
+                 role       TEXT NOT NULL,
+                 content    TEXT NOT NULL,
+                 timestamp  REAL NOT NULL
+             );
+             CREATE INDEX IF NOT EXISTS idx_harness_messages_bot
+                 ON harness_messages(bot, id);",
         )?;
         restrict_db_permissions(path);
         Ok(Self { conn: Mutex::new(conn) })
@@ -384,6 +412,177 @@ impl Store {
              ON CONFLICT(profile) DO UPDATE SET stored_session_id = ?2, updated_at = ?3",
             params![profile, stored_session_id, now()],
         );
+    }
+
+    // ---- harness transcripts ----------------------------------------------------
+    // A harness-backed bot's conversation, written by the turn pipeline and read by history, the
+    // previews route and context injection. The harness child holds no database of its own, so
+    // this table is the only place the words live.
+
+    /// One row, in the order the turn produced it. `content` may be empty: an assistant row is
+    /// inserted at the start of a turn so its id is known while deltas still stream, and filled in
+    /// (`finish_harness_message`) when the turn ends.
+    pub fn append_harness_message(
+        &self,
+        bot: &str,
+        session_id: &str,
+        turn_id: &str,
+        role: &str,
+        content: &str,
+    ) -> i64 {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO harness_messages (bot, session_id, turn_id, role, content, timestamp)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![bot, session_id, turn_id, role, content, now()],
+        )
+        .ok();
+        conn.last_insert_rowid()
+    }
+
+    /// Write the finished text of an assistant row that was inserted empty.
+    pub fn finish_harness_message(&self, bot: &str, id: i64, content: &str) {
+        let conn = self.conn.lock().unwrap();
+        let _ = conn.execute(
+            "UPDATE harness_messages SET content = ?3 WHERE bot = ?1 AND id = ?2",
+            params![bot, id, content],
+        );
+    }
+
+    /// Take an opened-but-empty assistant row back out: a turn that failed before it said anything
+    /// must not leave a blank row in the conversation.
+    pub fn remove_harness_message(&self, bot: &str, id: i64) {
+        let conn = self.conn.lock().unwrap();
+        let _ = conn.execute(
+            "DELETE FROM harness_messages WHERE bot = ?1 AND id = ?2 AND content = ''",
+            params![bot, id],
+        );
+    }
+
+    /// A page of one bot's transcript, oldest first, bounded to a limit and (optionally) to rows
+    /// older than `before_id` — the same cursor arithmetic `session.history` uses, so a client that
+    /// pages one can page the other.
+    pub fn harness_page(
+        &self,
+        bot: &str,
+        before_id: Option<i64>,
+        limit: i64,
+    ) -> Vec<HarnessRow> {
+        let conn = self.conn.lock().unwrap();
+        let limit = limit.clamp(1, 200);
+        let sql = match before_id {
+            Some(_) => {
+                "SELECT id, session_id, turn_id, role, content, timestamp
+                 FROM harness_messages WHERE bot = ?1 AND id < ?2
+                 ORDER BY id DESC LIMIT ?3"
+            }
+            None => {
+                "SELECT id, session_id, turn_id, role, content, timestamp
+                 FROM harness_messages WHERE bot = ?1
+                 ORDER BY id DESC LIMIT ?2"
+            }
+        };
+        let rows = || -> rusqlite::Result<Vec<HarnessRow>> {
+            let mut stmt = conn.prepare(sql)?;
+            let map = |r: &rusqlite::Row<'_>| -> rusqlite::Result<HarnessRow> {
+                Ok(HarnessRow {
+                    id: r.get(0)?,
+                    session_id: r.get(1)?,
+                    turn_id: r.get(2)?,
+                    role: r.get(3)?,
+                    content: r.get(4)?,
+                    timestamp: r.get(5)?,
+                })
+            };
+            let mut rows: Vec<HarnessRow> = match before_id {
+                Some(before) => stmt.query_map(params![bot, before, limit], map)?.filter_map(|r| r.ok()).collect(),
+                None => stmt.query_map(params![bot, limit], map)?.filter_map(|r| r.ok()).collect(),
+            };
+            rows.reverse(); // newest-first fetch, oldest-first page
+            Ok(rows)
+        }();
+        rows.unwrap_or_default()
+    }
+
+    /// How much transcript this bot has, so a client can stop paging before it asks.
+    pub fn harness_total(&self, bot: &str) -> i64 {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT COUNT(*) FROM harness_messages WHERE bot = ?1 AND length(trim(content)) > 0",
+            params![bot],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap_or(0)
+    }
+
+    /// The newest non-empty rows, oldest first — the context a fresh ACP session is injected with.
+    pub fn harness_recent(&self, bot: &str, count: i64) -> Vec<HarnessRow> {
+        let conn = self.conn.lock().unwrap();
+        let sql = "SELECT id, session_id, turn_id, role, content, timestamp
+                   FROM (SELECT id, session_id, turn_id, role, content, timestamp
+                         FROM harness_messages WHERE bot = ?1
+                           AND length(trim(content)) > 0
+                         ORDER BY id DESC LIMIT ?2)
+                   ORDER BY id ASC";
+        conn.prepare(sql)
+            .and_then(|mut stmt| {
+                let rows = stmt
+                    .query_map(params![bot, count.clamp(0, 64)], |r| {
+                        Ok(HarnessRow {
+                            id: r.get(0)?,
+                            session_id: r.get(1)?,
+                            turn_id: r.get(2)?,
+                            role: r.get(3)?,
+                            content: r.get(4)?,
+                            timestamp: r.get(5)?,
+                        })
+                    })?
+                    .filter_map(|r| r.ok())
+                    .collect();
+                Ok(rows)
+            })
+            .unwrap_or_default()
+    }
+
+    /// How many turns this bot answered after `since` (epoch seconds) — the unread count for a
+    /// harness-backed bot, the same rule `previews::unread_count` applies to the engine's rows.
+    pub fn harness_unread(&self, bot: &str, since: f64) -> i64 {
+        if !(since > 0.0) {
+            return 0;
+        }
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT COUNT(*) FROM harness_messages
+             WHERE bot = ?1 AND role = 'assistant' AND timestamp > ?2
+               AND length(trim(content)) > 0",
+            params![bot, since],
+            |r| r.get::<_, i64>(0),
+        )
+        .unwrap_or(0)
+    }
+
+    /// The newest conversation row of one harness-backed bot: what the list row shows.
+    pub fn harness_preview(&self, bot: &str) -> Option<HarnessRow> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT id, session_id, turn_id, role, content, timestamp
+             FROM harness_messages
+             WHERE bot = ?1 AND length(trim(content)) > 0
+               AND role IN ('user','assistant')
+             ORDER BY id DESC LIMIT 1",
+            params![bot],
+            |r| {
+                Ok(HarnessRow {
+                    id: r.get(0)?,
+                    session_id: r.get(1)?,
+                    turn_id: r.get(2)?,
+                    role: r.get(3)?,
+                    content: r.get(4)?,
+                    timestamp: r.get(5)?,
+                })
+            },
+        )
+        .ok()
     }
 
     // ---- push -------------------------------------------------------------------

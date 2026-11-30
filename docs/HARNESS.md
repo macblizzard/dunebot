@@ -47,10 +47,12 @@ negotiated capabilities, exit non-zero if that fails. Run it before trusting `ru
 | `model_config` | the binding named a model the driver reads from a file | `path` |
 | `initialized` | after ACP `initialize` | `driver`, `protocolVersion`, `agent{name,version}`, `capabilities{mcp.http,systemPrompt,loadSession}` |
 | `binding` | after `initialize`, before the session | `bot`, `harness`, `model`, `config` (the binding file path), `fromDefault`, `workspace` |
-| `session` | after `session/new` | `sessionId`, `bot` |
+| `session` | after the session exists (loaded or new) | `sessionId`, `bot`, `resumed` (`true` when `session/load` produced it), `contextChars` (only when transcript rows were injected into a fresh session) |
 | `attachments` | when the turn carries attachments, before the prompt is sent | `route` (`image_blocks` or `text_fallback`), `reason` (the sentence the route decision made), `negotiatedImage`, `tableImages`, `items[{name,path,mime,bytes,outcome,reason}]` |
 | `update` | every `session/update` | `sessionId`, `kind` (e.g. `agent_message_chunk`), `text` when it is text, `update` (the raw object) |
-| `permission` | every `session/request_permission` | `sessionId`, `toolCallId`, `title`, `kind`, `decision` (option id, or `null` = cancelled) |
+| `permission` | every `session/request_permission` | `sessionId`, `toolCallId`, `title`, `kind`, `decision` (option id, or `null` = cancelled), `decidedBy` (`default` when nobody is watching, `owner` when an `Approver` answered) |
+| `approval_request` | only when an `Approver` is attached (the browser app), before the answer | same fields plus `options[{optionId,name,kind}]` |
+| `cancel` | the caller's cancel switch was seen, once | `sessionId`, `reason` (`requested`) |
 | `notification` | any other agent notification | `method`, `params` |
 | `agent_closed` | the child's stdout closed | `reason` |
 | `lagged` | an event subscriber fell behind | `skipped` |
@@ -268,11 +270,92 @@ docker run --rm -v "$PWD":/repo -w /repo/duned \
   rust:1-slim sh -c 'apt-get update -qq && apt-get install -y -qq python3 && cargo test'
 ```
 
+## The turn pipeline (HTTP surface)
+
+The gateway above is reachable without a CLI: `duned serve` runs the same turn for any bot that
+carries a binding, on the same routes the apps already call.
+
+```
+POST /v1/bots/BOTID/messages {"text": …}
+  │ 422 bad text · 409 disabled · 409 turn_running (one turn per bot)
+  ├─ no binding.json → prompt.submit proxied to the engine (the engine path, unchanged)
+  └─ binding.json    → 200 {bot, turn_id, session_id:"harness-BOTID", status:"accepted"}
+      binding::load → model merged into the driver's config
+      user row persisted · assistant row opened (id known while deltas stream)
+      harness::run_turn_with — persona prepended, context injected when the session is new
+      assistant row closed · message.done | error
+      bot released → the next send respawns
+```
+
+* `POST /v1/bots/{bot}/messages` — send. The body is the `prompt.submit` shape the apps already
+  send (`text`, optional `session_id`); the reply names what to watch.
+* `GET /v1/bots/{bot}/messages?before=&limit=` — the transcript, paged. Same three names a
+  `session.history` reply carries (`messages`, `cursor`, `total`); `cursor` is the oldest id on
+  the page, `null` at the beginning.
+* `POST /v1/bots/{bot}/messages/{turn_id}/cancel` — end the running turn: `session/cancel`, then
+  the kill ladder (SIGTERM, 5 s, SIGKILL) if the agent does not settle. Cancelling a bot that is
+  not answering is 404, not a fiction of success.
+* `GET /v1/bots/{bot}/events` — the turn stream, **server-sent events**, one `event:` name per
+  contract line:
+
+| `event:` | when | payload fields |
+|---|---|---|
+| `message.start` | the turn was claimed | `bot`, `turn_id` |
+| `message.delta` | every `agent_message_chunk` | `bot`, `turn_id`, `session_id`, `text` |
+| `tool.update` | every `tool_call` / `tool_call_update` | `bot`, `turn_id`, `tool_call_id`, `title`, `kind`, `status` |
+| `approval` | every permission request (auto-answered with the narrowest allow) | `bot`, `turn_id`, `tool_call_id`, `title`, `kind`, `decision` |
+| `cancel` | the switch was pulled | `bot`, `turn_id`, `reason` |
+| `message.done` | the turn ended | `bot`, `turn_id`, `session_id`, `message_id`, `text`, `stop_reason` |
+| `error` | the turn failed | `bot`, `turn_id`, `code`, `message` |
+| `turn.idle` | the bot is free again | `bot`, `turn_id` |
+
+Events are published while a subscriber is attached; the transcript is the durable copy, so a
+stream attached late re-reads `GET …/messages`.
+
+### The transcript is the daemon's
+
+The harness child holds no database. Every row — the user's words, the assistant's own words — is
+written to `bridge.db` (`harness_messages`), and **history, paging, the bot list's previews and
+the unread counts read that table** for a harness-backed bot. A conversation therefore survives an
+engine swap and never touches the engine's SQLite. The engine-backed branches of those routes are
+byte for byte what they were: the binding file is the opt-in, one bot at a time, and a bot without
+one keeps `prompt.submit` proxied exactly as the relay delivers it.
+
+### Session continuity, and the persona
+
+* The driver advertises `loadSession` → the last turn's ACP session id is stored per bot and
+  offered to `session/load`; the agent's reply decides, and a refused load falls back to a fresh
+  session rather than losing the turn. The transcript session is then the agent's own id.
+* It does not (opencode today) → every turn is a new child and a new session, so the transcript is
+  grouped under one stable id per bot (`harness-<bot>`), and the newest 20 rows are injected ahead
+  of the user's text as labelled context. The choice is visible in the stream: the internal
+  `session` event carries `resumed: true|false` and `contextChars`.
+* The persona travels in the prompt (prepended — `systemPrompt` is not advertised, see the driver
+  table) and so does the context. Neither is ever written as a transcript row: a row holds either
+  the user's actual words or the assistant's actual words, so the conversation the apps draw never
+  shows a fake user message carrying instructions.
+
+### Controls and failure modes
+
+* **One turn per bot.** The running table answers `409 turn_running` for a second send; another
+  bot's slot is its own.
+* **A turn timeout.** The `DUNE_HARNESS_TURN_TIMEOUT` knob, plus the init/session steps, under one
+  whole-turn ceiling: a wedged child ends in an `error` event and an idle bot.
+* **A child that dies mid-turn** surfaces `error` (`harness_closed`), keeps whatever partial text
+  it streamed, marks the bot idle, and the next send spawns a fresh child. The integration test
+  (`tests/harness_turn.rs`) drives all of this against the fake ACP child.
+* `GET /v1/bots/{bot}/turn` reports `running` and the turn id — the heartbeat a client can poll
+  instead of holding the stream.
+
 ## What this slice does not do (yet)
 
-* **Session continuity.** Every `run` is a new session; `loadSession` is `false` in the table and the
-  gateway never calls `session/load`.
-* **A UI for permissions.** The CLI auto-answers; the event carries the id a UI would answer with.
+* **`duned harness run` continuity.** The CLI's `run` is still one turn, one session; continuity
+  (session/load or injected context) belongs to the HTTP turn pipeline above.
+* **A permission UI on the HTTP turn pipeline.** `POST /v1/bots/{bot}/messages` runs its turn
+  without an approver, so a permission request is auto-answered with the narrowest allow and the
+  `approval` event is an observation. The browser app *does* render the form: its turns pass an
+  `Approver` and wait for the click (see `duned/src/web/turn.rs`), and the CLI auto-answers by
+  design — it has nobody watching.
 * **Audio and embedded resources.** Prompt blocks are text and (when the agent negotiated them)
   images; the client still advertises no filesystem or terminal capability to the agent.
 * **Model selection over ACP.** opencode reads it from its config file (merged, see above); `omp` is

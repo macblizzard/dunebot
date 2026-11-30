@@ -331,11 +331,18 @@ async fn run(registry: Arc<Registry>, turn: Arc<Turn>, bot: String, prompt: Stri
         }
     };
 
+    // What this path actually has, and nothing invented: the browser sends a prompt and nothing
+    // else, so the attachment list is empty (any `@image:` reference the prompt itself names is
+    // still parsed by `drive`), and the engine home is derived from the web home because `serve`
+    // does not hand this slice one. The turn context is the default — one turn, one session, no
+    // resume id, no cancel switch — and the approver is the browser: a permission request becomes
+    // the form below instead of a policy choice nobody saw.
     match harness::run_turn_with(
         &bound,
         &prompt,
         &[],
         &registry.home.join("engine"),
+        &harness::TurnContext::default(),
         &mut emit,
         Some(&approver),
     )

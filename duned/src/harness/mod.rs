@@ -19,9 +19,14 @@
 //! * [`binding`] — which harness/model/persona a bot runs, and the per-bot home that isolates its login.
 //!
 //! A turn is: binding → MCP host on `127.0.0.1:0` → spawn the driver with the bot's `HOME` → ACP
-//! `initialize` → `session/new` carrying the MCP server and its token → `session/prompt` while events
-//! stream out → revoke the token → SIGTERM the child. Every step that can fail says what failed in one
-//! sentence, because the operator's next action is almost always to read that sentence.
+//! `initialize` → `session/load` when the caller offered a resume id and the agent advertised
+//! `loadSession`, otherwise `session/new` carrying the MCP server, its token and (when it was asked
+//! for) the persona → `session/prompt` with the turn's content blocks (text, plus images when the
+//! agent negotiated them) while events stream out → revoke the token → SIGTERM the child. The
+//! caller's [`TurnContext`] carries the injected context, the resume id, a cancel switch and a
+//! ceiling over the whole turn; an [`Approver`], when attached, answers permission requests instead
+//! of the default allow. Every step that can fail says what failed in one sentence, because the
+//! operator's next action is almost always to read that sentence.
 
 pub mod acp;
 pub mod binding;
@@ -32,6 +37,8 @@ pub mod mcp_host;
 use crate::cli::HarnessCommand;
 use serde_json::{json, Value};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
 /// How long a turn may run. `DUNE_HARNESS_TURN_TIMEOUT` (seconds) overrides it — a coding agent on a
@@ -41,6 +48,48 @@ pub const INIT_TIMEOUT: Duration = Duration::from_secs(30);
 pub const SESSION_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long `probe` waits for `initialize` before calling the harness broken.
 pub const PROBE_TIMEOUT: Duration = Duration::from_secs(45);
+/// How long the agent has to settle its prompt after `session/cancel` before the kill ladder takes
+/// over (`shutdown` is SIGTERM, 5 s, SIGKILL). A cancel must not be able to leave a bot wedged.
+pub const CANCEL_GRACE: Duration = Duration::from_secs(5);
+/// How often the turn loop looks at the cancel flag. Polling, because ACP v1 has no inbound
+/// notification a client sends while a prompt is in flight.
+pub const CANCEL_POLL: Duration = Duration::from_millis(200);
+/// The context a fresh session is injected with: at most this many transcript rows.
+pub const CONTEXT_MESSAGES: i64 = 20;
+
+/// The cancel switch for one turn. `false` until something calls [`CancelFlag::trigger`]; the turn
+/// polls it, so the cost is one atomic load per tick.
+#[derive(Clone, Default)]
+pub struct CancelFlag(Arc<AtomicBool>);
+
+impl CancelFlag {
+    pub fn trigger(&self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+    pub fn cancelled(&self) -> bool {
+        self.0.load(Ordering::SeqCst)
+    }
+}
+
+impl std::fmt::Debug for CancelFlag {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "CancelFlag(cancelled={})", self.cancelled())
+    }
+}
+
+/// What a turn carries beyond its prompt.
+#[derive(Clone, Default)]
+pub struct TurnContext {
+    /// Transcript rows (already formatted) to inject when the session is new: the conversation the
+    /// bot's previous sessions had. Empty when the agent `session/load`s instead.
+    pub context: String,
+    /// The ACP session id to reuse, when the previous turn's driver supports `loadSession`.
+    pub resume: Option<String>,
+    pub cancel: CancelFlag,
+    /// A ceiling over the whole turn (not just the prompt): a wedged `initialize` or `session/new`
+    /// must not hold the bot busy forever either.
+    pub hard_deadline: Option<Duration>,
+}
 
 #[derive(Debug, Clone)]
 pub struct HarnessError {
@@ -171,7 +220,7 @@ impl ProbeReport {
     }
 }
 
-fn turn_timeout() -> Duration {
+pub fn turn_timeout() -> Duration {
     std::env::var("DUNE_HARNESS_TURN_TIMEOUT")
         .ok()
         .and_then(|v| v.trim().parse::<u64>().ok())
@@ -279,8 +328,10 @@ pub trait Approver: Send + Sync {
     ) -> futures_util::future::BoxFuture<'static, Option<String>>;
 }
 
-/// Run one turn end to end. `emit` is called with each JSON event as it happens — the CLI prints them
-/// as JSON lines; the web UI forwards them to a browser over SSE.
+/// Run one turn end to end with the CLI's defaults: no injected context, no session to resume, no
+/// cancel switch, no ceiling beyond the prompt clock, and no approver — the CLI has nobody watching,
+/// so permission requests get the narrowest allow the agent offered. `emit` is called with each JSON
+/// event as it happens.
 ///
 /// Cleanup is guaranteed on every path: the token is ended after `drive` returns (success or not), the
 /// child gets SIGTERM→SIGKILL, and the listener is closed.
@@ -289,17 +340,33 @@ pub async fn run_turn(
     prompt: &str,
     attached: &[String],
     engine_home: &Path,
+    // `Send`: the route layer runs a turn as its own task, so the emitter crosses await points.
     emit: &mut (dyn FnMut(Value) + Send),
 ) -> Result<TurnOutcome, HarnessError> {
-    run_turn_with(bot, prompt, attached, engine_home, emit, None).await
+    run_turn_with(
+        bot,
+        prompt,
+        attached,
+        engine_home,
+        &TurnContext::default(),
+        emit,
+        None,
+    )
+    .await
 }
 
-/// `run_turn` with a human (or a UI standing in for one) answering permission requests.
+/// One turn with every knob a caller can turn: the [`TurnContext`] (injected context, a session to
+/// resume, a cancel switch, a hard ceiling), the attachments the prompt names plus the caller's own
+/// `--attach` paths, the engine home the attachment planner reads profiles from, and an [`Approver`]
+/// when a human (or a UI standing in for one) is watching. `run_turn` is this with none of them —
+/// the CLI's shape, unchanged.
 pub async fn run_turn_with(
     bot: &binding::BoundBot,
     prompt: &str,
     attached: &[String],
     engine_home: &Path,
+    ctx: &TurnContext,
+    // `Send`: the route layer runs a turn as its own task, so the emitter crosses await points.
     emit: &mut (dyn FnMut(Value) + Send),
     approver: Option<&dyn Approver>,
 ) -> Result<TurnOutcome, HarnessError> {
@@ -334,23 +401,38 @@ pub async fn run_turn_with(
         }
     };
 
-    let result = drive(&client, bot, prompt, attached, engine_home, &host, emit, approver).await;
+    let result = drive(
+        &client,
+        bot,
+        prompt,
+        attached,
+        engine_home,
+        ctx,
+        &host,
+        emit,
+        approver,
+    )
+    .await;
 
     // Order matters: `drive` drops the turn token on every exit path (including its own errors), then
     // the listener closes, then the child gets its signal. A retry arriving mid-shutdown therefore finds
     // a dead token rather than a live one.
     host.shutdown().await;
+    // The kill ladder, on every exit path: SIGTERM, 5 s, SIGKILL (`acp::AcpClient::shutdown`). A
+    // cancelled or timed-out turn reaches it through the same line as a finished one, so a wedged
+    // child cannot outlive the turn.
     let _ = client.shutdown().await;
     result
 }
 
-/// The turn proper. Kept separate so `run_turn` can clean up whatever happens here.
+/// The turn proper. Kept separate so `run_turn_with` can clean up whatever happens here.
 async fn drive(
     client: &acp::AcpClient,
     bot: &binding::BoundBot,
     prompt: &str,
     attached: &[String],
     engine_home: &Path,
+    ctx: &TurnContext,
     host: &mcp_host::McpHost,
     emit: &mut (dyn FnMut(Value) + Send),
     approver: Option<&dyn Approver>,
@@ -452,10 +534,44 @@ async fn drive(
     let send_system_prompt = persona.is_some()
         && (initialized.agent_capabilities.accepts_system_prompt() || bot.driver.capabilities.system_prompt);
     let system_prompt = if send_system_prompt { persona } else { None };
-    let prompt_text = match (persona, send_system_prompt) {
-        (Some(persona), false) => format!("{persona}\n\n---\n\n{cleaned}"),
-        _ => cleaned,
+    // Session continuity. `ctx.resume` is only honoured when the agent actually advertised
+    // `loadSession` (or the driver table claims it): an ACP agent that never advertised the
+    // capability answers `session/load` with a validation error, and a turn lost to that is worse
+    // than a conversation that starts fresh. When there is no id to reuse — every turn of the first
+    // slice — the session is new, and the caller's context rows are prepended so the bot can still
+    // answer "where were we".
+    let loadable = initialized.agent_capabilities.load_session || bot.driver.capabilities.session_load;
+    let resumed = match ctx.resume.as_deref() {
+        Some(id) if loadable && !id.is_empty() => match client
+            .session_load(&bot.workspace, mcp_servers.clone(), id, SESSION_TIMEOUT)
+            .await
+        {
+            Ok(loaded) => Some(loaded.session_id),
+            Err(_) => None, // fall through to a fresh session, with context
+        },
+        _ => None,
     };
+
+    // What the agent reads, in one order: the persona (when it cannot be a system prompt), the
+    // carried-over conversation (only into a NEW session — a loaded session holds its own history,
+    // and re-sending it would double the context), then this turn's own words. Persona and context
+    // are instructions in the prompt; the transcript the caller stores records only what the user
+    // actually said and what the bot actually answered.
+    //
+    // This turn's own words are `cleaned`: the `@image:`/`@file:` reference lines are host
+    // bookkeeping, and the attachments they name already travel as image blocks or as the fallback
+    // notice, so the model must not be handed them a second time in the text.
+    let context = if resumed.is_none() { ctx.context.as_str() } else { "" };
+    let mut prompt_text = String::new();
+    if let (Some(persona), false) = (persona, send_system_prompt) {
+        prompt_text.push_str(persona);
+        prompt_text.push_str("\n\n---\n\n");
+    }
+    if !context.is_empty() {
+        prompt_text.push_str(context);
+        prompt_text.push_str("\n\n---\n\n");
+    }
+    prompt_text.push_str(&cleaned);
 
     // The turn's content blocks: the request text first, then the image blocks the agent
     // negotiated, then one text block per refusal. The text fallback prepends its notice, so the
@@ -477,10 +593,24 @@ async fn drive(
         ));
     }
 
-    let session_id = client
-        .session_new(&bot.workspace, mcp_servers, system_prompt, SESSION_TIMEOUT)
-        .await?;
-    emit(json!({"type": "session", "sessionId": session_id, "bot": bot.bot_id}));
+    let session_id = match resumed {
+        Some(ref id) => id.clone(),
+        None => client
+            .session_new(&bot.workspace, mcp_servers, system_prompt, SESSION_TIMEOUT)
+            .await?,
+    };
+    // One `session` event per turn: `resumed` says which path produced the id, and `contextChars`
+    // is present only when transcript rows were injected into a fresh session.
+    let mut session_event = json!({
+        "type": "session",
+        "sessionId": session_id,
+        "bot": bot.bot_id,
+        "resumed": resumed.is_some(),
+    });
+    if !context.is_empty() {
+        session_event["contextChars"] = json!(context.len());
+    }
+    emit(session_event);
 
     let mut updates = 0u64;
     let mut permission_requests = 0u64;
@@ -489,15 +619,31 @@ async fn drive(
     // still be moved into the outcome afterwards.
     let prompt_session = session_id.clone();
     let mut prompt_future = Box::pin(client.session_prompt(&prompt_session, &blocks, timeout));
-    let stop_reason = loop {
+    // Cancel handling, one flag and two stages: the first tick the caller's switch is seen fires
+    // `session/cancel` (the ACP way, a notification — the agent answers the in-flight prompt with
+    // `stopReason: "cancelled"`), and the deadline is the arm that ends the wait without the agent's
+    // cooperation. `shutdown` (SIGTERM → 5 s → SIGKILL) is the same exit line every other failure
+    // takes, so a stuck child cannot outlive a cancelled turn.
+    let mut cancelled = false;
+    let mut cancel_deadline: Option<tokio::time::Instant> = None;
+    // The hard ceiling over the whole turn, covering `initialize` and `session/new` too. `None` is
+    // the CLI's shape: the prompt timeout above is the only clock.
+    let hard_deadline = ctx
+        .hard_deadline
+        .map(|d| tokio::time::Instant::now() + d);
+    // The loop ends with either the agent's stop reason or the first error. Both paths fall through
+    // to the same drain below: a child that says something and then dies (or is cancelled) has
+    // already put those words on the event queue, and dropping them would lose the partial answer
+    // the transcript is supposed to keep.
+    let stopped: Result<String, HarnessError> = loop {
         tokio::select! {
             reply = &mut prompt_future => match reply {
-                Ok(reason) => break reason,
+                Ok(reason) => break Ok(reason),
                 Err(acp::AcpError::Timeout { .. }) => {
                     // The clock ran out here; say so at the agent too, so it is not left mid-turn with a
                     // live model socket until the child is killed.
                     let _ = client.session_cancel(&session_id);
-                    return Err(HarnessError::new(
+                    break Err(HarnessError::new(
                         "harness_timeout",
                         format!(
                             "the turn did not finish within {}s; sent `session/cancel`",
@@ -505,7 +651,41 @@ async fn drive(
                         ),
                     ));
                 }
-                Err(other) => return Err(other.into()),
+                Err(other) => break Err(other.into()),
+            },
+            _ = tokio::time::sleep(CANCEL_POLL) => {
+                if let Some(deadline) = cancel_deadline {
+                    if tokio::time::Instant::now() >= deadline {
+                        break Err(HarnessError::new(
+                            "harness_cancelled",
+                            format!(
+                                "the agent did not end the turn within {}s of `session/cancel`",
+                                CANCEL_GRACE.as_secs()
+                            ),
+                        ));
+                    }
+                    continue;
+                }
+                if !cancelled && ctx.cancel.cancelled() {
+                    cancelled = true;
+                    let _ = client.session_cancel(&session_id);
+                    emit(json!({"type": "cancel", "sessionId": session_id, "reason": "requested"}));
+                    cancel_deadline = Some(tokio::time::Instant::now() + CANCEL_GRACE);
+                }
+            },
+            _ = async {
+                match hard_deadline {
+                    Some(deadline) => tokio::time::sleep_until(deadline).await,
+                    None => std::future::pending::<()>().await,
+                }
+            } => {
+                break Err(HarnessError::new(
+                    "harness_timeout",
+                    format!(
+                        "the turn did not finish within {}s (whole-turn ceiling)",
+                        ctx.hard_deadline.map(|d| d.as_secs()).unwrap_or(0)
+                    ),
+                ));
             },
             event = events.recv() => match event {
                 Ok(acp::Event::Update { session_id, update }) => {
@@ -570,7 +750,7 @@ async fn drive(
                     emit(json!({"type": "lagged", "skipped": skipped}));
                 }
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => {
-                    return Err(acp::AcpError::Closed.into())
+                    break Err(acp::AcpError::Closed.into())
                 }
             },
         }
@@ -581,7 +761,8 @@ async fn drive(
     // `select!` is free to take the reply first — leaving those updates queued and unread. A CLI that
     // prints as it goes loses them silently; a UI that stops at `turn_done` would reload into a
     // conversation whose last sentence is missing. So whatever is already queued is emitted here,
-    // in order, before the turn is declared finished.
+    // in order, before the turn is declared finished — or, when the loop ended in an error, before
+    // that error is returned (a child that died mid-sentence still said that sentence).
     while let Ok(event) = events.try_recv() {
         match event {
             acp::Event::Update { session_id, update } => {
@@ -616,6 +797,9 @@ async fn drive(
             acp::Event::Closed { reason } => emit(json!({"type": "agent_closed", "reason": reason})),
         }
     }
+    // Only a finished turn has a stop reason to report; an errored one has already had its queued
+    // words emitted above, and the caller turns the error into its own event.
+    let stop_reason = stopped?;
     emit(json!({
         "type": "turn_done",
         "sessionId": session_id,
