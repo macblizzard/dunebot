@@ -73,6 +73,49 @@ when the Mac wakes, which is a different thing.
 - The bot list is the home screen. Tap a bot for its endless conversation; the room list is behind the
   three-dot menu.
 
+## Connecting to a server
+
+The apps keep two doors to one record. A pairing code (the QR on a phone, `dunebot pair` on a Mac) is
+the front door. **Settings → Connection → Connect to a server…** is the other one, for a host that
+prints no code: a container on your own network, or a server you reach by name with a token in hand.
+Both write the same pairing — `PairingAddress` on the Mac, `PairedHost` on the phone — so the device
+list, revocation and unpairing work exactly as they do for a code.
+
+**Servers on your network.** The surface browses Bonjour for `_dunebot._tcp`, and for an `_http._tcp`
+service whose TXT record carries the `dunebot` marker. Each row shows the name, `host:port`, and
+whether the server answers `GET /v1/health` — the one route that answers without a bearer. A row is a
+candidate, not a pairing: tapping **Connect** fills the address and nothing is written. When nothing is
+advertised, the list says so in one line and the address form below is the whole path; discovery is
+never required.
+
+**Add a server by address.** An address and a device token, plus the device id `pair/claim` issued with
+it (on the Mac a hand-issued one-shot ticket may leave it empty; the phone needs one to mint a socket
+ticket later). The address is checked against `/v1/health` before anything is stored: an address that
+cannot be read, a server that does not answer, and something that answers but is not Dunebot each get
+their own sentence, and none of them creates a record.
+
+Two pairing rules still hold, and the form states them instead of failing later:
+
+- A remote server is `https://`. Plain `http://` is accepted only for this machine (`127.0.0.1`,
+  `localhost`). A LAN container is reached at the name it serves — its tailnet name when
+  `tailscale serve` is in front of it, its published host name when it is not.
+- Nothing is stored until the server has answered. A failed check leaves no half a pairing behind.
+
+**Daemon task — mDNS advertising.** `duned` does not advertise itself today, so on most networks
+discovery correctly finds nothing. When the daemon advertises, the record the apps understand is:
+
+| Field | Value |
+|---|---|
+| type | `_dunebot._tcp` (preferred), or `_http._tcp` with the TXT marker |
+| name | the host's own name — what the row shows |
+| TXT `dunebot` | present; the marker that makes an `_http._tcp` advertisement a Dunebot server |
+| TXT `url` | the base URL a client should pair with, e.g. `https://<name>.<tailnet>.ts.net` |
+
+The `url` key matters because the advertised port may be a loopback publish behind a tailnet front
+door: `host:port` would then be an address no phone can reach. Without a `url`, the app falls back to
+`http://host:port`, lists it, checks `/v1/health`, and says plainly that the address must be a tailnet
+name before it can pair.
+
 ## The model pill
 
 On its own row under the message field, both apps show one pill: the bot's `provider/model` and how full

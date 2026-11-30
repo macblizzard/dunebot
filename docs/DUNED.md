@@ -100,6 +100,33 @@ Two things in the binary exist for that image, and both are harmless on a host:
 `ENTRYPOINT`), and SIGTERM now drains the listener before exit — as PID 1 in a container, an unhandled
 SIGTERM would have been ignored until `docker stop`'s ten seconds ran out.
 
+### mDNS advertising — daemon task, not built
+
+Nothing in this tree advertises a service record today. The apps browse for one anyway — see
+[`APPS.md`](APPS.md#connecting-to-a-server) — so a container on the same network can be offered
+without typing an address. With nothing advertised the apps fall back to manual entry, which is the
+supported state; this section is the contract for when the daemon side is picked up.
+
+The record the clients understand:
+
+| key | value |
+|---|---|
+| type | `_dunebot._tcp` (preferred); `_http._tcp` is also browsed, but only when the TXT marker is present |
+| name | the host's own name — the row in the app shows it |
+| TXT `dunebot` | `1` |
+| TXT `url` | the base URL a client should pair with, e.g. `https://<name>.<tailnet>.ts.net` |
+
+Two constraints come from the daemon's own shape:
+
+* the listener binds loopback unless `DUNED_ALLOW_NON_LOOPBACK=1`, and a container's published port is
+  not 8788 on the inside necessarily — advertise what a phone can actually reach, which is why
+  `url=` exists;
+* a service record is an unauthenticated broadcast to the whole LAN. It may name the host and a URL;
+  it must never carry a token, a device id, or anything read from `bridge.db`.
+
+Check it with `dns-sd -B _dunebot._tcp` before opening the app; the app only lists what that command
+lists.
+
 ## Version
 
 `duned --version` is how a host answers "is the deployed binary the build I just made?", so the
