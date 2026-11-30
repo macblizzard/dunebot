@@ -59,6 +59,16 @@ fn bad(status: StatusCode, msg: impl Into<String>) -> Fail {
 
 /// A document name is a file stem, so it is validated as one: lowercase, starts with a letter or digit,
 /// no separators, no dots.
+/// A client may name a document the way the files on disk are named (`soul.md`), because that is
+/// what the apps show. The stored name is the slug, so a trailing `.md` is accepted and dropped
+/// rather than refused — the alternative was a save that failed on a name the app had just shown.
+fn slug(name: &str) -> String {
+    match name.strip_suffix(".md") {
+        Some(stem) if !stem.is_empty() => stem.to_string(),
+        _ => name.to_string(),
+    }
+}
+
 pub fn valid_name(name: &str) -> bool {
     let bytes = name.as_bytes();
     match bytes.first() {
@@ -299,6 +309,7 @@ pub async fn get_one(
 ) -> Result<Json<Value>, Fail> {
     require_device(&st, &headers)?;
     require_binding(&st.home, &bot)?;
+    let name = slug(&name);
     if name == PERSONA {
         return Ok(Json(json!({ "bot": bot, "document": persona_value(&st.home, &bot) })));
     }
@@ -367,6 +378,7 @@ pub async fn put_one(
 ) -> Result<Json<Value>, Fail> {
     require_device(&st, &headers)?;
     require_binding(&st.home, &bot)?;
+    let name = slug(&name);
     if name == PERSONA {
         // One implementation of "set the persona", whichever path the client used.
         return put_persona(State(st), headers, Path(bot), Json(body)).await;
