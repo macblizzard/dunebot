@@ -29,6 +29,22 @@ Both images carry **no Python and no Node**. The daemon is a single static Rust 
 
 ## 1. Run it
 
+### Which install do you want?
+
+| You have… | Run | What is exposed |
+|---|---|---|
+| A Tailscale account, and the devices that should reach this host are on your tailnet | `TS_AUTHKEY=tskey-auth-… docker compose -f compose.yaml -f compose.tailnet.yaml up -d` | HTTPS on the tailnet only — **no host port is published** (§4) |
+| No tailnet — this machine only, or LAN-only | `docker compose up -d` | `127.0.0.1:8788` published on host loopback |
+
+Two honest notes on the LAN row. The published port speaks **plain HTTP**: on loopback that is the
+right default (the machine itself is the boundary), but it means everything on that TCP socket is
+readable by whatever can reach it. To put it on your LAN, publish one interface instead of loopback
+(`-p 192.168.1.10:8788:8788` with `docker run`, or edit `ports:` in `compose.yaml`) and know what
+that buys everyone on that network: they can reach the sign-in page, redeem a pairing code they can
+see, and read `/v1/health`. It stays as safe as your LAN. If the devices that should reach the host
+are on different networks, or you want it gone from the LAN entirely, that is exactly what the
+tailnet profile is for — and Tailscale stays optional; nothing in the default install needs it.
+
 ### docker compose (recommended)
 
 From a checkout of this repository:
@@ -143,7 +159,98 @@ nothing about that flow.
 
 ---
 
-## 4. Adding a harness
+## 4. Put it on your tailnet
+
+`compose.tailnet.yaml` is an **overlay** on `compose.yaml` — Tailscale is optional, and the default
+install above never needs it. The overlay does two things: `duned` publishes **no host port at all**
+(the `!reset` deletes the loopback publish), and an official `tailscale/tailscale` sidecar joins
+your tailnet, proxies `https://<host>.<tailnet>.ts.net` to `http://duned:8788`, and terminates TLS
+with a certificate issued by the tailnet itself. No self-signed certificate, no extra proxy, and —
+because everything the app serves is under one path on that hostname — the web sign-in, the API and
+the SSE stream all share one origin, which is what they require.
+
+Two commands. The second time you run it, the key is only needed if the state volume is gone:
+
+```sh
+cd deploy/docker
+
+# create a key first: https://login.tailscale.com/admin/settings/keys → Generate auth key
+TS_AUTHKEY=tskey-auth-… docker compose -f compose.yaml -f compose.tailnet.yaml up -d
+
+docker compose ps                       # duned: healthy · dunebot-tailscale: healthy
+docker exec dunebot-tailscale tailscale status
+curl https://<host>.<tailnet>.ts.net/v1/health    # from any other tailnet device
+```
+
+Where the serve config lives: `tailscale/serve.json` in this directory, mounted read-only into the
+sidecar at `/config/serve.json` and named by `TS_SERVE_CONFIG`. On start containerboot (the
+official image's entrypoint) replaces `${TS_CERT_DOMAIN}` in that file with this node's FQDN and
+applies it through tailscaled's Local API; the applied copy is kept in tailscaled's own state, so
+it survives a restart and is re-applied if you edit the file. The config maps
+`${TS_CERT_DOMAIN}:443 → http://duned:8788` with `HTTPS: true` and `AllowFunnel: false` — nothing
+is served to the internet, `Funnel` is explicitly off.
+
+### What the auth key needs
+
+| Want | Key setting | Notes |
+|---|---|---|
+| The normal case: a durable node that survives restarts | **Reusable**, unticked ephemeral | One key minting works; `TS_AUTH_ONCE=true` (set in the overlay) means login happens once and the state volume keeps the node, so later `up -d` runs need no key. |
+| A tagged node, because your ACLs expect one | reusable + the tag(s) in the key, or `TS_EXTRA_ARGS=--advertise-tags=tag:server` | |
+| Ephemeral (node vanishes from the tailnet when the container stops) | tick **Ephemeral** when creating the key | That is the whole switch — the overlay does not change. State keeps the certificate; the node is what disappears. |
+
+Serving an `https://` name needs the tailnet's HTTPS feature (`MagicDNS` + `HTTPS` on the DNS page
+of the admin console — both are defaults). The sidecar's `/readyz` healthcheck only turns healthy
+once a certificate exists, so `docker compose ps` tells you when the name is actually servable.
+
+### First boot, step by step
+
+1. `docker compose up` starts `duned` first; it binds `0.0.0.0:8788` **inside the compose network**
+   and logs `duned: host reachable only on the tailnet — 0.0.0.0:8788 is served by the tailscale
+   sidecar (DUNED_TRUST_PROXY=tailscale); no host port is published`.
+2. The sidecar authenticates with the key, joins, and registers as `dunebot` (`TS_HOSTNAME`).
+3. It applies the serve config and requests the certificate for `dunebot.<your-tailnet>.ts.net`;
+   `docker compose ps` shows `dunebot-tailscale` healthy when a cert exists.
+4. From another tailnet device: `curl https://dunebot.<your-tailnet>.ts.net/v1/health` → `{"status":"ok",…}`.
+   The browser at `https://dunebot.<your-tailnet>.ts.net/app` is the sign-in page.
+
+If the hostname `dunebot` is **taken** in your tailnet, Tailscale registers the node under a
+variant (`dunebot-1`), and the certificate follows that name. Read the real name with
+`docker exec dunebot-tailscale tailscale status --json | grep DNSName`, then set
+`DUNED_PUBLIC_HOST=dunebot-1.<your-tailnet>.ts.net` so `duned pair` prints a clickable link, and
+re-run. Pairing itself works either way: mint a code with `docker exec duned duned pair`, open
+`https://<the real name>/app` and type the code.
+
+### Rotate the key
+
+The key is used only at login. To replace it: `docker compose down` (keeps both volumes), generate
+a new key, `up -d` with it. The old key can be revoked in the admin console immediately after —
+the node is already logged in and stays logged in on its state. To force a re-login without
+losing the node (same IP, same certificate):
+
+```sh
+docker compose exec dunebot-tailscale tailscale logout
+docker compose restart dunebot-tailscale
+```
+
+Losing the state volume is the only way to get a *new node* (`docker volume rm dunebot_tailscale-state`, or `down -v`): new node id, new IP, same hostname because that is `TS_HOSTNAME`.
+
+### The threat model, in two sentences
+
+The tailnet is the perimeter: `docker compose ps` shows no port mapping for `duned`, and the
+sidecar's serve config turns `Funnel` off, so nothing is reachable from the internet — not the
+pairing page, not the API, not `/v1/health`. What can reach the app is exactly what your tailnet
+admits (an auth key, a shared-out device, an ACL change), and `duned` still requires a pairing
+code or a sign-in on top of that; Tailscale ACLs are where you tighten it further if the whole
+tailnet should not see this host.
+
+The sidecar's price is in the size table below (§6). `duned` itself is unchanged by the profile:
+same image, same volume, same healthcheck — only its published port and two environment variables
+differ (`DUNED_TRUST_PROXY=tailscale`, and the image's blanket `DUNED_ALLOW_NON_LOOPBACK=1`
+switched back off in favour of the named one).
+
+---
+
+## 5. Adding a harness
 
 `duned` spawns a coding-agent CLI over ACP (`docs/HARNESS.md`). The **`full`** tag already carries the
 first one, `opencode`, pinned and checksum-verified:
@@ -186,7 +293,7 @@ Nothing about a harness requires the host: the container is the machine the bot 
 
 ---
 
-## 5. Size and limits
+## 6. Size and limits
 
 Measured on `linux/amd64`, `docker images` / `docker image inspect` (compressed size is what a pull
 transfers; the numbers below are the uncompressed image as Docker stores it locally):
@@ -199,6 +306,7 @@ CI; see "Building"). "On disk" is what `docker images` reports; "to pull" is the
 |---|---|---|---|---|
 | `slim` | `gcr.io/distroless/static-debian12:nonroot` (6.2 MB) | **19 MB** | **4.8 MB** | one static binary: `duned` 0.10.0, 8.5 MB stripped |
 | `full` | `docker.io/library/alpine:3.22` (12.9 MB) | **461 MB** | **120 MB** | + `opencode` 2.4.3 (musl, 262 MB single binary) + `bash`, `git`, `libstdc++`, `tini` |
+| sidecar (tailnet profile, not an image of this repo) | `tailscale/tailscale:v1.104.7` (alpine) | **64 MB** | **~60 MB** | official Tailscale image, added as a second container by `compose.tailnet.yaml`; userspace networking (no `NET_ADMIN`, no `/dev/net/tun`, no kernel changes); ~30 MB idle RSS |
 
 The `full` size is the harness: `opencode` ships one self-contained executable, and 262 MB of the
 461 MB is exactly that file. Dropping `git` and `bash` would save ~25 MB and cost a bot the ability to
@@ -221,7 +329,7 @@ Limits, so nobody is surprised:
 
 ---
 
-## 6. Verify what the image carries
+## 7. Verify what the image carries
 
 These are the checks the owner's constraint is written as — run them against a built image:
 
@@ -247,7 +355,7 @@ docker run --rm --entrypoint /usr/local/bin/duned ghcr.io/macblizzard/dunebot:sl
 
 ---
 
-## 7. Building
+## 8. Building
 
 ```sh
 # slim, this machine's architecture
@@ -269,7 +377,7 @@ directory, with a GHCR cache and `linux/amd64` + `linux/arm64`.
 
 ---
 
-## 8. Troubleshooting
+## 9. Troubleshooting
 
 | Symptom | Cause | Fix |
 |---|---|---|
@@ -278,4 +386,8 @@ directory, with a GHCR cache and `linux/amd64` + `linux/arm64`.
 | `docker stop` takes 10s | running an OLD image built before SIGTERM handling | rebuild; new images exit 0 on SIGTERM |
 | `duned pair` says "the service is not running" | run outside the container, or wrong `DUNED_PORT` | `docker exec duned duned pair` |
 | Apps cannot connect but health is fine | `DUNED_PUBLIC_HOST` is `localhost`, or no `tailscale serve` in front | set the tailnet name; serve 443 → `127.0.0.1:8788` |
-| Harness turns fail with "spawn opencode" | `slim` tag: no harness by design | use `:full`, or add the binary (§4) |
+| Harness turns fail with "spawn opencode" | `slim` tag: no harness by design | use `:full`, or add the binary (§5) |
+| `compose` refuses: "required variable TS_AUTHKEY is missing" | the tailnet overlay is in use but no key was set | run with `TS_AUTHKEY=tskey-auth-… ` in front of the command (§4); the default profile needs nothing |
+| `dunebot-tailscale` restarts, logs `invalid key` | the auth key is wrong, expired or already used up | generate a new one and `up -d` again (a reusable key survives restarts only while state exists) |
+| `dunebot-tailscale` unhealthy, `duned` healthy | the certificate is not issued yet (or MagicDNS/HTTPS is off in the tailnet) | wait for `start_period` (60 s); check the tailnet's DNS page; `docker logs dunebot-tailscale` |
+| The URL shows a different hostname than `TS_HOSTNAME` | the name was taken; Tailscale registered `dunebot-1` | read the real name: `docker exec dunebot-tailscale tailscale status --json` (§4) |

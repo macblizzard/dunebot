@@ -511,8 +511,11 @@ async fn login(
         let password = form.get("password").map(String::as_str).unwrap_or("");
         let label = form.get("label").map(String::as_str).unwrap_or("Web (browser)");
         // The per-IP counter applies here too: this form is one of the two ways a password is
-        // guessed, and a limiter that only watched the JSON route would be the way round it.
-        if let Err(retry) = web.app.accounts.ip_gate(&peer.ip().to_string()) {
+        // guessed, and a limiter that only watched the JSON route would be the way round it. The
+        // key is `client_key`, so the counter follows the client and not the sidecar.
+        if let Err(retry) =
+            web.app.accounts.ip_gate(&crate::routes::client_key(&peer, &headers))
+        {
             return (
                 StatusCode::TOO_MANY_REQUESTS,
                 Html(shell_plain_with(

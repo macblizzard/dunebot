@@ -309,15 +309,28 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let container_bind = std::env::var("DUNED_ALLOW_NON_LOOPBACK")
         .map(|value| matches!(value.trim(), "1" | "true" | "yes"))
         .unwrap_or(false);
-    if !loopback && !container_bind {
+    // `DUNED_TRUST_PROXY=tailscale` is the *second*, narrower permission to bind non-loopback: the
+    // process sits behind the `tailscale serve` sidecar on a compose network with no published port,
+    // so 0.0.0.0 inside the container namespace is reachable from the sidecar and from nothing else.
+    // Setting the same flag is also what makes the forwarded client address trusted (routes::client_key).
+    let trust_proxy = routes::ProxyTrust::from_env();
+    if !loopback && !container_bind && !trust_proxy.is_tailnet() {
         eprintln!("duned refuses to bind {bind}: loopback only. Expose it with `tailscale serve`.");
         std::process::exit(1);
     }
     if !loopback {
-        eprintln!(
-            "duned: binding {bind} because DUNED_ALLOW_NON_LOOPBACK is set — meant for a container, \
-             where the published port is the boundary. Do not set it on a host."
-        );
+        if trust_proxy.is_tailnet() {
+            // One line, because this is the whole security story of the tailnet profile.
+            eprintln!(
+                "duned: host reachable only on the tailnet — {bind}:{port} is served by the tailscale \
+                 sidecar (DUNED_TRUST_PROXY=tailscale); no host port is published"
+            );
+        } else {
+            eprintln!(
+                "duned: binding {bind} because DUNED_ALLOW_NON_LOOPBACK is set — meant for a container, \
+                 where the published port is the boundary. Do not set it on a host."
+            );
+        }
     }
 
     // Pre-flight, before the first byte is written: the bind that used to fail *after* creating a

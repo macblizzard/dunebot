@@ -200,6 +200,12 @@ tailscale serve --bg http://127.0.0.1:8788        # serve-root, no port
 
 duned refuses any bind but loopback, and refuses a published port equal to the browser channel's.
 
+**The container's tailnet profile** (`deploy/docker/compose.tailnet.yaml`) is this boundary done by
+the sidecar instead of a published port: `duned` publishes nothing, the `tailscale serve` sidecar is
+the only peer, and `DUNED_TRUST_PROXY=tailscale` makes the pair/claim limiter and the sign-in throttle
+key on the forwarded client address rather than the sidecar's one address. The flag defaults off and
+changes nothing when absent — it is set only by that overlay (`deploy/docker/README.md`, §4).
+
 **Rotate the engine token:** stop duned, rotate the token on the engine side, update
 `DUNED_ENGINE_TOKEN_FILE` in `/etc/dune/duned.env`, start. Live sockets drop and the app
 reconnects with a fresh ticket. No device has to re-pair.

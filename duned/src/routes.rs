@@ -359,6 +359,93 @@ pub(crate) fn proxied(headers: &HeaderMap) -> bool {
     PROXY_HEADERS.iter().any(|name| headers.contains_key(*name))
 }
 
+/// Whose `X-Forwarded-For` this process believes: nobody's, unless an operator names a proxy.
+///
+/// Default `Off`, and `Off` is what every existing deployment gets by not setting anything — the
+/// peer address stays the client address, exactly as before this flag existed. `tailscale` is for
+/// one shape only: `duned` with no published port, behind the `tailscale serve` sidecar
+/// (`deploy/docker/compose.tailnet.yaml`), where *every* request arrives from the sidecar and the
+/// only address that distinguishes two callers is the one the sidecar wrote.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ProxyTrust {
+    Off,
+    /// `DUNED_TRUST_PROXY=tailscale` — the immediate peer is a `tailscale serve` sidecar.
+    Tailnet,
+}
+
+impl ProxyTrust {
+    pub(crate) fn parse(raw: Option<&str>) -> Self {
+        match raw.map(str::trim).unwrap_or("").to_ascii_lowercase().as_str() {
+            "tailscale" | "tailnet" | "1" | "true" | "yes" => ProxyTrust::Tailnet,
+            _ => ProxyTrust::Off,
+        }
+    }
+
+    pub(crate) fn from_env() -> Self {
+        ProxyTrust::parse(std::env::var("DUNED_TRUST_PROXY").ok().as_deref())
+    }
+
+    pub(crate) fn is_tailnet(self) -> bool {
+        matches!(self, ProxyTrust::Tailnet)
+    }
+}
+
+/// Is this address one only a local network could hand us — loopback, RFC 1918, link-local, ULA?
+/// A sidecar container is; a caller on the public internet is not. This is the guard that makes
+/// trusting `X-Forwarded-For` safe: a direct public peer cannot name itself as a private one.
+fn local_peer(peer: &SocketAddr) -> bool {
+    match peer.ip() {
+        std::net::IpAddr::V4(v4) => {
+            v4.is_loopback() || v4.is_private() || v4.is_link_local()
+        }
+        std::net::IpAddr::V6(v6) => {
+            // `is_unique_local` / `is_unicast_link_local` are unstable on older toolchains; the
+            // prefixes are fixed and three lines each, so they are written out.
+            let first = v6.octets()[0];
+            let second = v6.octets()[1];
+            v6.is_loopback()
+                || (first & 0xfe) == 0xfc // fc00::/7 unique-local
+                || (first == 0xfe && (second & 0xc0) == 0x80) // fe80::/10 link-local
+        }
+    }
+}
+
+/// The address in `X-Forwarded-For` that a single trusted proxy appended: the **last** hop.
+///
+/// Not the first: `tailscale serve` appends the address it saw to whatever the client sent, so
+/// anything to the left of the last entry is client-supplied text. Reading the last hop is what
+/// makes a forged `X-Forwarded-For` from a tailnet device harmless.
+fn forwarded_client(headers: &HeaderMap) -> Option<std::net::IpAddr> {
+    let raw = headers.get("x-forwarded-for")?.to_str().ok()?;
+    let hop = raw.rsplit(',').next()?.trim().trim_matches('"');
+    if let Ok(ip) = hop.parse::<std::net::IpAddr>() {
+        return Some(ip);
+    }
+    if let Ok(sock) = hop.parse::<SocketAddr>() {
+        return Some(sock.ip());
+    }
+    None
+}
+
+/// The key the rate limiters use for this request: the client address, or — behind a trusted
+/// sidecar — the address the sidecar reported for it.
+///
+/// Without this, every tailnet device shares the sidecar's one address and therefore one bucket:
+/// thirty pairing attempts by one phone would lock out the owner's Mac. With it, `30/min` means
+/// thirty per client, which is what `docs/SECURITY.md` promises.
+pub(crate) fn client_key(peer: &SocketAddr, headers: &HeaderMap) -> String {
+    client_key_with(ProxyTrust::from_env(), peer, headers)
+}
+
+fn client_key_with(trust: ProxyTrust, peer: &SocketAddr, headers: &HeaderMap) -> String {
+    if trust.is_tailnet() && local_peer(peer) {
+        if let Some(ip) = forwarded_client(headers) {
+            return ip.to_string();
+        }
+    }
+    peer.ip().to_string()
+}
+
 fn bearer(headers: &HeaderMap) -> Option<String> {
     headers
         .get(axum::http::header::AUTHORIZATION)?
@@ -420,8 +507,11 @@ pub async fn pair_claim(
     headers: HeaderMap,
     Json(body): Json<ClaimRequest>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    if let Err(retry_after) = st.limiter.check(&peer.ip().to_string()) {
-        eprintln!("pair/claim: rate limited from {} (retry {retry_after}s)", peer.ip());
+    // `client_key`, not the peer: behind the tailscale sidecar every device arrives from the
+    // sidecar's one address, and a shared bucket would let one phone spend everyone's budget.
+    let client = client_key(&peer, &headers);
+    if let Err(retry_after) = st.limiter.check(&client) {
+        eprintln!("pair/claim: rate limited from {client} (retry {retry_after}s)");
         return Err((
             StatusCode::TOO_MANY_REQUESTS,
             Json(json!({"detail": "too many pairing attempts", "retry_after": retry_after})),
@@ -429,7 +519,7 @@ pub async fn pair_claim(
     }
     let key = body.public_key.trim();
     if key.len() < 32 || key.len() > 512 {
-        eprintln!("pair/claim: KEY REJECTED len={} from {}", key.len(), peer.ip());
+        eprintln!("pair/claim: KEY REJECTED len={} from {client}", key.len());
         return Err((
             StatusCode::BAD_REQUEST,
             Json(json!({"detail": "public_key must be 32-512 characters"})),
@@ -446,8 +536,8 @@ pub async fn pair_claim(
     if !st.pairing.redeem(&body.code) {
         // Never log the code itself; the shape of the attempt is what diagnoses this.
         eprintln!(
-            "pair/claim: CODE REJECTED (invalid/expired/already used) from {} — code_len={} key_len={} name={:?} platform={:?}",
-            peer.ip(), body.code.len(), body.public_key.trim().len(), body.device_name, body.platform
+            "pair/claim: CODE REJECTED (invalid/expired/already used) from {client} — code_len={} key_len={} name={:?} platform={:?}",
+            body.code.len(), body.public_key.trim().len(), body.device_name, body.platform
         );
         return Err((
             StatusCode::UNAUTHORIZED,
@@ -1087,4 +1177,76 @@ mod tests {
         assert_eq!(st.engine_token().as_deref(), Some("per-boot-token"));
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    // ---- the tailnet sidecar's forwarded address -----------------------------------------------
+
+    fn xff(value: &str) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert("x-forwarded-for", value.parse().unwrap());
+        headers
+    }
+
+    fn sidecar() -> SocketAddr {
+        "172.18.0.4:51234".parse().unwrap()
+    }
+
+    /// The default is the only behaviour that matters for every existing deployment: no flag, the
+    /// peer address, byte for byte what the limiter used before this existed.
+    #[test]
+    fn without_the_flag_the_peer_address_is_the_key() {
+        let headers = xff("100.64.0.7");
+        assert_eq!(ProxyTrust::parse(None), ProxyTrust::Off);
+        for raw in ["", "off", "no", "haproxy", "0"] {
+            assert_eq!(ProxyTrust::parse(Some(raw)), ProxyTrust::Off, "{raw:?}");
+        }
+        assert_eq!(client_key_with(ProxyTrust::Off, &sidecar(), &headers), "172.18.0.4");
+    }
+
+    /// With the sidecar named, the forwarded address is the client — that is what keeps the limiter
+    /// per-device instead of per-sidecar.
+    #[test]
+    fn the_tailnet_flag_uses_the_forwarded_client() {
+        let trust = ProxyTrust::parse(Some("tailscale"));
+        assert!(trust.is_tailnet());
+        assert_eq!(client_key_with(trust, &sidecar(), &xff("100.64.0.7")), "100.64.0.7");
+        // No header (a healthcheck straight at the container): the peer, as before.
+        assert_eq!(client_key_with(trust, &sidecar(), &HeaderMap::new()), "172.18.0.4");
+    }
+
+    /// `tailscale serve` appends to whatever the client sent, so only the last hop is the address
+    /// the sidecar observed. A device that forges the left-hand entries gains nothing.
+    #[test]
+    fn a_forged_left_hand_forwarded_hop_is_ignored() {
+        let trust = ProxyTrust::parse(Some("tailscale"));
+        let headers = xff("10.9.9.9, 203.0.113.5, 100.64.0.7");
+        assert_eq!(client_key_with(trust, &sidecar(), &headers), "100.64.0.7");
+        // Quoted and port-carrying forms are what proxies actually emit.
+        assert_eq!(client_key_with(trust, &sidecar(), &xff("\"100.64.0.8\"")), "100.64.0.8");
+        assert_eq!(client_key_with(trust, &sidecar(), &xff("100.64.0.8:4444")), "100.64.0.8");
+        // IPv6, as a tailnet peer would appear.
+        assert_eq!(client_key_with(trust, &sidecar(), &xff("fd7a:115c:a1e0::1")), "fd7a:115c:a1e0::1");
+    }
+
+    /// The guard that makes trusting the header safe: only a local peer may speak for a client. A
+    /// public caller reaching a published port directly cannot name itself as private.
+    #[test]
+    fn a_public_peer_cannot_name_itself() {
+        let trust = ProxyTrust::parse(Some("tailscale"));
+        let public: SocketAddr = "198.51.100.4:50000".parse().unwrap();
+        assert_eq!(client_key_with(trust, &public, &xff("100.64.0.7")), "198.51.100.4");
+        for local in ["127.0.0.1:1", "10.1.2.3:2", "192.168.1.9:3", "172.18.0.4:4", "169.254.1.1:5"] {
+            let addr: SocketAddr = local.parse().unwrap();
+            assert_eq!(client_key_with(trust, &addr, &xff("100.64.0.7")), "100.64.0.7", "{local}");
+        }
+    }
+
+    /// Garbage in the header falls back to the peer rather than producing an empty bucket every
+    /// client would share.
+    #[test]
+    fn an_unparseable_header_falls_back_to_the_peer() {
+        let trust = ProxyTrust::parse(Some("tailscale"));
+        assert_eq!(client_key_with(trust, &sidecar(), &xff("not-an-address")), "172.18.0.4");
+        assert_eq!(client_key_with(trust, &sidecar(), &xff("")), "172.18.0.4");
+    }
 }
+
