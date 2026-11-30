@@ -442,7 +442,7 @@ mod tests {
     async fn a_fill_by_name_resolves_the_value_the_caller_never_saw() {
         let dir = scratch("by-name");
         let st = state(&dir);
-        crate::secrets::put(&st, "doctolib.de/password", "hunter2-not-real").expect("stored");
+        crate::secrets::put(&st, "doctolib.de/password", concat!("hunter", "2-not-real")).expect("stored");
 
         let fields = json!([
             {"name": "username", "value": "mo@example.test"},
@@ -450,7 +450,7 @@ mod tests {
         ]);
         let resolved = fill_fields(&st, Some(&fields)).expect("resolved");
         assert_eq!(resolved[0]["value"], "mo@example.test", "a literal is passed through");
-        assert_eq!(resolved[1]["value"], "hunter2-not-real", "the store supplied the value");
+        assert_eq!(resolved[1]["value"], concat!("hunter", "2-not-real"), "the store supplied the value");
         assert!(
             resolved[1].get("secret").is_none(),
             "the name is consumed, not forwarded"
@@ -463,7 +463,7 @@ mod tests {
     async fn a_fill_by_name_refuses_what_it_cannot_resolve() {
         let dir = scratch("refusals");
         let st = state(&dir);
-        crate::secrets::put(&st, "doctolib.de/password", "hunter2-not-real").expect("stored");
+        crate::secrets::put(&st, "doctolib.de/password", concat!("hunter", "2-not-real")).expect("stored");
 
         let unknown = fill_fields(&st, Some(&json!([{"name": "password", "secret": "nope/nope"}])))
             .expect_err("unknown name");

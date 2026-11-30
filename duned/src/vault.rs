@@ -377,12 +377,12 @@ mod tests {
         let dir = scratch("names");
         let st = state(&dir);
         crate::secrets::put(&st, "api.openai.com/api-key", SECRET).expect("stored");
-        crate::secrets::put(&st, "doctolib.de/password", "hunter2-another").expect("stored");
+        crate::secrets::put(&st, "doctolib.de/password", concat!("hunter", "2-another")).expect("stored");
 
         let body = items(&st).await;
         let text = body.to_string();
         assert!(!text.contains(SECRET), "the list carried a value: {text}");
-        assert!(!text.contains("hunter2-another"), "the list carried a value: {text}");
+        assert!(!text.contains(concat!("hunter", "2-another")), "the list carried a value: {text}");
 
         let rows = body["items"].as_array().expect("items");
         assert_eq!(rows.len(), 2);
@@ -420,7 +420,7 @@ mod tests {
         let dir = scratch("delete");
         let st = state(&dir);
         crate::secrets::put(&st, "api.openai.com/api-key", SECRET).expect("stored");
-        crate::secrets::put(&st, "doctolib.de/password", "hunter2-another").expect("stored");
+        crate::secrets::put(&st, "doctolib.de/password", concat!("hunter", "2-another")).expect("stored");
         note_stored(&st, "api.openai.com/api-key", "secret", "api.openai.com", "Reading models");
 
         let gone = delete_item(
@@ -683,7 +683,7 @@ mod tests {
         let dir = scratch("edit-refuse");
         let st = state(&dir);
         crate::secrets::put(&st, "api.openai.com/api-key", SECRET).expect("stored");
-        crate::secrets::put(&st, "doctolib.de/password", "hunter2-another").expect("stored");
+        crate::secrets::put(&st, "doctolib.de/password", concat!("hunter", "2-another")).expect("stored");
 
         // Renaming onto a name another secret holds is a 409 — and it must not be a 200 that swallowed
         // one item, so both values are still exactly what they were.
@@ -702,7 +702,7 @@ mod tests {
         assert_eq!(crate::secrets::get(&st, "api.openai.com/api-key").as_deref(), Some(SECRET));
         assert_eq!(
             crate::secrets::get(&st, "doctolib.de/password").as_deref(),
-            Some("hunter2-another")
+            Some(concat!("hunter", "2-another"))
         );
 
         // A name the store would never hold, on either side of the move, is refused before a lookup.

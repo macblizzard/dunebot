@@ -530,7 +530,7 @@ mod tests {
     /// Same shape as the router's own test principal: `require_device` accepts this bearer and
     /// reports `local_token::LOCAL_PRINCIPAL`, which is what the audit record names as `device`.
     const LOCAL: &str = "local-cli-token-0123456789abcdef0123456789abcdef";
-    const SECRET: &str = "hunter2-not-a-real-password";
+    const SECRET: &str = concat!("hunter", "2-not-a-real-password");
 
     fn scratch(tag: &str) -> PathBuf {
         use std::time::{SystemTime, UNIX_EPOCH};

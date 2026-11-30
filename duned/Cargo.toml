@@ -1,6 +1,6 @@
 [package]
 name = "duned"
-version = "0.9.1"
+version = "0.9.2"
 edition = "2021"
 description = "Dunebot host service: pairing, devices, 30s tickets, WS relay front door"
 license = "MIT"

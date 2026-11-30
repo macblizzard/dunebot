@@ -175,8 +175,13 @@ class TheChangelogRecordsTheBrand(unittest.TestCase):
         heading = re.search(r"^## \[(\d+\.\d+\.\d+)\] — (\d{4}-\d{2}-\d{2})$", self.text, re.M)
         self.assertIsNotNone(heading, "no versioned entry with an em-dashed date at the top")
 
-    def test_the_top_entry_is_the_brand_entry(self) -> None:
-        body = self.text.split("## [", 1)[1].split("\n## [", 1)[0]
+    def test_the_brand_entry_is_present_and_clean(self) -> None:
+        # The brand entry shipped as 0.1.703; later releases sit above it, so find it by its heading
+        # rather than assuming it is the newest section.
+        sections = self.text.split("\n## [")[1:]
+        brand = [s for s in sections if s.startswith("0.1.703]")]
+        self.assertEqual(len(brand), 1, "the 0.1.703 brand entry is missing")
+        body = brand[0]
         self.assertIn("Dunebot", body)
         self.assertIn("docs/BRAND.md", body)
         self.assertEqual(OLD_NAME.findall(body), [],

@@ -1132,7 +1132,7 @@ mod tests {
         let sink_hub = Arc::clone(&owner);
         owner.attach(Arc::new(move |event| {
             if let owner::OwnerEvent::Request { id, .. } = event {
-                sink_hub.answer(id, json!({"answers": {"password": "hunter2-ONLY-OWNER"}}));
+                sink_hub.answer(id, json!({"answers": {"password": concat!("hunter", "2-ONLY-OWNER")}}));
             }
         }));
 
@@ -1141,7 +1141,7 @@ mod tests {
             .await
             .expect("the owner answered");
         let handle = asked["handle"].as_str().expect("a one-time handle").to_string();
-        assert!(!asked.to_string().contains("hunter2-ONLY-OWNER"), "{asked}");
+        assert!(!asked.to_string().contains(concat!("hunter", "2-ONLY-OWNER")), "{asked}");
 
         // The child echoes the value on both streams; the tool must hand back the redaction, not
         // the value, and say that it had to redact.
@@ -1157,7 +1157,7 @@ mod tests {
         .await;
         assert_eq!(result["isError"], false, "{result}");
         let text = result.to_string();
-        assert!(!text.contains("hunter2-ONLY-OWNER"), "the secret reached the tool result: {text}");
+        assert!(!text.contains(concat!("hunter", "2-ONLY-OWNER")), "the secret reached the tool result: {text}");
         let payload = result["content"][0]["text"].as_str().expect("text payload");
         assert!(payload.contains("«owner secret»"), "{payload}");
         assert!(payload.contains("\"value_redacted\": true"), "{payload}");

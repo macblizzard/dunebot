@@ -7,6 +7,26 @@ Each release's section may carry both its release notes and the per-change entri
 recorded as the work landed; entries before 0.1.610 were given their version headings
 from the repository's history and the published release pages.
 
+## [0.1.704] — 2026-11-30
+
+A bot can now answer through a harness you already own, and there is a browser app.
+
+- **Turns run through OpenCode over ACP.** A bot bound to a harness sends and streams through the
+  same `/v1` API the apps already speak: assistant text arrives incrementally, the turn can be
+  cancelled, the per-bot lock refuses a second send with `409 turn_running`, and a harness that dies
+  mid-sentence keeps the words it managed and respawns on the next send.
+- **Pictures reach the model.** Images you attach are sent as ACP image blocks when the harness
+  advertises image support; when it does not, the attachment is named in the prompt and reachable
+  through the host file tool, so nothing silently disappears.
+- **A browser app, served by the daemon.** Chat, bots, history paging, attachments and the approval
+  forms render at `/app` on the same origin as the API — no extra install, no CDN, no Node in the
+  image.
+- **Connecting to a server.** Both apps gained "servers on your network" discovery plus an
+  add-by-address form that validates against `/v1/health` before saving; QR pairing is unchanged.
+- **A lean multi-architecture container.** `duned` is a static musl binary: the slim image is 19 MB
+  (9.8 MB on arm64) with no Python, no Node and no shell, and the full image adds OpenCode so one
+  container is a working server. Both were built and run natively on amd64 and arm64.
+
 ## [0.1.703] — 2026-11-29
 
 The product is Dunebot. This entry records the whole of that — the name a person meets, the artwork
