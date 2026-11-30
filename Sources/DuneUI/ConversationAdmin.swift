@@ -34,10 +34,7 @@ public struct ConversationRenameField: View {
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            TextField("Name this conversation", text: $draft)
-                #if os(macOS)
-                .textFieldStyle(.roundedBorder)
-                #endif
+            nameField
                 .font(TypeScale.font(TypeScale.md))
                 .foregroundStyle(Tokens.textPrimary)
                 .onSubmit(onSave)
@@ -80,6 +77,18 @@ public struct ConversationRenameField: View {
         .padding(10)
         .background(Tokens.surface.opacity(0.7),
                     in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    /// The field itself. Platforms differ on the border style and nothing else, so the choice is
+    /// the one thing `#if` covers rather than a conditional modifier chain.
+    @ViewBuilder
+    private var nameField: some View {
+        #if os(macOS)
+        TextField("Name this conversation", text: $draft)
+            .textFieldStyle(.roundedBorder)
+        #else
+        TextField("Name this conversation", text: $draft)
+        #endif
     }
 }
 
