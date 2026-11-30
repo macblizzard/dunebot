@@ -537,12 +537,19 @@ public actor HostCredential {
     }
 
     /// FastAPI and axum both answer failures as `{"detail": "…"}`; the words distinguish "bad token"
-    /// from "device revoked" and are worth showing verbatim.
+    /// from "device revoked" and are worth showing verbatim. A framework extractor refusal is a bare
+    /// sentence instead of that object, and reading it is what keeps a `422` from reaching the owner
+    /// as a number with no reason.
     private static func detail(from data: Data) -> String? {
-        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return nil
+        if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let detail = object["detail"] as? String,
+           !detail.isEmpty {
+            return detail
         }
-        return object["detail"] as? String
+        guard let text = String(data: data, encoding: .utf8) else { return nil }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.hasPrefix("<") else { return nil }
+        return String(trimmed.prefix(200))
     }
 }
 

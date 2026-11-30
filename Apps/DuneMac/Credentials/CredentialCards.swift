@@ -47,7 +47,9 @@ final class CredentialCardCenter: ObservableObject {
             self.card = nil
             failure = nil
         } catch {
-            failure = "Could not send that. The card may have expired."
+            // The host's own answer, decoded: a stale card names the time it expired, a signed-out
+            // device says so, and an already-answered card is not reported as an expiry.
+            failure = CredentialCardFailure.sentence(for: error, card: card)
         }
     }
 

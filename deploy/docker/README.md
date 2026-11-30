@@ -197,7 +197,7 @@ CI; see "Building"). "On disk" is what `docker images` reports; "to pull" is the
 
 | Tag | Base (on disk) | `docker images` size | Compressed (pull) | Notes |
 |---|---|---|---|---|
-| `slim` | `gcr.io/distroless/static-debian12:nonroot` (6.2 MB) | **19 MB** | **4.8 MB** | one static binary: `duned` 0.10.0, 8.5 MB stripped |
+| `slim` | `gcr.io/distroless/static-debian12:nonroot` (6.2 MB) | **19 MB** | **4.8 MB** | one static binary: `duned` 0.10.1, 8.5 MB stripped |
 | `full` | `docker.io/library/alpine:3.22` (12.9 MB) | **461 MB** | **120 MB** | + `opencode` 2.4.3 (musl, 262 MB single binary) + `bash`, `git`, `libstdc++`, `tini` |
 
 The `full` size is the harness: `opencode` ships one self-contained executable, and 262 MB of the

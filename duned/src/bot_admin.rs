@@ -403,6 +403,20 @@ pub fn create(
         discard(home, &name);
         return Err(BotError::new(StatusCode::INTERNAL_SERVER_ERROR, error.code, error.message));
     }
+    // The instructions this bot needs to reach the owner's Mac, written for its own harness home
+    // now rather than at the next restart. Best effort, like the boot pass: a skill that cannot be
+    // written must not undo a bot that was created successfully.
+    let results = crate::skills::install_for_bot(
+        home,
+        &name,
+        crate::skills::host_os(),
+        &crate::skills::Endpoints::from_process_env(home),
+    );
+    for result in &results {
+        if let crate::skills::Outcome::Failed(reason) = &result.outcome {
+            eprintln!("skills: {} could not be written for bot {name}: {reason}", result.name);
+        }
+    }
     view(home, &name)
 }
 

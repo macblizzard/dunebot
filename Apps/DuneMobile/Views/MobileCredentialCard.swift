@@ -37,7 +37,8 @@ final class MobileCredentialCenter: ObservableObject {
             self.card = nil
             failure = nil
         } catch {
-            failure = "Could not send that — the card may have expired."
+            // Same sentence as the Mac's: the host's reason, and for a stale card the real expiry.
+            failure = CredentialCardFailure.sentence(for: error, card: card)
         }
     }
 
@@ -88,6 +89,10 @@ struct MobileCredentialCardSheet: View {
 
                 if let failure = center.failure {
                     Text(failure).font(.caption).foregroundStyle(.red)
+                } else if card.expiresAt > 0 {
+                    Text("Expires in \(max(0, Int(card.expiresAt - Date().timeIntervalSince1970)))s")
+                        .font(.caption)
+                        .foregroundStyle(Tokens.textMuted)
                 }
 
                 Spacer(minLength: 0)

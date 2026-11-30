@@ -316,10 +316,15 @@ class TheHostLetsASessionDoWhatADeviceDoes(unittest.TestCase):
 
     def test_token_accepts_a_session_bearer(self):
         token = block(ROUTES, "pub async fn token(", "pub async fn devices(")
-        self.assertIn("body: Option<Json<TokenRequest>>", token)
+        # The body is read by hand: `Option<Json<TokenRequest>>` made axum deserialize it before
+        # the handler ran, so the `{}` a session-bearer call sends was a `422 missing field
+        # device_id` — and a Mac minting a computer-use ticket reported exactly that. The bearer
+        # is still checked first, and the pair is still read out of the body.
+        self.assertIn("body: Option<Json<Value>>", token)
         self.assertIn("crate::accounts::authenticate(&st.store, &t)", token)
         self.assertIn('"ws_ticket": ticket', token)
         # The device body still works, and a refresh token is still not a bearer.
+        self.assertIn("TokenRequest::from_value(", token)
         self.assertIn("verify_refresh(&body.device_id, &presented)", token)
 
     def test_the_socket_accepts_a_live_session(self):

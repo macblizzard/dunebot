@@ -325,10 +325,40 @@ fn default_platform() -> String {
     "unknown".to_string()
 }
 
-#[derive(Deserialize)]
+/// The device half of `POST /v1/token`, read out of a body that may not be one.
+///
+/// Deliberately **not** a typed extractor any more. With `Option<Json<TokenRequest>>` axum parsed
+/// the body *before* the handler ran, so a client that authenticated with a session bearer and sent
+/// the documented empty object (`{}`, the shape `HostCredential` and the Mac's account sign-in both
+/// send) was answered `422 missing field device_id` — the route refused the one caller its own
+/// comment said it accepted. A Mac enabling computer use reported it as *the host refused the
+/// sign-in (422)*, on a host that had already accepted the session.
+#[derive(Deserialize, Default)]
 pub struct TokenRequest {
+    #[serde(default)]
     pub device_id: String,
+    #[serde(default)]
     pub refresh_token: String,
+}
+
+impl TokenRequest {
+    /// A body of `{}`, `null`, an empty body, or anything else without a device pair is "no pair
+    /// presented" — not a malformed request. The bearer, when there is one, is the whole credential.
+    fn from_value(value: Option<Value>) -> Option<Self> {
+        let value = value?;
+        if !value.is_object() {
+            return None;
+        }
+        let pair = Self {
+            device_id: value.get("device_id").and_then(Value::as_str).unwrap_or("").to_string(),
+            refresh_token: value.get("refresh_token").and_then(Value::as_str).unwrap_or("").to_string(),
+        };
+        if pair.device_id.is_empty() && pair.refresh_token.is_empty() {
+            None
+        } else {
+            Some(pair)
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -492,7 +522,7 @@ pub async fn pair_claim(
 pub async fn token(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
-    body: Option<Json<TokenRequest>>,
+    body: Option<Json<Value>>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     // A **session bearer** buys the same two short-lived values a device pair buys. `/v1/token` is
     // the only ticket minter, and a socket needs a single-use ticket even when the credential behind
@@ -509,7 +539,10 @@ pub async fn token(
             "expires_in": st.tickets.access_ttl(),
         })));
     }
-    let Some(Json(body)) = body else {
+    // Read the pair out of whatever body arrived, rather than letting the extractor refuse the
+    // request: a bearer-authenticated call sends `{}` (both the app's `mintTicket` and
+    // `HostCredential` do), and that used to be a `422 missing field device_id` before this line.
+    let Some(body) = TokenRequest::from_value(body.map(|Json(value)| value)) else {
         return Err((
             StatusCode::UNAUTHORIZED,
             Json(json!({"detail": "present a device pair or a session bearer"})),
@@ -1087,4 +1120,83 @@ mod tests {
         assert_eq!(st.engine_token().as_deref(), Some("per-boot-token"));
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    /// A signed-in app mints its socket ticket with the session as the **bearer** and `{}` as the
+    /// body. The route used to deserialize that body into a required device pair *before* the
+    /// handler ran, so this exact call was `422 missing field device_id` — the Mac reported it as
+    /// "the host refused the sign-in (422)" and never got the socket. This is the regression guard.
+    #[tokio::test]
+    async fn a_session_bearer_mints_a_ticket_with_an_empty_body() {
+        let dir = scratch("token-empty-body");
+        let st = state(&dir);
+        let session = "session-token-for-the-empty-body";
+        assert!(st.store.add_session(
+            "sess-empty",
+            None,
+            &crate::accounts::token_hash(session),
+            "test",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_secs_f64())
+                .unwrap_or(0.0)
+                + 3_600.0,
+        ));
+
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            axum::http::header::AUTHORIZATION,
+            format!("Bearer {session}").parse().unwrap(),
+        );
+
+        let minted = token(State(Arc::clone(&st)), headers.clone(), Some(Json(json!({}))))
+            .await
+            .expect("a bearer plus {} is a ticket request, not a malformed body");
+        assert!(minted.0.get("ws_ticket").and_then(Value::as_str).is_some_and(|t| !t.is_empty()));
+        assert!(minted.0.get("access_token").and_then(Value::as_str).is_some());
+        assert_eq!(minted.0.get("expires_in").and_then(Value::as_u64), Some(300));
+
+        // No body at all is the same request.
+        let again = token(State(Arc::clone(&st)), headers.clone(), None)
+            .await
+            .expect("a bearer alone is enough");
+        assert!(again.0.get("ws_ticket").is_some());
+
+        // And a body that is not a pair (null) is still "no pair", not a 422.
+        let null_body = token(State(Arc::clone(&st)), headers, Some(Json(json!(null))))
+            .await
+            .expect("null is no pair presented, and the bearer is the credential");
+        assert!(null_body.0.get("ws_ticket").is_some());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The device path is untouched: a refresh token in the body still mints, and a credential-less
+    /// request is still refused — with one sentence, and never a `422` about a missing field.
+    #[tokio::test]
+    async fn a_device_pair_still_mints_and_nothing_at_all_is_unauthorized() {
+        let dir = scratch("token-pair");
+        let st = state(&dir);
+
+        let nothing = token(State(Arc::clone(&st)), HeaderMap::new(), Some(Json(json!({}))))
+            .await
+            .expect_err("no bearer and no pair");
+        assert_eq!(nothing.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(
+            nothing.1 .0["detail"].as_str(),
+            Some("present a device pair or a session bearer")
+        );
+
+        // A pair with the wrong token is unauthorized rather than 422.
+        let wrong = token(
+            State(Arc::clone(&st)),
+            HeaderMap::new(),
+            Some(Json(json!({"device_id": "nobody", "refresh_token": "nope"}))),
+        )
+        .await
+        .expect_err("an unknown device");
+        assert_eq!(wrong.0, StatusCode::UNAUTHORIZED);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
 }

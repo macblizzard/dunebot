@@ -96,6 +96,7 @@ pub const EVENTS: &[&str] = &[
     "credentials.stored",
     "credentials.consumed",
     "credentials.cancelled",
+    "credentials.expired",
     // The host-level harness login: what was set or removed, by driver and provider id. There is no
     // field here a key could travel in, and the callers pass only names.
     "harness.credential_set",

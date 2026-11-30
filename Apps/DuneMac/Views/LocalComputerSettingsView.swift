@@ -20,7 +20,14 @@ struct LocalComputerSettingsView: View {
         guard service.skillChecked else { return "Checking…" }
         guard let skill = service.skill else { return "Unavailable" }
         if skill.ownedByTheUser { return "Yours" }
-        if skill.upToDate { return "Installed" }
+        if skill.upToDate {
+            // Say how many bots actually have it. "Installed" alone was true of one shared
+            // directory no harness child reads, which is why the owner could see a green row and
+            // still have a bot that had never heard of this Mac.
+            return skill.installedFor > 0
+                ? "Installed for \(skill.installedFor) \(skill.installedFor == 1 ? "bot" : "bots")"
+                : "Installed (no bots yet)"
+        }
         return skill.present ? "Update available" : "Not installed"
     }
 
@@ -192,6 +199,14 @@ struct LocalComputerSettingsView: View {
                     Text(reason)
                         .font(TypeScale.font(TypeScale.caption))
                         .foregroundStyle(service.skill == nil ? Tokens.warning : Tokens.danger)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.leading, 18)
+                }
+
+                if let skill = service.skill, skill.present, skill.installedFor == 0 {
+                    Text("No bot has its own copy yet: the skill was written, but no bot home could take it.")
+                        .font(TypeScale.font(TypeScale.caption))
+                        .foregroundStyle(Tokens.warning)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.leading, 18)
                 }

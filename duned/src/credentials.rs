@@ -160,6 +160,69 @@ fn audit(st: &AppState, event: &str, device: &str, card: &Value, outcome: &str) 
     );
 }
 
+/// The wall clock, exposed so the web page's countdown and this module's expiry check agree.
+pub(crate) fn now_epoch() -> f64 {
+    now()
+}
+
+/// When this card stops being answerable, as an epoch second (0 when it never says).
+fn expires_at(card: &Value) -> f64 {
+    card.get("expires_at").and_then(Value::as_f64).unwrap_or(0.0)
+}
+
+/// The sentence every surface repeats when a card is too old: the real expiry, not "may have
+/// expired".
+///
+/// An app used to answer *the card may have expired* for every failure — a 401, a 404, a host that
+/// had already recorded the answer — so the one thing the owner could act on (the time it died) was
+/// the one thing it never showed. The host knows the exact instant, so it says it here and the
+/// apps repeat it verbatim.
+pub(crate) fn expired_sentence(card: &Value) -> String {
+    let at = expires_at(card);
+    if at <= 0.0 {
+        return "that card expired; the value is unavailable".to_string();
+    }
+    let ago = (now() - at).max(0.0) as u64;
+    format!(
+        "that card expired at {} ({}s ago); the value is unavailable",
+        iso8601(at.max(0.0) as u64),
+        ago
+    )
+}
+
+/// Mark a pending card that ran out as `expired`, so what the bot reads later is a verdict rather
+/// than "still pending".
+fn retire_expired(cards: &mut Map<String, Value>, card_id: &str) -> Option<Value> {
+    let card = cards.get_mut(card_id)?;
+    if card.get("state").and_then(|s| s.as_str()) != Some("pending") {
+        return None;
+    }
+    card["state"] = json!("expired");
+    card["expired_at"] = json!(now());
+    Some(card.clone())
+}
+
+/// `YYYY-MM-DDTHH:MM:SSZ`. Howard Hinnant's civil-from-days, four lines and no crate — the same
+/// arithmetic the log, the workspace and the agent cards already use.
+fn iso8601(secs: u64) -> String {
+    let (y, m, d) = civil_date((secs / 86_400) as i64);
+    let rem = secs % 86_400;
+    format!("{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z", rem / 3600, (rem % 3600) / 60, rem % 60)
+}
+
+fn civil_date(days: i64) -> (i64, u64, u64) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
 pub async fn list_cards(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -207,7 +270,12 @@ pub(crate) fn one(st: &AppState, card_id: &str) -> Result<Value, (StatusCode, St
         return Err((StatusCode::NOT_FOUND, "no such card".to_string()));
     };
     if expired(card) && card.get("state").and_then(|s| s.as_str()) == Some("pending") {
-        return Err((StatusCode::GONE, "that request has expired".to_string()));
+        // A read is how a bot checks on the card it minted: "expired, and the value is
+        // unavailable" is the answer it needs, with the instant it lapsed.
+        return Err((StatusCode::GONE, expired_sentence(card)));
+    }
+    if card.get("state").and_then(|s| s.as_str()) == Some("expired") {
+        return Err((StatusCode::GONE, expired_sentence(card)));
     }
     Ok(view(card))
 }
@@ -360,6 +428,26 @@ pub(crate) fn answer(
     values_in: Map<String, Value>,
 ) -> Result<Value, (StatusCode, String)> {
     let mut cards = load(st);
+    if !cards.contains_key(card_id) {
+        return Err((StatusCode::NOT_FOUND, "no such card".to_string()));
+    }
+    // A card that ran out is *retired* here, not merely refused: the state change is what tells the
+    // bot waiting on it that no value is coming, and a card left `pending` for ever tells it
+    // nothing. The sentence carries the real expiry, so an app can show the time instead of
+    // guessing "it may have expired".
+    let stale = cards.get(card_id).map(expired).unwrap_or(false)
+        && cards
+            .get(card_id)
+            .and_then(|c| c.get("state"))
+            .and_then(|s| s.as_str())
+            == Some("pending");
+    if stale {
+        let sentence = cards.get(card_id).map(expired_sentence).unwrap_or_default();
+        let record = retire_expired(&mut cards, card_id).unwrap_or(Value::Null);
+        save(st, cards);
+        audit(st, "credentials.expired", device, &record, "expired");
+        return Err((StatusCode::GONE, sentence));
+    }
     let Some(card) = cards.get_mut(card_id) else {
         return Err((StatusCode::NOT_FOUND, "no such card".to_string()));
     };
@@ -368,10 +456,8 @@ pub(crate) fn answer(
         Some("answered") | Some("consumed") => {
             return Err((StatusCode::CONFLICT, "that request was already answered".to_string()))
         }
+        Some("expired") => return Err((StatusCode::GONE, expired_sentence(card))),
         _ => return Err((StatusCode::CONFLICT, "that request is no longer open".to_string())),
-    }
-    if expired(card) {
-        return Err((StatusCode::GONE, "that request has expired".to_string()));
     }
 
     // Only the fields the card asked for, as strings.
@@ -489,10 +575,15 @@ pub async fn consume_card(
     match card.get("state").and_then(|s| s.as_str()) {
         Some("answered") => {}
         Some("consumed") => return Err(bad(StatusCode::CONFLICT, "that answer was already collected")),
+        // The bot's own poll. It asked for a secret the owner did not get to answer, so the honest
+        // answer is that the value will never arrive — never a bare "nothing to collect yet",
+        // which reads as "wait longer".
+        Some("expired") => return Err(bad(StatusCode::GONE, expired_sentence(card))),
+        _ if expired(card) => return Err(bad(StatusCode::GONE, expired_sentence(card))),
         _ => return Err(bad(StatusCode::CONFLICT, "nothing to collect yet")),
     }
     if expired(card) {
-        return Err(bad(StatusCode::GONE, "that request has expired"));
+        return Err(bad(StatusCode::GONE, expired_sentence(card)));
     }
     let values = card.get("values").cloned().unwrap_or_else(|| json!({}));
     // Kept before the state moves on: a stored answer's only trace is the name it went under.
@@ -1008,4 +1099,71 @@ mod tests {
         filling["store"] = json!(false);
         assert_eq!(view(&filling)["submit"], "Fill it in");
     }
+
+    /// A card that ran out is *retired*, and every later reader — the bot that minted it, the
+    /// collect that wanted the value — is told the same true thing instead of "the card may have
+    /// expired" or "nothing to collect yet". The reported bug was the second sentence.
+    #[tokio::test]
+    async fn an_expired_card_names_its_expiry_and_the_bot_is_told_the_value_is_gone() {
+        let dir = scratch("expired");
+        let st = state(&dir);
+
+        let created = create_card(State(Arc::clone(&st)), auth(), ask("secret", &["password"]))
+            .await
+            .expect("ask")
+            .0;
+        let id = created["id"].as_str().expect("id").to_string();
+
+        // Age the card past its expiry the way the clock would, without waiting 15 minutes.
+        let mut cards = load(&st);
+        cards.get_mut(&id).expect("stored")["expires_at"] = json!(now() - 60.0);
+        save(&st, cards);
+
+        let refused = answer(&st, "device", &id, Map::new()).expect_err("an expired card takes no answer");
+        assert_eq!(refused.0, StatusCode::GONE);
+        assert!(refused.1.contains("expired at"), "the sentence names the instant: {}", refused.1);
+        assert!(refused.1.contains("value is unavailable"), "and what that means: {}", refused.1);
+        assert_ne!(refused.1, "that request has expired", "the old numberless sentence is gone");
+
+        // The state moved on, so the card is a verdict rather than a question that is still open.
+        let stored = load(&st);
+        assert_eq!(stored[&id]["state"], json!("expired"));
+        assert!(stored[&id]["expired_at"].as_f64().unwrap_or(0.0) > 0.0);
+
+        // A read and a collect both repeat it — this is what the waiting bot sees.
+        let read = one(&st, &id).expect_err("a retired card is not readable as pending");
+        assert_eq!(read.0, StatusCode::GONE);
+        assert_eq!(read.1, refused.1);
+
+        let collect = consume_card(State(Arc::clone(&st)), auth(), Path(id.clone()))
+            .await
+            .expect_err("nothing to collect, ever");
+        assert_eq!(collect.0, StatusCode::GONE);
+        let detail = collect.1 .0["detail"].as_str().unwrap_or("").to_string();
+        assert_eq!(detail, refused.1);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A card still inside its life answers normally: the expiry branch must not swallow the
+    /// ordinary path.
+    #[tokio::test]
+    async fn a_live_card_still_stores_its_answer() {
+        let dir = scratch("live");
+        let st = state(&dir);
+        let created = create_card(State(Arc::clone(&st)), auth(), ask("secret", &["password"]))
+            .await
+            .expect("ask")
+            .0;
+        let id = created["id"].as_str().expect("id").to_string();
+        let answer = answer(&st, "device", &id, {
+            let mut values = Map::new();
+            values.insert("password".to_string(), json!("s3cret"));
+            values
+        })
+        .expect("a live card takes its answer");
+        assert_eq!(answer["state"], json!("answered"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
 }
