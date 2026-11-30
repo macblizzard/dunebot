@@ -56,8 +56,9 @@ public enum HostRoute: String, CaseIterable, Sendable {
     case providers
     case credentials
 
-    // The engine's sessions — the list every bot surface is built on, and the lifecycle verbs
-    // that only an engine can carry out.
+    // The conversation's own lifecycle. What used to be the engine's session verbs: a Dunebot host
+    // keeps one endless conversation per bot, so "another session", its name, its archive and its
+    // compaction are the conversation's own verbs, served by the daemon from its own store.
     case sessionsList
     case sessionCreate
     case sessionArchive
@@ -85,6 +86,12 @@ public extension HostRoute {
     /// reason) on a host that has no engine, and an `unsupportedOnEngineFreeHost` capability is not
     /// shown there at all — it is not a degraded version of anything, it is a different model of
     /// what a conversation is.
+    ///
+    /// No capability is in the third state any more: `duned` grew the conversation verbs
+    /// (`conversation.rs`) and the instructions routes (`instructions.rs`), so what was "the wrong
+    /// shape for a host with one transcript" is now that host's own work. The state stays declared
+    /// because the next capability with genuinely no equivalent needs a word for it — and a test
+    /// asserts that nothing drifts back into it silently.
     enum Support: String, CaseIterable, Sendable {
         /// The daemon serves it over HTTP. Preferred for any bot the daemon owns, and the only
         /// route on a host with no engine.
@@ -149,13 +156,25 @@ public extension HostRoute {
         case .providers: return "GET /v1/harness/providers"
         case .credentials: return "POST /v1/harness/{driver}/credentials"
         case .sessionsList: return "GET /v1/bots/{bot}/messages"
-        case .sessionCreate, .sessionArchive, .sessionClose, .sessionTitle,
-             .sessionSteer, .sessionCompress, .sessionHidden,
-             .skillsManage, .capabilities:
-            // Every one of these is the engine's own session/profile machinery. The daemon stores
-            // one transcript per bot and serves it whole; it has no verb for "another session",
-            // "archive this one" or "compact it", and inventing one here would be a route that
-            // quietly did something else.
+        // The four lifecycle verbs are the daemon's own (`duned/src/conversation.rs`,
+        // docs/CONVERSATIONS.md). Two of them share one route: a title and a hidden flag are two
+        // fields of the conversation, not two resources.
+        case .sessionCreate: return "POST /v1/bots/{bot}/conversation/reset"
+        case .sessionArchive: return "POST /v1/bots/{bot}/conversation/archive"
+        case .sessionTitle, .sessionHidden: return "PATCH /v1/bots/{bot}/conversation"
+        case .sessionCompress: return "POST /v1/bots/{bot}/conversation/compress"
+        // A steer is a correction to a *turn*, so the route is addressed by turn rather than by
+        // conversation. The host answers `202` when it recorded it and `501 steer_unsupported`
+        // when the driver has not been seen queueing a second prompt — and the app calls this
+        // route either way, so a driver that learns to steer needs no app change.
+        case .sessionSteer: return "POST /v1/bots/{bot}/messages/{turn}/steer"
+        // A bot's instructions: its persona and the named documents behind it. One resource, two
+        // names — `{name}` is `persona` or a document slug.
+        case .skillsManage: return "GET|PUT /v1/bots/{bot}/instructions"
+        case .sessionClose, .capabilities:
+            // `session.close` and the handshake are the engine's own: there is no "close" for a
+            // conversation the daemon keeps (archiving it is the same act, and that route exists),
+            // and `client.capabilities` is a frame on a socket this host does not have.
             return nil
         }
     }
@@ -212,9 +231,10 @@ public extension HostRoute {
         case .transcript, .send, .cancel, .answer, .attach: return true
         case .memoryRead, .memoryWrite, .providers, .credentials: return true
         case .sessionsList: return true
-        case .sessionCreate, .sessionCompress: return true
-        case .sessionArchive, .sessionClose, .sessionTitle, .sessionSteer: return false
-        case .sessionHidden: return false
+        // New conversation, compact, rename, archive and a correction into a running turn are all
+        // things a person presses; the hidden flag is the roster's, not a control's.
+        case .sessionCreate, .sessionCompress, .sessionTitle, .sessionArchive, .sessionSteer: return true
+        case .sessionClose, .sessionHidden: return false
         case .skillsManage: return true
         case .capabilities: return false
         }
@@ -227,28 +247,34 @@ public extension HostRoute {
              .memoryRead, .memoryWrite, .providers, .credentials,
              .sessionsList:
             return .host
-        case .skillsManage, .sessionSteer, .sessionClose, .sessionHidden, .capabilities:
+        case .sessionCreate, .sessionArchive, .sessionTitle, .sessionCompress, .sessionHidden,
+             .skillsManage:
+            // The daemon serves these from its own store: one conversation per bot, its title, its
+            // archive and its compaction, and the persona and documents behind its turns. A host
+            // with no engine gets the same verbs as a host with one — that is the whole point of
+            // the routes in `duned/src/conversation.rs` and `duned/src/instructions.rs`.
+            return .host
+        case .sessionSteer:
+            // A route the app *calls*, not one it pre-judges: the host answers `202` when the
+            // running turn took the correction and `501 steer_unsupported` when its driver has not
+            // been observed queueing a second prompt. The refusal is the host's own sentence, so a
+            // driver that gains steering needs no app change.
+            return .host
+        case .sessionClose, .capabilities:
             // Worth offering on a host that has an engine, and worth explaining on one that does
-            // not: a bot's skill index is a profile file the engine reads.
+            // not: closing a session and the handshake are frames on a socket.
             return .engineOnly
-        case .sessionCreate, .sessionArchive, .sessionTitle, .sessionCompress:
-            // A host with no engine stores exactly one transcript per bot and serves it whole.
-            // "New conversation", "archive", "rename", "compact" are not slower there — they are
-            // the wrong shape, so the app does not offer them.
-            return .unsupportedOnEngineFreeHost
         }
     }
 
     /// One short sentence for a control this host cannot serve. Shown as the disabled item's text.
     var reason: String {
         switch self {
-        case .sessionCreate, .sessionArchive, .sessionTitle, .sessionCompress:
-            return "This host has no agent engine — it keeps one conversation per bot."
         case .skillsManage:
-            return "A bot's skills live in the agent engine, and this host has none."
+            return "A bot's instructions live in the agent engine, and this host has none."
         case .sessionSteer:
-            return "Steering needs the agent engine."
-        case .sessionClose, .sessionHidden, .capabilities:
+            return "Steering needs a turn that is running on this host."
+        case .sessionClose, .capabilities:
             return "This needs the agent engine."
         default:
             return "This host cannot serve that."

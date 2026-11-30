@@ -1,0 +1,401 @@
+"""The apps' conversation verbs, pointed at the host.
+
+`duned` grew the verbs the apps used to take from an engine: reset, rename, hide, archive, the
+archive list, compaction, steering and a bot's instructions (`duned/src/conversation.rs`,
+`duned/src/instructions.rs`, `docs/CONVERSATIONS.md`). This file is the app-side contract for that
+work, read out of the sources because Swift does not build on this box:
+
+* every one of those capabilities has its **route** in `HostRoute` and its **call** in the HTTP
+  client, and the call goes through the credential layer;
+* a host refusal reaches the UI as the host's own sentence — the steer `501` in particular;
+* the shells draw the controls instead of hiding them, and the two reset verbs re-read the
+  conversation so an empty pane arrives without a manual refresh;
+* the instructions panel reads and writes the persona and the named documents;
+* `docs/APP_ROUTING.md` and `docs/WEB-APP.md` agree with the table.
+
+A capability wired in one place and not another is a red test, not a silent divergence.
+"""
+
+from __future__ import annotations
+
+import pathlib
+import re
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+
+TABLE = ROOT / "Sources" / "DuneKit" / "HostRoute.swift"
+CLIENT = ROOT / "Sources" / "DuneKit" / "BotEventsClient.swift"
+MODEL = ROOT / "Sources" / "DuneAppKit" / "AppModel.swift"
+SHARED = ROOT / "Sources" / "DuneUI" / "ConversationAdmin.swift"
+MAC_BAR = ROOT / "Apps" / "DuneMac" / "Conversation" / "MacComposerBar.swift"
+MAC_PANEL = ROOT / "Apps" / "DuneMac" / "Workspace" / "MacBotPanel.swift"
+MAC_TOOLS = ROOT / "Apps" / "DuneMac" / "Workspace" / "MacBotToolsSheet.swift"
+MAC_HEADER = ROOT / "Apps" / "DuneMac" / "Conversation" / "ConversationHeader.swift"
+MAC_STORE = ROOT / "Apps" / "DuneMac" / "Workspace" / "WorkspaceStore.swift"
+PHONE_CHAT = ROOT / "Apps" / "DuneMobile" / "Views" / "ConversationScreen.swift"
+PHONE_DRAWER = ROOT / "Apps" / "DuneMobile" / "Views" / "ConversationDrawer.swift"
+PHONE_TOOLS = ROOT / "Apps" / "DuneMobile" / "Views" / "BotToolsSheet.swift"
+DOC = ROOT / "docs" / "APP_ROUTING.md"
+WEB_DOC = ROOT / "docs" / "WEB-APP.md"
+CONVERSATIONS_DOC = ROOT / "docs" / "CONVERSATIONS.md"
+
+TABLE_SRC = TABLE.read_text(encoding="utf-8")
+CLIENT_SRC = CLIENT.read_text(encoding="utf-8")
+MODEL_SRC = MODEL.read_text(encoding="utf-8")
+DOC_SRC = DOC.read_text(encoding="utf-8")
+WEB_SRC = WEB_DOC.read_text(encoding="utf-8")
+
+#: Capability → the daemon route it must name. The daemon's own spelling is `{profile}`; the table
+#: spells the bot `{bot}`, and `Tests/test_engine_routes.py` normalises between them.
+ROUTES = {
+    "sessionCreate": "POST /v1/bots/{bot}/conversation/reset",
+    "sessionArchive": "POST /v1/bots/{bot}/conversation/archive",
+    "sessionTitle": "PATCH /v1/bots/{bot}/conversation",
+    "sessionHidden": "PATCH /v1/bots/{bot}/conversation",
+    "sessionCompress": "POST /v1/bots/{bot}/conversation/compress",
+    "sessionSteer": "POST /v1/bots/{bot}/messages/{turn}/steer",
+    "skillsManage": "GET|PUT /v1/bots/{bot}/instructions",
+}
+
+#: The client call each verb must have, by the name the shells use.
+CALLS = {
+    "resetConversation": "public func resetConversation(bot: String) async throws -> HostConversationReset",
+    "archiveConversation": "public func archiveConversation(bot: String) async throws -> HostConversationReset",
+    "listArchived": "public func listArchived(bot: String) async throws -> [HostArchivedConversation]",
+    "setConversationTitle": "public func setConversationTitle(bot: String, title: String?) async throws -> HostConversation",
+    "setHidden": "public func setHidden(bot: String, hidden: Bool) async throws -> HostConversation",
+    "compressConversation": "public func compressConversation(bot: String) async throws -> HostCompression",
+    "steer": "public func steer(bot: String, turnID: String, text: String) async throws -> HostSteerAck",
+    "getInstructions": "public func getInstructions(bot: String) async throws -> HostInstructions",
+    "putInstructions": "public func putInstructions(bot: String, name: String?, text: String) async throws",
+}
+
+#: The URL builder each call is built on, so a route string is not spelled in two files.
+URLS = {
+    "conversationResetURL": 'tail: ["conversation", "reset"]',
+    "conversationArchiveURL": 'tail: ["conversation", "archive"]',
+    "conversationArchivedURL": 'tail: ["conversation", "archived"]',
+    "conversationCompressURL": 'tail: ["conversation", "compress"]',
+    "steerURL": 'tail: ["messages", turn, "steer"]',
+    "instructionsURL": 'tail: ["instructions"]',
+    "instructionURL": 'tail: ["instructions", name]',
+}
+
+
+def strip_comments(source: str) -> str:
+    """Source without comments — every check here counts *code*."""
+    without_block = re.sub(r"/\*.*?\*/", "", source, flags=re.S)
+    return "\n".join(line.split("//", 1)[0] for line in without_block.splitlines())
+
+
+def body(source: str, anchor: str, end: str = "\n    }") -> str:
+    """The text between two anchors, or "" when the anchor is gone (a removed guard fails by name)."""
+    if anchor not in source:
+        return ""
+    tail = source.split(anchor, 1)[1]
+    return tail.split(end, 1)[0] if end in tail else tail
+
+
+class EveryConversationVerbHasItsHostRoute(unittest.TestCase):
+    def test_each_verb_names_the_daemons_route(self) -> None:
+        table = strip_comments(TABLE_SRC)
+        shared = {"sessionTitle", "sessionHidden"}
+        for case, route in ROUTES.items():
+            with self.subTest(case=case):
+                if case in shared:
+                    # The two fields that share one route are declared as one arm, which is the
+                    # point: a title and a hidden flag are fields of the conversation, not two
+                    # resources.
+                    self.assertIn(
+                        'case .sessionTitle, .sessionHidden: return "PATCH /v1/bots/{bot}/conversation"',
+                        table)
+                else:
+                    self.assertIn(f'case .{case}: return "{route}"', table,
+                                  f"`{case}` does not name {route}")
+
+    def test_none_is_left_unsupported_on_an_engine_free_host(self) -> None:
+        table = strip_comments(TABLE_SRC)
+        # The support arms, read out of `var support`: `host` names every conversation verb, and the
+        # wrong-shape state is used by nothing.
+        support = body(table, "var support: Support {", "\n    }")
+        self.assertIn("case .sessionCreate, .sessionArchive, .sessionTitle, .sessionCompress, "
+                      ".sessionHidden,", support)
+        self.assertNotIn("return .unsupportedOnEngineFreeHost", support,
+                         "a capability drifted back into the hidden state")
+        for case in ROUTES:
+            with self.subTest(case=case):
+                self.assertNotIn(f"case .{case}: return .unsupportedOnEngineFreeHost", table.replace(
+                    "\n", " "))
+
+    def test_the_state_survives_for_the_next_capability(self) -> None:
+        # Not deleted: the next capability with genuinely no host equivalent needs a word for it,
+        # and `presentation` still has its arm.
+        self.assertIn("case unsupportedOnEngineFreeHost", TABLE_SRC)
+        self.assertIn("case .unsupportedOnEngineFreeHost:", TABLE_SRC)
+
+    def test_no_shell_hides_a_control_for_that_state(self) -> None:
+        offenders = []
+        for path in list((ROOT / "Sources").rglob("*.swift")) + list((ROOT / "Apps").rglob("*.swift")):
+            if path.name == "HostRoute.swift":
+                continue
+            if "unsupportedOnEngineFreeHost" in strip_comments(path.read_text(encoding="utf-8")):
+                offenders.append(path.name)
+        self.assertEqual(offenders, [],
+                         "a shell still reasons about the state no capability uses")
+
+
+class TheClientSpeaksEveryVerb(unittest.TestCase):
+    def test_each_call_exists_with_the_name_the_shells_use(self) -> None:
+        for name, declaration in CALLS.items():
+            with self.subTest(call=name):
+                self.assertIn(declaration, CLIENT_SRC, f"`{name}` is not declared")
+
+    def test_each_call_is_built_on_its_route(self) -> None:
+        for name, fragment in URLS.items():
+            with self.subTest(url=name):
+                self.assertIn(fragment, CLIENT_SRC)
+                self.assertIn(f"Self.{name}(", CLIENT_SRC, f"`{name}` is never used")
+
+    def test_every_call_goes_through_the_credential_layer(self) -> None:
+        """One door out of the client, and it is `perform(_:via:)` — the credential's."""
+        for name in ("resetConversation", "archiveConversation", "listArchived",
+                     "setConversationTitle", "setHidden", "compressConversation", "steer",
+                     "getInstructions", "putInstructions"):
+            with self.subTest(call=name):
+                entry = body(CLIENT_SRC, f"public func {name}(bot: String", "\n    }")
+                self.assertTrue(entry, f"`{name}` is gone")
+                # Two of the calls share `patchConversation`, which is the same helper with the
+                # title/hidden body; everything else calls `answer` directly.
+                self.assertTrue("answer(" in entry or "patchConversation(" in entry,
+                                f"`{name}` does not use the one authenticated request helper")
+        patch = body(CLIENT_SRC, "private func patchConversation(bot: String", "\n    }")
+        self.assertIn("answer(.patch", patch)
+        helper = body(CLIENT_SRC, "private func answer(_ method: HTTPVerb", "\n    }")
+        self.assertIn("perform(request, via: endpoint)", helper,
+                      "the helper bypasses HostCredential")
+        # And no route in this client writes a bearer by hand: the one mention of an
+        # `Authorization` header is the comment saying so.
+        self.assertNotIn("Authorization", strip_comments(CLIENT_SRC))
+
+    def test_a_refusal_is_the_hosts_sentence(self) -> None:
+        helper = body(CLIENT_SRC, "private func answer(_ method: HTTPVerb", "\n    }")
+        self.assertIn("throw BotEventsError.hostRefused(status: http.statusCode", helper)
+        self.assertIn("Self.detail(from: data)", helper)
+        # `hostRefused.message` is the route's detail, verbatim — that is what makes the steer 501
+        # read as a sentence rather than as "the host refused the request (501)".
+        sentence = body(CLIENT_SRC, "case .hostRefused(let status, let detail):", "case .")
+        self.assertIn("if !sentence.isEmpty { return sentence }", sentence)
+
+    def test_the_steer_route_is_addressed_by_turn(self) -> None:
+        steer = body(CLIENT_SRC, "public func steer(bot: String, turnID: String", "\n    }")
+        self.assertIn("turnID: turnID", steer)
+        self.assertIn('body: ["text": body]', steer)
+        self.assertIn("throw BotEventsError.noTurn", body(CLIENT_SRC, "public static func steerURL"))
+
+
+class ResetShowsTheEmptyConversationWithoutARefresh(unittest.TestCase):
+    """The pane is emptied by the host's own read, not by a local clear and not by a poll."""
+
+    def test_the_host_reset_is_followed_by_the_ordinary_open(self) -> None:
+        start = body(MODEL_SRC, "private func startHostConversation(_ bot: BotID", "\n    }")
+        self.assertTrue(start, "`startHostConversation` is gone")
+        self.assertIn("try await events.resetConversation(bot: bot)", start)
+        # The device's copy goes first, so the read cannot keep its rows as "pending"…
+        self.assertIn("resetEndlessSession(for: bot)", start)
+        # …and then the one read a turn ending uses (`GET /v1/bots/{bot}/messages`).
+        self.assertIn("_ = await openHarnessConversation(bot)", start)
+        # The sidebar preview and the unread badge come from the same sweep.
+        self.assertIn("await loadBotPreviews(force: true)", start)
+        self.assertIn("await loadArchivedConversations()", start)
+
+    def test_nothing_polls(self) -> None:
+        for name in ("private func startHostConversation(_ bot: BotID",
+                     "public func archiveConversation() async {",
+                     "private func compressHostConversation(_ bot: BotID"):
+            entry = body(MODEL_SRC, name, "\n    }")
+            with self.subTest(entry=name):
+                self.assertNotIn("Task.sleep", entry)
+                self.assertNotIn("Timer", entry)
+                self.assertNotIn("while ", entry)
+
+    def test_both_reset_verbs_take_the_host_path(self) -> None:
+        # `/new` and `/reset` are one body: on a host that serves the bot, "another session" *is*
+        # the conversation reset, and neither pre-empts it.
+        new = body(MODEL_SRC, "public func newSession(model: String? = nil, provider: String? = nil) async {")
+        self.assertIn("case .host = path(for: .sessionCreate, bot: bot)", new)
+        self.assertIn("await startHostConversation(bot", new)
+        reset = body(MODEL_SRC, "public func resetConversation() async {")
+        self.assertIn("case .host:", reset)
+        self.assertIn("await startHostConversation(bot", reset)
+
+    def test_the_phone_reset_calls_the_model_instead_of_clearing_its_own_state(self) -> None:
+        phone = body(PHONE_CHAT.read_text(encoding="utf-8"),
+                     "private func resetConversation() async {", "\n    }")
+        self.assertIn("case .host = model.path(for: .sessionCreate, bot: bot.id)", phone)
+        self.assertIn("await model.resetConversation()", phone)
+        # The pane follows the id the host landed on rather than minting a local one.
+        self.assertIn("sessionID = model.selectedSessionID", phone)
+
+
+class SteerIsOfferedAndItsAnswerIsShown(unittest.TestCase):
+    def test_a_second_send_offers_a_correction(self) -> None:
+        send = body(MODEL_SRC, "public func send() async {", "\n    }")
+        self.assertIn("let turn = await liveHostTurn(for: bot)", send)
+        self.assertIn("offerSteer(text, turnID: turn)", send)
+        # Offered, not submitted: the words are held and the composer cleared.
+        offer = body(MODEL_SRC, "public func offerSteer(_ text: String, turnID: String)", "\n    }")
+        self.assertIn("steerOffer = SteerOffer(turnID: turnID, text: text)", offer)
+        self.assertIn('draft = ""', offer)
+
+    def test_the_turn_id_comes_from_the_host_not_from_memory(self) -> None:
+        live = body(MODEL_SRC, "private func liveHostTurn(for bot: BotID)", "\n    }")
+        self.assertIn("case .host = path(for: .sessionSteer, bot: bot)", live)
+        self.assertIn("await events.turnID(for: bot)", live)
+
+    def test_202_re_reads_and_501_keeps_the_words(self) -> None:
+        confirm = body(MODEL_SRC, "public func confirmSteer() async {", "\n    }")
+        self.assertIn("try await events.steer(bot: bot, turnID: offer.turnID, text: offer.text)",
+                      confirm)
+        # 202 — said and recorded — so the host's own row is what the read finds.
+        self.assertIn("await refreshHarnessTranscript(bot)", confirm)
+        # 501 (and every other refusal): the sentence, and the text back in the composer.
+        self.assertIn("draft = offer.text", confirm)
+        self.assertIn("lastSendError = why", confirm)
+
+    def test_declining_keeps_the_text(self) -> None:
+        decline = body(MODEL_SRC, "public func declineSteer()", "\n    }")
+        self.assertIn("draft = offer.text", decline)
+
+    def test_both_shells_draw_the_offer_and_both_answers(self) -> None:
+        for path in (MAC_BAR, PHONE_CHAT):
+            code = path.read_text(encoding="utf-8")
+            with self.subTest(file=path.name):
+                self.assertIn("model.steerOffer", code)
+                self.assertIn("confirmSteer()", code)
+                self.assertIn("declineSteer()", code)
+                self.assertIn("Send as correction", code)
+                self.assertIn("steerOffer", code)
+
+
+class InstructionsAreReadAndWrittenThroughTheHost(unittest.TestCase):
+    def test_the_model_reaches_them_only_on_the_host_path(self) -> None:
+        read = body(MODEL_SRC, "public func instructions(for bot: BotID)", "\n    }")
+        self.assertIn("case .host = path(for: .skillsManage, bot: bot)", read)
+        self.assertIn("events.getInstructions(bot: bot)", read)
+        write = body(MODEL_SRC, "public func saveInstruction(_ text: String", "\n    }")
+        self.assertIn("case .host = path(for: .skillsManage, bot: bot)", write)
+        self.assertIn("events.putInstructions(bot: bot, name: name, text: text)", write)
+
+    def test_the_panel_is_the_instructions_editor_on_a_host_that_serves_it(self) -> None:
+        for path in (MAC_TOOLS, PHONE_TOOLS):
+            code = path.read_text(encoding="utf-8")
+            with self.subTest(file=path.name):
+                self.assertIn("model.usesHostInstructions(bot.id)", code)
+                self.assertIn("InstructionsEditor(persona:", code)
+                self.assertIn("model.instructions(for: bot.id)", code)
+                self.assertIn("model.saveInstruction(text, name: name, for: bot.id)", code)
+                # The engine's index is still there for a bot the engine holds — the same sheet,
+                # the other store.
+                self.assertIn("model.availableSkills(bot.id)", code)
+
+    def test_the_shared_editor_edits_the_persona_and_the_documents(self) -> None:
+        code = SHARED.read_text(encoding="utf-8")
+        self.assertIn("public struct InstructionsEditor", code)
+        self.assertIn("onSave(document.isPersona ? nil : document.name, draft)", code)
+        # `persona` is the route's name for the binding's own field.
+        self.assertIn("public var isPersona: Bool { name == \"persona\" }",
+                      CLIENT.read_text(encoding="utf-8"))
+
+
+class TheShellsDrawTheVerbs(unittest.TestCase):
+    def test_the_mac_panel_renames_archives_and_lists_the_archive(self) -> None:
+        code = MAC_PANEL.read_text(encoding="utf-8")
+        self.assertIn("ConversationRenameField(draft: $renameDraft", code)
+        self.assertIn("await model.renameConversation(", code)
+        self.assertIn("await model.archiveConversation()", code)
+        self.assertIn("await model.loadArchivedConversations()", code)
+        # The list opens in the header's sheet, not the panel's: the panel is a pane and must not
+        # become modal (Tests/test_mac_bot_panel_shell.py), so its row raises the store's flag.
+        self.assertIn("store.isArchiveListPresented = true", code)
+        self.assertNotIn(".sheet(", code, "the panel is not a modal")
+        # The table still gates the rows, so a capability the host cannot serve is not offered.
+        self.assertIn("model.isAvailable(.sessionTitle)", code)
+        self.assertIn("model.isAvailable(.sessionArchive)", code)
+
+    def test_the_phone_drawer_has_the_same_three_verbs(self) -> None:
+        drawer = PHONE_DRAWER.read_text(encoding="utf-8")
+        for fragment in ("onRename", "onArchive", "onArchivedList", "canTitle", "canArchive",
+                         "conversationTitle", "archivedCount"):
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, drawer)
+        chat = PHONE_CHAT.read_text(encoding="utf-8")
+        self.assertIn("conversationTitle: model.hostConversationTitle", chat)
+        self.assertIn("canTitle: model.isAvailable(.sessionTitle)", chat)
+        self.assertIn("canArchive: model.isAvailable(.sessionArchive)", chat)
+        self.assertIn("await model.archiveConversation()", chat)
+        self.assertIn("ArchivedConversationList(rows: model.archivedConversations", chat)
+        self.assertIn("ConversationRenameField(draft: $renameDraft", chat)
+
+    def test_the_palette_carries_them_too(self) -> None:
+        store = MAC_STORE.read_text(encoding="utf-8")
+        for fragment in ('id: "chat.rename"', 'id: "chat.archive"', 'id: "chat.archive.list"'):
+            with self.subTest(command=fragment):
+                self.assertIn(fragment, store)
+        self.assertIn("model.isAvailable(.sessionTitle)", store)
+        self.assertIn("model.isAvailable(.sessionArchive)", store)
+        header = MAC_HEADER.read_text(encoding="utf-8")
+        self.assertIn("$store.isRenamePresented", header)
+        self.assertIn("$store.isArchiveListPresented", header)
+        self.assertIn("ArchivedConversationList(rows: model.archivedConversations", header)
+
+    def test_the_archive_is_read_only(self) -> None:
+        code = SHARED.read_text(encoding="utf-8")
+        record = body(code, "public struct ArchivedConversationRecord", "\n}")
+        self.assertTrue(record, "the record view is gone")
+        # A record, not a reopened chat: no composer, no send, no write.
+        for forbidden in ("TextEditor", "onSend", "TextField", "post("):
+            self.assertNotIn(forbidden, record,
+                             "the archived conversation's view must stay read-only")
+        self.assertIn("not readable from here", record)
+
+
+class TheDocsMatchTheTable(unittest.TestCase):
+    def test_the_routing_table_lists_each_verb_with_its_route_and_support(self) -> None:
+        rows = {}
+        for line in DOC_SRC.splitlines():
+            if line.startswith("| `"):
+                cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+                if len(cells) >= 4:
+                    rows[cells[0].strip("`")] = cells
+        for case, route in ROUTES.items():
+            with self.subTest(case=case):
+                self.assertIn(case, rows, "the routing doc does not list the capability")
+                self.assertEqual(rows[case][-1].strip("`"), "host")
+                # The route cell names the path the table claims (the multi-verb cell spells the
+                # instructions route as `GET`+`PUT`, so only the path is compared).
+                self.assertIn(route.split(" ", 1)[1], " ".join(rows[case][1:3]))
+        self.assertIn("/v1/bots/{bot}/conversation/reset", DOC_SRC)
+        self.assertIn("/v1/bots/{bot}/conversation/archive", DOC_SRC)
+        self.assertIn("/v1/bots/{bot}/conversation/compress", DOC_SRC)
+        self.assertIn("/v1/bots/{bot}/messages/{turn}/steer", DOC_SRC)
+        self.assertIn("/v1/bots/{bot}/instructions", DOC_SRC)
+
+    def test_the_web_parity_table_names_the_four_verbs(self) -> None:
+        for phrase in ("conversation/reset", "conversation/archive", "conversation/compress",
+                       "messages/{turn}/steer"):
+            with self.subTest(verb=phrase):
+                self.assertIn(phrase, WEB_SRC,
+                              "the web app's parity table does not name the verb")
+        # And it says what the page cannot do, rather than implying it can.
+        self.assertIn("**no**", WEB_SRC)
+
+    def test_the_conversation_doc_is_the_authority_the_docs_point_at(self) -> None:
+        self.assertIn("docs/CONVERSATIONS.md", DOC_SRC)
+        self.assertTrue(CONVERSATIONS_DOC.exists())
+        self.assertIn("one endless conversation per bot",
+                      CONVERSATIONS_DOC.read_text(encoding="utf-8"))
+
+
+if __name__ == "__main__":
+    unittest.main()
