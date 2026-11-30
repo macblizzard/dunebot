@@ -238,11 +238,14 @@ class EveryAppPageIsTheWizardsUntilSetupIsDone(unittest.TestCase):
         self.assertIn('Gate::Unset => return Redirect::to("/setup")', macro)
         # A host with no user is one where no code can be redeemed and no password can be checked,
         # so `/app` and the sign-in page send the browser to the wizard as well.
-        self.assertEqual(
-            len(re.findall(r'Gate::Unset => return Redirect::to\("/setup"\)', WEB)),
-            4,
-            "the macro, /app, /app/login and logout must all send an unset host to /setup",
-        )
+        # Named handlers, not a count: a page added later may legitimately carry the arm too, and
+        # this guard is about these four doing it.
+        for entry in ("async fn app_root(", "async fn login(", "async fn logout("):
+            self.assertIn(
+                'Gate::Unset => return Redirect::to("/setup")',
+                body_of(WEB, entry, "\n}\n"),
+                f"{entry} must send an unset host to /setup",
+            )
 
     def test_the_sign_in_post_cannot_bootstrap_the_first_owner_any_more(self) -> None:
         # Signing in is not a way to create the owner: with no user the POST is sent to the wizard,
