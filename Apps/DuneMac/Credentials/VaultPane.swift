@@ -299,7 +299,7 @@ struct VaultAddSheet: View {
                 .duneFocusQuiet()
             }
         }
-        .padding(20)
+        .padding(Geometry.settingsPaneInset)
     }
 
     private func askForCard() async {

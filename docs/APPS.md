@@ -671,6 +671,15 @@ chevron the way the old thirteen-tab bar did. The phone's Settings screen is the
 headings over the same sections, in the same order — a list to scroll, not a shelf of unrelated rows.
 Nothing moved out of Settings: every pane that existed before is one click away in its group.
 
+## Settings: the Providers table
+
+**Providers** is one table: a `STATUS · HARNESS · LOGIN · ACTIONS` header over a hairline, one row per
+harness with its credential path and, where the harness cannot take a login, the reason under it; the
+account over its mask in a column of its own; **Sign in** when the harness holds no login and
+**Replace** with a red **Remove** when it does; and the one-login-per-harness note in a footer below
+the last row. The pane insets its whole table by the settings window's own 20 pt, scrolls when the
+window is short, and rows are tall enough that no divider touches their text.
+
 ## Keyboard shortcuts
 
 Settings → **Shortcuts** (Mac) is one list of every keyboard action in the app, under four headings —

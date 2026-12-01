@@ -158,9 +158,14 @@ extension MacSettingsView {
                     }
                 }
             }
-            .padding(.bottom, 12)
+            .padding(.bottom, Geometry.settingsSidebarBottomInset)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        // The window is borderless and edge-to-edge, so content that ends at the scroll view's last
+        // point ends under the window's own bottom edge: the last row was cut off at the minimum
+        // height (reported 2026-12-01). This is scrollable clearance — the content slides above it
+        // rather than growing a gap — so every row is reachable at every window size.
+        .contentMargins(.bottom, Geometry.settingsSidebarBottomInset, for: .scrollContent)
         .frame(width: 200)
         .background(Tokens.surface)
     }

@@ -110,7 +110,7 @@ struct IntegrationsTab: View {
                 }
             }
         }
-        .padding(20)
+        .padding(Geometry.settingsPaneInset)
         .frame(minWidth: 560, alignment: .leading)
         .task {
             await refresh()
