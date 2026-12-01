@@ -809,6 +809,38 @@ public actor GatewayClient: GatewayClientProtocol {
         try await sessionPointer.setRoutinePaused(profile, jobID: jobID, paused: paused)
     }
 
+    /// The host store's verbs. Routing by bot is the caller's (`AppModel.routines(for:)` asks the
+    /// table); these are what a host-served bot's pane calls — the store first, the engine's
+    /// per-bot proxy only on `engine_only`/404 (`EndlessSessionPointer.isHostFirstFallback`).
+    public func routinesOnHost(_ profile: String) async throws -> [BotRoutine] {
+        guard let sessionPointer else { throw BotAdminUnavailable() }
+        return try await sessionPointer.routinesOnHost(profile)
+    }
+
+    public func createRoutineOnHost(_ profile: String, draft: RoutineDraft) async throws -> BotRoutine {
+        guard let sessionPointer else { throw BotAdminUnavailable() }
+        return try await sessionPointer.createRoutineOnHost(profile, draft: draft)
+    }
+
+    public func setRoutinePausedOnHost(_ profile: String, jobID: String, paused: Bool) async throws {
+        guard let sessionPointer else { throw BotAdminUnavailable() }
+        try await sessionPointer.setRoutinePausedOnHost(profile, jobID: jobID, paused: paused)
+    }
+
+    /// A delete serves both kinds of bot: the host store answers 404 for an engine bot's id and
+    /// the per-bot fallback takes it from the engine's cron.
+    public func deleteRoutine(_ profile: String, id: String) async throws {
+        guard let sessionPointer else { throw BotAdminUnavailable() }
+        try await sessionPointer.deleteRoutine(profile, id: id)
+    }
+
+    /// Run-now is the host store's own verb: the engine's cron has no "run now", and an engine
+    /// bot's sheet does not draw it (`AppModel` routes by bot).
+    public func runRoutine(_ profile: String, id: String) async throws {
+        guard let sessionPointer else { throw BotAdminUnavailable() }
+        try await sessionPointer.runRoutine(profile, id: id)
+    }
+
     /// Memory is the bridge's as well: it is a file in the bot's own home, which the gateway's
     /// `profiles.describe` does not report and its `profiles.configure` does not write.
     public func memory(_ profile: String) async throws -> BotMemory {

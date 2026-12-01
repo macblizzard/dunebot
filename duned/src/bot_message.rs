@@ -1402,6 +1402,7 @@ mod tests {
                 "test-local-token",
                 dir.join("local.token"),
             )),
+            routines_host: crate::routines_host::RoutineStore::in_dir(dir),
             audit: std::sync::Arc::new(crate::audit::AuditLog::in_dir(dir)),
         }
     }

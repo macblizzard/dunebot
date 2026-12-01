@@ -74,6 +74,10 @@ public enum HostRoute: String, CaseIterable, Sendable {
     // A bot's own features.
     case skillsManage
 
+    // What a bot runs on its own, on a schedule. The host has grown its own scheduler
+    // (`duned/src/routines_host.rs`): these are no longer only the engine's `cron.manage`.
+    case routines
+
     // The handshake.
     case capabilities
 }
@@ -179,11 +183,31 @@ public extension HostRoute {
         // A bot's instructions: its persona and the named documents behind it. One resource, two
         // names — `{name}` is `persona` or a document slug.
         case .skillsManage: return "GET|PUT /v1/bots/{bot}/instructions"
+        // The host's own routine store: list, create, retitle/reschedule/enable (`PATCH`), delete
+        // and run-now — `duned/src/routines_host.rs`. The per-bot route
+        // (`GET|POST /v1/bots/{bot}/routines`, the engine's `cron.manage` translation) is the
+        // *fallback*, reached only when the host answers `engine_only` or 404 — an older daemon,
+        // or a host whose routines live in the engine. See `hostFallbackRoute`.
+        case .routines: return "GET|POST /v1/routines"
         case .sessionClose, .capabilities:
             // `session.close` and the handshake are the engine's own: there is no "close" for a
             // conversation the daemon keeps (archiving it is the same act, and that route exists),
             // and `client.capabilities` is a frame on a socket this host does not have.
             return nil
+        }
+    }
+
+    /// The route this capability falls back to when the host's own answer is `engine_only` or
+    /// `404` — an older daemon that does not know the host store yet, or one that can only point
+    /// at the engine. `nil` for a capability with no second door.
+    ///
+    /// The routines call sites are the one consumer: ask `hostRoute` first, and only this, and
+    /// only on those two refusals (`Tests/test_host_routines.py` pins the precedence). A refusal
+    /// of any other shape is the host's own answer and travels as-is.
+    var hostFallbackRoute: String? {
+        switch self {
+        case .routines: return "GET|POST /v1/bots/{bot}/routines"
+        default: return nil
         }
     }
 
@@ -218,6 +242,10 @@ public extension HostRoute {
         case .sessionCompress: return .sessionCompress
         case .sessionHidden: return .sessionSetHidden
         case .skillsManage: return .skillsManage
+        // No socket frame: an engine bot's schedules are still the engine's `cron.manage`, but the
+        // client reaches them over HTTP through the bridge's per-bot proxy route, never over this
+        // socket. Declaring an RPC here would name a frame nothing sends.
+        case .routines: return nil
         case .capabilities: return .clientCapabilities
         }
     }
@@ -313,6 +341,7 @@ public extension HostRoute {
         case .sessionCreate, .sessionCompress, .sessionTitle, .sessionArchive, .sessionSteer: return true
         case .sessionClose, .sessionHidden: return false
         case .skillsManage: return true
+        case .routines: return true
         case .capabilities: return false
         }
     }
@@ -323,6 +352,12 @@ public extension HostRoute {
              .transcript, .send, .cancel, .answer, .attach,
              .botSoul, .botMemory, .providers, .credentials,
              .sessionsList:
+            return .host
+        case .routines:
+            // The host serves these from its own store (`duned/src/routines_host.rs`) — a Dunebot
+            // host answers them with or without an engine. An engine bot on a host with an engine
+            // keeps the engine's `cron.manage`, via `path(on:engineServed:)` and the per-bot
+            // proxy route the transport names.
             return .host
         case .sessionCreate, .sessionArchive, .sessionTitle, .sessionCompress, .sessionHidden,
              .skillsManage:
@@ -351,6 +386,8 @@ public extension HostRoute {
             return "A bot's instructions live in the agent engine, and this host has none."
         case .sessionSteer:
             return "Steering needs a turn that is running on this host."
+        case .routines:
+            return "This host does not serve routines, and it has no engine that does."
         case .sessionClose, .capabilities:
             return "This needs the agent engine."
         default:
@@ -428,6 +465,8 @@ public extension EngineRPC {
     static let imageAttachBytes = EngineRPC("image.attach_bytes")
     static let modelOptions = EngineRPC("model.options")
     static let skillsManage = EngineRPC("skills.manage")
+    /// The engine's cron — reached, for a routines call, through the bridge's per-bot proxy route
+    /// (`/v1/bots/{bot}/routines`), never as a socket frame this client dials itself.
     static let clientCapabilities = EngineRPC("client.capabilities")
 }
 
@@ -456,13 +495,16 @@ public struct HostRouteRefusal: Error, Equatable, LocalizedError, Sendable {
 
 // MARK: - A capability only an engine can serve
 
-/// `503 engine_only` — the route exists, and it is the engine's (`cron.manage` for routines), so a host
-/// with no engine answering cannot serve it.
+/// `503 engine_only` — the route the call asked for is the engine's, and this host has no engine
+/// answering it.
 ///
-/// It is an **explanation**, not a failure: nothing the person did was wrong, the host simply is not
-/// the kind of host that has a scheduler. So the sentence is the host's own, and a sheet prints it
-/// where a list would be — under no error banner, with no retry, and with the create button gone —
-/// instead of showing `502` or a serialised JSON detail.
+/// For routines this is now a *fallback* condition, not the feature's absence: the host has its own
+/// scheduler (`duned/src/routines_host.rs`), and a call only reaches the engine's `cron.manage`
+/// proxy — and can only be answered with this refusal — when the host store could not serve the
+/// call and the per-bot route says the engine's is the only one. The sentence the host sends still
+/// names `cron.manage`; a sheet prints it where a list would be — under no error banner, with no
+/// retry, and with the create button gone, because there is genuinely no scheduler this app can
+/// add a routine to.
 public struct EngineOnlyRefusal: Error, Equatable, LocalizedError, Sendable {
     /// The host's sentence, verbatim: it names the engine method the capability needs.
     public let sentence: String

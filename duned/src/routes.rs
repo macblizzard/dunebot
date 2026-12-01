@@ -67,6 +67,8 @@ pub struct AppState {
     pub local_token: Arc<crate::local_token::LocalToken>,
     /// The structured audit stream: one bounded JSON-lines file, scalars only. See `audit.rs`.
     pub audit: Arc<crate::audit::AuditLog>,
+    /// The host's own routines: one JSON document the routes and the scheduler share.
+    pub routines_host: Arc<crate::routines_host::RoutineStore>,
 }
 
 impl AppState {
@@ -684,6 +686,7 @@ mod tests {
             display: crate::display::DisplayHub::spawn(engine_ws, Some(token_file)),
             relay_sockets: Default::default(),
             reactions: crate::reactions::Registry::in_dir(dir),
+            routines_host: crate::routines_host::RoutineStore::in_dir(dir),
             audit: Arc::new(crate::audit::AuditLog::in_dir(dir)),
         })
     }

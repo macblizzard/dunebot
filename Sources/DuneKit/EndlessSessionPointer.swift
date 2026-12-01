@@ -187,6 +187,13 @@ public protocol BotSessionPointerStore: Sendable {
     /// `POST /v1/bots/{profile}/routines/{jobID}/state` — pause one routine, or resume it.
     func setRoutinePaused(_ profile: String, jobID: String, paused: Bool) async throws
 
+    /// `DELETE /v1/routines/{id}` — remove the routine from the host's store, so the scheduler
+    /// never fires it again.
+    func deleteRoutine(_ profile: String, id: String) async throws
+
+    /// `POST /v1/routines/{id}/run` — fire the routine now, once.
+    func runRoutine(_ profile: String, id: String) async throws
+
     /// `GET /v1/bots/{profile}/memory` — the two documents this bot carries into every turn.
     func memory(_ profile: String) async throws -> BotMemory
 
@@ -375,6 +382,8 @@ public extension BotSessionPointerStore {
     func setBotEnabled(_ profile: String, enabled: Bool) async throws { throw BotAdminUnavailable() }
     func disabledBots() async throws -> Set<String> { [] }
     func routines(_ profile: String) async throws -> [BotRoutine] { throw BotAdminUnavailable() }
+    func deleteRoutine(_ profile: String, id: String) async throws { throw BotAdminUnavailable() }
+    func runRoutine(_ profile: String, id: String) async throws { throw BotAdminUnavailable() }
     func modelSettings(_ profile: String) async throws -> BotModelSettings { throw BotAdminUnavailable() }
     func approvalSettings() async throws -> ApprovalSettings { throw BotAdminUnavailable() }
     func setApprovalMode(_ mode: ApprovalMode) async throws -> ApprovalSettings {
@@ -1268,7 +1277,103 @@ enum Failure: Error, Equatable, LocalizedError {
                                   : sentence)
     }
 
-    /// `GET /v1/bots/{profile}/routines`.
+    // MARK: Routines
+
+    /// The two refusals that mean "the host's own routine store could not answer this — try the
+    /// per-bot route" (`HostRoute.routines` → `hostFallbackRoute`):
+    ///
+    /// * `503 engine_only` — the host points at the engine's `cron.manage` and has no engine to
+    ///   answer it (an older daemon whose routines feature never left the translation);
+    /// * `404` — a daemon older than the host store itself.
+    ///
+    /// Every other failure is the host's own answer and travels unchanged: a transport error is
+    /// not a routing question, and asking a different route of the same host cannot help it.
+    static func isHostFirstFallback(_ error: Error) -> Bool {
+        if error is EngineOnlyRefusal { return true }
+        if case .rejected(let status, _)? = error as? Failure, status == 404 { return true }
+        return false
+    }
+
+    /// `GET /v1/routines?bot={name}` — the host's own scheduler, one bot's rows, with the per-bot
+    /// route as the fallback (`HostRoute.routines`: host first, `engine_only`/404 only). A caller
+    /// routes by bot — `AppModel.routines(for:)` asks the table — so an engine bot's schedules
+    /// come from `routinesOnEngine` and never touch this host-first pair.
+    public func routinesOnHost(_ profile: String) async throws -> [BotRoutine] {
+        let name = try Self.pathComponent(profile)
+        do {
+            let data = try await bridgeGET("v1/routines?bot=\(name)", timeout: 20)
+            return BotRoutine.decodeList(data)
+        } catch {
+            guard Self.isHostFirstFallback(error) else { throw error }
+            return try await routines(profile)
+        }
+    }
+
+    /// `POST /v1/routines` — create on the host's store, per-bot proxy as the fallback.
+    ///
+    /// The draft is validated in the app as well, but the route decides: a caller that builds its
+    /// own body gets the same refusal, and the message is the one the form shows. The host body
+    /// carries `bot`; the engine proxy infers the bot from its path, so the fallback sends the
+    /// form's own body untouched.
+    public func createRoutineOnHost(_ profile: String, draft: RoutineDraft) async throws -> BotRoutine {
+        let name = try Self.pathComponent(profile)
+        var hostBody = draft.payload()
+        hostBody["bot"] = name
+        do {
+            let data = try await bridgePOST("v1/routines", body: hostBody, timeout: 60)
+            guard let routine = BotRoutine.decodeOne(data) else {
+                throw BotAdminUnavailable()
+            }
+            return routine
+        } catch {
+            guard Self.isHostFirstFallback(error) else { throw error }
+            return try await createRoutine(profile, draft: draft)
+        }
+    }
+
+    /// Pause or resume on the host's store — `PATCH /v1/routines/{id}`, whose `enabled` is the
+    /// switch the sheet draws. The per-bot fallback is the engine proxy's own state route.
+    public func setRoutinePausedOnHost(_ profile: String, jobID: String, paused: Bool) async throws {
+        let job = try Self.pathComponent(jobID)
+        do {
+            _ = try await bridgePATCH("v1/routines/\(job)",
+                                      body: ["enabled": !paused], timeout: 60)
+        } catch {
+            guard Self.isHostFirstFallback(error) else { throw error }
+            try await setRoutinePaused(profile, jobID: jobID, paused: paused)
+        }
+    }
+
+    /// `DELETE /v1/routines/{id}` — gone from the host's store, so the scheduler never fires it
+    /// again. The fallback (`DELETE /v1/bots/{name}/routines/{job}`) removes it from the engine's
+    /// cron, so this one verb serves both kinds of bot: the host store answers 404 for an id it
+    /// does not hold, and the fallback takes it from there.
+    public func deleteRoutine(_ profile: String, id: String) async throws {
+        let name = try Self.pathComponent(profile)
+        let job = try Self.pathComponent(id)
+        do {
+            _ = try await bridgeDELETE("v1/routines/\(job)", timeout: 60)
+        } catch {
+            guard Self.isHostFirstFallback(error) else { throw error }
+            _ = try await bridgeDELETE("v1/bots/\(name)/routines/\(job)", timeout: 60)
+        }
+    }
+
+    /// `POST /v1/routines/{id}/run` — fire the routine now, once, on the host's own scheduler.
+    /// The host answers `202` when the turn is running and `409` with its sentence when the bot or
+    /// the routine is already firing; the result lands in the routine's `last_result`, which the
+    /// list reads.
+    public func runRoutine(_ profile: String, id: String) async throws {
+        let job = try Self.pathComponent(id)
+        _ = try await bridgePOST("v1/routines/\(job)/run", body: [:], timeout: 60)
+    }
+
+    // MARK: Routines on the engine's cron (the per-bot proxy, unchanged)
+
+    /// `GET /v1/bots/{profile}/routines` — the engine's `cron.manage`, through the bridge's
+    /// per-bot proxy. This is the *engine* spelling: `AppModel.routines(for:)` asks the table, and
+    /// an engine-served bot reads its schedules here, exactly as it always has. The host store's
+    /// fallback (see `routinesOnHost`) lands here too.
     public func routines(_ profile: String) async throws -> [BotRoutine] {
         let name = try Self.pathComponent(profile)
         let data = try await bridgeGET("v1/bots/\(name)/routines", timeout: 20)
@@ -1276,9 +1381,6 @@ enum Failure: Error, Equatable, LocalizedError {
     }
 
     /// `POST /v1/bots/{profile}/routines`.
-    ///
-    /// The draft is validated in the app as well, but this is the route that decides: a caller that
-    /// builds its own body gets the same refusal, and the message is the one the form shows.
     public func createRoutine(_ profile: String, draft: RoutineDraft) async throws -> BotRoutine {
         let name = try Self.pathComponent(profile)
         let data = try await bridgePOST("v1/bots/\(name)/routines",

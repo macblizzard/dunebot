@@ -315,6 +315,24 @@ public protocol GatewayClientProtocol: AnyObject, Sendable {
     /// Create one (`POST /v1/bots/{profile}/routines` on the bridge) and return the row it made.
     func createRoutine(_ profile: String, draft: RoutineDraft) async throws -> BotRoutine
 
+    /// Delete one from the host's store (`DELETE /v1/routines/{id}`, with the per-bot proxy as
+    /// the fallback — one verb serves both kinds of bot).
+    func deleteRoutine(_ profile: String, id: String) async throws
+
+    /// Fire one now (`POST /v1/routines/{id}/run` — the host's own scheduler).
+    func runRoutine(_ profile: String, id: String) async throws
+
+    /// This bot's schedules from the host's own store (`GET /v1/routines?bot=`, with the per-bot
+    /// route as the fallback). The caller routes by bot — `HostRoute.routines` decides host or
+    /// engine — so an engine bot reads `routines(_:)` and never this.
+    func routinesOnHost(_ profile: String) async throws -> [BotRoutine]
+
+    /// Create on the host's own store (`POST /v1/routines`), fallback as above.
+    func createRoutineOnHost(_ profile: String, draft: RoutineDraft) async throws -> BotRoutine
+
+    /// Pause or resume on the host's own store (`PATCH /v1/routines/{id}`).
+    func setRoutinePausedOnHost(_ profile: String, jobID: String, paused: Bool) async throws
+
     /// What this bot remembers: its own notes and the owner's profile.
     func memory(_ profile: String) async throws -> BotMemory
 
@@ -653,6 +671,21 @@ extension GatewayClientProtocol {
     /// A client with no bridge cannot create a schedule either; the app shows the failure rather than
     /// pretending the routine exists.
     public func createRoutine(_ profile: String, draft: RoutineDraft) async throws -> BotRoutine {
+        throw BotAdminUnavailable()
+    }
+    public func deleteRoutine(_ profile: String, id: String) async throws {
+        throw BotAdminUnavailable()
+    }
+    public func runRoutine(_ profile: String, id: String) async throws {
+        throw BotAdminUnavailable()
+    }
+    public func routinesOnHost(_ profile: String) async throws -> [BotRoutine] {
+        throw BotAdminUnavailable()
+    }
+    public func createRoutineOnHost(_ profile: String, draft: RoutineDraft) async throws -> BotRoutine {
+        throw BotAdminUnavailable()
+    }
+    public func setRoutinePausedOnHost(_ profile: String, jobID: String, paused: Bool) async throws {
         throw BotAdminUnavailable()
     }
     public func memory(_ profile: String) async throws -> BotMemory { throw BotAdminUnavailable() }

@@ -402,6 +402,18 @@ pub fn route_line(line: &str) -> Routed {
     }
 }
 
+
+/// `DUNE_ACP_TRACE=1` prints every line written to and read from a harness child, prefixed. It is a
+/// debugging seam for a child that never answers, and silent by default.
+pub(crate) fn trace(direction: &str, line: &str) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if !*ON.get_or_init(|| std::env::var("DUNE_ACP_TRACE").map(|v| v.trim() == "1").unwrap_or(false)) {
+        return;
+    }
+    let clipped: String = line.chars().take(160).collect();
+    eprintln!("acp {direction}: {clipped}");
+}
+
 impl AcpClient {
     /// Spawn `program args…` with `env` and `cwd`, and speak ACP over its stdio.
     pub fn spawn(
@@ -424,6 +436,7 @@ impl AcpClient {
         let mut child = command
             .spawn()
             .map_err(|e| AcpError::Io(format!("spawn `{program}`: {e}")))?;
+        trace("spawn", &format!("{program} {args:?} cwd={} pid={:?}", cwd.display(), child.id()));
         let stdin = child.stdin.take().ok_or(AcpError::Closed)?;
         let stdout = child.stdout.take().ok_or(AcpError::Closed)?;
         let stderr = child.stderr.take();
@@ -463,6 +476,7 @@ impl AcpClient {
         let writer_task = tokio::spawn(async move {
             let mut writer = writer;
             while let Some(line) = out_rx.recv().await {
+                trace("->", &line);
                 if writer.write_all(format!("{line}\n").as_bytes()).await.is_err() {
                     break;
                 }
@@ -491,6 +505,7 @@ impl AcpClient {
                             if line.trim().is_empty() {
                                 continue;
                             }
+                            trace("<-", &line);
                             match route_line(&line) {
                                 Routed::Reply { id, result } => {
                                     if let Some(tx) = pending.lock().unwrap().remove(&id) {

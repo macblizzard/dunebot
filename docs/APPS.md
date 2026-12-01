@@ -436,12 +436,69 @@ All three dismiss with **Done**, and all three can be swiped down. Both are the 
 its content, not a band laid over the navigation bar — a band over the top 44 pt is a band over Done,
 and that is exactly how the button went dead on these three sheets in 0.1.715.
 
-**Routines is the exception, and it says so.** A routine is a job the *engine* runs on a schedule, so
-the sheet's routes are a translation of the engine's `cron.manage`; a Dunebot host owns no scheduler.
-It answers `503 engine_only` with one sentence — routines are the engine's `cron.manage`, and this host
-has no engine answering — and the Routines sheet draws that sentence as its content: no error banner,
-no retry, no ＋. That is the honest version of "this host does not do that", in place of the `502` and
-the raw connection detail it used to print.
+## Routines: the host runs them itself
+
+A routine is a prompt fired at a bot on a schedule. A Dunebot host owns that scheduler
+(`duned/src/routines_host.rs`), so on a host-served bot the sheet is not a translation of anything: it
+reads and writes one private roster, `routines.json` under `$DUNE_HOME` (0600, written to a temporary
+file and renamed into place, so a crash mid-write cannot leave half a list).
+
+- **The ＋** is on both sheets — the phone's Routines sheet and the Mac's Routines panel — and opens
+  **New Routine**: a name (optional; the schedule stands in for it when it is blank), the prompt, the
+  schedule, and the timezone. It is drawn only where the host can create one: an engine-only answer
+  takes the ＋ away with the rest of the list.
+- **Run now** is a row action (long-press on the phone, right-click on the Mac). It fires one turn at
+  the bot immediately, on the same path the scheduler uses, and the outcome lands back in the row:
+  `POST /v1/routines/<id>/run` answers `202` and the result appears in `last_result`. One run at a
+  time per routine — a second press while it is firing answers `409` with a sentence, and so does a
+  bot that is already answering a turn.
+- **Delete** is a row action behind a confirm ("will never fire again. This cannot be undone"). The
+  row leaves only when the host said yes: an unknown id is a `404`, so a refused delete never takes a
+  schedule that still fires off the screen.
+- **Pause and resume** are the row's switch — `PATCH /v1/routines/<id> {"enabled": false}` — the same
+  two verbs it always had.
+- **The row itself** is the host's answer: name, schedule, timezone, `next_run_at`, and
+  `last_run_at` / `last_status` / `last_error` phrased as "Ran 3h ago" or "Failed — …". A paused row
+  says *Paused*; a one-shot that has run says *Finished*. The prompt never rides the wire: it is the
+  bot's own instruction, and no list row carries it.
+
+**The schedules a host reads** (`duned/src/routines_schedule.rs`). Four forms, and every one the New
+Routine form can build is one of them:
+
+| Written | Means |
+| --- | --- |
+| `every 15 minutes` | also `every 2h`, `every 1 hour`, `every 90 mins`, `every 15m` — from 1 minute to 1 week |
+| `daily at 09:00` | also `daily at 9:00:30`; the wall time in the routine's timezone |
+| `0 9 * * *` | five-field cron: `*`, a number, a list `1,15`, a range `9-17`, a step `*/5`; day-of-month and day-of-week follow cron's own rule (either matches when both are restricted) |
+| `2026-12-01T09:00:00` | one timestamp — fires once, then reads *Finished*. A `Z` or `±HH:MM` on the stamp wins over the routine's timezone |
+
+Anything else is refused **at create time** with one sentence that names the forms — never a stored
+routine that quietly never fires. A one-shot whose moment has already passed is refused too ("that
+one-shot time has already passed"), rather than born finished. A timezone is the host's own zone,
+`UTC`, or a fixed offset like `+02:00`; a named zone such as `Europe/Berlin` is refused with a
+sentence saying the host has no zone database, because silently firing an hour off is worse than
+saying so.
+
+**A routine fires with nobody watching.** The turn is headless: no owner channel is attached, so an
+approval-shaped request from the agent is answered at once with the narrowest allow it offered —
+the harness's own rule for a run nobody is sitting in front of — rather than waiting for an app that
+will never answer. That is also why a routine must be a prompt: there is nobody to pick a card, hand
+over a secret or approve a command mid-turn. A bot that is disabled, or already answering a turn, is
+skipped for that window and the reason is recorded in the row.
+
+**What runs when the host was off.** The scheduler keeps no history it has to replay: each routine
+carries `last_run_at`, and the next window is computed from it. So a window that passed while the
+host was down is *overdue*, and the first evaluation after boot fires it once and records the run
+with `late: true` — "Ran 2h ago (late)", which is the honest version of catching up. Two windows
+missed is still one catch-up run, not two: `every` schedules re-base on the last run, daily and cron
+schedules advance past the window that has gone, and a one-shot that ran at all is finished even when
+it ran late. A bot that is disabled, or already answering a turn, is skipped for that tick with the
+reason stored in `last_result` rather than a turn stacked on top of the one in flight.
+
+**Engine bots keep the engine.** The per-bot route (`GET|POST /v1/bots/<bot>/routines`, the engine's
+`cron.manage` through the bridge's proxy) is still there for an engine profile, and it is what the app
+falls back to *only* when the host answers `engine_only` or `404` — an older daemon, or a host whose
+routines live in an engine. Every other refusal is the host's own answer and travels unchanged.
 
 ## The bell, and what is waiting
 

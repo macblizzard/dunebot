@@ -48,6 +48,7 @@ fn state(dir: &PathBuf) -> Arc<AppState> {
         display: crate::display::DisplayHub::spawn("ws://127.0.0.1:9121/api/ws".to_string(), None),
         relay_sockets: Default::default(),
         reactions: crate::reactions::Registry::in_dir(dir),
+        routines_host: crate::routines_host::RoutineStore::in_dir(dir),
         audit: Arc::new(crate::audit::AuditLog::in_dir(dir)),
     })
 }

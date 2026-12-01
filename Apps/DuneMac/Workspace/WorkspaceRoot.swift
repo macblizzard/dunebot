@@ -245,6 +245,8 @@ struct WorkspaceRoot: View {
                     create: { draft in
                         try await store.model.createRoutine(draft, for: bot.id)
                     },
+                    runNow: { id in try await store.model.runRoutineNow(id, for: bot.id) },
+                    delete: { id in try await store.model.deleteRoutine(id, for: bot.id) },
                     deliveries: RoutineDelivery.options(
                         bots: store.model.bots.map { (profile: $0.id, name: $0.displayName) }))
             case .logs:

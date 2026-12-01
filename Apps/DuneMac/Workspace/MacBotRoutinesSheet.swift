@@ -17,6 +17,11 @@ struct MacBotRoutinesSheet: View {
     let load: () async throws -> [BotRoutine]
     let setPaused: (String, Bool) async throws -> Void
     let create: (RoutineDraft) async throws -> BotRoutine
+    /// Fire one now (`POST /v1/routines/{id}/run`). Nil hides the row action — the engine's cron
+    /// has no run-now, so an engine bot's panel does not offer it.
+    let runNow: ((String) async throws -> Void)?
+    /// Delete one, behind the confirm.
+    let delete: ((String) async throws -> Void)?
     let deliveries: [RoutineDelivery]
 
     @Environment(\.dismiss) private var dismiss
@@ -25,6 +30,16 @@ struct MacBotRoutinesSheet: View {
     @State private var failure: String?
     @State private var busyJobID: String?
     @State private var showNewRoutine = false
+    /// The host's one sentence when neither the store nor an engine can serve routines — an
+    /// **explanation**, not an error: it is drawn as the panel's content, with no banner, no
+    /// retry, and no ＋. This is the fix for the panel that printed
+    /// `the host refused the turn (503)` verbatim: the `EngineOnlyRefusal` the phone's sheet
+    /// already turned into a sentence reached this panel's `reload` and fell into the same
+    /// `localizedDescription` bucket as every other failure.
+    @State private var engineReason: String?
+    /// The routine whose Delete was pressed, waiting on the confirm. Nil closes the dialog.
+    @State private var pendingDelete: BotRoutine?
+    @State private var deletingJobID: String?
 
     private var runningCount: Int { routines.filter { !$0.paused && !$0.completed }.count }
 
@@ -32,7 +47,9 @@ struct MacBotRoutinesSheet: View {
         VStack(spacing: 0) {
             header
             Divider()
-            if isLoading {
+            if let engineReason {
+                engineOnly(engineReason)
+            } else if isLoading {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if routines.isEmpty {
                 empty
@@ -43,6 +60,27 @@ struct MacBotRoutinesSheet: View {
         .frame(width: 560, height: 520)
         .background(Tokens.canvas)
         .onExitCommand { dismiss() }
+        .confirmationDialog(
+            "Delete \(pendingDelete?.name ?? "this routine")?",
+            isPresented: Binding(
+                get: { pendingDelete != nil },
+                set: { shown in if !shown { pendingDelete = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Delete", role: .destructive) {
+                if let routine = pendingDelete {
+                    Task { await confirmDelete(routine) }
+                }
+                pendingDelete = nil
+            }
+            .accessibilityIdentifier("routines.deleteConfirm")
+            .duneFocusQuiet()
+            Button("Cancel", role: .cancel) { pendingDelete = nil }
+                .duneFocusQuiet()
+        } message: {
+            Text("\(pendingDelete?.name ?? "This routine") will never fire again. This cannot be undone.")
+        }
         .task { await reload() }
         .sheet(isPresented: $showNewRoutine) {
             MacRoutineEditorSheet(botName: bot.displayName, deliveries: deliveries) { draft in
@@ -67,15 +105,17 @@ struct MacBotRoutinesSheet: View {
                     .foregroundStyle(Tokens.textSecondary)
             }
             Spacer()
-            Button {
-                showNewRoutine = true
-            } label: {
-                Image(systemName: "plus")
+            if engineReason == nil {
+                Button {
+                    showNewRoutine = true
+                } label: {
+                    Image(systemName: "plus")
+                }
+                .buttonStyle(.plain)
+                .help("Add a routine")
+                .accessibilityIdentifier("routines.add")
+                .duneFocusQuiet()
             }
-            .buttonStyle(.plain)
-            .help("Add a routine")
-            .accessibilityIdentifier("routines.add")
-            .duneFocusQuiet()
             Button {
                 Task { await reload() }
             } label: {
@@ -91,6 +131,24 @@ struct MacBotRoutinesSheet: View {
         }
         .padding(.horizontal, 16)
         .frame(height: 52)
+    }
+
+    /// What the panel says when routines are genuinely unavailable here: the host's sentence as
+    /// the content — no list, no ＋, no error banner — the same answer the phone's sheet draws.
+    private func engineOnly(_ sentence: String) -> some View {
+        VStack(spacing: 12) {
+            Image(systemName: "clock.arrow.circlepath")
+                .font(.system(size: 28, weight: .light))
+                .foregroundStyle(Tokens.textSecondary)
+            Text(sentence)
+                .font(TypeScale.font(TypeScale.sm))
+                .foregroundStyle(Tokens.textSecondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 32)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("routines.engineOnly")
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var empty: some View {
@@ -186,6 +244,57 @@ struct MacBotRoutinesSheet: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 7)
         .overlay(alignment: .bottom) { Divider().opacity(0.35) }
+        .contextMenu { rowActions(routine) }
+    }
+
+    /// The row's own actions — the same two verbs the phone's rows carry, in the same menu.
+    @ViewBuilder
+    private func rowActions(_ routine: BotRoutine) -> some View {
+        if let runNow, !routine.completed {
+            Button {
+                Task { await fire(routine) }
+            } label: {
+                Label("Run now", systemImage: "play")
+            }
+            .disabled(busyJobID == routine.id || deletingJobID == routine.id)
+            .accessibilityIdentifier("routines.runNow")
+            .duneFocusQuiet()
+        }
+        if let delete {
+            Button(role: .destructive) {
+                pendingDelete = routine
+            } label: {
+                Label("Delete…", systemImage: "trash")
+            }
+            .accessibilityIdentifier("routines.delete")
+            .duneFocusQuiet()
+        }
+    }
+
+    private func fire(_ routine: BotRoutine) async {
+        guard let runNow else { return }
+        busyJobID = routine.id
+        failure = nil
+        do {
+            try await runNow(routine.id)
+        } catch {
+            failure = error.localizedDescription
+        }
+        busyJobID = nil
+    }
+
+    /// Delete, after the confirm — the row leaves only when the host said yes.
+    private func confirmDelete(_ routine: BotRoutine) async {
+        guard let delete else { return }
+        deletingJobID = routine.id
+        failure = nil
+        do {
+            try await delete(routine.id)
+            await reload()
+        } catch {
+            failure = error.localizedDescription
+        }
+        deletingJobID = nil
     }
 
     private func reload() async {
@@ -193,6 +302,14 @@ struct MacBotRoutinesSheet: View {
         failure = nil
         do {
             routines = try await load()
+            engineReason = nil
+        } catch let refusal as EngineOnlyRefusal {
+            // `503 engine_only` is the host saying routines are not served here. That is what
+            // this panel is about on this host, so it becomes the panel's own sentence — never
+            // the `the host refused the turn (503)` wrapper a generic failure prints.
+            routines = []
+            engineReason = refusal.sentence
+            failure = nil
         } catch {
             failure = error.localizedDescription
         }

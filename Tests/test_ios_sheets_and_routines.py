@@ -17,10 +17,17 @@ switch whose value is the host's answer.
 **3. No way to add a skill.** `POST /v1/bots/{bot}/skills` writes the `SKILL.md`; the sheet gets a
 button and a form. The name rules are the route's — the form does not keep a second copy of them.
 
-**4. Routines printed a raw error.** Routines are the engine's `cron.manage`, so a Dunebot host has
-none: it answered `502 engine unreachable: IO error: Connection refused…` and the sheet showed it
-verbatim. The host now answers one sentence that names `cron.manage`, and the sheet draws that as its
-content instead of an error over an empty list.
+**4. Routines printed a raw error.** On 0.1.715 a Dunebot host had no routines at all: the per-bot
+route translated the engine's `cron.manage`, and with no engine behind it the sheet showed
+`502 engine unreachable: IO error: Connection refused…` verbatim. That route now answers one sentence
+naming `cron.manage`, and the sheet draws it as its content instead of an error over an empty list.
+
+The host has since grown its own scheduler (`duned/src/routines_host.rs`, `Tests/test_host_routines.py`),
+so `/v1/routines` is the route a host bot reads and this per-bot sentence is the **fallback** — kept,
+and still guarded here, because an app talking to an older daemon (or an engine profile on a host with
+an engine) still reaches it. The matrix row moved from `engineOnly` to `host` for that reason: the
+guards below pin the sentence and the two refusals that fall back, not a claim that the host has no
+scheduler.
 
 Swift and Rust do not build on this host, so these read the sources: they fail the moment a pane grows
 the defect again rather than after a ten-minute build and a manual look. Comments are stripped first —
@@ -260,10 +267,21 @@ class RoutinesSaysWhatItNeeds(unittest.TestCase):
         self.assertNotIn("404", text)
 
     def test_every_routines_route_answers_it_instead_of_the_socket_error(self) -> None:
-        # list, create, pause/resume and delete: one mapping, four call sites.
+        # The per-bot proxy's four verbs — list, create, pause/resume and delete — each map the
+        # socket error through the one function. The count is pinned because a fifth mapping added
+        # quietly is a route answering two different sentences; the host's own five verbs live in
+        # `routines_host.rs` and never reach this mapping at all.
         self.assertEqual(DUNED_ROUTINES.count(".map_err(engine_failure)?;"), 4)
+        for verb in ("pub async fn list_routines(", "pub async fn create_routine(",
+                     "pub async fn set_routine_state(", "pub async fn delete_routine("):
+            with self.subTest(verb=verb):
+                self.assertIn(verb, DUNED_ROUTINES)
         self.assertIn("StatusCode::SERVICE_UNAVAILABLE", DUNED_ROUTINES)
         self.assertIn('"code": "engine_only"', DUNED_ROUTINES)
+        # And the host's own store does not answer it: it is not a translation, it is the scheduler.
+        host = code(read("duned/src/routines_host.rs"))
+        self.assertNotIn("engine_failure", host)
+        self.assertNotIn("engine_only", host)
 
     def test_an_engine_refusal_is_stripped_of_its_json(self) -> None:
         self.assertIn("fn one_sentence(message: &str) -> String {", DUNED_ROUTINES)
@@ -286,16 +304,19 @@ class RoutinesSaysWhatItNeeds(unittest.TestCase):
         # And the sentence is the sheet's content, not a red footer under an empty list.
         self.assertIn('accessibilityIdentifier("routines.engineOnly")', ROUTINES_SHEET)
 
-    def test_the_matrix_still_calls_routines_engine_only(self) -> None:
-        # The honest sentence and the matrix must agree: this host does not serve routines, and does
-        # not claim to. A row that moved to `host` here would be a lie a test could not catch later.
+    def test_the_matrix_moved_to_host_and_still_names_the_fallback(self) -> None:
+        # The row moved from `engineOnly` to `host` when the daemon grew its own scheduler. What is
+        # pinned now is the agreement: the row says the host serves routines, and it still names the
+        # engine's `cron.manage` as the path an engine profile keeps.
         rows = [line for line in MATRIX.splitlines()
                 if line.startswith("| Routines: see, create, pause, resume")]
         self.assertEqual(len(rows), 1, "the routines row is gone from the matrix")
-        self.assertIn("engineOnly", rows[0])
+        self.assertIn("| host —", rows[0])
+        self.assertNotIn("engineOnly", rows[0])
         self.assertIn("cron.manage", rows[0])
-        # And the sentence names the same thing the row does, so a reader of either is not misled.
-        self.assertIn("503", rows[0])
+        # And the sentence above is still what the fallback answers, so a reader of either is not
+        # misled: the per-bot route exists, and it is a fallback rather than the feature.
+        self.assertIn("falls back to *only* when the host answers `engine_only` or `404`", APPS_DOC)
         self.assertIn("cron.manage", APPS_DOC)
 
 

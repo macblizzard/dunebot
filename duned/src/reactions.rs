@@ -493,6 +493,7 @@ mod tests {
             display: DisplayHub::spawn(engine_ws, Some(token_file)),
             relay_sockets: Default::default(),
             reactions: Registry::in_dir(dir),
+            routines_host: crate::routines_host::RoutineStore::in_dir(dir),
             audit: Arc::new(crate::audit::AuditLog::in_dir(dir)),
         })
     }

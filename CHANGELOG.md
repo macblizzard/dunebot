@@ -26,11 +26,24 @@ from the repository's history and the published release pages.
 - **MCP servers have a switch, and it reaches the session.** The host keeps a bot's servers in
   `harness/mcp-servers.json` and passes only the enabled ones on ACP `session/new`, which is the one
   place a session is given its tools (`GET|PATCH /v1/bots/<bot>/mcp-servers[/<name>]`).
-- **Routines says what it needs instead of printing a raw error.** Routines are the engine's
-  `cron.manage`, and a Dunebot host has no scheduler: it answered `502 engine unreachable: IO error:
-  Connection refused…` and the sheet showed that verbatim. The routes now answer `503 engine_only`
-  with one sentence naming `cron.manage`, and the sheet draws that sentence as its content — no
-  banner, no retry, no ＋. The feature-matrix row stays `engineOnly`.
+- **Routines are the host's own now: the ＋, run-now, delete, and the schedule grammar.**
+  `duned` owns a scheduler (`duned/src/routines_host.rs`): one private roster, `routines.json` under
+  `$DUNE_HOME` (0600, written to a temporary file and renamed into place), read by the routes and the
+  fire loop alike. `GET|POST /v1/routines`, `PATCH|DELETE /v1/routines/{id}` and
+  `POST /v1/routines/{id}/run` sit beside the engine's per-bot proxy, which is now the fallback the
+  app asks only after `engine_only` or 404. Both Routines sheets — the phone's and the Mac's — get the
+  ＋ (with the New Routine form), **Run now** and **Delete…** on each row, the delete behind a confirm
+  so a schedule that still fires cannot leave the screen on a refusal. A refused create is one
+  sentence naming the forms the host reads: `every 15 minutes` (also `every 2h`, `every 15m`),
+  `daily at 09:00`, five-field cron (`0 9 * * *`), or one ISO timestamp for a one-shot — and a
+  one-shot already in the past is refused rather than born finished. A window missed while the host
+  was off fires once on the first evaluation after boot and is recorded `late: true`; two missed
+  windows are one catch-up run, not two. A routine's turn is headless — no owner channel is attached,
+  so an approval request is answered at once with the narrowest allow the agent offered instead of
+  waiting for an app that is not there, which is what a scheduled turn did before. The Mac panel no longer prints
+  `the host refused the turn (503)`: an engine-only answer becomes the panel's own sentence, the same
+  way the phone's sheet already drew it. The feature-matrix row moves from `engineOnly` to `host`, and
+  routines on an engine profile are unchanged.
 
 - **Settings → Bots: the default-instructions box is an editor, not a page.** The pane drew
   `TextEditor` with a minimum height inside a `List` row, so it grew to fill whatever the row was

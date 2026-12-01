@@ -45,6 +45,7 @@ case there, with:
 | `sessionCompress` | `POST /v1/bots/{bot}/conversation/compress` | `session.compress` | `host` |
 | `sessionHidden` | `PATCH /v1/bots/{bot}/conversation` | `session.set_hidden` | `host` |
 | `skillsManage` | `GET`+`PUT` `/v1/bots/{bot}/instructions` | `skills.manage` | `host` |
+| `routines` | `GET`+`POST` `/v1/routines` (`PATCH`/`DELETE` `/v1/routines/{id}`, `POST /v1/routines/{id}/run`) | — (the bridge's `/v1/bots/{bot}/routines` proxies `cron.manage`) | `host` |
 | `capabilities` | none | `client.capabilities` | `engineOnly` |
 
 What the three states mean in behaviour, not just in words:
@@ -107,6 +108,14 @@ once per host. From that moment:
 
 `sessionClose` and `capabilities` are the two that remain `engineOnly`: closing a session is a
 socket frame, and the handshake is one by definition.
+
+**Routines are the host's own, with one fallback.** `duned` keeps the roster and the scheduler
+(`duned/src/routines_host.rs`), so `GET|POST /v1/routines` (with `PATCH`/`DELETE /v1/routines/{id}`
+and `POST /v1/routines/{id}/run`) is `host` on every host, engine or not. An engine profile's schedules are still the engine's `cron.manage` — but through the bridge's
+per-bot proxy route, not this client's socket, so the table declares **no** RPC for the capability
+and the call sites ask `/v1/routines` first and fall back to `/v1/bots/{bot}/routines` only on
+`503 engine_only` or `404` (`EndlessSessionPointer.isHostFirstFallback`, one predicate for all four
+verbs). The doc's `routines` row names the host route the daemon serves; the fallback is HTTP too.
 
 ## Adding a capability
 
