@@ -128,9 +128,11 @@ class DoneAlwaysHasADoor(unittest.TestCase):
     def test_done_is_not_conditional(self) -> None:
         toolbar = block(SHEET, "ToolbarItem(placement: .confirmationAction) {", "ToolbarItem(placement: .cancellationAction)")
         done_at = toolbar.index('Button("Done")')
-        create_at = toolbar.index("if let create {")
+        create_at = toolbar.index("if let create, engineReason == nil {")
         self.assertLess(create_at, done_at, "Done is inside no `if`, and comes after the +")
         self.assertIn('accessibilityIdentifier("routines.done")', toolbar)
+        # The sentence case hides the + as well: a host with no engine has no scheduler to add to.
+        self.assertIn("engineReason == nil", toolbar)
 
     def test_the_editor_gets_a_mac_sheet_floor(self) -> None:
         self.assertIn(".sheetSizing(minWidth: 520, minHeight: 560)", EDITOR,

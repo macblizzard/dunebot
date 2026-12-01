@@ -9,14 +9,22 @@ import DuneUI
 /// skills with a switch each; on a host-served bot it was the persona and its documents — under a
 /// title that said *Skills*, with `memory` missing whenever the bot had not written one yet, and with
 /// nothing at all about the skills its harness was loading (reported with a screenshot, 2026-12-01).
-/// Two headings now, because they are two different things: **Instructions** is the text the bot
-/// reads on its next turn, **Skills** is the directories its harness loads. The title names both, so
-/// a list of documents cannot read as a list of skills again.
+/// **Instructions** is the text the bot reads on its next turn, **Skills** is the directories its
+/// harness loads, and **MCP** is the servers its sessions are given. The title names what is inside,
+/// so a list of documents cannot read as a list of skills again.
 ///
-/// A toggle is not cosmetic: on an engine host it rewrites the bot's own config, so a switch here
-/// survives a relaunch, applies to the next turn, and applies to this bot alone. A host-served bot's
-/// skills have no switch — they are files in its own folder, listed by the host's skills route, and
-/// turning one off is not a thing that route can do.
+/// A switch is not cosmetic, and it means the same thing on both kinds of host: off is off for the
+/// next turn, not hidden-and-still-callable.
+///
+/// - **A host-served skill** is off when its `SKILL.md` has been renamed to `SKILL.md.disabled` —
+///   the harness's own rule for what it loads, so nothing has to be taught to respect a flag.
+/// - **A host-served MCP server** is off when the host leaves it out of the array it sends on
+///   `session/new`. ACP hands a session its servers once, so that reaches the bot's *next* session;
+///   the footer says so rather than implying a switch can reach back into a running turn.
+///
+/// Neither write is optimistic: the switch draws `skill.enabled` / `server.enabled`, which are the
+/// **host's** answers, so it moves when the host has accepted and not before. A refusal leaves the row
+/// where it was and prints the host's own sentence under the list.
 struct BotToolsSheet: View {
     enum Kind {
         case skills
@@ -68,10 +76,28 @@ struct BotToolsSheet: View {
     @State private var skillsFailure: String?
     @State private var showInstructions = false
 
+    /// The MCP servers this bot's sessions are given (`GET /v1/bots/{bot}/mcp-servers`), and the
+    /// sentence for a host that could not answer.
+    @State private var hostServers: [HostMCPServer] = []
+    @State private var serversFailure: String?
+    /// One switch at a time, per row: the name whose write is in flight.
+    @State private var busySkill: String?
+    @State private var busyServer: String?
+    /// A switch the host refused. Apart from the read failures above, because it is about an act,
+    /// not about a list.
+    @State private var writeFailure: String?
+    @State private var showNewSkill = false
+
     /// Whether the Skills pane is the host's instructions editor — the table's answer
     /// (`HostRoute.skillsManage`), not a second guess about the host.
     private var servesInstructions: Bool {
         kind == .skills && model.usesHostInstructions(bot.id)
+    }
+
+    /// Whether the MCP pane is the host's own record. Same question, same table: the servers a
+    /// host-served bot runs are `bots/{bot}/harness/mcp-servers.json`, which the turn reads.
+    private var servesHostMCP: Bool {
+        kind == .mcp && model.usesHostInstructions(bot.id)
     }
 
     /// The sheet's own name. A host-served bot's sheet holds instructions **and** skills, so the title
@@ -113,6 +139,8 @@ struct BotToolsSheet: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if servesInstructions {
                     setupPane
+                } else if servesHostMCP {
+                    serversPane
                 } else if let failure, description == nil {
                     ContentUnavailableView {
                         Label("Couldn't read this bot's \(kind.title.lowercased())", systemImage: kind.symbol)
@@ -135,9 +163,25 @@ struct BotToolsSheet: View {
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                // One item, two controls. A `ToolbarItemGroup` whose first member is conditional
+                // collapsed on macOS and left the sheet with no way out (see `BotRoutinesSheet`,
+                // reported 2026-11-16), so Done must never depend on whether the other button drew.
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { dismiss() }
-                    .duneFocusQuiet()
+                    HStack(spacing: 14) {
+                        if canAddSkill {
+                            Button {
+                                showNewSkill = true
+                            } label: {
+                                Image(systemName: "plus")
+                            }
+                            .accessibilityLabel("Add skill")
+                            .accessibilityIdentifier("skills.add")
+                            .duneFocusQuiet()
+                        }
+                        Button("Done") { dismiss() }
+                        .accessibilityIdentifier("tools.done")
+                        .duneFocusQuiet()
+                    }
                 }
                 ToolbarItem(placement: .topBarLeading) {
                     Button {
@@ -157,15 +201,33 @@ struct BotToolsSheet: View {
             instructionsEditor
                 .duneSheetChrome()
         }
+        // Creating a skill is a write the host performs: the form collects three fields, and the route
+        // answers the row it wrote or the sentence that refused it.
+        .sheet(isPresented: $showNewSkill) {
+            NewSkillSheet(botName: bot.displayName) { name, summary, prose in
+                let made = try await model.addSkill(name: name, description: summary,
+                                                    body: prose, for: bot.id)
+                // Re-read rather than insert the row returned: the list is the host's, and a
+                // locally-built row could show a description the file does not have.
+                await load()
+                return made
+            }
+            .duneSheetChrome()
+        }
         // A long list owns the sheet's own drag gesture; this strip does not (see `duneSwipeToDismiss`).
         .duneSwipeToDismiss()
     }
 
+    /// A host-served bot can be given a new skill: its skills are files this host writes, and the
+    /// route is the one that decides whether a name is one it will take.
+    private var canAddSkill: Bool { servesInstructions }
+
     // MARK: A host-served bot: instructions, then skills
 
     /// Two sections, two routes. **Instructions** is what the bot reads (`/instructions`), **Skills**
-    /// is what its harness loads (`/skills`). Neither is a toggle: a document is text the bot follows,
-    /// a skill is a directory in its own folder, and this sheet edits the first and lists the second.
+    /// is what its harness loads (`/skills`). The first is text the bot follows and is edited in the
+    /// shared editor; the second is a directory in the bot's own folder, and a switch renames one file
+    /// in it.
     private var setupPane: some View {
         List {
             Section {
@@ -199,6 +261,9 @@ struct BotToolsSheet: View {
                     ForEach(hostSkills) { skill in
                         skillRow(skill)
                     }
+                }
+                if let writeFailure {
+                    sheetFailure(writeFailure)
                 }
             } header: {
                 Text("Skills")
@@ -252,22 +317,38 @@ struct BotToolsSheet: View {
         .accessibilityIdentifier("instructionRow-\(document.name)")
     }
 
-    /// One skill: its name, and the one line its `SKILL.md` says about itself when it says anything.
-    /// A skill with no description is printed as its name alone — a sentence this sheet made up would
-    /// be indistinguishable from the file's own.
+    /// One skill: its name, the one line its `SKILL.md` says about itself when it says anything, and
+    /// whether the harness loads it.
+    ///
+    /// The switch reads the host's `enabled`, so it does not move until the host has answered; the row
+    /// dims while its write is in flight. A skill with no description is printed as its name alone —
+    /// a sentence this sheet made up would be indistinguishable from the file's own.
     private func skillRow(_ skill: HostSkill) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(skill.name)
-                .font(TypeScale.font(TypeScale.md, weight: .medium))
-                .foregroundStyle(Tokens.textPrimary)
-            if !skill.description.isEmpty {
-                Text(skill.description)
-                    .font(TypeScale.font(TypeScale.sm))
-                    .foregroundStyle(Tokens.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
+        Toggle(isOn: Binding(
+            get: { skill.enabled },
+            set: { wanted in Task { await setHostSkill(skill, enabled: wanted) } }
+        )) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(skill.name)
+                    .font(TypeScale.font(TypeScale.md, weight: .medium))
+                    .foregroundStyle(Tokens.textPrimary)
+                if !skill.description.isEmpty {
+                    Text(skill.description)
+                        .font(TypeScale.font(TypeScale.sm))
+                        .foregroundStyle(Tokens.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if !skill.enabled {
+                    Text("off — its SKILL.md is set aside, so the next turn does not load it")
+                        .font(TypeScale.font(TypeScale.caption))
+                        .foregroundStyle(Tokens.textMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
-        .padding(.vertical, 1)
+        .disabled(busySkill != nil)
+        .opacity(busySkill == skill.name ? 0.5 : 1)
+        .duneFocusQuiet()
         .accessibilityIdentifier("skillRow-\(skill.name)")
     }
 
@@ -284,9 +365,125 @@ struct BotToolsSheet: View {
         guard !hostSkills.isEmpty else {
             return "Skills are the folders this bot's harness loads from its own home on the host."
         }
-        return hostSkills.count == 1
+        let total = hostSkills.count == 1
             ? "1 skill this bot's harness loads."
             : "\(hostSkills.count) skills this bot's harness loads."
+        let off = hostSkills.filter { !$0.enabled }.count
+        guard off > 0 else { return total }
+        return off == 1 ? "\(total) One is off." : "\(total) \(off) are off."
+    }
+
+    /// One switch write. The host renames the marker file and answers the row it read back; the list
+    /// takes that answer rather than the finger's, so what is drawn is what is on disk.
+    private func setHostSkill(_ skill: HostSkill, enabled: Bool) async {
+        busySkill = skill.name
+        writeFailure = nil
+        do {
+            let updated = try await model.setSkill(skill.name, enabled: enabled, for: bot.id)
+            if let index = hostSkills.firstIndex(where: { $0.name == skill.name }) {
+                hostSkills[index] = updated
+            } else {
+                hostSkills.append(updated)
+            }
+        } catch {
+            writeFailure = Self.sentence(error)
+        }
+        busySkill = nil
+    }
+
+    // MARK: A host-served bot: its MCP servers
+
+    /// Each server its next session is given, with a switch. Empty is an ordinary answer — a bot that
+    /// has never had one — so it gets a sentence, not an error.
+    private var serversPane: some View {
+        List {
+            Section {
+                if hostServers.isEmpty {
+                    Text(serversEmptySentence)
+                        .font(TypeScale.font(TypeScale.sm))
+                        .foregroundStyle(serversFailure == nil ? Tokens.textSecondary : Tokens.danger)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    ForEach(hostServers) { server in
+                        serverRow(server)
+                    }
+                }
+                if let writeFailure {
+                    sheetFailure(writeFailure)
+                }
+            } header: {
+                Text("MCP servers")
+            } footer: {
+                Text(serversFooter)
+                    .font(TypeScale.font(TypeScale.sm))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .listStyle(.insetGrouped)
+        .refreshable { await load() }
+    }
+
+    private func serverRow(_ server: HostMCPServer) -> some View {
+        Toggle(isOn: Binding(
+            get: { server.enabled },
+            set: { wanted in Task { await setHostServer(server, enabled: wanted) } }
+        )) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(server.name)
+                    .font(TypeScale.font(TypeScale.md, weight: .medium))
+                    .foregroundStyle(Tokens.textPrimary)
+                Text(server.detail)
+                    .font(TypeScale.font(TypeScale.sm))
+                    .foregroundStyle(Tokens.textSecondary)
+                    .lineLimit(2)
+            }
+        }
+        .disabled(busyServer != nil)
+        .opacity(busyServer == server.name ? 0.5 : 1)
+        .duneFocusQuiet()
+        .accessibilityIdentifier("mcpRow-\(server.name)")
+    }
+
+    private var serversEmptySentence: String {
+        if let serversFailure {
+            return "Couldn't read this bot's MCP servers. \(serversFailure)"
+        }
+        return "\(bot.displayName) has no MCP servers recorded on this host yet."
+    }
+
+    private var serversFooter: String {
+        guard !hostServers.isEmpty else {
+            return "This host keeps a bot's MCP servers beside its binding, and hands them to the "
+                 + "agent when it opens a session."
+        }
+        let on = hostServers.filter(\.enabled).count
+        return "\(on) of \(hostServers.count) on. A change is picked up when the bot's next session "
+             + "opens — an agent is given its servers once, at the start of a session."
+    }
+
+    private func setHostServer(_ server: HostMCPServer, enabled: Bool) async {
+        busyServer = server.name
+        writeFailure = nil
+        do {
+            let updated = try await model.setMCPServer(server.name, enabled: enabled, for: bot.id)
+            if let index = hostServers.firstIndex(where: { $0.name == server.name }) {
+                hostServers[index] = updated
+            }
+        } catch {
+            writeFailure = Self.sentence(error)
+        }
+        busyServer = nil
+    }
+
+    /// A refused write, said under the list it belongs to: the host's own sentence, and nothing else.
+    /// Not a `ContentUnavailableView` — the list is still there and still true; only that one act did
+    /// not happen.
+    private func sheetFailure(_ sentence: String) -> some View {
+        Label(sentence, systemImage: "exclamationmark.triangle")
+            .font(TypeScale.font(TypeScale.sm))
+            .foregroundStyle(Tokens.danger)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("tools.writeFailure")
     }
 
     /// The shared editor, in a sheet of its own: the phone's list is a table of contents, and editing
@@ -446,6 +643,10 @@ struct BotToolsSheet: View {
             await loadSetup()
             return
         }
+        if servesHostMCP {
+            await loadServers()
+            return
+        }
         isLoading = description == nil
         failure = nil
         do {
@@ -493,5 +694,126 @@ struct BotToolsSheet: View {
             skillsFailure = Self.sentence(error)
         }
         isLoading = false
+    }
+
+    /// The MCP list is its own route and its own failure: a host that cannot answer it says so under
+    /// the heading rather than blanking a sheet that has nothing else on it.
+    private func loadServers() async {
+        isLoading = hostServers.isEmpty
+        serversFailure = nil
+        do {
+            hostServers = try await model.mcpServers(for: bot.id)
+        } catch {
+            hostServers = []
+            serversFailure = Self.sentence(error)
+        }
+        isLoading = false
+    }
+}
+
+/// The Add skill form: three fields and one button.
+///
+/// The name is checked here only for being non-empty. Every rule — lowercase, hyphens, uniqueness — is
+/// the route's, and it answers with a sentence. Two validators would be two chances to disagree, and
+/// the only one that matters is the one the file on disk obeys.
+private struct NewSkillSheet: View {
+    let botName: String
+    let create: (String, String, String) async throws -> HostSkill
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var name = ""
+    @State private var summary = ""
+    @State private var prose = ""
+    @State private var failure: String?
+    @State private var isSaving = false
+
+    private var canSave: Bool {
+        !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !isSaving
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("release-notes", text: $name)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .accessibilityIdentifier("newSkill.name")
+                } header: {
+                    Text("Name")
+                } footer: {
+                    Text("Lowercase letters, digits and single hyphens, starting and ending with a "
+                         + "letter or digit. It becomes the folder the skill lives in, and the name "
+                         + "\(botName) reaches for.")
+                        .font(TypeScale.font(TypeScale.sm))
+                }
+
+                Section {
+                    TextField("What it is for, in one line", text: $summary)
+                        .accessibilityIdentifier("newSkill.description")
+                } header: {
+                    Text("Description")
+                } footer: {
+                    Text("The line the Skills list prints under the name. Leave it empty and the list "
+                         + "shows the name alone.")
+                        .font(TypeScale.font(TypeScale.sm))
+                }
+
+                Section {
+                    TextField("How \(botName) should use it…", text: $prose, axis: .vertical)
+                        .lineLimit(6...12)
+                        .accessibilityIdentifier("newSkill.body")
+                } header: {
+                    Text("Instructions (optional)")
+                }
+
+                if let failure {
+                    Section {
+                        Label(failure, systemImage: "exclamationmark.triangle")
+                            .font(TypeScale.font(TypeScale.sm))
+                            .foregroundStyle(Tokens.danger)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("newSkill.failure")
+                    }
+                }
+            }
+            .navigationTitle("Add skill")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                        .duneFocusQuiet()
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    HStack(spacing: 14) {
+                        if isSaving {
+                            ProgressView().controlSize(.small)
+                        }
+                        Button("Add") { Task { await save() } }
+                            .disabled(!canSave)
+                            .accessibilityIdentifier("newSkill.add")
+                            .duneFocusQuiet()
+                    }
+                }
+            }
+        }
+        .duneSwipeToDismiss()
+    }
+
+    private func save() async {
+        isSaving = true
+        failure = nil
+        do {
+            _ = try await create(name.trimmingCharacters(in: .whitespacesAndNewlines), summary, prose)
+            // The list is re-read by the caller; closing is all this sheet has left to do.
+            dismiss()
+        } catch {
+            if let localized = error as? LocalizedError, let description = localized.errorDescription {
+                failure = description
+            } else {
+                failure = error.localizedDescription
+            }
+        }
+        isSaving = false
     }
 }

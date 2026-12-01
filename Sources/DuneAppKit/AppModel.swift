@@ -5621,15 +5621,72 @@ public final class AppModel: ObservableObject {
     /// `GET /v1/bots/{bot}/skills` — the skills this bot's harness actually loads.
     ///
     /// The other half of the same panel. `instructions(for:)` answers what the bot *reads*; this
-    /// answers what it can *do*. Read-only: a skill is a directory in the bot's harness home, and the
-    /// pane that lists them does not turn one off — `skills.manage` on an engine host is where that
-    /// lives, and a host-served bot has no engine to turn it off in.
+    /// answers what it can *do*. Each row carries whether it is on, because a skill can now be
+    /// switched off without being deleted (the host renames its marker file), and a list that could
+    /// not say which ones were off would be a list a sheet has to guess at.
     public func skills(for bot: BotID) async throws -> [HostSkill] {
         guard case .host = path(for: .skillsManage, bot: bot) else {
             throw HostRouteRefusal(.skillsManage)
         }
         guard let events = botEvents else { throw BotEventsError.notHarnessBacked }
         return try await events.getSkills(bot: bot)
+    }
+
+    /// `PATCH /v1/bots/{bot}/skills/{name}` — switch one skill off, or back on.
+    ///
+    /// Answers the row the host read back from disk. A refusal is the host's own sentence (an unknown
+    /// name, a skill that disappeared), which is what the sheet shows instead of a red banner of its
+    /// own making.
+    @discardableResult
+    public func setSkill(_ name: String, enabled: Bool, for bot: BotID) async throws -> HostSkill {
+        guard case .host = path(for: .skillsManage, bot: bot) else {
+            throw HostRouteRefusal(.skillsManage)
+        }
+        guard let events = botEvents else { throw BotEventsError.notHarnessBacked }
+        return try await events.setSkillEnabled(bot: bot, name: name, enabled: enabled)
+    }
+
+    /// `POST /v1/bots/{bot}/skills` — write a new skill into this bot's own folder.
+    ///
+    /// The route decides whether the name is one it will take (lowercase letters, digits and single
+    /// hyphens; not already used) and says why in a sentence, so the form does not also enforce a
+    /// rule of its own that could disagree with the host's.
+    @discardableResult
+    public func addSkill(name: String, description: String, body: String,
+                         for bot: BotID) async throws -> HostSkill {
+        guard case .host = path(for: .skillsManage, bot: bot) else {
+            throw HostRouteRefusal(.skillsManage)
+        }
+        guard let events = botEvents else { throw BotEventsError.notHarnessBacked }
+        return try await events.createSkill(bot: bot, name: name,
+                                            description: description, body: body)
+    }
+
+    /// `GET /v1/bots/{bot}/mcp-servers` — the MCP servers this bot's next session is given.
+    ///
+    /// A host-served bot's servers are the host's own record (`duned/src/bot_mcp.rs`), which is also
+    /// what the turn hands the agent on `session/new` — so this list and the bot's tools are the same
+    /// thing, not two copies of a setting.
+    public func mcpServers(for bot: BotID) async throws -> [HostMCPServer] {
+        guard case .host = path(for: .skillsManage, bot: bot) else {
+            throw HostRouteRefusal(.skillsManage)
+        }
+        guard let events = botEvents else { throw BotEventsError.notHarnessBacked }
+        return try await events.getMCPServers(bot: bot)
+    }
+
+    /// `PATCH /v1/bots/{bot}/mcp-servers/{name}` — take one server out of this bot's sessions.
+    ///
+    /// Reaches the bot's next session, not a running turn: ACP gives a session its servers once, and
+    /// the sheet says so rather than implying a switch can reach back into one.
+    @discardableResult
+    public func setMCPServer(_ name: String, enabled: Bool,
+                             for bot: BotID) async throws -> HostMCPServer {
+        guard case .host = path(for: .skillsManage, bot: bot) else {
+            throw HostRouteRefusal(.skillsManage)
+        }
+        guard let events = botEvents else { throw BotEventsError.notHarnessBacked }
+        return try await events.setMCPServerEnabled(bot: bot, name: name, enabled: enabled)
     }
 
     /// `PUT /v1/bots/{bot}/instructions[/{name}]` — replace the persona (`name: nil`) or a document.

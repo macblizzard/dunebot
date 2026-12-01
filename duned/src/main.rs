@@ -22,6 +22,7 @@ mod bot_attachments;
 mod bot_avatar;
 mod bot_docs;
 mod bot_message;
+mod bot_mcp;
 mod bot_sessions;
 mod bot_skills;
 mod bots_index;
@@ -691,9 +692,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             get(instructions::get_one).put(instructions::put_one),
         )
         // The skills this bot's harness actually loads — `bots/{bot}/harness/.claude/skills/*`.
-        // A read-only projection: skills are files, and the pane that lists them is not an editor.
-        // See bot_skills.rs.
-        .route("/v1/bots/{profile}/skills", get(bot_skills::list))
+        // A read-only projection of the directory... except for two verbs that are the directory's
+        // own: `PATCH` renames a skill's marker file off (`SKILL.md.disabled`, the name the harness
+        // does not load), and `POST` writes a new `SKILL.md`. See bot_skills.rs.
+        .route(
+            "/v1/bots/{profile}/skills",
+            get(bot_skills::list).post(bot_skills::create),
+        )
+        .route(
+            "/v1/bots/{profile}/skills/{name}",
+            axum::routing::patch(bot_skills::set_enabled),
+        )
+        // The MCP servers this bot's sessions are given, and the switch that takes one out of them.
+        // The record is the host's own file (`bots/{bot}/harness/mcp-servers.json`) — see bot_mcp.rs —
+        // and `harness::mod` reads it, so "off" here is off in the next session.
+        .route("/v1/bots/{profile}/mcp-servers", get(bot_mcp::list))
+        .route(
+            "/v1/bots/{profile}/mcp-servers/{name}",
+            axum::routing::patch(bot_mcp::set_enabled),
+        )
         .route(
             "/v1/bots/{profile}/session",
             // The shared pointer two paired devices agree on. An unknown bot answers 200/null,

@@ -648,7 +648,7 @@ enum Failure: Error, Equatable, LocalizedError {
         // an error the user should ever see — it just means "ask the local cache instead".
         if http.statusCode == 404 || http.statusCode == 204 { return nil }
         guard (200..<300).contains(http.statusCode) else {
-            throw Failure.rejected(status: http.statusCode, detail: Self.detail(from: data))
+            throw Self.refusal(status: http.statusCode, data: data)
         }
         // A body this client cannot read is "no usable answer", not a failure: the pointer is an
         // optimisation, and opening a conversation must never depend on parsing it.
@@ -684,7 +684,7 @@ enum Failure: Error, Equatable, LocalizedError {
             return
         }
         guard (200..<300).contains(http.statusCode) else {
-            throw Failure.rejected(status: http.statusCode, detail: Self.detail(from: data))
+            throw Self.refusal(status: http.statusCode, data: data)
         }
     }
 
@@ -724,7 +724,7 @@ enum Failure: Error, Equatable, LocalizedError {
         guard let http = response as? HTTPURLResponse else { throw Failure.notHTTP }
         if http.statusCode == 404 || http.statusCode == 204 { return [:] }
         guard (200..<300).contains(http.statusCode) else {
-            throw Failure.rejected(status: http.statusCode, detail: Self.detail(from: data))
+            throw Self.refusal(status: http.statusCode, data: data)
         }
         return BotPreviewFeed.decode(data).previews
     }
@@ -753,7 +753,7 @@ enum Failure: Error, Equatable, LocalizedError {
             return BotPreviewFeed(previews: try await previews())
         }
         guard (200..<300).contains(http.statusCode) else {
-            throw Failure.rejected(status: http.statusCode, detail: Self.detail(from: data))
+            throw Self.refusal(status: http.statusCode, data: data)
         }
         return BotPreviewFeed.decode(data)
     }
@@ -781,7 +781,7 @@ enum Failure: Error, Equatable, LocalizedError {
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw Failure.notHTTP }
         guard (200..<300).contains(http.statusCode) else {
-            throw Failure.rejected(status: http.statusCode, detail: Self.detail(from: data))
+            throw Self.refusal(status: http.statusCode, data: data)
         }
     }
 
@@ -976,7 +976,7 @@ enum Failure: Error, Equatable, LocalizedError {
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw Failure.notHTTP }
         guard (200..<300).contains(http.statusCode) else {
-            throw Failure.rejected(status: http.statusCode, detail: Self.detail(from: data))
+            throw Self.refusal(status: http.statusCode, data: data)
         }
     }
 
@@ -1675,7 +1675,7 @@ enum Failure: Error, Equatable, LocalizedError {
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw Failure.notHTTP }
         guard (200..<300).contains(http.statusCode) else {
-            throw Failure.rejected(status: http.statusCode, detail: Self.detail(from: data))
+            throw Self.refusal(status: http.statusCode, data: data)
         }
         return data
     }
@@ -1694,7 +1694,7 @@ enum Failure: Error, Equatable, LocalizedError {
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw Failure.notHTTP }
         guard (200..<300).contains(http.statusCode) else {
-            throw Failure.rejected(status: http.statusCode, detail: Self.detail(from: data))
+            throw Self.refusal(status: http.statusCode, data: data)
         }
         return data
     }
@@ -1714,7 +1714,7 @@ enum Failure: Error, Equatable, LocalizedError {
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw Failure.notHTTP }
         guard (200..<300).contains(http.statusCode) else {
-            throw Failure.rejected(status: http.statusCode, detail: Self.detail(from: data))
+            throw Self.refusal(status: http.statusCode, data: data)
         }
         return data
     }
@@ -1731,7 +1731,7 @@ enum Failure: Error, Equatable, LocalizedError {
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw Failure.notHTTP }
         guard (200..<300).contains(http.statusCode) else {
-            throw Failure.rejected(status: http.statusCode, detail: Self.detail(from: data))
+            throw Self.refusal(status: http.statusCode, data: data)
         }
         return data
     }
@@ -1750,7 +1750,7 @@ enum Failure: Error, Equatable, LocalizedError {
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw Failure.notHTTP }
         guard (200..<300).contains(http.statusCode) else {
-            throw Failure.rejected(status: http.statusCode, detail: Self.detail(from: data))
+            throw Self.refusal(status: http.statusCode, data: data)
         }
         return data
     }
@@ -1767,7 +1767,7 @@ enum Failure: Error, Equatable, LocalizedError {
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw Failure.notHTTP }
         guard (200..<300).contains(http.statusCode) else {
-            throw Failure.rejected(status: http.statusCode, detail: Self.detail(from: data))
+            throw Self.refusal(status: http.statusCode, data: data)
         }
         return data
     }
@@ -1796,6 +1796,24 @@ enum Failure: Error, Equatable, LocalizedError {
     private static func detail(from data: Data) -> String? {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         return object["detail"] as? String
+    }
+
+    /// One refused bridge answer, as the error the caller should see.
+    ///
+    /// `503 engine_only` is the one refusal that is **not** a failure: the route is the engine's
+    /// (`cron.manage` for routines) and this host has no engine answering, so nothing the person did
+    /// was wrong and retrying cannot help. It becomes `EngineOnlyRefusal`, whose sentence the sheet
+    /// prints where the list would be. Everything else stays `Failure.rejected`, which carries the
+    /// status and the host's detail as it always has.
+    static func refusal(status: Int, data: Data) -> Error {
+        if status == 503,
+           let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           (object["code"] as? String) == "engine_only" {
+            let sentence = ((object["detail"] as? String) ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !sentence.isEmpty { return EngineOnlyRefusal(sentence: sentence) }
+        }
+        return Failure.rejected(status: status, detail: detail(from: data))
     }
 }
 

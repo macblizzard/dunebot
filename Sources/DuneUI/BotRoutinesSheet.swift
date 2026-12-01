@@ -15,6 +15,10 @@ import DuneKit
 /// - A switch that fails puts itself back. `paused` is host state, so the row is flipped locally to
 ///   answer the finger immediately, then re-read from the host on failure rather than left showing a
 ///   change the scheduler never accepted.
+/// - **A host with no engine gets one sentence, not an error.** Routines are the engine's
+///   `cron.manage`; a Dunebot host has no scheduler and says so in its own words (`EngineOnlyRefusal`
+///   from a `503 engine_only`), which this sheet draws as its whole content — no banner, no retry,
+///   and no + button, because there is nothing here that a new routine could be added to.
 public struct BotRoutinesSheet: View {
     private let botName: String
     private let load: () async throws -> [BotRoutine]
@@ -29,6 +33,11 @@ public struct BotRoutinesSheet: View {
     @State private var routines: [BotRoutine] = []
     @State private var isLoading = true
     @State private var failure: String?
+    /// The host's one sentence when it has no engine to ask: routines are the engine's `cron.manage`,
+    /// and this host does not have a scheduler. Kept apart from `failure` on purpose — it is an
+    /// explanation, not an error: no banner, no retry, no create button, and no empty state claiming
+    /// the bot has nothing scheduled.
+    @State private var engineReason: String?
     @State private var busyJobID: String?
     @State private var showNewRoutine = false
 
@@ -47,6 +56,22 @@ public struct BotRoutinesSheet: View {
     public var body: some View {
         NavigationStack {
             List {
+                if let engineReason {
+                    // The whole sheet, because there is nothing else true to say: this host has no
+                    // scheduler, so there is no list to draw, nothing to add and nothing to pause.
+                    // The sentence names what routines need (`cron.manage`) instead of the 502/404
+                    // the route used to answer with.
+                    Section {
+                        Label("Routines need the engine", systemImage: "clock.arrow.circlepath")
+                            .font(TypeScale.font(TypeScale.md))
+                            .foregroundStyle(Tokens.textSecondary)
+                        Text(engineReason)
+                            .font(TypeScale.font(TypeScale.sm))
+                            .foregroundStyle(Tokens.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("routines.engineOnly")
+                    }
+                } else {
                 // What a routine is, once, in the sheet's own words: the switch below is a real
                 // change to the host's scheduler, not a display filter.
                 Section {
@@ -87,6 +112,7 @@ public struct BotRoutinesSheet: View {
                         }
                     }
                 }
+                }
             }
             .listStyle(.plain)
             .background(Tokens.canvas)
@@ -101,7 +127,7 @@ public struct BotRoutinesSheet: View {
                 // buttons, no placement left to the platform.
                 ToolbarItem(placement: .confirmationAction) {
                     HStack(spacing: 12) {
-                        if let create {
+                        if let create, engineReason == nil {
                             Button {
                                 showNewRoutine = true
                             } label: {
@@ -210,8 +236,18 @@ public struct BotRoutinesSheet: View {
         failure = nil
         do {
             routines = try await load()
+            engineReason = nil
         } catch {
-            failure = error.localizedDescription
+            // `503 engine_only` is the host saying routines are the engine's `cron.manage` and it has
+            // no engine to ask. That is not a failure to report in red over an empty list — it is
+            // what this sheet is about on this host, so it becomes the sheet's own sentence.
+            if let refusal = error as? EngineOnlyRefusal {
+                routines = []
+                engineReason = refusal.sentence
+                failure = nil
+            } else {
+                failure = error.localizedDescription
+            }
         }
         isLoading = false
     }

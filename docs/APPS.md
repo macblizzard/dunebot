@@ -386,6 +386,48 @@ every `option`, because a stub list is a list to choose from, and the host refus
 it (`model_catalogue::check_model`). A pick is the same write in every state:
 `PATCH /v1/bots/<bot> {"model": "provider/model"}`.
 
+## Skills, MCP and Library: three sheets, one host
+
+The drawer's **Skills**, **MCP** and **Library** rows each open a sheet, and on a Dunebot host each one
+is answered by that host rather than by an engine. They are three different resources, so they read as
+three different sheets:
+
+- **Skills** — two sections, two routes. *Instructions* is what the bot reads on its next turn
+  (`GET|PUT /v1/bots/<bot>/instructions`: the persona, then the named documents). *Skills* is what its
+  harness loads (`GET /v1/bots/<bot>/skills`): one directory per skill under
+  `bots/<bot>/harness/.claude/skills`, with the line its `SKILL.md` says about itself.
+  - **A switch per skill.** Off does not delete anything: the host renames the marker inside the
+    skill's own folder — `SKILL.md` → `SKILL.md.disabled` — which is the harness's own rule for what it
+    loads, so a skill that is off is not loaded on the next turn and its text is still there to switch
+    back on. `PATCH /v1/bots/<bot>/skills/<name> {"enabled": false}`. The switch is drawn from the
+    host's answer, so it moves when the host has accepted and not before, and a refusal prints the
+    host's sentence under the list.
+  - **Add skill** (the ＋ beside Done). Name, description, and an optional body;
+    `POST /v1/bots/<bot>/skills` writes `SKILL.md` (directory 0700, file 0600) with the frontmatter the
+    harness reads and answers the path and size it wrote. The name rules are the route's — lowercase
+    letters, digits and single hyphens, unique for this bot — and the form keeps no copy of them, so a
+    refusal is always the one that governs the file.
+- **MCP** — the servers this bot's sessions are given (`GET /v1/bots/<bot>/mcp-servers`), each with a
+  switch (`PATCH …/mcp-servers/<name>`). The host keeps them in `bots/<bot>/harness/mcp-servers.json`
+  beside the binding and passes only the enabled ones to the agent on ACP `session/new` — the one place
+  a session is given its tools. So a change is picked up when the bot's next session opens: immediately
+  if nothing is warm, and on the next fresh session otherwise. The sheet says that rather than implying
+  a switch reaches into a running turn.
+- **Library** — the bot's workspace: the files it can see and open. Read from the host, listed with
+  sizes and times, and a tap opens the file. Nothing here is a setting; the only write is the file you
+  open.
+
+All three dismiss with **Done**, and all three can be swiped down. Both are the sheet's own gesture on
+its content, not a band laid over the navigation bar — a band over the top 44 pt is a band over Done,
+and that is exactly how the button went dead on these three sheets in 0.1.715.
+
+**Routines is the exception, and it says so.** A routine is a job the *engine* runs on a schedule, so
+the sheet's routes are a translation of the engine's `cron.manage`; a Dunebot host owns no scheduler.
+It answers `503 engine_only` with one sentence — routines are the engine's `cron.manage`, and this host
+has no engine answering — and the Routines sheet draws that sentence as its content: no error banner,
+no retry, no ＋. That is the honest version of "this host does not do that", in place of the `502` and
+the raw connection detail it used to print.
+
 ## The bell, and what is waiting
 
 The top row of the bot list holds the bell and the ＋. The bell wears a dot, not a number, when any bot

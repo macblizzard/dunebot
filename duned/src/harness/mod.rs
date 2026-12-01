@@ -1048,12 +1048,17 @@ async fn drive(
     // Recorded immediately: a failure before `session/new` still leaves a live bearer behind, and
     // the caller revokes whatever `used.token` names.
     used.token = token_value.clone();
-    let mcp_servers = json!([{
+    let mut mcp_servers = vec![json!({
         "type": "http",
         "name": mcp_host::SERVER_NAME,
         "url": host.url(),
         "headers": [{"name": "Authorization", "value": format!("Bearer {token_value}")}],
-    }]);
+    })];
+    // Then the servers this bot's owner configured and left on (`bot_mcp.rs`). ACP hands a session its
+    // MCP servers **once**, on `session/new`, so this array is the only place a switch can reach: an
+    // entry switched off in the sheet is not in it, and a reused session keeps what it was born with.
+    mcp_servers.extend(crate::bot_mcp::session_entries(&bot.harness_home));
+    let mcp_servers = json!(mcp_servers);
 
     // The persona goes where the agent will actually read it: ACP only allows `systemPrompt` when the
     // agent advertises `sessionCapabilities.systemPrompt`, and neither driver in the table does today,

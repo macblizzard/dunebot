@@ -304,7 +304,7 @@ class TheVersionPinsAgree(unittest.TestCase):
         return found.group(1)
 
     def test_the_version_is_the_one_we_shipped(self) -> None:
-        self.assertEqual(self.cargo_version(), "0.11.0",
+        self.assertEqual(self.cargo_version(), "0.11.1",
                          "the About row reads this number, so it is the release's number")
 
     def test_every_pin_is_that_number(self) -> None:
@@ -325,7 +325,7 @@ class TheVersionPinsAgree(unittest.TestCase):
 
     def test_the_guard_that_pinned_the_old_number_moved_with_it(self) -> None:
         guard = read("Tests", "test_host_self_update.py")
-        self.assertIn('self.assertIn(\'version = "0.11.0"\'', guard)
+        self.assertIn('self.assertIn(\'version = "0.11.1"\'', guard)
         self.assertNotIn('version = "0.10.1"', guard)
 
 

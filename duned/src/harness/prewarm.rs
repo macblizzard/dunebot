@@ -295,12 +295,16 @@ async fn open(
     // a reused session is never given one afterwards, so a pre-warm that omitted it would make the
     // bot's first answer forget who it is.
     let system_prompt = persona_for_session(bound, &initialized);
-    let mcp_servers = json!([{
+    let mut mcp_servers = vec![json!({
         "type": "http",
         "name": mcp_host::SERVER_NAME,
         "url": host.url(),
         "headers": [{"name": "Authorization", "value": format!("Bearer {token}")}],
-    }]);
+    })];
+    // Exactly what a turn would send, or a parked session would be missing the owner's own servers
+    // and the next turn would reuse it believing it was complete (`bot_mcp.rs`).
+    mcp_servers.extend(crate::bot_mcp::session_entries(&bound.harness_home));
+    let mcp_servers = json!(mcp_servers);
 
     let opening = Instant::now();
     let session = match client

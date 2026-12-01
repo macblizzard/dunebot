@@ -129,8 +129,25 @@ class TheScrollableSheetsCanBeSwipedAway(unittest.TestCase):
 
     def testTheStripOnlyActsDownwards(self) -> None:
         # An upward drag belongs to the body: closing on it would fight the list's own scroll.
-        self.assertIn("max(0, value.translation.height)", LANGUAGE)
-        self.assertIn("value.translation.height > 90", LANGUAGE)
+        self.assertIn("let travelled = value.translation.height", LANGUAGE)
+        self.assertIn("travelled > 90", LANGUAGE)
+        self.assertIn("travelled > 0 && fling > 160", LANGUAGE)
+
+    def testTheSwipeNeverCoversTheNavigationBar(self) -> None:
+        """The 0.1.715 bug: a transparent band over the top 44 pt took Done's tap with it.
+
+        A sheet's top 44 pt *is* its navigation bar, so any view that takes the hit test there takes
+        the Done button with it — and a gesture that fails on a tap never hands the touch back to a
+        button that was never hit-tested. Skills, MCP and Library all carried the band, and Done was
+        dead on exactly those three. The rule is now the modifier's own: a gesture on the content,
+        and nothing laid over it.
+        """
+        strip = LANGUAGE.split("struct DuneSwipeToDismiss")[1]
+        self.assertIn("simultaneousGesture(", strip)
+        self.assertNotIn("overlay(alignment: .top)", strip)
+        self.assertNotIn("contentShape(Rectangle())", strip)
+        self.assertNotIn("highPriorityGesture", strip)
+        self.assertNotIn("allowsHitTesting", strip)
 
     def testMacSheetsAreUntouched(self) -> None:
         # A Mac sheet is a window with a close control; the strip is iOS-only inside the modifier.
