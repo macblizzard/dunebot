@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.722
+
+- **A new bot starts from your default soul.** The text in Bots → "What a new bot starts from" is
+  written as that bot's own `SOUL.md` at creation; existing bots keep theirs.
+- **Sending while the bot works steers it.** No more steer-or-send-next question: your message goes in
+  as a correction, and only a harness that cannot steer offers the fallback.
+- **Codex actually runs in the container.** Its shim was copied instead of linked, so it resolved
+  nothing and every login printed no link or code; the build now probes `codex --version` and
+  `codex-acp --version`, and device login prints its link and code.
+- **omp offers OpenCode Go**, written into its `models.yml` with the documented base URL.
+- **The browser and the apps share one conversation.** The web page pages the same transcript the
+  apps read, sending goes through the turn writer, and an old web-only log is imported once.
+
 ## 0.1.720
 
 - **Three harnesses.** A bot runs on OpenCode, OhMyPi (`omp`) or Codex; each has one login shape in
