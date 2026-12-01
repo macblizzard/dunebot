@@ -368,6 +368,15 @@ recorded in the binding and surfaced in the roster. Neither driver in the table 
 in its config, so the host does not write one: a guessed key is how a CLI stops starting. The field is
 there so the day a driver grows the knob there is one place to translate it.
 
+**Effort and the aux/vision model are in the binding, beside `model`**, and the sheet's two reads are
+answered by the host itself: `GET /v1/bots/{bot}/model-settings` answers `{effort, efforts[],
+vision_provider, vision_model, vision: {provider, model}, aux_model}` from `binding.json` (`effort`,
+`aux_model`; no engine, no `config.yaml` read) and its `PUT` writes through the same
+`bot_admin::edit` that `PATCH /v1/bots/{bot}` calls. `aux_model` is `null` — the apps' `auto` — for
+"Inherit the bot's model", else a `provider/model` id the catalogue accepts; an unknown level is
+refused with `` `turbo` is not an effort level (one of: minimal, low, medium, high, xhigh, max, ultra,
+none) ``.
+
 ## Per-bot binding
 
 ```
@@ -387,6 +396,10 @@ $DUNE_HOME/bots/BOTID/harness/binding.json
   holds the provider login. A file that exists but is not a JSON object is left exactly as it is and
   the turn fails with a message saying so.
 * `persona` is capped at 32 KiB — it is re-sent with every turn.
+* `effort` and `aux_model` are the model sheet's two other answers, in the same file: `effort` is one of
+  `minimal`/`low`/`medium`/`high`/`xhigh`/`max`/`ultra`/`none` (absent is the driver's default), and
+  `aux_model` is a model id or absent for "inherit the bot's model". Both are written by
+  `PATCH /v1/bots/{bot}` and reported by the roster.
 * `bot_id` becomes a path segment, so it is validated as one: letters, digits, `-`, `_`, ≤ 64 chars.
 
 **The home is the isolation boundary.** Every harness process for `BOTID` gets

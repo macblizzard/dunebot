@@ -108,10 +108,15 @@ pub const BUILTIN: &[(&str, &str)] = &[
 /// cache also records `auth.json`'s mtime, and a login rewrite invalidates it immediately.
 const CLI_CACHE_TTL: Duration = Duration::from_secs(600);
 
-/// The most a catalogue request will wait for the driver. The live `opencode models --standalone`
-/// answers in ~2.5–4 s once its database is warm; a cold start that misses this deadline falls
-/// through to the cached registry, the config or the stub rather than holding the sheet open.
-const CLI_TIMEOUT: Duration = Duration::from_secs(4);
+/// The most a catalogue request will wait for the driver.
+///
+/// Measured on a fresh container: the **first** `opencode models --standalone` after boot took
+/// longer than 4 s — it builds its own database before printing anything — so the first
+/// `GET /v1/models` fell past the deadline and answered the four-entry stub while the second call
+/// (cache warm) answered `driver-cli` with forty models. Two changes fix that at the source: this
+/// deadline is 8 s, and [`warm`] asks the driver once at boot so the first sheet is already served
+/// from the cache. The warm path never reaches this constant at all — a fresh cache is a file read.
+const CLI_TIMEOUT: Duration = Duration::from_secs(8);
 
 /// `harness/<driver>/models.cache.json` — the CLI's own answer, cached between opens.
 const CLI_CACHE_FILE: &str = "models.cache.json";
@@ -164,13 +169,17 @@ impl Model {
         }
     }
 
-    fn to_json(&self, default: Option<&str>) -> Value {
+    fn to_json(&self, default: Option<&str>, context: Option<u64>) -> Value {
         let id = self.id();
         json!({
             "id": id,
             "provider": self.provider,
             "label": self.model,
             "default": default.map(|d| d == id).unwrap_or(false),
+            // How much this model can hold, in tokens, from the driver's own registry. Null when
+            // the driver never said: the composer then prints the count without a denominator
+            // rather than against a window nobody measured.
+            "context_window": context,
         })
     }
 }
@@ -186,6 +195,14 @@ pub struct Catalogue {
     /// The host's own sentence when the list needs one: the built-in stub, or a CLI list that had a
     /// configured provider added to it. Quoted verbatim by both sheets.
     pub note: Option<String>,
+    /// `provider/model` (and, for a bare id, the id) → the context the model can hold, in tokens,
+    /// from the driver's own registry. Empty when the driver has told this host nothing.
+    ///
+    /// This is what the composer's gauge divides by: the owner asked for `used/window`, not a
+    /// session total, and the window is a fact about the model rather than about the chat. It rides
+    /// the catalogue because that is the answer that already names the model; a second route would
+    /// be a second answer to "which model, and how big".
+    pub contexts: std::collections::HashMap<String, u64>,
 }
 
 impl Catalogue {
@@ -207,6 +224,25 @@ impl Catalogue {
         self.models.iter().any(|m| m.id() == model || m.model == model)
     }
 
+    /// The context window of `model` in tokens, from the driver's registry. `None` when the driver
+    /// has never stated one for it — a gauge with no denominator is better than an invented `1M`.
+    pub fn context_window(&self, model: &str) -> Option<u64> {
+        let model = model.trim();
+        if model.is_empty() {
+            return None;
+        }
+        if let Some(window) = self.contexts.get(model) {
+            return Some(*window);
+        }
+        // A bare id names no provider: match it against the model half of every entry, which is the
+        // same rule `contains` applies to a list.
+        let bare = split_model(model).1;
+        self.contexts
+            .iter()
+            .find(|(id, _)| split_model(id).1 == bare)
+            .map(|(_, window)| *window)
+    }
+
     /// The body both routes answer with. `current` is the bot's pin, when a bot was named.
     pub fn to_json(&self, bot: Option<&str>, current: Option<&str>) -> Value {
         let default = self.default.as_deref();
@@ -216,7 +252,16 @@ impl Catalogue {
             "authoritative": self.source.authoritative(),
             "default": default,
             "current": Value::Null,
-            "options": self.models.iter().map(|m| m.to_json(default)).collect::<Vec<_>>(),
+            // The window of the model that will actually answer (`current`, else `default`): one
+            // number a composer can divide by without walking `options`.
+            "context_window": self
+                .context_window(current.unwrap_or_default())
+                .or_else(|| default.and_then(|id| self.context_window(id))),
+            "options": self
+                .models
+                .iter()
+                .map(|m| m.to_json(default, self.context_window(&m.id())))
+                .collect::<Vec<_>>(),
         });
         if let Some(model) = current.filter(|m| !m.is_empty()) {
             // A pinned model the catalogue does not list is still what the next turn uses — the
@@ -279,6 +324,179 @@ pub fn credentialed_providers(dune_home: &FsPath, driver: &str) -> Option<Vec<St
         .map(|key| key.to_string())
         .collect();
     (!providers.is_empty()).then_some(providers)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Context windows: how much a model holds, from the driver's own registry
+// ---------------------------------------------------------------------------------------------
+
+/// The registry documents a driver may have left on disk, in the order they are read. `models.json`
+/// is what `opencode` used to write into its cache; current builds keep the same models.dev document
+/// in their own SQLite kv store, which [`registry_from_db`] reads.
+const REGISTRY_FILES: [&str; 3] = [
+    ".cache/opencode/models.json",
+    ".local/share/opencode/models.json",
+    "models.json",
+];
+
+/// The driver's database, and the key in its `kv` table that holds the models.dev document.
+const DRIVER_DB: &str = "opencode.db";
+const REGISTRY_KEY: &str = "models-dev:v4:catalog";
+
+/// The registry document from a JSON file, when the driver keeps one.
+fn registry_json(dir: &FsPath) -> Option<Value> {
+    for relative in REGISTRY_FILES {
+        let Ok(text) = std::fs::read_to_string(dir.join(relative)) else { continue };
+        if let Ok(document) = serde_json::from_str::<Value>(&text) {
+            if document.is_object() {
+                return Some(document);
+            }
+        }
+    }
+    None
+}
+
+/// The same document out of the driver's SQLite kv store (`kv.key = models-dev:v4:catalog`, whose
+/// value is `{updatedAt, digest, body}` with the document itself in `body` as a string).
+///
+/// Read **only**: the driver owns this file and may be writing to it, so the connection is opened
+/// read-only with a short busy timeout, and any failure is a `None` — a catalogue without limits is
+/// a smaller loss than a catalogue request that blocks on the driver's lock.
+fn registry_from_db(dir: &FsPath) -> Option<Value> {
+    let path = dir.join(DRIVER_DB);
+    if !path.is_file() {
+        return None;
+    }
+    let conn = rusqlite::Connection::open_with_flags(
+        &path,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .ok()?;
+    let _ = conn.busy_timeout(Duration::from_millis(500));
+    let value: String = conn
+        .query_row("SELECT value FROM kv WHERE key = ?1", [REGISTRY_KEY], |row| row.get(0))
+        .ok()?;
+    let envelope: Value = serde_json::from_str(&value).ok()?;
+    let body = envelope.get("body")?.as_str()?;
+    serde_json::from_str(body).ok()
+}
+
+/// How much context one registry entry can hold, in tokens.
+///
+/// models.dev states it as `limit.context`; a hand-written document may call it something else, and
+/// every spelling either file uses is accepted. A zero is not a window.
+fn registry_limit(entry: &Value) -> Option<u64> {
+    let positive = |value: Option<&Value>| value.and_then(Value::as_u64).filter(|n| *n > 0);
+    if let Some(limit) = entry.get("limit") {
+        for key in ["context", "context_window", "contextWindow", "context_length", "input"] {
+            if let Some(window) = positive(limit.get(key)) {
+                return Some(window);
+            }
+        }
+    }
+    for key in ["context_window", "context_length", "contextLength", "contextWindow"] {
+        if let Some(window) = positive(entry.get(key)) {
+            return Some(window);
+        }
+    }
+    None
+}
+
+/// `provider/model` → context window, plus the bare model name for a caller that names no provider.
+///
+/// The bare name is a convenience, not an identity: two providers can label different models the
+/// same way, so the first one wins and a caller that cares passes `provider/model`.
+pub fn registry_contexts(dir: &FsPath) -> std::collections::HashMap<String, u64> {
+    contexts_cached(dir)
+}
+
+/// The registry document, from whichever place this driver keeps it.
+pub fn registry_document(dir: &FsPath) -> Option<Value> {
+    registry_json(dir).or_else(|| registry_from_db(dir))
+}
+
+/// How long a parsed registry is reused. Every request that names a model — the model sheet, the
+/// usage route (twice a conversation open), the web page's own render — asks for the same windows,
+/// and the document behind them is megabytes of models.dev JSON that changes when the driver pulls a
+/// new catalogue, not between two requests. Thirty seconds is short enough that a fresh login or an
+/// updated registry is picked up while the owner is still in the sheet, and long enough that a page
+/// render does not parse it twice.
+const REGISTRY_TTL: Duration = Duration::from_secs(30);
+
+/// The parsed windows, per driver directory, with the moment they were read.
+fn registry_cache() -> &'static std::sync::Mutex<std::collections::HashMap<PathBuf, (Instant, std::collections::HashMap<String, u64>)>> {
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<PathBuf, (Instant, std::collections::HashMap<String, u64>)>>,
+    > = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+/// The windows a registry document states, keyed `provider/model` and by bare model name, cached
+/// per directory for [`REGISTRY_TTL`]. A miss — no document at all — is not cached: a driver that is
+/// installed a moment later must not be shadowed by a remembered absence.
+fn contexts_cached(dir: &FsPath) -> std::collections::HashMap<String, u64> {
+    if let Ok(cache) = registry_cache().lock() {
+        if let Some((read_at, windows)) = cache.get(dir) {
+            if read_at.elapsed() < REGISTRY_TTL {
+                return windows.clone();
+            }
+        }
+    }
+    let windows = registry_document(dir).map(|document| contexts_from(&document)).unwrap_or_default();
+    if !windows.is_empty() {
+        if let Ok(mut cache) = registry_cache().lock() {
+            cache.insert(dir.to_path_buf(), (Instant::now(), windows.clone()));
+        }
+    }
+    windows
+}
+
+/// The windows a registry document states, keyed `provider/model` and by bare model name.
+fn contexts_from(document: &Value) -> std::collections::HashMap<String, u64> {
+    let mut out = std::collections::HashMap::new();
+    let Some(providers) = document.as_object() else {
+        return out;
+    };
+    for (slug, provider) in providers {
+        let Some(models) = provider.get("models").and_then(Value::as_object) else { continue };
+        for (name, entry) in models {
+            let Some(window) = registry_limit(entry) else { continue };
+            out.insert(format!("{slug}/{name}"), window);
+            out.entry(name.clone()).or_insert(window);
+        }
+    }
+    out
+}
+
+/// One model's context window on this host, read from the driver's registry and nothing else — no
+/// CLI subprocess and no cache, so a usage read can ask without ever spawning a child.
+pub fn context_window(dune_home: &FsPath, driver: &str, model: Option<&str>) -> Option<u64> {
+    let model = model.map(str::trim).filter(|m| !m.is_empty())?;
+    let contexts = contexts_cached(&driver_dir(dune_home, driver));
+    if let Some(window) = contexts.get(model) {
+        return Some(*window);
+    }
+    let bare = split_model(model).1;
+    contexts
+        .iter()
+        .find(|(id, _)| split_model(id).1 == bare)
+        .map(|(_, window)| *window)
+}
+
+/// Pay the driver's cold-start cost at boot instead of in the owner's face.
+///
+/// Measured on a fresh container: the first `GET /v1/models` after boot answered `source: builtin`
+/// with four entries, because the first `opencode models --standalone` needed longer than the old
+/// 4 s deadline; the second call answered `driver-cli` with forty models. This asks every driver in
+/// the table once, from a background thread after the listener is up, so the answer it writes to
+/// `models.cache.json` is what the first picker open reads.
+///
+/// Best effort: a driver that is not installed, not signed in, or slow returns its stub and the
+/// first request does exactly what it did before. Nothing here is on the request path.
+pub fn warm(dune_home: &FsPath) {
+    for driver in drivers::ids() {
+        let _ = catalogue(dune_home, driver);
+    }
 }
 
 /// Every `provider → models` pair a document declares, where a provider is an object with a
@@ -605,6 +823,15 @@ const CLI_PROGRAM: &str = "opencode models";
 /// always among the options.
 pub fn catalogue_for(dune_home: &FsPath, driver: &str, pin: Option<&str>) -> Catalogue {
     let dir = driver_dir(dune_home, driver);
+    // …and how big each of those models is, from the driver's registry. Read once here rather than
+    // once per option: the list may come from the CLI or the config even when the registry is
+    // absent, so the two reads are deliberately independent. The parse is shared (see
+    // `contexts_cached`): a page render asks for it twice.
+    let registry = registry_document(&dir);
+    let contexts = match registry.as_ref() {
+        Some(document) => contexts_from(document),
+        None => std::collections::HashMap::new(),
+    };
     let credentialed = credentialed_providers(dune_home, driver);
     let config_default = std::fs::read_to_string(dir.join(".config/opencode/opencode.json"))
         .ok()
@@ -614,42 +841,38 @@ pub fn catalogue_for(dune_home: &FsPath, driver: &str, pin: Option<&str>) -> Cat
 
     // 1. The driver's own cached model registry — the richest, and the one that changes when the
     //    owner signs a provider in.
-    for relative in [
-        ".cache/opencode/models.json",
-        ".local/share/opencode/models.json",
-        "models.json",
-    ] {
-        let path = dir.join(relative);
-        let Ok(text) = std::fs::read_to_string(&path) else { continue };
-        let Ok(document) = serde_json::from_str::<Value>(&text) else { continue };
-        let mut models = declared_models(&document);
+    if let Some(document) = registry.as_ref() {
+        let mut models = declared_models(document);
         models.sort_by(|a, b| a.provider.cmp(&b.provider).then_with(|| a.model.cmp(&b.model)));
         models.dedup();
         if models.is_empty() {
-            continue;
-        }
-        if let Some(known) = &credentialed {
-            let narrowed: Vec<Model> = models
-                .iter()
-                .filter(|m| known.iter().any(|p| p == &m.provider))
-                .cloned()
-                .collect();
-            // An `auth.json` naming providers the registry does not know is not a reason to show an
-            // empty sheet: the registry is still the best answer this host has.
-            if !narrowed.is_empty() {
-                models = narrowed;
+            // Nothing declared in it: fall through to the CLI and the config, keeping the windows
+            // it did state for whatever list wins.
+        } else {
+            if let Some(known) = &credentialed {
+                let narrowed: Vec<Model> = models
+                    .iter()
+                    .filter(|m| known.iter().any(|p| p == &m.provider))
+                    .cloned()
+                    .collect();
+                // An `auth.json` naming providers the registry does not know is not a reason to show
+                // an empty sheet: the registry is still the best answer this host has.
+                if !narrowed.is_empty() {
+                    models = narrowed;
+                }
             }
+            let default = configured_model(document)
+                .map(|m| m.id())
+                .or_else(|| models.first().map(Model::id));
+            return Catalogue {
+                driver: driver.to_string(),
+                source: Source::DriverModels,
+                models,
+                default,
+                note: None,
+                contexts,
+            };
         }
-        let default = configured_model(&document)
-            .map(|m| m.id())
-            .or_else(|| models.first().map(Model::id));
-        return Catalogue {
-            driver: driver.to_string(),
-            source: Source::DriverModels,
-            models,
-            default,
-            note: None,
-        };
     }
 
     // 2. The driver's own command. Its answer is the list `opencode models` prints; a configured
@@ -676,6 +899,7 @@ pub fn catalogue_for(dune_home: &FsPath, driver: &str, pin: Option<&str>) -> Cat
                 .or_else(|| models.first().map(Model::id)),
             models,
             note,
+            contexts,
         };
     }
 
@@ -704,6 +928,7 @@ pub fn catalogue_for(dune_home: &FsPath, driver: &str, pin: Option<&str>) -> Cat
             models,
             default,
             note: None,
+            contexts,
         };
     }
 
@@ -721,6 +946,7 @@ pub fn catalogue_for(dune_home: &FsPath, driver: &str, pin: Option<&str>) -> Cat
         default: models.first().map(Model::id),
         models,
         note: None,
+        contexts,
     }
 }
 
@@ -1331,6 +1557,115 @@ mod tests {
             credentialed_providers(&home, "opencode"),
             Some(vec!["opencode-go".to_string()])
         );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// **The number the owner's gauge divides by.** A registry document states each model's context
+    /// as `limit.context`; the catalogue carries it per option and once for the model that answers,
+    /// so a composer can print `used/window` without walking the list.
+    #[test]
+    fn the_registry_states_each_models_context_and_the_body_carries_it() {
+        let home = scratch("windows");
+        let dir = driver_dir(&home, "opencode");
+        write(
+            &dir.join(".cache/opencode/models.json"),
+            r#"{
+                "opencode-go": {"id": "opencode-go", "models": {
+                    "deepseek-v4.1-flash": {"limit": {"context": 1048576, "output": 65536}},
+                    "no-limit": {"name": "No Limit"}}},
+                "anthropic": {"id": "anthropic", "models": {
+                    "claude-sonnet-4": {"limit": {"context": 200000}}}}
+            }"#,
+        );
+        write(&dir.join("auth.json"), r#"{"opencode-go": {"type": "api", "key": "x"}}"#);
+
+        let catalogue = catalogue_for(&home, "opencode", Some("opencode-go/deepseek-v4.1-flash"));
+        assert_eq!(catalogue.context_window("opencode-go/deepseek-v4.1-flash"), Some(1048576));
+        // A bare id resolves against the model half, which is how a pin written without a provider
+        // still finds its window.
+        assert_eq!(catalogue.context_window("deepseek-v4.1-flash"), Some(1048576));
+        // A model the registry does not size answers `None`, never a guessed window.
+        assert_eq!(catalogue.context_window("opencode-go/no-limit"), None);
+        assert_eq!(catalogue.context_window("nothing/at-all"), None);
+
+        let body = catalogue.to_json(Some("aria"), Some("opencode-go/deepseek-v4.1-flash"));
+        assert_eq!(body["context_window"], 1048576, "the model that will answer");
+        let option = body["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["id"] == "opencode-go/deepseek-v4.1-flash")
+            .expect("the pinned model is an option");
+        assert_eq!(option["context_window"], 1048576);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// The registry the current `opencode` actually keeps: the models.dev document inside its own
+    /// SQLite `kv` table, `{updatedAt, digest, body}` with the document in `body` as a string.
+    /// Without this read a live host answers a catalogue with no limits at all.
+    #[test]
+    fn the_drivers_own_database_is_a_registry_source_too() {
+        let home = scratch("kv");
+        let dir = driver_dir(&home, "opencode");
+        write(&dir.join("auth.json"), r#"{"opencode-go": {"type": "api", "key": "x"}}"#);
+        let document = serde_json::json!({
+            "opencode-go": {"id": "opencode-go", "models": {
+                "deepseek-v4.1-flash": {"limit": {"context": 1048576}}
+            }}
+        })
+        .to_string();
+        let envelope = serde_json::json!({"updatedAt": 1, "digest": "d", "body": document}).to_string();
+        let conn = rusqlite::Connection::open(dir.join(DRIVER_DB)).expect("db");
+        conn.execute("CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL)", [])
+            .expect("kv table");
+        conn.execute(
+            "INSERT INTO kv (key, value) VALUES (?1, ?2)",
+            rusqlite::params![REGISTRY_KEY, envelope],
+        )
+        .expect("catalog row");
+        drop(conn);
+
+        assert_eq!(context_window(&home, "opencode", Some("opencode-go/deepseek-v4.1-flash")),
+                   Some(1048576));
+        // …and it is only a source of *limits*, not of the list: with no registry file and no CLI
+        // answer, the catalogue is still whatever the config or the stub says.
+        let catalogue = catalogue(&home, "opencode");
+        assert_eq!(catalogue.context_window("opencode-go/deepseek-v4.1-flash"), Some(1048576));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// A window is only ever what the driver stated: no registry, no number.
+    #[test]
+    fn a_host_with_no_registry_claims_no_window() {
+        let home = scratch("no-window");
+        std::fs::create_dir_all(driver_dir(&home, "opencode")).unwrap();
+        assert_eq!(context_window(&home, "opencode", Some("opencode-go/anything")), None);
+        let catalogue = catalogue_for(&home, "opencode", Some("opencode-go/anything"));
+        assert_eq!(catalogue.context_window("opencode-go/anything"), None);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// The cold start the owner measured: the CLI needs longer than four seconds the first time.
+    /// Eight is the deadline now, and the boot warm means a sheet rarely reaches it at all.
+    #[test]
+    fn the_cold_deadline_is_eight_seconds_and_the_warm_path_never_spawns_a_child() {
+        assert_eq!(CLI_TIMEOUT, Duration::from_secs(8));
+        let home = scratch("warm");
+        let dir = driver_dir(&home, "opencode");
+        std::fs::create_dir_all(&dir).unwrap();
+        // A fresh cache is enough: `discover_cli_with` answers from it without running the program,
+        // which is what makes the first picker open instant after `warm`.
+        write_cli_cache(
+            &dir,
+            None,
+            now_secs(),
+            &[Model { provider: "opencode-go".into(), model: "deepseek-v4.1-flash".into() }],
+        );
+        let missing = FsPath::new("/nonexistent/opencode");
+        let models = discover_cli_with(&home, "opencode", missing, &["models"], Duration::from_millis(1))
+            .expect("a cached answer needs no child process");
+        assert_eq!(models, vec![Model { provider: "opencode-go".into(),
+                                        model: "deepseek-v4.1-flash".into() }]);
         let _ = std::fs::remove_dir_all(&home);
     }
 }

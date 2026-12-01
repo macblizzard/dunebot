@@ -960,6 +960,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
+    // The model catalogue, asked once now so the first picker open is already answered. A fresh
+    // container's first `opencode models --standalone` builds the driver's own database and takes
+    // longer than any sheet would wait, so the first `GET /v1/models` after boot used to fall
+    // through to the four-entry stub. Off the request path, on a blocking thread, best effort: a
+    // driver that is missing or slow leaves the routes exactly as they were.
+    let warm_home = home.clone();
+    tokio::spawn(async move {
+        let _ = tokio::task::spawn_blocking(move || crate::model_catalogue::warm(&warm_home)).await;
+    });
+
     // The trial period of a build installed by `POST /v1/update`. Sixty seconds after the
     // listeners are up — bound and serving, which is what "it started" means here — a `pending`
     // record about this version becomes `healthy` and the rollback threshold stops applying.

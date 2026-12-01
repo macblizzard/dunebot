@@ -1035,9 +1035,26 @@ async fn conversation(
 /// no second origin; `currentColor` keeps it in the control's own colour.
 const CLIP: &str = r#"<svg class="clip" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.4 11.1l-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"/></svg>"#;
 
-/// The tokens the page's counter prints: the conversation's running total, and the last turn's own
-/// numbers when the host has one. No unit conversion in Rust — `Count` is the one formatter.
-fn usage_for_page(web: &Web, bot: &str, conversation_id: &str) -> (i64, i64, i64) {
+/// What the page's counter prints: the gauge (`used` of `window`) and the conversation's totals for
+/// the tooltip. No unit conversion in Rust — `count_short` is the one formatter.
+#[derive(Clone, Copy)]
+struct PageUsage {
+    /// The newest turn's prompt plus its answer: what this conversation now occupies.
+    used: i64,
+    /// The model's context window, when the driver states one.
+    window: Option<u64>,
+    total: i64,
+    input: i64,
+    output: i64,
+}
+
+/// The gauge and the totals for one page render.
+///
+/// `used` is the newest turn's `input_tokens + output_tokens` — the same number
+/// `GET /v1/bots/{bot}/usage` reports — and `window` is the model's own from the driver's registry.
+/// A conversation with no turn yet reads `0/<window>`: the numerator is a measured zero, the
+/// denominator is still a fact about the model.
+fn usage_for_page(web: &Web, bot: &str, conversation_id: &str) -> PageUsage {
     let conversation = if conversation_id.starts_with("web-") {
         web.app.store.usage_for_conversation(conversation_id)
     } else {
@@ -1049,7 +1066,24 @@ fn usage_for_page(web: &Web, bot: &str, conversation_id: &str) -> (i64, i64, i64
             web.app.store.usage_for_bot(bot)
         }
     };
-    (conversation.total_tokens, conversation.input_tokens, conversation.output_tokens)
+    let last = web
+        .app
+        .store
+        .latest_turn_usage(bot, Some(conversation_id))
+        .and_then(|turn_id| web.app.store.usage_for_turn(&turn_id));
+    let part = |key: &str| last.as_ref().and_then(|turn| turn[key].as_i64()).unwrap_or(0).max(0);
+    let used = part("input_tokens") + part("output_tokens");
+    let window = binding::load(&web.home, bot).ok().and_then(|bound| {
+        crate::model_catalogue::context_window(&web.home, bound.driver.id,
+                                               bound.binding.model.as_deref())
+    });
+    PageUsage {
+        used,
+        window,
+        total: conversation.total_tokens,
+        input: conversation.input_tokens,
+        output: conversation.output_tokens,
+    }
 }
 
 /// `1.2k` — the same rule as the apps' `TokenCount.short`: below a thousand the number, above it one
@@ -1068,7 +1102,9 @@ fn count_short(value: i64) -> String {
             format!("{thousands:.1}k").replace(".0k", "k")
         };
     }
-    let millions = value as f64 / 1_000_000.0;
+    // Rounded to a tenth before deciding: a real window is a power of two (1 048 576), and printing
+    // that as `1.0M` beside a `123k` numerator reads as a different unit. `1 048 576` is `1M`.
+    let millions = (value as f64 / 1_000_000.0 * 10.0).round() / 10.0;
     format!("{millions:.1}M").replace(".0M", "M")
 }
 
@@ -1086,7 +1122,7 @@ fn composer_markup(
     shelf: &[store::Attachment],
     catalogue: &crate::model_catalogue::Catalogue,
     current: Option<&str>,
-    spent: &(i64, i64, i64),
+    spent: &PageUsage,
 ) -> Markup {
     // What the select shows before anything is chosen: the bot's pin, else the driver's default.
     // A pin the catalogue does not list is offered as an option of its own rather than dropped —
@@ -1111,7 +1147,21 @@ fn composer_markup(
             options.insert(0, (pin.clone(), pin.clone()));
         }
     }
-    let (total, input, output) = *spent;
+    let PageUsage { used, window, total, input, output } = *spent;
+    // `0/1M` before any turn, `14k/1M` after one: the gauge, not the conversation's lifetime sum.
+    // `window` missing is not a zero — the count is printed alone, with no made-up denominator.
+    let gauge = match window {
+        Some(limit) => format!("{}/{}", count_short(used), count_short(limit as i64)),
+        None => count_short(used),
+    };
+    let gauge_title = match window {
+        Some(limit) => format!(
+            "{used} of {limit} tokens of context in this conversation \
+             ({} spent since it started: {input} in, {output} out)",
+            count_short(total)
+        ),
+        None => format!("{used} tokens of context in this conversation (no window stated by the driver)"),
+    };
     html! {
         div class="composer" {
             div class="session-line" {
@@ -1131,9 +1181,12 @@ fn composer_markup(
                     }
                 }
                 span class="spacer" {}
+                // The gauge: used of the model's window, fixed width and tabular digits so a
+                // number landing changes the digits and not the row. The session total lives in
+                // the tooltip — it answers "what has this chat cost", not "how full is it".
                 span class="tokens" id="session-tokens"
-                     title=(format!("{total} tokens in this conversation ({input} in, {output} out)")) {
-                    (count_short(total)) " Tokens"
+                     data-window=(window.unwrap_or(0)) title=(gauge_title) {
+                    (gauge)
                 }
             }
             form method="post" action={ "/app/bots/" (bot) "/send" } id="composer" class="composer-form" {

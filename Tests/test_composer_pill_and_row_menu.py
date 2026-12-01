@@ -87,7 +87,7 @@ class TheComposerCarriesItsModelInTheRow(unittest.TestCase):
     def count_view(self) -> str:
         """The row's trailing half: the count it draws after the pill."""
         return between(self.ROW_SOURCE,
-                       "Text(count)",
+                       "Text(gauge)",
                        ".accessibilityLabel")
 
     def glyph_view(self) -> str:
@@ -169,24 +169,24 @@ class TheComposerCarriesItsModelInTheRow(unittest.TestCase):
         # the row's trailing half: `fixedSize` holds its width, and the model is what gives way.
         self.assertNotIn("ViewThatFits", without_comments(self.pill_struct()),
                          "a fallback that drops the count comes back the moment this returns")
-        self.assertNotIn("Text(count)", self.pill_label())
+        self.assertNotIn("Text(gauge)", self.pill_label())
         # The name truncates where it is drawn, in `modelName(_:)`.
         self.assertIn(".truncationMode(.tail)", read(PILL),
                       "the model truncates rather than widening the pill")
         count = self.count_view()
-        self.assertIn("SessionLine.context(used: used, limit: limit)", self.ROW_SOURCE,
-                      "the count comes from the one formatter both apps already share")
-        self.assertIn("Text(count)", self.ROW_SOURCE,
+        self.assertIn("SessionLine.occupancy(used: used, limit: limit, turn: turn)", self.ROW_SOURCE,
+                      "the gauge comes from the one formatter both apps already share")
+        self.assertIn("Text(gauge)", self.ROW_SOURCE,
                       "one element, always drawn: no branch can leave the row blank")
-        self.assertIn(".fixedSize(horizontal: true, vertical: false)", count,
-                      "the count must not be squeezed or truncated")
+        self.assertIn(".frame(width: Self.gaugeWidth, alignment: .trailing)", count,
+                      "a fixed box: the number changes, the row does not")
         self.assertNotIn(".truncationMode", count,
                          "the count is not the half that gives way")
         # A spacer between the halves, not one half's width: neither can squeeze the other.
         body = self.row_body()
         self.assertIn("HStack(spacing: 8)", body)
         self.assertLess(body.index("ComposerModelPill("), body.index("Spacer(minLength: 8)"))
-        self.assertLess(body.index("Spacer(minLength: 8)"), body.index("Text(count)"))
+        self.assertLess(body.index("Spacer(minLength: 8)"), body.index("Text(gauge)"))
 
     def test_the_pill_is_not_in_the_field_row(self) -> None:
         # It used to sit between the paperclip and the text, which read as part of the field and put

@@ -76,6 +76,11 @@ ALLOWED_VALUES = {
     "snapshot.contextMax",
     "record.used",                            # the stored copy of the host's number
     "record.max > 0 ? record.max : nil",      # a stored `context_max`, 0 meaning "not given"
+    # The host's own gauge on `GET /v1/bots/{bot}/usage` (2026-12-01): `context.used` is the newest
+    # turn's prompt plus its answer, `context.window` the model's window from its registry. Still the
+    # host's numbers — nothing here is computed from a transcript.
+    "occupancy.used",
+    "window",                                 # the catalogue's `context_window`, a fact about the model
 }
 
 
@@ -146,7 +151,7 @@ class TheRestoreComesFirst(unittest.TestCase):
                       "no record must mean the model alone, exactly as before")
 
     def test_the_one_formatter_is_still_the_composer_rows(self) -> None:
-        self.assertIn("SessionLine.context(used: used, limit: limit)", ROW)
+        self.assertIn("SessionLine.occupancy(used: used, limit: limit, turn: turn)", ROW)
         # The literal unit is the row's: a property may be *named* `sessionTokens` (the host's own
         # sum), but the model must never print one.
         self.assertNotIn('" Tokens"', code(MODEL),

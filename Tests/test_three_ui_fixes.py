@@ -201,13 +201,13 @@ class TheComposerNamesTheModelAndItsContext(unittest.TestCase):
             self.assertNotIn("ComposerModelPill(", source, name)
 
     def test_the_numbers_come_from_the_host_and_the_shared_token_rule(self) -> None:
-        # `TokenCount`, the rule the phone's header already prints, not a second rounding.
-        # Four uses of the one rounding: the model line's `provider/model`, the context pair with
-        # and without a limit, and the session total with its `+turn` tail. A fifth formatter
+        # `TokenCount`, the rule the phone's header already prints, not a second rounding. Six uses
+        # of the one rounding: the context gauge's two halves, the turn tail, the gauge with no
+        # denominator, and the session total with and without its `+turn` tail. A seventh formatter
         # elsewhere would still be a second answer; this counts the rule's own call sites.
-        self.assertEqual(self.LINE.count("TokenCount.short("), 5)
-        self.assertIn('"\\(TokenCount.short(used))/\\(TokenCount.short(limit)) Tokens"', self.LINE)
-        self.assertIn('"\\(TokenCount.short(used)) Tokens"', self.LINE)
+        self.assertEqual(self.LINE.count("TokenCount.short("), 6)
+        self.assertIn('"\\(TokenCount.short(used))/\\(TokenCount.short(limit))"', self.LINE)
+        self.assertIn("guard let limit, limit > 0 else { return TokenCount.short(used) }", self.LINE)
         # A provider and a model, in the host's own words; a name that already carries a slash is
         # not prefixed twice.
         self.assertIn('guard !name.contains("/") else { return name }', self.LINE)
@@ -250,16 +250,17 @@ class TheComposerNamesTheModelAndItsContext(unittest.TestCase):
         self.assertIn(".lineLimit(1)", self.LINE)
         self.assertIn(".truncationMode(.tail)", self.LINE)
         self.assertNotIn("ViewThatFits(in: .horizontal)", self.LINE)
-        # The count, drawn by the row, is the half that never shrinks or truncates. It is one
-        # `Text` fed by one rule (`ComposerSessionRow.count`: the host's sum, else its window, else
-        # a measured zero), so no branch can forget the width and no state can draw nothing.
-        self.assertIn("SessionLine.context(used: used, limit: limit)", self.ROW)
-        self.assertIn("Text(count)", self.ROW)
-        count = between(self.ROW, "Text(count)", ".accessibilityLabel")
-        self.assertIn(".fixedSize(horizontal: true, vertical: false)", count)
-        self.assertNotIn(".truncationMode", count)
+        # The gauge, drawn by the row, is the half that never shrinks or truncates. It is one
+        # `Text` fed by one rule (`ComposerSessionRow.gauge`: the host's window pair, else that pair
+        # with a measured zero, else the same zero), in a fixed box, so no branch can forget the
+        # width and no state can draw nothing.
+        self.assertIn("SessionLine.occupancy(used: used, limit: limit, turn: turn)", self.ROW)
+        self.assertIn("Text(gauge)", self.ROW)
+        gauge = between(self.ROW, "Text(gauge)", ".accessibilityLabel")
+        self.assertIn(".frame(width: Self.gaugeWidth, alignment: .trailing)", gauge)
+        self.assertNotIn(".truncationMode", gauge)
         self.assertIn("Spacer(minLength: 8)", self.ROW)
-        self.assertLess(self.ROW.index("ComposerModelPill("), self.ROW.index("Text(count)"))
+        self.assertLess(self.ROW.index("ComposerModelPill("), self.ROW.index("Text(gauge)"))
         # No geometry, no draft: neither half can read the width or the text, so neither reflows.
         for source in (self.LINE, self.ROW):
             self.assertNotIn("GeometryReader", source)

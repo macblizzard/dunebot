@@ -167,8 +167,10 @@ class TheCounterShowsTurnAndSession(unittest.TestCase):
                           "case .toolStart(")
         self.assertIn("sessionTokens = sessionTotal", handler)
         self.assertIn("turnTokens = total > 0 ? total : nil", handler)
-        # The row draws both, from `SessionLine`, and neither composer computes anything.
-        self.assertIn("SessionLine.tokens(session: session, turn: turn)", ROW)
+        # The row draws the gauge from `SessionLine` and keeps the totals for the tooltip, and
+        # neither composer computes anything. (Since 2026-12-01 the visible number is `used/window`.)
+        self.assertIn("SessionLine.occupancy(used: used, limit: limit, turn: turn)", ROW)
+        self.assertIn("SessionLine.tokens(session: session, turn: nil)", ROW)
         self.assertIn("public static func tokens(session: Int?, turn: Int?) -> String?", PILL)
         for source, name in ((MAC_BAR, "the Mac"), (PHONE_SCREEN, "the phone")):
             self.assertIn("session: model.sessionTokens", source, name)
@@ -181,8 +183,8 @@ class TheCounterShowsTurnAndSession(unittest.TestCase):
         self.assertIn("guard let session, session >= 0 else { return nil }", tokens,
                       "a measured zero is an answer; only `nil` (the host has not said) is not")
         self.assertIn("guard let turn, turn > 0 else { return total }", tokens)
-        # One line, fixed width, tabular digits: a number landing cannot move the pill.
-        self.assertIn(".fixedSize(horizontal: true, vertical: false)", ROW)
+        # One line, fixed width, tabular digits: a number landing cannot move the row.
+        self.assertIn(".frame(width: Self.gaugeWidth, alignment: .trailing)", ROW)
         self.assertIn(".monospacedDigit()", ROW)
         # The previous turn's `+N` goes when the next send starts.
         begin = between(MODEL, "private func beginLiveTurn() {", "\n    }")
@@ -193,8 +195,8 @@ class TheCounterShowsTurnAndSession(unittest.TestCase):
         self.assertIn("usage_for_page(", WEB_MOD)
         self.assertIn("web.app.store.usage_for_conversation(", WEB_MOD,
                       "the page's number is the store's, not a second ledger")
-        self.assertIn("setTokens(event.usage.session_total_tokens)", WEB_JS,
-                      "the turn's own frame moves the counter before the reload")
+        self.assertIn("setContext(event.usage.context_used, event.usage.context_max)", WEB_JS,
+                      "the turn's own frame moves the gauge before the reload")
         self.assertIn("font-variant-numeric: tabular-nums",
                       (ROOT / "duned" / "assets" / "web" / "app.css").read_text(encoding="utf-8"))
 

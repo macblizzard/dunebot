@@ -71,12 +71,18 @@ pub const JS: &str = r#""use strict";
       var thousands = value / 1000;
       return (thousands >= 100 ? thousands.toFixed(0) : thousands.toFixed(1)) + "k";
     }
-    return (value / 1000000).toFixed(1) + "M";
+    // Rounded to a tenth first, so a 1 048 576-token window reads `1M` beside a `123k` numerator.
+    var millions = Math.round((value / 1000000) * 10) / 10;
+    return (millions % 1 === 0 ? millions.toFixed(0) : millions.toFixed(1)) + "M";
   }
 
-  function setTokens(value) {
+  // The counter is a gauge — `used/window` — not a session total. The window is the model's own,
+  // written onto the element by the server; a turn updates the numerator and leaves the denominator.
+  function setContext(used, window) {
     var node = document.getElementById("session-tokens");
-    if (node) node.textContent = shortCount(value) + " Tokens";
+    if (!node) return;
+    var limit = window > 0 ? window : parseInt(node.getAttribute("data-window") || "0", 10);
+    node.textContent = limit > 0 ? shortCount(used) + "/" + shortCount(limit) : shortCount(used);
   }
 
   function notice(text, bad) {
@@ -142,10 +148,10 @@ pub const JS: &str = r#""use strict";
           notice(event.message || "The turn failed.", true);
           finish();
         } else if (event.type === "turn_done") {
-          // What the turn cost, before the reload that shows the same number from the store: the
-          // counter moves the moment the answer lands rather than a beat later.
-          if (event.usage && typeof event.usage.session_total_tokens === "number") {
-            setTokens(event.usage.session_total_tokens);
+          // How full the context is, before the reload that shows the same numbers from the store:
+          // the gauge moves the moment the answer lands rather than a beat later.
+          if (event.usage && typeof event.usage.context_used === "number") {
+            setContext(event.usage.context_used, event.usage.context_max);
           }
           finish();
         }

@@ -23,16 +23,32 @@ public enum SessionLine {
         return "\(slug)/\(name)"
     }
 
-    /// `540k/1M Tokens` — `TokenCount`'s rule, so the composer and the header cannot disagree.
+    /// `123k/1M` — the conversation's occupancy of the model's window, `TokenCount`'s rule, so the
+    /// composer and every other count in the app cannot disagree.
     ///
-    /// Both halves come from the host: `used` from the last completed turn's `usage`, `limit` from
-    /// the window it reported. With a window, both are printed; with only `used`, the count is
-    /// printed without a limit rather than against a guessed one; with neither, there is no line at
-    /// all — a made-up `1M` is exactly the kind of number a reader would trust.
+    /// This replaced `540k/1M Tokens` and, before it, a bare session total. The owner's other client
+    /// shows a context gauge — how much of the window is used — and `2.0M Tokens` was answering a
+    /// question nobody asked: the lifetime cost of the chat, printed as if it were its size.
+    ///
+    /// Both halves come from the host: `used` from the newest turn's usage, `limit` from the model's
+    /// own context window in the catalogue. `0` is a measurement (an empty conversation); `nil` is
+    /// "the host has not said", and only then is there no line — a made-up `1M` is exactly the kind
+    /// of number a reader would trust.
     public static func context(used: Int?, limit: Int?) -> String? {
         guard let used, used >= 0 else { return nil }
-        guard let limit, limit > 0 else { return "\(TokenCount.short(used)) Tokens" }
-        return "\(TokenCount.short(used))/\(TokenCount.short(limit)) Tokens"
+        guard let limit, limit > 0 else { return TokenCount.short(used) }
+        return "\(TokenCount.short(used))/\(TokenCount.short(limit))"
+    }
+
+    /// `123k/1M · +1.2k` — the gauge, and the turn that just landed beside it.
+    ///
+    /// The tail is that frame's own tokens; it is deliberately quieter than the gauge and disappears
+    /// the moment the next send starts (`AppModel.turnTokens`), so the row has one number most of the
+    /// time and a second only for as long as it is news.
+    public static func occupancy(used: Int?, limit: Int?, turn: Int?) -> String? {
+        guard let gauge = context(used: used, limit: limit) else { return nil }
+        guard let turn, turn > 0 else { return gauge }
+        return "\(gauge) · +\(TokenCount.short(turn))"
     }
 
     /// `12.4k Tokens` — the conversation's running total — and `· +1.2k` when a turn just landed.
@@ -44,9 +60,8 @@ public enum SessionLine {
     /// paint is what keeps the count from appearing out of nowhere. `nil` — the host has not said —
     /// is the only value that has no line here, and the row has its own fallbacks for it.
     ///
-    /// The tail is deliberately quieter than the total and disappears the moment the next send
-    /// starts (`AppModel.turnTokens`), so the row has one number most of the time and a second only
-    /// for as long as it is news.
+    /// No longer what the composer's row prints — see `occupancy`. It survives for the tooltip and
+    /// the accessibility label, which is where a lifetime total belongs: available, not in the way.
     public static func tokens(session: Int?, turn: Int?) -> String? {
         guard let session, session >= 0 else { return nil }
         let total = "\(TokenCount.short(session)) Tokens"
@@ -55,10 +70,10 @@ public enum SessionLine {
     }
 
     /// What the row prints when the host has said nothing yet and there is no window to print
-    /// either: the same words a measured zero uses, so the first number to land changes the digits
-    /// and not the element. The row is never blank, and nothing is invented — this is the zero the
-    /// host would answer with anyway (`GET /v1/bots/{bot}/usage` on a fresh bot).
-    public static let noCountYet = "0 Tokens"
+    /// either: a measured zero, so the first number to land changes the digits and not the element.
+    /// The row is never blank, and nothing is invented — this is the zero the host would answer with
+    /// anyway (`GET /v1/bots/{bot}/usage` on a fresh bot).
+    public static let noCountYet = "0"
 }
 
 /// The session's model — and the door to its picker — as a pill in the composer's own control row.

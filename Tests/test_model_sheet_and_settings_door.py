@@ -41,11 +41,14 @@ class TheModelSheetIsThreeColumns(unittest.TestCase):
         self.assertIn('(provider == nil || provider == "" || option.provider == provider)', SHEET)
 
     def testEffortIsWrittenThroughTheModelSettingsRoute(self) -> None:
-        # The effort level is the bot's, not the catalogue's: it lives in the profile's config.
+        # The effort level is the bot's, not the catalogue's: it lives in the bot's own settings.
         self.assertIn("model.setModelSettings(for: bot.id, effort: level)", SHEET)
         self.assertIn("BotModelSettings.standardEfforts", SHEET)
-        # A host that cannot answer leaves the column inert rather than pretending a default.
-        self.assertIn("The bot's config could not be read.", SHEET)
+        # The column is a door whether or not the current level was read (2026-12-01). It used to say
+        # `The bot's config could not be read.` and disable every row — on a host with no engine that
+        # was the *permanent* state, because the route it read did not exist there.
+        self.assertNotIn("The bot's config could not be read.", SHEET)
+        self.assertNotIn(".disabled(busy || settings == nil)", SHEET)
 
     def testTheAuxVisionModelIsSelectable(self) -> None:
         self.assertIn('SectionCaption("AUX · VISION MODEL")', SHEET)
@@ -57,7 +60,7 @@ class TheModelSheetIsThreeColumns(unittest.TestCase):
     def testTheCatalogueAndTheConfigAreReadSeparately(self) -> None:
         # Two independent reads: a host without the config route still draws the catalogue.
         self.assertIn("catalog = try await model.modelCatalog(for: bot.id)", SHEET)
-        self.assertIn("settings = try? await model.modelSettings(for: bot.id)", SHEET)
+        self.assertIn("settings = try await model.modelSettings(for: bot.id)", SHEET)
 
 
 class TheSettingsValueIsDecodedHonestly(unittest.TestCase):
@@ -148,8 +151,11 @@ class ThePhoneHasTheDesktopsModelSheet(unittest.TestCase):
         self.assertIn("visionModel: visionModel", self.SHEET)
 
     def testAnUnreadConfigClaimsNothing(self) -> None:
-        # Same rule as the Mac: no tick, and a sentence instead of "provider default".
-        self.assertIn("Reading the bot's config…", self.SHEET)
+        # Same rule as the Mac: the current level ticks only when the host named it, and the row is a
+        # door either way — it used to sit on `Reading the bot's config…` for ever on a host with no
+        # engine, which is the "inert column" the owner reported.
+        self.assertIn("current: settings?.effort)", self.SHEET)
+        self.assertNotIn("Reading the bot's config…", self.SHEET)
 
     def testTheEditSheetNoLongerSellsModels(self) -> None:
         self.assertNotIn("ModelCatalog", self.EDIT)

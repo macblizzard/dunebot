@@ -876,6 +876,15 @@ async fn drive_turn(st: Arc<AppState>, input: TurnInput) {
                             "acp",
                         );
                         let totals = st.store.usage_for_conversation(&session);
+                        // The composer's gauge, on the frame that ends the turn: `used` is what this
+                        // turn put in the context (its prompt plus its answer), `window` the model's
+                        // own context window from the driver's registry. `null` when the driver
+                        // states none — the row then prints the count with no denominator.
+                        let window = crate::model_catalogue::context_window(
+                            &st.home,
+                            bound.driver.id,
+                            bound.binding.model.as_deref(),
+                        );
                         json!({
                             "input_tokens": usage.input_tokens,
                             "output_tokens": usage.output_tokens,
@@ -888,6 +897,10 @@ async fn drive_turn(st: Arc<AppState>, input: TurnInput) {
                             "session_total_tokens": totals.total_tokens,
                             "session_total_cost_usd": totals.cost_usd,
                             "session_turns": totals.turns,
+                            // The engine's own field names for the same two numbers, so one
+                            // decoder reads both kinds of host.
+                            "context_used": usage.input_tokens + usage.output_tokens,
+                            "context_max": window,
                         })
                     }
                     None => Value::Null,
