@@ -403,8 +403,7 @@ struct ConversationScreen: View {
         .sheet(isPresented: $showSoul) {
             SoulEditorSheet(
                 botName: bot.displayName,
-                load: { try await model.soul(for: bot.id) },
-                save: { try await model.saveSoul($0, for: bot.id) })
+                fields: { await model.soulFields(for: bot.id) })
             .duneSheetChrome()
         }
         .sheet(isPresented: $showMemory) {

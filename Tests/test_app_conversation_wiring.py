@@ -294,25 +294,32 @@ class InstructionsAreReadAndWrittenThroughTheHost(unittest.TestCase):
         self.assertIn("case .host = path(for: .skillsManage, bot: bot)", write)
         self.assertIn("events.putInstructions(bot: bot, name: name, text: text)", write)
 
-    def test_the_panel_is_the_instructions_editor_on_a_host_that_serves_it(self) -> None:
+    def test_the_documents_are_edited_in_the_soul_and_memory_panes(self) -> None:
+        # The Skills sheet used to be the documents' door. It is not any more: the persona and `soul`
+        # are the Soul pane's fields, `memory` and `user` the Memory pane's, and both shells build
+        # those panes from the model rather than wiring a route of their own.
         for path in (MAC_TOOLS, PHONE_TOOLS):
-            code = path.read_text(encoding="utf-8")
+            source = path.read_text(encoding="utf-8")
             with self.subTest(file=path.name):
-                self.assertIn("model.usesHostInstructions(bot.id)", code)
-                self.assertIn("InstructionsEditor(persona:", code)
-                self.assertIn("model.instructions(for: bot.id)", code)
-                self.assertIn("model.saveInstruction(text, name: name, for: bot.id)", code)
+                self.assertIn("model.usesHostInstructions(bot.id)", source)
+                self.assertIn("model.skills(for: bot.id)", source)
+                self.assertNotIn("model.instructions(for: bot.id)", source)
+                self.assertNotIn("InstructionsEditor(persona:", source)
                 # The engine's index is still there for a bot the engine holds — the same sheet,
                 # the other store.
-                self.assertIn("model.availableSkills(bot.id)", code)
+                self.assertIn("model.availableSkills(bot.id)", source)
 
-    def test_the_shared_editor_edits_the_persona_and_the_documents(self) -> None:
-        code = SHARED.read_text(encoding="utf-8")
-        self.assertIn("public struct InstructionsEditor", code)
-        self.assertIn("onSave(document.isPersona ? nil : document.name, draft)", code)
-        # `persona` is the route's name for the binding's own field.
+    def test_the_persona_and_the_soul_are_two_fields_of_one_pane(self) -> None:
+        model = MODEL_SRC
+        self.assertIn("public func soulFields(for bot: BotID) async -> [SoulField]", model)
+        self.assertIn('id: "persona"', model)
+        self.assertIn('saveInstruction(text, name: "soul", for: bot)', model)
+        # `persona` is the route's name for the binding's own field, and the pane's second field
+        # writes the named document of the same route.
         self.assertIn("public var isPersona: Bool { name == \"persona\" }",
                       CLIENT.read_text(encoding="utf-8"))
+        # The list-of-documents editor has no door left, so it is gone rather than left to rot.
+        self.assertNotIn("InstructionsEditor", SHARED.read_text(encoding="utf-8"))
 
 
 class TheShellsDrawTheVerbs(unittest.TestCase):

@@ -52,6 +52,7 @@ MEMORY_MODEL_SRC = MEMORY_MODEL.read_text(encoding="utf-8")
 CLIENT_SRC = CLIENT.read_text(encoding="utf-8")
 GATE_SRC = GATE.read_text(encoding="utf-8")
 SOUL_SHEET_SRC = SOUL_SHEET.read_text(encoding="utf-8")
+SOUL_FIELD_SRC = (ROOT / "Sources" / "DuneKit" / "SoulField.swift").read_text(encoding="utf-8")
 MEMORY_SHEET_SRC = MEMORY_SHEET.read_text(encoding="utf-8")
 MEMORY_EDITOR_SRC = MEMORY_EDITOR.read_text(encoding="utf-8")
 MAC_SETTINGS_SRC = MAC_SETTINGS.read_text(encoding="utf-8")
@@ -381,23 +382,28 @@ class ASavedSoulIsWhatTheNextTurnReads(unittest.TestCase):
 
 class TheEditorsShowWhatTheHostHolds(unittest.TestCase):
     def test_the_soul_sheet_draws_the_hosts_answer_after_a_save(self) -> None:
+        # One save per document whose text differs from the host's, and the editor adopts what the
+        # route stored — the persona first, then the soul — so "saved" is something on screen, not
+        # something to reopen the pane to check.
         body = func_body(SOUL_SHEET_SRC, "private func commit() async")
-        # The save closure answers with the stored text, and the sheet adopts it: "saved" is
-        # something on screen, not something to reopen the sheet to check.
-        self.assertIn("let stored = try await save(text)", body)
-        self.assertIn("text = stored", body)
-        self.assertIn("original = stored", body)
-        self.assertNotIn("dismiss()", body, "a save no longer closes the sheet before it shows the result")
-        self.assertIn("save: @escaping (String) async throws -> String", SOUL_SHEET_SRC)
-        # A refusal is the host's sentence, unchanged.
+        self.assertIn("for field in listing where drafts[field.id] != originals[field.id]", body)
+        self.assertIn("let stored = try await field.save(drafts[field.id] ?? \"\")", body)
+        self.assertIn("drafts[field.id] = stored", body)
+        self.assertIn("originals[field.id] = stored", body)
+        self.assertNotIn("dismiss()", body, "a save no longer closes the pane before it shows the result")
+        self.assertIn("save: @escaping (String) async throws -> String", SOUL_FIELD_SRC)
+        # A refusal is the host's sentence, unchanged — and it stops the remaining fields rather than
+        # claiming a save the host did not take.
         self.assertIn("failure = error.localizedDescription", body)
 
     def test_the_soul_sheet_reads_the_host_when_it_opens(self) -> None:
         self.assertIn("private func readFresh() async", SOUL_SHEET_SRC)
-        self.assertIn("let loaded = try await load()", SOUL_SHEET_SRC)
+        self.assertIn("listing = try await fields()", SOUL_SHEET_SRC)
         body = func_body(SOUL_SHEET_SRC, "private func readFresh() async")
-        self.assertIn("text = loaded", body)
-        self.assertIn("original = loaded", body)
+        # Each field is read from its own route, and one failing does not blank the other.
+        self.assertIn("let loaded = try await field.load()", body)
+        self.assertIn("drafts[field.id] = loaded", body)
+        self.assertIn("originals[field.id] = loaded", body)
 
     def test_a_memory_refusal_is_not_paraphrased(self) -> None:
         body = func_body(MEMORY_MODEL_SRC, "public static func sentence(_ error: Error) -> String")
@@ -419,13 +425,20 @@ class ThePhoneAndTheMacDoTheSameThing(unittest.TestCase):
     """Same two closures on both shells: the model's, and nothing a shell decides on its own."""
 
     def test_both_shells_read_the_soul_the_same_way(self) -> None:
+        # The shells ask for the pane's fields, not for a route: `AppModel.soulFields` is where the
+        # persona (`saveSoul`, `PUT …/instructions` with no name) and the `soul` document
+        # (`PUT …/instructions/soul`) are wired, once, for all four doors.
         for name, source in (("MacBotSettingsSheet", MAC_SETTINGS_SRC),
                              ("WorkspaceRoot", MAC_ROOT_SRC),
                              ("BotSettingsDoor", PHONE_DOOR_SRC),
                              ("ConversationScreen", PHONE_CHAT_SRC)):
             with self.subTest(shell=name):
-                self.assertIn("soul(for: bot.id)", source, f"{name} does not read the routed soul")
-                self.assertIn("saveSoul($0, for: bot.id)", source)
+                self.assertIn("SoulEditorSheet(", source)
+                self.assertIn("soulFields(for: bot.id)", source)
+        fields = func_body(MODEL_SRC, "public func soulFields(for bot: BotID) async -> [SoulField]")
+        self.assertIn("load: { try await self.soul(for: bot) }", fields)
+        self.assertIn("save: { try await self.saveSoul($0, for: bot) }", fields)
+        self.assertIn('name: "soul"', fields)
 
     def test_both_shells_build_the_memory_pane_from_the_model(self) -> None:
         for name, source in (("MacBotSettingsSheet", MAC_SETTINGS_SRC),
@@ -449,9 +462,12 @@ class ThePhoneAndTheMacDoTheSameThing(unittest.TestCase):
                 self.assertNotIn("/v1/bots/", code, f"{name} spells a route instead of asking the model")
 
     def test_the_docs_say_which_store_each_control_edits(self) -> None:
-        self.assertIn("Soul = persona", DOC_SRC)
-        self.assertIn("memory", DOC_SRC)
+        # The persona and the `soul` document are two stores on one host, so the document says which
+        # route each field of the Soul pane writes rather than calling them one thing.
+        self.assertIn("Persona is the binding, soul is a document, memory is two documents", DOC_SRC)
         self.assertIn("/v1/bots/{bot}/instructions", DOC_SRC)
+        self.assertIn("/v1/bots/{bot}/instructions/soul", DOC_SRC)
+        self.assertIn("/v1/bots/{bot}/instructions/memory", DOC_SRC)
 
 
 if __name__ == "__main__":

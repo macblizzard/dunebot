@@ -99,9 +99,10 @@ once per host. From that moment:
   conversations…* rows and palette commands are drawn, and *Reset conversation…* is enabled;
 * the phone's drawer draws *Reset chat*, *Name this conversation*, *Archive conversation* and
   *Previous conversations*, and its *Send as correction* offer appears whenever a turn is running;
-* the Skills sheet is the host's **instructions** editor — the persona and the named documents,
-  read and written through `/v1/bots/{bot}/instructions` — instead of an engine index it cannot
-  reach; MCP still needs the engine and says so;
+* the Skills sheet is the host's own list — `/v1/bots/{bot}/skills`, the folders its harness loads —
+  instead of an engine index it cannot reach, and the documents are edited where they live: the
+  persona and `soul` in the Soul pane, `memory` and `user` in the Memory pane
+  (`/v1/bots/{bot}/instructions`); MCP still needs the engine and says so;
 * the bot list, create, edit, delete, transcript, send, cancel, answer, attach, memory, providers
   and credentials all go over HTTP.
 
