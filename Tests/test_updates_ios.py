@@ -50,13 +50,11 @@ class TheCheckerIsSharedAndReadsTheFeed(unittest.TestCase):
                           f"AvailableUpdate must carry {field!r}")
 
     def test_it_reads_the_altstore_source_and_its_fallback(self):
-        # The Pages document is the app feed and always current (every publish rewrites it); the
-        # release asset cannot be relied on: `/releases/latest` is whichever release GitHub marks
-        # latest, and a `duned-v*` release carries no `altstore.json` asset at all — a 404 that
-        # used to be the primary source, with the real feed never tried.
-        self.assertIn("https://macblizzard.github.io/dunebot-downloads/altstore.json", self.source)
-        self.assertIn("https://github.com/macblizzard/dunebot/releases/latest/download/altstore.json", self.source)
-        self.assertIn("https://macblizzard.github.io/dunebot-downloads/mac.json", self.source)
+        # One public home for both documents: the `dunebot-releases` repository. The source
+        # repository is private, so a feed inside it answers 404 to an installed app.
+        self.assertIn("https://github.com/macblizzard/dunebot-releases/releases/latest/download/altstore.json", self.source)
+        self.assertIn("https://github.com/macblizzard/dunebot-releases/releases/latest/download/mac.json", self.source)
+        self.assertNotIn("github.com/macblizzard/dunebot/releases/", self.source)
         # The ordered list is what the read walks, and it starts with the Pages document.
         feeds = self.source.split("static var feedURLs: [URL] {", 1)[1].split("}", 1)[0]
         order = [feeds.index(name) for name in

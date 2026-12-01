@@ -115,22 +115,29 @@ public final class UpdateChecker: ObservableObject {
     /// marks *whichever* release is newest as `latest`, every publish also cuts a `duned-v*`
     /// release for the host, and that release carries no `altstore.json` asset at all — so `latest`
     /// frequently answered 404 and the real feed was never tried.
-    public static let sourceURL = URL(string: "https://macblizzard.github.io/dunebot-downloads/altstore.json")
+    public static let sourceURL = URL(string: "https://github.com/macblizzard/dunebot-releases/releases/latest/download/altstore.json")
 
     /// The release asset, kept as a fallback. It is the same document when the newest release *is*
     /// an app release; when a `duned-v*` release is `latest` it answers 404 and the check moves on.
-    public static let releaseSourceURL = URL(string: "https://github.com/macblizzard/dunebot/releases/latest/download/altstore.json")
+    public static let releaseSourceURL = URL(string: "https://github.com/macblizzard/dunebot-releases/releases/latest/download/altstore.json")
 
     /// The notifier feed, last. Both documents are written by one publish from one measurement, so
     /// either carries the same build — but on iOS the `.dmg` this names is refused by
     /// `isInstallable`, so it can only end a check with a stated reason, never with an offer.
-    public static let fallbackSourceURL = URL(string: "https://macblizzard.github.io/dunebot-downloads/mac.json")
+    public static let fallbackSourceURL = URL(string: "https://github.com/macblizzard/dunebot-releases/releases/latest/download/mac.json")
 
     /// The documents a check reads, in order. The Pages feed is first because it is the only URL
     /// that is always the app feed; the release asset and the Mac document are fallbacks, and the
     /// check says in its log which one answered.
     static var feedURLs: [URL] {
-        [Self.sourceURL, Self.releaseSourceURL, Self.fallbackSourceURL].compactMap { $0 }
+        // Same document twice is one attempt, not two: the list is read in order and the first
+        // answer wins, so a duplicate would only cost a round trip.
+        var seen: [URL] = []
+        for url in [Self.sourceURL, Self.releaseSourceURL, Self.fallbackSourceURL].compactMap({ $0 })
+        where !seen.contains(url) {
+            seen.append(url)
+        }
+        return seen
     }
 
     /// The update to offer, or nil. Cleared when the feed stops advertising something newer than

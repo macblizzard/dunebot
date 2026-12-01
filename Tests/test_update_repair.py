@@ -58,15 +58,20 @@ class TheFeedOrderPutsThePagesDocumentFirst(unittest.TestCase):
     def test_the_primary_source_is_the_pages_document(self) -> None:
         self.assertIn(
             'public static let sourceURL = URL(string: '
-            '"https://macblizzard.github.io/dunebot-downloads/altstore.json")',
+            '"https://github.com/macblizzard/dunebot-releases/releases/latest/download/altstore.json")',
             self.checker,
             "the app feed must be the one URL every publish rewrites, not a moving `latest`")
 
-    def test_the_release_asset_survives_as_a_fallback(self) -> None:
-        self.assertIn(
-            "https://github.com/macblizzard/dunebot/releases/latest/download/altstore.json",
-            self.checker,
-            "the release asset is still a document when an app release is `latest`")
+    def test_every_feed_lives_in_the_public_releases_repository(self) -> None:
+        # The source repository is private: an installed app has no token, so a feed inside it
+        # answers 404 and the check says "could not check". Every URL the checker reads must be in
+        # the public `dunebot-releases` repository, and the private one must appear nowhere.
+        self.assertIn("github.com/macblizzard/dunebot-releases/releases/latest/download/",
+                      self.checker)
+        self.assertNotIn("github.com/macblizzard/dunebot/releases/", self.checker,
+                         "a feed in the private repository cannot be read by the app")
+        self.assertNotIn("macblizzard.github.io/dunebot-downloads", self.checker,
+                         "the Pages site was never published")
 
     def test_the_check_reads_pages_first_then_the_release_then_the_mac_document(self) -> None:
         order = [self.feeds.index(name) for name in
