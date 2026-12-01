@@ -91,7 +91,9 @@ targets:
         # `sparkle:edSignature` is verified against the public key below, which is the only half of
         # the keypair that belongs in this repo. Rotating it breaks update trust for every older
         # build, so it is a breaking change rather than a tweak.
-        SUFeedURL: https://macblizzard.github.io/dunebot-downloads/appcast.xml
+        # The feed is a release asset, not a Pages site: the Pages host this used to name stopped
+        # existing, so Sparkle showed "Update Error!" and no Mac build could ever update itself.
+        SUFeedURL: https://github.com/macblizzard/dunebot-releases/releases/latest/download/appcast.xml
         SUPublicEDKey: ezxgxj3MqbAIuclhB15SoXkIuZzYTkUtKlSB9SeCEGk=
         # Check on Sparkle's own schedule (once a day) and *ask* — never install behind the user's
         # back, and never gate the app on it. A probe of a dead feed is silent, by Sparkle's design.

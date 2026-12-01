@@ -381,26 +381,6 @@ def main() -> int:
     # Mac app, whose `fallbackSourceURL` is `releases/latest/download/mac.json`, saw 404 and no
     # update. Written here from the same DMG every time; uploading with `--clobber` keeps a re-run
     # honest.
-    if args.mac_dmg and args.mac_dmg.exists():
-        dmg = args.mac_dmg
-        mac_stamp = dt.datetime.fromtimestamp(dmg.stat().st_mtime, dt.timezone.utc)
-        manifest = {
-            "version": version,
-            "build": int(build) if str(build).isdigit() else build,
-            "size": dmg.stat().st_size,
-            "sha256": hashlib.sha256(dmg.read_bytes()).hexdigest(),
-            "url": f"https://github.com/{args.repo}/releases/download/{tag}/{dmg.name}",
-            "publishedAt": mac_stamp.strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "notes": notes,
-        }
-        staging = Path(tempfile.mkdtemp())
-        try:
-            (staging / "mac.json").write_text(json.dumps(manifest, indent=2) + "\n")
-            run(["gh", "release", "upload", tag, str(staging / "mac.json"), "-R", args.repo,
-                 "--clobber"])
-        finally:
-            shutil.rmtree(staging, ignore_errors=True)
-        print(f"  mac.json {version} ({build}) -> release asset")
 
     entry = {
         "version": version,
@@ -412,6 +392,36 @@ def main() -> int:
         "minOSVersion": min_os,
         "sha256": digest,
     }
+
+    if args.mac_dmg and args.mac_dmg.exists():
+        dmg = args.mac_dmg
+        mac_stamp = dt.datetime.fromtimestamp(dmg.stat().st_mtime, dt.timezone.utc)
+        dmg_url = f"https://github.com/{args.repo}/releases/download/{tag}/{dmg.name}"
+        manifest = {
+            "version": version,
+            "build": int(build) if str(build).isdigit() else build,
+            "size": dmg.stat().st_size,
+            "sha256": hashlib.sha256(dmg.read_bytes()).hexdigest(),
+            "url": dmg_url,
+            "publishedAt": mac_stamp.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "notes": notes,
+        }
+        dmg_size, _digest = publish_dist.digest_of(dmg)
+        release_page = f"https://github.com/{args.repo}/releases/tag/{tag}"
+        staging = Path(tempfile.mkdtemp())
+        try:
+            (staging / "mac.json").write_text(json.dumps(manifest, indent=2) + "\n")
+            # Sparkle reads `SUFeedURL`; that used to be a Pages host that no longer exists, so the
+            # Mac app showed "Update Error!" with a feed that was never published at all.
+            (staging / "appcast.xml").write_text(
+                publish_dist.appcast_document(entry, dmg_url, dmg_size,
+                                              publish_dist.sparkle_signature(dmg), notes, release_page),
+                encoding="utf-8")
+            run(["gh", "release", "upload", tag, str(staging / "mac.json"), str(staging / "appcast.xml"),
+                 "-R", args.repo, "--clobber"])
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
+        print(f"  mac.json + appcast.xml {version} ({build}) -> release assets")
 
     work = Path(tempfile.mkdtemp())
     try:
