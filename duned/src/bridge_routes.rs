@@ -21,7 +21,7 @@ use std::sync::Arc;
 type AuthFail = (StatusCode, Json<Value>);
 
 const DOC_DEFAULTS: &str = "bot_defaults";
-const DOC_ICONS: &str = "bot_icons";
+pub(crate) const DOC_ICONS: &str = "bot_icons";
 const DOC_DISABLED: &str = "bots_disabled";
 const DOC_APPROVALS: &str = "approvals";
 

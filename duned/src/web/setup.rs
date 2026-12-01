@@ -364,17 +364,19 @@ pub(super) async fn settings_page(State(web): State<Arc<Web>>, headers: HeaderMa
                 .into_response()
         }
     };
-    settings_body(&web, &session, None)
+    settings_body(&web, &session, None).await
 }
 
-fn settings_body(web: &Web, session: &Session, notice: Option<(StatusCode, String)>) -> Response {
+async fn settings_body(web: &Web, session: &Session, notice: Option<(StatusCode, String)>) -> Response {
     let record = setup::load(&web.app.store);
     let running = web.tailnet.observed();
     let username = web.app.store.list_users().first().map(|u| u.username.clone());
     let status = notice.as_ref().map(|(status, _)| *status).unwrap_or(StatusCode::OK);
+    let roster = super::roster::read(web).await;
     let body = Html(shell(
         web,
         session,
+        &roster,
         "Settings",
         None,
         super::Section::Settings,
@@ -474,6 +476,21 @@ fn settings_body(web: &Web, session: &Session, notice: Option<(StatusCode, Strin
                         }
                     }
                 }
+                // Signing out is not a destination. It lived in the rail's floor while the rail had
+                // a row of links; the floor is the Mac's three controls now, and this is where a
+                // session's own end belongs — beside the account that holds it.
+                section class="card" {
+                    h2 { "This browser" }
+                    p class="meta" {
+                        "Signed in as " code { (username.clone().unwrap_or_else(|| "—".to_string())) }
+                        " on this browser's own session. Signing out ends it here; the account and \
+                         every other device stay signed in."
+                    }
+                    form method="post" action="/app/logout" class="inline" {
+                        input type="hidden" name="_csrf" value=(session.csrf);
+                        button type="submit" class="ghost signout" { "Sign out of this browser" }
+                    }
+                }
             }
         },
     ));
@@ -516,7 +533,7 @@ pub(super) async fn save_exposure(
                     running.label()
                 ),
             )),
-        );
+        ).await;
     }
 
     let existing = setup::load(&web.app.store);
@@ -543,7 +560,7 @@ pub(super) async fn save_exposure(
             &web,
             &session,
             Some((StatusCode::INTERNAL_SERVER_ERROR, "The record could not be written.".to_string())),
-        );
+        ).await;
     }
     settings_body(
         &web,
@@ -552,7 +569,7 @@ pub(super) async fn save_exposure(
             StatusCode::OK,
             format!("Recorded: {}. That is what this host is running.", wanted.label()),
         )),
-    )
+    ).await
 }
 
 pub(super) async fn save_name(
@@ -577,7 +594,7 @@ pub(super) async fn save_name(
                 StatusCode::UNPROCESSABLE_ENTITY,
                 "The name must be 1-64 characters and on one line. Nothing was changed.".to_string(),
             )),
-        );
+        ).await;
     }
     let existing = setup::load(&web.app.store);
     let record = setup::Record {
@@ -595,12 +612,12 @@ pub(super) async fn save_name(
             &web,
             &session,
             Some((StatusCode::INTERNAL_SERVER_ERROR, "The name could not be written.".to_string())),
-        );
+        ).await;
     }
     web.audit(&session, "setup.host_name", "", "recorded", &name);
     settings_body(
         &web,
         &session,
         Some((StatusCode::OK, format!("This host is called {name:?} now."))),
-    )
+    ).await
 }

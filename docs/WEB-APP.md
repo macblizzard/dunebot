@@ -164,8 +164,11 @@ difference from the Mac and iOS apps, not a styling gap.
 3. **No markdown or code rendering.** Messages are drawn as pre-wrapped text. The apps render markdown,
    cards (`card.v1`), A2UI surfaces and attachments inline; none of that is here.
 4. **No bot administration.** Create/rename/delete a bot, edit its persona or model, memory, notes,
-   routines, categories, icons, voice, local computers, display/takeover: all absent. The web app runs
-   the bots that exist; it does not manage them.
+   routines, icons, voice, local computers, display/takeover: all absent. The web app runs the bots
+   that exist; it does not manage them. Categories are the exception in one direction only: the
+   sidebar **reads** the host's own groups and files every bot under them (`duned/src/web/roster.rs`),
+   so a move made in an app shows up here on the next page load — but nothing here creates, renames,
+   reorders or assigns a group.
 5. **No reactions, edit/delete, search, rooms, transfers, backup, update.** The routes exist on
    `/v1`; none is wired to a web surface.
 6. **No push, no notification, no unread state.** A tab that is closed learns nothing until it is

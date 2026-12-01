@@ -32,7 +32,7 @@ pub const JS: &str = r#""use strict";
   // The server writes every stamp in UTC, so the page is correct before a byte of script runs. The
   // reader is not in UTC, so each one is rewritten in the browser's own zone. The stored value stays
   // on the element (`data-at`, and `datetime` for machines); only the text a person reads changes.
-  var stamps = document.querySelectorAll("time[data-at]");
+  var stamps = document.querySelectorAll("time[data-at]:not([data-rel])");
   for (var i = 0; i < stamps.length; i++) {
     var epoch = parseFloat(stamps[i].getAttribute("data-at"));
     if (!epoch) continue;
@@ -42,6 +42,40 @@ pub const JS: &str = r#""use strict";
       year: "numeric", month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit"
     });
     stamps[i].setAttribute("title", when.toString());
+  }
+
+  // A roster row's stamp is a clock reading, not a receipt: `09:25` today, `Yesterday`, the weekday
+  // inside the last six days, else `7 Nov`. The same shape `RelativeTime.stamp` draws on the Mac —
+  // "3h" would say how urgent a row is but never what the clock said, and the owner asked for the
+  // time a message arrived. The full reading goes in the tooltip.
+  function shortStamp(when, now) {
+    var day = 86400000;
+    var midnight = function (date) {
+      return new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+    };
+    var days = Math.round((midnight(now) - midnight(when)) / day);
+    if (days <= 0) {
+      return when.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    }
+    if (days === 1) return "Yesterday";
+    if (days < 7) return when.toLocaleDateString([], { weekday: "short" });
+    if (when.getFullYear() === now.getFullYear()) {
+      return when.toLocaleDateString([], { day: "numeric", month: "short" });
+    }
+    return when.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
+  }
+
+  var rowStamps = document.querySelectorAll("time[data-rel]");
+  for (var r = 0; r < rowStamps.length; r++) {
+    var at = parseFloat(rowStamps[r].getAttribute("data-at"));
+    if (!at) continue;
+    var then = new Date(at * 1000);
+    if (isNaN(then.getTime())) continue;
+    var now = new Date();
+    rowStamps[r].textContent = shortStamp(then, now);
+    rowStamps[r].setAttribute("title", then.toLocaleString(undefined, {
+      year: "numeric", month: "short", day: "2-digit", hour: "2-digit", minute: "2-digit"
+    }));
   }
 
   var thread = document.getElementById("thread");

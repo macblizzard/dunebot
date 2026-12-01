@@ -257,7 +257,9 @@ class TheWebFirstPaintBlinksToo(unittest.TestCase):
                       "the first paint draws the blinking mark")
         # The favicon and the rail keep the still one: a tab icon that blinks never settles.
         self.assertIn('href="/app/assets/mark.svg"', source)
-        self.assertIn('src="/app/assets/mark.svg" alt="" width="30" height="30"', source)
+        # The rail's mark is the sidebar header's own size (`Geometry.sidebarHeaderButton`, 28 pt),
+        # not a number of its own: the shell is the Mac's shell (Phases 1–2 of `WEB_PARITY.md`).
+        self.assertIn('src="/app/assets/mark.svg" alt="" width="28" height="28"', source)
 
     def test_the_asset_is_served(self) -> None:
         source = read(WEB_ASSETS_RS)

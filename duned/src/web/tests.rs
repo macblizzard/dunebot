@@ -771,36 +771,181 @@ async fn the_composer_is_one_row_and_the_shelf_control_lives_inside_it() {
     assert!(attach < field && field < send, "shelf, field and Send are one row: {row}");
 
     // The header no longer carries a filled Attachments button: that was the thing being moved.
-    let header_start = body.find("class=\"topbar\"").expect("a chat header");
-    let header = &body[header_start..body[header_start..].find("</header>").expect("header ends") + header_start];
+    let header = from(&body, "class=\"chat-head\"");
+    let header = &header[..header.find("</header>").expect("header ends")];
     assert!(!header.contains("Attachments"), "Attachments left the chat header: {header}");
     std::fs::remove_dir_all(&dir).ok();
 }
 
-/// Both destinations are tabs, in one place on every page, and exactly the current one is filled.
+/// The host's own categories, read on every render: the headings are the owner's groups in the
+/// owner's order, each with the count the apps show, and a bot moved in another app is moved here on
+/// the next page load — no rebuild, no cache, no client-side guess.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_two_destinations_are_tabs_and_the_current_one_is_marked() {
-    let (mut browser, _web, app, dir) = boot("tabs").await;
+async fn the_sidebar_groups_bots_by_the_hosts_own_categories() {
+    let (mut browser, _web, app, dir) = boot("roster-groups").await;
+    seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
+    seed_bot(&dir, "cody", r#"{"harness":"opencode"}"#);
+    seed_bot(&dir, "sol", r#"{"harness":"opencode"}"#);
+    browser.sign_in(&app).await;
+
+    // The file the Mac and the phone read: `$DUNE_HOME/categories.json`.
+    write_categories(&dir, r#"{"categories":[{"name":"lab","order":1},{"name":"work","order":0}],
+                               "bots":{"aria":"work","cody":"lab"}}"#);
+
+    let body = browser.get("/app/bots").send().await.expect("page").text().await.expect("body");
+    let order = group_headings(&body);
+    assert_eq!(order, ["WORK", "LAB", "UNCATEGORIZED"],
+               "the owner's arrangement, Uncategorized last: {order:?}");
+    assert_eq!(group_count(&body, "WORK"), 1, "the heading counts its own rows");
+    assert_eq!(group_count(&body, "LAB"), 1);
+    assert_eq!(group_count(&body, "UNCATEGORIZED"), 1, "sol has no group and is drawn, not hidden");
+    assert!(body.contains(r#"data-category="work""#), "a row says which group it is in");
+
+    // …and the same bot, moved by an app, is moved here on the next request.
+    write_categories(&dir, r#"{"categories":[{"name":"lab","order":1},{"name":"work","order":0}],
+                               "bots":{"aria":"lab","cody":"lab"}}"#);
+    let body = browser.get("/app/bots").send().await.expect("page").text().await.expect("body");
+    assert_eq!(group_count(&body, "LAB"), 2, "the move is read per request, not baked in");
+    assert_eq!(group_count(&body, "WORK"), 0);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A host that has never made a group is one heading, and the page says so in the markup: one group
+/// over every bot means "unfiled", not "one category".
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_host_with_no_categories_is_one_group_and_says_so() {
+    let (mut browser, _web, app, dir) = boot("roster-fallback").await;
+    seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
+    seed_bot(&dir, "cody", r#"{"harness":"opencode"}"#);
+    browser.sign_in(&app).await;
+
+    let body = browser.get("/app/bots").send().await.expect("page").text().await.expect("body");
+    assert_eq!(group_headings(&body), ["ALL BOTS"]);
+    assert_eq!(group_count(&body, "ALL BOTS"), 2);
+    assert!(body.contains(r#"data-note="no-categories""#), "the fallback admits itself: {body}");
+    assert!(body.contains("no categories yet"), "one sentence, in the markup");
+    assert!(body.contains(r#"data-source="none""#), "the page says where the headings came from");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A row is a face, a name, one line of what the bot last said and when — the Mac's row, not a
+/// text-only list with a bullet.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sidebar_row_carries_the_face_the_name_the_preview_and_the_time() {
+    let (mut browser, _web, app, dir) = boot("roster-row").await;
+    seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
+    browser.sign_in(&app).await;
+    seed_row(&app, "aria", "user", "hello there");
+    seed_row(&app, "aria", "assistant", "the vault key is\nrotated every quarter");
+
+    let body = browser.get("/app/bots").send().await.expect("page").text().await.expect("body");
+    let row = from(&body, "class=\"row");
+    let row = &row[..row.find("</a>").expect("the row closes")];
+
+    assert!(row.contains(r#"data-bot="aria""#), "the row names its bot: {row}");
+    assert!(row.contains("class=\"face\""), "the row carries a face: {row}");
+    assert!(row.contains("<svg"), "the face is drawn, not a blank tile: {row}");
+    assert!(row.contains("class=\"row-name\""), "the row carries a name");
+    assert!(row.contains("the vault key is rotated every quarter"),
+            "the second line is the last thing said, on one line: {row}");
+    assert!(!row.contains("rotated every quarter\nthe"), "the preview is one line");
+    assert!(row.contains("class=\"row-time\""), "the row carries a stamp");
+    let stamp = from(row, "class=\"row-time\"");
+    let stamp = &stamp[..stamp.find("</time>").expect("time closes")];
+    assert!(stamp.contains("data-at=\""), "the stamp carries the stored epoch: {stamp}");
+    assert!(stamp.contains("data-rel=\"1\""), "and asks the script for a clock reading: {stamp}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The floor is the Mac's three controls: settings (which reaches a page), search and the panel's
+/// toggle (which have no web destination yet, and are drawn disabled saying so).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_floor_is_the_macs_three_controls() {
+    let (mut browser, _web, app, dir) = boot("rail-foot").await;
     seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
     browser.sign_in(&app).await;
 
-    let bots = browser.get("/app/bots").send().await.expect("page").text().await.expect("body");
-    let bots_tab = anchor_for("/app/bots", &bots);
-    let cards_tab = anchor_for("/app/cards", &bots);
-    assert!(bots.contains("class=\"tabs\""), "the tabs are one control, not two loose words");
-    assert!(bots_tab.contains("tab active"), "All bots is the current tab on the bot list: {bots_tab}");
-    assert!(bots_tab.contains("aria-current=\"page\""), "{bots_tab}");
-    assert!(!cards_tab.contains("active"), "Requests is not filled on the bot list: {cards_tab}");
-    assert!(bots.contains("class=\"signout\""), "signing out is a quiet secondary action");
+    let body = browser.get("/app/bots/aria").send().await.expect("page").text().await.expect("body");
+    let foot = from(&body, "class=\"railfoot\"");
+    let foot = &foot[..foot.find("</aside>").expect("the rail ends")];
+    assert_eq!(foot.matches("class=\"foot-btn").count(), 3, "three controls: {foot}");
+    assert!(foot.contains(r#"href="/app/settings""#), "settings is a real destination");
+    assert_eq!(foot.matches("disabled").count(), 2, "the other two are drawn, not wired: {foot}");
+    assert!(foot.contains("not built in the web app yet"), "each says why: {foot}");
 
-    // The same control, the same place, with the other tab filled.
-    let conversation = browser.get("/app/bots/aria").send().await.expect("page").text().await.expect("body");
-    assert!(anchor_for("/app/bots", &conversation).contains("tab active"), "a conversation is still Bots");
-
-    let cards = browser.get("/app/cards").send().await.expect("page").text().await.expect("body");
-    assert!(anchor_for("/app/cards", &cards).contains("tab active"), "Requests is the current tab there");
-    assert!(!anchor_for("/app/bots", &cards).contains("active"), "All bots is quiet on Requests");
+    // The old row of links is gone; nothing it reached is.
+    assert!(!body.contains("class=\"tabs\""), "the tabs row is not the floor any more");
+    for href in ["/app/cards", "/app/providers", "/app/bots"] {
+        assert!(body.contains(&format!("href=\"{href}\"")), "{href} is still one click away");
+    }
+    // Signing out moved to Settings, where a session's end belongs.
+    let settings = browser.get("/app/settings").send().await.expect("settings");
+    assert_eq!(settings.status(), reqwest::StatusCode::OK);
+    let settings = settings.text().await.expect("body");
+    assert!(settings.contains(r#"action="/app/logout""#), "the sign-out form is on Settings");
     std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The conversation's header is the Mac's bot pill — a face and a name in a capsule — not a bare
+/// title with the harness beside it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_chat_header_is_the_bot_pill() {
+    let (mut browser, _web, app, dir) = boot("bot-pill").await;
+    seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
+    browser.sign_in(&app).await;
+
+    let body = browser.get("/app/bots/aria").send().await.expect("page").text().await.expect("body");
+    let head = from(&body, "class=\"chat-head\"");
+    let head = &head[..head.find("</header>").expect("the header ends")];
+    assert!(head.contains("class=\"bot-pill\""), "{head}");
+    assert!(head.contains("class=\"face\""), "the pill carries the bot's face: {head}");
+    assert!(head.contains("<svg"), "the face is drawn: {head}");
+    assert!(head.contains("class=\"name\""), "and its name");
+    assert!(head.contains("data-harness=\"opencode\""), "the harness is a fact on the pill, not a chip");
+    assert!(!head.contains("class=\"pill\""), "the separate harness chip is gone: {head}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The page from the first `needle` on — the rail, one row, one header. A missing needle is the
+/// failure, with the needle in the sentence.
+fn from(body: &str, needle: &str) -> String {
+    let at = body.find(needle).unwrap_or_else(|| panic!("the page has no {needle}"));
+    body[at..].to_string()
+}
+
+/// The headings, in the order the page draws them.
+/// The categories' headings, in the order the page draws them. The rail's own **Host** heading is
+/// not one of the owner's categories, so it is not counted among them.
+fn group_headings(body: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    for section in body.split("<section").skip(1) {
+        if section.starts_with(" class=\"group group-host\"") {
+            continue;
+        }
+        let Some(at) = section.find("class=\"group-name\"") else { continue };
+        let rest = &section[at..];
+        let open = rest.find('>').expect("the name opens") + 1;
+        let close = rest[open..].find('<').expect("the name closes");
+        names.push(rest[open..open + close].to_string());
+    }
+    names
+}
+
+/// The count the heading prints.
+fn group_count(body: &str, heading: &str) -> usize {
+    let at = body.find(&format!(">{heading}</span>")).unwrap_or_else(|| panic!("no {heading} heading"));
+    let rest = &body[at..];
+    let count = rest.find("class=\"group-count\"").expect("a count");
+    let text = &rest[count..];
+    let open = text.find('>').expect("the count opens") + 1;
+    let close = text[open..].find('<').expect("the count closes");
+    text[open..open + close].trim().parse().unwrap_or_else(|_| panic!("{heading} has no number"))
+}
+
+/// The owner's categories file, as `categories.rs` stores it.
+fn write_categories(home: &FsPath, document: &str) {
+    let compact: String = document.split_whitespace().collect::<Vec<_>>().join(" ");
+    std::fs::write(home.join(crate::categories::FILE), compact).expect("categories.json");
 }
 
 /// A row with role `error` is drawn as a failure row with its detail folded away, never as a message.
