@@ -84,7 +84,7 @@ use crate::routes::{require_device, AppState, PROXY_HEADERS};
 use crate::store::{HarnessRow, Store};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
+use axum::response::sse::{Event as SseEvent, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::{Deserialize, Serialize};
@@ -1475,12 +1475,15 @@ pub async fn events(
     let receiver = hub().channel(&bot).subscribe();
     let replay = hub().replay(&bot, last_id);
     let stream = event_stream(bot, receiver, replay, heartbeat());
-    // `Sse` writes its head (and `KeepAlive` its own timer) from a stream that has already been
-    // handed its first line, so the response is complete before this function returns. No turn is
-    // awaited here and none may be: that is the difference between a 1 ms dial and a 10 s one.
-    Ok(Sse::new(stream)
-        .keep_alive(KeepAlive::new().interval(heartbeat()))
-        .into_response())
+    // The head is written from a stream that has already been handed its first line, so the
+    // response is complete before this function returns. No turn is awaited here and none may be:
+    // that is the difference between a 2 ms dial and a 10 s one.
+    //
+    // No `KeepAlive` layer either. It is a second timer writing an empty comment on its own clock,
+    // and two writers with one contract is how a stream ends up with comments at 5 s *and* at 10 s
+    // and nobody able to say which interval the client is relying on. The stream owns the
+    // heartbeat, at `heartbeat()`, measured from the last thing it wrote.
+    Ok(Sse::new(stream).into_response())
 }
 
 /// One `Frame` on the wire: its name, its id and its payload.

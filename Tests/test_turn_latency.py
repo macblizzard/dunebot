@@ -122,10 +122,10 @@ class TheIdleStreamSaysItIsAlive(unittest.TestCase):
         # re-dialling a healthy stream, and the app's own log shows it giving up at 41 s.
         self.assertIn("pub const EVENT_HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(5);", TURN)
         events = block(TURN, "pub async fn events(", "\n}\n")
-        self.assertIn("KeepAlive::new().interval(heartbeat())", events,
-                      "axum's default is 15 s and only counts when idle; the interval is the contract")
         self.assertIn("event_stream(bot, receiver, replay, heartbeat())", events,
-                      "the stream is handed the same interval the keep-alive uses")
+                      "the stream is not handed the heartbeat interval")
+        self.assertNotIn(".keep_alive(", events,
+                         "a second timer writing its own comment is one writer too many")
 
     def test_the_interval_is_a_knob_with_a_floor_and_a_ceiling(self) -> None:
         heartbeat = block(TURN, "fn heartbeat() -> std::time::Duration {", "\n}\n")

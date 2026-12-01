@@ -104,8 +104,9 @@ class TheStreamNeverGoesSilent(unittest.TestCase):
         handler = block(turn, "pub async fn events(", "\n}\n")
         self.assertIn("event_stream(bot, receiver, replay, heartbeat())", handler,
                       "the stream is not handed the heartbeat interval")
-        self.assertIn("KeepAlive::new().interval(heartbeat())", handler,
-                      "the keep-alive's own timer no longer follows the same constant")
+        # One writer, one clock. `KeepAlive` is a second timer whose empty comment landed beside the
+        # stream's own and made "which interval is the contract" unanswerable.
+        self.assertNotIn(".keep_alive(", handler)
 
     def test_a_quiet_stream_is_timed_from_its_last_line(self) -> None:
         """The heartbeat is due `every` after the last thing written, not on a fixed ticker."""
