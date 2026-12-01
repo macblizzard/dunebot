@@ -179,6 +179,8 @@ class TheImageStaysRustFirst(unittest.TestCase):
                 line.startswith("COPY --from=")
                 or line.startswith("RUN ln -s")
                 or line.strip().startswith("ln -s")
+                # a continuation line of the same RUN (` && ln -s …`)
+                or line.strip().startswith("&& ln -s")
                 or "/usr/local/lib/node_modules" in line
             )
             self.assertTrue(
