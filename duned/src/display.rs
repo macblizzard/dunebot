@@ -758,6 +758,23 @@ mod tests {
         Arc::new(state)
     }
 
+    /// The events the fake screen has read so far, waiting until it has at least `count`.
+    ///
+    /// The screen reads on its own task and the route answers once the bytes are **written**, not
+    /// once this server has read them, so sampling the vector the instant the answer arrives is a
+    /// race: under load the key pair landed one poll later and the test failed on a screen that was
+    /// about to be right. A bounded wait makes the assertion about the events, not about scheduling.
+    async fn events_at_least(screen: &FakeScreen, count: usize) -> Vec<String> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let events = screen.events.lock().unwrap().clone();
+            if events.len() >= count || std::time::Instant::now() >= deadline {
+                return events;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    }
+
     /// A screen the daemon believes it owns: the state file `start` would have written, with pids
     /// that are alive (this test process) and a port that really answers RFB.
     fn adopt(dir: &std::path::Path, profile: &str, port: u16) {
@@ -912,7 +929,7 @@ mod tests {
         assert_eq!(body["accepted"], true, "{body}");
         assert_eq!(body["screen"]["width"], 4, "{body}");
         assert_eq!(body["screen"]["height"], 3, "{body}");
-        let events = screen.events.lock().unwrap().clone();
+        let events = events_at_least(&screen, 3).await;
         assert_eq!(
             events,
             vec!["pointer 0 2 1".to_string(), "pointer 1 2 1".to_string(), "pointer 0 2 1".to_string()],
@@ -929,7 +946,11 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::OK);
-        let after_key = screen.events.lock().unwrap().clone();
+        let after_key = events_at_least(&screen, 5).await;
+        assert!(
+            after_key.len() >= 5,
+            "the screen never read the key: {after_key:?}"
+        );
         assert_eq!(
             &after_key[after_key.len() - 2..],
             ["key 1 97", "key 0 97"],
