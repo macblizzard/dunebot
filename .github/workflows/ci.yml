@@ -24,8 +24,10 @@ permissions:
 #   * the SwiftPM *cache* is cached — tens of megabytes. DerivedData and `.build` are not: they are
 #     hundreds of megabytes, and the free plan's 500 MB of storage is shared with artifacts.
 on:
-  push:
-    branches: [main]
+  # **Not on every push to `main`.** This repository is built and tested on the box that runs it —
+  # `python3 -m pytest Tests` and the flock'ed cargo run are the gate — so a red runner on a push that
+  # already shipped only produced failure mail about a tree nobody installs from. A pull request still
+  # gets the full run, and a dispatch can build a release from the runner when the Mac is unavailable.
   pull_request:
   # A dispatch may name the version, so a GitHub-runner build can stand in for the Mac one when the Mac
   # is unavailable. Without inputs the run numbers are used, which is what every push gets.

@@ -14,8 +14,10 @@ name: container
 #     build ever exceeds the runner's patience.
 
 on:
+  # A tag still publishes images (an image is an installable artifact), but a push to `main` does not
+  # start a build: the same Dockerfiles are built on the host that runs them, and a runner that fails
+  # there only mailed a failure about an image nobody pulled.
   push:
-    branches: [main]
     tags: ["duned-v*", "v*"]
   pull_request:
     paths:
