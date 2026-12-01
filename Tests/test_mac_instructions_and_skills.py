@@ -116,15 +116,21 @@ class TheMacSheetHasItsOwnSkillsSection(unittest.TestCase):
         self.assertIn("Text(skillsEmptySentence)", PANE)
 
     def test_one_route_failing_does_not_blank_the_other(self) -> None:
-        load = block(MAC_CODE, "private func loadSetup() async", "private func saveInstruction")
+        load = block(MAC_CODE, "private func loadSetup() async", "private func loadServers")
         self.assertTrue(load, "the two sections are not read together")
         self.assertEqual(load.count("do {"), 2, "instructions and skills each get their own attempt")
         self.assertIn("skillsFailure = Self.sentence(error)", load)
         self.assertIn("instructionDraftFailure = Self.sentence(error)", load)
 
-    def test_a_skill_row_is_not_a_switch(self) -> None:
-        # A skill has no on/off: it is a folder the harness loads. Only the engine path toggles.
-        self.assertNotIn("Toggle(", SKILL_ROW)
+    def test_a_skill_row_is_the_same_switch_the_phone_has(self) -> None:
+        # A host-served skill *does* have an on/off: the host renames its marker file
+        # (`SKILL.md` ⇄ `SKILL.md.disabled`), and the phone has drawn that switch since the route
+        # existed. The Mac now draws it too — the same host answer, the same shared write.
+        self.assertIn("Toggle(", SKILL_ROW)
+        self.assertIn("get: { skill.enabled }", SKILL_ROW)
+        self.assertIn("await setHostSkill(skill, enabled: wanted)", SKILL_ROW)
+        self.assertIn("try await model.setSkill(", MAC_CODE)
+        # A document is still not a switch: it is text the bot reads.
         self.assertNotIn("Toggle(", INSTRUCTION_ROW)
 
 

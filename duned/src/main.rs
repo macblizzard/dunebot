@@ -739,11 +739,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         // The MCP servers this bot's sessions are given, and the switch that takes one out of them.
         // The record is the host's own file (`bots/{bot}/harness/mcp-servers.json`) — see bot_mcp.rs —
-        // and `harness::mod` reads it, so "off" here is off in the next session.
-        .route("/v1/bots/{profile}/mcp-servers", get(bot_mcp::list))
+        // and `harness::mod` reads it, so "off" here is off in the next session. `POST` adds one
+        // (env/header values go in and never come back) and `DELETE` removes it entirely.
+        .route(
+            "/v1/bots/{profile}/mcp-servers",
+            get(bot_mcp::list).post(bot_mcp::create),
+        )
         .route(
             "/v1/bots/{profile}/mcp-servers/{name}",
-            axum::routing::patch(bot_mcp::set_enabled),
+            axum::routing::patch(bot_mcp::set_enabled).delete(bot_mcp::delete),
         )
         .route(
             "/v1/bots/{profile}/session",

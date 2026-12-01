@@ -1229,8 +1229,9 @@ mod tests {
             .expect_err("edit while running");
         assert_eq!(error.status, StatusCode::CONFLICT);
 
-        // Once the turn is gone the same delete is allowed.
-        crate::harness_turn::reset_for_tests();
+        // Once the turn is gone the same delete is allowed. Release **this** bot's slot: clearing
+        // every slot would free a turn a parallel test is holding.
+        crate::harness_turn::release_for_tests("runner");
         assert!(delete(&dir, &store, "runner").is_ok());
         let _ = std::fs::remove_dir_all(&dir);
     }

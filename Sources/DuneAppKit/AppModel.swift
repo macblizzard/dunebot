@@ -5700,6 +5700,37 @@ public final class AppModel: ObservableObject {
         return try await events.setMCPServerEnabled(bot: bot, name: name, enabled: enabled)
     }
 
+    /// `POST /v1/bots/{bot}/mcp-servers` — add a server to what this bot's next session is given.
+    ///
+    /// One function for both apps: the draft is `MCPServerDraft` (DuneKit), whose `payload` is the
+    /// body, so the Mac's form and the phone's form cannot send two different entries and neither
+    /// builds a URL. A refusal — a duplicate name, a name the host will not take, a shape that is not
+    /// one transport — is the route's own sentence, which the form prints under its fields.
+    ///
+    /// `env`/`header` values are write-only: the answer is the row the list draws, and it carries the
+    /// key names only, so there is nothing here to redraw a value from after the save.
+    @discardableResult
+    public func addMCPServer(_ draft: MCPServerDraft, for bot: BotID) async throws -> HostMCPServer {
+        guard case .host = path(for: .skillsManage, bot: bot) else {
+            throw HostRouteRefusal(.skillsManage)
+        }
+        guard let events = botEvents else { throw BotEventsError.notHarnessBacked }
+        return try await events.createMCPServer(bot: bot, draft: draft)
+    }
+
+    /// `DELETE /v1/bots/{bot}/mcp-servers/{name}` — remove one server from this bot's record.
+    ///
+    /// Not the switch: `setMCPServer` is "off", this is "gone". A name the host does not hold is a
+    /// `404` with the route's sentence rather than a silent success, because a delete that removed
+    /// nothing must not be reported as one.
+    public func deleteMCPServer(_ name: String, for bot: BotID) async throws {
+        guard case .host = path(for: .skillsManage, bot: bot) else {
+            throw HostRouteRefusal(.skillsManage)
+        }
+        guard let events = botEvents else { throw BotEventsError.notHarnessBacked }
+        try await events.deleteMCPServer(bot: bot, name: name)
+    }
+
     /// `PUT /v1/bots/{bot}/instructions[/{name}]` — replace the persona (`name: nil`) or a document.
     ///
     /// The persona is `binding.json`'s own field, so this is what the bot reads on its next turn;

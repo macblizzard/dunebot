@@ -180,7 +180,8 @@ loads, from `/v1/bots/{bot}/skills`, name and one line each.
 for a bot the host serves: **Instructions** first (persona, `soul`, `memory`, a filter cannot drop
 one of the three), then **Skills** from `/v1/bots/{bot}/skills`, with *"has no skills in its harness
 folder yet"* when the host lists none. A row in the first section opens the shared editor; a row in
-the second is read-only, because a skill is a folder the harness loads.
+the second wears the switch that sets it aside, and **Add skill** beside the heading writes a new
+one — the same write the phone's ＋ performs.
 
 ### Several hosts
 
@@ -304,7 +305,8 @@ any bot the host serves, and keep the engine's RPCs for a bot the engine holds:
 | Compact | `POST /v1/bots/{bot}/conversation/compress` | `/compact`, the panel row, the drawer row, the palette command. Every row stays; the summary replaces the *context* the next turn is injected with, so the transcript does not change and the context gauge is cleared. |
 | Steer | `POST /v1/bots/{bot}/messages/{turn}/steer` | A second send while a turn is running offers **Send as correction**. `202` means the turn queued it and wrote the row — the app re-reads and the correction appears at the point it was sent. `501 steer_unsupported` is the host's sentence, shown as-is, with the text back in the composer. |
 | Instructions | `GET`+`PUT` `/v1/bots/{bot}/instructions` | The Skills sheet's **Instructions** section, for a bot the host serves: the persona (`binding.json`'s own field, so a save is read on the next turn) and each named document. No toggles — there is no index to turn an entry off in; a document is text the bot follows. |
-| Skills | `GET` /v1/bots/{bot}/skills | The same sheet's **Skills** section: one row per folder in the bot's own `harness/.claude/skills`, with the line its `SKILL.md` says about itself. Read-only — a skill is a file the harness loads, not an index entry to switch off. |
+| Skills | `GET`+`POST` `/v1/bots/{bot}/skills`, `PATCH` `/v1/bots/{bot}/skills/{name}` | The same sheet's **Skills** section: one row per folder in the bot's own `harness/.claude/skills`, with the line its `SKILL.md` says about itself. A switch sets one aside without deleting it (`SKILL.md` → `SKILL.md.disabled`, the harness's own rule), and **Add skill** writes a new one. |
+| MCP servers | `GET`+`POST` `/v1/bots/{bot}/mcp-servers`, `PATCH`+`DELETE` `/v1/bots/{bot}/mcp-servers/{name}` | The **MCP** sheet: the servers the bot's next session is given, a switch for each, **Add server**, and a delete. `env`/`header` values go in and never come back — see *Adding a skill and an MCP server* below. |
 
 **Soul = persona, memory = the `memory` document.** The two editors a bot's settings opens use
 exactly the routes above, for a bot the host serves — the same two the Skills/Instructions panel
@@ -442,6 +444,85 @@ It answers `503 engine_only` with one sentence — routines are the engine's `cr
 has no engine answering — and the Routines sheet draws that sentence as its content: no error banner,
 no retry, no ＋. That is the honest version of "this host does not do that", in place of the `502` and
 the raw connection detail it used to print.
+
+## Adding a skill and an MCP server
+
+Both sheets can be **added to**, from both apps, through the same two routes and the same shared
+client functions. Nothing is invented on the device: the host writes the file, validates the name,
+and answers the row it wrote — or a sentence saying why it did not.
+
+### A skill
+
+`POST /v1/bots/<bot>/skills` with `{"name", "description"?, "body"?}` writes
+`bots/<bot>/harness/.claude/skills/<name>/SKILL.md` (directory 0700, file 0600) with the frontmatter
+the harness reads, and answers `201 {bot, skill: {name, description, enabled}, path, bytes}`. The
+`path` is relative to the bot's home (`.claude/skills/<name>/SKILL.md`), so a sheet can say what it
+wrote without the host's own paths.
+
+- **The name rules are the route's**: lowercase letters, digits and single hyphens, starting and
+  ending with one of them, unique for this bot. A bad name is `422` with the rule in a sentence; a
+  name already taken is `409` with *"a skill called `<name>` already exists for `<bot>`"*.
+- **The Mac checks as you type.** Its form prints `SkillNameRule.refusal` — the same words the host
+  uses (`duned/src/bot_skills.rs`, `name_refusal`) — so a name that cannot work is refused before the
+  round trip instead of after four fields are filled in. The route is still the authority: whatever it
+  answers is printed verbatim.
+- **The row that lands is on**, because a skill just added back is one the owner asked for, and it is
+  drawn by the same list the host answered (`enabled: true`).
+
+### An MCP server
+
+`POST /v1/bots/<bot>/mcp-servers` takes one of two shapes, and exactly the fields its transport has:
+
+```jsonc
+// a program this host runs
+{"name": "files", "transport": "stdio",
+ "command": "npx", "args": ["-y", "server-filesystem"],
+ "env": {"TOKEN": "…"}}
+
+// an address this host calls
+{"name": "github", "transport": "http",
+ "url": "https://mcp.example.com/mcp",
+ "headers": {"Authorization": "Bearer …"}}
+```
+
+It answers `201 {bot, server: {name, transport, enabled, url?|command?, env_keys?|header_keys?}}`
+with the server **on**, in `bots/<bot>/harness/mcp-servers.json` (0600) beside the binding — the same
+file the turn reads, so a server added here is in the array the next session is given on ACP
+`session/new`. `DELETE /v1/bots/<bot>/mcp-servers/<name>` removes one (the switch is *off*; the delete
+is *gone*) and answers `200 {bot, deleted, count}`; a name the host does not hold is `404` with a
+sentence. `PATCH` still switches one on or off.
+
+The refusals are sentences, and each says which field is wrong:
+
+| Answer | When |
+| --- | --- |
+| `422` *"an MCP server needs a name"* / *"`x` is not an MCP server name: use lowercase letters, digits and hyphens…"* | the name is empty, too long, or not lowercase-hyphenated |
+| `409` *"an MCP server called `x` already exists for `<bot>`"* | the name is taken (case does not matter) |
+| `422` *"a stdio server needs `command`…"*, *"a stdio server runs a `command`; it cannot also have a `url`…"* | a stdio entry with no command, or with a url |
+| `422` *"an http server needs `url`…"*, *"…it cannot also have a `command`"*, *"`args` belong to a stdio server's `command`"*, *"`env` is for a stdio server…"* | an http entry carrying the other transport's fields |
+| `422` *"an http server's `url` starts with `http://` or `https://`"* | the address is not an address |
+| `422` *"`TOKEN` is longer than 8192 bytes…"*, *"`Bad Key` is not an `env` key…"* | a credential row the host will not store |
+| `404` *"there is no MCP server called `x` for `<bot>`"* | a delete (or a switch) for a name that is not there |
+
+**`env` and `header` values are write-only.** They go in with the request; the file keeps them at
+0600; no answer ever contains one — not the create, not the list, not the switch, not the delete, and
+not a refusal, which names the *key* and the rule instead. What an answer carries is the key names
+(`env_keys`, `header_keys`), so a row reads *"1 key set: TOKEN"*. Nothing on either app holds a value
+after the save, because the host never sends one back — the one place a value is reproduced is the
+ACP entry handed to the bot's own child process, the consumer that needs it (`docs/SECURITY.md`).
+
+### One shape, two shells
+
+| Where | What it is |
+| --- | --- |
+| `BotEventsClient.mcpServersURL` / `mcpServerURL` / `createMCPServer` / `deleteMCPServer` (`Sources/DuneKit`) | the URL, the verb and the decode — the only place an MCP path is built |
+| `MCPServerDraft` (`Sources/DuneKit`) | the request body, from a transport, a command and its arguments, or a URL. A blank key/value row is not an entry |
+| `AppModel.addSkill` / `setSkill` / `addMCPServer` / `setMCPServer` / `deleteMCPServer` (`Sources/DuneAppKit`) | the shared write, each guarded by `HostRoute.skillsManage == .host` |
+| The phone's *Add skill* ＋, the Mac's *Add skill*, and *Add server* on both | forms that fill the draft and call the model; neither builds a path or a body |
+
+So the phone and the Mac add the same entry, and a change to the rule, the body or the route is one
+edit in one file. The **＋** on the phone and the button on the Mac appear only for a bot this host
+serves: an engine-held bot's skills are its profile, and `skills.manage` is that bot's route.
 
 ## The bell, and what is waiting
 

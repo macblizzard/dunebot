@@ -18,6 +18,12 @@ import DuneUI
 /// text the bot reads on its next turn (`GET /v1/bots/{bot}/instructions`), **Skills** is the
 /// folders its harness loads (`GET /v1/bots/{bot}/skills`). The title names both, so a list of
 /// documents cannot read as a list of skills again.
+///
+/// Both sections can be **added to**, through the same shared calls the phone uses
+/// (`AppModel.addSkill`, `AppModel.addMCPServer`): *Add skill* under the Skills heading, and *Add
+/// server* on the MCP pane, which is the host's own record (`GET|POST|PATCH|DELETE
+/// /v1/bots/{bot}/mcp-servers`). `env`/`header` values are entered once and never come back — the
+/// host answers key names, so a row says "1 key set: TOKEN" and no sheet holds a credential.
 struct MacBotToolsSheet: View {
     enum Kind {
         case skills
@@ -59,6 +65,23 @@ struct MacBotToolsSheet: View {
     @State private var hostSkills: [HostSkill] = []
     @State private var skillsFailure: String?
 
+    /// The MCP servers this bot's sessions are given (`GET /v1/bots/{bot}/mcp-servers`), and why the
+    /// pane could not read them.
+    @State private var hostServers: [HostMCPServer] = []
+    @State private var serversFailure: String?
+
+    /// One write at a time, per row: the name whose switch or delete is in flight.
+    @State private var busySkill: String?
+    @State private var busyServer: String?
+
+    /// A refusal from a write — a switch, a delete, an add — said under the list it belongs to. Apart
+    /// from the read failures above, because it is about an act, not about a list.
+    @State private var writeFailure: String?
+
+    /// The two forms: the shared writes, in a panel of their own.
+    @State private var showsNewSkill = false
+    @State private var showsNewMCP = false
+
     /// The shared editor, in a sheet of its own — the same editor the phone opens from a row.
     @State private var showsEditor = false
 
@@ -67,6 +90,13 @@ struct MacBotToolsSheet: View {
     /// does not, so this is the table's answer rather than a second guess about the host.
     private var servesInstructions: Bool {
         kind == .skills && model.usesHostInstructions(bot.id)
+    }
+
+    /// Whether the MCP pane is the host's own record. The same question and the same table: the
+    /// servers a host-served bot runs are `bots/{bot}/harness/mcp-servers.json`, which the turn reads
+    /// — so a bot the host serves must not be shown the engine's list, which would be empty.
+    private var servesHostMCP: Bool {
+        kind == .mcp && model.usesHostInstructions(bot.id)
     }
 
     /// The sheet's own name. A host-served bot's sheet holds instructions **and** skills, so the
@@ -138,6 +168,14 @@ struct MacBotToolsSheet: View {
         }
     }
 
+    private var filteredHostServers: [HostMCPServer] {
+        guard !query.isEmpty else { return hostServers }
+        return hostServers.filter {
+            $0.name.localizedCaseInsensitiveContains(query)
+                || $0.detail.localizedCaseInsensitiveContains(query)
+        }
+    }
+
     /// What the Skills section says with no rows. Two different nothings, said differently: the host
     /// listed none, or the host could not answer at all.
     private var skillsEmptySentence: String {
@@ -165,6 +203,17 @@ struct MacBotToolsSheet: View {
             + " · \(skills) skill\(skills == 1 ? "" : "s") its harness loads"
     }
 
+    /// The header's second line, for whichever kind of bot this sheet is showing: two sections on a
+    /// host-served skills bot, the server count on its MCP pane, the engine's own count otherwise.
+    private var headerDetail: String {
+        if servesInstructions { return countLine }
+        if servesHostMCP {
+            let on = hostServers.filter(\.enabled).count
+            return "\(on) of \(hostServers.count) on for this bot"
+        }
+        return "\(enabledCount) of \(totalCount) on for this bot"
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             header
@@ -179,6 +228,8 @@ struct MacBotToolsSheet: View {
             Divider()
             if servesInstructions {
                 instructionsPane
+            } else if servesHostMCP {
+                serversPane
             } else if isLoading {
                 ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if let failure, described == nil {
@@ -206,6 +257,40 @@ struct MacBotToolsSheet: View {
             editorSheet
                 .duneSheetChrome()
         }
+        // Adding a skill: the shared write (`AppModel.addSkill`), in a panel of its own. The form
+        // checks the name as it is typed — `SkillNameRule`, which is the route's rule in the route's
+        // words — and prints the host's sentence if the host refuses anyway.
+        .sheet(isPresented: $showsNewSkill) {
+            MacNewSkillForm(botName: bot.displayName) { name, summary, prose in
+                do {
+                    let made = try await model.addSkill(name: name, description: summary,
+                                                       body: prose, for: bot.id)
+                    // Re-read rather than insert the row returned: the list is the host's, and a
+                    // locally-built row could show a description the file does not have.
+                    await loadSetup()
+                    return made
+                } catch {
+                    writeFailure = Self.sentence(error)
+                    throw error
+                }
+            }
+            .duneSheetChrome()
+        }
+        // Adding an MCP server: the same shared write, from the same draft the phone fills in. The
+        // values go one way — the answer carries key names, so nothing here can redraw a credential.
+        .sheet(isPresented: $showsNewMCP) {
+            MacNewMCPForm(botName: bot.displayName) { draft in
+                do {
+                    let made = try await model.addMCPServer(draft, for: bot.id)
+                    await loadServers()
+                    return made
+                } catch {
+                    writeFailure = Self.sentence(error)
+                    throw error
+                }
+            }
+            .duneSheetChrome()
+        }
     }
 
     private var header: some View {
@@ -215,7 +300,7 @@ struct MacBotToolsSheet: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text("\(heading) · \(bot.displayName)")
                     .font(TypeScale.font(TypeScale.md, weight: .semibold))
-                Text(servesInstructions ? countLine : "\(enabledCount) of \(totalCount) on for this bot")
+                Text(headerDetail)
                     .font(TypeScale.font(TypeScale.sm))
                     .foregroundStyle(Tokens.textSecondary)
                     .monospacedDigit()
@@ -276,7 +361,12 @@ struct MacBotToolsSheet: View {
                             .padding(.bottom, 8)
                     }
 
-                    sectionHeading("Skills", footer: skillsFooter)
+                    sectionHeading("Skills", footer: skillsFooter,
+                                   addTitle: "Add skill", addIdentifier: "skills.add",
+                                   add: {
+                                       writeFailure = nil
+                                       showsNewSkill = true
+                                   })
 
                     if filteredHostSkills.isEmpty {
                         Text(skillsEmptySentence)
@@ -291,6 +381,10 @@ struct MacBotToolsSheet: View {
                             skillRow(skill)
                         }
                     }
+
+                    if let writeFailure {
+                        sheetFailure(writeFailure)
+                    }
                 }
                 .padding(.bottom, 12)
             }
@@ -299,19 +393,33 @@ struct MacBotToolsSheet: View {
 
     /// One heading: a small label and the sentence that says what its rows are. Instructions first,
     /// always — the sheet reads top to bottom in the order the host reads it.
-    private func sectionHeading(_ title: String, footer: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title)
-                .font(TypeScale.font(TypeScale.caption, weight: .semibold))
-                .textCase(.uppercase)
-                .tracking(0.6)
-                .foregroundStyle(Tokens.textSecondary)
-            Text(footer)
-                .font(TypeScale.font(TypeScale.sm))
-                .foregroundStyle(Tokens.textMuted)
-                .fixedSize(horizontal: false, vertical: true)
+    ///
+    /// A heading may carry the ＋ for its own resource: adding a skill belongs to the Skills heading,
+    /// just as adding a server belongs to the MCP pane's, so the verb sits where the rows are.
+    private func sectionHeading(_ title: String, footer: String,
+                                addTitle: String? = nil,
+                                addIdentifier: String? = nil,
+                                add: (() -> Void)? = nil) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(TypeScale.font(TypeScale.caption, weight: .semibold))
+                    .textCase(.uppercase)
+                    .tracking(0.6)
+                    .foregroundStyle(Tokens.textSecondary)
+                Text(footer)
+                    .font(TypeScale.font(TypeScale.sm))
+                    .foregroundStyle(Tokens.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            if let add, let addTitle {
+                Button(addTitle, action: add)
+                    .accessibilityIdentifier(addIdentifier ?? "section.add")
+                    .duneFocusQuiet()
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16)
         .padding(.top, 14)
         .padding(.bottom, 6)
@@ -367,26 +475,222 @@ struct MacBotToolsSheet: View {
         .accessibilityIdentifier("instructionRow-\(document.name)")
     }
 
-    /// One skill: its name, and the one line its `SKILL.md` says about itself when it says anything.
-    /// A skill with no description is printed as its name alone — a sentence this sheet made up
-    /// would be indistinguishable from the file's own.
+    /// One skill: its name, the one line its `SKILL.md` says about itself when it says anything, and
+    /// the switch that sets it aside.
+    ///
+    /// The switch is drawn from the host's `enabled` and moves only when the host has answered — a
+    /// skill that is off still has its directory and its text (the marker inside is renamed
+    /// `SKILL.md.disabled`), so this is the same reversible act the phone's row performs, through the
+    /// same `AppModel.setSkill`. A description the file does not have is never invented: no
+    /// description means the name alone.
     private func skillRow(_ skill: HostSkill) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Text(skill.name)
-                .font(TypeScale.font(TypeScale.md, weight: .medium))
-                .foregroundStyle(Tokens.textPrimary)
-            if !skill.description.isEmpty {
-                Text(skill.description)
-                    .font(TypeScale.font(TypeScale.sm))
-                    .foregroundStyle(Tokens.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(skill.name)
+                    .font(TypeScale.font(TypeScale.md, weight: .medium))
+                    .foregroundStyle(Tokens.textPrimary)
+                if !skill.description.isEmpty {
+                    Text(skill.description)
+                        .font(TypeScale.font(TypeScale.sm))
+                        .foregroundStyle(Tokens.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if !skill.enabled {
+                    Text("off — its SKILL.md is set aside, so the next turn does not load it")
+                        .font(TypeScale.font(TypeScale.micro))
+                        .foregroundStyle(Tokens.textDim)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
+            Spacer(minLength: 8)
+            Toggle("", isOn: Binding(
+                get: { skill.enabled },
+                set: { wanted in Task { await setHostSkill(skill, enabled: wanted) } }
+            ))
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .disabled(busySkill != nil)
+            .opacity(busySkill == skill.name ? 0.5 : 1)
+            .help(skill.enabled ? "On — click to set it aside for the next turn"
+                                : "Off — click to load it again")
+            .accessibilityIdentifier("skillToggle-\(skill.name)")
+            .duneFocusQuiet()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16)
         .padding(.vertical, 7)
         .overlay(alignment: .bottom) { Divider().opacity(0.35) }
         .accessibilityIdentifier("skillRow-\(skill.name)")
+    }
+
+    /// One switch write. The host renames the marker file and answers the row it read back; the list
+    /// takes that answer rather than the finger's, so what is drawn is what is on disk.
+    private func setHostSkill(_ skill: HostSkill, enabled: Bool) async {
+        busySkill = skill.name
+        writeFailure = nil
+        do {
+            let updated = try await model.setSkill(skill.name, enabled: enabled, for: bot.id)
+            if let index = hostSkills.firstIndex(where: { $0.name == skill.name }) {
+                hostSkills[index] = updated
+            }
+        } catch {
+            writeFailure = Self.sentence(error)
+        }
+        busySkill = nil
+    }
+
+    // MARK: A host-served bot: its MCP servers
+
+    /// The servers this bot's next session is given, with a switch and a way to remove one.
+    ///
+    /// Nothing here is optimistic: the switch draws `server.enabled`, which is the **host's** answer,
+    /// so it moves when the host has accepted and not before. Empty is an ordinary answer — a bot
+    /// that has never had a server — so it gets a sentence, not an error.
+    private var serversPane: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                sectionHeading("MCP servers", footer: serversFooter,
+                               addTitle: "Add server", addIdentifier: "mcp.add",
+                               add: {
+                                   writeFailure = nil
+                                   showsNewMCP = true
+                               })
+
+                if filteredHostServers.isEmpty {
+                    Text(serversEmptySentence)
+                        .font(TypeScale.font(TypeScale.sm))
+                        .foregroundStyle(serversFailure == nil ? Tokens.textSecondary : Tokens.danger)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 16)
+                        .padding(.bottom, 10)
+                } else {
+                    ForEach(filteredHostServers) { server in
+                        serverRow(server)
+                    }
+                }
+
+                if let writeFailure {
+                    sheetFailure(writeFailure)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 8)
+                }
+            }
+            .padding(.bottom, 12)
+        }
+    }
+
+    /// One server: its name, what it connects to, the **keys** it is given credentials under, a
+    /// switch for "off", and a control that deletes the entry.
+    ///
+    /// No value is printed and none could be: the host answers `env_keys`/`header_keys`, never a
+    /// value, so `secretSummary` is a count and some key names.
+    private func serverRow(_ server: HostMCPServer) -> some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(server.name)
+                    .font(TypeScale.font(TypeScale.md, weight: .medium))
+                    .foregroundStyle(Tokens.textPrimary)
+                Text(server.detail)
+                    .font(TypeScale.font(TypeScale.sm))
+                    .foregroundStyle(Tokens.textSecondary)
+                    .lineLimit(2)
+                if let secrets = server.secretSummary {
+                    Text(secrets)
+                        .font(TypeScale.font(TypeScale.micro))
+                        .foregroundStyle(Tokens.textDim)
+                        .lineLimit(1)
+                }
+            }
+            Spacer(minLength: 8)
+
+            Button {
+                Task { await removeServer(server) }
+            } label: {
+                Image(systemName: "trash")
+            }
+            .buttonStyle(.plain)
+            .disabled(busyServer != nil)
+            .help("Remove \(server.name) from this bot's record")
+            .accessibilityIdentifier("mcpDelete-\(server.name)")
+            .duneFocusQuiet()
+
+            Toggle("", isOn: Binding(
+                get: { server.enabled },
+                set: { wanted in Task { await setHostServer(server, enabled: wanted) } }
+            ))
+            .labelsHidden()
+            .toggleStyle(.switch)
+            .disabled(busyServer != nil)
+            .opacity(busyServer == server.name ? 0.5 : 1)
+            .help(server.enabled ? "On — click to take it out of the next session"
+                                 : "Off — click to give it back")
+            .accessibilityIdentifier("mcpToggle-\(server.name)")
+            .duneFocusQuiet()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 7)
+        .overlay(alignment: .bottom) { Divider().opacity(0.35) }
+        .accessibilityIdentifier("mcpRow-\(server.name)")
+    }
+
+    /// What the pane says with no rows: two different nothings, said differently.
+    private var serversEmptySentence: String {
+        if let serversFailure {
+            return "Couldn't read this bot's MCP servers. \(serversFailure)"
+        }
+        return "\(bot.displayName) has no MCP servers recorded on this host yet."
+    }
+
+    /// The footer says the thing ACP makes true: a server is given to a session once.
+    private var serversFooter: String {
+        guard !hostServers.isEmpty else {
+            return "This host keeps a bot's MCP servers beside its binding, and hands them to the "
+                 + "agent when it opens a session."
+        }
+        let on = hostServers.filter(\.enabled).count
+        return "\(on) of \(hostServers.count) on. A change is picked up when the bot's next session "
+             + "opens — an agent is given its servers once, at the start of a session."
+    }
+
+    private func setHostServer(_ server: HostMCPServer, enabled: Bool) async {
+        busyServer = server.name
+        writeFailure = nil
+        do {
+            let updated = try await model.setMCPServer(server.name, enabled: enabled, for: bot.id)
+            if let index = hostServers.firstIndex(where: { $0.name == server.name }) {
+                hostServers[index] = updated
+            }
+        } catch {
+            writeFailure = Self.sentence(error)
+        }
+        busyServer = nil
+    }
+
+    /// `DELETE` — the entry leaves the record, so the row leaves the list. The list is re-read rather
+    /// than filtered locally: the host's count is the one that is true.
+    private func removeServer(_ server: HostMCPServer) async {
+        busyServer = server.name
+        writeFailure = nil
+        do {
+            try await model.deleteMCPServer(server.name, for: bot.id)
+            await loadServers()
+        } catch {
+            writeFailure = Self.sentence(error)
+        }
+        busyServer = nil
+    }
+
+    /// A refused write, said under the list it belongs to: the host's own sentence, and nothing else.
+    /// Not a replacement view — the list is still there and still true; only that one act did not
+    /// happen.
+    private func sheetFailure(_ sentence: String) -> some View {
+        Label(sentence, systemImage: "exclamationmark.triangle")
+            .font(TypeScale.font(TypeScale.sm))
+            .foregroundStyle(Tokens.danger)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("tools.writeFailure")
     }
 
     /// The shared editor, in a sheet of its own: this pane's Instructions section is the table of
@@ -447,6 +751,20 @@ struct MacBotToolsSheet: View {
         } catch {
             hostSkills = []
             skillsFailure = Self.sentence(error)
+        }
+        isLoading = false
+    }
+
+    /// The MCP list is its own route and its own failure: a host that cannot answer it says so under
+    /// the heading rather than blanking a pane that has nothing else on it.
+    private func loadServers() async {
+        isLoading = hostServers.isEmpty
+        serversFailure = nil
+        do {
+            hostServers = try await model.mcpServers(for: bot.id)
+        } catch {
+            hostServers = []
+            serversFailure = Self.sentence(error)
         }
         isLoading = false
     }
@@ -583,6 +901,10 @@ struct MacBotToolsSheet: View {
     private func load() async {
         if servesInstructions {
             await loadSetup()
+            return
+        }
+        if servesHostMCP {
+            await loadServers()
             return
         }
         isLoading = described == nil
