@@ -15,12 +15,19 @@
 //!                     "total_tokens": 4100, "cost_usd": 0.004, "priced_turns": 4 },
 //!   "total": { … },                       // every conversation this bot has had
 //!   "last":  { "turn_id": "…", "input_tokens": …, "output_tokens": …,
-//!              "total_tokens": …, "cost_usd": …, "model": "…", "recorded_at": 1700000000.0 }
+//!              "total_tokens": …, "cost_usd": …, "model": "…", "recorded_at": 1700000000.0 },
+//!   "context": { "used": 14444, "window": 1048576, "model": "opencode-go/deepseek-v4.1-flash",
+//!                "source": "last-turn" }  // the composer's gauge: used of the model's window
 //! }
 //!
 //! GET /v1/usage
 //! { "host": { …totals… }, "bots": [ {"bot": "aria", "total": { … }}, … ], "count": 1 }
 //! ```
+//!
+//! `context` is the one block that is *not* a sum: `used` is the newest turn's prompt plus its
+//! answer (how much of the window the conversation now occupies), `window` the model's own context
+//! window from the driver's registry (`null` when the driver states none). The composer prints
+//! `used/window`; the `conversation`/`total` totals are what it keeps in the tooltip.
 //!
 //! `cost_usd` is `null` when no turn was priced — the same rule as the counter: a driver that says
 //! nothing about money must not make the total read as free. A bot with no turns answers zeros and
@@ -57,6 +64,38 @@ fn totals_body(bot: &str, conversation_id: Option<&str>, conversation: UsageTota
     })
 }
 
+/// How full the conversation's context is: `used` of `window`, the pair the composer divides.
+///
+/// Deliberately not the session total. A total ("2.0M tokens") says what this chat has cost over its
+/// whole life; the gauge the owner asked for says how much of the model's window the next turn will
+/// be handed. The two numbers therefore come from two different places, and both are measured:
+///
+/// * `used` is the newest turn's `input_tokens + output_tokens` — the prompt that turn was sent plus
+///   the answer it added, which is what the conversation now occupies. `0` before any turn, which is
+///   a measurement of an empty conversation rather than a guess.
+/// * `window` is the model's context window from the driver's own registry
+///   (`model_catalogue::context_window`, models.dev's `limit.context`). `null` when the driver has
+///   never stated one; the composer then prints the count without a denominator.
+fn context_block(home: &std::path::Path, bot: &str, last: Option<&Value>) -> Value {
+    let used = last
+        .map(|turn| {
+            let part = |key: &str| turn.get(key).and_then(Value::as_i64).unwrap_or(0).max(0);
+            part("input_tokens") + part("output_tokens")
+        })
+        .unwrap_or(0);
+    let bound = crate::harness::binding::load(home, bot).ok();
+    let model = bound.as_ref().and_then(|b| b.binding.model.clone());
+    let window = bound
+        .as_ref()
+        .and_then(|b| crate::model_catalogue::context_window(home, b.driver.id, model.as_deref()));
+    json!({
+        "used": used,
+        "window": window,
+        "model": model,
+        "source": "last-turn",
+    })
+}
+
 /// `GET /v1/bots/{bot}/usage` — the running total for one bot, and for the conversation it is in.
 pub async fn bot_usage(
     State(st): State<Arc<AppState>>,
@@ -77,13 +116,16 @@ pub async fn bot_usage(
     // The newest row this bot has, which is the turn that just landed when the composer asks after
     // a frame: one turn, so a client that missed the event can still draw "this turn".
     let last = latest_turn(&st, &bot, conversation_id.as_deref());
-    Ok(Json(totals_body(
+    let context = context_block(&st.home, &bot, last.as_ref());
+    let mut body = totals_body(
         &bot,
         conversation_id.as_deref(),
         per_conversation,
         total,
         last,
-    )))
+    );
+    body["context"] = context;
+    Ok(Json(body))
 }
 
 /// `GET /v1/usage` — the whole host, and each bot that has spent anything.
@@ -120,4 +162,89 @@ pub async fn host_usage(
 fn latest_turn(st: &AppState, bot: &str, conversation_id: Option<&str>) -> Option<Value> {
     let turn_id = st.store.latest_turn_usage(bot, conversation_id)?;
     st.store.usage_for_turn(&turn_id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::{Path, PathBuf};
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn scratch(tag: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "duned-usage-{tag}-{}-{nanos}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch");
+        dir
+    }
+
+    /// A bot with a binding pinned to a model the driver's registry sizes.
+    fn bound_bot(home: &Path, model: &str, window: u64) {
+        let harness = home.join("bots/aria/harness");
+        std::fs::create_dir_all(&harness).expect("harness home");
+        std::fs::write(
+            harness.join("binding.json"),
+            format!(r#"{{"harness": "opencode", "model": "{model}"}}"#),
+        )
+        .expect("binding");
+        let driver = home.join("harness/opencode");
+        std::fs::create_dir_all(driver.join(".cache/opencode")).expect("driver dir");
+        std::fs::write(
+            driver.join(".cache/opencode/models.json"),
+            format!(
+                r#"{{"opencode-go": {{"id": "opencode-go", "models": {{
+                    "{}": {{"limit": {{"context": {window}}}}}}}}}}}"#,
+                model.rsplit('/').next().unwrap_or(model)
+            ),
+        )
+        .expect("registry");
+    }
+
+    /// The gauge the composer prints: the newest turn's prompt plus its answer, over the model's
+    /// window — not the conversation's lifetime total.
+    #[test]
+    fn the_context_block_is_used_of_the_models_window() {
+        let home = scratch("context");
+        bound_bot(&home, "opencode-go/deepseek-v4.1-flash", 1_048_576);
+
+        let last = serde_json::json!({
+            "input_tokens": 13_908, "output_tokens": 536, "total_tokens": 316_203,
+        });
+        let block = context_block(&home, "aria", Some(&last));
+        assert_eq!(block["used"], 14_444, "prompt plus answer, not the driver's cached total");
+        assert_eq!(block["window"], 1_048_576);
+        assert_eq!(block["model"], "opencode-go/deepseek-v4.1-flash");
+        assert_eq!(block["source"], "last-turn");
+
+        // Before any turn the numerator is the measured zero an empty conversation has, and the
+        // denominator is still known — which is what draws `0/1M` on a fresh chat.
+        let fresh = context_block(&home, "aria", None);
+        assert_eq!(fresh["used"], 0);
+        assert_eq!(fresh["window"], 1_048_576);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// A driver that states no window leaves `window` null: a gauge with no denominator is honest,
+    /// a made-up one is not.
+    #[test]
+    fn a_model_of_unknown_size_reports_no_window() {
+        let home = scratch("no-window");
+        let harness = home.join("bots/aria/harness");
+        std::fs::create_dir_all(&harness).unwrap();
+        std::fs::write(
+            harness.join("binding.json"),
+            r#"{"harness": "opencode", "model": "opencode-go/unlisted"}"#,
+        )
+        .unwrap();
+        let block = context_block(&home, "aria", None);
+        assert!(block["window"].is_null(), "{block}");
+        assert_eq!(block["used"], 0);
+        let _ = std::fs::remove_dir_all(&home);
+    }
 }

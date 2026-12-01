@@ -355,23 +355,29 @@ opens on the Mac, and the drawer's on the phone. On a Dunebot host the list is t
 - The pin is read back from the roster (`GET /v1/bots`), not from a second route: the row the bot list
   already fetches carries `model` and `effort`.
 
-**The counter.** Beside the pill, in the same row: `12.4k Tokens` — the conversation's total — and,
-for as long as it is news, `· +150` for the turn that just landed.
+**The counter.** Beside the pill, in the same row: `123k/1M` — **used of the model's context window**,
+not a running total — and, for as long as it is news, `· +150` for the turn that just landed. It reads
+`0/1M` before the first turn (the numerator is a measured zero, the denominator is the model's own
+window from `GET /v1/models`'s `context_window`); the conversation's lifetime total (`2.0M Tokens`,
+which this spot used to print) is in the tooltip and the accessibility label. `GET /v1/bots/{bot}/usage`
+answers the pair as `context: {used, window}`: `used` is the newest turn's `input_tokens +
+output_tokens`, `window` is the driver's registry value, `null` when it states none.
 
-- **Both numbers come from the host.** The turn's own numbers ride the `usage` block on the final
-  `message.done` frame of its stream; the conversation total is that same block's
-  `session_total_tokens`, and `GET /v1/bots/<bot>/usage` is the durable copy a launch (or a second
-  device) reads before any frame arrives.
+- **Both numbers come from the host.** The gauge's numerator rides the `usage` block on the final
+  `message.done` frame of its stream (`context_used`, with the window in `context_max`), and
+  `GET /v1/bots/<bot>/usage` is the durable copy — `context.used`/`context.window` — that a launch
+  (or a second device) reads before any frame arrives.
 - **It never pushes the box around.** The count is one line, fixed-width, monospaced digits, and it is
   the right-hand end of the row: a number landing changes the digits and grows the text to the left,
   so the edge the eye tracks never moves.
-- **No number is invented.** A driver that reports nothing sends `null`, and the row draws the window
-  pair it does have (`540k/1M Tokens`). A host that reports a *measured* zero (a fresh conversation,
-  `total_tokens: 0, turns: 0`) draws `0 Tokens`: zero is an answer, and drawing it from the first
+- **No number is invented.** A driver that states no window sends `null` for it, and the row prints
+  the count alone (`123k`) rather than against a guessed `1M`. A host that reports a *measured* zero
+  (a fresh conversation, `context.used: 0`) draws `0/1M`: zero is an answer, and drawing it from the first
   paint is what stops the count from appearing out of nowhere when the first turn lands.
 - **The page has the same two.** On `/app` the picker is a `<select>` beside the composer (a form post,
-  because the page's CSP allows no inline script) and the count is server-rendered from the same rows;
-  the turn's `turn_done` frame moves it before the reload.
+  because the page's CSP allows no inline script) and the counter is the same `used/window` pair,
+  server-rendered from the same rows with the widget in the tooltip; the turn's `turn_done` frame
+  moves the numerator before the reload.
 
 ### What the pill names, in each state
 

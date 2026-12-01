@@ -7393,12 +7393,28 @@ public final class AppModel: ObservableObject {
         // driver's cache/config (`GET /v1/models?bot=`), the engine's reads `model.options`.
         switch path(for: .botEdit, bot: botID) {
         case .host:
-            return try await client.hostModelCatalogue(bot: botID)
+            let catalogue = try await client.hostModelCatalogue(bot: botID)
+            // The window is the model's, not the conversation's: the host reads it from the driver's
+            // own registry, so it is known before a single turn has run. That is what makes a fresh
+            // chat read `0/1M` rather than an empty row — the numerator is the measured zero, the
+            // denominator is a fact about the model.
+            if botID == selectedBotID { applyCatalogueWindow(catalogue) }
+            return catalogue
         case .engine:
             return try await client.modelCatalog(profile: botID)
         case .unavailable:
             throw HostRouteRefusal(.botEdit)
         }
+    }
+
+    /// Take the catalogue's context window as the gauge's denominator.
+    ///
+    /// Only the denominator, and only when the host named one: the numerator stays the newest turn's
+    /// own usage, and a driver that states no window leaves the row printing the count with no
+    /// denominator rather than against a number this app invented.
+    private func applyCatalogueWindow(_ catalogue: ModelCatalog) {
+        guard let window = catalogue.contextWindow, window > 0 else { return }
+        contextMax = window
     }
 
     /// Ask for the durable usage without making the caller wait: the synchronous open path calls
@@ -7426,6 +7442,15 @@ public final class AppModel: ObservableObject {
             // The `+N` beside it is a *frame's* news — the turn that just landed — so a launch that
             // reads the store does not claim one: the newest turn may be from yesterday.
             sessionTokens = usage.conversation.totalTokens
+            // …and the gauge: `used` of `window`, which is what the row prints. Keyed to the
+            // conversation it describes, exactly like a `message.complete` claim, so a launch cannot
+            // paint one chat's occupancy over another's.
+            if let occupancy = usage.context, let sid = usage.conversationID {
+                claimContextUsage(used: occupancy.used,
+                                  max: occupancy.window ?? 0,
+                                  session: sid,
+                                  botID: botID)
+            }
             return usage
         } catch {
             ClientLog.note("usage for \(botID) is not readable: \(error.localizedDescription)",

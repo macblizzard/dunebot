@@ -86,7 +86,7 @@ LABEL = between(MODEL, "private func loadModelLabel() async {", "// MARK: Unread
 SETTLED = between(CLIENT, "public var settled: ModelOption? {", "\n    }\n")
 CAVEAT = between(CLIENT, "public var caveat: String? {", "\n    }\n")
 TOKENS = between(PILL, "public static func tokens(session: Int?, turn: Int?) -> String?", "\n    }\n")
-COUNT = between(ROW, "private var count: String {", "\n    }\n")
+COUNT = between(ROW, "private var gauge: String {", "\n    }\n")
 LINE = between(ABOUT, "private var hostLine: String {", "/// The host's own words")
 TONE = between(ABOUT, "private var hostLineTone: Color {", "/// The host line:")
 
@@ -220,15 +220,19 @@ class TheCounterShowsATruthfulZero(unittest.TestCase):
         self.assertIn('return "\\(tokens)"', read("Sources", "DuneUI", "TokenCount.swift"))
 
     def test_the_row_is_never_blank_and_never_moves(self) -> None:
-        self.assertIn("if let sum = SessionLine.tokens(session: session, turn: turn) { return sum }", COUNT)
-        self.assertIn("if let window = SessionLine.context(used: used, limit: limit) { return window }", COUNT)
-        self.assertIn("return SessionLine.noCountYet", COUNT)
-        self.assertIn('public static let noCountYet = "0 Tokens"', PILL)
+        # The visible number is the gauge — `used/window` — since 2026-12-01. `2.0M Tokens`, the
+        # conversation's lifetime sum, was printed here and was the complaint.
+        self.assertIn("SessionLine.occupancy(used: used, limit: limit, turn: turn)", COUNT)
+        self.assertIn("SessionLine.occupancy(used: 0, limit: limit, turn: turn)", COUNT,
+                      "before any turn: a measured zero of the model's window")
+        self.assertIn("?? SessionLine.noCountYet", COUNT)
+        self.assertIn('public static let noCountYet = "0"', PILL)
         # One `Text`, always: not a branch that draws and a branch that draws nothing.
-        body = between(ROW, "public var body: some View {", "/// The one number the row prints")
-        self.assertEqual(body.count("Text("), 1, "the count is one element in every state")
-        self.assertIn("Text(count)", body)
-        self.assertIn(".fixedSize(horizontal: true, vertical: false)", body)
+        body = between(ROW, "public var body: some View {", "/// `123k/1M`")
+        self.assertEqual(body.count("Text("), 1, "the gauge is one element in every state")
+        self.assertIn("Text(gauge)", body)
+        self.assertIn(".frame(width: Self.gaugeWidth, alignment: .trailing)", body,
+                      "a fixed box: the number changes, the row does not")
         self.assertIn(".monospacedDigit()", body)
         self.assertIn("Spacer(minLength: 8)", body)
 

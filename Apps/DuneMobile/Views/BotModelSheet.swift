@@ -274,21 +274,23 @@ struct BotModelSheet: View {
             || option.provider.localizedCaseInsensitiveContains(trimmed)
     }
 
+    /// Always a door. The level lives in the bot's own settings (the binding on a host with no
+    /// engine, the profile's config on one that has an engine), so on a harness host this row used to
+    /// wait for a read that never came: the route behind it did not exist there. The list is the
+    /// sheet's own vocabulary, and a pick is one write with the host's answer, so it can be offered
+    /// before this device knows which level is current.
     @ViewBuilder
     private var effortSection: some View {
         Section {
-            if let settings {
-                NavigationLink {
-                    effortList(settings)
-                } label: {
-                    row(title: settings.label(for: settings.effort), detail: "How hard it thinks")
-                }
-                .duneFocusQuiet()
-            } else {
-                // The level lives in the bot's config: unread is unread, not "provider default".
-                row(title: "Reading the bot's config…", detail: "")
-                    .foregroundStyle(Tokens.textMuted)
+            NavigationLink {
+                effortList(levels: settings?.efforts ?? BotModelSettings.standardEfforts,
+                           current: settings?.effort)
+            } label: {
+                row(title: settings.map { $0.label(for: $0.effort) } ?? "Choose a level",
+                    detail: "How hard it thinks")
             }
+            .accessibilityIdentifier("effortRow")
+            .duneFocusQuiet()
         } header: {
             Text("Effort")
         } footer: {
@@ -296,20 +298,23 @@ struct BotModelSheet: View {
         }
     }
 
-    private func effortList(_ settings: BotModelSettings) -> some View {
-        List(settings.efforts) { level in
+    /// The current level ticks; an unread one ticks nothing, because "the host did not answer" and
+    /// "the host says provider default" are different facts.
+    private func effortList(levels: [BotModelSettings.EffortOption], current: String?) -> some View {
+        List(levels) { level in
             Button {
                 Task { await setEffort(level.id) }
             } label: {
                 HStack {
                     Text(level.label).foregroundStyle(Tokens.textPrimary)
                     Spacer()
-                    if settings.effort == level.id {
+                    if current == level.id {
                         Image(systemName: "checkmark").foregroundStyle(Tokens.accentText)
                     }
                 }
             }
             .disabled(busy)
+            .accessibilityIdentifier("effortLevel.\(level.id.isEmpty ? "default" : level.id)")
             .duneFocusQuiet()
         }
         .navigationTitle("Effort")
@@ -318,25 +323,28 @@ struct BotModelSheet: View {
 
     // MARK: - Aux / vision
 
+    /// The model that looks at pictures, always selectable. `Inherit the bot's model` is first
+    /// because it is the default an absent setting means; the current value ticks when the host has
+    /// said what it is, and ticks nothing while it has not.
     @ViewBuilder
     private func auxSection(_ catalog: ModelCatalog?) -> some View {
         Section {
-            if let catalog, let settings {
-                NavigationLink {
-                    visionList(catalog, settings: settings)
-                } label: {
-                    row(title: settings.visionInherits
-                        ? "Inherit the bot's model"
-                        : settings.visionModel,
-                        detail: settings.visionInherits
-                            ? (catalog.settled?.label ?? "the main model")
-                            : settings.visionProvider)
+            NavigationLink {
+                if let catalog {
+                    visionList(catalog, current: settings)
+                } else {
+                    row(title: catalog == nil ? "Reading the model catalogue…" : "", detail: "")
+                        .foregroundStyle(Tokens.textMuted)
                 }
-                .duneFocusQuiet()
-            } else {
-                row(title: "Reading the bot's config…", detail: "")
-                    .foregroundStyle(Tokens.textMuted)
+            } label: {
+                row(title: settings.map { $0.visionInherits ? "Inherit the bot's model" : $0.visionModel }
+                        ?? "Inherit the bot's model",
+                    detail: settings.map { $0.visionInherits
+                        ? (catalog?.settled?.label ?? "the main model")
+                        : $0.visionProvider } ?? "the main model")
             }
+            .accessibilityIdentifier("auxRow")
+            .duneFocusQuiet()
         } header: {
             Text("Aux · Vision model")
         } footer: {
@@ -344,7 +352,7 @@ struct BotModelSheet: View {
         }
     }
 
-    private func visionList(_ catalog: ModelCatalog, settings: BotModelSettings) -> some View {
+    private func visionList(_ catalog: ModelCatalog, current: BotModelSettings?) -> some View {
         List {
             Section {
                 Button {
@@ -353,11 +361,12 @@ struct BotModelSheet: View {
                     HStack {
                         Text("Inherit the bot's model").foregroundStyle(Tokens.textPrimary)
                         Spacer()
-                        if settings.visionInherits {
+                        if current?.visionInherits != false {
                             Image(systemName: "checkmark").foregroundStyle(Tokens.accentText)
                         }
                     }
                 }
+                .accessibilityIdentifier("auxChoice.inherit")
                 .duneFocusQuiet()
             }
             ForEach(providers(catalog), id: \.self) { name in
@@ -375,14 +384,15 @@ struct BotModelSheet: View {
                                         .foregroundStyle(Tokens.textMuted)
                                 }
                                 Spacer()
-                                if !settings.visionInherits,
-                                   settings.visionProvider == option.provider,
-                                   settings.visionModel == option.id {
+                                if current?.visionInherits == false,
+                                   current?.visionProvider == option.provider,
+                                   current?.visionModel == option.id {
                                     Image(systemName: "checkmark").foregroundStyle(Tokens.accentText)
                                 }
                             }
                         }
                         .disabled(busy)
+                        .accessibilityIdentifier("auxModel.\(option.id)")
                         .duneFocusQuiet()
                     }
                 }
@@ -436,7 +446,13 @@ struct BotModelSheet: View {
         } catch {
             self.error = error.localizedDescription
         }
-        settings = try? await model.modelSettings(for: bot.id)
+        // The second read: the bot's own settings. Reported rather than swallowed, and never over a
+        // catalogue error already on screen — the columns stay usable either way.
+        do {
+            settings = try await model.modelSettings(for: bot.id)
+        } catch {
+            if self.error == nil { self.error = error.localizedDescription }
+        }
     }
 
     /// The free-form row: `provider/model` or a bare id, written through the same

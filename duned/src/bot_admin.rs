@@ -155,6 +155,10 @@ pub struct BotEdit {
     /// reports it; the driver table decides whether any driver translates it today (`None` does).
     #[serde(default, deserialize_with = "present")]
     pub effort: Option<Option<String>>,
+    /// The model that looks at pictures. `"inherit"` (or an empty value) clears it, meaning the
+    /// bot's own model handles images; anything else must be a model id this bot's catalogue accepts.
+    #[serde(default, deserialize_with = "present")]
+    pub aux_model: Option<Option<String>>,
 }
 
 /// Distinguishes an absent field (`None`) from an explicit `null` (`Some(None)`) in a `PATCH`.
@@ -297,6 +301,26 @@ fn check_effort(raw: Option<&str>) -> Result<Option<String>, BotError> {
     Ok(Some(effort))
 }
 
+/// Validate the aux/vision model a `PATCH` wants to store.
+///
+/// Two shapes are accepted, and they are the two the sheet offers: `inherit` (or an empty value,
+/// which is the same answer) means the bot's own model handles pictures and the field is cleared;
+/// anything else must be a model id the bot's catalogue accepts, checked with the same rule the main
+/// model gets — so a refusal here is the same sentence, naming the provider the host does not know.
+fn check_aux_model(
+    home: &FsPath,
+    driver: &str,
+    raw: Option<&str>,
+) -> Result<Option<String>, BotError> {
+    let Some(value) = raw.map(str::trim).filter(|m| !m.is_empty()) else {
+        return Ok(None);
+    };
+    if value.eq_ignore_ascii_case(binding::AUX_INHERIT) {
+        return Ok(None);
+    }
+    crate::model_catalogue::check_model(home, driver, Some(value))
+}
+
 fn check_persona(raw: Option<&str>) -> Result<Option<String>, BotError> {
     let Some(persona) = raw.filter(|p| !p.trim().is_empty()) else {
         return Ok(None);
@@ -344,6 +368,9 @@ pub fn view(home: &FsPath, bot: &str) -> Result<Value, BotError> {
         // The reasoning effort the binding carries, when the sheet set one. `null` means the
         // driver's own default, which is what the sheet draws as "provider default".
         "effort": bound.binding.effort,
+        // The model that looks at pictures. `null` is the sheet's `inherit`: the bot's own model
+        // answers for images, and the roster says so rather than inventing a second model name.
+        "aux_model": bound.binding.aux_model,
         "persona": bound.binding.persona,
         // A route only serves a bot that carries a binding, so this is always true here; it is the
         // same field the roster carries, and both surfaces read it.
@@ -403,6 +430,7 @@ pub fn create(
         model: model.clone(),
         persona,
         effort: None,
+        aux_model: None,
     };
     let harness_home = binding::harness_home(home, &name);
     std::fs::create_dir_all(&harness_home)
@@ -499,6 +527,11 @@ pub fn edit(home: &FsPath, bot: &str, changes: &BotEdit) -> Result<Value, BotErr
     }
     if let Some(next) = &changes.effort {
         current.effort = check_effort(next.as_deref())?;
+    }
+    if let Some(next) = &changes.aux_model {
+        // Checked against the driver the bot will run after this edit, exactly like `model`: the
+        // aux model is a model id on the same catalogue.
+        current.aux_model = check_aux_model(home, &current.harness, next.as_deref())?;
     }
     let model_changed = match &changes.model {
         None => false,
@@ -1050,22 +1083,33 @@ mod tests {
                 persona: Some(Some("be brief".to_string())),
                 model: Some(Some("anthropic/claude".to_string())),
                 effort: Some(Some("high".to_string())),
+                aux_model: Some(Some("openai/gpt-5".to_string())),
             },
         )
         .expect("edit");
         assert_eq!(edited["persona"], "be brief");
         assert_eq!(edited["model"], "anthropic/claude");
+        assert_eq!(edited["effort"], "high");
+        assert_eq!(edited["aux_model"], "openai/gpt-5");
 
         // `null` clears: the model goes out of the file and out of the driver's config, so the
         // driver decides again rather than the binding pinning the last value forever.
         let cleared = edit(
             &dir,
             "aria",
-            &BotEdit { harness: None, persona: Some(None), model: Some(None), effort: Some(None) },
+            &BotEdit {
+                harness: None,
+                persona: Some(None),
+                model: Some(None),
+                effort: Some(None),
+                aux_model: Some(None),
+            },
         )
         .expect("clear");
         assert!(cleared["persona"].is_null(), "{cleared}");
         assert!(cleared["model"].is_null(), "{cleared}");
+        assert!(cleared["effort"].is_null(), "{cleared}");
+        assert!(cleared["aux_model"].is_null(), "{cleared}");
         let home = binding::harness_home(&dir, "aria");
         let config = drivers::find("opencode").unwrap().model_config_path(&home).unwrap();
         let config: Value = serde_json::from_str(&std::fs::read_to_string(&config).expect("config"))
@@ -1076,7 +1120,7 @@ mod tests {
         let driver = edit(
             &dir,
             "aria",
-            &BotEdit { harness: Some("omp".to_string()), persona: None, model: None, effort: None },
+            &BotEdit { harness: Some("omp".to_string()), ..Default::default() },
         )
         .expect("driver change");
         assert_eq!(driver["harness"], "omp");
@@ -1168,6 +1212,134 @@ mod tests {
         let error = delete(&dir, &store, "aria").expect_err("symlink");
         assert_eq!(error.status, StatusCode::NOT_FOUND);
         assert!(outside.join("keep.txt").exists(), "the link target must still be there");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The two settings the model sheet owns beyond the model: the effort level and the aux/vision
+    /// model. Both live in the binding, both are written by the same `PATCH`, and both read back —
+    /// this is the half of the complaint that was `The bot's config could not be read.`
+    #[test]
+    fn the_effort_and_the_aux_model_round_trip_through_the_binding() {
+        let dir = scratch("settings-fields");
+        let engine = dir.join("engine");
+        create(&dir, &engine, None, &new_bot("aria")).expect("create");
+
+        for level in ["minimal", "low", "medium", "high", "xhigh", "max", "ultra", "none"] {
+            let edited = edit(
+                &dir,
+                "aria",
+                &BotEdit { effort: Some(Some(level.to_string())), ..Default::default() },
+            )
+            .unwrap_or_else(|e| panic!("{level} must be accepted: {}", e.detail));
+            assert_eq!(edited["effort"], level);
+        }
+        // `default` and the empty string are both "provider default", which is the absence of a pin.
+        for cleared in ["default", ""] {
+            let edited = edit(
+                &dir,
+                "aria",
+                &BotEdit { effort: Some(Some(cleared.to_string())), ..Default::default() },
+            )
+            .expect("provider default is a value");
+            assert!(edited["effort"].is_null(), "{cleared} must clear it, not store it");
+        }
+
+        assert_eq!(view(&dir, "aria").expect("view")["aux_model"], Value::Null);
+        let aux = edit(
+            &dir,
+            "aria",
+            &BotEdit { aux_model: Some(Some("openai/gpt-5".to_string())), ..Default::default() },
+        )
+        .expect("aux model");
+        assert_eq!(aux["aux_model"], "openai/gpt-5");
+        // Read back from the file, not from the answer: a PATCH that reports what it meant to write
+        // and not what landed is how a setting silently fails to stick.
+        let written: Value = serde_json::from_str(
+            &std::fs::read_to_string(binding::harness_home(&dir, "aria").join(binding::BINDING_FILE))
+                .expect("binding"),
+        )
+        .expect("json");
+        assert_eq!(written["aux_model"], "openai/gpt-5");
+        assert!(written.get("effort").is_none(), "an absent effort is the driver's default");
+
+        // `inherit` is the sheet's `Inherit the bot's model` row: the field goes, it does not become
+        // a model called "inherit".
+        let inherited = edit(
+            &dir,
+            "aria",
+            &BotEdit { aux_model: Some(Some(binding::AUX_INHERIT.to_string())), ..Default::default() },
+        )
+        .expect("inherit");
+        assert!(inherited["aux_model"].is_null(), "{inherited}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A refused write says what is wrong, in a sentence the sheet can print as-is.
+    #[test]
+    fn an_unknown_effort_is_refused_with_the_levels_that_exist() {
+        let dir = scratch("bad-effort");
+        let engine = dir.join("engine");
+        create(&dir, &engine, None, &new_bot("aria")).expect("create");
+
+        let error = edit(
+            &dir,
+            "aria",
+            &BotEdit { effort: Some(Some("turbo".to_string())), ..Default::default() },
+        )
+        .expect_err("turbo is not a level");
+        assert_eq!(error.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(error.code, "invalid_effort");
+        assert_eq!(
+            error.detail,
+            format!("`turbo` is not an effort level (one of: {})", EFFORTS.join(", "))
+        );
+        // Every level the sheet draws is in that sentence, including `Off`'s `none`.
+        for level in ["minimal", "low", "medium", "high", "xhigh", "max", "ultra", "none"] {
+            assert!(error.detail.contains(level), "{} is missing from {}", level, error.detail);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The aux model is a model id on the same catalogue as the main one, so a provider this host
+    /// knows nothing about is refused with the catalogue's own sentence.
+    #[test]
+    fn an_aux_model_from_an_unknown_provider_is_refused_with_the_hosts_sentence() {
+        let dir = scratch("bad-aux");
+        let engine = dir.join("engine");
+        create(&dir, &engine, None, &new_bot("aria")).expect("create");
+        // A registry the driver really has, narrowed to the one provider this host is signed in to:
+        // now the catalogue is authoritative, and a provider outside it is a refusal rather than a
+        // typo it cannot see.
+        let driver = dir.join("harness/opencode");
+        std::fs::create_dir_all(driver.join(".cache/opencode")).unwrap();
+        std::fs::write(
+            driver.join(".cache/opencode/models.json"),
+            r#"{"opencode-go": {"id": "opencode-go", "models": {"deepseek-v4.1-flash": {}}}}"#,
+        )
+        .unwrap();
+        std::fs::write(driver.join("auth.json"), r#"{"opencode-go": {"type": "api", "key": "x"}}"#)
+            .unwrap();
+
+        let error = edit(
+            &dir,
+            "aria",
+            &BotEdit { aux_model: Some(Some("anthropic/claude-sonnet-4".to_string())), ..Default::default() },
+        )
+        .expect_err("anthropic is not configured here");
+        assert_eq!(error.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(error.code, "unknown_provider");
+        assert!(error.detail.contains("anthropic"), "{}", error.detail);
+        assert!(error.detail.contains("opencode-go"), "the sentence names what it does know: {}", error.detail);
+
+        // …and a model from the configured provider is accepted even when the list does not print it,
+        // which is the same rule the main model follows.
+        let ok = edit(
+            &dir,
+            "aria",
+            &BotEdit { aux_model: Some(Some("opencode-go/some-new-model".to_string())), ..Default::default() },
+        )
+        .expect("a configured provider's model is accepted");
+        assert_eq!(ok["aux_model"], "opencode-go/some-new-model");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1393,14 +1393,44 @@ public struct BotUsage: Equatable, Sendable {
     public let conversation: UsageTotals
     public let total: UsageTotals
     public let last: TurnUsageRecord?
+    /// How full the conversation's context is — the composer's gauge, `used` of `window`.
+    ///
+    /// A separate thing from the totals above and deliberately shaped as a pair: `conversation`
+    /// answers "what has this chat cost", this answers "how much of the window does it occupy". A
+    /// host that does not compute it answers `nil`, and the row then shows no denominator rather
+    /// than a made-up one.
+    public let context: ContextOccupancy?
 
     public init(bot: String, conversationID: String?, conversation: UsageTotals,
-                total: UsageTotals, last: TurnUsageRecord?) {
+                total: UsageTotals, last: TurnUsageRecord?, context: ContextOccupancy? = nil) {
         self.bot = bot
         self.conversationID = conversationID
         self.conversation = conversation
         self.total = total
         self.last = last
+        self.context = context
+    }
+}
+
+/// `used` of `window`: how many tokens the conversation occupies, and how many the model can hold.
+///
+/// `window` is `nil` when the driver states no context window for the model — the host says so with a
+/// JSON `null` rather than a zero, and a zero would divide badly.
+public struct ContextOccupancy: Equatable, Sendable {
+    public let used: Int
+    public let window: Int?
+
+    public init(used: Int, window: Int?) {
+        self.used = used
+        self.window = window
+    }
+
+    static func decode(_ value: Any?) -> ContextOccupancy? {
+        guard let entry = value as? [String: Any] else { return nil }
+        let used = entry["used"] as? Int
+        let window = entry["window"] as? Int
+        guard used != nil || window != nil else { return nil }
+        return ContextOccupancy(used: max(0, used ?? 0), window: (window ?? 0) > 0 ? window : nil)
     }
 }
 
@@ -1423,19 +1453,27 @@ public struct ModelCatalog: Equatable, Sendable {
     /// Whether the list is the driver's own answer. False means the host is guessing, which is why
     /// it also refuses nothing: a pick outside a stub list is accepted (`model_catalogue::check_model`).
     public let authoritative: Bool
+    /// The context window of the model that will answer (the pin, else the driver's default), in
+    /// tokens, from the driver's own registry — `null`/`nil` when the driver states none.
+    ///
+    /// This is the composer's denominator. It is a fact about the *model*, so it is known before any
+    /// turn has run, which is what lets a fresh chat read `0/1M` instead of an empty row.
+    public let contextWindow: Int?
 
     public init(current: ModelOption?,
                 options: [ModelOption],
                 defaultID: String? = nil,
                 driver: String? = nil,
                 note: String? = nil,
-                authoritative: Bool = true) {
+                authoritative: Bool = true,
+                contextWindow: Int? = nil) {
         self.current = current
         self.options = options
         self.defaultID = defaultID
         self.driver = driver
         self.note = note
         self.authoritative = authoritative
+        self.contextWindow = contextWindow
     }
 
     /// What the composer's pill and the header chip name, in the order the host can be believed:

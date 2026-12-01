@@ -41,6 +41,9 @@ pub const DEFAULT_HARNESS: &str = "opencode";
 /// re-sent in every prompt.
 pub const MAX_PERSONA_BYTES: usize = 32 * 1024;
 pub const MAX_MODEL_BYTES: usize = 200;
+/// The word that means "pictures go to the bot's own model" — the sheet's `Inherit the bot's
+/// model` row, spelled the way a `PATCH` may send it. Stored as an absent `aux_model`.
+pub const AUX_INHERIT: &str = "inherit";
 
 /// The file's contents. `harness` is required; the other two have defaults because "no model" (the
 /// driver's own) and "no persona" are both meaningful.
@@ -59,6 +62,14 @@ pub struct Binding {
     /// what it set, and so the day a driver grows the knob there is one place to translate it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+    /// The model that looks at pictures, when it is not the bot's own. `inherit` — spelled as an
+    /// absent field, so an older binding keeps meaning what it meant — sends images to whatever
+    /// answers the bot's turns; any other value is a `provider/model` id the catalogue accepts.
+    ///
+    /// Beside `model` on purpose: both are "which model answers", and a second file for one of them
+    /// would be a second place a turn has to look.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aux_model: Option<String>,
 }
 
 /// A validated binding plus the paths its turn will use. Holding this value is what "this bot may run"
@@ -236,6 +247,7 @@ pub fn load(dune_home: &Path, bot_id: &str) -> Result<BoundBot, BindingError> {
                 model: None,
                 persona: None,
                 effort: None,
+                aux_model: None,
             },
             true,
         ),
@@ -289,11 +301,34 @@ pub fn load(dune_home: &Path, bot_id: &str) -> Result<BoundBot, BindingError> {
         }
     }
 
+    // The same normalisation `model` gets: whitespace is not a model id, and an empty string means
+    // "inherit" rather than a model called nothing.
+    let aux_model = binding
+        .aux_model
+        .as_deref()
+        .map(str::trim)
+        .filter(|m| !m.is_empty() && !m.eq_ignore_ascii_case(AUX_INHERIT))
+        .map(str::to_string);
+    if let Some(aux) = &aux_model {
+        if aux.len() > MAX_MODEL_BYTES {
+            return Err(BindingError::new(
+                "invalid_model",
+                format!("aux_model is longer than {MAX_MODEL_BYTES} bytes"),
+            ));
+        }
+    }
+
     let model = model.or_else(|| driver.default_model.map(str::to_string));
     Ok(BoundBot {
         bot_id: bot_id.to_string(),
         dune_home: dune_home.to_path_buf(),
-        binding: Binding { harness, model, persona: binding.persona, effort: binding.effort },
+        binding: Binding {
+            harness,
+            model,
+            persona: binding.persona,
+            effort: binding.effort,
+            aux_model,
+        },
         driver,
         workspace: home.join("workspace"),
         harness_home: home,

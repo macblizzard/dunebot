@@ -295,8 +295,15 @@ struct MacModelSheet: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// The level this bot is pinned to, not the model's default: it lives in the profile's config, which is
-    /// why it is written through the model-settings route rather than the catalogue's.
+    /// The level this bot is pinned to, not the model's default: it lives in the bot's own settings —
+    /// the binding on a host with no engine, the profile's config on a host with one — which is why
+    /// it is written through the model-settings route rather than the catalogue's.
+    ///
+    /// Always selectable. It used to be disabled while `settings` was nil, with `The bot's config
+    /// could not be read.` underneath, and on a host with no engine that sentence was *always* there:
+    /// the route it read did not exist. A level is one write with one answer, so the host is asked
+    /// whether or not this end knows the current one — and a refusal comes back in the host's own
+    /// words (an unknown level, a turn in flight) rather than as an inert column.
     private var effortColumn: some View {
         VStack(alignment: .leading, spacing: 2) {
             let levels = settings?.efforts ?? BotModelSettings.standardEfforts
@@ -328,18 +335,9 @@ struct MacModelSheet: View {
                 .background(
                     RoundedRectangle(cornerRadius: Tokens.radiusSmall, style: .continuous)
                         .fill(isChosen ? Tokens.controlActive : .clear))
-                .disabled(busy || settings == nil)
+                .disabled(busy)
+                .accessibilityIdentifier("effortLevel.\(level.id.isEmpty ? "default" : level.id)")
                 .duneFocusQuiet()
-            }
-
-            if settings == nil {
-                // A host that cannot answer the config route leaves this column inert rather than
-                // pretending every bot is on the provider default.
-                Text("The bot's config could not be read.")
-                    .font(TypeScale.font(TypeScale.caption))
-                    .foregroundStyle(Tokens.textDim)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 4)
             }
         }
         .frame(width: 150, alignment: .leading)
@@ -349,6 +347,10 @@ struct MacModelSheet: View {
 
     /// The model that looks at pictures: a second provider → model pair, smaller, because it answers a
     /// narrower question and inheriting the bot's own model is the sensible default.
+    ///
+    /// Every row is selectable whether or not the current value was read: `Inherit the bot's model` is
+    /// first because it *is* the default, and a pick is one write with the host's own answer. The line
+    /// above the list only claims what the host actually said.
     private func auxSection(_ catalog: ModelCatalog) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             SectionCaption("AUX · VISION MODEL")
@@ -357,7 +359,7 @@ struct MacModelSheet: View {
                 settings.visionInherits
                     ? "Inheriting the bot's own model — \(catalog.settled?.label ?? "the main model")."
                     : "\(settings.visionModel) · \(settings.visionProvider)"
-            } ?? "Reading the bot's config…")
+            } ?? "")
                 .font(TypeScale.font(Tokens.textSM, weight: .medium))
                 .foregroundStyle(Tokens.textPrimary)
                 .lineLimit(1)
@@ -441,7 +443,8 @@ struct MacModelSheet: View {
         .background(
             RoundedRectangle(cornerRadius: Tokens.radiusSmall, style: .continuous)
                 .fill(chosen ? Tokens.controlActive : .clear))
-        .disabled(busy || settings == nil)
+        .disabled(busy)
+        .accessibilityIdentifier("auxChoice.\(label)")
         .duneFocusQuiet()
     }
 
@@ -471,6 +474,7 @@ struct MacModelSheet: View {
         }
         .buttonStyle(.plain)
         .disabled(busy)
+        .accessibilityIdentifier("auxModel.\(option.id)")
         .duneFocusQuiet()
     }
 
@@ -547,9 +551,15 @@ struct MacModelSheet: View {
         } catch {
             self.error = error.localizedDescription
         }
-        // The effort level and the aux model live in the bot's config, which is a second, independent
-        // read: a host without that route leaves the effort column inert rather than wrong.
-        settings = try? await model.modelSettings(for: bot.id)
+        // The effort level and the aux model are a second, independent read — the bot's own settings,
+        // from the binding on a host with no engine. A failure is reported rather than swallowed: the
+        // columns stay usable, and what the owner needed to know is on screen. The catalogue's error
+        // is not overwritten by it.
+        do {
+            settings = try await model.modelSettings(for: bot.id)
+        } catch {
+            if self.error == nil { self.error = error.localizedDescription }
+        }
     }
 
     /// The free-form row: `provider/model` or a bare id, written through the same

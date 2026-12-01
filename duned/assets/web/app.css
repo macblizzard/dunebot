@@ -284,6 +284,9 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
 .session-line .tokens {
   margin-left: auto; white-space: nowrap;
   font-variant-numeric: tabular-nums;  /* the counter never shifts when a digit changes */
+  /* `used/window`, right-aligned in a box wide enough for the widest plausible pair: `0/1M` and
+     `123k/1M · +1.2k` occupy the same space, so a turn landing moves no layout. */
+  display: inline-block; min-width: 6.5ch; text-align: right;
   color: var(--db-quiet);
 }
 

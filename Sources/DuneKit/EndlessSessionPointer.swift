@@ -543,6 +543,23 @@ public struct BotAdminUnavailable: LocalizedError {
     }
 }
 
+/// A refusal from the model-settings route, in the host's own words.
+///
+/// The generic bridge error reads "the host refused the shared conversation (422): …", which names
+/// the wrong route — and the sentence that matters is the rest of it: `` `turbo` is not an effort
+/// level (one of: …) ``, or the catalogue's paragraph about a provider this host does not know. The
+/// model sheet prints this under the column that was changed, so it carries only the host's sentence.
+public struct BotSettingsRefusal: LocalizedError, Equatable {
+    public let detail: String
+
+    public init(detail: String) {
+        self.detail = detail
+    }
+
+    public var errorDescription: String? { detail }
+}
+
+
 extension BotSessionPointerStore {
     public func previews() async throws -> [String: BotConversationPreview] { [:] }
 
@@ -908,7 +925,10 @@ enum Failure: Error, Equatable, LocalizedError {
                             note: object["note"] as? String,
                             // A bridge that predates the field answered a real list, so silence is
                             // read as "the driver's own answer" rather than as a caveat.
-                            authoritative: object["authoritative"] as? Bool ?? true)
+                            authoritative: object["authoritative"] as? Bool ?? true,
+                            // The denominator the composer divides by; `null` when the driver has
+                            // never stated a window for this model.
+                            contextWindow: (object["context_window"] as? Int).flatMap { $0 > 0 ? $0 : nil })
     }
 
     /// `GET /v1/bots/{bot}/usage` — the conversation's totals, the bot's, and the newest turn.
@@ -941,7 +961,9 @@ enum Failure: Error, Equatable, LocalizedError {
                         conversationID: object["conversation_id"] as? String,
                         conversation: totals(object["conversation"]),
                         total: totals(object["total"]),
-                        last: last)
+                        last: last,
+                        // The gauge, when the host computes one: `used`/`window`, not the totals.
+                        context: ContextOccupancy.decode(object["context"]))
     }
 
     /// The host's own sentence, prefixed with the route and the bot it was about.
@@ -1208,7 +1230,12 @@ enum Failure: Error, Equatable, LocalizedError {
     /// `GET /v1/bots/{profile}/model-settings`.
     public func modelSettings(_ profile: String) async throws -> BotModelSettings {
         let name = try Self.pathComponent(profile)
-        let data = try await bridgeGET("v1/bots/\(name)/model-settings")
+        let data: Data
+        do {
+            data = try await bridgeGET("v1/bots/\(name)/model-settings")
+        } catch Failure.rejected(_, let detail) {
+            throw Self.settingsRefusal(detail)
+        }
         guard let settings = BotModelSettings.decode(data) else { throw BotAdminUnavailable() }
         return settings
     }
@@ -1222,9 +1249,23 @@ enum Failure: Error, Equatable, LocalizedError {
         if let effort { body["effort"] = effort }
         if let visionProvider { body["vision_provider"] = visionProvider }
         if let visionModel { body["vision_model"] = visionModel }
-        let data = try await bridgePUT("v1/bots/\(name)/model-settings", body: body)
+        let data: Data
+        do {
+            data = try await bridgePUT("v1/bots/\(name)/model-settings", body: body)
+        } catch Failure.rejected(_, let detail) {
+            throw Self.settingsRefusal(detail)
+        }
         guard let settings = BotModelSettings.decode(data) else { throw BotAdminUnavailable() }
         return settings
+    }
+
+    /// The host's sentence, or an honest one when it sent none. A refusal is the only failure that
+    /// says *why* a setting did not stick, so it is passed through verbatim.
+    static func settingsRefusal(_ detail: String?) -> BotSettingsRefusal {
+        let sentence = detail?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return BotSettingsRefusal(detail: sentence.isEmpty
+                                  ? "The host refused that setting and said nothing about why."
+                                  : sentence)
     }
 
     /// `GET /v1/bots/{profile}/routines`.

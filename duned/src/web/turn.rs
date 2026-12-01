@@ -470,6 +470,15 @@ async fn run(registry: Arc<Registry>, turn: Arc<Turn>, bot: String, prompt: Stri
                         "acp",
                     );
                     let totals = registry.app.store.usage_for_conversation(&conversation);
+                    // The gauge the page's counter prints, on the same frame the totals ride: what
+                    // this turn put in the context, over the model's own window. `context_window`
+                    // is `null` when the driver states none, and the page then prints the count
+                    // without a denominator.
+                    let window = crate::model_catalogue::context_window(
+                        &registry.home,
+                        bound.driver.id,
+                        bound.binding.model.as_deref(),
+                    );
                     json!({
                         "input_tokens": usage.input_tokens,
                         "output_tokens": usage.output_tokens,
@@ -478,6 +487,9 @@ async fn run(registry: Arc<Registry>, turn: Arc<Turn>, bot: String, prompt: Stri
                         "model": bound.binding.model,
                         "session_total_tokens": totals.total_tokens,
                         "session_turns": totals.turns,
+                        // The engine's own field names, so one decoder reads both hosts.
+                        "context_used": usage.input_tokens + usage.output_tokens,
+                        "context_max": window,
                     })
                 }
                 None => Value::Null,
