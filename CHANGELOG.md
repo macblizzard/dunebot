@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.1.720
+
+- **Three harnesses.** A bot runs on OpenCode, OhMyPi (`omp`) or Codex; each has one login shape in
+  Providers — a provider picker for the first two, a ChatGPT device login (link + code) or an
+  `OPENAI_API_KEY` for Codex — and the host keeps the credential once, linked into every bot.
+- **The bot has a computer.** A real desktop (window manager, panel, file manager, wallpaper) with a
+  Chromium the bot drives over the host's own CDP routes: navigate, screenshot, click, type, keys,
+  evaluate, tabs. Password fields are filled by the host from the vault — the value never reaches
+  the bot, the request, the log or the conversation.
+- **Warm sessions.** A cold harness child cost 13–15 s before the prompt even left the host. A parked
+  session sends it in 0 ms, and the first token lands in 1.5–5.5 s.
+- **Blocks.** 36 block types the host validates and both apps draw, plus the `agent-blocks` skill.
+- **Host routines** with a scheduler that wakes at the next due time instead of on a fixed tick.
+- **Bots that can't be seen are fixed:** categories, skills and MCP are host-owned facts, so a bot on
+  a host with no engine still lists them.
+- The composer row shows only the session's context against its window (`263k/1M`).
+
 All notable changes to Dunebot are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions are the app's build versions.
 
