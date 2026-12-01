@@ -159,6 +159,11 @@ pub struct BotEdit {
     /// bot's own model handles images; anything else must be a model id this bot's catalogue accepts.
     #[serde(default, deserialize_with = "present")]
     pub aux_model: Option<Option<String>>,
+    /// The group this bot is filed under (`categories.rs`). `Some(None)` takes it out of its group
+    /// (Uncategorized); an absent key changes nothing. A bot's category is a field of the bot, so
+    /// it changes on the route every other field of a bot changes on.
+    #[serde(default, deserialize_with = "present")]
+    pub category: Option<Option<String>>,
 }
 
 /// Distinguishes an absent field (`None`) from an explicit `null` (`Some(None)`) in a `PATCH`.
@@ -372,6 +377,12 @@ pub fn view(home: &FsPath, bot: &str) -> Result<Value, BotError> {
         // answers for images, and the roster says so rather than inventing a second model name.
         "aux_model": bound.binding.aux_model,
         "persona": bound.binding.persona,
+        // The owner's group for this bot, or `null` for Uncategorized. Read from the host's own
+        // `categories.json`, the same fact `GET /v1/categories` lists — so the sheet and the
+        // grouping cannot disagree about which heading this bot is under.
+        "category": crate::categories::read(home)
+            .ok()
+            .and_then(|doc| doc.category_of(bot).map(str::to_string)),
         // A route only serves a bot that carries a binding, so this is always true here; it is the
         // same field the roster carries, and both surfaces read it.
         "bound": true,
@@ -528,6 +539,12 @@ pub fn edit(home: &FsPath, bot: &str, changes: &BotEdit) -> Result<Value, BotErr
     if let Some(next) = &changes.effort {
         current.effort = check_effort(next.as_deref())?;
     }
+    // A category is validated before anything is written: the refusal must be the whole answer,
+    // and the binding must not have moved when the grouping was the part that was wrong.
+    if let Some(target) = &changes.category {
+        crate::categories::check_target(home, bot, target.as_deref())
+            .map_err(|refusal| BotError::new(refusal.status, refusal.code, refusal.detail))?;
+    }
     if let Some(next) = &changes.aux_model {
         // Checked against the driver the bot will run after this edit, exactly like `model`: the
         // aux model is a model id on the same catalogue.
@@ -547,6 +564,12 @@ pub fn edit(home: &FsPath, bot: &str, changes: &BotEdit) -> Result<Value, BotErr
 
     if let Err(error) = binding::write(home, bot, &current) {
         return Err(BotError::new(StatusCode::INTERNAL_SERVER_ERROR, error.code, error.message));
+    }
+    // After the binding is on disk: the grouping is a second fact, and the bot must exist before a
+    // group can name it.
+    if let Some(target) = &changes.category {
+        crate::categories::assign_from_edit(home, bot, target.as_deref())
+            .map_err(|refusal| BotError::new(refusal.status, refusal.code, refusal.detail))?;
     }
     let bound = binding::load(home, bot)
         .map_err(|e| BotError::new(StatusCode::UNPROCESSABLE_ENTITY, e.code, e.message))?;
@@ -616,6 +639,8 @@ pub fn delete(home: &FsPath, store: &Store, bot: &str) -> Result<Value, BotError
     crate::web::forget_bot(home, bot);
     // A deleted bot must not keep a disabled marker that a later bot with the same name inherits.
     crate::bridge_routes::forget_disabled(store, bot);
+    // …nor a group: a bot re-created under this name starts Uncategorized, like a new one.
+    crate::categories::forget_bot(home, bot);
 
     Ok(json!({
         "bot": bot,
@@ -926,7 +951,9 @@ mod tests {
 
         // The roster the apps read sees the bot immediately, in the shape it already returns.
         let store = Store::open(&dir.join("bridge.db")).expect("store");
-        let roster = crate::bots_index::row(&dir, &store, "aria", &Default::default());
+        let roster = crate::bots_index::row(
+            &dir, &store, "aria", &Default::default(),
+            &crate::categories::read(&dir).unwrap_or_default());
         assert_eq!(roster["bot"], "aria");
         assert_eq!(roster["harness"], "opencode");
         assert_eq!(roster["model"], "anthropic/claude");
@@ -945,7 +972,13 @@ mod tests {
         create(&dir, &engine, None, &new).expect("create");
         assert_eq!(binding::bound_bots(&dir), vec!["solo".to_string()]);
         let store = Store::open(&dir.join("bridge.db")).expect("store");
-        assert_eq!(crate::bots_index::row(&dir, &store, "solo", &Default::default())["harness"], "omp");
+        assert_eq!(
+            crate::bots_index::row(
+                &dir, &store, "solo", &Default::default(),
+                &crate::categories::read(&dir).unwrap_or_default()
+            )["harness"],
+            "omp"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1084,6 +1117,9 @@ mod tests {
                 model: Some(Some("anthropic/claude".to_string())),
                 effort: Some(Some("high".to_string())),
                 aux_model: Some(Some("openai/gpt-5".to_string())),
+                // The category is a field of the bot too; an absent one changes nothing, and these
+                // fixtures name every field so a new one cannot slip in silently.
+                category: None,
             },
         )
         .expect("edit");
@@ -1103,6 +1139,7 @@ mod tests {
                 model: Some(None),
                 effort: Some(None),
                 aux_model: Some(None),
+                category: None,
             },
         )
         .expect("clear");

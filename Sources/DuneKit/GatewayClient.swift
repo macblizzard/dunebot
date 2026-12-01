@@ -876,6 +876,13 @@ public struct Bot: Identifiable, Hashable, Sendable {
     /// Same rule as `model`: the binding is the authority for a harness bot, and there is no relay
     /// field to read it from. `nil` for an engine bot.
     public let persona: String?
+    /// The owner's group for this bot, as the **host** keeps it (`categories.json`), or `nil` for
+    /// Uncategorized.
+    ///
+    /// A bot's category is a field of the bot on a host that owns its groups, so this is where the
+    /// list's grouping comes from there — not from an assignments map, which is the engine's shape.
+    /// `nil` on an engine bot: its group comes from `bots.categories` (`BotCategoryState`).
+    public let category: String?
 
     public init(id: String,
                 name: String? = nil,
@@ -884,7 +891,8 @@ public struct Bot: Identifiable, Hashable, Sendable {
                 avatarInitials: String? = nil,
                 description: String? = nil,
                 model: String? = nil,
-                persona: String? = nil) {
+                persona: String? = nil,
+                category: String? = nil) {
         let resolvedName = Self.trimmed(name) ?? id
         let resolvedDisplay = Self.trimmed(displayName) ?? resolvedName
         self.id = id
@@ -895,13 +903,21 @@ public struct Bot: Identifiable, Hashable, Sendable {
         self.description = Self.trimmed(description)
         self.model = Self.trimmed(model)
         self.persona = Self.trimmed(persona)
+        self.category = Self.trimmed(category)
     }
 
     /// A copy carrying a new host description, keeping every other field as the host reported it.
     public func withDescription(_ value: String?) -> Bot {
         Bot(id: id, name: name, displayName: displayName, label: label,
             avatarInitials: avatarInitials, description: value,
-            model: model, persona: persona)
+            model: model, persona: persona, category: category)
+    }
+
+    /// A copy carrying the group the host just wrote, so the list regroups without a re-read.
+    public func withCategory(_ value: String?) -> Bot {
+        Bot(id: id, name: name, displayName: displayName, label: label,
+            avatarInitials: avatarInitials, description: description,
+            model: model, persona: persona, category: value)
     }
 
     /// A copy carrying a new pin, so the roster row a pill reads matches what `PATCH` just wrote
@@ -909,7 +925,7 @@ public struct Bot: Identifiable, Hashable, Sendable {
     public func withModel(_ value: String?) -> Bot {
         Bot(id: id, name: name, displayName: displayName, label: label,
             avatarInitials: avatarInitials, description: description,
-            model: value, persona: persona)
+            model: value, persona: persona, category: category)
     }
 
     /// First letter of the name, or of its first two words ("assistant" → "C", "night-ops" → "NO").

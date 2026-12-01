@@ -181,10 +181,19 @@ swap. Shapes were taken from the Swift decoders, not invented.
 
 | Route | Returns / accepts |
 |---|---|
-| `GET /v1/bot-categories` | `{categories:[{id,name}], assignments:{bot:id}, order:[id]}` |
-| `POST /v1/bot-categories` | create by `{name}` or replace the document |
-| `PATCH/DELETE /v1/bot-categories/{id}` | rename / reassign / delete |
-| `PUT /v1/bot-categories/order` | `{order:[…]}` |
+| `GET /v1/categories` | `{categories:[{name,order}], order:[name…]}` — the owner's groups, from `categories.json` (`0600`, atomic) |
+| `POST /v1/categories` | create one by `{name}`; the answer is the whole document |
+| `PATCH /v1/categories` | the whole arrangement `{order:[…]}`, or one rename `{name, rename}` |
+| `DELETE /v1/categories/{name}` | drop one group; its bots become Uncategorized, none is deleted |
+| `PATCH /v1/bots/{bot}` | a bot's group is a field of the bot: `{category: "work"}` or `null` (also in `GET /v1/bots`) |
+| `GET /v1/bot-categories` | the old id-keyed contract, a view of the same file: `{categories:[{id,name}], assignments:{bot:id}, order:[id]}` |
+| `POST /v1/bot-categories` | old contract: create by `{name}` or replace the document |
+| `PATCH/DELETE /v1/bot-categories/{id}` | old contract: rename / reassign / delete |
+| `PUT /v1/bot-categories/order` | old contract: `{ids:[…]}` |
+
+A host **with** an engine keeps its categories on the engine's socket (`bots.categories`), so the
+`/v1/categories` routes answer `501` with `code: "engine_only"` there; the apps ask the host first and
+fall back on that answer (`Sources/DuneAppKit/BotCategoryRoutes.swift`).
 | `GET /v1/bot-defaults` · `PUT /v1/bot-defaults/soul` | `{soul:{text,chars,present,updated_at}, built_in}` |
 | `GET /v1/bot-icons` · `PUT /v1/bot-icons/{bot}` | `{faces:{bot:{avatar, definition?, color?, material?}}, icons:{}}` — `material` is `solid` (absent means this) or `glass`; anything else is a 400, and clearing `definition` clears it |
 | `GET /v1/bots/disabled` · `POST /v1/bots/{bot}/state` | `{disabled:[…]}` / `{enabled:bool}` |

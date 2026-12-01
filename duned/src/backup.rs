@@ -459,39 +459,36 @@ async fn known_jobs(st: &AppState, profile: &str) -> std::collections::HashSet<(
         .collect()
 }
 
-/// A category by name, created when this host does not have it. Ids are host-local, so a backup's
-/// ids mean nothing here — the name is the identity a person recognises.
+/// A category by name, created when this host does not have it.
+///
+/// The name is the identity now (`categories.rs`): the old document's ids were host-local, and a
+/// backup's ids mean nothing on the host restoring it, while a name is what a person recognises.
 fn ensure_category(st: &AppState, name: &str) -> String {
     let cleaned: String = name.split_whitespace().collect::<Vec<_>>().join(" ");
-    let cleaned: String = cleaned.chars().take(64).collect();
+    let cleaned: String = cleaned.chars().take(crate::categories::MAX_NAME_CHARS).collect();
     if cleaned.is_empty() {
         return String::new();
     }
-    let mut doc = st
-        .store
-        .doc_or("bot_categories", json!({"categories": [], "assignments": {}, "order": []}));
-    let mut id = String::new();
-    if let Some(arr) = doc["categories"].as_array() {
-        for category in arr {
-            if category.get("name").and_then(|n| n.as_str()).map(|n| n.to_lowercase())
-                == Some(cleaned.to_lowercase())
-            {
-                id = category.get("id").and_then(|i| i.as_str()).unwrap_or("").to_string();
-                break;
-            }
-        }
+    // `create` answers the whole document; the stored spelling wins so "Work" and "work" stay one
+    // group even if this host already had it under another case.
+    match crate::categories::create(&st.home, &cleaned) {
+        Ok(document) => document
+            .categories
+            .iter()
+            .find(|c| c.name.eq_ignore_ascii_case(&cleaned))
+            .map(|c| c.name.clone())
+            .unwrap_or(cleaned),
+        Err(refusal) if refusal.code == "duplicate_name" => crate::categories::read(&st.home)
+            .ok()
+            .and_then(|doc| {
+                doc.categories
+                    .iter()
+                    .find(|c| c.name.eq_ignore_ascii_case(&cleaned))
+                    .map(|c| c.name.clone())
+            })
+            .unwrap_or(cleaned),
+        Err(_) => String::new(),
     }
-    if id.is_empty() {
-        id = crate::auth::random_token(6);
-        if let Some(arr) = doc["categories"].as_array_mut() {
-            arr.push(json!({"id": id, "name": cleaned}));
-        }
-        if let Some(order) = doc["order"].as_array_mut() {
-            order.push(json!(id));
-        }
-    }
-    st.store.set_doc("bot_categories", &doc);
-    id
 }
 
 /// Bring a backup's bots onto this host — `import_backup` in bot_backup.py, minus the parts this
@@ -723,13 +720,11 @@ pub(crate) async fn import_backup(
                 }));
                 continue;
             };
-            let mut doc = st
-                .store
-                .doc_or("bot_categories", json!({"categories": [], "assignments": {}, "order": []}));
-            if let Some(map) = doc["assignments"].as_object_mut() {
-                map.insert(target.clone(), json!(local));
+            // `local` is the category's name on this host; a failure here is reported rather than
+            // swallowed, because a bot restored into no group looks like the grouping was lost.
+            if let Err(refusal) = crate::categories::assign(&st.home, &target, Some(local.as_str())) {
+                skipped.push(json!({"profile": target, "reason": refusal.detail}));
             }
-            st.store.set_doc("bot_categories", &doc);
         }
     }
 

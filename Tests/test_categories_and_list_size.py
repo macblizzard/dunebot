@@ -16,8 +16,8 @@ from pathlib import Path
 from _daemon import DAEMON
 
 ROOT = Path(__file__).resolve().parents[1]
-# The host service is the Rust crate in `duned/` now; categories are a document there.
-BRIDGE = DAEMON / "src" / "bridge_routes.rs"
+# The host service is the Rust crate in `duned/` now; categories are their own file there.
+CATEGORIES = (DAEMON / "src" / "categories.rs").read_text(encoding="utf-8")
 APP_PY = (DAEMON / "src" / "main.rs").read_text(encoding="utf-8")
 GROUPING = (ROOT / "Sources" / "DuneAppKit" / "BotGrouping.swift").read_text(encoding="utf-8")
 MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
@@ -33,15 +33,18 @@ MAC_STORE = (ROOT / "Apps" / "DuneMac" / "Workspace" / "WorkspaceStore.swift").r
 
 class TheHostOwnsTheGroups(unittest.TestCase):
     def test_the_routes_exist_and_are_mounted(self) -> None:
-        # Retargeted from `dune_bridge/bot_categories.py` (deleted with the Python bridge):
-        # duned mounts each verb explicitly on one path.
-        source = BRIDGE.read_text(encoding="utf-8")
-        for handler in ("get_categories", "post_categories", "patch_category",
-                        "delete_category", "put_bot_category", "put_category_order"):
-            self.assertIn(f"pub async fn {handler}(", source, handler)
-        self.assertIn('"/v1/bot-categories"', APP_PY)
-        self.assertIn('"/v1/bot-categories/{category}"', APP_PY)
-        self.assertIn('"/v1/bots/{profile}/category"', APP_PY)
+        # One resource, three verbs, plus the delete by name — and the bot's own field on the
+        # route every other field of a bot is written on.
+        for handler in ("list", "create_route", "patch_route", "delete_route"):
+            self.assertIn(f"pub async fn {handler}(", CATEGORIES, handler)
+        self.assertIn('"/v1/categories"', APP_PY)
+        self.assertIn('"/v1/categories/{name}"', APP_PY)
+        self.assertIn("categories::create_route", APP_PY)
+        self.assertIn("categories::delete_route", APP_PY)
+        # A bot's category is a field of the bot: the edit route's own body carries it.
+        bot_admin = (DAEMON / "src" / "bot_admin.rs").read_text(encoding="utf-8")
+        self.assertIn("pub category: Option<Option<String>>", bot_admin)
+        self.assertIn('"category": crate::categories::read(home)', bot_admin)
 
     # Removed with the Python bridge: `test_every_mutation_is_one_locked_read_modify_write`
     # guarded `bot_categories.py`'s file lock (`_lock_for(path)` / `mutate(runtime, change)`) and
@@ -71,10 +74,9 @@ class TheHostOwnsTheGroups(unittest.TestCase):
         self.assertIn("Category not saved", IOS_LIST)
 
     def test_deleting_a_group_never_deletes_a_bot(self) -> None:
-        source = BRIDGE.read_text(encoding="utf-8")
-        body = source.split("pub async fn delete_category(", 1)[1].split("pub async fn ", 1)[0]
+        body = CATEGORIES.split("pub fn delete(", 1)[1].split("/// Put a bot in a group", 1)[0]
         # The assignment is what is dropped, and the bot falls to Uncategorized by having none.
-        self.assertIn('map.retain(|_, v| v.as_str() != Some(category.as_str()))', body)
+        self.assertIn("categories.bots.remove(&bot)", body)
         self.assertNotIn("purge", body)
         self.assertNotIn("remove_dir_all", body)
 
@@ -82,10 +84,12 @@ class TheHostOwnsTheGroups(unittest.TestCase):
     # `bot-categories.json` next to the bridge's SQLite file. duned keeps the same document in its
     # own `documents` table (`DOC_CATEGORIES`), so there is no second file to point at.
 
-    def test_the_client_speaks_all_five_verbs(self) -> None:
-        for call in ['"v1/bot-categories"', 'bridgePATCH("v1/bot-categories/', 'bridgeDELETE("v1/bot-categories/',
-                     '"v1/bots/\\(name)/category"']:
-            self.assertIn(call, POINTER)
+    def test_the_client_speaks_every_verb_of_the_host_route(self) -> None:
+        client = (ROOT / "Sources" / "DuneKit" / "HostCategories.swift").read_text(encoding="utf-8")
+        for call in ('"v1/categories"', 'v1/categories/', 'v1/bots/'):
+            self.assertIn(call, client, call)
+        # The engine's document route is still spoken — it is the fallback, not a second truth.
+        self.assertIn('bridgeGET("v1/bot-categories"', POINTER)
 
 
 class TheListIsGrouped(unittest.TestCase):

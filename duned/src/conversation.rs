@@ -137,7 +137,8 @@ fn archived_view(conversation: &Conversation, messages: i64) -> Value {
 /// The roster row for this bot, as `GET /v1/bots` answers it — so the list the app is holding can be
 /// updated from this response instead of re-fetched. Empty marks: unread is a device's own claim.
 fn roster_row(st: &AppState, bot: &str) -> Value {
-    crate::bots_index::row(&st.home, &st.store, bot, &std::collections::HashMap::new())
+    crate::bots_index::row(&st.home, &st.store, bot, &std::collections::HashMap::new(),
+        &crate::categories::read(&st.home).unwrap_or_default())
 }
 
 /// `POST /v1/bots/{bot}/conversation/reset` — start a fresh conversation.
