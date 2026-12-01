@@ -1,47 +1,37 @@
-//! The web app's own conversation log and attachment shelf.
+//! What the browser keeps for itself — and the log it used to keep.
 //!
-//! This slice does not read the engine's transcript tables: a harness turn is a child process the
-//! host spawned, not an engine session, so there is nothing in `<engine>/…` to page through. What
-//! the web app shows is what it recorded, one JSON object per line, in
-//! `$DUNE_HOME/web/conversations/<bot>.jsonl`. That is stated as a parity gap in
-//! `docs/WEB-APP.md` — the native apps' history and this one are two different conversations until
-//! the harness path grows a shared session store.
+//! The conversation is **not** here. The page reads and writes the harness transcript
+//! (`harness_messages`, `duned/src/store.rs`): the same rows `GET /v1/bots/{bot}/messages` serves the
+//! Mac and iOS apps and the same ones a turn writes. One bot, one history, whichever screen you open
+//! it on (`docs/WEB-APP.md`, "One conversation").
+//!
+//! What is left in this module is the part that belongs to a browser and to nothing else:
+//!
+//! * the **shelf** — attachment bytes on disk plus a manifest line, because a file is what a request
+//!   serves and the manifest is only what the page draws;
+//! * the **marks** — which attachment was sent with which transcript row. The shared transcript has no
+//!   attachment column on purpose (rows are the words that were said), so the label a pending message
+//!   carried is kept beside the row id, here, for this browser's page to draw;
+//! * the **legacy log reader** — `web/conversations/<bot>.jsonl`, the browser's old private history.
+//!   It is read exactly once by [`crate::web::migrate`] and moved aside; nothing in this file appends
+//!   to it, and there is no message-writing function here to reappear. The test
+//!   `no_message_writer_lives_here` and `Tests/test_web_one_conversation.py` keep it that way.
 //!
 //! Attachments are bytes on disk plus a line in a manifest, never a blob in SQLite: the file is what
 //! a request serves, and the manifest is only what the page draws.
 
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 
-/// How many messages one page of the conversation shows. Older pages are reached by `?before=<seq>`.
+/// How many messages one page of the conversation shows. Older pages are reached by `?before=<id>`.
 pub const PAGE: usize = 40;
-/// A message is text. The composer enforces a smaller cap; this is the file's own ceiling so a
-/// hand-edited transcript cannot make the page allocate without bound.
+/// A message's ceiling. The composer enforces a smaller cap; this is the ceiling the **import** of a
+/// legacy log applies, so a hand-edited `.jsonl` cannot make the page allocate without bound.
 pub const MAX_TEXT_BYTES: usize = 256 * 1024;
 /// One attachment's ceiling — the same 25 MiB the app-facing upload uses, for the same reason.
 pub const MAX_ATTACHMENT_BYTES: usize = 25 * 1024 * 1024;
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Message {
-    pub seq: u64,
-    /// `user`, `assistant` or `error`. An error is a turn that failed: it is kept as a row so the
-    /// reason survives a reload instead of existing only in a stream nobody was watching.
-    pub role: String,
-    pub text: String,
-    pub at: f64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub turn: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub attachments: Vec<String>,
-}
-
-#[derive(Debug, Clone)]
-pub struct Page {
-    pub items: Vec<Message>,
-    /// `Some(seq)` when older messages exist; the value is the `before` to ask for.
-    pub older_before: Option<u64>,
-}
 
 pub fn now() -> f64 {
     std::time::SystemTime::now()
@@ -50,96 +40,84 @@ pub fn now() -> f64 {
         .unwrap_or(0.0)
 }
 
-/// Serialises appends across the process. Turns are one-at-a-time per bot anyway; this covers two
-/// different bots (one file each) and the seq read-then-write window within a bot.
-static APPEND_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+/// One row of the **old** browser log. Not a message this app shows: a record this app may import.
+///
+/// The field names and the `seq` numbering are the file's own, exactly as the writer that is now gone
+/// left them, so an owner's upgrade reads what they actually had.
+#[derive(Debug, Clone, Deserialize)]
+pub struct LegacyRow {
+    #[serde(default)]
+    pub seq: u64,
+    /// `user`, `assistant` or `error`. Kept verbatim on import: the page draws a failed turn as a
+    /// failure rule, and an imported one must still read as a failure rather than as a reply.
+    pub role: String,
+    pub text: String,
+    #[serde(default)]
+    pub at: f64,
+    #[serde(default)]
+    pub turn: Option<String>,
+    #[serde(default)]
+    pub attachments: Vec<String>,
+}
 
-pub struct Transcript {
+/// The browser's old conversation file, in `$DUNE_HOME/web/conversations/`.
+///
+/// A reader only. It exists for the one-time import and for deleting a deleted bot's leftovers; the
+/// writer it used to have is gone, because the conversation now lives in the harness transcript.
+pub struct Legacy {
     dir: PathBuf,
 }
 
-impl Transcript {
+impl Legacy {
     pub fn in_home(home: &Path) -> Self {
         Self { dir: home.join("web").join("conversations") }
     }
 
-    fn path(&self, bot: &str) -> PathBuf {
+    /// `web/conversations/<bot>.jsonl` — the file, not a directory, and never built from anything but
+    /// a validated bot id (the caller's own check; `forget` re-applies it).
+    pub fn path(&self, bot: &str) -> PathBuf {
         self.dir.join(format!("{bot}.jsonl"))
     }
 
-    /// Append one message, assigning its `seq`. The caller supplies everything else.
-    pub fn append(
-        &self,
-        bot: &str,
-        role: &str,
-        text: &str,
-        turn: Option<&str>,
-        attachments: Vec<String>,
-    ) -> std::io::Result<Message> {
-        let text: String = text.chars().take(MAX_TEXT_BYTES).collect();
-        let _guard = APPEND_LOCK.lock().unwrap();
-        std::fs::create_dir_all(&self.dir)?;
-        let seq = self.read(bot).last().map(|m| m.seq + 1).unwrap_or(1);
-        let message = Message {
-            seq,
-            role: role.to_string(),
-            text,
-            at: now(),
-            turn: turn.map(str::to_string),
-            attachments,
-        };
-        if let Ok(line) = serde_json::to_string(&message) {
-            let mut file = std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(self.path(bot))?;
-            // One write of one line: a reader either sees the whole record or none of it. The newline
-            // is appended in the same buffer so a half-written line is not a parseable one.
-            file.write_all(format!("{line}\n").as_bytes())?;
-            file.flush()?;
-        }
-        Ok(message)
+    /// Where an imported file is moved: the same name plus `.imported`. Renaming rather than deleting
+    /// is the whole migration contract — the words are in the transcript now, and the file they came
+    /// from is still on disk if anyone needs to check.
+    pub fn imported_path(&self, bot: &str) -> PathBuf {
+        self.dir.join(format!("{bot}.jsonl.imported"))
     }
 
     /// Every record, oldest first. A line that does not parse is skipped, not fatal: a truncated
-    /// last line from a crash must not make the whole conversation unreadable.
-    pub fn read(&self, bot: &str) -> Vec<Message> {
+    /// last line from a crash must not make the rest of the history unimportable.
+    pub fn read(&self, bot: &str) -> Vec<LegacyRow> {
         let path = self.path(bot);
         let Ok(file) = std::fs::File::open(&path) else {
             return Vec::new();
         };
-        BufReader::new(file)
+        let mut rows: Vec<LegacyRow> = BufReader::new(file)
             .lines()
             .map_while(Result::ok)
-            .filter_map(|line| serde_json::from_str::<Message>(&line).ok())
-            .collect()
+            .filter_map(|line| serde_json::from_str::<LegacyRow>(&line).ok())
+            .collect();
+        // The file was written in order, but an import must not depend on that: `seq` is the order the
+        // browser showed them in, and it is stable when a line was appended twice.
+        rows.sort_by_key(|row| row.seq);
+        rows
     }
 
-    /// The newest page, or the page ending just before `before`.
-    pub fn page(&self, bot: &str, before: Option<u64>, limit: usize) -> Page {
-        let all = self.read(bot);
-        let end = match before {
-            Some(before) => all.iter().position(|m| m.seq >= before).unwrap_or(all.len()),
-            None => all.len(),
-        };
-        let start = end.saturating_sub(limit);
-        Page {
-            items: all[start..end].to_vec(),
-            older_before: if start > 0 { all.get(start).map(|m| m.seq) } else { None },
-        }
-    }
-
-    /// Remove one bot's log. Called when the bot itself is deleted: the file is keyed by the bot's
-    /// name, so leaving it would show a re-created bot the previous conversation.
+    /// Remove one bot's legacy log, imported or not. Called when the bot itself is deleted: both
+    /// files are keyed by the bot's name, so leaving one would hand a re-created bot the previous
+    /// conversation — which is exactly the confusion this module is being retired from.
     pub fn forget(&self, bot: &str) {
         if !crate::harness::binding::valid_bot_id(bot) {
             return;
         }
         // `remove_file` drops the link itself rather than what it points at.
         let _ = std::fs::remove_file(self.path(bot));
+        let _ = std::fs::remove_file(self.imported_path(bot));
     }
 }
 
+/// One attachment's manifest line.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Attachment {
     pub id: String,
@@ -147,6 +125,15 @@ pub struct Attachment {
     pub bytes: u64,
     pub mime: String,
     pub at: f64,
+}
+
+/// One row's attachment labels: the line the browser appends when it sends a message carrying shelf
+/// files. `message` is the harness transcript row's id, so a reload draws the same chips it drew when
+/// the message was typed.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Mark {
+    message: i64,
+    names: Vec<String>,
 }
 
 pub struct Shelf {
@@ -177,6 +164,10 @@ impl Shelf {
 
     fn index(&self, bot: &str) -> PathBuf {
         self.bot_dir(bot).join("index.jsonl")
+    }
+
+    fn marks(&self, bot: &str) -> PathBuf {
+        self.bot_dir(bot).join("marks.jsonl")
     }
 
     /// Store the bytes and record them. The file is written first and the manifest line second, so a
@@ -227,9 +218,47 @@ impl Shelf {
         path.is_file().then_some((path, record))
     }
 
-    /// Remove one bot's whole shelf: its manifest and every file it stored. Same reason as
-    /// [`Transcript::forget`] — the directory is keyed by the bot's name. A symlink is unlinked,
-    /// never followed.
+    /// Say that `message` (a transcript row this browser just wrote) carried these files. Appended
+    /// after the row exists, so the manifest always names a row that is in the transcript.
+    pub fn mark(&self, bot: &str, message: i64, names: &[String]) {
+        if names.is_empty() {
+            return;
+        }
+        let dir = self.bot_dir(bot);
+        if std::fs::create_dir_all(&dir).is_err() {
+            return;
+        }
+        let mark = Mark { message, names: names.to_vec() };
+        if let Ok(line) = serde_json::to_string(&mark) {
+            // Best effort: a missing chip on one bubble must not fail the send that carried it.
+            if let Ok(mut file) = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(self.marks(bot))
+            {
+                let _ = file.write_all(format!("{line}\n").as_bytes());
+                let _ = file.flush();
+            }
+        }
+    }
+
+    /// Every recorded label, newest write winning for a row id.
+    pub fn labels(&self, bot: &str) -> HashMap<i64, Vec<String>> {
+        let Ok(file) = std::fs::File::open(self.marks(bot)) else {
+            return HashMap::new();
+        };
+        let mut marks: HashMap<i64, Vec<String>> = HashMap::new();
+        for line in BufReader::new(file).lines().map_while(Result::ok) {
+            if let Ok(mark) = serde_json::from_str::<Mark>(&line) {
+                marks.insert(mark.message, mark.names);
+            }
+        }
+        marks
+    }
+
+    /// Remove one bot's whole shelf: its manifests, its marks and every file it stored. Same reason as
+    /// [`Legacy::forget`] — the directory is keyed by the bot's name. A symlink is unlinked, never
+    /// followed.
     pub fn forget(&self, bot: &str) {
         if !crate::harness::binding::valid_bot_id(bot) {
             return;
@@ -258,40 +287,62 @@ mod tests {
         dir
     }
 
+    /// The contract of this file, checked against the file: it reads a legacy log, and it never writes
+    /// one. A second message store is how the browser and the apps came apart the first time.
     #[test]
-    fn seq_numbers_are_dense_and_paging_walks_backwards() {
-        let home = scratch("paging");
-        let t = Transcript::in_home(&home);
-        for i in 1..=95 {
-            t.append("aria", "user", &format!("m{i}"), None, vec![]).expect("append");
+    fn no_message_writer_lives_here() {
+        const SOURCE: &str = include_str!("store.rs");
+        // Assembled from pieces so this test's own text does not contain what it forbids: a guard whose
+        // pattern matches itself would fail forever, and a guard nobody can satisfy gets deleted.
+        let forbidden = [
+            concat!("fn ", "append("),
+            concat!("INSERT ", "INTO"),
+            concat!("UPDATE ", "harness"),
+            concat!("pub struct ", "Transcript"),
+            concat!("\"harness_", "messages\""),
+        ];
+        for token in forbidden {
+            assert!(
+                !SOURCE.contains(token),
+                "duned/src/web/store.rs contains `{token}` — the conversation belongs to \
+                 `harness_messages`, written by `duned/src/store.rs` and nowhere else. See \
+                 docs/WEB-APP.md, \"One conversation\"."
+            );
         }
-        let newest = t.page("aria", None, PAGE);
-        assert_eq!(newest.items.len(), PAGE);
-        assert_eq!(newest.items.last().unwrap().text, "m95");
-        assert_eq!(newest.older_before, Some(56));
+        // …and it does keep the reader the migration uses.
+        assert!(SOURCE.contains("pub struct Legacy"), "the legacy reader is what an upgrade reads");
+        assert!(SOURCE.contains("imported_path"), "an imported log must be kept, not deleted");
+    }
 
-        let older = t.page("aria", newest.older_before, PAGE);
-        assert_eq!(older.items.last().unwrap().text, "m55");
-        assert_eq!(older.items.first().unwrap().text, "m16");
-        assert_eq!(older.older_before, Some(16));
-
-        let oldest = t.page("aria", Some(16), PAGE);
-        assert_eq!(oldest.items.first().unwrap().text, "m1");
-        assert_eq!(oldest.older_before, None);
+    #[test]
+    fn a_truncated_line_does_not_lose_the_rest_of_the_legacy_history() {
+        let home = scratch("torn");
+        let legacy = Legacy::in_home(&home);
+        std::fs::create_dir_all(home.join("web/conversations")).expect("dir");
+        let mut text = String::new();
+        text.push_str("{\"seq\":1,\"role\":\"user\",\"text\":\"first\",\"at\":1.0}\n");
+        text.push_str("{\"seq\":2,\"role\":\"assistant\",\"text\":\"hal");
+        std::fs::write(legacy.path("aria"), text).expect("write");
+        let rows = legacy.read("aria");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].text, "first");
         std::fs::remove_dir_all(&home).ok();
     }
 
     #[test]
-    fn a_truncated_line_does_not_lose_the_rest_of_the_conversation() {
-        let home = scratch("torn");
-        let t = Transcript::in_home(&home);
-        t.append("aria", "user", "first", None, vec![]).expect("append");
-        let path = home.join("web/conversations/aria.jsonl");
-        let mut file = std::fs::OpenOptions::new().append(true).open(&path).expect("open");
-        file.write_all(b"{\"seq\":2,\"role\":\"assistant\",\"text\":\"hal").expect("torn write");
-        let all = t.read("aria");
-        assert_eq!(all.len(), 1);
-        assert_eq!(all[0].text, "first");
+    fn legacy_rows_come_back_in_the_order_the_browser_showed_them() {
+        let home = scratch("order");
+        let legacy = Legacy::in_home(&home);
+        std::fs::create_dir_all(home.join("web/conversations")).expect("dir");
+        std::fs::write(
+            legacy.path("aria"),
+            "{\"seq\":3,\"role\":\"assistant\",\"text\":\"c\",\"at\":3.0}\n\
+             {\"seq\":1,\"role\":\"user\",\"text\":\"a\",\"at\":1.0}\n\
+             {\"seq\":2,\"role\":\"assistant\",\"text\":\"b\",\"at\":2.0}\n",
+        )
+        .expect("write");
+        let texts: Vec<String> = legacy.read("aria").into_iter().map(|row| row.text).collect();
+        assert_eq!(texts, ["a", "b", "c"]);
         std::fs::remove_dir_all(&home).ok();
     }
 
@@ -308,6 +359,21 @@ mod tests {
         assert!(shelf.get("aria", "../../etc/passwd").is_none());
         assert!(shelf.get("aria", "not-an-id").is_none());
         assert_eq!(shelf.list("aria").len(), 1);
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    /// The attachment label a sent message carried: written beside the row id, read back by that id,
+    /// and absent for a row that carried nothing.
+    #[test]
+    fn a_mark_names_the_row_and_the_files_that_went_with_it() {
+        let home = scratch("marks");
+        let shelf = Shelf::in_home(&home);
+        shelf.mark("aria", 41, &["notes.txt".to_string()]);
+        shelf.mark("aria", 42, &[]);
+        let labels = shelf.labels("aria");
+        assert_eq!(labels.get(&41), Some(&vec!["notes.txt".to_string()]));
+        assert!(labels.get(&42).is_none(), "an empty list is not a mark");
+        assert!(shelf.labels("other").is_empty());
         std::fs::remove_dir_all(&home).ok();
     }
 }

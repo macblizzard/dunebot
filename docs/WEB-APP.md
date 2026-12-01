@@ -88,7 +88,7 @@ constant-time.
 | surface | route | state |
 |---|---|---|
 | bot list | `GET /app/bots` | every `bots/<id>` and every engine `profiles/<id>`; harness and model; live marker |
-| conversation | `GET /app/bots/{bot}` | newest 40 messages, `?before=<seq>` for older pages |
+| conversation | `GET /app/bots/{bot}` | the bot's harness transcript — the same rows `GET /v1/bots/{bot}/messages` serves the apps — newest 40, `?before=<id>` for older pages |
 | send | `POST /app/bots/{bot}/send` | starts one harness turn for that bot |
 | streaming | `GET /app/bots/{bot}/events/{turn}` | SSE; whole turn replayed from `n=1`, then live |
 | approvals | `GET`/`POST /app/bots/{bot}/approvals/{key}` | an owner request from the turn's `OwnerHub` — ACP `session/request_permission` or the harness's `ask_owner` — as a real form; the turn waits |
@@ -106,71 +106,82 @@ are the same request, answered the same way. So the stream is the harness's own 
 re-imagining of it. One turn per bot: a second `POST /send` while one is running is refused rather
 than interleaved into the same child.
 
-The conversation is stored at `$DUNE_HOME/web/conversations/<bot>.jsonl`, one message per line, and
-the shelf at `$DUNE_HOME/web/attachments/<bot>/`. Both are plain files: readable with `tail`, no
-schema migration, nothing to vacuum.
+**One conversation.** The page draws the transcript the apps draw. The rows are `harness_messages`,
+paged by the same reader `GET /v1/bots/{bot}/messages` calls (`Store::harness_page`), and the page
+writes into it with the same two calls a turn uses (`append_harness_message_to` for the owner's row and
+the answer's row, `finish_harness_message` when the answer is complete). A message sent in a browser is
+a row the Mac app and the phone can page; a message sent from the Mac appears in the browser on its
+next render; both show identical history for the same bot.
 
-## The conversation's verbs, and the four the browser does not have
+`duned/src/web/store.rs` therefore keeps **no messages at all**. What is left there is what is genuinely
+a browser's: the attachment shelf (`$DUNE_HOME/web/attachments/<bot>/`), the labels of the files each
+browser-sent message carried (`marks.jsonl` beside the shelf — the shared transcript has no attachment
+column on purpose, because its rows are the words that were said), and a reader for the old per-browser
+log.
 
-The native apps act on a bot's conversation through four daemon routes (`docs/CONVERSATIONS.md`).
-The web app runs a harness turn of its own and keeps a third transcript (`$DUNE_HOME/web/...`), so
-none of the four is wired here yet — and the table says so rather than implying parity:
+That old log, `$DUNE_HOME/web/conversations/<bot>.jsonl`, is **imported once**, the first time that
+bot's page is opened: every row becomes a transcript row with the role it was written with (an `error`
+row from a failed turn still draws as a failure rather than as a reply), in the order the browser showed
+them, through the same writer a turn uses. The file is then renamed `<bot>.jsonl.imported` — kept, not
+deleted — and that rename is the once-only marker, so a second page load imports nothing. An empty,
+unreadable or absent file imports nothing and says so in one log line (`duned/src/web/migrate.rs`).
+
+## The conversation's verbs, and the controls the browser still does not have
+
+The native apps act on a bot's conversation through four daemon routes (`docs/CONVERSATIONS.md`). The
+web app now reads and writes the same conversation, so none of them is *unavailable* to it any more —
+but three have no control on the page yet, and the table says which rather than implying parity:
 
 | Verb | Route | Native apps | Web app (`/app`) |
 | --- | --- | --- | --- |
-| New conversation / reset | `POST /v1/bots/{bot}/conversation/reset` | yes — `/new`, `/reset`, *Reset chat* | **no** — the page has no reset; its transcript is its own `.jsonl` |
+| New conversation / reset | `POST /v1/bots/{bot}/conversation/reset` | yes — `/new`, `/reset`, *Reset chat* | **no** — the page has no reset control; a reset from an app empties the page on its next render |
 | Rename | `PATCH /v1/bots/{bot}/conversation` | yes — inline field (Mac), name sheet (phone) | **no** — no title control on the page |
-| Archive + the archive | `POST /v1/bots/{bot}/conversation/archive`, `GET /v1/bots/{bot}/conversation/archived` | yes — panel/drawer rows, read-only archive | **no** — nothing is archived because nothing is the daemon's conversation |
-| Compact | `POST /v1/bots/{bot}/conversation/compress` | yes — `/compact`, panel row, palette | **no** — the page's transcript is not the daemon's, so there is nothing to compact |
+| Archive + the archive | `POST /v1/bots/{bot}/conversation/archive`, `GET /v1/bots/{bot}/conversation/archived` | yes — panel/drawer rows, read-only archive | **no** — no archive surface; the page shows the current conversation, as the apps' main screen does |
+| Compact | `POST /v1/bots/{bot}/conversation/compress` | yes — `/compact`, panel row, palette | **no** — no control; the next turn still reads the summary an app's compaction wrote |
 | Steer | `POST /v1/bots/{bot}/messages/{turn}/steer` | yes — a send into a running turn is a correction, with the host's `202`/`501` | **no** — one send is a new turn; a second send while one runs is refused by the page |
 
-Closing this is the same piece of work as parity item 1 below: the browser would have to read and
-write the daemon's conversation store (`harness_messages`) instead of its own file. Until then the
-page says it runs its own transcript, and the four verbs stay a gap rather than a half-version.
+The stale half of this table is gone: the browser's transcript **is** the daemon's conversation now, so
+a reset, a rename or a compaction performed from the Mac is visible here, and a message sent here is
+visible there. What remains is the missing *control* on the page, which is a UI gap rather than a
+different history.
 
 ## What is not here yet (the parity gap list)
 
 This is a first slice that a person can use, and the list below is what it is not. Each line is a real
 difference from the Mac and iOS apps, not a styling gap.
 
-1. **It does not join the apps' conversation.** The apps read the engine's sessions over the relay
-   (`session.resume`, transcripts, edit/delete, reactions, search), and the daemon's own HTTP turn
-   route writes harness turns to its `harness_messages` table. This slice runs the harness path and
-   keeps a third transcript of its own (`$DUNE_HOME/web/conversations/<bot>.jsonl`), so the same bot
-   can have three conversations. Closing this means one session store every path writes to — the
-   largest single piece of work, and the reason `web-chat` and `chat-transcript-store` are separate
-   rows in the map.
-2. **No *engine* server requests.** `theme.pick`, `setup_beat`, `tour` and the rest arrive as
+1. **No *engine* server requests.** `theme.pick`, `setup_beat`, `tour` and the rest arrive as
    JSON-RPC server requests on the relay. The web app does not sit on the relay, so those cannot
    reach it. It does answer the **harness's** owner requests (`ask_owner`: `approval`, `clarify`,
    `sudo`, `secret`, `vault.code`, `terminal.read`) through the same `OwnerHub` the HTTP turn route
    uses — one store, one timeout, two ways of drawing the card.
-3. **Attachments are stored, not sent to the agent.** Upload, list and download are real, and a
+2. **Attachments are stored, not sent to the agent.** Upload, list and download are real, and a
    picture is drawn nowhere: the shelf is a table of name, MIME, size, date and a download link
    (`web-thumbnails`). The harness turn *would* carry the bytes — `harness/images.rs` turns an
    `@image:`/`@file:` line in the prompt into a content block, or a sentence explaining why not — but
-   the page offers no way to write that line, so the bytes never reach the turn. The transcript keeps
-   the label so nothing pretends otherwise.
-4. **No markdown or code rendering.** Messages are drawn as pre-wrapped text. The apps render markdown,
+   the page offers no way to write that line, so the bytes never reach the turn. The page records the
+   label beside the row it sent (`marks.jsonl`) so nothing pretends otherwise.
+3. **No markdown or code rendering.** Messages are drawn as pre-wrapped text. The apps render markdown,
    cards (`card.v1`), A2UI surfaces and attachments inline; none of that is here.
-5. **No bot administration.** Create/rename/delete a bot, edit its persona or model, memory, notes,
+4. **No bot administration.** Create/rename/delete a bot, edit its persona or model, memory, notes,
    routines, categories, icons, voice, local computers, display/takeover: all absent. The web app runs
    the bots that exist; it does not manage them.
-6. **No reactions, edit/delete, search, rooms, transfers, backup, update.** The routes exist on
+5. **No reactions, edit/delete, search, rooms, transfers, backup, update.** The routes exist on
    `/v1`; none is wired to a web surface.
-7. **No push, no notification, no unread state.** A tab that is closed learns nothing until it is
+6. **No push, no notification, no unread state.** A tab that is closed learns nothing until it is
    opened again.
-8. **One harness turn, no session continuity.** This slice calls `harness::run_turn_with` with
+7. **One harness turn, no session continuity.** This slice calls `harness::run_turn_with` with
    `TurnContext::default()`: no resume id, no cancel switch, no attachments. Each send is a fresh
-   child and a fresh session, and the child remembers the previous turn only through what the page's
-   transcript shows. The daemon's `/v1/bots/{bot}/messages` route already does better — it mints or
+   child and a fresh session, and the child remembers the previous turn only through the context the
+   host injects. The daemon's `/v1/bots/{bot}/messages` route already does better — it mints or
    `session/load`s one session per bot and injects the newest rows when a driver cannot load — which
-   is what `chat-transcript-store` and `chat-paging` record as client work.
-9. **No streaming of tool activity.** Tool-call updates are on the wire but not drawn: the page shows
+   is what `chat-transcript-store` and `chat-paging` record as client work. The *history* is shared
+   (see "One conversation"); the *session* is not.
+8. **No streaming of tool activity.** Tool-call updates are on the wire but not drawn: the page shows
    the assistant's text and the approval form, not a running tool log.
-10. **Sessions do not survive a restart** (they are in memory), and there is no "remember this browser"
+9. **Sessions do not survive a restart** (they are in memory), and there is no "remember this browser"
     beyond the seven-day cookie.
-11. **No i18n, no themes, no keyboard shortcuts beyond Enter-to-send.** The page listens for one key
+10. **No i18n, no themes, no keyboard shortcuts beyond Enter-to-send.** The page listens for one key
     (`duned/src/web/assets.rs`: Enter sends, Shift+Enter is a newline, IME composition is respected).
     No command palette, no reply jump, no re-recordable table.
 
@@ -197,10 +208,19 @@ gap list above and the map cannot drift apart. The seven surfaces the browser ha
 
 * `duned/src/web/tests.rs` — one test per page, the auth refusals, the CSRF refusals on every
   state-changing form, an upload, a stored credential answer, a clarify answer, paging, and the
-  "nothing reaches another host" scan.
+  "nothing reaches another host" scan. Two of them are the contract of **one conversation**:
+  `the_conversation_page_draws_the_rows_the_app_route_serves` (the page's rows are the harness
+  reader's rows, in its order) and `a_legacy_log_is_imported_once_and_then_shown_on_both_screens` (an
+  old `.jsonl` lands in the transcript once, and a re-render adds nothing).
 * `duned/tests/web.rs` — one full turn through the web app against `tests/fixtures/fake_acp.pl`:
-  pairing, login, send, SSE, the approval form answered mid-turn, and the transcript after the reload.
-  It skips when `perl` is absent (the fixture is a Perl program), and says so.
+  login, send, SSE, the approval form answered mid-turn, the transcript after the reload, and the rows
+  that turn left in `harness_messages` — read straight out of `bridge.db`, because that table is what
+  `GET /v1/bots/{bot}/messages` serves the apps. It skips when `perl` is absent (the fixture is a Perl
+  program), and says so.
+* `Tests/test_web_one_conversation.py` — the guard. It fails if `duned/src/web/store.rs` grows a
+  message writer again, if the conversation page stops calling `Store::harness_page`, if the turn
+  stops writing through `append_harness_message_to`, or if the document starts describing a private
+  browser transcript again.
 
 Run them:
 

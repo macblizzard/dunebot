@@ -18,17 +18,18 @@
 //! ## What is deliberately not here
 //!
 //! Read `docs/WEB-APP.md`. The short version: this slice talks to the **harness** path, not the
-//! engine's JSON-RPC session protocol, so it owns its own transcript and does not join the native
-//! apps' conversation. It answers the *harness's* owner requests (`ask_owner` — approval, clarify,
-//! secret, sudo, vault.code, terminal.read) through the shared `harness::owner::OwnerHub`; the
-//! engine's own server requests never reach it, because it is not on the relay.
+//! engine's JSON-RPC session protocol — and its conversation is the harness transcript
+//! (`harness_messages`), the same rows `GET /v1/bots/{bot}/messages` serves the Mac and iOS apps and
+//! the same ones a turn writes, so one bot has one history whichever screen it is opened on. It
+//! answers the *harness's* owner requests (`ask_owner` — approval, clarify, secret, sudo,
+//! vault.code, terminal.read) through the shared `harness::owner::OwnerHub`; the engine's own server
+//! requests never reach it, because it is not on the relay.
 
 mod assets;
+mod migrate;
 mod setup;
 mod store;
 mod turn;
-
-pub use store::Message;
 
 use crate::credentials;
 use crate::harness::binding;
@@ -67,7 +68,6 @@ pub struct Web {
     pub home: PathBuf,
     sessions: Mutex<HashMap<String, Session>>,
     pub turns: Arc<turn::Registry>,
-    pub transcript: store::Transcript,
     pub shelf: store::Shelf,
     /// What this process is allowed to believe about the tailnet sidecar (`crate::setup::Tailnet`).
     /// Read once at boot from the environment and never re-derived: it describes the deployment this
@@ -93,7 +93,6 @@ impl Web {
     ) -> Arc<Self> {
         Arc::new(Self {
             turns: Arc::new(turn::Registry::new(Arc::clone(&app), home.clone())),
-            transcript: store::Transcript::in_home(&home),
             shelf: store::Shelf::in_home(&home),
             home,
             app,
@@ -700,14 +699,16 @@ fn find_bot(web: &Web, id: &str) -> Option<BotRow> {
     bots(web).into_iter().find(|b| b.id == id)
 }
 
-/// Remove what the browser app recorded about a bot that no longer exists: its conversation file and
-/// its attachment shelf. Both are keyed by the bot's name and both live beside the state directory
-/// rather than inside the bot's home, so `bot_admin::delete` calls this after it removes the home.
+/// Remove what the browser app kept about a bot that no longer exists: its attachment shelf, the marks
+/// beside it, and any legacy conversation log (imported or not). All are keyed by the bot's name and
+/// live beside the state directory rather than inside the bot's home, so `bot_admin::delete` calls
+/// this after it removes the home. The transcript itself is the daemon's: `bot_admin::delete` removes
+/// that with the rest of the bot's rows.
 pub(crate) fn forget_bot(home: &FsPath, bot: &str) {
     if !binding::valid_bot_id(bot) {
         return;
     }
-    store::Transcript::in_home(home).forget(bot);
+    store::Legacy::in_home(home).forget(bot);
     store::Shelf::in_home(home).forget(bot);
 }
 
@@ -922,8 +923,10 @@ async fn delete_bot(
 
 #[derive(Deserialize)]
 struct ConversationQuery {
+    /// The oldest row on the page already shown; `?before=<id>` asks for the rows older than it. It is
+    /// the transcript's own id — the same cursor `GET /v1/bots/{bot}/messages` returns as `cursor`.
     #[serde(default)]
-    before: Option<u64>,
+    before: Option<i64>,
     #[serde(default)]
     turn: Option<String>,
     /// A sentence from a redirect — the host's own refusal of a model change, shown where the
@@ -943,7 +946,37 @@ async fn conversation(
     let Some(row) = find_bot(&web, &bot) else {
         return not_found(&format!("There is no bot called `{bot}` on this host."));
     };
-    let page = web.transcript.page(&bot, query.before, store::PAGE);
+    // The browser's old private log, imported the first time this page is opened and then moved aside
+    // (`web/migrate.rs`, which logs what it did). After that this is one `stat`: the file is gone from
+    // the name it reads.
+    if let migrate::Import::Stalled(why) = migrate::import_once(&web.app.store, &web.home, &bot) {
+        eprintln!("web: could not import {bot}'s old conversation: {why}");
+    }
+    // The conversation, from the store every client reads: `harness_messages` for the bot's current
+    // conversation. Not a second reader — this is the one `GET /v1/bots/{bot}/messages` calls.
+    let rows = web
+        .app
+        .store
+        .harness_page(&bot, query.before, store::PAGE as i64);
+    // Older rows exist when the reader has one older than the oldest row on this page. Asking the
+    // same reader for the row before it is cheaper to get right than a second count that can disagree
+    // with it — and the row must have words, because a placeholder for an answer still being written
+    // is not a page anyone can read.
+    let older_before = rows.first().and_then(|first| {
+        web.app
+            .store
+            .harness_page(&bot, Some(first.id), 2)
+            .iter()
+            .any(|row| !row.content.trim().is_empty())
+            .then_some(first.id)
+    });
+    // The attachment labels this browser recorded for rows it sent (the transcript has no column for
+    // them, by design): a chip under a message, as before, without writing anything into the words.
+    let labels = web.shelf.labels(&bot);
+    // A row with no words yet is an answer still being written — its id is known before its text is —
+    // so the live stream draws it and the transcript does not.
+    let shown: Vec<&crate::store::HarnessRow> =
+        rows.iter().filter(|row| !row.content.trim().is_empty()).collect();
     // Opening a conversation is the moment the next message becomes likely, so the harness behind it
     // is warmed here — spawned, never awaited: a page render must not sit behind an agent boot, and
     // its failure is a log line in the daemon, not an error on a page the owner just opened. A
@@ -973,7 +1006,9 @@ async fn conversation(
         .store
         .conversation_current(&bot)
         .map(|c| c.id)
-        .unwrap_or_else(|| format!("web-{bot}"));
+        // The same fallback `GET /v1/bots/{bot}/messages` reports as `session_id` before the bot has a
+        // conversation row: one name for one conversation, whichever surface asks first.
+        .unwrap_or_else(|| crate::harness_turn::transcript_session(&bot));
     let spent = usage_for_page(&web, &bot, &conversation_id);
 
     Html(shell(
@@ -1005,16 +1040,24 @@ async fn conversation(
                         }
                     }
                     div class="thread" id="thread" data-bot=(bot) data-turn=(active.as_ref().map(|t| t.id.clone()).unwrap_or_default()) {
-                        @if page.older_before.is_some() {
+                        @if older_before.is_some() {
                             div class="older" {
-                                a href={ "/app/bots/" (bot) "?before=" (page.older_before.unwrap()) } { "Older messages" }
+                                a href={ "/app/bots/" (bot) "?before=" (older_before.unwrap()) } { "Older messages" }
                             }
                         }
-                        @if page.items.is_empty() {
+                        // A row with no words yet is an answer still being written (its id is known
+                        // before its text is): the live stream draws it, the transcript does not.
+                        @if shown.is_empty() {
                             div class="empty" { p { "No messages yet. Say something." } }
                         }
-                        @for message in &page.items {
-                            (message_markup(&bot, message))
+                        @for row in shown.iter().copied() {
+                            (message_markup(
+                                &bot,
+                                &row.role,
+                                &row.content,
+                                row.timestamp,
+                                labels.get(&row.id).map(Vec::as_slice).unwrap_or(&[]),
+                            ))
                         }
                         @if active.is_some() {
                             div class="msg assistant stream" id="stream" {
@@ -1063,16 +1106,16 @@ struct PageUsage {
 /// A conversation with no turn yet reads `0/<window>`: the numerator is a measured zero, the
 /// denominator is still a fact about the model.
 fn usage_for_page(web: &Web, bot: &str, conversation_id: &str) -> PageUsage {
-    let conversation = if conversation_id.starts_with("web-") {
-        web.app.store.usage_for_conversation(conversation_id)
+    // A conversation the harness turn pipeline owns: its id is the one the transcript records and the
+    // one this page's own turns record against, so both halves of the number come from one ledger.
+    let by_conversation = web.app.store.usage_for_conversation(conversation_id);
+    let conversation = if by_conversation.turns > 0 {
+        by_conversation
     } else {
-        // A conversation the harness route owns: its id is the one the transcript records.
-        let by_conversation = web.app.store.usage_for_conversation(conversation_id);
-        if by_conversation.turns > 0 {
-            by_conversation
-        } else {
-            web.app.store.usage_for_bot(bot)
-        }
+        // Nothing recorded against the current conversation yet (a reset, or a host that has never run
+        // a turn for this bot): the bot's own total is a measured fact and a better zero than an
+        // invented one.
+        web.app.store.usage_for_bot(bot)
     };
     let last = web
         .app
@@ -1231,33 +1274,36 @@ fn composer_markup(
     }
 }
 
-fn message_markup(bot: &str, message: &Message) -> Markup {
+/// One message, as the page draws it. The arguments are the transcript row's own fields plus the
+/// attachment labels this browser recorded for it: `harness_messages` is the words that were said, and
+/// a chip is a browser-side note about a file, never part of what the bot was told.
+fn message_markup(bot: &str, role: &str, text: &str, at: f64, attachments: &[String]) -> Markup {
     // A failed turn is the run failing, not the bot talking. It gets a rule and a fold, never a
     // bubble: a reader must be able to tell "the bot said this" from "the turn stopped".
-    if message.role == "error" {
+    if role == "error" {
         return html! {
             div class="failure" role="alert" {
                 div class="failure-head" {
                     span class="failure-label" { "Turn failed" }
-                    (stamp_markup(message.at))
+                    (stamp_markup(at))
                 }
                 details {
                     summary { "details" }
-                    pre class="mono" { (message.text) }
+                    pre class="mono" { (text) }
                 }
             }
         };
     }
-    let who = if message.role == "user" { "you" } else { bot };
+    let who = if role == "user" { "you" } else { bot };
     // A reply that carries block cards loses their directive lines and gains an empty slot for each:
     // `blocks.js` fetches the validated card from the host and draws it. An approval or task card is
     // a different surface (`/app/cards`), so its marker stays in the prose exactly as it always was.
-    let scan = scan_blocks(&message.text);
+    let scan = scan_blocks(text);
     html! {
-        div class={ "msg " (message.role) } {
+        div class={ "msg " (role) } {
             div class="who" {
                 span { (who) }
-                (stamp_markup(message.at))
+                (stamp_markup(at))
             }
             div class="bubble" { (scan.prose) }
             @for id in &scan.cards {
@@ -1267,9 +1313,9 @@ fn message_markup(bot: &str, message: &Message) -> Markup {
                     p class="meta" { "Drawing the card…" }
                 }
             }
-            @if !message.attachments.is_empty() {
+            @if !attachments.is_empty() {
                 div class="chips" {
-                    @for name in &message.attachments { span class="meta" { "📎 " (name) } }
+                    @for name in attachments { span class="meta" { "📎 " (name) } }
                 }
             }
         }
@@ -1436,8 +1482,9 @@ async fn send(
         return problem(&format!("A message is at most {MAX_MESSAGE_CHARS} characters."));
     }
 
-    // Attachments are named, not inlined: the transcript keeps the label and the shelf keeps the
-    // bytes. Passing them to the harness as content blocks is a documented gap, not a silent one.
+    // Attachments are named, not inlined: the label is recorded beside the transcript row this send
+    // writes, and the shelf keeps the bytes. Passing them to the harness as content blocks is a
+    // documented gap, not a silent one.
     let shelves: Vec<store::Attachment> = web.shelf.list(&bot);
     let attached: Vec<String> = shelves
         .iter()
@@ -1445,11 +1492,10 @@ async fn send(
         .map(|a| a.name.clone())
         .collect();
 
-    match web.turns.start(&bot, &text) {
-        Ok(turn) => {
-            let _ = web.transcript.append(&bot, "user", &text, Some(&turn.id), attached);
-            Redirect::to(&format!("/app/bots/{bot}?turn={}", turn.id)).into_response()
-        }
+    // One write, one history: the turn registry writes the owner's row and opens the answer's row in
+    // the harness transcript — the rows the Mac app and the phone read — before it spawns the child.
+    match web.turns.start(&bot, &text, &attached) {
+        Ok(turn) => Redirect::to(&format!("/app/bots/{bot}?turn={}", turn.id)).into_response(),
         Err(message) => problem(&message),
     }
 }

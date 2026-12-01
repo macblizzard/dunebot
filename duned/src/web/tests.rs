@@ -60,6 +60,14 @@ fn seed_bot(home: &FsPath, bot: &str, binding: &str) {
     std::fs::write(dir.join("binding.json"), binding).expect("binding");
 }
 
+/// One row of the transcript every client reads, written through the store's **one** message writer —
+/// the same call `harness_turn::drive_turn` makes for a turn. A test that seeds through anything else
+/// would be testing a transcript nobody has.
+fn seed_row(app: &AppState, bot: &str, role: &str, text: &str) -> i64 {
+    let conversation = app.store.conversation_ensure(bot);
+    app.store.append_harness_message_to(bot, &conversation.id, &conversation.id, "seeded", role, text)
+}
+
 /// A browser: a cookie string and an HTTP client. Deliberately not a cookie jar — the test asserts
 /// on the `Set-Cookie` header exactly as a browser would read it.
 struct Browser {
@@ -329,9 +337,10 @@ async fn every_page_renders_for_a_signed_in_browser_and_reaches_no_other_host() 
     seed_bot(&dir, "aria", r#"{"harness":"opencode","model":"test/model"}"#);
     let csrf = browser.sign_in(&app).await;
 
-    // A transcript and a shelf row, written through the store the pages read.
-    web.transcript.append("aria", "user", "hello there", None, vec![]).expect("append");
-    web.transcript.append("aria", "assistant", "hi. what do you need?", None, vec![]).expect("append");
+    // A transcript and a shelf row, written through the store the pages read. The transcript is the
+    // daemon's `harness_messages` — the same rows `GET /v1/bots/{bot}/messages` pages for the apps.
+    seed_row(&app, "aria", "user", "hello there");
+    seed_row(&app, "aria", "assistant", "hi. what do you need?");
     let shelf = web.shelf.add("aria", "note.txt", "text/plain", b"notes").expect("shelf");
 
     let bots = browser.get("/app/bots").send().await.expect("bots");
@@ -389,11 +398,11 @@ async fn every_page_renders_for_a_signed_in_browser_and_reaches_no_other_host() 
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_conversation_pages_backwards() {
-    let (mut browser, web, app, dir) = boot("pages-of-chat").await;
+    let (mut browser, _web, app, dir) = boot("pages-of-chat").await;
     seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
     browser.sign_in(&app).await;
     for i in 1..=(store::PAGE + 12) {
-        web.transcript.append("aria", "user", &format!("message {i}"), None, vec![]).expect("append");
+        seed_row(&app, "aria", "user", &format!("message {i}"));
     }
     let newest = browser.get("/app/bots/aria").send().await.expect("page").text().await.expect("body");
     assert!(newest.contains(&format!("message {}", store::PAGE + 12)));
@@ -412,9 +421,108 @@ async fn the_conversation_pages_backwards() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// The page draws the rows `GET /v1/bots/{bot}/messages` serves — the harness reader
+/// (`Store::harness_page`), not a log of its own. The proof is a row written by the store's one message
+/// writer, the same call a turn makes: it appears on the page with its own role and words, in the
+/// reader's order, and the page names no conversation file.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_conversation_page_draws_the_rows_the_app_route_serves() {
+    let (mut browser, _web, app, dir) = boot("one-history").await;
+    seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
+    browser.sign_in(&app).await;
+    seed_row(&app, "aria", "user", "from the phone");
+    seed_row(&app, "aria", "assistant", "the answer the phone saw");
+
+    let body = browser
+        .get("/app/bots/aria")
+        .send()
+        .await
+        .expect("page")
+        .text()
+        .await
+        .expect("body");
+
+    // The reader, and the page, hold the same rows in the same order — not "some rows".
+    let rows = app.store.harness_page("aria", None, 50);
+    assert_eq!(
+        rows.iter().map(|row| row.content.as_str()).collect::<Vec<_>>(),
+        ["from the phone", "the answer the phone saw"]
+    );
+    let mut seen = 0;
+    for row in &rows {
+        let found = body[seen..]
+            .find(&row.content)
+            .unwrap_or_else(|| panic!("the page is missing {:?}: {body}", row.content));
+        seen += found;
+    }
+    assert!(body.contains("class=\"msg user\""), "the owner's row keeps its role: {body}");
+    assert!(body.contains("class=\"msg assistant\""), "the answer's row keeps its role");
+    assert!(
+        !body.contains("web/conversations"),
+        "the page must not name a conversation file of its own"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A conversation the browser had before Phase 0 is imported on the first page render, once, into the
+/// transcript both screens read — and the file it came from is moved aside rather than deleted.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_legacy_log_is_imported_once_and_then_shown_on_both_screens() {
+    let (mut browser, _web, app, dir) = boot("legacy-import").await;
+    seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
+    browser.sign_in(&app).await;
+
+    let legacy = store::Legacy::in_home(&dir);
+    std::fs::create_dir_all(dir.join("web/conversations")).expect("dir");
+    std::fs::write(
+        legacy.path("aria"),
+        "{\"seq\":1,\"role\":\"user\",\"text\":\"hello from the browser\",\"at\":1700000000.0}\n\
+         {\"seq\":2,\"role\":\"assistant\",\"text\":\"an old answer\",\"at\":1700000001.0}\n",
+    )
+    .expect("legacy log");
+
+    let first = browser
+        .get("/app/bots/aria")
+        .send()
+        .await
+        .expect("page")
+        .text()
+        .await
+        .expect("body");
+    assert!(first.contains("hello from the browser"), "the imported ask is on the page");
+    assert!(first.contains("an old answer"), "so is the imported answer");
+
+    // Imported, not read: the harness reader — the one `GET /v1/bots/{bot}/messages` calls — has them
+    // now, with the roles they were written with.
+    let rows = app.store.harness_page("aria", None, 50);
+    assert_eq!(
+        rows.iter().map(|row| (row.role.as_str(), row.content.as_str())).collect::<Vec<_>>(),
+        [("user", "hello from the browser"), ("assistant", "an old answer")]
+    );
+    assert!(!legacy.path("aria").exists(), "the imported log is gone from its old name");
+    assert!(legacy.imported_path("aria").is_file(), "…and kept, not deleted");
+
+    // A re-run is not a second import: the transcript is still two rows, drawn once each.
+    let second = browser
+        .get("/app/bots/aria")
+        .send()
+        .await
+        .expect("page")
+        .text()
+        .await
+        .expect("body");
+    assert_eq!(app.store.harness_page("aria", None, 50).len(), 2, "a re-run duplicated rows");
+    assert_eq!(
+        second.matches("hello from the browser").count(),
+        1,
+        "the imported message is drawn once"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn every_state_changing_form_refuses_a_missing_or_wrong_csrf_token() {
-    let (mut browser, web, app, dir) = boot("csrf").await;
+    let (mut browser, _web, app, dir) = boot("csrf").await;
     seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
     browser.sign_in(&app).await;
 
@@ -435,7 +543,10 @@ async fn every_state_changing_form_refuses_a_missing_or_wrong_csrf_token() {
         };
         assert_eq!(wrong.status(), reqwest::StatusCode::FORBIDDEN, "{path} with a wrong _csrf");
     }
-    assert!(web.transcript.read("aria").is_empty(), "a refused form wrote nothing");
+    assert!(
+        app.store.harness_page("aria", None, 50).is_empty(),
+        "a refused form wrote nothing"
+    );
     std::fs::remove_dir_all(&dir).ok();
 }
 
@@ -692,17 +803,15 @@ async fn the_two_destinations_are_tabs_and_the_current_one_is_marked() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
-/// A failed turn is drawn as a failure row with its detail folded away, never as a message.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_failed_turn_is_a_failure_row_and_not_a_bubble() {
-    let (mut browser, web, app, dir) = boot("failure-row").await;
-    seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
-    browser.sign_in(&app).await;
-    web.transcript
-        .append("aria", "error", "the harness exited with status 3", None, vec![])
-        .expect("append");
-
-    let body = browser.get("/app/bots/aria").send().await.expect("page").text().await.expect("body");
+/// A row with role `error` is drawn as a failure row with its detail folded away, never as a message.
+///
+/// The id is a legacy one: an imported log may carry a failed turn from before Phase 0, and it must
+/// still read as a failure. The turn path itself writes no `error` row — a failure is the `error`
+/// event, and the transcript holds the words that were said.
+#[test]
+fn a_failed_turn_is_a_failure_row_and_not_a_bubble() {
+    let body = message_markup("aria", "error", "the harness exited with status 3", store::now(), &[])
+        .into_string();
     assert!(body.contains("class=\"failure\""), "an error gets its own class: {body}");
     assert!(body.contains("role=\"alert\""), "a failure announces itself");
     assert!(body.contains("Turn failed"), "the row says what happened");
@@ -710,8 +819,6 @@ async fn a_failed_turn_is_a_failure_row_and_not_a_bubble() {
     assert!(body.contains("<summary>details</summary>"));
     assert!(body.contains("the harness exited with status 3"), "the detail is kept, just folded");
     assert!(!body.contains("class=\"msg error\""), "a failure must not be styled as a message");
-    no_duplicate_attributes("/app/bots/aria", &body);
-    std::fs::remove_dir_all(&dir).ok();
 }
 
 /// Every timestamp carries the stored value, so the browser can show local time and nothing the
@@ -721,10 +828,12 @@ async fn every_timestamp_carries_its_stored_value_for_the_browser_to_localise() 
     let (mut browser, web, app, dir) = boot("stamps").await;
     seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
     browser.sign_in(&app).await;
-    let message = web.transcript.append("aria", "user", "hello there", None, vec![]).expect("append");
+    seed_row(&app, "aria", "user", "hello there");
     web.shelf.add("aria", "note.txt", "text/plain", b"notes").expect("shelf");
 
-    let epoch = message.at.floor() as i64;
+    // The stamp the page prints is the row's own: read the row back the way the page does.
+    let row = app.store.harness_page("aria", None, 1).remove(0);
+    let epoch = row.timestamp.floor() as i64;
     let body = browser.get("/app/bots/aria").send().await.expect("page").text().await.expect("body");
     assert!(body.contains("<time class=\"stamp\""), "a stamp is a machine-readable time element");
     assert!(body.contains(&format!("data-at=\"{epoch}\"")), "the stored epoch is on the element");
@@ -1513,18 +1622,15 @@ async fn a_card_is_not_readable_without_a_session() {
 /// The conversation page carries the renderer, and a reply with a marker leaves a slot for it.
 #[tokio::test]
 async fn the_conversation_page_carries_the_renderer_and_a_slot() {
-    let (mut browser, web, app, dir) = boot("blocks-page").await;
+    let (mut browser, _web, app, dir) = boot("blocks-page").await;
     seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
     browser.sign_in(&app).await;
-    web.transcript
-        .append(
-            "aria",
-            "assistant",
-            "November, at a glance.\n\n::card{id=\"nov-spend\" kind=\"blocks\" file=\"cards/nov-spend.json\"}",
-            None,
-            Vec::new(),
-        )
-        .expect("transcript");
+    seed_row(
+        &app,
+        "aria",
+        "assistant",
+        "November, at a glance.\n\n::card{id=\"nov-spend\" kind=\"blocks\" file=\"cards/nov-spend.json\"}",
+    );
     let page = browser
         .get("/app/bots/aria")
         .send()

@@ -8,6 +8,14 @@
 //! that connects a moment after the send — or reloads halfway through — still sees the whole turn
 //! from its start.
 //!
+//! **The words go into the harness transcript, not into a file of this app's own.** `start` writes the
+//! owner's row and opens the answer's row through `Store` — the same `harness_messages` rows
+//! `GET /v1/bots/{bot}/messages` serves the Mac and iOS apps — before the child is spawned, so a
+//! message sent in a browser is already a message the apps can page. The turn finishes that row with
+//! the words it produced, or removes it when the turn said nothing at all. A failed turn stays a
+//! **live event** (`error`), exactly as on the apps' path, which writes no row for a turn that did not
+//! speak: an imported `error` row from the old browser log still draws as a failure rule.
+//!
 //! One turn per bot at a time. Two prompts racing into one harness child is not a queue the child
 //! understands; it is two interleaved sessions in one process. `POST /send` answers 409 while a turn
 //! is live, which is a sentence the owner can act on.
@@ -22,8 +30,6 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::sync::broadcast;
-
-use super::store::Transcript;
 
 /// How many events one turn keeps for a late subscriber. A turn that emits more than this has its
 /// oldest events dropped; the stream then starts at whatever is retained. Small enough that a hundred
@@ -335,7 +341,18 @@ impl Registry {
     }
 
     /// Start a turn. Refused with a sentence while the bot is already mid-turn.
-    pub fn start(self: &Arc<Self>, bot: &str, prompt: &str) -> Result<Arc<Turn>, String> {
+    ///
+    /// The owner's row and the answer's row are written **here**, before the child is spawned and
+    /// before this call returns, so the redirect that follows this send renders the message it just
+    /// accepted — and so does every other client of the same bot. `attached` names the shelf files the
+    /// composer had ticked; they are recorded beside the new row id, which is the one thing about an
+    /// attachment the shared transcript has no column for.
+    pub fn start(
+        self: &Arc<Self>,
+        bot: &str,
+        prompt: &str,
+        attached: &[String],
+    ) -> Result<Arc<Turn>, String> {
         {
             let active = self.active.lock().unwrap();
             if let Some(id) = active.get(bot) {
@@ -348,6 +365,31 @@ impl Registry {
         }
 
         let id = crate::auth::random_token(12);
+        // The conversation the bot is having now: the transcript id the apps see, fixed here so a
+        // reset or an archive mid-turn cannot move the rows this turn is about to open.
+        let conversation = self.app.store.conversation_ensure(bot).id;
+        let user_row = self.app.store.append_harness_message_to(
+            bot,
+            &conversation,
+            &conversation,
+            &id,
+            "user",
+            prompt,
+        );
+        // Opened empty so its id is known while the words are still streaming, exactly as the app's
+        // turn pipeline does: the turn finishes it, and a turn that says nothing removes it.
+        let answer_row = self.app.store.append_harness_message_to(
+            bot,
+            &conversation,
+            &conversation,
+            &id,
+            "assistant",
+            "",
+        );
+        if !attached.is_empty() {
+            super::store::Shelf::in_home(&self.home).mark(bot, user_row, attached);
+        }
+
         let turn = Arc::new(Turn::new(id.clone(), bot.to_string()));
         // Wired before the turn is spawned, so the harness's first request cannot race the sink.
         attach_owner_ui(&turn);
@@ -377,18 +419,24 @@ impl Registry {
         let bot_for_task = bot.to_string();
         let prompt = prompt.to_string();
         tokio::spawn(async move {
-            run(registry, turn_for_task, bot_for_task, prompt).await;
+            run(registry, turn_for_task, bot_for_task, prompt, conversation, answer_row).await;
         });
         Ok(turn)
     }
 }
 
-async fn run(registry: Arc<Registry>, turn: Arc<Turn>, bot: String, prompt: String) {
-    let transcript = Transcript::in_home(&registry.home);
+async fn run(
+    registry: Arc<Registry>,
+    turn: Arc<Turn>,
+    bot: String,
+    prompt: String,
+    conversation: String,
+    answer_row: i64,
+) {
     let bound = match binding::load(&registry.home, &bot) {
         Ok(bound) => bound,
         Err(error) => {
-            finish_with_error(&turn, &transcript, &bot, error.message);
+            finish_with_error(&turn, &registry, &bot, answer_row, "", error.message);
             return;
         }
     };
@@ -443,19 +491,16 @@ async fn run(registry: Arc<Registry>, turn: Arc<Turn>, bot: String, prompt: Stri
                 let state = turn.state.lock().unwrap();
                 state.assistant.clone()
             };
-            if !text.trim().is_empty() {
-                if let Err(e) = transcript.append(&bot, "assistant", &text, Some(&turn.id), Vec::new()) {
-                    eprintln!("web: could not record the answer for {bot}: {e}");
-                }
-            }
+            finish_answer(&registry, &bot, answer_row, &text);
             {
                 let mut state = turn.state.lock().unwrap();
                 state.done = true;
                 state.stop_reason = Some(outcome.stop_reason.clone());
             }
-            // What the turn cost, when the driver said: recorded once (the page's reload reads the
-            // same row), and on the terminal frame so the counter moves without waiting for it.
-            let conversation = format!("web-{bot}");
+            // What the turn cost, when the driver said: recorded once against the conversation the
+            // turn spoke in — the id `GET /v1/bots/{bot}/messages` reports as `session_id`, so the
+            // page's counter and an app's counter read one row — and on the terminal frame so the
+            // counter moves without waiting for it.
             let usage = match outcome.usage {
                 Some(usage) => {
                     registry.app.store.record_turn_usage(
@@ -515,10 +560,7 @@ async fn run(registry: Arc<Registry>, turn: Arc<Turn>, bot: String, prompt: Stri
             };
             // Whatever the agent did say before it failed is kept: a partial answer is still the
             // answer, and throwing it away would hide where the turn actually stopped.
-            if !text.trim().is_empty() {
-                let _ = transcript.append(&bot, "assistant", &text, Some(&turn.id), Vec::new());
-            }
-            finish_with_error(&turn, &transcript, &bot, error.message);
+            finish_with_error(&turn, &registry, &bot, answer_row, &text, error.message);
         }
     }
     let mut active = registry.active.lock().unwrap();
@@ -527,13 +569,35 @@ async fn run(registry: Arc<Registry>, turn: Arc<Turn>, bot: String, prompt: Stri
     }
 }
 
-fn finish_with_error(turn: &Arc<Turn>, transcript: &Transcript, bot: &str, message: String) {
+/// The answer's row, finished or removed. An assistant row is opened empty when the turn starts so
+/// its id rides every delta; a turn that said nothing — a cancel before the first word, a dead child —
+/// must not leave a blank bubble in the transcript every client then reads.
+fn finish_answer(registry: &Registry, bot: &str, row: i64, text: &str) {
+    if text.trim().is_empty() {
+        registry.app.store.remove_harness_message(bot, row);
+    } else {
+        registry.app.store.finish_harness_message(bot, row, text);
+    }
+}
+
+/// The turn failed. The owner's row is in the transcript already — the ask is a real message even when
+/// nothing answered it — and the answer's row keeps whatever it managed to say. The failure itself is
+/// the `error` event, not a row: `harness_messages` holds the words that were said, and the apps' turn
+/// path writes no row for a turn that did not speak either.
+fn finish_with_error(
+    turn: &Arc<Turn>,
+    registry: &Registry,
+    bot: &str,
+    answer_row: i64,
+    said: &str,
+    message: String,
+) {
+    finish_answer(registry, bot, answer_row, said);
     {
         let mut state = turn.state.lock().unwrap();
         state.done = true;
         state.error = Some(message.clone());
     }
-    let _ = transcript.append(bot, "error", &message, Some(&turn.id), Vec::new());
     turn.publish(json!({"type": "error", "turn": turn.id, "message": message}));
     turn.finished.store(true, Ordering::SeqCst);
 }

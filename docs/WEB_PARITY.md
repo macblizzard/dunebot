@@ -1,20 +1,20 @@
 # Web parity: same conversations, same face
 
 The web app (`duned`'s `/app`) was built as a second client with its own design language and — more
-importantly — **its own conversation log**. Two screenshots of the same bot at the same moment show
+importantly — **its own conversation log**. Two screenshots of the same bot at the same moment showed
 two different chats, and the layout, colours, composer and message rendering all differ from the Mac
 app. This is the plan to close both, in the order that matters.
 
-## Why the conversations differ (a correctness bug, not a design choice)
+## Why the conversations differed (a correctness bug, not a design choice)
 
 * The native apps read the host's harness transcript: `GET /v1/bots/{bot}/messages`, the same rows
   the app streams and the same ones a turn writes.
-* The web app reads `$DUNE_HOME/web/conversations/<bot>.jsonl` — a file only it writes. A message
-  sent in the browser is invisible to the Mac app and to the phone, and the reverse.
+* The web app used to read `$DUNE_HOME/web/conversations/<bot>.jsonl` — a file only it wrote. A
+  message sent in the browser was invisible to the Mac app and to the phone, and the reverse.
 
-`duned/src/web/store.rs` documents this as a known gap ("two different conversations until the
-harness path grows a shared session store"). It is the first thing to fix: **a client that disagrees
-about the conversation is not a client**, whatever it looks like.
+**Phase 0 fixed that**, and the paragraph that used to sit here as a known gap is gone with it: the
+page now reads and writes `harness_messages` through the same reader and the same writer a turn uses,
+so one bot has one conversation. What follows describes what shipped.
 
 ## Why it looks different
 
@@ -26,19 +26,37 @@ message collapse, and a different brand header.
 
 ## The plan
 
-### Phase 0 — one conversation (correctness, ships first)
+### Phase 0 — one conversation (correctness, ships first) — **done**
 
-1. The web conversation page and its actions read and write the **harness transcript**
-   (`/v1/bots/{bot}/messages`, the events stream, and the same send/steer routes the apps use).
-2. `web/store.rs` stops being a transcript: it keeps only what is genuinely the browser's — the
-   attachment manifest for a pending message — and its `Transcript` type is deleted or reduced to
-   that.
-3. One-time migration: if `web/conversations/<bot>.jsonl` has rows, import them as transcript rows
-   on first boot so history is not lost, then rename the file `.imported`.
-4. Acceptance: send from the browser → the row appears in the Mac app and on the phone; send from the
-   Mac app → it appears in the browser after a reload; both show identical history for the same bot.
-   A Rust test asserts the web page's rows come from the harness reader, and a guard fails if
-   `web/store.rs` grows a second message writer again.
+What shipped, and what a reader can check:
+
+1. **One reader.** The conversation page (`conversation()` in `duned/src/web/mod.rs`) pages
+   `Store::harness_page` — the reader `GET /v1/bots/{bot}/messages` calls — and `?before=<id>` carries
+   the transcript's own id, the same `cursor` that route returns. The page's event stream is still
+   per-turn SSE; the *record* it describes is the transcript.
+2. **One writer.** `web::turn::Registry::start` writes the owner's row and opens the answer's row with
+   `Store::append_harness_message_to` before it spawns the child, and finishes that row with
+   `finish_harness_message` (or removes it when the turn said nothing). So a message sent in a browser
+   is a message the Mac app and the phone can page, and a failure stays the `error` event it is on the
+   apps' path rather than a row in the transcript.
+3. **`web/store.rs` keeps no messages.** `Message`, `Page` and the `Transcript` type are gone; what is
+   left is the attachment shelf, the `marks.jsonl` labels a browser-sent message carried, and a reader
+   for the legacy log. The guard `no_message_writer_lives_here` reads this file's own source and fails
+   if a message writer reappears.
+4. **One-time import.** `web::migrate::import_once` runs on the first render of a bot's page: every
+   row of `web/conversations/<bot>.jsonl` becomes a transcript row, in the browser's own order and with
+   the role it was written with, through the turn writer. The file is renamed `<bot>.jsonl.imported`
+   **before** the first row is written, which is what makes a re-run import nothing; an empty,
+   unreadable or absent file imports nothing and logs one line. A `Stalled` rename writes nothing at
+   all — a duplicated transcript is worse than a file still waiting.
+5. **Acceptance.** `the_conversation_page_draws_the_rows_the_app_route_serves` (the page's rows are
+   the harness reader's rows, in order) and `a_legacy_log_is_imported_once_and_then_shown_on_both_screens`
+   (import once, show once, `.jsonl` gone, `.imported` kept) in `duned/src/web/tests.rs`;
+   `Tests/test_web_one_conversation.py` pins the doc sentence, the reader, the writer, and the absence
+   of a second message store.
+
+Everything below Phase 0 is unchanged by it: the same history is what makes the visual comparison
+meaningful.
 
 ### Phase 1 — one set of tokens
 

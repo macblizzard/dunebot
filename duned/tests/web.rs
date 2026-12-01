@@ -391,6 +391,30 @@ async fn a_full_turn_streams_asks_for_approval_and_lands_in_the_conversation() {
     assert!(after.contains("fake: starting: be brief"), "so is the answer");
     assert!(after.contains("turn=") || after.contains("data-turn"), "the page knows the turn");
 
+    // …and the page and the apps are reading the same rows: the table behind
+    // `GET /v1/bots/{bot}/messages` holds what the browser just said and what the harness answered,
+    // under the turn the page was told about. This is the whole point of Phase 0 — not "the page
+    // shows it", but "the page shows what the app route serves".
+    let db = rusqlite::Connection::open(home.join("bridge.db")).expect("bridge.db");
+    db.busy_timeout(Duration::from_secs(5)).expect("busy timeout");
+    let mut statement = db
+        .prepare("SELECT role, content, turn_id FROM harness_messages WHERE bot = 'aria' ORDER BY id")
+        .expect("statement");
+    let rows: Vec<(String, String, String)> = statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .expect("query")
+        .filter_map(Result::ok)
+        .collect();
+    assert_eq!(rows.len(), 2, "one ask and one answer in the shared transcript: {rows:?}");
+    assert_eq!(rows[0].0, "user", "{rows:?}");
+    assert_eq!(rows[0].1, "be brief", "{rows:?}");
+    assert_eq!(rows[1].0, "assistant", "{rows:?}");
+    assert!(rows[1].1.contains("fake: starting: be brief"), "{rows:?}");
+    assert!(
+        rows.iter().all(|row| row.2 == turn),
+        "both rows carry the turn the page streamed: {rows:?}"
+    );
+
     // 7. A second send while the turn is live is refused, not queued into the same child.
     let second = http
         .post(format!("{}/app/bots/aria/send", server.base))
