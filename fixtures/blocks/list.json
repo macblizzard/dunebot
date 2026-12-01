@@ -1,0 +1,23 @@
+{
+  "kind": "blocks",
+  "blocks": [
+    {
+      "type": "list",
+      "title": "Cafés nearby",
+      "ranked": true,
+      "items": [
+        {
+          "title": "Third Wave",
+          "subtitle": "80 Feet Road",
+          "value": "4.5★"
+        },
+        {
+          "title": "Dyu Art Café",
+          "subtitle": "Garden seats",
+          "value": "4.4★",
+          "run": "Show Dyu Art Café on the map"
+        }
+      ]
+    }
+  ]
+}

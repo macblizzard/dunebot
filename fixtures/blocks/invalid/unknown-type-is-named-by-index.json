@@ -1,0 +1,20 @@
+{
+  "kind": "blocks",
+  "blocks": [
+    {
+      "type": "heading",
+      "text": "one"
+    },
+    {
+      "type": "heading",
+      "text": "two"
+    },
+    {
+      "type": "heading",
+      "text": "three"
+    },
+    {
+      "type": "chartt"
+    }
+  ]
+}

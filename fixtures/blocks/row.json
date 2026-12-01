@@ -1,0 +1,22 @@
+{
+  "kind": "blocks",
+  "blocks": [
+    {
+      "type": "row",
+      "children": [
+        {
+          "type": "stat",
+          "label": "Spent",
+          "value": 18400,
+          "unit": "₹"
+        },
+        {
+          "type": "stat",
+          "label": "Budget",
+          "value": 22000,
+          "unit": "₹"
+        }
+      ]
+    }
+  ]
+}

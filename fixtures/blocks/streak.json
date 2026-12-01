@@ -1,0 +1,23 @@
+{
+  "kind": "blocks",
+  "blocks": [
+    {
+      "type": "streak",
+      "count": 2,
+      "days": [
+        {
+          "label": "Mon",
+          "done": true
+        },
+        {
+          "label": "Tue",
+          "done": true
+        },
+        {
+          "label": "Wed",
+          "today": true
+        }
+      ]
+    }
+  ]
+}

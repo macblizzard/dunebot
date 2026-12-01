@@ -93,6 +93,10 @@ pub enum CardError {
     /// the field: a bot that wrote a 400-character title has to be told *which* field to fix, not
     /// only that the document is refused.
     BadField(String),
+    /// A `blocks` card that broke the block schema. Separate from [`CardError::BadField`] because
+    /// its sentence is already the whole message — `block 3 has no type this host draws (…)` — and
+    /// deserves no prefix it would have to be read past.
+    BadBlock(String),
     Missing,
 }
 
@@ -104,24 +108,56 @@ impl CardError {
             CardError::TooLarge => "too_large",
             // A broken field and a broken document are the same class to a client: this card cannot
             // be drawn. The `detail` is what tells the two apart.
-            CardError::BadCard | CardError::BadField(_) => "bad_card",
+            CardError::BadCard | CardError::BadField(_) | CardError::BadBlock(_) => "bad_card",
             CardError::Missing => "no_such_card",
         }
     }
 
-    fn into_fail(self, detail: impl Into<String>) -> Fail {
-        let status = match self {
+    /// The status a refusal answers with. One mapping, read by the JSON route and by the page's
+    /// own card route, so a card cannot be `404` on the page and `422` on the phone.
+    pub(crate) fn status(&self) -> StatusCode {
+        match self {
             CardError::BadId => StatusCode::BAD_REQUEST,
             CardError::OutsideBase => StatusCode::FORBIDDEN,
             CardError::TooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-            CardError::BadCard | CardError::BadField(_) => StatusCode::UNPROCESSABLE_ENTITY,
+            CardError::BadCard | CardError::BadField(_) | CardError::BadBlock(_) => {
+                StatusCode::UNPROCESSABLE_ENTITY
+            }
             CardError::Missing => StatusCode::NOT_FOUND,
-        };
+        }
+    }
+
+    /// The error name a client branches on.
+    pub(crate) fn code_name(&self) -> &'static str {
+        self.code()
+    }
+
+    /// The sentence a person reads. The block sentence is already the whole message.
+    pub(crate) fn sentence(&self) -> String {
+        match self {
+            CardError::BadBlock(message) => message.clone(),
+            CardError::BadField(field) => format!("infographic card: {field}"),
+            CardError::BadId => "id must be 1-40 characters of [A-Za-z0-9_-]".to_string(),
+            CardError::OutsideBase => "card file resolves outside the cards directory".to_string(),
+            CardError::TooLarge => "card file is larger than 32 KB".to_string(),
+            CardError::BadCard => "card file is not a JSON object".to_string(),
+            CardError::Missing => "no card file for this message".to_string(),
+        }
+    }
+
+    fn into_fail(self, detail: impl Into<String>) -> Fail {
+        let status = self.status();
         (
             status,
             Json(json!({ "error": self.code(), "detail": detail.into() })),
         )
     }
+}
+
+/// The id grammar a card marker may carry, for a surface that has to decide whether a line *is* a
+/// card before it can fetch one.
+pub fn valid_card_id(id: &str) -> bool {
+    valid_id(id)
 }
 
 #[derive(Deserialize)]
@@ -290,7 +326,10 @@ fn read_card(base: &FsPath, id: &str) -> Result<(Value, String), CardError> {
     }
     // A kind that carries its own schema is checked before the read counts as a good one: an
     // invalid card must not be snapshotted, or it would keep drawing after the bot fixed the file.
-    validate_kind(&card).map_err(CardError::BadField)?;
+    validate_kind(&card).map_err(|message| match card.get("kind").and_then(Value::as_str) {
+        Some("blocks") => CardError::BadBlock(message),
+        _ => CardError::BadField(message),
+    })?;
     let mtime = meta
         .modified()
         .map(iso8601)
@@ -474,9 +513,1373 @@ fn url_too_long(value: Option<&Value>) -> bool {
         .unwrap_or(false)
 }
 
+// ---- the `blocks` kind -------------------------------------------------------------
+
+/// Every block type `docs/BLOCKS.md` defines, in the document's own order: containers, data
+/// blocks, the blocks that speak or act, then the atoms.
+///
+/// The list is also the refusal's own words. A bot that wrote `type: "chartt"` is told what this
+/// host *does* draw, by name, so the fix is a rename and not a guess.
+pub const BLOCK_TYPES: &[&str] = &[
+    // containers
+    "section",
+    "row",
+    "grid",
+    "columns",
+    "tabs",
+    "include",
+    // data
+    "chart",
+    "kpis",
+    "table",
+    "list",
+    "heatmap",
+    "progress",
+    "streak",
+    "timeline",
+    "flow",
+    "steps",
+    "layers",
+    "flip",
+    "checklist",
+    "form",
+    "calculator",
+    "simulate",
+    // blocks that speak, and blocks that act
+    "callout",
+    "actions",
+    "tiles",
+    "images",
+    "source",
+    // atoms
+    "heading",
+    "text",
+    "stat",
+    "divider",
+    "badge",
+    "link",
+    "button",
+    "image",
+    "bar",
+];
+
+/// 60 blocks is an answer drawn; more is a document the reply should have carried as a file.
+const MAX_BLOCKS: usize = 60;
+/// A container inside a container inside a container … is a page, not a card. Six is deeper than
+/// any fixture and shallow enough that the recursion cannot be the stack.
+const MAX_BLOCK_DEPTH: usize = 6;
+
+// The three character caps `docs/BLOCKS.md` states, plus the ones its per-type tables state.
+const MAX_TITLE: usize = 200;
+const MAX_LABEL: usize = 60;
+const MAX_BODY: usize = 2000;
+const MAX_TAB_LABEL: usize = 30;
+const MAX_FLIP_FRONT: usize = 120;
+const MAX_FLIP_BACK: usize = 240;
+
+/// Points in one series, and series in one chart. The document caps neither; an unbounded list is
+/// an unbounded page, so both are bounded here at the size a readable drawing can carry.
+const MAX_POINTS: usize = 60;
+const MAX_SERIES: usize = 8;
+
+const CHART_KINDS: &[&str] = &["line", "bar", "hbar", "donut", "pie", "stacked", "area", "combo"];
+const CHANGE_UNITS: &[&str] = &["%", "pt"];
+const HEATMAP_SCALES: &[&str] = &["diverging", "sequential"];
+const CALLOUT_TONES: &[&str] = &["info", "tip", "warn"];
+const BADGE_TONES: &[&str] = &["good", "warn"];
+const FLOW_DIRECTIONS: &[&str] = &["right", "down"];
+const FIELD_KINDS: &[&str] = &["select", "radio", "checkbox", "slider", "text"];
+const VIEW_KINDS: &[&str] = &["dots", "chart"];
+const LAYER_TONES: &[&str] = &["blue", "amber", "green", "violet", "accent", "grey"];
+
+/// The closed formula grammar, `(name, least args, most args)`. This is the *whole* surface: a
+/// formula that calls anything else is refused by name rather than evaluated to `undefined` by a
+/// page that had to guess.
+const FORMULA_FUNCTIONS: &[(&str, usize, usize)] = &[
+    ("min", 1, 8),
+    ("max", 1, 8),
+    ("round", 2, 2),
+    ("abs", 1, 1),
+    ("if", 3, 3),
+    ("emi", 3, 3),
+    ("sip", 3, 3),
+    ("pct", 2, 2),
+    ("prepay_years", 4, 4),
+    ("prepay_interest", 4, 4),
+    ("balance", 4, 4),
+    ("principal_paid", 4, 4),
+    ("interest_paid", 4, 4),
+    ("sip_value", 3, 3),
+];
+
+type Obj = serde_json::Map<String, Value>;
+
+/// What a bad value *is*, named the way a person would say it — never a dump of the value.
+fn shape(value: &Value) -> &'static str {
+    match value {
+        Value::Null => "nothing",
+        Value::Bool(_) => "true or false",
+        Value::Number(_) => "a number",
+        Value::String(_) => "a string",
+        Value::Array(_) => "a list",
+        Value::Object(_) => "an object",
+    }
+}
+
+/// `<b>`, `</div>`, `<img onerror=…>`, `javascript:` — a block's text is drawn as text on every
+/// surface, so text that *is* markup is refused where it arrives rather than defended against five
+/// times. `5 < 6` stays legal: an angle bracket that opens no tag is arithmetic.
+fn carries_markup(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    if lower.contains("<script") || lower.contains("<style") || lower.contains("javascript:") {
+        return true;
+    }
+    let bytes = text.as_bytes();
+    for (index, byte) in bytes.iter().enumerate() {
+        if *byte == b'<' {
+            if let Some(next) = bytes.get(index + 1) {
+                if next.is_ascii_alphabetic() || matches!(next, b'/' | b'!' | b'?') {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// One text field: bounded, no markup, and never silently truncated.
+fn text_at(
+    value: Option<&Value>,
+    path: &str,
+    cap: usize,
+    required: bool,
+) -> Result<Option<String>, String> {
+    match value {
+        None | Some(Value::Null) => {
+            if required {
+                Err(format!("{path} is missing"))
+            } else {
+                Ok(None)
+            }
+        }
+        Some(Value::String(raw)) => {
+            let text = raw.trim();
+            if carries_markup(text) {
+                return Err(format!("{path} carries HTML; a block's text is drawn as text"));
+            }
+            if text.chars().count() > cap {
+                return Err(format!(
+                    "{path} is {} characters; the most it may be is {cap}",
+                    text.chars().count()
+                ));
+            }
+            if required && text.is_empty() {
+                return Err(format!("{path} is empty; it needs 1-{cap} characters"));
+            }
+            Ok(Some(text.to_string()))
+        }
+        Some(other) => Err(format!("{path} must be a string, not {}", shape(other))),
+    }
+}
+
+fn req_text(map: &Obj, key: &str, path: &str, cap: usize) -> Result<String, String> {
+    text_at(map.get(key), path, cap, true).map(|text| text.unwrap_or_default())
+}
+
+fn opt_text(map: &Obj, key: &str, path: &str, cap: usize) -> Result<(), String> {
+    text_at(map.get(key), path, cap, false).map(|_| ())
+}
+
+/// A number a page will draw: finite, and never the string `"12"`.
+fn number_at(value: Option<&Value>, path: &str) -> Result<Option<f64>, String> {
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Number(number)) => match number.as_f64() {
+            Some(found) if found.is_finite() => Ok(Some(found)),
+            _ => Err(format!("{path} is not a finite number")),
+        },
+        Some(Value::String(_)) => Err(format!("{path} is a string where a number belongs")),
+        Some(other) => Err(format!("{path} must be a number, not {}", shape(other))),
+    }
+}
+
+fn req_number(map: &Obj, key: &str, path: &str) -> Result<f64, String> {
+    match number_at(map.get(key), path)? {
+        Some(found) => Ok(found),
+        None => Err(format!("{path} is missing")),
+    }
+}
+
+fn opt_number(map: &Obj, key: &str, path: &str) -> Result<(), String> {
+    number_at(map.get(key), path).map(|_| ())
+}
+
+fn flag_at(map: &Obj, key: &str, path: &str) -> Result<(), String> {
+    match map.get(key) {
+        None | Some(Value::Null) | Some(Value::Bool(_)) => Ok(()),
+        Some(other) => Err(format!(
+            "{path} must be true or false, not {}",
+            shape(other)
+        )),
+    }
+}
+
+/// A bounded list, refused by name when it is not one or is the wrong length.
+fn list_at<'a>(
+    map: &'a Obj,
+    key: &str,
+    path: &str,
+    min: usize,
+    max: usize,
+) -> Result<Option<&'a Vec<Value>>, String> {
+    match map.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Array(items)) => {
+            if items.len() < min || items.len() > max {
+                let allowed = if min == 0 {
+                    format!("at most {max}")
+                } else if min == max {
+                    format!("exactly {min}")
+                } else {
+                    format!("{min}-{max}")
+                };
+                return Err(format!(
+                    "{path} holds {} entries; it must hold {allowed}",
+                    items.len()
+                ));
+            }
+            Ok(Some(items))
+        }
+        Some(other) => Err(format!("{path} must be a list, not {}", shape(other))),
+    }
+}
+
+fn req_list<'a>(
+    map: &'a Obj,
+    key: &str,
+    path: &str,
+    min: usize,
+    max: usize,
+) -> Result<&'a Vec<Value>, String> {
+    list_at(map, key, path, min, max)?.ok_or_else(|| format!("{path} is missing"))
+}
+
+fn obj_at<'a>(map: &'a Obj, key: &str, path: &str) -> Result<Option<&'a Obj>, String> {
+    match map.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Object(inner)) => Ok(Some(inner)),
+        Some(other) => Err(format!("{path} must be an object, not {}", shape(other))),
+    }
+}
+
+fn req_obj<'a>(map: &'a Obj, key: &str, path: &str) -> Result<&'a Obj, String> {
+    obj_at(map, key, path)?.ok_or_else(|| format!("{path} is missing"))
+}
+
+/// An item of a list, which must be an object: `series[2]` is not a place a string can live.
+fn item<'a>(list: &'a [Value], index: usize, path: &str) -> Result<&'a Obj, String> {
+    match &list[index] {
+        Value::Object(inner) => Ok(inner),
+        other => Err(format!(
+            "{path}[{index}] must be an object, not {}",
+            shape(other)
+        )),
+    }
+}
+
+fn choice(
+    map: &Obj,
+    key: &str,
+    path: &str,
+    allowed: &[&str],
+    required: bool,
+) -> Result<(), String> {
+    match map.get(key) {
+        None | Some(Value::Null) => {
+            if required {
+                Err(format!(
+                    "{path} is missing; it must be one of {}",
+                    allowed.join(", ")
+                ))
+            } else {
+                Ok(())
+            }
+        }
+        Some(Value::String(found)) if allowed.contains(&found.as_str()) => Ok(()),
+        Some(Value::String(found)) => Err(format!(
+            "{path} is `{found}`; it must be one of {}",
+            allowed.join(", ")
+        )),
+        Some(other) => Err(format!(
+            "{path} must be one of {}, not {}",
+            allowed.join(", "),
+            shape(other)
+        )),
+    }
+}
+
+/// An `https://` address with an authority — the only kind of URL a block may name.
+fn https_at(map: &Obj, key: &str, path: &str) -> Result<(), String> {
+    match map.get(key) {
+        None | Some(Value::Null) => Ok(()),
+        Some(Value::String(url)) => {
+            let trimmed = url.trim();
+            if trimmed.chars().count() > MAX_CARD_URL {
+                return Err(format!("{path} is longer than {MAX_CARD_URL} characters"));
+            }
+            let secure = trimmed
+                .get(..8)
+                .map(|prefix| prefix.eq_ignore_ascii_case("https://"))
+                .unwrap_or(false);
+            if !secure || !is_http_url(trimmed) {
+                return Err(format!("{path} must be an https URL"));
+            }
+            Ok(())
+        }
+        Some(other) => Err(format!(
+            "{path} must be an https URL, not {}",
+            shape(other)
+        )),
+    }
+}
+
+/// What a reader reads in a cell: a short string or a number.
+fn cell_at(value: &Value, path: &str) -> Result<(), String> {
+    match value {
+        Value::Null => Ok(()),
+        Value::Number(number) => match number.as_f64() {
+            Some(found) if found.is_finite() => Ok(()),
+            _ => Err(format!("{path} is not a finite number")),
+        },
+        Value::String(_) => text_at(Some(value), path, MAX_TITLE, false).map(|_| ()),
+        other => Err(format!(
+            "{path} must be text or a number, not {}",
+            shape(other)
+        )),
+    }
+}
+
+/// A `stat` value, a `kpis` value, a `list` row's value.
+fn scalar_at(map: &Obj, key: &str, path: &str, cap: usize) -> Result<(), String> {
+    match map.get(key) {
+        None | Some(Value::Null) => Ok(()),
+        value => cell_at(value.unwrap(), path).or_else(|_| {
+            text_at(map.get(key), path, cap, false).map(|_| ())
+        }),
+    }
+}
+
+/// A list of bounded labels: `x`, `columns`, `rows`, `cols`, a flow's group nodes.
+fn labels_at(
+    map: &Obj,
+    key: &str,
+    path: &str,
+    cap: usize,
+    max: usize,
+) -> Result<(), String> {
+    let Some(items) = list_at(map, key, path, 0, max)? else {
+        return Ok(());
+    };
+    for (index, label) in items.iter().enumerate() {
+        match label {
+            Value::Number(number) => {
+                if !number.as_f64().map(f64::is_finite).unwrap_or(false) {
+                    return Err(format!("{path}[{index}] is not a finite number"));
+                }
+            }
+            Value::String(_) => {
+                text_at(Some(label), &format!("{path}[{index}]"), cap, false)?;
+            }
+            other => {
+                return Err(format!(
+                    "{path}[{index}] must be a label, not {}",
+                    shape(other)
+                ))
+            }
+        }
+    }
+    Ok(())
+}
+
+/// `validate_blocks` — every rule `docs/BLOCKS.md` states, one sentence per refusal. The sentence
+/// names the block by its zero-based index (`block 3 …`, the index `facts[2]` already uses) and
+/// then the field whose rule broke.
+pub fn validate_blocks(card: &Value) -> Result<(), String> {
+    let blocks = match card.get("blocks") {
+        Some(Value::Array(items)) => items,
+        Some(other) => {
+            return Err(format!(
+                "blocks must be a list of 1-{MAX_BLOCKS} block objects, not {}",
+                shape(other)
+            ))
+        }
+        None => return Err(format!("blocks must be a list of 1-{MAX_BLOCKS} block objects")),
+    };
+    if blocks.is_empty() || blocks.len() > MAX_BLOCKS {
+        return Err(format!(
+            "blocks holds {} entries; a card holds 1-{MAX_BLOCKS} blocks",
+            blocks.len()
+        ));
+    }
+    for (index, block) in blocks.iter().enumerate() {
+        check_block(block, &format!("block {index} "), 0, true)?;
+    }
+    Ok(())
+}
+
+/// One block, with the path that got here: `""` at the top, `children[1] ` inside a container.
+fn check_block(block: &Value, path: &str, depth: usize, top: bool) -> Result<(), String> {
+    if depth > MAX_BLOCK_DEPTH {
+        return Err(format!(
+            "{path}nests deeper than {MAX_BLOCK_DEPTH} containers, which is a page and not a card"
+        ));
+    }
+    let map = match block {
+        Value::Object(map) => map,
+        other => return Err(format!("{path}is not a block object but {}", shape(other))),
+    };
+    let kind = match map.get("type") {
+        Some(Value::String(found)) => found.as_str(),
+        Some(other) => return Err(format!("{path}`type` must be a string, not {}", shape(other))),
+        None => return Err(format!("{path}has no `type`")),
+    };
+    if !BLOCK_TYPES.contains(&kind) {
+        return Err(format!(
+            "{path}has no type this host draws ({})",
+            BLOCK_TYPES.join(", ")
+        ));
+    }
+    if kind == "tabs" && !top {
+        // `tabs` is top level only: a tab strip inside a row has nowhere to draw its labels, and
+        // the page's switch would move a control the reader did not press.
+        return Err(format!("{path}is a `tabs`, which is top level only"));
+    }
+    match kind {
+        "section" => {
+            opt_text(map, "title", &format!("{path}title"), MAX_TITLE)?;
+            flag_at(map, "collapsed", &format!("{path}collapsed"))?;
+            let children = req_list(map, "children", &format!("{path}children"), 0, 30)?;
+            for (index, child) in children.iter().enumerate() {
+                check_block(child, &format!("{path}children[{index}] "), depth + 1, false)?;
+            }
+        }
+        "row" => container(map, path, depth, 2, 3)?,
+        "grid" => container(map, path, depth, 2, 6)?,
+        "columns" => container(map, path, depth, 2, 3)?,
+        "tabs" => {
+            let tabs = req_list(map, "tabs", &format!("{path}tabs"), 2, 6)?;
+            for (index, _) in tabs.iter().enumerate() {
+                let inner = item(tabs, index, &format!("{path}tabs"))?;
+                let at = format!("{path}tabs[{index}]");
+                req_text(inner, "label", &format!("{at}.label"), MAX_TAB_LABEL)?;
+                let children = req_list(inner, "children", &format!("{at}.children"), 1, 30)?;
+                for (child_index, child) in children.iter().enumerate() {
+                    check_block(
+                        child,
+                        &format!("{at}.children[{child_index}] "),
+                        depth + 1,
+                        false,
+                    )?;
+                }
+            }
+        }
+        "include" => {
+            req_text(map, "id", &format!("{path}id"), MAX_LABEL)?;
+        }
+        "chart" => check_chart(map, path)?,
+        "kpis" => {
+            let items = req_list(map, "items", &format!("{path}items"), 2, 4)?;
+            for (index, _) in items.iter().enumerate() {
+                let inner = item(items, index, &format!("{path}items"))?;
+                let at = format!("{path}items[{index}]");
+                req_text(inner, "label", &format!("{at}.label"), MAX_LABEL)?;
+                scalar_at(inner, "value", &format!("{at}.value"), MAX_LABEL)?;
+                if inner.get("value").is_none() {
+                    return Err(format!("{at}.value is missing"));
+                }
+                opt_text(inner, "unit", &format!("{at}.unit"), MAX_LABEL)?;
+                opt_number(inner, "change", &format!("{at}.change"))?;
+                choice(
+                    inner,
+                    "change_unit",
+                    &format!("{at}.change_unit"),
+                    CHANGE_UNITS,
+                    false,
+                )?;
+                if let Some(trend) = list_at(inner, "trend", &format!("{at}.trend"), 0, MAX_POINTS)? {
+                    for (point, value) in trend.iter().enumerate() {
+                        number_at(Some(value), &format!("{at}.trend[{point}]"))?;
+                    }
+                }
+            }
+        }
+        "table" => check_table(map, path)?,
+        "list" => check_list(map, path)?,
+        "heatmap" => check_heatmap(map, path)?,
+        "progress" => {
+            opt_text(map, "title", &format!("{path}title"), MAX_TITLE)?;
+            req_number(map, "value", &format!("{path}value"))?;
+            let goal = req_number(map, "goal", &format!("{path}goal"))?;
+            if goal <= 0.0 {
+                return Err(format!(
+                    "{path}`goal` is {goal}; a goal is greater than zero"
+                ));
+            }
+            opt_text(map, "unit", &format!("{path}unit"), MAX_LABEL)?;
+            if let Some(steps) = list_at(map, "steps", &format!("{path}steps"), 0, 6)? {
+                for (index, _) in steps.iter().enumerate() {
+                    let inner = item(steps, index, &format!("{path}steps"))?;
+                    let at = format!("{path}steps[{index}]");
+                    req_text(inner, "label", &format!("{at}.label"), MAX_LABEL)?;
+                    req_number(inner, "at", &format!("{at}.at"))?;
+                }
+            }
+        }
+        "streak" => {
+            req_number(map, "count", &format!("{path}count"))?;
+            opt_text(map, "label", &format!("{path}label"), MAX_TITLE)?;
+            opt_text(map, "unit", &format!("{path}unit"), MAX_LABEL)?;
+            if let Some(days) = list_at(map, "days", &format!("{path}days"), 0, 7)? {
+                for (index, _) in days.iter().enumerate() {
+                    let inner = item(days, index, &format!("{path}days"))?;
+                    let at = format!("{path}days[{index}]");
+                    opt_text(inner, "label", &format!("{at}.label"), MAX_LABEL)?;
+                    opt_text(inner, "date", &format!("{at}.date"), MAX_LABEL)?;
+                    flag_at(inner, "done", &format!("{at}.done"))?;
+                    flag_at(inner, "today", &format!("{at}.today"))?;
+                }
+            }
+        }
+        "timeline" => {
+            opt_text(map, "title", &format!("{path}title"), MAX_TITLE)?;
+            let groups = req_list(map, "groups", &format!("{path}groups"), 0, 14)?;
+            for (index, _) in groups.iter().enumerate() {
+                let group = item(groups, index, &format!("{path}groups"))?;
+                let at = format!("{path}groups[{index}]");
+                req_text(group, "label", &format!("{at}.label"), MAX_LABEL)?;
+                let entries = req_list(group, "items", &format!("{at}.items"), 0, 12)?;
+                for (row, _) in entries.iter().enumerate() {
+                    let entry = item(entries, row, &format!("{at}.items"))?;
+                    let row_at = format!("{at}.items[{row}]");
+                    opt_text(entry, "time", &format!("{row_at}.time"), MAX_LABEL)?;
+                    req_text(entry, "title", &format!("{row_at}.title"), MAX_TITLE)?;
+                    opt_text(entry, "place", &format!("{row_at}.place"), MAX_LABEL)?;
+                    opt_text(entry, "note", &format!("{row_at}.note"), MAX_BODY)?;
+                    opt_text(entry, "icon", &format!("{row_at}.icon"), MAX_LABEL)?;
+                }
+            }
+        }
+        "flow" => check_flow(map, path)?,
+        "steps" => {
+            opt_text(map, "title", &format!("{path}title"), MAX_TITLE)?;
+            opt_text(map, "for", &format!("{path}for"), MAX_LABEL)?;
+            let items = req_list(map, "items", &format!("{path}items"), 2, 12)?;
+            for (index, _) in items.iter().enumerate() {
+                let step = item(items, index, &format!("{path}items"))?;
+                let at = format!("{path}items[{index}]");
+                req_text(step, "title", &format!("{at}.title"), MAX_TITLE)?;
+                opt_text(step, "text", &format!("{at}.text"), MAX_BODY)?;
+                opt_text(step, "node", &format!("{at}.node"), MAX_LABEL)?;
+                https_at(step, "image", &format!("{at}.image"))?;
+                holds(step, &at)?;
+                flag_at(step, "send", &format!("{at}.send"))?;
+                opt_number(step, "tick", &format!("{at}.tick"))?;
+            }
+        }
+        "layers" => {
+            opt_text(map, "title", &format!("{path}title"), MAX_TITLE)?;
+            opt_text(map, "caption", &format!("{path}caption"), MAX_TITLE)?;
+            let layers = req_list(map, "layers", &format!("{path}layers"), 2, 12)?;
+            for (index, _) in layers.iter().enumerate() {
+                let layer = item(layers, index, &format!("{path}layers"))?;
+                let at = format!("{path}layers[{index}]");
+                opt_text(layer, "id", &format!("{at}.id"), MAX_LABEL)?;
+                req_text(layer, "label", &format!("{at}.label"), MAX_LABEL)?;
+                choice(layer, "tone", &format!("{at}.tone"), LAYER_TONES, false)?;
+                opt_text(layer, "note", &format!("{at}.note"), MAX_BODY)?;
+            }
+        }
+        "flip" => {
+            opt_text(map, "title", &format!("{path}title"), MAX_TITLE)?;
+            let cards = req_list(map, "cards", &format!("{path}cards"), 2, 12)?;
+            for (index, _) in cards.iter().enumerate() {
+                let card = item(cards, index, &format!("{path}cards"))?;
+                let at = format!("{path}cards[{index}]");
+                req_text(card, "front", &format!("{at}.front"), MAX_FLIP_FRONT)?;
+                req_text(card, "back", &format!("{at}.back"), MAX_FLIP_BACK)?;
+                https_at(card, "image", &format!("{at}.image"))?;
+            }
+        }
+        "checklist" => {
+            opt_text(map, "title", &format!("{path}title"), MAX_TITLE)?;
+            flag_at(map, "numbered", &format!("{path}numbered"))?;
+            let items = req_list(map, "items", &format!("{path}items"), 0, 40)?;
+            for (index, entry) in items.iter().enumerate() {
+                let at = format!("{path}items[{index}]");
+                match entry {
+                    Value::String(_) => {
+                        text_at(Some(entry), &at, MAX_BODY, true)?;
+                    }
+                    Value::Object(inner) => {
+                        req_text(inner, "text", &format!("{at}.text"), MAX_BODY)?;
+                        opt_text(inner, "group", &format!("{at}.group"), MAX_LABEL)?;
+                    }
+                    other => {
+                        return Err(format!(
+                            "{at} must be a line of text or an object {{text, group}}, not {}",
+                            shape(other)
+                        ))
+                    }
+                }
+            }
+        }
+        "form" => check_form(map, path)?,
+        "calculator" => check_calculator(map, path)?,
+        "simulate" => check_simulate(map, path)?,
+        "callout" => {
+            choice(map, "tone", &format!("{path}tone"), CALLOUT_TONES, false)?;
+            opt_text(map, "title", &format!("{path}title"), MAX_TITLE)?;
+            req_text(map, "text", &format!("{path}text"), MAX_BODY)?;
+        }
+        "actions" => {
+            let items = req_list(map, "items", &format!("{path}items"), 0, 3)?;
+            for (index, _) in items.iter().enumerate() {
+                let action = item(items, index, &format!("{path}items"))?;
+                let at = format!("{path}items[{index}]");
+                req_text(action, "label", &format!("{at}.label"), MAX_LABEL)?;
+                req_text(action, "run", &format!("{at}.run"), MAX_BODY)?;
+            }
+        }
+        "tiles" => {
+            let items = req_list(map, "items", &format!("{path}items"), 2, 8)?;
+            for (index, _) in items.iter().enumerate() {
+                let tile = item(items, index, &format!("{path}items"))?;
+                let at = format!("{path}items[{index}]");
+                req_text(tile, "title", &format!("{at}.title"), MAX_TITLE)?;
+                opt_text(tile, "subtitle", &format!("{at}.subtitle"), MAX_TITLE)?;
+                https_at(tile, "image", &format!("{at}.image"))?;
+                opt_text(tile, "icon", &format!("{at}.icon"), MAX_LABEL)?;
+                opt_text(tile, "ask", &format!("{at}.ask"), MAX_BODY)?;
+                opt_text(tile, "run", &format!("{at}.run"), MAX_BODY)?;
+            }
+        }
+        "images" => {
+            opt_text(map, "title", &format!("{path}title"), MAX_TITLE)?;
+            let images = req_list(map, "images", &format!("{path}images"), 1, 12)?;
+            for (index, _) in images.iter().enumerate() {
+                let image = item(images, index, &format!("{path}images"))?;
+                let at = format!("{path}images[{index}]");
+                if image.get("url").is_none() {
+                    return Err(format!("{at}.url is missing"));
+                }
+                https_at(image, "url", &format!("{at}.url"))?;
+                opt_text(image, "caption", &format!("{at}.caption"), MAX_TITLE)?;
+                opt_text(image, "source", &format!("{at}.source"), MAX_TITLE)?;
+            }
+        }
+        "source" => {
+            req_text(map, "text", &format!("{path}text"), MAX_BODY)?;
+            https_at(map, "url", &format!("{path}url"))?;
+        }
+        "heading" => {
+            req_text(map, "text", &format!("{path}text"), MAX_TITLE)?;
+        }
+        "text" => {
+            req_text(map, "text", &format!("{path}text"), MAX_BODY)?;
+        }
+        "stat" => {
+            req_text(map, "label", &format!("{path}label"), MAX_LABEL)?;
+            if map.get("value").is_none() {
+                return Err(format!("{path}`value` is missing"));
+            }
+            scalar_at(map, "value", &format!("{path}value"), MAX_LABEL)?;
+            opt_text(map, "unit", &format!("{path}unit"), MAX_LABEL)?;
+            opt_number(map, "change", &format!("{path}change"))?;
+            choice(map, "change_unit", &format!("{path}change_unit"), CHANGE_UNITS, false)?;
+        }
+        "divider" => {}
+        "badge" => {
+            req_text(map, "text", &format!("{path}text"), MAX_LABEL)?;
+            choice(map, "tone", &format!("{path}tone"), BADGE_TONES, false)?;
+        }
+        "link" => {
+            req_text(map, "text", &format!("{path}text"), MAX_LABEL)?;
+            if map.get("url").is_none() {
+                return Err(format!("{path}`url` is missing"));
+            }
+            https_at(map, "url", &format!("{path}url"))?;
+        }
+        "button" => {
+            req_text(map, "label", &format!("{path}label"), MAX_LABEL)?;
+            opt_text(map, "run", &format!("{path}run"), MAX_BODY)?;
+            https_at(map, "url", &format!("{path}url"))?;
+            if map.get("run").is_none() && map.get("url").is_none() {
+                return Err(format!(
+                    "{path}names neither `run` nor `url`, so it does nothing"
+                ));
+            }
+        }
+        "image" => {
+            if map.get("url").is_none() {
+                return Err(format!("{path}`url` is missing"));
+            }
+            https_at(map, "url", &format!("{path}url"))?;
+            opt_text(map, "caption", &format!("{path}caption"), MAX_TITLE)?;
+        }
+        "bar" => {
+            req_text(map, "label", &format!("{path}label"), MAX_LABEL)?;
+            req_number(map, "value", &format!("{path}value"))?;
+            opt_number(map, "max", &format!("{path}max"))?;
+            opt_text(map, "unit", &format!("{path}unit"), MAX_LABEL)?;
+        }
+        other => {
+            // Unreachable while `BLOCK_TYPES` and this match agree, and the agreement is a test:
+            // a type in the table with no case here would otherwise draw nothing at all.
+            return Err(format!(
+                "{path}is `{other}`, which this host lists but does not check"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// `row` / `grid` / `columns`: one shape, three different count windows.
+fn container(map: &Obj, path: &str, depth: usize, min: usize, max: usize) -> Result<(), String> {
+    let children = req_list(map, "children", &format!("{path}children"), min, max)?;
+    for (index, child) in children.iter().enumerate() {
+        check_block(child, &format!("{path}children[{index}] "), depth + 1, false)?;
+    }
+    Ok(())
+}
+
+/// `flow.nodes[].holds` and `steps.items[].holds` — chips. A list of chips, or the
+/// `{node id: [chips]}` shape a `steps` item uses to say which node it lights, which is what the
+/// document's `holds` on a step means in practice.
+fn holds(map: &Obj, path: &str) -> Result<(), String> {
+    let at = format!("{path}.holds");
+    match map.get("holds") {
+        None | Some(Value::Null) => Ok(()),
+        Some(Value::Array(chips)) => chips_at(chips, &at),
+        Some(Value::Object(inner)) => {
+            for (node, chips) in inner {
+                let list = chips
+                    .as_array()
+                    .ok_or_else(|| format!("{at}.{node} must be a list of chips"))?;
+                chips_at(list, &format!("{at}.{node}"))?;
+            }
+            Ok(())
+        }
+        Some(other) => Err(format!(
+            "{at} must be a list of chips or an object of them, not {}",
+            shape(other)
+        )),
+    }
+}
+
+fn chips_at(chips: &[Value], path: &str) -> Result<(), String> {
+    if chips.len() > 10 {
+        return Err(format!(
+            "{path} holds {} chips; it holds at most 10",
+            chips.len()
+        ));
+    }
+    for (index, chip) in chips.iter().enumerate() {
+        let at = format!("{path}[{index}]");
+        match chip {
+            Value::String(_) => {
+                text_at(Some(chip), &at, MAX_LABEL, false)?;
+            }
+            Value::Object(inner) => {
+                req_text(inner, "text", &format!("{at}.text"), MAX_LABEL)?;
+                choice(inner, "tone", &format!("{at}.tone"), &["accent"], false)?;
+            }
+            other => {
+                return Err(format!(
+                    "{at} must be a chip or an object {{text, tone}}, not {}",
+                    shape(other)
+                ))
+            }
+        }
+    }
+    Ok(())
+}
+
+fn check_chart(map: &Obj, path: &str) -> Result<(), String> {
+    choice(map, "kind", &format!("{path}kind"), CHART_KINDS, true)?;
+    opt_text(map, "title", &format!("{path}title"), MAX_TITLE)?;
+    labels_at(map, "x", &format!("{path}x"), MAX_LABEL, MAX_POINTS)?;
+    opt_text(map, "unit", &format!("{path}unit"), MAX_LABEL)?;
+    choice(map, "tone", &format!("{path}tone"), &["change"], false)?;
+    opt_text(map, "source", &format!("{path}source"), MAX_TITLE)?;
+    let series = req_list(map, "series", &format!("{path}series"), 1, MAX_SERIES)?;
+    for (index, _) in series.iter().enumerate() {
+        let one = item(series, index, &format!("{path}series"))?;
+        let at = format!("{path}series[{index}]");
+        req_text(one, "name", &format!("{at}.name"), MAX_LABEL)?;
+        let data = req_list(one, "data", &format!("{at}.data"), 1, MAX_POINTS)?;
+        for (point, value) in data.iter().enumerate() {
+            match value {
+                Value::Null => {}
+                other => {
+                    number_at(Some(other), &format!("{at}.data[{point}]"))?;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn check_table(map: &Obj, path: &str) -> Result<(), String> {
+    let columns = req_list(map, "columns", &format!("{path}columns"), 1, 8)?;
+    for (index, column) in columns.iter().enumerate() {
+        match column {
+            Value::String(_) => {
+                text_at(
+                    Some(column),
+                    &format!("{path}columns[{index}]"),
+                    MAX_LABEL,
+                    true,
+                )?;
+            }
+            other => {
+                return Err(format!(
+                    "{path}columns[{index}] must be a column label, not {}",
+                    shape(other)
+                ))
+            }
+        }
+    }
+    let rows = req_list(map, "rows", &format!("{path}rows"), 0, 30)?;
+    for (index, row) in rows.iter().enumerate() {
+        let Value::Array(cells) = row else {
+            return Err(format!(
+                "{path}rows[{index}] must be a list of cells, not {}",
+                shape(row)
+            ));
+        };
+        if cells.len() != columns.len() {
+            return Err(format!(
+                "{path}rows[{index}] holds {} cells for {} columns",
+                cells.len(),
+                columns.len()
+            ));
+        }
+        for (cell, value) in cells.iter().enumerate() {
+            cell_at(value, &format!("{path}rows[{index}][{cell}]"))?;
+        }
+    }
+    opt_text(map, "caption", &format!("{path}caption"), MAX_TITLE)?;
+    if let Some(highlight) = obj_at(map, "highlight", &format!("{path}highlight"))? {
+        if highlight.get("row").is_none() && highlight.get("column").is_none() {
+            return Err(format!(
+                "{path}highlight names neither `row` nor `column`, so it highlights nothing"
+            ));
+        }
+        for key in ["row", "column"] {
+            if let Some(found) = number_at(highlight.get(key), &format!("{path}highlight.{key}"))? {
+                if found < 0.0 || found.fract() != 0.0 {
+                    return Err(format!(
+                        "{path}highlight.{key} must be a whole row or column number"
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn check_list(map: &Obj, path: &str) -> Result<(), String> {
+    opt_text(map, "title", &format!("{path}title"), MAX_TITLE)?;
+    flag_at(map, "ranked", &format!("{path}ranked"))?;
+    let items = req_list(map, "items", &format!("{path}items"), 0, 12)?;
+    for (index, _) in items.iter().enumerate() {
+        let one = item(items, index, &format!("{path}items"))?;
+        let at = format!("{path}items[{index}]");
+        req_text(one, "title", &format!("{at}.title"), MAX_TITLE)?;
+        opt_text(one, "subtitle", &format!("{at}.subtitle"), MAX_TITLE)?;
+        scalar_at(one, "value", &format!("{at}.value"), MAX_LABEL)?;
+        opt_text(one, "icon", &format!("{at}.icon"), MAX_LABEL)?;
+        https_at(one, "image", &format!("{at}.image"))?;
+        opt_text(one, "run", &format!("{at}.run"), MAX_BODY)?;
+        https_at(one, "url", &format!("{at}.url"))?;
+    }
+    Ok(())
+}
+
+fn check_heatmap(map: &Obj, path: &str) -> Result<(), String> {
+    opt_text(map, "title", &format!("{path}title"), MAX_TITLE)?;
+    let rows = req_list(map, "rows", &format!("{path}rows"), 1, 12)?;
+    let cols = req_list(map, "cols", &format!("{path}cols"), 1, 12)?;
+    labels_at(map, "rows", &format!("{path}rows"), MAX_LABEL, 12)?;
+    labels_at(map, "cols", &format!("{path}cols"), MAX_LABEL, 12)?;
+    let values = req_list(map, "values", &format!("{path}values"), 1, 12)?;
+    if values.len() != rows.len() {
+        return Err(format!(
+            "{path}values holds {} rows for {} row labels",
+            values.len(),
+            rows.len()
+        ));
+    }
+    for (index, row) in values.iter().enumerate() {
+        let Value::Array(cells) = row else {
+            return Err(format!(
+                "{path}values[{index}] must be a list of numbers, not {}",
+                shape(row)
+            ));
+        };
+        if cells.len() != cols.len() {
+            return Err(format!(
+                "{path}values[{index}] holds {} values for {} column labels",
+                cells.len(),
+                cols.len()
+            ));
+        }
+        for (cell, value) in cells.iter().enumerate() {
+            number_at(Some(value), &format!("{path}values[{index}][{cell}]"))?;
+        }
+    }
+    opt_text(map, "unit", &format!("{path}unit"), MAX_LABEL)?;
+    choice(map, "scale", &format!("{path}scale"), HEATMAP_SCALES, false)?;
+    Ok(())
+}
+
+fn check_flow(map: &Obj, path: &str) -> Result<(), String> {
+    opt_text(map, "id", &format!("{path}id"), MAX_LABEL)?;
+    opt_text(map, "title", &format!("{path}title"), MAX_TITLE)?;
+    choice(
+        map,
+        "direction",
+        &format!("{path}direction"),
+        FLOW_DIRECTIONS,
+        false,
+    )?;
+    let nodes = req_list(map, "nodes", &format!("{path}nodes"), 2, 10)?;
+    for (index, _) in nodes.iter().enumerate() {
+        let node = item(nodes, index, &format!("{path}nodes"))?;
+        let at = format!("{path}nodes[{index}]");
+        req_text(node, "id", &format!("{at}.id"), MAX_LABEL)?;
+        req_text(node, "label", &format!("{at}.label"), MAX_LABEL)?;
+        opt_text(node, "icon", &format!("{at}.icon"), MAX_LABEL)?;
+        opt_text(node, "note", &format!("{at}.note"), MAX_BODY)?;
+        holds(node, &at)?;
+    }
+    if let Some(groups) = list_at(map, "groups", &format!("{path}groups"), 0, 3)? {
+        for (index, _) in groups.iter().enumerate() {
+            let group = item(groups, index, &format!("{path}groups"))?;
+            let at = format!("{path}groups[{index}]");
+            req_text(group, "label", &format!("{at}.label"), MAX_LABEL)?;
+            req_list(group, "nodes", &format!("{at}.nodes"), 1, 10)?;
+            labels_at(group, "nodes", &format!("{at}.nodes"), MAX_LABEL, 10)?;
+            opt_number(group, "count", &format!("{at}.count"))?;
+        }
+    }
+    Ok(())
+}
+
+fn check_form(map: &Obj, path: &str) -> Result<(), String> {
+    opt_text(map, "id", &format!("{path}id"), MAX_LABEL)?;
+    opt_text(map, "title", &format!("{path}title"), MAX_TITLE)?;
+    let fields = req_list(map, "fields", &format!("{path}fields"), 1, 12)?;
+    for (index, _) in fields.iter().enumerate() {
+        let field = item(fields, index, &format!("{path}fields"))?;
+        let at = format!("{path}fields[{index}]");
+        req_text(field, "id", &format!("{at}.id"), MAX_LABEL)?;
+        choice(field, "kind", &format!("{at}.kind"), FIELD_KINDS, true)?;
+        req_text(field, "label", &format!("{at}.label"), MAX_TITLE)?;
+        scalar_at(field, "value", &format!("{at}.value"), MAX_LABEL)?;
+        flag_at(field, "required", &format!("{at}.required"))?;
+        opt_text(field, "group", &format!("{at}.group"), MAX_LABEL)?;
+        opts(field, &at)?;
+        for key in ["min", "max", "step"] {
+            opt_number(field, key, &format!("{at}.{key}"))?;
+        }
+        opt_text(field, "unit", &format!("{at}.unit"), MAX_LABEL)?;
+        opt_text(field, "placeholder", &format!("{at}.placeholder"), MAX_TITLE)?;
+        flag_at(field, "multiline", &format!("{at}.multiline"))?;
+    }
+    Ok(())
+}
+
+/// A form field's choices: strings, or `{value, label, note}` objects.
+fn opts(map: &Obj, path: &str) -> Result<(), String> {
+    let Some(options) = list_at(map, "options", &format!("{path}.options"), 0, 12)? else {
+        return Ok(());
+    };
+    for (index, option) in options.iter().enumerate() {
+        let at = format!("{path}.options[{index}]");
+        match option {
+            Value::String(_) => {
+                text_at(Some(option), &at, MAX_LABEL, true)?;
+            }
+            Value::Object(inner) => {
+                req_text(inner, "value", &format!("{at}.value"), MAX_LABEL)?;
+                opt_text(inner, "label", &format!("{at}.label"), MAX_LABEL)?;
+                opt_text(inner, "note", &format!("{at}.note"), MAX_TITLE)?;
+            }
+            other => {
+                return Err(format!(
+                    "{at} must be a choice or an object {{value, label}}, not {}",
+                    shape(other)
+                ))
+            }
+        }
+    }
+    Ok(())
+}
+
+fn check_calculator(map: &Obj, path: &str) -> Result<(), String> {
+    if let Some(inputs) = list_at(map, "inputs", &format!("{path}inputs"), 0, 6)? {
+        for (index, _) in inputs.iter().enumerate() {
+            let input = item(inputs, index, &format!("{path}inputs"))?;
+            let at = format!("{path}inputs[{index}]");
+            req_text(input, "id", &format!("{at}.id"), MAX_LABEL)?;
+            req_text(input, "label", &format!("{at}.label"), MAX_LABEL)?;
+            for key in ["min", "max", "step"] {
+                opt_number(input, key, &format!("{at}.{key}"))?;
+            }
+            req_number(input, "value", &format!("{at}.value"))?;
+            opt_text(input, "unit", &format!("{at}.unit"), MAX_LABEL)?;
+        }
+    }
+    let outputs = req_list(map, "outputs", &format!("{path}outputs"), 1, 6)?;
+    for (index, _) in outputs.iter().enumerate() {
+        let output = item(outputs, index, &format!("{path}outputs"))?;
+        let at = format!("{path}outputs[{index}]");
+        req_text(output, "label", &format!("{at}.label"), MAX_LABEL)?;
+        let formula = req_text(output, "formula", &format!("{at}.formula"), MAX_BODY)?;
+        check_formula(&formula, &format!("{at}.formula"))?;
+        opt_text(output, "unit", &format!("{at}.unit"), MAX_LABEL)?;
+    }
+    if let Some(chart) = obj_at(map, "chart", &format!("{path}chart"))? {
+        let at = format!("{path}chart");
+        choice(chart, "kind", &format!("{at}.kind"), &["line", "area", "bar"], true)?;
+        opt_text(chart, "title", &format!("{at}.title"), MAX_TITLE)?;
+        opt_text(chart, "unit", &format!("{at}.unit"), MAX_LABEL)?;
+        if let Some(x) = obj_at(chart, "x", &format!("{at}.x"))? {
+            req_text(x, "name", &format!("{at}.x.name"), MAX_LABEL)?;
+            for key in ["from", "to", "step"] {
+                match x.get(key) {
+                    Some(Value::String(formula)) => check_formula(formula, &format!("{at}.x.{key}"))?,
+                    None | Some(Value::Null) => {
+                        return Err(format!("{at}.x.{key} is missing"))
+                    }
+                    _ => {
+                        number_at(x.get(key), &format!("{at}.x.{key}"))?;
+                    }
+                }
+            }
+            opt_text(x, "label", &format!("{at}.x.label"), MAX_TITLE)?;
+        }
+        if let Some(series) = list_at(chart, "series", &format!("{at}.series"), 0, 3)? {
+            for (index, _) in series.iter().enumerate() {
+                let one = item(series, index, &format!("{at}.series"))?;
+                let slice = format!("{at}.series[{index}]");
+                req_text(one, "name", &format!("{slice}.name"), MAX_LABEL)?;
+                let formula = req_text(one, "formula", &format!("{slice}.formula"), MAX_BODY)?;
+                check_formula(&formula, &format!("{slice}.formula"))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn check_simulate(map: &Obj, path: &str) -> Result<(), String> {
+    opt_text(map, "title", &format!("{path}title"), MAX_TITLE)?;
+    let t = req_obj(map, "t", &format!("{path}t"))?;
+    req_text(t, "name", &format!("{path}t.name"), MAX_LABEL)?;
+    req_number(t, "to", &format!("{path}t.to"))?;
+    opt_number(t, "step", &format!("{path}t.step"))?;
+    opt_text(t, "unit", &format!("{path}t.unit"), MAX_LABEL)?;
+    opt_number(t, "speed", &format!("{path}t.speed"))?;
+    if let Some(inputs) = list_at(map, "inputs", &format!("{path}inputs"), 0, 4)? {
+        for (index, _) in inputs.iter().enumerate() {
+            let input = item(inputs, index, &format!("{path}inputs"))?;
+            let at = format!("{path}inputs[{index}]");
+            req_text(input, "name", &format!("{at}.name"), MAX_LABEL)?;
+            opt_text(input, "label", &format!("{at}.label"), MAX_LABEL)?;
+            for key in ["min", "max", "step"] {
+                opt_number(input, key, &format!("{at}.{key}"))?;
+            }
+            opt_number(input, "value", &format!("{at}.value"))?;
+            opt_text(input, "unit", &format!("{at}.unit"), MAX_LABEL)?;
+        }
+    }
+    if let Some(values) = obj_at(map, "values", &format!("{path}values"))? {
+        for (name, value) in values {
+            if name.trim().is_empty() || name.chars().count() > MAX_LABEL {
+                return Err(format!(
+                    "{path}values names a value that is not 1-{MAX_LABEL} characters"
+                ));
+            }
+            if number_at(Some(value), &format!("{path}values.{name}"))?.is_none() {
+                return Err(format!("{path}values.{name} must be a number"));
+            }
+        }
+    }
+    let view = req_obj(map, "view", &format!("{path}view"))?;
+    choice(view, "kind", &format!("{path}view.kind"), VIEW_KINDS, false)?;
+    opt_number(view, "per", &format!("{path}view.per"))?;
+    opt_number(view, "start", &format!("{path}view.start"))?;
+    let piles = req_list(view, "piles", &format!("{path}view.piles"), 1, 3)?;
+    for (index, _) in piles.iter().enumerate() {
+        let pile = item(piles, index, &format!("{path}view.piles"))?;
+        let at = format!("{path}view.piles[{index}]");
+        req_text(pile, "name", &format!("{at}.name"), MAX_LABEL)?;
+        let formula = req_text(pile, "formula", &format!("{at}.formula"), MAX_BODY)?;
+        check_formula(&formula, &format!("{at}.formula"))?;
+        opt_text(pile, "adds", &format!("{at}.adds"), MAX_LABEL)?;
+    }
+    opt_text(map, "unit", &format!("{path}unit"), MAX_LABEL)?;
+    opt_text(map, "source", &format!("{path}source"), MAX_TITLE)?;
+    Ok(())
+}
+
+// ---- the formula grammar -----------------------------------------------------------
+//
+// `calculator` and `simulate` carry formulas the *surface* evaluates. The host does not evaluate
+// them — it proves they are inside the closed grammar, so a page never has to guess whether an
+// expression is data or an injection, and a bot is told the name it got wrong.
+
+#[derive(Debug, Clone, PartialEq)]
+enum Token {
+    Number(f64),
+    Name(String),
+    Symbol(&'static str),
+}
+
+fn tokenize(src: &str) -> Result<Vec<Token>, String> {
+    let chars: Vec<char> = src.chars().collect();
+    let mut out = Vec::new();
+    let mut index = 0;
+    while index < chars.len() {
+        let ch = chars[index];
+        if ch.is_whitespace() {
+            index += 1;
+            continue;
+        }
+        if ch.is_ascii_digit() || ch == '.' {
+            let start = index;
+            while index < chars.len() && (chars[index].is_ascii_digit() || chars[index] == '.') {
+                index += 1;
+            }
+            // An exponent belongs to the number: `1e3` is one token, not `1` and `e3`.
+            if index < chars.len() && (chars[index] == 'e' || chars[index] == 'E') {
+                index += 1;
+                if index < chars.len() && (chars[index] == '+' || chars[index] == '-') {
+                    index += 1;
+                }
+                while index < chars.len() && chars[index].is_ascii_digit() {
+                    index += 1;
+                }
+            }
+            let raw: String = chars[start..index].iter().collect();
+            let parsed: f64 = raw
+                .parse()
+                .map_err(|_| format!("is not a formula: `{raw}` is not a number"))?;
+            if !parsed.is_finite() {
+                return Err(format!("is not a formula: `{raw}` is not a finite number"));
+            }
+            out.push(Token::Number(parsed));
+            continue;
+        }
+        if ch.is_ascii_alphabetic() || ch == '_' {
+            let start = index;
+            while index < chars.len()
+                && (chars[index].is_ascii_alphanumeric() || chars[index] == '_' || chars[index] == '.')
+            {
+                index += 1;
+            }
+            out.push(Token::Name(chars[start..index].iter().collect()));
+            continue;
+        }
+        match ch {
+            '+' => out.push(Token::Symbol("+")),
+            '-' => out.push(Token::Symbol("-")),
+            '*' => out.push(Token::Symbol("*")),
+            '/' => out.push(Token::Symbol("/")),
+            '^' => out.push(Token::Symbol("^")),
+            '(' => out.push(Token::Symbol("(")),
+            ')' => out.push(Token::Symbol(")")),
+            ',' => out.push(Token::Symbol(",")),
+            '<' => out.push(Token::Symbol("<")),
+            '>' => out.push(Token::Symbol(">")),
+            '=' => {
+                if chars.get(index + 1) == Some(&'=') {
+                    index += 1;
+                    out.push(Token::Symbol("=="));
+                } else {
+                    return Err(format!(
+                        "is not a formula: `=` at {index} compares nothing; write `==`"
+                    ));
+                }
+            }
+            other => {
+                return Err(format!(
+                    "is not a formula: `{other}` at {index} is not part of the grammar"
+                ))
+            }
+        }
+        index += 1;
+    }
+    Ok(out)
+}
+
+struct Parser<'a> {
+    tokens: &'a [Token],
+    at: usize,
+}
+
+impl<'a> Parser<'a> {
+    fn peek(&self) -> Option<&Token> {
+        self.tokens.get(self.at)
+    }
+
+    fn eat(&mut self, symbol: &str) -> bool {
+        if matches!(self.peek(), Some(Token::Symbol(found)) if *found == symbol) {
+            self.at += 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn expression(&mut self) -> Result<(), String> {
+        self.sum()?;
+        for symbol in ["<", ">", "=="] {
+            if self.eat(symbol) {
+                self.sum()?;
+            }
+        }
+        Ok(())
+    }
+
+    fn sum(&mut self) -> Result<(), String> {
+        self.product()?;
+        while self.eat("+") || self.eat("-") {
+            self.product()?;
+        }
+        Ok(())
+    }
+
+    fn product(&mut self) -> Result<(), String> {
+        self.unary()?;
+        while self.eat("*") || self.eat("/") {
+            self.unary()?;
+        }
+        Ok(())
+    }
+
+    fn unary(&mut self) -> Result<(), String> {
+        if self.eat("-") {
+            return self.unary();
+        }
+        self.power()
+    }
+
+    fn power(&mut self) -> Result<(), String> {
+        self.primary()?;
+        if self.eat("^") {
+            // Right associative, and the exponent may itself be signed: `2^-1`.
+            self.unary()?;
+        }
+        Ok(())
+    }
+
+    fn primary(&mut self) -> Result<(), String> {
+        match self.peek().cloned() {
+            Some(Token::Number(_)) => {
+                self.at += 1;
+                Ok(())
+            }
+            Some(Token::Symbol("(")) => {
+                self.at += 1;
+                self.expression()?;
+                if !self.eat(")") {
+                    return Err("is not a formula: a `(` is never closed".to_string());
+                }
+                Ok(())
+            }
+            Some(Token::Name(name)) => {
+                self.at += 1;
+                if !self.eat("(") {
+                    // A bare name is an input id or a value name; the surface knows those, so the
+                    // host accepts the name and lets an unknown one evaluate to nothing.
+                    return Ok(());
+                }
+                let known = FORMULA_FUNCTIONS
+                    .iter()
+                    .find(|(function, _, _)| *function == name);
+                let Some((_, min, max)) = known else {
+                    let names: Vec<&str> =
+                        FORMULA_FUNCTIONS.iter().map(|(one, _, _)| *one).collect();
+                    return Err(format!(
+                        "calls `{name}`, which this host does not evaluate ({})",
+                        names.join(", ")
+                    ));
+                };
+                let mut count = 0;
+                if !self.eat(")") {
+                    loop {
+                        self.expression()?;
+                        count += 1;
+                        if self.eat(",") {
+                            continue;
+                        }
+                        if self.eat(")") {
+                            break;
+                        }
+                        return Err(format!("is not a formula: `{name}(` is never closed"));
+                    }
+                }
+                if count < *min || count > *max {
+                    let wanted = if min == max {
+                        format!("{min}")
+                    } else {
+                        format!("{min}-{max}")
+                    };
+                    return Err(format!(
+                        "calls `{name}` with {count} arguments; it takes {wanted}"
+                    ));
+                }
+                Ok(())
+            }
+            Some(Token::Symbol(symbol)) => {
+                Err(format!("is not a formula: `{symbol}` is not a value"))
+            }
+            None => Err("is not a formula: it ends where a value was expected".to_string()),
+        }
+    }
+}
+
+/// A formula the surfaces can evaluate: inside the closed grammar, calling nothing else.
+pub fn check_formula(src: &str, path: &str) -> Result<(), String> {
+    if src.trim().is_empty() {
+        return Err(format!("{path} is empty; it needs one formula"));
+    }
+    let tokens = tokenize(src).map_err(|message| format!("{path} {message}"))?;
+    if tokens.is_empty() {
+        return Err(format!("{path} is empty; it needs one formula"));
+    }
+    let mut parser = Parser {
+        tokens: &tokens,
+        at: 0,
+    };
+    match parser.expression() {
+        Ok(()) if parser.at == tokens.len() => Ok(()),
+        Ok(()) => Err(format!(
+            "{path} is not a formula: there is more after the end of it"
+        )),
+        Err(message) => Err(format!("{path} {message}")),
+    }
+}
+
 /// The kinds this route validates, and the ones it leaves to the client.
 fn validate_kind(card: &Value) -> Result<(), String> {
     match card.get("kind").and_then(Value::as_str) {
+        // A block list is drawn from numbers a tool or the owner gave the bot, so every one of them
+        // is checked *here*: the document is the contract between the bot and three renderers, and
+        // a page that had to guess what `type: "chartt"` meant would draw nothing at all.
+        Some("blocks") => validate_blocks(card),
         Some("infographic") => validate_infographic(card),
         _ => Ok(()),
     }
@@ -490,8 +1893,12 @@ pub fn is_final(card: &Value) -> bool {
         return true;
     }
     // An infographic is a still picture of an answer: nothing about it is going to change, so a
-    // reader should never keep re-reading it.
-    if card.get("kind").and_then(Value::as_str) == Some("infographic") {
+    // reader should never keep re-reading it. A block list is the same kind of object — numbers a
+    // tool already produced, drawn once — so the same rule applies.
+    if matches!(
+        card.get("kind").and_then(Value::as_str),
+        Some("infographic") | Some("blocks")
+    ) {
         return true;
     }
     matches!(
@@ -591,11 +1998,45 @@ pub async fn get_card(
             CardError::BadCard => "card file is not a JSON object".to_string(),
             // The field is the whole message: this is the one refusal a bot reads and fixes.
             CardError::BadField(field) => format!("infographic card: {field}"),
+            // A block sentence is already the whole message: the index and the rule it broke.
+            CardError::BadBlock(message) => message.clone(),
             _ => "card file is not readable".to_string(),
         };
         return Err(refusal.into_fail(detail));
     }
     Err(CardError::Missing.into_fail("no card file and no snapshot for this message"))
+}
+
+/// The same card, for the page's own renderer.
+///
+/// The app fetches a card by session (`GET /v1/cards/{id}?session=…`) because a device has the
+/// session id in its transcript. The web page has a cookie and a bot name, so it resolves the card
+/// from the bot's own home instead — through the *same* guards ([`read_card`], the 32 KB ceiling,
+/// the path containment, [`validate_kind`]) and with the same refusals, so a card cannot draw on
+/// the page and be refused on the phone.
+///
+/// The order is the order a bot writes in: the engine-shaped profile first, then the harness home,
+/// then the harness workspace (the directory an ACP agent actually runs in).
+pub(crate) fn read_for_bot(
+    st: &AppState,
+    bot: &str,
+    id: &str,
+) -> Result<(Value, String), CardError> {
+    let harness = crate::harness::binding::harness_home(&st.home, bot);
+    let bases = [
+        st.engine_home.join("profiles").join(bot),
+        harness.clone(),
+        harness.join("workspace"),
+    ];
+    let mut refusal = CardError::Missing;
+    for base in bases {
+        match read_card(&base, id) {
+            Ok(found) => return Ok(found),
+            Err(CardError::Missing) => {}
+            Err(other) => refusal = other,
+        }
+    }
+    Err(refusal)
 }
 
 #[cfg(test)]
@@ -1481,5 +2922,277 @@ mod tests {
 
         server.abort();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod block_tests {
+    //! The `blocks` kind's table and its refusals, held to `docs/BLOCKS.md` and to the golden files
+    //! in `fixtures/blocks/` — the same files the Swift renderer and the web page are checked
+    //! against, so all three surfaces read one document.
+
+    use super::*;
+    use std::path::{Path as FsPath, PathBuf};
+
+    fn fixtures() -> PathBuf {
+        FsPath::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/blocks")
+    }
+
+    fn card(text: &str) -> Value {
+        serde_json::from_str(text).expect("a JSON document")
+    }
+
+    fn refusal(card: &Value) -> String {
+        validate_blocks(card).expect_err("a refused card")
+    }
+
+    /// The table is the list, and the list is what an unknown type is told.
+    #[test]
+    fn the_type_table_is_the_one_the_document_names() {
+        assert_eq!(BLOCK_TYPES.len(), 36, "docs/BLOCKS.md defines 36 types");
+        let mut seen = BLOCK_TYPES.to_vec();
+        seen.sort_unstable();
+        let mut deduped = seen.clone();
+        deduped.dedup();
+        assert_eq!(seen, deduped, "a type is listed twice");
+        for expected in [
+            "section", "tabs", "include", "chart", "kpis", "table", "calculator", "simulate",
+            "callout", "actions", "tiles", "images", "source", "heading", "divider", "bar",
+        ] {
+            assert!(BLOCK_TYPES.contains(&expected), "{expected} is missing from the table");
+        }
+    }
+
+    /// One valid document per type, and the file name is the type: the fixture set is how a
+    /// surface knows it draws everything the document defines.
+    #[test]
+    fn every_type_has_a_valid_fixture() {
+        for kind in BLOCK_TYPES {
+            let path = fixtures().join(format!("{kind}.json"));
+            let text = std::fs::read_to_string(&path)
+                .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+            let document = card(&text);
+            assert_eq!(document["kind"], "blocks", "{kind}.json is not a blocks card");
+            let listed = document["blocks"].as_array().expect("blocks");
+            assert_eq!(listed.len(), 1, "{kind}.json carries one block");
+            assert_eq!(listed[0]["type"], *kind, "{kind}.json names another type");
+            if let Err(message) = validate_blocks(&document) {
+                panic!("{kind}.json should be valid: {message}");
+            }
+        }
+    }
+
+    /// The invalid set, with the sentence each one must produce, exactly.
+    #[test]
+    fn every_invalid_fixture_produces_exactly_its_sentence() {
+        let manifest = std::fs::read_to_string(fixtures().join("invalid/refusals.json"))
+            .expect("invalid/refusals.json");
+        let wanted: serde_json::Map<String, Value> =
+            serde_json::from_str(&manifest).expect("the manifest is an object");
+        assert!(wanted.len() >= 10, "the invalid set is a handful of rules, not one");
+        for (file, sentence) in &wanted {
+            let path = fixtures().join("invalid").join(file);
+            let text = std::fs::read_to_string(&path)
+                .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+            let document: Value = serde_json::from_str(&text).expect("JSON");
+            let found = refusal(&document);
+            assert_eq!(
+                found,
+                sentence.as_str().unwrap_or_default(),
+                "{file} said something else"
+            );
+        }
+    }
+
+    /// A type in the table with no case in the checker would draw nothing; the match's own
+    /// fallthrough names that, and no type may reach it.
+    #[test]
+    fn every_type_in_the_table_has_a_case_in_the_checker() {
+        for kind in BLOCK_TYPES {
+            let document = card(&format!("{{\"kind\":\"blocks\",\"blocks\":[{{\"type\":\"{kind}\"}}]}}"));
+            if let Err(message) = validate_blocks(&document) {
+                assert!(
+                    !message.contains("lists but does not check"),
+                    "{kind} has no case: {message}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn an_unknown_type_names_the_index_and_the_list() {
+        let document = card(
+            r#"{"kind":"blocks","blocks":[{"type":"heading","text":"one"},{"type":"nope"}]}"#,
+        );
+        let message = refusal(&document);
+        assert!(message.starts_with("block 1 has no type this host draws ("), "{message}");
+        for kind in BLOCK_TYPES {
+            assert!(message.contains(kind), "the refusal must name {kind}");
+        }
+    }
+
+    #[test]
+    fn a_refusal_is_one_sentence_with_no_json_in_it() {
+        let document = card(
+            r#"{"kind":"blocks","blocks":[{"type":"kpis","items":[{"label":"only","value":1}]}]}"#,
+        );
+        let message = refusal(&document);
+        assert!(!message.contains('\n'), "one sentence, not a paragraph: {message}");
+        assert!(!message.contains("{\""), "no JSON dump: {message}");
+        assert!(message.ends_with(|c: char| c.is_alphanumeric() || c == ')'), "{message}");
+    }
+
+    #[test]
+    fn counts_are_refused_by_name() {
+        let one_kpi = card(
+            r#"{"kind":"blocks","blocks":[{"type":"kpis","items":[{"label":"only","value":1}]}]}"#,
+        );
+        assert_eq!(
+            refusal(&one_kpi),
+            "block 0 items holds 1 entries; it must hold 2-4"
+        );
+
+        let fields: Vec<String> = (0..13)
+            .map(|index| format!(r#"{{"id":"f{index}","kind":"text","label":"L{index}"}}"#))
+            .collect();
+        let too_many = card(&format!(
+            r#"{{"kind":"blocks","blocks":[{{"type":"form","fields":[{}]}}]}}"#,
+            fields.join(",")
+        ));
+        assert_eq!(
+            refusal(&too_many),
+            "block 0 fields holds 13 entries; it must hold 1-12"
+        );
+
+        let no_blocks = card(r#"{"kind":"blocks","blocks":[]}"#);
+        assert_eq!(refusal(&no_blocks), "blocks holds 0 entries; a card holds 1-60 blocks");
+    }
+
+    #[test]
+    fn a_number_is_a_number_and_a_string_is_not() {
+        let as_string = card(r#"{"kind":"blocks","blocks":[{"type":"bar","label":"Spent","value":"42"}]}"#);
+        assert_eq!(refusal(&as_string), "block 0 value is a string where a number belongs");
+
+        let as_bool = card(r#"{"kind":"blocks","blocks":[{"type":"bar","label":"Spent","value":true}]}"#);
+        assert_eq!(refusal(&as_bool), "block 0 value must be a number, not true or false");
+
+        let in_series = card(
+            r#"{"kind":"blocks","blocks":[{"type":"chart","kind":"line","series":[{"name":"a","data":[1,null,"2"]}]}]}"#,
+        );
+        assert_eq!(
+            refusal(&in_series),
+            "block 0 series[0].data[2] is a string where a number belongs"
+        );
+    }
+
+    #[test]
+    fn markup_is_refused_wherever_text_is_drawn() {
+        for body in [
+            r#"{"type":"heading","text":"<b>bold</b>"}"#,
+            r#"{"type":"text","text":"<img src=x onerror=alert(1)>"}"#,
+            r#"{"type":"section","title":"</div>","children":[]}"#,
+            r#"{"type":"badge","text":"javascript:alert(1)"}"#,
+            r#"{"type":"callout","text":"<script>go()</script>"}"#,
+            r#"{"type":"list","items":[{"title":"<i>x</i>"}]}"#,
+        ] {
+            let document = card(&format!(r#"{{"kind":"blocks","blocks":[{body}]}}"#));
+            let message = refusal(&document);
+            assert!(
+                message.contains("carries HTML") || message.contains("carries markup"),
+                "{body} was accepted: {message}"
+            );
+        }
+        // Arithmetic is not markup: a `<` that opens no tag stays legal text.
+        let arithmetic = card(r#"{"kind":"blocks","blocks":[{"type":"text","text":"5 < 6 and 7 > 4"}]}"#);
+        assert!(validate_blocks(&arithmetic).is_ok());
+    }
+
+    #[test]
+    fn only_https_may_be_named() {
+        let insecure = card(
+            r#"{"kind":"blocks","blocks":[{"type":"image","url":"http://example.com/a.png"}]}"#,
+        );
+        assert_eq!(refusal(&insecure), "block 0 url must be an https URL");
+
+        let script = card(r#"{"kind":"blocks","blocks":[{"type":"link","text":"go","url":"javascript:alert(1)"}]}"#);
+        assert_eq!(refusal(&script), "block 0 url must be an https URL");
+    }
+
+    #[test]
+    fn a_container_nests_and_a_page_is_refused() {
+        fn nest(depth: usize) -> Value {
+            let mut inner = json!({"type":"divider"});
+            for _ in 0..depth {
+                inner = json!({"type":"section","title":"t","children":[inner]});
+            }
+            json!({"kind":"blocks","blocks":[inner]})
+        }
+        assert!(validate_blocks(&nest(6)).is_ok(), "six containers is a card");
+        let message = refusal(&nest(8));
+        assert!(
+            message.contains("nests deeper than 6 containers"),
+            "a page is refused: {message}"
+        );
+        assert!(message.starts_with("block 0 children[0]"), "{message}");
+    }
+
+    #[test]
+    fn a_blocks_card_is_final_on_arrival() {
+        let document = card(r#"{"kind":"blocks","blocks":[{"type":"divider"}]}"#);
+        assert!(is_final(&document), "a block list is a still picture of an answer");
+    }
+
+    #[test]
+    fn formulas_inside_the_grammar_are_accepted() {
+        for formula in [
+            "p",
+            "emi(p, r, n)",
+            "sip(monthly, rate, years)",
+            "pct(part, whole)",
+            "prepay_years(p, r, n, 5000)",
+            "prepay_interest(p, r, n, 5000)",
+            "balance(p, r, n, y)",
+            "principal_paid(p, r, n, y)",
+            "interest_paid(p, r, n, y)",
+            "sip_value(m, r, y)",
+            "round(x, 2)",
+            "abs(-3)",
+            "if(c, a, b)",
+            "min(1, 2, 3)",
+            "max(a, b)",
+            "P*(1+r/100)^y",
+            "P*(1+r/100*y)",
+            "2^-1",
+            "(a + b) * 3 / 4 - 1",
+            "a < b",
+            "a == b",
+            "interest_paid(p, r, n, n) - 0",
+        ] {
+            if let Err(message) = check_formula(formula, "block 0 outputs[0].formula") {
+                panic!("{formula} should parse: {message}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_formula_outside_the_grammar_is_refused_by_name() {
+        let unknown = check_formula("foo(p, 2)", "block 0 outputs[0].formula").unwrap_err();
+        assert!(
+            unknown.starts_with("block 0 outputs[0].formula calls `foo`, which this host does not evaluate ("),
+            "{unknown}"
+        );
+        assert!(unknown.contains("emi, sip, pct"), "the refusal lists what exists: {unknown}");
+
+        let arity = check_formula("round(x)", "block 0 outputs[0].formula").unwrap_err();
+        assert!(arity.contains("calls `round` with 1 arguments; it takes 2"), "{arity}");
+
+        for bad in ["(p + 1", "p +", "1 = 1", "p & 1", "emi(p, r, n) extra"] {
+            let message = check_formula(bad, "block 0 outputs[0].formula").unwrap_err();
+            assert!(
+                message.starts_with("block 0 outputs[0].formula calls")
+                    || message.starts_with("block 0 outputs[0].formula is not a formula"),
+                "{bad}: {message}"
+            );
+        }
     }
 }

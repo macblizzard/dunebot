@@ -1,0 +1,32 @@
+{
+  "kind": "blocks",
+  "blocks": [
+    {
+      "type": "tabs",
+      "tabs": [
+        {
+          "label": "Rent",
+          "children": [
+            {
+              "type": "stat",
+              "label": "Monthly",
+              "value": 45000,
+              "unit": "₹"
+            }
+          ]
+        },
+        {
+          "label": "Buy",
+          "children": [
+            {
+              "type": "stat",
+              "label": "EMI",
+              "value": 52000,
+              "unit": "₹"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

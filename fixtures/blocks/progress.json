@@ -1,0 +1,22 @@
+{
+  "kind": "blocks",
+  "blocks": [
+    {
+      "type": "progress",
+      "title": "Level 4",
+      "value": 95,
+      "goal": 120,
+      "unit": "XP",
+      "steps": [
+        {
+          "label": "60 XP",
+          "at": 60
+        },
+        {
+          "label": "120 XP",
+          "at": 120
+        }
+      ]
+    }
+  ]
+}

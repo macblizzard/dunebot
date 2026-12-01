@@ -1,0 +1,27 @@
+{
+  "kind": "blocks",
+  "blocks": [
+    {
+      "type": "timeline",
+      "title": "Kyoto",
+      "groups": [
+        {
+          "label": "Day 1 · Fri 9 Oct",
+          "items": [
+            {
+              "time": "07:00",
+              "title": "Fushimi Inari",
+              "icon": "walk",
+              "note": "Go early."
+            },
+            {
+              "time": "12:30",
+              "title": "Nishiki market",
+              "icon": "food"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

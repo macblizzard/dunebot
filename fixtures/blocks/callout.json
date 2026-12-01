@@ -1,0 +1,11 @@
+{
+  "kind": "blocks",
+  "blocks": [
+    {
+      "type": "callout",
+      "tone": "warn",
+      "title": "Two bills are still open",
+      "text": "Electricity and water arrive before the 5th; the rest is settled."
+    }
+  ]
+}

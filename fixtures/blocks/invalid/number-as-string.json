@@ -1,0 +1,10 @@
+{
+  "kind": "blocks",
+  "blocks": [
+    {
+      "type": "bar",
+      "label": "Spent",
+      "value": "42"
+    }
+  ]
+}

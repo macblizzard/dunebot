@@ -1,0 +1,19 @@
+{
+  "kind": "blocks",
+  "blocks": [
+    {
+      "type": "flip",
+      "title": "Asian Games",
+      "cards": [
+        {
+          "front": "Most golds?",
+          "back": "China · 201"
+        },
+        {
+          "front": "Host city?",
+          "back": "Nagoya"
+        }
+      ]
+    }
+  ]
+}

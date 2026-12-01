@@ -1,0 +1,20 @@
+{
+  "kind": "blocks",
+  "blocks": [
+    {
+      "type": "tiles",
+      "items": [
+        {
+          "title": "Arashiyama",
+          "icon": "leaf",
+          "ask": "Add Arashiyama"
+        },
+        {
+          "title": "Gion",
+          "icon": "moon",
+          "run": "Add a Gion walk"
+        }
+      ]
+    }
+  ]
+}

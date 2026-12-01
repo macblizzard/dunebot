@@ -1,0 +1,33 @@
+{
+  "kind": "blocks",
+  "blocks": [
+    {
+      "type": "grid",
+      "children": [
+        {
+          "type": "bar",
+          "label": "Food",
+          "value": 7200,
+          "max": 8000,
+          "unit": "₹"
+        },
+        {
+          "type": "bar",
+          "label": "Travel",
+          "value": 2100,
+          "max": 4000,
+          "unit": "₹"
+        },
+        {
+          "type": "badge",
+          "text": "3 bills"
+        },
+        {
+          "type": "badge",
+          "text": "No card spend",
+          "tone": "good"
+        }
+      ]
+    }
+  ]
+}

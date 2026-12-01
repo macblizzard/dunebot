@@ -1,0 +1,35 @@
+{
+  "kind": "blocks",
+  "blocks": [
+    {
+      "type": "row",
+      "children": [
+        {
+          "type": "tabs",
+          "tabs": [
+            {
+              "label": "Rent",
+              "children": [
+                {
+                  "type": "divider"
+                }
+              ]
+            },
+            {
+              "label": "Buy",
+              "children": [
+                {
+                  "type": "divider"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "text",
+          "text": "side by side"
+        }
+      ]
+    }
+  ]
+}

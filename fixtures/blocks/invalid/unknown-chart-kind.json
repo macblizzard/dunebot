@@ -1,0 +1,17 @@
+{
+  "kind": "blocks",
+  "blocks": [
+    {
+      "type": "chart",
+      "kind": "pie3d",
+      "series": [
+        {
+          "name": "a",
+          "data": [
+            1
+          ]
+        }
+      ]
+    }
+  ]
+}

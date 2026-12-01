@@ -1,0 +1,19 @@
+{
+  "kind": "blocks",
+  "blocks": [
+    {
+      "type": "table",
+      "columns": [
+        "Phone",
+        "Price",
+        "Camera"
+      ],
+      "rows": [
+        [
+          "Pixel 10a",
+          "₹44,999"
+        ]
+      ]
+    }
+  ]
+}

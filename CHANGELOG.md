@@ -9,6 +9,18 @@ from the repository's history and the published release pages.
 
 ## [Unreleased]
 
+- **An answer can be drawn as blocks — charts, tables, calculators — on every surface.** A reply can
+  carry a `blocks` card instead of a paragraph: the bot writes `cards/<id>.json`, the marker line
+  names it, and the Mac, the iPhone and the web page each draw it. The host validates the document on
+  arrival against the type table in `docs/BLOCKS.md` — an unknown type, a count or a title over its
+  cap, a number that is a string, HTML in a text field, a formula outside the closed grammar — and
+  refuses with **one sentence naming the block and the rule** (`block 3 has no type this host draws
+  (…)`) instead of drawing something wrong. The web page gets its first block renderer
+  (`duned/assets/web/blocks.js`, SVG and CSS, no build step) with a formula evaluator, so a
+  `calculator` moves when you drag a slider and `actions`/`tiles`/`form` send through the composer's
+  own route. The new bundled `agent-blocks` skill tells a bot when to reach for a block list, how to
+  write the card, and that its numbers may only come from a tool or the owner. Golden documents live
+  in `fixtures/blocks/`, one per type plus a refusal manifest that both renderers are checked against.
 - **Skills, MCP and Library: Done works again, and each row has a switch.** On 0.1.715 the Done
   button did nothing on exactly those three sheets. The cause was `duneSwipeToDismiss()`: its swipe
   affordance was a transparent 44 pt band laid over the top of the sheet with a

@@ -1,0 +1,10 @@
+{
+  "kind": "blocks",
+  "blocks": [
+    {
+      "type": "image",
+      "url": "https://upload.wikimedia.org/wikipedia/commons/1/16/KyotoFushimiInariLarge.jpg",
+      "caption": "Where the money went"
+    }
+  ]
+}

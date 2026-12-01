@@ -38,7 +38,7 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
-use axum::{Form, Router};
+use axum::{Form, Json, Router};
 use maud::{html, Markup, DOCTYPE};
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
@@ -295,6 +295,11 @@ pub(crate) fn router_with(web: Arc<Web>) -> Router {
         .route("/app/cards", get(cards_page))
         .route("/app/cards/{id}/answer", post(card_answer))
         .route("/app/cards/{id}/cancel", post(card_cancel))
+        // A card a bot wrote beside its transcript, for the page's own renderer. The apps fetch
+        // `GET /v1/cards/{id}?session=…` with a device ticket; a browser has a cookie and a bot
+        // name, so this is the same document behind the same gate, resolved by bot instead of by
+        // session (`cards::read_for_bot` runs the identical guards).
+        .route("/app/bots/{bot}/cards/{id}", get(card_json))
         // The first-boot wizard. Both verbs answer 404 the moment a user exists; while none does,
         // every `/app` page redirects here (`gate`).
         .route("/setup", get(setup::page).post(setup::submit))
@@ -319,7 +324,10 @@ async fn headers_layer(req: axum::extract::Request, next: axum::middleware::Next
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
         header::HeaderValue::from_static(
-            "default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self'; \
+            // `img-src 'self' https:` and nothing wider: a block may name a real photo, the host
+            // refuses any url that is not https (`cards::validate_blocks`), and no other scheme or
+            // host reaches this page — no http, no data:, no blob:, no other origin for a script.
+            "default-src 'none'; img-src 'self' https:; style-src 'self'; script-src 'self'; \
              connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
         ),
     );
@@ -1241,13 +1249,24 @@ fn message_markup(bot: &str, message: &Message) -> Markup {
         };
     }
     let who = if message.role == "user" { "you" } else { bot };
+    // A reply that carries block cards loses their directive lines and gains an empty slot for each:
+    // `blocks.js` fetches the validated card from the host and draws it. An approval or task card is
+    // a different surface (`/app/cards`), so its marker stays in the prose exactly as it always was.
+    let scan = scan_blocks(&message.text);
     html! {
         div class={ "msg " (message.role) } {
             div class="who" {
                 span { (who) }
                 (stamp_markup(message.at))
             }
-            div class="bubble" { (message.text) }
+            div class="bubble" { (scan.prose) }
+            @for id in &scan.cards {
+                // No bot-supplied string reaches an attribute that is parsed as anything but text:
+                // the id is what the marker's own grammar allows, and the card is JSON.
+                div class="blocks" data-card=(id) aria-live="polite" {
+                    p class="meta" { "Drawing the card…" }
+                }
+            }
             @if !message.attachments.is_empty() {
                 div class="chips" {
                     @for name in &message.attachments { span class="meta" { "📎 " (name) } }
@@ -1255,6 +1274,114 @@ fn message_markup(bot: &str, message: &Message) -> Markup {
             }
         }
     }
+}
+
+/// What a reply's block markers reduce to: the prose without them, and the card ids in order.
+struct BlocksScan {
+    prose: String,
+    cards: Vec<String>,
+}
+
+/// `::card{id="c-9b" kind="blocks" file="cards/c-9b.json"}`, alone on its line and outside a fenced
+/// code block, for the `blocks` kind only.
+///
+/// The rules are `Sources/DuneCards/CardMarker.swift`'s, deliberately: a surface that disagreed
+/// about which lines are markers would either eat a sentence (`Here: ::card{…}`) or draw nothing
+/// where the reply said there was a card. Everything this does not recognise is left untouched.
+fn scan_blocks(text: &str) -> BlocksScan {
+    let mut prose: Vec<&str> = Vec::new();
+    let mut cards: Vec<String> = Vec::new();
+    let mut fenced = false;
+    for line in text.split('\n') {
+        let trimmed = line.trim();
+        if trimmed.starts_with("```") {
+            fenced = !fenced;
+            prose.push(line);
+            continue;
+        }
+        if !fenced {
+            if let Some(body) = trimmed
+                .strip_prefix("::card{")
+                .and_then(|rest| rest.strip_suffix('}'))
+            {
+                // A brace inside the attributes would be a second marker or nested data; the
+                // marker grammar has none, so it is prose.
+                if !body.contains('{') && !body.contains('}') {
+                    let attributes = marker_attributes(body);
+                    let kind = attributes
+                        .iter()
+                        .find(|(name, _)| name == "kind")
+                        .map(|(_, value)| value.as_str());
+                    let id = attributes
+                        .iter()
+                        .find(|(name, _)| name == "id")
+                        .map(|(_, value)| value.clone());
+                    if let (Some("blocks"), Some(id)) = (kind, id) {
+                        if crate::cards::valid_card_id(&id) {
+                            cards.push(id);
+                            // The blank line that spaced the marker out goes with it, so the prose
+                            // does not end in a gap where the card now stands.
+                            while prose.last().map(|last| last.trim().is_empty()).unwrap_or(false) {
+                                prose.pop();
+                            }
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+        prose.push(line);
+    }
+    while prose.last().map(|last| last.trim().is_empty()).unwrap_or(false) {
+        prose.pop();
+    }
+    BlocksScan {
+        prose: prose.join("\n"),
+        cards,
+    }
+}
+
+/// `name="value"` pairs inside a marker's braces, in the order they were written.
+fn marker_attributes(body: &str) -> Vec<(String, String)> {
+    let chars: Vec<char> = body.chars().collect();
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < chars.len() {
+        while at < chars.len() && (chars[at].is_whitespace() || chars[at] == ',') {
+            at += 1;
+        }
+        let start = at;
+        while at < chars.len() && (chars[at].is_ascii_alphanumeric() || chars[at] == '_' || chars[at] == '-') {
+            at += 1;
+        }
+        if at == start {
+            break;
+        }
+        let name: String = chars[start..at].iter().collect();
+        while at < chars.len() && chars[at].is_whitespace() {
+            at += 1;
+        }
+        if at >= chars.len() || chars[at] != '=' {
+            continue;
+        }
+        at += 1;
+        while at < chars.len() && chars[at].is_whitespace() {
+            at += 1;
+        }
+        if at >= chars.len() || (chars[at] != '"' && chars[at] != '\'') {
+            continue;
+        }
+        let quote = chars[at];
+        at += 1;
+        let value_start = at;
+        while at < chars.len() && chars[at] != quote {
+            at += 1;
+        }
+        let value: String = chars[value_start..at].iter().collect();
+        at += 1;
+        out.push((name, value));
+    }
+    out
 }
 
 fn approval_markup(session: &Session, bot: &str, key: &str, title: &str, kind: &str, options: &[(String, String)]) -> Markup {
@@ -1845,6 +1972,59 @@ async fn card_cancel(
     }
 }
 
+/// `GET /app/bots/{bot}/cards/{id}` — one card, as JSON, for the page's block renderer.
+///
+/// The body is the shape the apps already receive from `GET /v1/cards/{id}`
+/// (`{card, mtime, final}`), because a card is a document and a second shape would be a second
+/// contract. A refusal carries the host's own sentence in `detail`, which the page prints where the
+/// card would have been drawn — a broken block card is a sentence, never an empty space.
+async fn card_json(
+    State(web): State<Arc<Web>>,
+    Path((bot, id)): Path<(String, String)>,
+    headers: HeaderMap,
+) -> Response {
+    match gate(&web, &headers) {
+        Gate::Ok(..) => {}
+        Gate::Unset => {
+            return (
+                StatusCode::CONFLICT,
+                Json(json!({"error": "no_account", "detail": "This host has no account yet. Set it up first."})),
+            )
+                .into_response()
+        }
+        Gate::Anonymous => {
+            return (
+                StatusCode::UNAUTHORIZED,
+                Json(json!({"error": "sign_in", "detail": "Sign in to read a card."})),
+            )
+                .into_response()
+        }
+    }
+    if find_bot(&web, &bot).is_none() {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({
+                "error": "no_such_bot",
+                "detail": format!("There is no bot called `{bot}` on this host."),
+            })),
+        )
+            .into_response();
+    }
+    match crate::cards::read_for_bot(&web.app, &bot, &id) {
+        Ok((card, mtime)) => Json(json!({
+            "card": card,
+            "mtime": mtime,
+            "final": crate::cards::is_final(&card),
+        }))
+        .into_response(),
+        Err(error) => (
+            error.status(),
+            Json(json!({"error": error.code_name(), "detail": error.sentence()})),
+        )
+            .into_response(),
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Assets
 // ---------------------------------------------------------------------------------------------
@@ -2414,6 +2594,9 @@ fn shell(web: &Web, session: &Session, title: &str, active: Option<&str>, sectio
                 link rel="icon" type="image/svg+xml" href="/app/assets/mark.svg";
                 link rel="stylesheet" href={ "/app/assets/app.css?v=" (env!("CARGO_PKG_VERSION")) };
                 script src={ "/app/assets/app.js?v=" (env!("CARGO_PKG_VERSION")) } defer {}
+                // Block cards are drawn by their own file: a reply that carries one is the only
+                // thing on the page that needs it, and it is one `<script>` the browser caches.
+                script src={ "/app/assets/blocks.js?v=" (env!("CARGO_PKG_VERSION")) } defer {}
             }
             body {
                 div class="shell" {

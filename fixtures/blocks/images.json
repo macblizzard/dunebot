@@ -1,0 +1,16 @@
+{
+  "kind": "blocks",
+  "blocks": [
+    {
+      "type": "images",
+      "title": "Kyoto",
+      "images": [
+        {
+          "url": "https://upload.wikimedia.org/wikipedia/commons/1/16/KyotoFushimiInariLarge.jpg",
+          "caption": "Fushimi Inari",
+          "source": "Wikimedia"
+        }
+      ]
+    }
+  ]
+}

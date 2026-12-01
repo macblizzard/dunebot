@@ -1,0 +1,23 @@
+{
+  "kind": "blocks",
+  "blocks": [
+    {
+      "type": "layers",
+      "title": "Network stack",
+      "caption": "Bottom first.",
+      "layers": [
+        {
+          "id": "ip",
+          "label": "Internet",
+          "tone": "blue",
+          "note": "Routes packets."
+        },
+        {
+          "id": "app",
+          "label": "Application",
+          "tone": "green"
+        }
+      ]
+    }
+  ]
+}

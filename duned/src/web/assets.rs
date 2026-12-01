@@ -10,6 +10,14 @@
 pub const CSS: &str = include_str!("../../assets/web/app.css");
 pub const MARK: &str = include_str!("../../assets/web/mark.svg");
 
+/// The block renderer: every type in `docs/BLOCKS.md`, drawn with CSS and SVG.
+///
+/// An ordinary file rather than a Rust string, unlike [`JS`], because it is the largest script the
+/// product serves and it is read by whoever adds a block type — reviewing it here is the point. It
+/// is *also* the one interpreter file inside `duned/`, so `docs/RUST-FIRST.md` carries its row:
+/// nothing on the host executes it; the reader's browser does.
+pub const BLOCKS_JS: &str = include_str!("../../assets/web/blocks.js");
+
 /// The same mark with its eyes blinking, for the sign-in card — the web app's first paint. A second
 /// file rather than a script or a replacement: an SVG loaded through `<img>` cannot be animated from
 /// the page, and the favicon and the rail must keep the still one.
@@ -197,6 +205,7 @@ pub fn get(name: &str) -> Option<(&'static str, &'static str)> {
     match name {
         "app.css" => Some((CSS, "text/css; charset=utf-8")),
         "app.js" => Some((JS, "text/javascript; charset=utf-8")),
+        "blocks.js" => Some((BLOCKS_JS, "text/javascript; charset=utf-8")),
         "mark.svg" => Some((MARK, "image/svg+xml")),
         "mark-blink.svg" => Some((MARK_BLINK, "image/svg+xml")),
         _ => None,
@@ -217,6 +226,43 @@ mod tests {
                     !body.contains(needle),
                     "{name} contains {needle:?}: an asset must not reach another host"
                 );
+            }
+        }
+    }
+
+    /// Every type the host validates has a renderer on the page: one table in Rust, one in the
+    /// script, and this is the test that keeps them from drifting apart.
+    #[test]
+    fn every_block_type_the_host_validates_has_a_renderer() {
+        for kind in crate::cards::BLOCK_TYPES {
+            let key = format!("\"{kind}\":");
+            assert!(
+                BLOCKS_JS.contains(&key),
+                "blocks.js has no renderer for `{kind}` — the host would accept a card the page cannot draw"
+            );
+        }
+        assert_eq!(
+            get("blocks.js").map(|(_, kind)| kind),
+            Some("text/javascript; charset=utf-8")
+        );
+    }
+
+    /// A bot's string is never parsed as markup: `textContent` or a node, and nothing else.
+    #[test]
+    fn the_block_renderer_never_parses_a_string_as_markup() {
+        for forbidden in ["innerHTML =", "innerHTML=", "insertAdjacentHTML", "outerHTML", "document.write"] {
+            assert!(!BLOCKS_JS.contains(forbidden), "blocks.js uses {forbidden}");
+        }
+        // The one absolute URL in the script is the SVG namespace, which is an identifier and not a
+        // request: anything else would be a second origin the CSP forbids anyway.
+        for line in BLOCKS_JS.lines() {
+            for needle in ["http://", "https://"] {
+                if let Some(at) = line.find(needle) {
+                    assert!(
+                        line[at..].starts_with("http://www.w3.org/2000/svg"),
+                        "blocks.js reaches another host: {line}"
+                    );
+                }
             }
         }
     }

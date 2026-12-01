@@ -1,0 +1,12 @@
+{
+  "kind": "blocks",
+  "blocks": [
+    {
+      "type": "bar",
+      "label": "Grocery budget",
+      "value": 6120,
+      "max": 8000,
+      "unit": "₹"
+    }
+  ]
+}

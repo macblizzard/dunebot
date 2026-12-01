@@ -1,0 +1,38 @@
+{
+  "kind": "blocks",
+  "blocks": [
+    {
+      "type": "flow",
+      "id": "tf",
+      "title": "Attention, repeated",
+      "direction": "right",
+      "nodes": [
+        {
+          "id": "tok",
+          "label": "Tokens",
+          "holds": [
+            "The",
+            "cat"
+          ]
+        },
+        {
+          "id": "attn",
+          "label": "Attention"
+        },
+        {
+          "id": "out",
+          "label": "Next word"
+        }
+      ],
+      "groups": [
+        {
+          "label": "Repeated",
+          "nodes": [
+            "attn"
+          ],
+          "count": 6
+        }
+      ]
+    }
+  ]
+}

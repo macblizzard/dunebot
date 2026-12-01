@@ -1,0 +1,33 @@
+{
+  "kind": "blocks",
+  "blocks": [
+    {
+      "type": "kpis",
+      "items": [
+        {
+          "label": "Revenue",
+          "value": 72275,
+          "unit": "₹Cr",
+          "change": 2.2
+        },
+        {
+          "label": "Net margin",
+          "value": 18.6,
+          "unit": "%",
+          "change": -0.9,
+          "change_unit": "pt",
+          "trend": [
+            19.1,
+            18.9,
+            18.6
+          ]
+        },
+        {
+          "label": "Orders",
+          "value": 1240,
+          "change": 4.1
+        }
+      ]
+    }
+  ]
+}

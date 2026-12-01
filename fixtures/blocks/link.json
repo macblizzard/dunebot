@@ -1,0 +1,10 @@
+{
+  "kind": "blocks",
+  "blocks": [
+    {
+      "type": "link",
+      "text": "Open the ledger",
+      "url": "https://example.com/ledger"
+    }
+  ]
+}
