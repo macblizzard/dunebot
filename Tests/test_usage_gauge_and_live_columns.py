@@ -24,9 +24,10 @@ What each guard is for:
   formatters would be three answers, and the web page already had its own.
 * **One number, not two.** No surface prints a `+` delta on the row: a delta beside a gauge is a
   second number answering a different question (this frame's tokens, cache re-read included).
-* **Nothing invented.** The numerator is the host's `context.used` (the newest turn's
-  `input_tokens + output_tokens`); the denominator is the host's `context_window` from the driver's
-  own registry. `nil` prints no denominator rather than a made-up `1M`.
+* **Nothing invented.** The numerator is the host's `context.used` — the engine's own `used` from a
+  `usage_update` when it sends one, else the newest turn's prompt (`input_tokens` alone, never
+  `input + output`); the denominator is the host's `context_window` from the driver's own registry.
+  `nil` prints no denominator rather than a made-up `1M`.
 * **No layout jump.** `0/1M` and `999k/1M` must occupy one box: a fixed frame on the apps, a
   `min-width` in `ch` on the page, tabular digits everywhere.
 """
@@ -137,8 +138,11 @@ class TheCounterIsAUsedOfWindowGauge(unittest.TestCase):
     def test_the_host_sends_both_numbers(self) -> None:
         self.assertIn('"used": used', USAGE)
         self.assertIn('"window": window', USAGE)
-        self.assertIn('part("input_tokens") + part("output_tokens")', USAGE,
-                      "the numerator is the newest turn's prompt plus its answer")
+        self.assertIn('part("input_tokens")', USAGE,
+                      "the numerator is the newest turn's prompt — the context the engine was "
+                      "handed, not its prompt plus its answer")
+        self.assertNotIn('part("output_tokens")', USAGE,
+                         "the answer is the generation, not the context: adding it is the bug")
         self.assertIn("context_window(home, b.driver.id, model.as_deref())", USAGE)
 
 

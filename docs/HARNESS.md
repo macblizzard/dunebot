@@ -1052,9 +1052,36 @@ The `usage` on `message.done` is what the driver said the model cost, or `null` 
   "source": "acp",
   "session_total_tokens": 18234,
   "session_total_cost_usd": 0.031,
-  "session_turns": 12
+  "session_turns": 12,
+  "context_used": 812,
+  "context_max": 1048576
 }
 ```
+
+Two different questions live in that block, and the field names keep them apart.
+
+**`input_tokens` / `output_tokens` / `total_tokens` / `session_*` are spend.** They are what the turn
+was billed for and what the conversation has been billed for over its whole life.
+
+**`context_used` / `context_max` are occupancy** — the composer's row, and it means the context of the
+request in flight, from the engine's `usage_update` when it sends one, else the prompt size — never
+the session total. In order:
+
+1. A `session/update` with `sessionUpdate: "usage_update"` carries the agent's own `used` and `size`
+   for the request it just built (the dialects that spell them `usedTokens` / `sizeTokens` are read
+   too). The **last** one seen during the turn is recorded on the outcome and becomes
+   `context_used` / `context_max`. A usage update is a measurement, not an answer: it is classified
+   `Usage`, it never carries `text`, and it never reaches the transcript or the reply.
+2. With no usage update, `context_used` is `input_tokens` **alone** — the prompt the engine was
+   handed. It is never `input + output`: the answer is the generation, not the context. That sum is
+   what made a 149k request print as `263k/1M`, and it is the bug this field order fixes.
+3. `context_max` is the usage update's `size` when there is one, else the model's own context window
+   from the driver's registry, else `null` — and the row then prints the count with no denominator
+   rather than a made-up one.
+
+The row the apps draw is `used/window` (`SessionLine.context(used:limit:)`, `123k/1M`); the spend
+stays in its tooltip. `GET /v1/bots/{bot}/usage` answers the same gauge as `context: {used, window}`
+from the newest stored turn's `input_tokens`, which is what a reader that arrives between turns sees.
 
 * The numbers come from ACP's `PromptResponse.usage`, normalised (`inputTokens` / `input_tokens` /
   `promptTokens` are all accepted) in `harness::usage_from_reply`. Nothing is estimated: a driver that
@@ -1080,7 +1107,10 @@ transcript or the roster preview — the apps fold it under the reply as `.think
 destination the relay's `reasoning.delta` has. `tool_call` and `tool_call_update` (ACP has no
 separate result variant; the result travels on the update that follows the call) become
 `tool.update`. `plan` is the agent's own task list: it stays on the internal `update` event and no
-app draws it. Anything else — `user_message_chunk`, a later schema's variants, an agent's own
+app draws it. `usage_update` is the agent's own context gauge — `used` of `size` for the request it
+just built — and it is classified `Usage`: it stays on `update`, the last one seen during the turn
+becomes the outcome's `context`, and it carries no `text` because a token count is not a sentence the
+bot said. Anything else — `user_message_chunk`, a later schema's variants, an agent's own
 extension — is `Other`: reported on `update` for a reader that knows it, never published as an
 answer. ACP has no `error` session update at all: a failed turn is a JSON-RPC error reply or a
 closed child, which is the `error` event. A turn that ends having sent no `agent_message_chunk`

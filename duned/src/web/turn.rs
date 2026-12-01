@@ -470,15 +470,18 @@ async fn run(registry: Arc<Registry>, turn: Arc<Turn>, bot: String, prompt: Stri
                         "acp",
                     );
                     let totals = registry.app.store.usage_for_conversation(&conversation);
-                    // The gauge the page's counter prints, on the same frame the totals ride: what
-                    // this turn put in the context, over the model's own window. `context_window`
-                    // is `null` when the driver states none, and the page then prints the count
-                    // without a denominator.
+                    // The gauge the page's counter prints, on the same frame the totals ride: the
+                    // request in flight, over the window it is sent into. The engine's own
+                    // `usage_update` when it sent one, else the prompt's `input_tokens` alone —
+                    // never `input + output`, which is spend and not occupancy. `context_window`
+                    // is the fallback denominator, `null` when the driver states none.
                     let window = crate::model_catalogue::context_window(
                         &registry.home,
                         bound.driver.id,
                         bound.binding.model.as_deref(),
                     );
+                    let (context_used, context_max) =
+                        crate::harness::context_gauge(Some(&usage), outcome.context, window);
                     json!({
                         "input_tokens": usage.input_tokens,
                         "output_tokens": usage.output_tokens,
@@ -488,8 +491,8 @@ async fn run(registry: Arc<Registry>, turn: Arc<Turn>, bot: String, prompt: Stri
                         "session_total_tokens": totals.total_tokens,
                         "session_turns": totals.turns,
                         // The engine's own field names, so one decoder reads both hosts.
-                        "context_used": usage.input_tokens + usage.output_tokens,
-                        "context_max": window,
+                        "context_used": context_used,
+                        "context_max": context_max,
                     })
                 }
                 None => Value::Null,

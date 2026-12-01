@@ -24,10 +24,11 @@
 //! { "host": { …totals… }, "bots": [ {"bot": "aria", "total": { … }}, … ], "count": 1 }
 //! ```
 //!
-//! `context` is the one block that is *not* a sum: `used` is the newest turn's prompt plus its
-//! answer (how much of the window the conversation now occupies), `window` the model's own context
-//! window from the driver's registry (`null` when the driver states none). The composer prints
-//! `used/window`; the `conversation`/`total` totals are what it keeps in the tooltip.
+//! `context` is the one block that is *not* a sum: `used` is the newest turn's prompt size
+//! (`input_tokens` alone — the context the engine was handed, not the answer it generated), `window`
+//! the model's own context window from the driver's registry (`null` when the driver states none).
+//! The composer prints `used/window`; the `conversation`/`total` totals are what it keeps in the
+//! tooltip. It is never the session total.
 //!
 //! `cost_usd` is `null` when no turn was priced — the same rule as the counter: a driver that says
 //! nothing about money must not make the total read as free. A bot with no turns answers zeros and
@@ -67,20 +68,25 @@ fn totals_body(bot: &str, conversation_id: Option<&str>, conversation: UsageTota
 /// How full the conversation's context is: `used` of `window`, the pair the composer divides.
 ///
 /// Deliberately not the session total. A total ("2.0M tokens") says what this chat has cost over its
-/// whole life; the gauge the owner asked for says how much of the model's window the next turn will
-/// be handed. The two numbers therefore come from two different places, and both are measured:
+/// whole life; the gauge the owner asked for says how much of the model's window the next request
+/// will be handed. The two numbers therefore come from two different places, and both are measured:
 ///
-/// * `used` is the newest turn's `input_tokens + output_tokens` — the prompt that turn was sent plus
-///   the answer it added, which is what the conversation now occupies. `0` before any turn, which is
-///   a measurement of an empty conversation rather than a guess.
+/// * `used` is the newest turn's **`input_tokens` alone** — the prompt that turn was sent, which is
+///   the context the engine was given. Not `input + output`: the answer is what the turn generated,
+///   not what the window holds, and adding it is what made a 149k request read as 263k. `0` before
+///   any turn, which is a measurement of an empty conversation rather than a guess.
 /// * `window` is the model's context window from the driver's own registry
 ///   (`model_catalogue::context_window`, models.dev's `limit.context`). `null` when the driver has
 ///   never stated one; the composer then prints the count without a denominator.
+///
+/// The live frame is better than this snapshot when the engine cooperates: a `usage_update` during
+/// the turn carries the agent's own `used` of `size`, and `message.done` publishes that. This route
+/// is what a reader that arrives later sees, and it answers the same question from the stored row.
 fn context_block(home: &std::path::Path, bot: &str, last: Option<&Value>) -> Value {
     let used = last
         .map(|turn| {
             let part = |key: &str| turn.get(key).and_then(Value::as_i64).unwrap_or(0).max(0);
-            part("input_tokens") + part("output_tokens")
+            part("input_tokens")
         })
         .unwrap_or(0);
     let bound = crate::harness::binding::load(home, bot).ok();
@@ -206,8 +212,9 @@ mod tests {
         .expect("registry");
     }
 
-    /// The gauge the composer prints: the newest turn's prompt plus its answer, over the model's
-    /// window — not the conversation's lifetime total.
+    /// The gauge the composer prints: the newest turn's **prompt** — the context the engine was
+    /// handed — over the model's window. Not its prompt plus its answer, and not the conversation's
+    /// lifetime total.
     #[test]
     fn the_context_block_is_used_of_the_models_window() {
         let home = scratch("context");
@@ -217,7 +224,10 @@ mod tests {
             "input_tokens": 13_908, "output_tokens": 536, "total_tokens": 316_203,
         });
         let block = context_block(&home, "aria", Some(&last));
-        assert_eq!(block["used"], 14_444, "prompt plus answer, not the driver's cached total");
+        assert_eq!(
+            block["used"], 13_908,
+            "the prompt alone — not prompt plus answer, and not the driver's cached total"
+        );
         assert_eq!(block["window"], 1_048_576);
         assert_eq!(block["model"], "opencode-go/deepseek-v4.1-flash");
         assert_eq!(block["source"], "last-turn");
