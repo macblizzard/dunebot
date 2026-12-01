@@ -401,6 +401,39 @@ pub struct TurnOutcome {
     /// What the model cost, when the driver said. `None` is "it reported nothing", never zero: a
     /// counter that shows `0` for a turn nobody measured is a number the owner would trust.
     pub usage: Option<TurnUsage>,
+    /// The engine's own context gauge from the **last** `usage_update` it sent this turn: `used` of
+    /// `size`. `None` when it sent none, and the caller then falls back to the prompt's own size.
+    ///
+    /// This is the number the composer's row prints, and it is deliberately not `usage`: `usage` is
+    /// what the turn *spent* (prompt plus generation, and on a cached prompt a re-read of the whole
+    /// conversation), while this is how full the window is for the request in flight. They are
+    /// different questions and on a real turn they differ by tens of thousands of tokens.
+    pub context: Option<(u64, u64)>,
+}
+
+/// The composer's gauge for one turn: how full the window is for the request in flight.
+///
+/// The preference order is the whole of this function, and it is about *what the number means*:
+///
+/// 1. **The engine's own measurement**, when it sent a `usage_update`: its `used` of its `size`.
+///    The agent built the request, so its count is the one that answers "how full is the window".
+/// 2. **Otherwise the prompt's size** — `usage.input_tokens` alone. That is the context the engine
+///    was handed. It is never `input + output`: the output is the generation, not the context, and
+///    adding it is what made the row read `263k` where the request was `149k`.
+/// 3. **The window** is the engine's `size` when it sent one, else the model's context window from
+///    the driver's registry. `None` means the driver states no window, and the row then prints the
+///    count with no denominator rather than a made-up one.
+///
+/// Never the session total: that is the spend, and it lives in `session_total_tokens`.
+pub fn context_gauge(
+    usage: Option<&TurnUsage>,
+    engine: Option<(u64, u64)>,
+    window: Option<u64>,
+) -> (u64, Option<u64>) {
+    match engine {
+        Some((used, size)) => (used, Some(size)),
+        None => (usage.map(|u| u.input_tokens).unwrap_or(0), window),
+    }
 }
 
 /// One turn's tokens and money, normalised from whatever the driver called its fields.
@@ -596,11 +629,14 @@ pub fn update_event(session_id: &str, update: &acp::SessionUpdate) -> Value {
                 event["thought"] = json!(text);
             }
         }
-        // A tool call, its result, a plan and anything this build does not model carry no `text`:
-        // the caller reads them from `kind` and the raw `update`, and none of them is a reply.
+        // A tool call, its result, a plan, a usage gauge and anything this build does not model
+        // carry no `text`: the caller reads them from `kind` and the raw `update`, and none of them
+        // is a reply. A `usage_update` is a measurement of the request, so putting it in `text`
+        // would show the owner a token count as if the bot had said it.
         acp::UpdateClass::ToolCall
         | acp::UpdateClass::ToolResult
         | acp::UpdateClass::Plan
+        | acp::UpdateClass::Usage
         | acp::UpdateClass::Other => {}
     }
     event
@@ -1258,6 +1294,10 @@ async fn drive(
 
     let mut updates = 0u64;
     let mut permission_requests = 0u64;
+    // The engine's own context gauge, from the last `usage_update` it sends this turn. Held here
+    // rather than read off every frame at the end: an agent may send several as the request it is
+    // building grows, and the one that matters is the one that describes the request that was sent.
+    let mut context: Option<(u64, u64)> = None;
     let timeout = turn_timeout();
     // The prompt is about to be written. This is the boundary the app cares about: everything before
     // it was the host (a cold `spawn` + `initialize` + `session/new`), everything after it is the
@@ -1363,6 +1403,9 @@ async fn drive(
             event = events.recv() => match event {
                 Ok(acp::Event::Update { session_id, update }) => {
                     updates += 1;
+                    if let Some(seen) = update.usage() {
+                        context = Some(seen);
+                    }
                     // The agent has begun saying *something* — a thought, a tool call, or the first
                     // word. Said once, before the update itself, so a composer that was showing
                     // "waiting for the model" can switch to "thinking".
@@ -1444,6 +1487,9 @@ async fn drive(
         match event {
             acp::Event::Update { session_id, update } => {
                 updates += 1;
+                if let Some(seen) = update.usage() {
+                    context = Some(seen);
+                }
                 note_first_text(timing, &update);
                 emit(update_event(&session_id, &update));
             }
@@ -1498,6 +1544,7 @@ async fn drive(
         updates,
         permission_requests,
         usage,
+        context,
     })
 }
 
@@ -1678,6 +1725,7 @@ mod tests {
             acp::SessionUpdate::TOOL_CALL,
             acp::SessionUpdate::TOOL_RESULT,
             acp::SessionUpdate::PLAN,
+            acp::SessionUpdate::USAGE,
             "some_future_update",
         ] {
             let event = update_event("s", &update(kind, "not the answer"));
@@ -1685,5 +1733,70 @@ mod tests {
             assert!(event.get("text").is_none(), "{kind} carried text: {event}");
             assert!(event.get("thought").is_none(), "{kind} carried thought: {event}");
         }
+    }
+
+    #[test]
+    fn a_usage_update_is_the_context_gauge_and_never_the_reply() {
+        // ACP's `UsageUpdate`: the agent's own `used` of `size` for the request it just built.
+        let update: acp::SessionUpdate = serde_json::from_value(json!({
+            "sessionUpdate": "usage_update",
+            "used": 149_000,
+            "size": 1_048_576,
+        }))
+        .expect("a usage update");
+        assert_eq!(update.class(), acp::UpdateClass::Usage);
+        assert_eq!(update.usage(), Some((149_000, 1_048_576)));
+        // It is a measurement, not an answer: it must never reach `text`.
+        let event = update_event("s", &update);
+        assert_eq!(event["kind"], "usage_update");
+        assert!(event.get("text").is_none(), "the gauge landed in `text`: {event}");
+        assert!(event.get("thought").is_none(), "{event}");
+        // The raw frame still carries both numbers for a reader that wants them itself.
+        assert_eq!(event["update"]["used"], json!(149_000));
+        assert_eq!(event["update"]["size"], json!(1_048_576));
+    }
+
+    #[test]
+    fn the_dialect_spellings_of_the_usage_fields_are_read() {
+        // `usedTokens` / `sizeTokens`, and numbers sent as strings: the same gauge, not a `None`.
+        let spelled: acp::SessionUpdate = serde_json::from_value(json!({
+            "sessionUpdate": "usage_update",
+            "usedTokens": "151000",
+            "sizeTokens": 200_000,
+        }))
+        .expect("a usage update");
+        assert_eq!(spelled.usage(), Some((151_000, 200_000)));
+        // A window of zero is not a denominator, and another kind never reports a gauge at all.
+        let empty: acp::SessionUpdate =
+            serde_json::from_value(json!({"sessionUpdate": "usage_update", "used": 10, "size": 0}))
+                .expect("a usage update");
+        assert_eq!(empty.usage(), None);
+        assert_eq!(update(acp::SessionUpdate::PLAN, "x").usage(), None);
+    }
+
+    #[test]
+    fn the_gauge_prefers_the_engine_and_otherwise_the_prompt_alone() {
+        let usage = TurnUsage {
+            input_tokens: 149_000,
+            output_tokens: 114_000,
+            total_tokens: 263_000,
+            cost_usd: None,
+        };
+        // 1. The engine measured the request: its `used` of its `size`, and the registry's window
+        //    (200k here) is not consulted at all.
+        assert_eq!(
+            context_gauge(Some(&usage), Some((151_000, 1_048_576)), Some(200_000)),
+            (151_000, Some(1_048_576))
+        );
+        // 2. No usage update: the prompt alone, over the model's own window.
+        let (used, max) = context_gauge(Some(&usage), None, Some(1_048_576));
+        assert_eq!(used, 149_000);
+        assert_eq!(max, Some(1_048_576));
+        // …and specifically *not* the spend: the answer is the generation, not the context.
+        assert_ne!(used, usage.input_tokens + usage.output_tokens);
+        // 3. No window either: the count with no denominator, never a made-up one.
+        assert_eq!(context_gauge(Some(&usage), None, None), (149_000, None));
+        // A turn the driver measured nothing for still states a gauge it did not spend on.
+        assert_eq!(context_gauge(None, Some((7, 10)), Some(10)), (7, Some(10)));
     }
 }

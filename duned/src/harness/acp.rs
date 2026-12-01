@@ -243,6 +243,10 @@ impl SessionUpdate {
     /// carried by the update that follows the call, so this is the tool-result channel.
     pub const TOOL_RESULT: &'static str = "tool_call_update";
     pub const PLAN: &'static str = "plan";
+    /// The agent's own account of how full the context is for the request it just built: `used` of
+    /// `size`. It is a measurement of the *request*, so it is neither the assistant's words nor the
+    /// conversation's spend — a consumer that puts it in `text` has invented an answer.
+    pub const USAGE: &'static str = "usage_update";
 
     /// The text of a `*_message_chunk` / `*_thought_chunk`, if this update is one.
     ///
@@ -266,8 +270,35 @@ impl SessionUpdate {
             Self::TOOL_CALL => UpdateClass::ToolCall,
             Self::TOOL_RESULT => UpdateClass::ToolResult,
             Self::PLAN => UpdateClass::Plan,
+            Self::USAGE => UpdateClass::Usage,
             _ => UpdateClass::Other,
         }
+    }
+
+    /// The context gauge a `usage_update` carries: `used` of `size`.
+    ///
+    /// ACP's `UsageUpdate` names the two fields `used` and `size`; the dialects that spell them
+    /// `usedTokens` / `sizeTokens` are read too, so one helper covers both. `None` when this update
+    /// is not a usage update, when it names no gauge, or when it names a `size` of zero — a window
+    /// of nothing is not a denominator.
+    pub fn usage(&self) -> Option<(u64, u64)> {
+        if self.kind != Self::USAGE {
+            return None;
+        }
+        let field = |keys: &[&str]| -> Option<u64> {
+            keys.iter().find_map(|key| {
+                let number = match self.raw.get(*key)? {
+                    Value::Number(n) => n.as_f64(),
+                    // Some agents send their numbers as strings.
+                    Value::String(s) => s.trim().parse::<f64>().ok(),
+                    _ => None,
+                }?;
+                (number.is_finite() && number >= 0.0).then(|| number.round() as u64)
+            })
+        };
+        let used = field(&["used", "usedTokens", "used_tokens"])?;
+        let size = field(&["size", "sizeTokens", "size_tokens"])?;
+        (size > 0).then_some((used, size))
     }
 }
 
@@ -288,6 +319,9 @@ pub enum UpdateClass {
     ToolResult,
     /// `plan` — the agent's own task list; no app draws it, so it stays on `update`.
     Plan,
+    /// `usage_update` — the agent's own `used` of `size` for the request it just built. The
+    /// composer's gauge, recorded on the turn and never published as an answer.
+    Usage,
     /// A kind this build does not model (a later schema, an agent's own extension).
     Other,
 }

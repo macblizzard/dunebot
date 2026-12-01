@@ -141,16 +141,20 @@ class ChoosingAModelPatchesTheBot(unittest.TestCase):
 
 class TheCounterShowsTurnAndSession(unittest.TestCase):
     def test_the_daemon_puts_usage_on_the_final_frame(self) -> None:
-        frame = HARNESS_TURN[HARNESS_TURN.index("let usage_frame = match outcome.usage"):
-                             HARNESS_TURN.index("hub().publish(&bot, \"turn.idle\"")]
-        self.assertIn("st.store.record_turn_usage(", frame,
+        call = HARNESS_TURN[HARNESS_TURN.index("let usage_frame = match outcome.usage"):
+                            HARNESS_TURN.index("hub().publish(&bot, \"turn.idle\"")]
+        self.assertIn("st.store.record_turn_usage(", call,
                       "the row is written before the frame: the total already includes it")
-        self.assertIn("st.store.usage_for_conversation(&session)", frame)
+        self.assertIn("st.store.usage_for_conversation(&session)", call)
+        # The shape lives in the one builder, and the call site hands it the engine's own gauge.
+        self.assertIn("outcome.context,", call,
+                      "the composer's row is the engine's `usage_update`, not this turn's spend")
+        frame = HARNESS_TURN[HARNESS_TURN.index("fn usage_frame("):HARNESS_TURN.index("\nfn fail(")]
         for key in ("input_tokens", "output_tokens", "total_tokens", "cost_usd",
-                    "session_total_tokens", "session_turns"):
+                    "session_total_tokens", "session_turns", "context_used", "context_max"):
             self.assertIn(f'"{key}"', frame, key)
         # A driver that says nothing sends null rather than a zero.
-        self.assertIn("None => Value::Null", frame)
+        self.assertIn("None => Value::Null", call)
         self.assertIn('"usage": usage_frame', HARNESS_TURN)
 
     def test_the_app_decodes_it_and_the_row_prints_it(self) -> None:

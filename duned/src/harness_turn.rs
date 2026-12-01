@@ -931,32 +931,21 @@ async fn drive_turn(st: Arc<AppState>, input: TurnInput) {
                             "acp",
                         );
                         let totals = st.store.usage_for_conversation(&session);
-                        // The composer's gauge, on the frame that ends the turn: `used` is what this
-                        // turn put in the context (its prompt plus its answer), `window` the model's
-                        // own context window from the driver's registry. `null` when the driver
-                        // states none — the row then prints the count with no denominator.
+                        // The model's own window, from the driver's registry, is the fallback
+                        // denominator: it is what the engine's `usage_update` replaces when it
+                        // sends a `size` of its own.
                         let window = crate::model_catalogue::context_window(
                             &st.home,
                             bound.driver.id,
                             bound.binding.model.as_deref(),
                         );
-                        json!({
-                            "input_tokens": usage.input_tokens,
-                            "output_tokens": usage.output_tokens,
-                            "total_tokens": usage.total_tokens,
-                            "cost_usd": usage.cost_usd,
-                            "model": bound.binding.model,
-                            "source": "acp",
-                            // The running totals the composer draws, from the same row set: this
-                            // conversation's whole spend, and how many turns it covers.
-                            "session_total_tokens": totals.total_tokens,
-                            "session_total_cost_usd": totals.cost_usd,
-                            "session_turns": totals.turns,
-                            // The engine's own field names for the same two numbers, so one
-                            // decoder reads both kinds of host.
-                            "context_used": usage.input_tokens + usage.output_tokens,
-                            "context_max": window,
-                        })
+                        usage_frame(
+                            usage,
+                            &totals,
+                            outcome.context,
+                            window,
+                            bound.binding.model.as_deref(),
+                        )
                     }
                     None => Value::Null,
                 };
@@ -989,6 +978,44 @@ async fn drive_turn(st: Arc<AppState>, input: TurnInput) {
         }
     }
     hub().release(&bot);
+}
+
+/// The `usage` block on `message.done`: what the turn cost, and how full the window is.
+///
+/// The two are different numbers and the frame keeps them apart. `input_tokens` / `output_tokens` /
+/// `total_tokens` / `session_total_tokens` are **spend** — what the turn was billed for, and what
+/// the conversation has been billed for over its whole life. `context_used` / `context_max` are
+/// **occupancy**: the request in flight, over the window it is sent into, which is the pair the
+/// composer's row prints.
+///
+/// `context_used` comes from [`harness::context_gauge`], so the order is: the engine's own
+/// `usage_update`, else the prompt's `input_tokens` alone — never `input + output`, because the
+/// generation is not the context. `context_max` is the engine's `size` when it sent one, else the
+/// model's window from the driver's registry, else `null` and the row prints no denominator.
+fn usage_frame(
+    usage: harness::TurnUsage,
+    totals: &crate::store::UsageTotals,
+    engine_context: Option<(u64, u64)>,
+    window: Option<u64>,
+    model: Option<&str>,
+) -> Value {
+    let (context_used, context_max) = harness::context_gauge(Some(&usage), engine_context, window);
+    json!({
+        "input_tokens": usage.input_tokens,
+        "output_tokens": usage.output_tokens,
+        "total_tokens": usage.total_tokens,
+        "cost_usd": usage.cost_usd,
+        "model": model,
+        "source": "acp",
+        // The running totals the composer keeps in its tooltip, from the same row set: this
+        // conversation's whole spend, and how many turns it covers.
+        "session_total_tokens": totals.total_tokens,
+        "session_total_cost_usd": totals.cost_usd,
+        "session_turns": totals.turns,
+        // The engine's own field names for the gauge, so one decoder reads both kinds of host.
+        "context_used": context_used,
+        "context_max": context_max,
+    })
 }
 
 fn fail(bot: &str, turn_id: &str, code: &str, message: &str) {
@@ -1951,6 +1978,73 @@ mod tests {
     }
 
     // ---- the lock -------------------------------------------------------------------------------
+
+    // ---- the composer's gauge -------------------------------------------------------------------
+
+    fn gauge_totals() -> crate::store::UsageTotals {
+        crate::store::UsageTotals {
+            turns: 3,
+            input_tokens: 300_000,
+            output_tokens: 200_000,
+            total_tokens: 500_000,
+            cost_usd: Some(0.01),
+            priced_turns: 2,
+        }
+    }
+
+    fn gauge_usage() -> harness::TurnUsage {
+        harness::TurnUsage {
+            input_tokens: 149_000,
+            output_tokens: 114_000,
+            total_tokens: 263_000,
+            cost_usd: Some(0.004),
+        }
+    }
+
+    #[test]
+    fn the_usage_update_is_what_the_frame_calls_the_context() {
+        // The engine said how full the window is: its `used` of `size` reaches the frame as
+        // `context_used` / `context_max`, and the registry's window is not used.
+        let frame = usage_frame(
+            gauge_usage(),
+            &gauge_totals(),
+            Some((151_000, 1_048_576)),
+            Some(200_000),
+            Some("opencode-go/deepseek-v4.1-flash"),
+        );
+        assert_eq!(frame["context_used"], json!(151_000));
+        assert_eq!(frame["context_max"], json!(1_048_576));
+        // The spend row is untouched: it is the tooltip's, and the owner's row is not it.
+        assert_eq!(frame["input_tokens"], json!(149_000));
+        assert_eq!(frame["output_tokens"], json!(114_000));
+        assert_eq!(frame["session_total_tokens"], json!(500_000));
+        assert_eq!(frame["session_turns"], json!(3));
+    }
+
+    #[test]
+    fn with_no_usage_update_the_frame_counts_the_prompt_and_never_the_spend() {
+        // No `usage_update`: `context_used` is the prompt the engine was handed — 149k, not the
+        // 263k that `input + output` produced and the owner complained about.
+        let frame = usage_frame(
+            gauge_usage(),
+            &gauge_totals(),
+            None,
+            Some(1_048_576),
+            Some("opencode-go/deepseek-v4.1-flash"),
+        );
+        assert_eq!(frame["context_used"], json!(149_000));
+        assert_ne!(frame["context_used"], json!(263_000));
+        assert_ne!(
+            frame["context_used"],
+            json!(149_000 + 114_000),
+            "the generation is not the context"
+        );
+        assert_eq!(frame["context_max"], json!(1_048_576));
+        // No window stated and no engine size: the count, and a null denominator rather than a guess.
+        let bare = usage_frame(gauge_usage(), &gauge_totals(), None, None, None);
+        assert_eq!(bare["context_used"], json!(149_000));
+        assert!(bare["context_max"].is_null());
+    }
 
     #[test]
     fn one_turn_per_bot_and_the_slot_back_when_it_ends() {
