@@ -169,12 +169,23 @@ class TheImageStaysRustFirst(unittest.TestCase):
         runtime = stages[-1]
         for needle in ["python3", "python-slim", "pip install", "npm ", "npm@", "nodejs"]:
             self.assertNotIn(needle, runtime, f"the runtime image must not involve {needle!r}")
+        # `node` may only arrive from a harness stage (the copy) or be *referenced* by a path that
+        # already exists there — the Codex shim is a symlink into `/usr/local/lib/node_modules`, and a
+        # line that links to it installs nothing. What must never appear is an installer.
         for line in runtime.splitlines():
-            if "node" in line:
-                self.assertTrue(
-                    line.startswith("COPY --from="),
-                    f"node is installed in the runtime image, not copied from a harness stage: {line}",
-                )
+            if "node" not in line:
+                continue
+            allowed = (
+                line.startswith("COPY --from=")
+                or line.startswith("RUN ln -s")
+                or line.strip().startswith("ln -s")
+                or "/usr/local/lib/node_modules" in line
+            )
+            self.assertTrue(
+                allowed,
+                f"node is installed in the runtime image, not copied from a harness stage: {line}",
+            )
+            self.assertNotIn("npm install", line, f"an installer ran in the runtime stage: {line}")
         # And the browser is driven by our own client, not by a package that ships one.
         self.assertNotIn("puppeteer", code)
         self.assertNotIn("playwright", code)
