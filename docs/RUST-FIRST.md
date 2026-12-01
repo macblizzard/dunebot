@@ -262,7 +262,7 @@ Verdicts:
 | `Tests/` | the Python suite, 193 files | build/test host | KEEP_BUILD_ONLY | Never installed by `setup/install.sh`, never named by a skill, never reachable from a route |
 | `Tools/` | 18 Python + 3 Node helpers: release, CI, docs site, fixtures | build/release host, operator's machine | KEEP_BUILD_ONLY | Signing, publishing, icon rendering, doc building. They talk to GitHub and Xcode, not to a running product |
 | `scripts/smoke-relay.py` | end-to-end relay smoke test | operator's machine, by hand | KEEP_BUILD_ONLY | Needs the third-party `websockets` package and a live engine; it is a QA tool, and `docs/QA.md` is where it belongs |
-| `duned/tests/fixtures/fake_acp.py` | a fake ACP agent the gateway tests spawn | build/test host | KEEP_BUILD_ONLY | It is the thing under test in `duned/tests/harness.rs`; a Rust fixture would be a second ACP implementation |
+| `duned/tests/fixtures/fake_acp.pl` | a fake ACP agent the gateway tests spawn | build/test host | KEEP_BUILD_ONLY | It is the thing under test in `duned/tests/harness.rs`; a Rust fixture would be a second ACP implementation |
 | `setup/install.sh` | 942-line POSIX shell installer | install time, once | KEEP_BUILD_ONLY | Not in the container's steady state. Verified: it invokes no interpreter — only `curl`/`wget`, `sha256sum`, `tar`, `install`, `systemctl`/`launchctl`, `tailscale` |
 | `.github/workflows/` | 3 workflows (CI, release matrix, store sync) | GitHub runners | KEEP_BUILD_ONLY | Build and publish only |
 | `Tools/local_computer.py` | a second copy of the bundled computer CLI | operator's machine | DELETE | Byte-identical to the bundled copy and pinned that way by a test; after the port there is one implementation and no copy to keep in sync |

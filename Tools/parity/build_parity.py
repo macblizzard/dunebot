@@ -501,7 +501,7 @@ FEATURES: list[dict] = [
         owner="daemon",
         status="WORKS_AS_IS",
         work="none",
-        evidence="duned/src/harness/images.rs (route: image_blocks or text_fallback, with the reason); duned/src/harness/mod.rs (the attachments event); duned/src/harness/mcp_host.rs (fs_read bytes/base64); duned/tests/fixtures/fake_acp.py; docs/HARNESS.md (Images the model can see)",
+        evidence="duned/src/harness/images.rs (route: image_blocks or text_fallback, with the reason); duned/src/harness/mod.rs (the attachments event); duned/src/harness/mcp_host.rs (fs_read bytes/base64); duned/tests/fixtures/fake_acp.pl; docs/HARNESS.md (Images the model can see)",
         seam="",
         mitigation="",
     ),

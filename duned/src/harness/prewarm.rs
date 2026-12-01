@@ -18,9 +18,12 @@
 //!
 //! * **Idempotent.** A bot already in the pool answers [`Outcome::AlreadyWarm`] and no second child
 //!   is spawned. Concurrent callers are serialised per bot, so two taps cannot become two children.
-//! * **One per bot per idle window.** The window is the pool's own (`DUNE_HARNESS_WARM_IDLE`), so a
-//!   pre-warm can never outlive the entry it filled; inside it, a repeat answers
-//!   [`Outcome::RecentlyWarmed`] instead of spawning again.
+//! * **One attempt per retry window.** A pre-warm for one bot that fails (a driver that will not
+//!   boot) is not retried in a loop: inside [`RETRY_WINDOW`] the answer is
+//!   [`Outcome::RecentlyWarmed`]. That window is deliberately *short* and *not* the pool's idle
+//!   window — with a fifteen-minute idle window, a bot whose child was swept or evicted would
+//!   otherwise be refused a second pre-warm for fifteen minutes, which is the opposite of the
+//!   point.
 //! * **Never fights a turn.** The route refuses while the bot is answering (409 `turn_running`)
 //!   rather than queueing behind it, and the caller puts a ceiling over the whole thing so a wedged
 //!   driver becomes an answer, not a hanging request.
@@ -42,6 +45,14 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+/// The quickest a second pre-warm attempt for one bot may start.
+///
+/// This is *not* the pool's idle window. Its job is only to stop a storm — a wedged driver asked
+/// again by every tap, stream dial and roster read — while still letting a bot whose child was swept
+/// or evicted be warmed again a few seconds later. Ten seconds collapses a burst of taps; a person
+/// typing does not notice it.
+pub const RETRY_WINDOW: Duration = Duration::from_secs(10);
 
 /// What one pre-warm call did.
 ///
@@ -210,7 +221,7 @@ pub async fn warm(bound: &BoundBot, conversation: &str) -> Result<PrewarmReport,
         report.total = started.elapsed();
         return Ok(report);
     }
-    if gate().within_window(&bound.bot_id, pool.idle()) {
+    if gate().within_window(&bound.bot_id, RETRY_WINDOW) {
         report.outcome = Outcome::RecentlyWarmed;
         report.session = pool
             .parked_session(&bound.bot_id, bound.driver.id)
@@ -365,6 +376,21 @@ pub(crate) fn reset_for_tests() {
     gate().slots.lock().unwrap().clear();
 }
 
+/// Whether a pre-warm for this bot is **running right now**.
+///
+/// The turn path asks this before it decides to spawn a child. The apps dial the events stream and
+/// then send, so the pre-warm that dial started can still be opening exactly the child and session
+/// this turn needs: waiting for it costs the same wall-clock time and one process instead of two.
+/// `false` is "nobody is warming it", which is the common case.
+pub fn in_flight(bot: &str) -> bool {
+    let slot = {
+        let slots = gate().slots.lock().unwrap_or_else(|e| e.into_inner());
+        slots.get(bot).cloned()
+    };
+    // A held slot *is* an attempt in progress: `warm` holds it from the first check to the park.
+    slot.map(|slot| slot.try_lock().is_err()).unwrap_or(false)
+}
+
 /// A hint that is worth waiting for: the ceiling `duned` puts over a pre-warm request. A driver that
 /// wedges must become a 503 with a sentence, never a request that never answers.
 pub fn ceiling() -> Duration {
@@ -408,14 +434,17 @@ mod tests {
     }
 
     #[test]
-    fn the_window_is_the_pools_own_and_a_repeat_inside_it_is_not_due() {
+    fn the_retry_window_is_short_and_its_own() {
         let gate = Gate::new();
-        assert!(!gate.within_window("aria", Duration::from_secs(60)), "nothing attempted yet");
+        assert!(!gate.within_window("aria", RETRY_WINDOW), "nothing attempted yet");
         gate.note("aria");
-        assert!(gate.within_window("aria", Duration::from_secs(60)));
-        assert!(!gate.within_window("bruno", Duration::from_secs(60)), "per bot, not per process");
-        // A window of zero is what `DUNE_HARNESS_WARM_IDLE=0` means, and it is never "inside it".
+        assert!(gate.within_window("aria", RETRY_WINDOW));
+        assert!(!gate.within_window("bruno", RETRY_WINDOW), "per bot, not per process");
+        // A window of zero is never "inside it" — the shape the pool's own `0` has.
         assert!(!gate.within_window("aria", Duration::ZERO));
+        // Short on purpose: it must not outlive the pool's idle window, or a bot whose child was
+        // swept could not be warmed again for the length of that window.
+        assert!(RETRY_WINDOW < super::super::warm::DEFAULT_IDLE);
     }
 
     #[test]

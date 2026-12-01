@@ -1,5 +1,5 @@
 //! The turn pipeline end to end: the real `duned serve` binary, the real HTTP routes, and a fake
-//! ACP child (`tests/fixtures/fake_acp.py`) standing in for `opencode`.
+//! ACP child (`tests/fixtures/fake_acp.pl`) standing in for `opencode`.
 //!
 //! What one server run proves:
 //! * a user message on `POST /v1/bots/{bot}/messages` becomes an accepted turn whose **app-visible
@@ -49,17 +49,21 @@ fn free_port() -> u16 {
 /// A directory holding an executable `opencode` that runs the Python fixture (the same trick
 /// `tests/harness.rs` uses, so no real harness is ever needed).
 fn fake_opencode(shim_dir: &Path) -> bool {
-    let python = Command::new("python3").arg("--version").output();
-    if python.map(|o| !o.status.success()).unwrap_or(true) {
+    // The fixture is Perl, not Python: this suite has to run in the Rust builder image, which
+    // carries /bin/sh, perl and rustc and no python at all. Both modules are core Perl.
+    let perl = Command::new("perl")
+        .args(["-MJSON::PP", "-MIO::Socket::INET", "-e", "1"])
+        .output();
+    if perl.map(|o| !o.status.success()).unwrap_or(true) {
         return false;
     }
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake_acp.py");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake_acp.pl");
     if !fixture.exists() {
         return false;
     }
     std::fs::create_dir_all(shim_dir).expect("shim dir");
     let script = format!(
-        "#!/bin/sh\n# fake `opencode acp`: the in-repo Python ACP fixture\nexec python3 '{}' \"$@\"\n",
+        "#!/bin/sh\n# fake `opencode acp`: the in-repo Perl ACP fixture\nexec perl '{}' \"$@\"\n",
         fixture.display()
     );
     let path = shim_dir.join("opencode");
@@ -111,7 +115,7 @@ fn serve_with(tag: &str, mode: &str, extra: &[(&str, &str)]) -> (Server, PathBuf
     std::fs::write(&auth, r#"{"opencode-go":{"type":"api","key":"sk-test-login"}}"#).expect("auth");
     let shim = home.join("shim");
     if !fake_opencode(&shim) {
-        panic!("python3 (or the fixture) is not available for the fake ACP child");
+        panic!("perl (or the fixture) is not available for the fake ACP child");
     }
     std::fs::create_dir_all(home.join("engine")).expect("engine home");
     let port = free_port();
@@ -1171,7 +1175,9 @@ fn a_second_turn_reuses_the_warm_child_and_the_live_session() {
     wait_for_log(&home, "child=warm", Duration::from_secs(5));
     let lines = turn_lines(&home);
     assert_eq!(lines.len(), 2, "one line per turn: {lines:?}");
-    assert_eq!(field(&lines[0], "child"), "cold", "{}", lines[0]);
+    // The **first** turn may already be warm: dialling the events stream is what the apps do, and it
+    // pre-warms the bot (see `a_used_bot_starts_at_the_prompt…` for the cold path, which is the same
+    // daemon with no stream open yet). What this test is about is the second turn.
     assert_eq!(field(&lines[1], "child"), "warm", "{}", lines[1]);
     assert_eq!(field(&lines[1], "session_reuse"), "true", "{}", lines[1]);
     assert_eq!(field(&lines[1], "spawn_ms"), "0", "no process was spawned: {}", lines[1]);
@@ -1225,6 +1231,152 @@ fn log_lines(home: &Path, needle: &str) -> Vec<String> {
 /// `POST /v1/bots/{bot}/prewarm` — no body, the answer names what happened.
 fn prewarm(port: u16, token: &str, bot: &str) -> (u16, Value) {
     request(port, "POST", &format!("/v1/bots/{bot}/prewarm"), token, None)
+}
+
+/// Every line of the fixture's spawn log — one line per child process the daemon started. The path
+/// is relative, so the fixture writes it into the child's own workspace.
+fn spawn_lines(home: &Path) -> Vec<String> {
+    std::fs::read_to_string(home.join("bots/aria/harness/workspace/spawns.log"))
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_string)
+        .collect()
+}
+
+/// `POST …/messages` and wait for the turn to end, without needing an events stream.
+fn send_until_idle(port: u16, token: &str, bot: &str, text: &str) {
+    let (status, accepted) = request(
+        port,
+        "POST",
+        &format!("/v1/bots/{bot}/messages"),
+        token,
+        Some(&serde_json::json!({ "text": text })),
+    );
+    assert_eq!(status, 200, "{accepted}");
+    let deadline = std::time::Instant::now() + TIMEOUT;
+    loop {
+        let (status, turn) = request(port, "GET", &format!("/v1/bots/{bot}/turn"), token, None);
+        assert_eq!(status, 200, "{turn}");
+        if turn["running"] == false {
+            return;
+        }
+        assert!(std::time::Instant::now() < deadline, "the turn never ended: {turn}");
+        std::thread::sleep(Duration::from_millis(25));
+    }
+}
+
+/// Two sends, one child: the second turn is handed the parked child *and its live session*, so the
+/// daemon reports `child=warm session_reuse=true` and a `to_prompt_ms` that is the host's own cost
+/// only — which is what "the turn starts at the prompt" means.
+#[test]
+fn a_second_turn_pays_nothing_before_the_prompt_and_no_second_child_is_spawned() {
+    let (server, home) = serve_with("warm-path", "turn", &[(
+        "FAKE_ACP_SPAWN_LOG",
+        "spawns.log",
+    )]);
+    let server = server;
+    write_binding(&home, "aria", r#"{"harness":"opencode","persona":"be brief"}"#);
+
+    send_until_idle(server.addr, &server.token, "aria", "one");
+    wait_for_log(&home, "child=cold", Duration::from_secs(10));
+    send_until_idle(server.addr, &server.token, "aria", "two");
+    wait_for_log(&home, "child=warm", Duration::from_secs(10));
+
+    let turns = turn_lines(&home);
+    assert_eq!(turns.len(), 2, "{turns:?}");
+    assert_eq!(field(&turns[0], "child"), "cold", "the first turn had nothing to claim");
+    assert_eq!(field(&turns[1], "child"), "warm", "{}", turns[1]);
+    assert_eq!(field(&turns[1], "session_reuse"), "true", "{}", turns[1]);
+    for stage in ["spawn_ms", "initialize_ms", "session_new_ms"] {
+        assert_eq!(field(&turns[1], stage), "0", "a warm turn pays none of it: {}", turns[1]);
+    }
+    // The number the owner feels: how long the host held the turn before the model had it.
+    let to_prompt: u64 = field(&turns[1], "to_prompt_ms").parse().expect("to_prompt_ms");
+    assert!(to_prompt <= 50, "a warm turn reaches the prompt at once: {}", turns[1]);
+
+    // One process for two turns — the guard against a pool that would spawn its way to "warm".
+    let spawns = spawn_lines(&home);
+    assert_eq!(spawns.len(), 1, "one child for the whole conversation: {spawns:?}");
+}
+
+/// A send that arrives while a pre-warm is still opening the bot must **wait for it**, not open a
+/// second child: the app dials the events stream and then taps send, so this is the common case.
+#[test]
+fn a_send_during_a_prewarm_waits_for_it_instead_of_spawning_a_second_child() {
+    let (server, home) = serve_with("prewarm-race", "turn", &[(
+        "FAKE_ACP_SPAWN_LOG",
+        "spawns.log",
+    )]);
+    let addr = server.addr;
+    let token = server.token.clone();
+    write_binding(&home, "aria", r#"{"harness":"opencode","persona":"be brief"}"#);
+
+    let warming = {
+        let token = token.clone();
+        std::thread::spawn(move || prewarm(addr, &token, "aria"))
+    };
+    // Give the pre-warm the head start a stream dial gives it, then send into it.
+    std::thread::sleep(Duration::from_millis(40));
+    send_until_idle(addr, &token, "aria", "hello");
+    let (status, warmed) = warming.join().expect("prewarm thread");
+    assert_eq!(status, 200, "{warmed}");
+
+    let spawns = spawn_lines(&home);
+    assert_eq!(spawns.len(), 1, "the turn took the pre-warm's child: {spawns:?}");
+    let turns = turn_lines(&home);
+    assert_eq!(turns.len(), 1, "{turns:?}");
+    assert_eq!(field(&turns[0], "child"), "warm", "{}", turns[0]);
+}
+
+/// What the app is told while it waits: `queued` → `sent` → `thinking`, before any word of the
+/// answer. This is the whole honest-wait contract — the stream used to be `message.start` and then
+/// nothing at all until the first delta.
+#[test]
+fn the_stream_says_what_the_turn_is_waiting_for() {
+    let (server, home) = serve("stage", "turn");
+    let server = server;
+    write_binding(&home, "aria", r#"{"harness":"opencode","persona":"be brief"}"#);
+    let rx = open_stream(server.addr, "aria", &server.token);
+
+    let (seen, done) = send_and_wait(server.addr, &server.token, "hello", &rx);
+    assert_eq!(done["stop_reason"], "end_turn", "{done}");
+
+    let stages: Vec<String> = seen
+        .iter()
+        .filter(|(name, _)| name == "turn.stage")
+        .map(|(_, value)| value["stage"].as_str().unwrap_or_default().to_string())
+        .collect();
+    assert_eq!(
+        stages,
+        vec!["queued", "sent", "thinking"],
+        "one frame per stage, in the order they happen: {seen:?}"
+    );
+    // `queued` carries the fact that decides whether the wait is a second or ten.
+    let queued = seen
+        .iter()
+        .find(|(name, value)| name == "turn.stage" && value["stage"] == "queued")
+        .map(|(_, value)| value.clone())
+        .expect("a queued frame");
+    assert!(
+        matches!(
+            queued["child"].as_str(),
+            Some("warm") | Some("cold") | Some("opening")
+        ),
+        "a queued turn names what is about to answer it: {queued}"
+    );
+    assert_eq!(queued["turn_id"], done["turn_id"], "{queued}");
+
+    // The stage the composer needs — "the prompt is with the model" — lands before any answer
+    // text, which is the whole point: 28–41 s of silence used to read as a hung app.
+    let sent_at = seen
+        .iter()
+        .position(|(name, value)| name == "turn.stage" && value["stage"] == "sent")
+        .expect("a sent frame");
+    let first_delta = seen
+        .iter()
+        .position(|(name, _)| name == "message.delta")
+        .expect("a delta");
+    assert!(sent_at < first_delta, "`sent` precedes the answer: {seen:?}");
 }
 
 // ---------------------------------------------------------------------------------------------

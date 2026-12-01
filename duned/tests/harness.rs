@@ -1,7 +1,7 @@
 //! The harness gateway end to end, through the real binary.
 //!
 //! The first test runs a *full turn* with no harness installed: a fake `opencode` shim on `PATH` execs
-//! `tests/fixtures/fake_acp.py`, which is a real ACP child — it parses newline-delimited JSON-RPC from
+//! `tests/fixtures/fake_acp.pl`, which is a real ACP child — it parses newline-delimited JSON-RPC from
 //! stdin, answers `initialize`/`session/new`/`session/prompt`, streams `session/update`, asks for
 //! permission, and calls the gateway's loopback MCP tools over HTTP with the token from `session/new`.
 //! So one command proves the spawn path, the framing, the correlation, the token reaching the child,
@@ -39,17 +39,21 @@ fn free_port() -> u16 {
 /// A directory holding an executable `opencode` that runs the Python fixture. This is how a turn is
 /// exercised "with no real harness installed" without the gateway knowing anything about tests.
 fn fake_opencode(shim_dir: &Path) -> bool {
-    let python = Command::new("python3").arg("--version").output();
-    if python.map(|o| !o.status.success()).unwrap_or(true) {
+    // The fixture is Perl, not Python: this suite has to run in the Rust builder image, which
+    // carries /bin/sh, perl and rustc and no python at all. Both modules are core Perl.
+    let perl = Command::new("perl")
+        .args(["-MJSON::PP", "-MIO::Socket::INET", "-e", "1"])
+        .output();
+    if perl.map(|o| !o.status.success()).unwrap_or(true) {
         return false;
     }
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake_acp.py");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake_acp.pl");
     if !fixture.exists() {
         return false;
     }
     fs::create_dir_all(shim_dir).expect("shim dir");
     let script = format!(
-        "#!/bin/sh\n# fake `opencode acp`: the in-repo Python ACP fixture\nexec python3 '{}' \"$@\"\n",
+        "#!/bin/sh\n# fake `opencode acp`: the in-repo Perl ACP fixture\nexec perl '{}' \"$@\"\n",
         fixture.display()
     );
     let path = shim_dir.join("opencode");
@@ -128,7 +132,7 @@ fn a_full_turn_runs_against_a_fake_acp_child_with_host_tools() {
     let home = scratch("turn");
     let shim = home.join("shim");
     if !fake_opencode(&shim) {
-        eprintln!("skipping: python3 (or the fixture) is not available for the fake ACP child");
+        eprintln!("skipping: perl (or the fixture) is not available for the fake ACP child");
         fs::remove_dir_all(&home).ok();
         return;
     }
@@ -223,7 +227,7 @@ fn attachments_become_image_blocks_when_the_agent_negotiates_them() {
     let home = scratch("image-route");
     let shim = home.join("shim");
     if !fake_opencode(&shim) {
-        eprintln!("skipping: python3 (or the fixture) is not available for the fake ACP child");
+        eprintln!("skipping: perl (or the fixture) is not available for the fake ACP child");
         fs::remove_dir_all(&home).ok();
         return;
     }
@@ -273,7 +277,7 @@ fn attachments_travel_as_text_when_the_agent_did_not_negotiate_images() {
     let home = scratch("fallback-route");
     let shim = home.join("shim");
     if !fake_opencode(&shim) {
-        eprintln!("skipping: python3 (or the fixture) is not available for the fake ACP child");
+        eprintln!("skipping: perl (or the fixture) is not available for the fake ACP child");
         fs::remove_dir_all(&home).ok();
         return;
     }
@@ -345,7 +349,7 @@ fn probe_reports_capabilities_and_fails_loudly() {
     let home = scratch("probe");
     let shim = home.join("shim");
     if !fake_opencode(&shim) {
-        eprintln!("skipping: python3 (or the fixture) is not available for the fake ACP child");
+        eprintln!("skipping: perl (or the fixture) is not available for the fake ACP child");
         fs::remove_dir_all(&home).ok();
         return;
     }

@@ -226,10 +226,18 @@ public enum BotEventDecoder {
         // the caller emits `.unknown` rather than pretending the frame was understood.
         guard let body = payload(frame) else { return nil }
         switch frame.event {
-        case "message.start", "turn.idle", "approval", "cancel":
+        case "message.start", "turn.stage", "turn.idle", "approval", "cancel":
             // `message.start` is the turn id's only source (see `BotEventsClient.turnID(for:)`) and
             // `turn.idle` says the bot is free again; neither draws anything. `approval` is the
             // harness's own auto-answered permission — an observation, not a card.
+            //
+            // `turn.stage` is the turn's own progress, and it is *recognised* here rather than left
+            // to `.unknown` because it is the answer to "why is this turn silent": `queued` (the
+            // turn is claimed — `child: warm|cold` says whether a parked child answered it or one
+            // is being opened), `sent` (the prompt reached the agent: from here the wait is the
+            // model's) and `thinking` (the agent began producing something). No transcript row comes
+            // from any of them, so this returns nothing; a composer that wants to say "waiting for
+            // the model" reads the stage from the frame's own `stage` field.
             return []
 
         case "message.delta":

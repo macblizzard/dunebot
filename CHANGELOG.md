@@ -96,7 +96,34 @@ from the repository's history and the published release pages.
 - **The full image bakes Codex and its adapter, pinned as a pair** (`@openai/codex@0.172.0`,
   `@agentclientprotocol/codex-acp@2.12.1`, the version whose Codex dependency matches). Node enters
   that image only as their runtime; the slim image still has no Node at all.
-
+- **A turn on a bot you are already talking to now starts at the prompt.** Measured on the live
+  host, three real turns of one conversation were `child=cold` — every one — and paid `initialize_ms`
+  1.1–5.2 s plus `session_new_ms` 2.4–9.9 s before the model was asked anything, on top of the
+  model's own 1.5–5.5 s. The pool was not broken; it was **too short-lived**: `DUNE_HARNESS_WARM_IDLE`
+  defaulted to 60 s and people answer in minutes, so the child was swept before the next message
+  every time. It now defaults to 900 s, `DUNE_HARNESS_WARM_MAX` (default 4) caps how many children a
+  host parks and evicts the one parked longest ago, and the host pre-warms the bot on screen by
+  itself: dialling `GET /v1/bots/<bot>/events` or reading `GET /v1/bots/<bot>/messages` starts a
+  pre-warm, because that is the seconds-before-typing window in which a child can be opened for
+  free. A send that arrives while that pre-warm is in flight **waits for it** instead of opening a
+  second child, and the pre-warm's retry window is now its own 10 s (`prewarm::RETRY_WINDOW`) rather
+  than the idle window, so a bot whose child was swept can be warmed again seconds later. Per the
+  daemon's own line: `to_prompt_ms` 13 268 → **0–1 ms** for the second message of a conversation.
+  What is left is the provider: 28–41 s of silent reasoning on the slow turns, which the host cannot
+  shorten and now does not pretend to.
+- **The stream says what the turn is waiting for.** `message.start` was followed by nothing at all
+  until the first delta — 4.8 s on a good turn, 41 s on a thinking one, which reads as a hung app.
+  A turn now publishes `turn.stage` frames: `queued` (with `child: "warm"|"cold"`, so the app knows
+  whether to expect a moment or ten seconds), `sent` (the prompt reached the agent — everything from
+  here is the model) and `thinking` (the agent has begun producing something). The daemon's log
+  gained `to_prompt_ms`, the host's share of the wait, which is the number that separates "ours" from
+  "the provider's".
+- **A document edited mid-conversation reaches the model on the next turn.** A warm (reused) session
+  was given neither the transcript (correct — it already holds the conversation) nor the owner's
+  named instruction documents (wrong — those are standing instructions, not history). So editing a
+  document under a bot did nothing until its session was dropped, and a pre-warmed first turn never
+  saw it at all. `TurnContext` now carries `instructions` apart from `context`: history goes only
+  into a new session, standing instructions ride every turn.
 - **Skills, MCP and Library: Done works again, and each row has a switch.** On 0.1.715 the Done
   button did nothing on exactly those three sheets. The cause was `duneSwipeToDismiss()`: its swipe
   affordance was a transparent 44 pt band laid over the top of the sheet with a

@@ -43,10 +43,22 @@ use std::time::{Duration, Instant};
 
 /// How long an idle child is kept, in seconds, unless `DUNE_HARNESS_WARM_IDLE` says otherwise.
 ///
-/// Long enough to cover the pause between two messages in a conversation (a person reading the
-/// answer, then typing), short enough that a host with many quiet bots is not paying for a model
-/// process per bot all night.
-pub const DEFAULT_IDLE: Duration = Duration::from_secs(60);
+/// This is the window that decides whether the **next** message starts at `session/prompt` or pays
+/// `spawn` + `initialize` + `session/new` again. It has to cover a person, not a script: reading an
+/// answer, thinking about it and typing the next question takes minutes. At 60 s a measured live
+/// host was cold on *every* turn — the log shows `child=cold session_reuse=false spawn_ms=1
+/// initialize_ms=1304 session_new_ms=2547` on turns two minutes apart, i.e. the pool existed and
+/// never once applied. Fifteen minutes covers a conversation; the sweeper still closes what nobody
+/// comes back to, and [`DEFAULT_MAX_CHILDREN`] bounds how many processes that can be.
+pub const DEFAULT_IDLE: Duration = Duration::from_secs(900);
+
+/// How many children the pool keeps at once, unless `DUNE_HARNESS_WARM_MAX` says otherwise.
+///
+/// A host with twenty bots must not hold twenty agent processes: what is worth keeping is the bots
+/// somebody is actually talking to. Beyond this the child parked longest ago is closed (see
+/// [`Inner::put`]), so the bot that just spoke is never the one evicted. Four opencode processes
+/// measured ~90 MB resident each on the reference host.
+pub const DEFAULT_MAX_CHILDREN: usize = 4;
 
 /// A live ACP session, in a live child, with the MCP host and bearer it was created with.
 ///
@@ -118,6 +130,9 @@ impl Warm {
 /// without borrowing the handle that was used to start it.
 struct Inner {
     idle: Duration,
+    /// How many children may be parked at once. `0` is read as unlimited (an operator who wants
+    /// every bot warm says so with `DUNE_HARNESS_WARM_MAX=0`, and only the idle window bounds it).
+    max: usize,
     entries: Mutex<HashMap<String, Warm>>,
     /// Set once the sweeper was started, so however many turns race to park a child first, exactly
     /// one sweeper runs.
@@ -187,7 +202,28 @@ impl Inner {
             return false;
         }
         // A replaced entry still owns a child: close it rather than leak it.
-        let previous = Self::lock(self.entries.lock()).insert(warm.bot.clone(), warm);
+        let previous = {
+            let mut entries = Self::lock(self.entries.lock());
+            // The pool is for the bots somebody is talking to, so a full pool evicts the child that
+            // has been parked longest — never the one that was just spoken to. An entry already
+            // parked for this bot is replaced below instead of counting against the cap.
+            if self.max > 0 && !entries.contains_key(&warm.bot) {
+                while entries.len() >= self.max {
+                    let oldest = entries
+                        .iter()
+                        .min_by_key(|(_, warm)| warm.since)
+                        .map(|(bot, _)| bot.clone());
+                    let Some(oldest) = oldest else { break };
+                    let evicted = entries.remove(&oldest);
+                    if let Some(evicted) = evicted {
+                        tokio::spawn(async move {
+                            evicted.close().await;
+                        });
+                    }
+                }
+            }
+            entries.insert(warm.bot.clone(), warm)
+        };
         if let Some(previous) = previous {
             tokio::spawn(async move {
                 previous.close().await;
@@ -222,19 +258,26 @@ pub struct Pool {
 
 impl Pool {
     pub fn with_idle(idle: Duration) -> Self {
+        Self::with_limits(idle, DEFAULT_MAX_CHILDREN)
+    }
+
+    /// The pool with both knobs, for tests: an idle window and a cap on parked children.
+    pub fn with_limits(idle: Duration, max: usize) -> Self {
         Self {
             inner: Arc::new(Inner {
                 idle,
+                max,
                 entries: Mutex::new(HashMap::new()),
                 sweeper: Mutex::new(false),
             }),
         }
     }
 
-    /// The process-wide pool, configured from `DUNE_HARNESS_WARM_IDLE` once.
+    /// The process-wide pool, configured from `DUNE_HARNESS_WARM_IDLE` and `DUNE_HARNESS_WARM_MAX`
+    /// once.
     pub fn shared() -> &'static Pool {
         static POOL: std::sync::OnceLock<Pool> = std::sync::OnceLock::new();
-        POOL.get_or_init(|| Pool::with_idle(idle_window()))
+        POOL.get_or_init(|| Pool::with_limits(idle_window(), max_children()))
     }
 
     /// Whether children are pooled at all. `DUNE_HARNESS_WARM_IDLE=0` turns the whole thing off,
@@ -314,15 +357,24 @@ impl Pool {
 
 /// `DUNE_HARNESS_WARM_IDLE`, in seconds. Unset is [`DEFAULT_IDLE`]; `0` disables pooling.
 ///
-/// Public because the pre-warm throttle measures its window with the same number: a pre-warm that
-/// outlived the pool's own window would be a child nobody keeps, and two clocks for one promise is
-/// how a "warm" bot gets spawned twice.
+/// Public because a pre-warm is throttled by the same number (`prewarm::retry_window`), so a
+/// pre-warm that outlived the pool's own window cannot be the reason a bot that has nothing parked
+/// is not warmed.
 pub fn idle_window() -> Duration {
     std::env::var("DUNE_HARNESS_WARM_IDLE")
         .ok()
         .and_then(|value| value.trim().parse::<u64>().ok())
         .map(Duration::from_secs)
         .unwrap_or(DEFAULT_IDLE)
+}
+
+/// `DUNE_HARNESS_WARM_MAX` — how many children may be parked at once. Unset is
+/// [`DEFAULT_MAX_CHILDREN`]; `0` means "no cap", so the idle window alone decides.
+pub fn max_children() -> usize {
+    std::env::var("DUNE_HARNESS_WARM_MAX")
+        .ok()
+        .and_then(|value| value.trim().parse::<usize>().ok())
+        .unwrap_or(DEFAULT_MAX_CHILDREN)
 }
 
 #[cfg(test)]
@@ -459,6 +511,60 @@ mod tests {
         assert!(
             pool.take("aria", "codex").is_none(),
             "a binding edited between turns must not be answered by the old driver's process"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_full_pool_evicts_the_child_parked_longest_ago() {
+        // Three bots, room for two: the pool is for the bots somebody is talking to, and the one
+        // that just spoke must never be the one closed to make room.
+        let pool = Pool::with_limits(Duration::from_secs(30), 2);
+        let (first, first_child) = acp_pair();
+        let _keep_first = keep_open(first_child);
+        assert!(pool.put(Warm::new("aria", "opencode", Arc::clone(&first), Default::default())));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let (second, second_child) = acp_pair();
+        let _keep_second = keep_open(second_child);
+        assert!(pool.put(Warm::new("bruno", "opencode", Arc::clone(&second), Default::default())));
+        assert_eq!(pool.len(), 2);
+
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let (third, third_child) = acp_pair();
+        let _keep_third = keep_open(third_child);
+        assert!(pool.put(Warm::new("cody", "opencode", Arc::clone(&third), Default::default())));
+        assert_eq!(pool.len(), 2, "the cap holds");
+
+        // `aria` was parked first, so `aria` is the one that went; the two most recent stay.
+        assert!(pool.take("aria", "opencode").is_none(), "the oldest child was evicted");
+        assert!(pool.take("bruno", "opencode").is_some());
+        assert!(pool.take("cody", "opencode").is_some());
+    }
+
+    #[tokio::test]
+    async fn parking_the_same_bot_again_replaces_its_entry_instead_of_counting_against_the_cap() {
+        let pool = Pool::with_limits(Duration::from_secs(30), 1);
+        let (first, first_child) = acp_pair();
+        let _keep_first = keep_open(first_child);
+        pool.put(Warm::new("aria", "opencode", Arc::clone(&first), Default::default()));
+        let (second, second_child) = acp_pair();
+        let _keep_second = keep_open(second_child);
+        pool.put(Warm::new("aria", "opencode", Arc::clone(&second), Default::default()));
+        assert_eq!(pool.len(), 1, "one bot, one child — a re-park is a replacement");
+        let warm = pool.take("aria", "opencode").expect("the newer child");
+        assert!(Arc::ptr_eq(&warm.client, &second));
+    }
+
+    #[test]
+    fn the_default_window_covers_a_person_not_a_script() {
+        // The measured failure this constant exists to prevent: at a 60 s window every turn in the
+        // owner's log was `child=cold`, because people answer in minutes.
+        assert!(
+            DEFAULT_IDLE >= Duration::from_secs(300),
+            "a warm child must outlive the pause between two messages of one conversation"
+        );
+        assert!(
+            DEFAULT_MAX_CHILDREN >= 1,
+            "the pool has to be able to hold at least the bot in use"
         );
     }
 

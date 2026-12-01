@@ -46,20 +46,24 @@ fn free_port() -> u16 {
 }
 
 /// An executable `opencode` on `PATH` that runs the in-repo ACP fixture — the same shim
-/// `tests/harness_turn.rs` uses. `false` when this host cannot run the fixture (no `python3`), which
+/// `tests/harness_turn.rs` uses. `false` when this host cannot run the fixture (no `perl`), which
 /// is the only case the turn test skips.
 fn fake_opencode(shim_dir: &Path) -> bool {
-    let python = Command::new("python3").arg("--version").output();
-    if python.map(|o| !o.status.success()).unwrap_or(true) {
+    // The fixture is Perl, not Python: this suite has to run in the Rust builder image, which
+    // carries /bin/sh, perl and rustc and no python at all. Both modules are core Perl.
+    let perl = Command::new("perl")
+        .args(["-MJSON::PP", "-MIO::Socket::INET", "-e", "1"])
+        .output();
+    if perl.map(|o| !o.status.success()).unwrap_or(true) {
         return false;
     }
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake_acp.py");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake_acp.pl");
     if !fixture.exists() {
         return false;
     }
     std::fs::create_dir_all(shim_dir).expect("shim dir");
     let script = format!(
-        "#!/bin/sh\n# fake `opencode acp`: the in-repo Python ACP fixture\nexec python3 '{}' \"$@\"\n",
+        "#!/bin/sh\n# fake `opencode acp`: the in-repo Perl ACP fixture\nexec perl '{}' \"$@\"\n",
         fixture.display()
     );
     let path = shim_dir.join("opencode");
@@ -284,7 +288,7 @@ fn a_create_with_no_driver_picks_the_one_this_host_can_run() {
     let server = serve("default-driver");
     let shim = server.home.join("shim");
     if !fake_opencode(&shim) {
-        eprintln!("skipping: python3 (or the ACP fixture) is unavailable for the opencode shim");
+        eprintln!("skipping: perl (or the ACP fixture) is unavailable for the opencode shim");
         return;
     }
     let (status, body) = create(&server, json!({"name": "auto"}));
@@ -297,7 +301,7 @@ fn a_delete_is_refused_while_a_turn_is_running() {
     let server = serve("delete-running");
     let shim = server.home.join("shim");
     if !fake_opencode(&shim) {
-        eprintln!("skipping: python3 (or the ACP fixture) is unavailable for the fake ACP child");
+        eprintln!("skipping: perl (or the ACP fixture) is unavailable for the fake ACP child");
         return;
     }
     let (status, body) = create(&server, json!({"name": "aria", "harness": "opencode"}));

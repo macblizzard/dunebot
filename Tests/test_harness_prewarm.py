@@ -133,9 +133,11 @@ class TheRouteIsOnTheDaemonsOwnSurface(unittest.TestCase):
         self.assertTrue("report.session = session" in code,
                         "`already_warm` answers with no session, which reads like a fresh one")
         self.assertTrue("Outcome::AlreadyWarm" in code)
-        # A repeat inside the pool's own window spawns nothing either.
-        self.assertTrue("within_window(&bound.bot_id, pool.idle())" in code,
-                        "nothing bounds a repeat inside the window")
+        # A repeat inside the retry window spawns nothing either — and that window is the daemon's
+        # own, short, per bot, deliberately not the pool's idle window (a fifteen-minute idle window
+        # would stop a swept child being re-opened).
+        self.assertTrue("within_window(&bound.bot_id, RETRY_WINDOW)" in code,
+                        "nothing bounds a repeat inside the retry window")
         self.assertTrue("Outcome::RecentlyWarmed" in code)
 
     def test_the_window_is_the_pools_own(self) -> None:
@@ -146,8 +148,10 @@ class TheRouteIsOnTheDaemonsOwnSurface(unittest.TestCase):
         # The pre-warm asks the pool for its window rather than reading the env var itself.
         prewarm = read(PREWARM_RS)
         self.assertTrue("pool.idle().is_zero()" in prewarm, "pooling-off is not answered")
-        self.assertTrue("within_window(&bound.bot_id, pool.idle())" in prewarm,
-                        "the throttle keeps a second clock")
+        self.assertTrue("pub const RETRY_WINDOW" in prewarm,
+                        "the throttle has no clock of its own")
+        self.assertTrue("within_window(&bound.bot_id, RETRY_WINDOW)" in prewarm,
+                        "the throttle is read against the pool's idle window, which is far too long")
 
 
 class TheTurnFallsBackWhenAWarmSessionExpired(unittest.TestCase):
@@ -323,7 +327,10 @@ class TheRosterWarmsExactlyOneBot(unittest.TestCase):
 class TheDocSaysWhatItIs(unittest.TestCase):
     def test_the_paragraph_names_the_route_the_numbers_and_the_rules(self) -> None:
         doc = read(DOC)
-        for fragment in ("POST /v1/bots/{bot}/prewarm", "12.65", "under 5 s",
+        # The measured numbers moved when the cold start was fixed: a warm parked session sends the
+        # prompt in 0 ms and the model's own first frame is 1.5-5.5 s (with up to 36 s of silent
+        # reasoning behind it when the context is large).
+        for fragment in ("POST /v1/bots/{bot}/prewarm", "to_prompt_ms", "first_token_ms",
                          "DUNE_HARNESS_WARM_IDLE", "recently_warmed", "409 turn_running"):
             with self.subTest(fragment=fragment):
                 self.assertTrue(fragment in doc,

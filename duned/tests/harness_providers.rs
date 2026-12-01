@@ -55,16 +55,19 @@ fn shim(dir: &Path, script: Option<&str>) -> bool {
     let text = match script {
         Some(script) => script.to_string(),
         None => {
-            let python = Command::new("python3").arg("--version").output();
-            if python.map(|o| !o.status.success()).unwrap_or(true) {
+            // The fixture is Perl, not Python: the Rust builder image has no python.
+            let perl = Command::new("perl")
+                .args(["-MJSON::PP", "-MIO::Socket::INET", "-e", "1"])
+                .output();
+            if perl.map(|o| !o.status.success()).unwrap_or(true) {
                 return false;
             }
-            let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake_acp.py");
+            let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake_acp.pl");
             if !fixture.exists() {
                 return false;
             }
             format!(
-                "#!/bin/sh\n# fake `opencode acp`: the in-repo Python ACP fixture\nexec python3 '{}' \"$@\"\n",
+                "#!/bin/sh\n# fake `opencode acp`: the in-repo Perl ACP fixture\nexec perl '{}' \"$@\"\n",
                 fixture.display()
             )
         }
@@ -207,7 +210,7 @@ fn audit_lines(server: &Server) -> Vec<Value> {
 fn a_credential_set_once_is_read_back_as_a_mask_and_used_by_every_bot() {
     let shim_dir = scratch("accepted-shim");
     if !shim(&shim_dir, None) {
-        eprintln!("skipping: this host cannot run the ACP fixture (no python3)");
+        eprintln!("skipping: this host cannot run the ACP fixture (no perl)");
         return;
     }
     let server = serve("accepted", &shim_dir);

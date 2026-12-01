@@ -220,7 +220,7 @@ class TheSessionOutlivesTheTurn(unittest.TestCase):
 
     def test_pooling_can_be_turned_off_and_nothing_is_kept_forever(self) -> None:
         self.assertIn('std::env::var("DUNE_HARNESS_WARM_IDLE")', WARM)
-        self.assertIn("pub const DEFAULT_IDLE: Duration = Duration::from_secs(60);", WARM)
+        self.assertIn("pub const DEFAULT_IDLE: Duration = Duration::from_secs(900);", WARM)
         self.assertIn("fn enabled(&self) -> bool {\n        !self.idle.is_zero()", WARM)
         # A swweeper ends a child nobody speaks to again, on the same window.
         self.assertIn("let closed = inner.sweep().await;", WARM)

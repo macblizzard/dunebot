@@ -148,7 +148,9 @@ class PrewarmHappensOnce(unittest.TestCase):
         # spawn; the window stops a failed boot being retried by every tap.
         self.assertIn("let slot = gate().slot(&bound.bot_id);", warm)
         self.assertIn("let _held = slot.lock().await;", warm)
-        self.assertIn("gate().within_window(&bound.bot_id, pool.idle())", warm)
+        # The window is the daemon's own short retry window, not the pool's idle window: a
+        # fifteen-minute idle window would let a swept child sit unopened for fifteen minutes.
+        self.assertIn("gate().within_window(&bound.bot_id, RETRY_WINDOW)", warm)
 
     def test_the_app_asks_once_per_bot_per_window(self) -> None:
         model = read(MODEL)

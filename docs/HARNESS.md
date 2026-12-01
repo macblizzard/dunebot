@@ -970,21 +970,23 @@ of enforcing a policy.
 | `duned/src/harness/binding.rs` | per-bot binding, per-bot home, model merge |
 | `duned/src/harness/mod.rs` | `probe`, `run_turn`, `duned harness …` |
 | `duned/tests/harness.rs` | integration tests through the real binary |
-| `duned/tests/fixtures/fake_acp.py` | a fake ACP child that also calls the host tools |
+| `duned/tests/fixtures/fake_acp.pl` | a fake ACP child that also calls the host tools |
 
 ## Testing without a harness
 
-`tests/fixtures/fake_acp.py` is a real ACP child in ~200 lines of stdlib Python: it reads
+`tests/fixtures/fake_acp.pl` is a real ACP child in ~500 lines of core Perl: it reads
 newline-delimited JSON-RPC, answers `initialize`/`session/new`/`session/prompt`, streams
 `session/update`, asks for permission, and calls `host_time`, `bot_state`, `fs_read` (including a
-traversal attempt) against the token from `session/new`. The integration test puts an executable
+traversal attempt) against the token from `session/new`. It is Perl and not Python so the suite runs
+in the Rust builder image — `/bin/sh`, `perl`, `rustc`, and no interpreter install step. `JSON::PP`
+and `IO::Socket::INET` are core modules, so the fixture needs no packages and no network. The integration test puts an executable
 `opencode` shim on `PATH` that execs it, so the *real binary* runs a *real turn* with no harness
 installed. The test against a real `opencode` is skipped unless one is on `PATH`.
 
 ```bash
 docker run --rm -v "$PWD":/repo -w /repo/duned \
   -e CARGO_TARGET_DIR=/tmp/target -e CARGO_PROFILE_DEV_DEBUG=0 \
-  rust:1-slim sh -c 'apt-get update -qq && apt-get install -y -qq python3 && cargo test'
+  rust:1-slim sh -c 'cargo test'
 ```
 
 ## The turn pipeline (HTTP surface)
@@ -1107,17 +1109,42 @@ one keeps `prompt.submit` proxied exactly as the relay delivers it.
   table) and so does the context. Neither is ever written as a transcript row: a row holds either
   the user's actual words or the assistant's actual words, so the conversation the apps draw never
   shows a fake user message carrying instructions.
+* **History and standing instructions are not the same thing, and only one of them is re-sent.** A
+  reused session already holds the conversation, so the transcript rows and the compacted summary are
+  not injected into it — but the owner's named documents (`instructions::context_block`) are
+  *instructions*, and they ride every turn: a session opened before a document was edited would
+  otherwise never see the edit. `TurnContext` carries the two separately (`instructions` always
+  applies, `context` only into a new session), which is what makes a warm turn behave like a cold one
+  with respect to what the bot was told to do.
 
 ### The warm pool, and pre-warming the first message
 
 A turn leaves its child **and its live ACP session** parked (`harness/warm.rs`), keyed by bot, for
-`DUNE_HARNESS_WARM_IDLE` seconds (default 60; `0` disables pooling). The next message to that bot
-prompts the same session, with the same MCP host and bearer, instead of spawning a process,
-`initialize`-ing it and opening a session — so only that message's own words travel, and the
-provider's prompt cache is still warm. Measured on a live container (`dunebot:full-0.10.5`,
-opencode 2.4.3, one conversation): **12.65 s** to the first frame for the first message, **1.68 s**
-for the second. A parked session that has expired is not a failure: a turn refused before it says
-a word is retried once, cold, and only the daemon's log names the retry.
+`DUNE_HARNESS_WARM_IDLE` seconds (default **900** — fifteen minutes; `0` disables pooling). The next
+message to that bot prompts the same session, with the same MCP host and bearer, instead of spawning
+a process, `initialize`-ing it and opening a session — so only that message's own words travel, and
+the provider's prompt cache is still warm.
+
+The window is fifteen minutes because that is what a *person* does, not what a script does. At the
+old 60 s default a live host was cold on **every** turn of a real conversation, two minutes apart:
+`child=cold session_reuse=false spawn_ms=1 initialize_ms=1304 session_new_ms=2547` on each one, i.e.
+the pool existed and never once applied. The cost it was failing to remove is the whole cold
+opening, measured on `dunebot:full-0.11.3` against opencode 2.4.3:
+
+| stage | what it is | measured |
+|---|---|---|
+| `spawn_ms` | forking `opencode acp` | 1–6 ms |
+| `initialize_ms` | the agent's own boot (`cli starting` → ACP server up) | 1.1–5.2 s |
+| `session_new_ms` | `session/new`, which includes the agent's MCP handshake with our loopback host | 2.4–9.9 s |
+| `to_prompt_ms` | all of the above concatenated: the host's cost before the model has anything | **3.5–15 s** |
+| `first_token_ms` | the model's own time to its first frame | 1.5–5.5 s (and up to 36 s of silent reasoning) |
+
+`DUNE_HARNESS_WARM_MAX` (default 4) caps how many children are parked at once; a full pool closes
+the child parked longest ago, so the bot somebody is talking to is never the one evicted. Four
+`opencode` processes measured ~90 MB resident each.
+
+A parked session that has expired is not a failure: a turn refused before it says a word is retried
+once, cold, and only the daemon's log names the retry.
 
 The remaining slow message was therefore the *first* one after an idle window, and it was slow only
 because nothing had opened the session yet. `POST /v1/bots/{bot}/prewarm` does exactly what a turn's
@@ -1125,14 +1152,42 @@ opening does and nothing else — bind, spawn, `initialize`, `session/new` with 
 persona, park the pair — with no prompt, no transcript row and no model call, so it costs a process
 and one round trip, never tokens. It answers the stage timings it already has (`spawnMs`,
 `initializeMs`, `sessionNewMs`, `totalMs`) and whether it was needed: `status` is `warmed`,
-`already_warm` (a child is parked), `recently_warmed` (one ran inside the idle window — one pre-warm
-per bot per window) or `disabled` (pooling off). It is behind the same device gate as every other
-`/v1` route, refuses `409 turn_running` rather than queueing behind a turn, and answers `504` under
-`harness::prewarm::ceiling()` instead of hanging. The apps call it when a conversation is opened and
-when the app returns to the foreground with a bot selected (fire-and-forget, logged, never surfaced);
-the web app's conversation page spawns it beside the render; and the daemon warms **one** bot — the
-last one spoken to — on the first roster read after it starts. Measured on a real container, the
-first message of a conversation now starts at the prompt: **12.65 s → 2.4 s** (under 5 s).
+`already_warm` (a child is parked), `recently_warmed` (an attempt started inside
+`prewarm::RETRY_WINDOW`, ten seconds — a storm guard, deliberately *not* the idle window, so a bot
+whose child was swept or evicted can be warmed again seconds later) or `disabled` (pooling off). It
+is behind the same device gate as every other `/v1` route, refuses `409 turn_running` rather than
+queueing behind a turn, and answers `504` under `harness::prewarm::ceiling()` instead of hanging.
+
+Three things call it, all fire-and-forget and all logged rather than surfaced: the apps when a
+conversation is opened and when the app returns to the foreground with a bot selected; the web
+app's conversation page beside the render; and **the host itself** on the two routes that mean "this
+conversation is on screen" — `GET /v1/bots/{bot}/events` (the app's stream dial) and
+`GET /v1/bots/{bot}/messages` (the transcript read). The dial is the important one: it happens
+seconds before the owner has typed anything, which is the only moment a child can be opened for
+free.
+
+A turn that arrives while a pre-warm is still opening its bot **waits for it** (up to 5 s) instead
+of racing it with a second child: the apps dial and then send, so this is the common case, and two
+children for one bot would be worse than either. Measured on a live container: the first message of
+a conversation now starts at the prompt — **12.65 s → 2.4 s**, and a second message **2.1 s**, of
+which 0 ms is the host's.
+
+### What a turn tells the app while it waits
+
+`message.start` is published within ~30 ms of the send, and the wait that follows used to be silent
+— 4.8 s on a good turn, 41 s on a reasoning one, indistinguishable from a broken app. The harness
+now publishes `turn.stage` frames, one per fact it actually knows:
+
+| stage | meaning |
+|---|---|
+| `queued` | the turn is claimed. `child: "warm"` (a parked child answered it, so the prompt is next) or `child: "cold"` (one is being opened: expect seconds) |
+| `sent` | the `session/prompt` frame went to the agent. Everything from here is the model |
+| `thinking` | the agent has begun producing something — a thought, a tool call, a word. Said once |
+
+A composer maps `queued` → "starting", `sent` → "waiting for the model", `thinking` → "thinking…",
+and never has to invent a spinner that might be lying about a dead turn. The matching number is on
+the daemon's log line: `to_prompt_ms` is the host's own cost, and
+`first_token_ms - to_prompt_ms` is the provider's.
 
 ### Controls and failure modes
 

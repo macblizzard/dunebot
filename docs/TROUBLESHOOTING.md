@@ -81,8 +81,71 @@ keepalive is missing or longer than the client's patience: on a current host an 
 `timeout 20 curl -sN -H "authorization: Bearer $(sudo cat /var/lib/duned/local.token)" https://<host>/v1/bots/<bot>/events`
 and watch the lines arrive five seconds apart — a re-dial that opens a new harness session each time
 is the other half of the same fault, because `POST /v1/bots/{bot}/prewarm` is idempotent per bot: the
-second call inside the idle window answers `already_warm` with the session that is already open, in
+second call inside the retry window answers `already_warm` with the session that is already open, in
 0 ms, and never spawns a second child.
+
+## The turn starts talking 5–40 s after Send
+
+The stream is fine and the send was accepted: the wait is *before the model is asked anything*, or
+the model itself thinking. The daemon's per-turn line separates the two, and it is the only thing to
+read:
+
+```bash
+sudo journalctl -u duned -n 50 --no-pager | grep 'duned turn'
+# macOS: grep 'duned turn' ~/Library/Logs/duned.log
+```
+
+```text
+duned turn bot=atlas driver=opencode child=warm session_reuse=true spawn_ms=0 initialize_ms=0 \
+  session_new_ms=0 to_prompt_ms=1 prompt_bytes=67 first_token_ms=2032 first_text_ms=28093 \
+  total_ms=31624 stop=end_turn
+```
+
+* `to_prompt_ms` — everything the **host** cost before the agent had the prompt: `spawn_ms` +
+  `initialize_ms` + `session_new_ms`. This is ours.
+* `first_token_ms − to_prompt_ms` — everything the **provider** then took to its first frame.
+* `first_text_ms` — the first *answer* word. A reasoning model can spend tens of seconds between
+  `first_token_ms` and `first_text_ms`, and nothing the host can do shortens it.
+
+`child=cold` with `initialize_ms` and `session_new_ms` above zero means the turn paid a cold opening
+that the warm pool exists to remove. The pool is keyed by bot and kept for `DUNE_HARNESS_WARM_IDLE`
+seconds (default 900, `0` disables it); `DUNE_HARNESS_WARM_MAX` (default 4) bounds how many children
+are parked. A host whose log shows `child=cold` on turns a couple of minutes apart is running a build
+whose idle window was shorter than the pause between two messages — the 0.11.x default was 60 s, and
+that is the fault this section exists for.
+
+Measured on `dune-live` (`dunebot:full-0.11.3`, duned 0.11.2, opencode 2.4.3, one bot pinned to
+`opencode-go/deepseek-v4.1-flash`), the same four numbers for the same conversation:
+
+| case | `to_prompt_ms` | first token | first answer word |
+|---|---|---|---|
+| cold child, cold session | 13 268–15 040 ms | 18 859 ms | 18 859 ms |
+| cold child, cold session, another bot | 3 851 ms | 5 580 ms | 41 444 ms |
+| warm child, parked session | **0 ms** | 2 032–2 395 ms | 28 093 ms |
+| pre-warmed, then one send | **0 ms** | 1 682 ms | 1 682 ms |
+
+So: the host's share is 3.5–15 s per *cold* turn (`initialize` 1.1–5.2 s is the agent booting,
+`session/new` 2.4–9.9 s is its MCP handshake with this host), and **0 ms** once the bot is parked.
+The provider's share is 1.5–5.5 s to a first frame on a fast turn — and 26–36 s of *silent
+reasoning* on a slow one, which is the 28–41 s the owner sees end to end and which no host-side
+change can move.
+
+What to check, in order:
+
+1. `grep 'duned prewarm'` — is the bot on screen being pre-warmed (`warm=warmed`) when its
+   conversation is opened? `GET /v1/bots/{bot}/events` and `GET /v1/bots/{bot}/messages` both start
+   one, as do the apps. Silence there means the app never dialled or the build predates the hook.
+2. `child=warm` but still slow → it is the provider. Confirm against the table above, and see the
+   turn's own `turn.stage` frames: `sent` is when the prompt reached the agent, and everything after
+   it is the model.
+3. `child=cold` every time → the idle window is shorter than the pause between messages, or
+   `DUNE_HARNESS_WARM_MAX` is too small for the number of bots actually in use (a full pool closes
+   the child parked longest ago, which is visible as `closed N warm child(ren)` in the log).
+
+The app should not be silent while this happens: a turn publishes `turn.stage` (`queued` →
+`sent` → `thinking`) within milliseconds of the send, and a composer that renders it can say
+"waiting for the model" instead of showing nothing for half a minute.
+
 
 ## Pairing was removed
 

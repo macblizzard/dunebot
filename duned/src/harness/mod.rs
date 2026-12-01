@@ -127,6 +127,13 @@ pub struct TurnContext {
     /// Transcript rows (already formatted) to inject when the session is new: the conversation the
     /// bot's previous sessions had. Empty when the agent `session/load`s instead.
     pub context: String,
+    /// The owner's **standing** instructions (the named documents under the bot's harness home).
+    ///
+    /// Unlike [`Self::context`] these are not history: they say who the bot is and how it should
+    /// behave *now*, so they travel on every turn — including one whose session is already open. A
+    /// reused session is never given a `session/new`, so without this an instruction document edited
+    /// mid-conversation would not reach the model until the session was dropped.
+    pub instructions: String,
     /// The ACP session id to reuse, when the previous turn's driver supports `loadSession`.
     pub resume: Option<String>,
     /// The conversation the turn writes into (`harness-<bot>`, or `conversation-<token>` after a
@@ -469,6 +476,10 @@ pub struct TurnTiming {
     pub initialize: Duration,
     /// `session/load` or `session/new`.
     pub session_new: Duration,
+    /// From the turn's start to the moment the prompt frame was written to the agent: everything the
+    /// host itself costs, and nothing of the model's. On a warm turn this is a millisecond — the
+    /// number that says "the turn started at the prompt".
+    pub to_prompt: Option<Duration>,
     /// Whether this turn prompted a session that was already open — no `session/new`, no re-sent
     /// context, and the provider's prompt cache still warm.
     pub session_reuse: bool,
@@ -494,6 +505,7 @@ impl Default for TurnTiming {
             spawn: Duration::ZERO,
             initialize: Duration::ZERO,
             session_new: Duration::ZERO,
+            to_prompt: None,
             session_reuse: false,
             prompt_bytes: 0,
             first_token: None,
@@ -539,8 +551,8 @@ impl TurnTiming {
         };
         eprintln!(
             "duned turn bot={} driver={} child={} session_reuse={} spawn_ms={} initialize_ms={} \
-             session_new_ms={} prompt_bytes={} first_token_ms={} first_text_ms={} total_ms={} \
-             stop={} session={session}",
+             session_new_ms={} to_prompt_ms={} prompt_bytes={} first_token_ms={} first_text_ms={} \
+             total_ms={} stop={} session={session}",
             bot.bot_id,
             bot.driver.id,
             if self.warm { "warm" } else { "cold" },
@@ -548,6 +560,7 @@ impl TurnTiming {
             self.spawn.as_millis(),
             self.initialize.as_millis(),
             self.session_new.as_millis(),
+            millis(self.to_prompt),
             self.prompt_bytes,
             millis(self.first_token),
             millis(self.first_text),
@@ -748,6 +761,43 @@ async fn run_turn_attempt(
     (outcome, timing)
 }
 
+/// How long a turn waits for a pre-warm that is opening **this bot's** child.
+///
+/// The apps dial `GET …/events` and then send, so the pre-warm that dial started can still be
+/// opening the very child and session the turn needs. Waiting for it costs the same wall-clock time
+/// as spawning a second one and one process instead of two — so the cap is a whole cold opening
+/// (measured 11–15 s, and `initialize` + `session/new` are most of it), not a token few seconds: a
+/// half-wait that gives up and spawns anyway is the worst of both. A pre-warm that fails costs the
+/// turn this much and nothing more, which is what `prewarm::ceiling` bounds anyway.
+const PREWARM_WAIT: Duration = Duration::from_secs(12);
+
+/// Take this bot's parked child, or wait (briefly) for a pre-warm that is opening one.
+///
+/// Three outcomes, and all of them are honest: the parked child, a child a pre-warm was already
+/// opening, or `None` — "spawn it now", which is what every cold first turn has always done.
+async fn claim_warm(bot: &binding::BoundBot) -> Option<warm::Warm> {
+    let pool = warm::Pool::shared();
+    if let Some(warm) = pool.take(&bot.bot_id, bot.driver.id) {
+        return Some(warm);
+    }
+    if !prewarm::in_flight(&bot.bot_id) {
+        return None;
+    }
+    let started = Instant::now();
+    let deadline = started + PREWARM_WAIT;
+    loop {
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        if let Some(warm) = pool.take(&bot.bot_id, bot.driver.id) {
+            return Some(warm);
+        }
+        // The pre-warm ended without parking anything (it failed, or the child died on the way) —
+        // or it has taken longer than a turn is willing to wait. Spawn.
+        if !prewarm::in_flight(&bot.bot_id) || Instant::now() >= deadline {
+            return None;
+        }
+    }
+}
+
 /// The attempt proper. Every `?` in it means "this attempt failed", which is exactly what the
 /// wrapper above turns into the tuple [`run_turn_with`] decides on.
 #[allow(clippy::too_many_arguments)]
@@ -798,12 +848,34 @@ async fn run_turn_body(
     // re-pointed before anything can ask.
     host.set_owner(Arc::clone(&owner));
 
+    // What the app is told first, *before* any wait: whether a parked child is about to answer this
+    // turn, a pre-warm is opening one, or the host has to spawn. A cold turn used to be ~13 s of
+    // silence here, which is indistinguishable from a broken app.
+    //
+    // The label is a hint taken a moment before the claim (a peek, not a take), so it never disturbs
+    // the turn that is about to claim the entry.
+    let mut child = "cold";
+    if use_warm {
+        if warm::Pool::shared()
+            .parked_session(&bot.bot_id, bot.driver.id)
+            .is_some()
+        {
+            child = "warm";
+        } else if prewarm::in_flight(&bot.bot_id) {
+            child = "opening";
+        }
+    }
+    emit(json!({"type": "stage", "stage": "queued", "child": child}));
     // A child — and its session — kept warm from this bot's last turn. The pool is keyed by bot and
     // checked against the driver, so one bot's process can never answer another bot's turn; a child
     // that died, or whose idle window passed, is refused here and respawned below. A retry of a turn
     // whose warm session was refused passes `use_warm: false` so it cannot claim a stale one.
+    //
+    // A pre-warm that is *still opening* this bot is waited for rather than raced: the apps dial the
+    // events stream and then send, so this is common, and two children for one bot would be worse
+    // than either.
     let warm = if use_warm {
-        warm::Pool::shared().take(&bot.bot_id, bot.driver.id)
+        claim_warm(bot).await
     } else {
         None
     };
@@ -1114,9 +1186,17 @@ async fn drive(
     // bookkeeping, and the attachments they name already travel as image blocks or as the fallback
     // notice, so the model must not be handed them a second time in the text.
     let context = if resumed.is_none() { ctx.context.as_str() } else { "" };
+    // The owner's standing instructions apply whatever the session is: a live session holds the
+    // conversation, not the bot's current documents. (History is never re-sent — that is what a
+    // reused session is for.)
+    let standing = if resumed.is_some() { ctx.instructions.as_str() } else { "" };
     let mut prompt_text = String::new();
     if let (Some(persona), false) = (persona, send_system_prompt) {
         prompt_text.push_str(persona);
+        prompt_text.push_str("\n\n---\n\n");
+    }
+    if !standing.trim().is_empty() {
+        prompt_text.push_str(standing.trim());
         prompt_text.push_str("\n\n---\n\n");
     }
     if !context.is_empty() {
@@ -1179,6 +1259,12 @@ async fn drive(
     let mut updates = 0u64;
     let mut permission_requests = 0u64;
     let timeout = turn_timeout();
+    // The prompt is about to be written. This is the boundary the app cares about: everything before
+    // it was the host (a cold `spawn` + `initialize` + `session/new`), everything after it is the
+    // model. `to_prompt` is that boundary as a number, and `sent` is it as an event, so a composer
+    // can say "waiting for the model" instead of showing nothing.
+    timing.to_prompt = Some(timing.started.elapsed());
+    emit(json!({"type": "stage", "stage": "sent", "sessionId": session_id}));
     // The prompt future borrows the session id for the life of the turn; the clone is so the id can
     // still be moved into the outcome afterwards.
     let prompt_session = session_id.clone();
@@ -1189,6 +1275,7 @@ async fn drive(
     // cooperation. `shutdown` (SIGTERM → 5 s → SIGKILL) is the same exit line every other failure
     // takes, so a stuck child cannot outlive a cancelled turn.
     let mut cancelled = false;
+    let mut thinking_sent = false;
     let mut cancel_deadline: Option<tokio::time::Instant> = None;
     // The hard ceiling over the whole turn, covering `initialize` and `session/new` too. `None` is
     // the CLI's shape: the prompt timeout above is the only clock.
@@ -1276,6 +1363,13 @@ async fn drive(
             event = events.recv() => match event {
                 Ok(acp::Event::Update { session_id, update }) => {
                     updates += 1;
+                    // The agent has begun saying *something* — a thought, a tool call, or the first
+                    // word. Said once, before the update itself, so a composer that was showing
+                    // "waiting for the model" can switch to "thinking".
+                    if !thinking_sent && timing.first_token.is_none() {
+                        thinking_sent = true;
+                        emit(json!({"type": "stage", "stage": "thinking", "sessionId": session_id}));
+                    }
                     note_first_text(timing, &update);
                     emit(update_event(&session_id, &update));
                 }
