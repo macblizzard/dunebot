@@ -334,7 +334,13 @@ struct MacFormHeader: View {
 struct MacFormField<Content: View>: View {
     let title: String
     let hint: String
-    @ViewBuilder let content: () -> Content
+    let content: () -> Content
+
+    init(title: String, hint: String, @ViewBuilder content: @escaping () -> Content) {
+        self.title = title
+        self.hint = hint
+        self.content = content
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
