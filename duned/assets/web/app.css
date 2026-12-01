@@ -3,40 +3,77 @@
    apps' Inter resolves to when it is not installed, and mono to the platform's mono — a font file
    would be 100+ KB to add nothing a phone cannot already draw.
 
-   Colour tokens are the brand's, copied from `docs/brand/tokens.css` (the same values as
-   `docs/brand/tokens.json`). Nothing here invents a colour.
+   ONE SET OF TOKENS. The `:root` block below is printed by `Tools/release/web_tokens.py`, which
+   reads `docs/brand/tokens.css` and `docs/brand/icon.svg` for the palette and
+   `Sources/DuneUI/Tokens.swift` / `Components.swift` for every radius, type size and shell
+   dimension. It is pasted here rather than generated at build time so a change is visible in a
+   diff — and `Tests/test_web_tokens.py` fails when this copy and those sources disagree, so a
+   drifting palette is a red test rather than a screenshot review.
 
-   One derived token, `--db-quiet`: brand `sandDeep` (#B87A44), used for every secondary label.
-   `mute` (#8C7A63) measures 4.58:1 on night and 4.43:1 on surface — under the 4.9:1 the brand
-   guide claims for it, and thin at 12 px. sandDeep is 5.32:1 on night and 5.15:1 on surface, so
-   labels, column headers and the passive controls clear the bar without leaving the palette.
-   A second, `--db-soft`: cream at 72 %, which lands on #B3B1AF — 8.9:1 on night, 8.7:1 on surface
-   — for the text a reader actually scans in passing (sender, timestamp, harness). Quiet text never
-   sits on `dusk` (sandDeep there is 4.30:1); the tab strip that needs one uses night with a
-   hairline instead. */
+   Do not add a colour, a radius or a size here. Add the token (`web_tokens.py`), run it, paste the
+   block, and let the guard agree. */
 
 :root {
-  --db-night: #0B1020;
-  --db-dusk: #1B2440;
-  --db-surface: #0E1426;
-  --db-sand: #E3B77F;
-  --db-sandLight: #F8E3C0;
-  --db-sandDeep: #B87A44;
-  --db-ember: #E07A3F;
-  --db-emberHot: #F0904A;
-  --db-emberDeep: #C4551F;
-  --db-cream: #F5EFE6;
-  --db-mute: #8C7A63;
-  --db-blocked: #C0392B;
-  --db-quiet: var(--db-sandDeep);
-  /* cream at 72 %: the scan-in-passing tier, 8.9:1 on night and 8.7:1 on surface. */
-  --db-soft: rgba(245, 239, 230, 0.72);
-
-  --radius: 14px;
-  --control: 44px;
-  --rail: 264px;
-  --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
-  color-scheme: dark;
+  --db-sky:                #101528;   /* brand icon.svg `sky` stop 0 · the raised surface */
+  --db-night:              #0B1020;   /* brand tokens.css --db-night · the page field and the boot surface */
+  --db-well:               #080B14;   /* brand icon.svg `sky` stop 2 · a well or inset field */
+  --db-dusk:               #1B2440;   /* brand tokens.css --db-dusk · hairlines and rails */
+  --db-surface:            #0E1426;   /* brand tokens.css --db-surface · cards and pills */
+  --db-sand-hi:            #F2D9AE;   /* brand icon.svg `sand` stop 0 · the windward highlight */
+  --db-sand:               #E3B77F;   /* brand tokens.css --db-sand · the body */
+  --db-sand-lo:            #C98B52;   /* brand icon.svg `sand` stop 2 · the shadow side */
+  --db-sand-light:         #F8E3C0;   /* brand tokens.css --db-sandLight · highlight on the slope */
+  --db-sand-deep:          #B87A44;   /* brand tokens.css --db-sandDeep · base and shadow */
+  --db-ember:              #E07A3F;   /* brand tokens.css --db-ember · the eyes, accents and the full stop */
+  --db-ember-hot:          #F0904A;   /* brand tokens.css --db-emberHot · the thinking state */
+  --db-ember-deep:         #C4551F;   /* brand tokens.css --db-emberDeep · ember's shadow */
+  --db-cream:              #F5EFE6;   /* brand tokens.css --db-cream · primary text */
+  --db-mute:               #8C7A63;   /* brand tokens.css --db-mute · the absence of state */
+  --db-blocked:            #C0392B;   /* brand tokens.css --db-blocked · errors, and only errors */
+  --db-sun:                #FFE3B8;   /* brand icon.svg `sun` stop 0 · the crest's light */
+  --db-sun-deep:           #F0B06A;   /* brand icon.svg `sun` stop 1 · the crest's body */
+  --db-quiet:              #C98B52;   /* the sand ramp's deep stop · 6.6:1 on night, 6.3:1 on the rail */
+  --db-soft:               rgba(245, 239, 230, 0.72);   /* cream 72 % · the scan-in-passing tier */
+  --db-wash-hover:         rgba(242, 217, 174, 0.06);   /* sand 6 % · a hovered row */
+  --db-wash-selected:      rgba(242, 217, 174, 0.14);   /* sand 14 % · the selected row */
+  --db-wash-line:          rgba(242, 217, 174, 0.3);   /* sand 30 % · the selected row's hairline */
+  --db-ember-wash:         rgba(224, 122, 63, 0.07);   /* ember 7 % · a failure or notice field */
+  --db-blocked-wash:       rgba(192, 57, 43, 0.1);   /* blocked 10 % · a refusal field */
+  --db-focus:              rgba(224, 122, 63, 0.55);   /* ember 55 % · the focus ring */
+  --text-caption:          10px;   /* Components.swift TypeScale.caption · the group heading the Mac draws at 10 pt */
+  --text-md:               13px;   /* Tokens.swift textMD · labels */
+  --text-lg:               14px;   /* Tokens.swift textLG · body */
+  --text-xl:               16px;   /* Tokens.swift textXL · page titles */
+  --text-roster-name:      13px;   /* Tokens.swift rosterName · a roster row's name */
+  --text-roster-meta:      12px;   /* Tokens.swift rosterMeta · its preview and timestamp */
+  --text-header:           15px;   /* Tokens.swift chatHeaderTitle · the chat header's one title line */
+  --line-body:             22px;   /* Tokens.swift chatLineMacOS · the transcript's line height */
+  --radius-card:           16px;   /* Tokens.swift radiusCard · a card, a row */
+  --radius-control:        10px;   /* Tokens.swift radiusControl · a control */
+  --radius-small:          8px;   /* Tokens.swift radiusSmall · a chip */
+  --radius-bubble:         20px;   /* Tokens.swift radiusBubble · a message bubble */
+  --sidebar-w:             316px;   /* Tokens.swift sidebarDefault · the bot panel's default width */
+  --sidebar-max:           480px;   /* Tokens.swift sidebarMax · its widest, and a pill's ceiling */
+  --sidebar-inset:         12px;   /* Tokens.swift sidebarInset · the panel's own inset */
+  --roster-row:            58px;   /* Tokens.swift rosterRow · a chat row's height */
+  --roster-avatar:         38px;   /* Tokens.swift rosterAvatar · the face */
+  --roster-avatar-compact: 28px;   /* Tokens.swift rosterAvatarCompact · a finding's face */
+  --roster-gap:            12px;   /* Tokens.swift rosterRowGap · between the face and the text */
+  --roster-pad:            10px;   /* Tokens.swift rosterRowPadding · the row's own padding */
+  --roster-spacing:        2px;   /* Tokens.swift rosterRowSpacing · between rows */
+  --header-h:              62px;   /* Tokens.swift chatHeader · the floating chat header */
+  --header-pill:           40px;   /* Tokens.swift chatHeaderPill · the bot pill */
+  --header-avatar:         28px;   /* Tokens.swift chatHeaderAvatar · the pill's face */
+  --reading-inset:         28px;   /* Tokens.swift readingInset · the conversation's one gutter */
+  --bubble-pad-h:          18px;   /* Tokens.swift bubblePaddingH · a bubble's own gutter */
+  --bubble-pad-v:          12px;   /* Tokens.swift bubblePaddingV · and its own air */
+  --composer-inset:        24px;   /* Tokens.swift composerInset · the composer's gutter */
+  --measure:               960px;   /* Tokens.swift conversationMeasure · the reading column */
+  --ease:                  cubic-bezier(0.22, 0.61, 0.36, 1);   /* brand tokens.json motion.ease */
+  --motion:                0.18s;   /* brand tokens.json motion.duration */
+  --field-h:               44px;   /* local · the composer row's height; Phase 3 moves it onto Geometry.composerHeight */
+  --rail:                  var(--sidebar-w);   /* local · the rail's column, kept as its own name for the media query */
+  --glyph:                 18px;   /* local · an inline icon's box; the app draws its glyphs at 16–18 pt */
 }
 
 * { box-sizing: border-box; }
@@ -49,23 +86,23 @@ html, body {
 body {
   background: var(--db-night);
   color: var(--db-cream);
-  font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  font: var(--text-lg)/1.5 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   -webkit-text-size-adjust: 100%;
 }
 
 a { color: var(--db-sand); text-decoration: none; }
-a:hover { color: var(--db-sandLight); }
+a:hover { color: var(--db-sand-hi); }
 a:focus-visible, button:focus-visible, summary:focus-visible {
-  outline: 2px solid rgba(224, 122, 63, 0.55); outline-offset: 2px;
+  outline: 2px solid var(--db-focus); outline-offset: 2px;
 }
 
 code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace; }
 .meta {
-  color: var(--db-quiet); font-size: 12px;
+  color: var(--db-quiet); font-size: var(--text-roster-meta);
   font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace;
 }
 /* A stamp is a `<time>` with the stored epoch on it; the script rewrites the text, UTC to local. */
-.stamp { color: var(--db-soft); font-size: 12px; font-variant-numeric: tabular-nums; }
+.stamp { color: var(--db-soft); font-size: var(--text-roster-meta); font-variant-numeric: tabular-nums; }
 
 /* ---- shell ---------------------------------------------------------------- */
 
@@ -79,78 +116,140 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
   overflow: hidden;
 }
 
+/* ---- the rail: the bot panel, as the Mac draws it ------------------------- */
+
+/* A raised field rather than a card: `--db-sky` is the icon's own sky stop, one step off the page's
+   `--db-night`, which is what keeps the panel and the conversation from reading as one flat black
+   rectangle. */
 .rail {
-  background: var(--db-surface);
+  background: var(--db-sky);
   border-right: 1px solid var(--db-dusk);
   display: flex;
   flex-direction: column;
   min-height: 0;
 }
 
+/* The house row: the mark, the word, and this host's own name. 16/12 padding and a 28 pt mark are
+   the Mac's sidebar header (`Geometry.sidebarHeaderTop/Bottom`). */
 .brandrow {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 16px 16px 12px;
+  padding: var(--sidebar-inset) var(--sidebar-inset) var(--sidebar-inset);
   border-bottom: 1px solid var(--db-dusk);
   flex: none;
 }
-.brandrow img { width: 30px; height: 30px; border-radius: 8px; display: block; }
-.brandrow .word { font-weight: 600; letter-spacing: -0.02em; }
-.brandrow .host { margin-left: auto; }
-
-.bots { list-style: none; margin: 0; padding: 8px; overflow-y: auto; flex: 1 1 auto; min-height: 0; }
-.bots a {
-  display: flex; align-items: center; gap: 10px;
-  padding: 10px 12px; border-radius: 10px; color: var(--db-cream);
+.brandrow img { width: 28px; height: 28px; border-radius: var(--radius-small); display: block; }
+.brandrow .word { font-weight: 600; letter-spacing: -0.02em; font-size: var(--text-lg); }
+.brandrow .host {
+  margin-left: auto; max-width: 46%;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-.bots a:hover { background: rgba(227, 183, 127, 0.08); }
-.bots a.active, .bots a[aria-current="page"] { background: rgba(227, 183, 127, 0.14); }
-.bots .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bots .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--db-mute); flex: none; }
-.bots .dot.live { background: var(--db-emberHot); }
 
+/* The roster scrolls; the footer does not. */
+.roster {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto;
+  padding: 6px var(--sidebar-inset) var(--sidebar-inset);
+}
+
+/* A category heading is a caption, not a title: the Mac draws it at `TypeScale.caption`, upper
+   case, semibold, with the count in mono beside it. The count is the app's own group count. */
+.group + .group { margin-top: var(--roster-spacing); }
+.group-head {
+  display: flex; align-items: baseline; gap: 5px;
+  margin: 0; padding: 10px 8px 2px;
+  font-size: var(--text-caption); font-weight: 600; line-height: 1.2;
+  letter-spacing: 0.06em; text-transform: uppercase;
+  color: var(--db-quiet);
+}
+.group-head .group-count {
+  font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace;
+  font-weight: 500; color: var(--db-mute);
+}
+/* The fallback sentence, when this host has no categories to group by yet. It is the markup's own
+   admission, not a decoration: a reader must know that one heading means "unfiled", not "one
+   group". */
+.group-note {
+  margin: 0 8px 4px; padding: 0;
+  font-size: var(--text-roster-meta); line-height: 1.35; color: var(--db-quiet);
+}
+
+.rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--roster-spacing); }
+
+/* One row: face, name, when it last spoke, what it said. The heights and the gap are the Mac's
+   roster (`Geometry.rosterRow` 58, face 38, gap 12, padding 10). */
+.row {
+  display: flex; align-items: center; gap: var(--roster-gap);
+  min-height: var(--roster-row);
+  padding: var(--roster-pad);
+  border: 1px solid transparent;
+  border-radius: var(--radius-card);
+  color: var(--db-cream);
+  transition: background var(--motion) var(--ease), border-color var(--motion) var(--ease);
+}
+.row:hover { background: var(--db-wash-hover); color: var(--db-cream); }
+/* Selected: the same wash and hairline the Mac fills a selected row with. */
+.row.is-selected, .row[aria-current="page"] {
+  background: var(--db-wash-selected);
+  border-color: var(--db-wash-line);
+}
+.row .face {
+  flex: none; display: block;
+  width: var(--roster-avatar); height: var(--roster-avatar);
+  border-radius: var(--radius-small); overflow: hidden;
+  background: var(--db-night);
+}
+.row .face svg { display: block; width: 100%; height: 100%; }
+.row-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
+.row-top { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
+.row-name {
+  font-size: var(--text-roster-name); font-weight: 500; color: var(--db-cream);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.row-time {
+  margin-left: auto; flex: none;
+  font-size: var(--text-roster-meta); color: var(--db-mute);
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.row-preview {
+  font-size: var(--text-roster-meta); color: var(--db-quiet);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+/* A bot that is answering right now: the Mac's beacon, in the same ember it uses for thinking. */
+.row-beacon {
+  flex: none; width: 7px; height: 7px; border-radius: 50%;
+  background: var(--db-ember-hot);
+  align-self: center;
+}
+
+/* ---- the rail's floor: the Mac's three controls --------------------------- */
+
+/* Settings on the left; search and the panel's toggle on the right. A control with no web
+   destination yet is drawn disabled with a sentence in its title — never a link that goes nowhere. */
 .railfoot {
   border-top: 1px solid var(--db-dusk);
-  padding: 10px;
-  display: flex; flex-direction: column; gap: 6px;
+  padding: 6px var(--sidebar-inset);
+  display: flex; align-items: center; gap: 4px;
   flex: none;
 }
 .railfoot form { margin: 0; }
+.foot-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 28px; height: 28px; padding: 0;
+  border: 1px solid transparent; border-radius: var(--radius-control);
+  background: none; color: var(--db-quiet);
+  font: inherit; cursor: pointer;
+  transition: color var(--motion) var(--ease), background var(--motion) var(--ease);
+}
+.foot-btn svg { width: 16px; height: 16px; display: block; }
+.foot-btn:hover { color: var(--db-sun); background: var(--db-wash-hover); }
+.foot-btn[aria-current="page"] { color: var(--db-sand); background: var(--db-wash-selected); }
+/* Nothing here is a button the page can answer yet. It is drawn, so the shape of the shell is
+   honest, and it says why rather than pretending to work. */
+.foot-btn[disabled] { color: var(--db-mute); cursor: not-allowed; background: none; }
+.foot-btn.spacer { margin-left: auto; }
 
-/* The two ways through the app, as a segmented control rather than two loose words: the section
-   you are in is filled, the other is quiet. */
-.tabs {
-  display: flex; gap: 4px;
-  padding: 3px;
-  background: var(--db-night);
-  border: 1px solid var(--db-dusk);
-  border-radius: 11px;
-}
-.tab {
-  flex: 1 1 0; text-align: center;
-  padding: 7px 6px;
-  border-radius: 8px;
-  font-size: 13px; font-weight: 500;
-  color: var(--db-cream); opacity: 0.7;
-  transition: color 0.18s var(--ease), background 0.18s var(--ease), opacity 0.18s var(--ease);
-}
-.tab:hover { opacity: 1; }
-.tab.active, .tab[aria-current="page"] {
-  background: rgba(227, 183, 127, 0.14);
-  color: var(--db-cream); opacity: 1;
-  box-shadow: inset 0 0 0 1px rgba(227, 183, 127, 0.30);
-}
-
-/* Signing out is not a third destination. It is a text button under the tabs. */
-.signout {
-  align-self: flex-start;
-  background: none; border: 0; padding: 4px 2px;
-  color: var(--db-cream); opacity: 0.62;
-  font: inherit; font-size: 12px; font-weight: 500;
-  cursor: pointer;
-}
-.signout:hover { background: none; opacity: 1; color: var(--db-cream); text-decoration: underline; }
+/* ---- pages ---------------------------------------------------------------- */
 
 .main {
   display: flex; flex-direction: column;
@@ -165,7 +264,7 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
   background: var(--db-night);
   flex: none;
 }
-.topbar h1 { font-size: 17px; margin: 0; font-weight: 600; letter-spacing: -0.01em; }
+.topbar h1 { font-size: var(--text-xl); margin: 0; font-weight: 600; letter-spacing: -0.01em; }
 .topbar .spacer { flex: 1; }
 
 /* A bot's harness is a fact beside its name, not a second title. */
@@ -177,16 +276,44 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
   background: var(--db-surface);
   color: var(--db-soft);
   font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace;
-  font-size: 12px; line-height: 1.6;
+  font-size: var(--text-roster-meta); line-height: 1.6;
 }
 
 .page {
   flex: 1 1 auto; min-height: 0; overflow-y: auto;
   padding: 20px;
-  width: 100%; max-width: 860px; margin: 0 auto;
+  width: 100%; max-width: var(--measure); margin: 0 auto;
 }
 
 /* ---- conversation --------------------------------------------------------- */
+
+/* The chat header is not a bar: it is the Mac's floating row — a 40 pt pill of face and name over
+   the transcript, on the same gutter the messages use. */
+.chat-head {
+  flex: none;
+  display: flex; align-items: center;
+  height: var(--header-h);
+  padding: 0 var(--reading-inset);
+}
+.bot-pill {
+  display: inline-flex; align-items: center; gap: 7px;
+  height: var(--header-pill);
+  padding: 4px 12px 4px 4px;
+  border-radius: 999px;
+  background: var(--db-surface);
+  border: 1px solid var(--db-dusk);
+  max-width: min(100%, var(--sidebar-max));
+}
+.bot-pill .face {
+  flex: none; display: block;
+  width: var(--header-avatar); height: var(--header-avatar);
+  border-radius: 50%; overflow: hidden; background: var(--db-night);
+}
+.bot-pill .face svg { display: block; width: 100%; height: 100%; }
+.bot-pill .name {
+  font-size: var(--text-header); font-weight: 600; color: var(--db-cream);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 
 /* The transcript is the scroller; the header and the composer are its fixed ends. The gutter is
    reserved on both sides so a scrollbar cannot shift the message column away from the composer
@@ -196,25 +323,25 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
   scrollbar-gutter: stable both-edges;
 }
 
-.chat-inner { max-width: 860px; margin: 0 auto; padding: 16px 20px 8px; }
+.chat-inner { max-width: var(--measure); margin: 0 auto; padding: 8px var(--reading-inset) 8px; }
 
 .thread { display: flex; flex-direction: column; }
 
 .msg { margin: 0 0 14px; display: flex; flex-direction: column; gap: 4px; }
 .msg .who {
   display: flex; align-items: baseline; gap: 8px;
-  font-size: 12px; color: var(--db-soft);
+  font-size: var(--text-roster-meta); color: var(--db-soft);
 }
 .msg .stamp { color: var(--db-soft); font-variant-numeric: tabular-nums; }
 .msg .bubble {
   white-space: pre-wrap; overflow-wrap: anywhere;
   max-width: 78ch;
-  padding: 11px 14px; border-radius: var(--radius);
+  padding: var(--bubble-pad-v) var(--bubble-pad-h); border-radius: var(--radius-bubble);
   background: var(--db-surface);
   border: 1px solid var(--db-dusk);
 }
 .msg.user { align-items: flex-end; }
-.msg.user .bubble { background: rgba(227, 183, 127, 0.12); border-color: rgba(227, 183, 127, 0.28); }
+.msg.user .bubble { background: var(--db-wash-selected); border-color: var(--db-wash-line); }
 .msg .chips { display: flex; gap: 6px; flex-wrap: wrap; }
 
 .stream .bubble::after { content: "▍"; color: var(--db-ember); animation: blink 1.1s steps(2, start) infinite; }
@@ -226,34 +353,34 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
 .failure {
   margin: 0 0 14px;
   padding: 9px 12px 9px 14px;
-  border-left: 3px solid var(--db-ember);
-  background: rgba(224, 122, 63, 0.07);
-  border-radius: 0 10px 10px 0;
+  border-left: 3px solid var(--db-ember-deep);
+  background: var(--db-ember-wash);
+  border-radius: 0 var(--radius-control) var(--radius-control) 0;
 }
 .failure-head { display: flex; align-items: baseline; gap: 10px; }
-.failure-label { color: var(--db-ember); font-size: 13px; font-weight: 600; }
-.failure .stamp { color: var(--db-soft); font-size: 12px; }
+.failure-label { color: var(--db-ember); font-size: var(--text-md); font-weight: 600; }
+.failure .stamp { color: var(--db-soft); font-size: var(--text-roster-meta); }
 .failure details { margin-top: 4px; }
-.failure summary { cursor: pointer; font-size: 12px; color: var(--db-soft); }
+.failure summary { cursor: pointer; font-size: var(--text-roster-meta); color: var(--db-soft); }
 .failure summary:hover { color: var(--db-cream); }
 .failure pre {
   margin: 8px 0 0;
   white-space: pre-wrap; overflow-wrap: anywhere;
-  font-size: 12px; line-height: 1.55;
+  font-size: var(--text-roster-meta); line-height: 1.55;
   color: var(--db-cream);
 }
 
 .older { display: flex; justify-content: center; padding: 0 0 14px; }
 
-/* ---- composer ------------------------------------------------------------- */
+/* ---- composer (Phase 3 rebuilds this row; the tokens are already shared) ---- */
 
 .composer {
   border-top: 1px solid var(--db-dusk);
   background: var(--db-night);
-  padding: 10px 20px 14px;
+  padding: 10px var(--composer-inset) 14px;
   flex: none;
 }
-.composer form { display: block; max-width: 860px; margin: 0 auto; }
+.composer form { display: block; max-width: var(--measure); margin: 0 auto; }
 .composer-row { display: flex; align-items: flex-end; gap: 8px; }
 
 /* The session line: the model this bot answers with, and what the conversation has spent. It sits
@@ -262,25 +389,25 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
    count does not move: the same rule as the native apps' row. */
 .session-line {
   display: flex; align-items: center; gap: 10px;
-  max-width: 860px; margin: 0 auto 8px;
-  font-size: 12px; color: var(--db-quiet);
+  max-width: var(--measure); margin: 0 auto 8px;
+  font-size: var(--text-roster-meta); color: var(--db-quiet);
 }
 .session-line .model-form { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 0 1 auto; }
-.session-line .model-label { color: var(--db-quiet); letter-spacing: 0.04em; text-transform: uppercase; font-size: 10px; }
+.session-line .model-label { color: var(--db-quiet); letter-spacing: 0.04em; text-transform: uppercase; font-size: var(--text-caption); }
 .session-line select {
   max-width: 46vw; min-width: 0;
-  background: var(--db-dusk); color: var(--db-ink);
-  border: 1px solid transparent; border-radius: 999px;
-  padding: 4px 10px; font: inherit; font-size: 12px;
+  background: var(--db-surface); color: var(--db-cream);
+  border: 1px solid var(--db-dusk); border-radius: 999px;
+  padding: 4px 10px; font: inherit; font-size: var(--text-roster-meta);
 }
 .session-line select:disabled { opacity: 0.55; }
 .session-line button[type="submit"] {
   background: transparent; color: var(--db-quiet);
   border: 1px solid var(--db-dusk); border-radius: 999px;
-  padding: 4px 10px; font: inherit; font-size: 12px; cursor: pointer;
+  padding: 4px 10px; font: inherit; font-size: var(--text-roster-meta); cursor: pointer;
 }
-.session-line button[type="submit"]:hover { color: var(--db-ink); border-color: var(--db-ink); }
-.session-line .model-source { font-size: 10px; color: var(--db-quiet); opacity: 0.75; }
+.session-line button[type="submit"]:hover { color: var(--db-cream); border-color: var(--db-sand); }
+.session-line .model-source { font-size: var(--text-caption); color: var(--db-quiet); opacity: 0.75; }
 .session-line .tokens {
   margin-left: auto; white-space: nowrap;
   font-variant-numeric: tabular-nums;  /* the counter never shifts when a digit changes */
@@ -293,88 +420,91 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
 
 .composer-row textarea {
   flex: 1 1 auto; min-width: 0;
-  height: var(--control); min-height: var(--control); max-height: 40vh;
+  height: var(--field-h); min-height: var(--field-h); max-height: 40vh;
   resize: none; overflow-y: hidden;
   background: var(--db-surface); color: var(--db-cream);
-  border: 1px solid var(--db-dusk); border-radius: 12px;
+  border: 1px solid var(--db-dusk); border-radius: var(--radius-card);
   /* 10 + 22 + 10 + 2 border = 44: one line of text sits centred in the control, placeholder
      included, and the box grows by whole lines from there. */
-  padding: 10px 13px; line-height: 22px;
+  padding: 10px 13px; line-height: var(--line-body);
   font: inherit;
 }
 .composer-row textarea::placeholder { color: var(--db-quiet); }
-.composer-row textarea:focus, input:focus { outline: 2px solid rgba(224, 122, 63, 0.55); outline-offset: 1px; }
+.composer-row textarea:focus, input:focus { outline: 2px solid var(--db-focus); outline-offset: 1px; }
 
 /* Attachments belong to the composer, not the header: a quiet square control on the same row. */
 .attach {
   flex: none;
   display: inline-flex; align-items: center; justify-content: center;
-  width: var(--control); height: var(--control);
-  border: 1px solid var(--db-dusk); border-radius: 12px;
+  width: var(--field-h); height: var(--field-h);
+  border: 1px solid var(--db-dusk); border-radius: var(--radius-card);
   color: var(--db-quiet);
-  font-size: 17px; line-height: 1;
-  transition: color 0.18s var(--ease), border-color 0.18s var(--ease);
+  font-size: var(--glyph); line-height: 1;
+  transition: color var(--motion) var(--ease), border-color var(--motion) var(--ease);
 }
 .attach:hover { color: var(--db-sand); border-color: var(--db-sand); }
-.attach .clip { width: 18px; height: 18px; display: block; pointer-events: none; }
+.attach .clip { width: var(--glyph); height: var(--glyph); display: block; pointer-events: none; }
 
+/* The one filled control in the product is a sand pill with night ink: sand is the body of the
+   mark, and a page whose buttons are its own skin reads as Dunebot rather than as a terminal. */
 button, .button {
-  background: var(--db-ember); color: #241005;
-  border: 0; border-radius: 10px; padding: 11px 16px;
+  background: var(--db-sand); color: var(--db-night);
+  border: 0; border-radius: var(--radius-control); padding: 11px 16px;
   font: inherit; font-weight: 600; cursor: pointer;
-  transition: background 0.18s var(--ease), transform 0.18s var(--ease);
+  transition: background var(--motion) var(--ease), transform var(--motion) var(--ease);
 }
-button:hover { background: var(--db-emberHot); }
+button:hover, .button:hover { background: var(--db-sand-hi); color: var(--db-night); }
 button:active { transform: translateY(1px); }
 button[disabled] { background: var(--db-dusk); color: var(--db-mute); cursor: not-allowed; }
 button.ghost { background: transparent; color: var(--db-sand); border: 1px solid var(--db-dusk); }
-button.ghost:hover { border-color: var(--db-sand); }
+button.ghost:hover { border-color: var(--db-sand); background: transparent; }
 button.danger { background: transparent; color: var(--db-blocked); border: 1px solid var(--db-blocked); }
+button.danger:hover { background: var(--db-blocked-wash); }
 
 /* Send is the height of the row, so the single-line composer is one clean line. */
 .composer-row button[type="submit"] {
   flex: none;
-  height: var(--control); padding: 0 20px;
+  height: var(--field-h); padding: 0 20px;
   display: inline-flex; align-items: center; justify-content: center;
-  border-radius: 12px;
+  border-radius: var(--radius-card);
 }
 
 /* The shelf, when a bot has one, unfolds under the row rather than in front of it. */
 .shelf { margin: 8px 0 0; }
-.shelf summary { cursor: pointer; color: var(--db-quiet); font-size: 12px; }
+.shelf summary { cursor: pointer; color: var(--db-quiet); font-size: var(--text-roster-meta); }
 .shelf summary:hover { color: var(--db-cream); }
 .shelf .chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 0 0; }
-.shelf .chips label { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--db-quiet); }
+.shelf .chips label { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-roster-meta); color: var(--db-quiet); }
 
 /* ---- cards, forms, notices ------------------------------------------------ */
 
 .card {
   background: var(--db-surface);
   border: 1px solid var(--db-dusk);
-  border-radius: var(--radius);
+  border-radius: var(--radius-card);
   padding: 16px;
   margin: 0 0 14px;
 }
-.card h2 { font-size: 15px; margin: 0 0 4px; }
+.card h2 { font-size: var(--text-header); margin: 0 0 4px; }
 .card p { margin: 0 0 10px; }
 .card .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 
 label.field { display: block; margin: 0 0 10px; }
-label.field span { display: block; font-size: 13px; color: var(--db-quiet); margin-bottom: 4px; }
+label.field span { display: block; font-size: var(--text-md); color: var(--db-quiet); margin-bottom: 4px; }
 input[type="text"], input[type="password"], input[type="url"] {
   width: 100%; padding: 11px 12px; font: inherit;
-  background: var(--db-night); color: var(--db-cream);
-  border: 1px solid var(--db-dusk); border-radius: 10px;
+  background: var(--db-well); color: var(--db-cream);
+  border: 1px solid var(--db-dusk); border-radius: var(--radius-control);
 }
 input[type="text"]::placeholder, input[type="password"]::placeholder { color: var(--db-quiet); }
 input[type="file"] { color: var(--db-cream); }
 
 .notice {
   border: 1px solid var(--db-dusk); border-left: 3px solid var(--db-ember);
-  background: rgba(224, 122, 63, 0.08);
-  padding: 12px 14px; border-radius: 10px; margin: 0 0 16px;
+  background: var(--db-ember-wash);
+  padding: 12px 14px; border-radius: var(--radius-control); margin: 0 0 16px;
 }
-.notice.bad { border-left-color: var(--db-blocked); background: rgba(192, 57, 43, 0.1); }
+.notice.bad { border-left-color: var(--db-blocked); background: var(--db-blocked-wash); }
 
 .empty { color: var(--db-quiet); text-align: center; padding: 32px 16px; }
 
@@ -385,7 +515,7 @@ button.small { padding: 6px 10px; }
 
 table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid var(--db-dusk); vertical-align: top; }
-th { color: var(--db-quiet); font-weight: 500; font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; }
+th { color: var(--db-quiet); font-weight: 500; font-size: var(--text-roster-meta); text-transform: uppercase; letter-spacing: 0.06em; }
 td.meta { color: var(--db-quiet); }
 
 /* ---- login ---------------------------------------------------------------- */
@@ -394,7 +524,7 @@ td.meta { color: var(--db-quiet); }
   min-height: 100dvh; display: grid; place-items: center; padding: 24px;
 }
 .login .card { width: min(420px, 100%); }
-.login img.mark { width: 56px; height: 56px; border-radius: 12px; display: block; margin-bottom: 14px; }
+.login img.mark { width: 56px; height: 56px; border-radius: var(--radius-card); display: block; margin-bottom: 14px; }
 
 /* ---- first boot ------------------------------------------------------------ */
 
@@ -409,15 +539,15 @@ td.meta { color: var(--db-quiet); }
   margin: 0 0 10px;
   padding: 12px 14px;
   border: 1px solid var(--db-dusk);
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   background: var(--db-night);
   cursor: pointer;
-  transition: border-color 0.18s var(--ease);
+  transition: border-color var(--motion) var(--ease);
 }
-.choice:hover { border-color: var(--db-sandDeep); }
-.choice:has(input:checked) { border-color: var(--db-sand); background: rgba(227, 183, 127, 0.08); }
+.choice:hover { border-color: var(--db-sand-deep); }
+.choice:has(input:checked) { border-color: var(--db-sand); background: var(--db-wash-hover); }
 .choice input { margin: 0 8px 0 0; accent-color: var(--db-ember); }
-.choice strong { font-size: 14px; }
+.choice strong { font-size: var(--text-lg); }
 .choice .meta { display: block; margin: 4px 0 0 24px; }
 
 /* The Change control on Settings: a `<details>` that opens without a line of script. */
@@ -425,33 +555,42 @@ td.meta { color: var(--db-quiet); }
 .card details > summary {
   cursor: pointer;
   color: var(--db-sand);
-  font-size: 13px;
+  font-size: var(--text-md);
   display: inline-block;
   padding: 6px 0;
 }
-.card details > summary:hover { color: var(--db-sandLight); }
+.card details > summary:hover { color: var(--db-sand-hi); }
 .card details form { margin-top: 6px; }
 
 /* ---- phone ---------------------------------------------------------------- */
 
+/* On a phone the panel is a strip: the same rows, laid out across the top, with the footer's three
+   controls in one line under them. Nothing else about the shell changes. */
 @media (max-width: 760px) {
   .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .rail { border-right: 0; border-bottom: 1px solid var(--db-dusk); }
-  .brandrow { padding: 9px 12px 8px; }
-  .brandrow img { width: 26px; height: 26px; border-radius: 7px; }
-  .bots { display: flex; gap: 6px; overflow-x: auto; padding: 6px 10px; flex: none; }
-  .bots li { flex: none; }
-  .bots a { padding: 7px 10px; background: var(--db-surface); border: 1px solid var(--db-dusk); }
-  .bots a.active, .bots a[aria-current="page"] {
-    background: rgba(227, 183, 127, 0.16);
-    border-color: rgba(227, 183, 127, 0.45);
+  .brandrow { padding: 9px 12px 8px; min-height: 0; }
+  .brandrow img { width: 24px; height: 24px; border-radius: 7px; }
+  .roster {
+    display: flex; gap: 10px; overflow-x: auto; overflow-y: hidden;
+    padding: 6px 10px; flex: none;
   }
-  .railfoot { flex-direction: row; align-items: center; gap: 10px; padding: 6px 10px 8px; }
-  .tabs { flex: 1 1 auto; }
-  .signout { align-self: center; white-space: nowrap; }
-  .topbar { padding: 9px 14px; }
+  .group { flex: none; }
+  .group-head { padding: 0 2px 4px; }
+  .rows { flex-direction: row; gap: 6px; }
+  .row {
+    min-height: 0; padding: 6px 10px;
+    background: var(--db-night);
+    border-color: var(--db-dusk);
+  }
+  .row .face { width: var(--roster-avatar-compact); height: var(--roster-avatar-compact); }
+  .row-main { max-width: 44vw; }
+  .row-preview, .row-time, .group-note { display: none; }
+  .railfoot { flex-direction: row; align-items: center; gap: 6px; padding: 6px 10px 8px; }
+  .railfoot .foot-btn.spacer { margin-left: auto; }
+  .chat-head { padding: 6px 14px 0; height: auto; }
   .chat-inner, .page { padding-left: 14px; padding-right: 14px; }
-  .chat-inner { padding-top: 12px; }
+  .chat-inner { padding-top: 8px; }
   .composer { padding-left: 14px; padding-right: 14px; padding-bottom: max(12px, env(safe-area-inset-bottom)); }
 }
 
@@ -462,132 +601,135 @@ td.meta { color: var(--db-quiet); }
 /* ---- block cards -----------------------------------------------------------
    The web page's half of `docs/BLOCKS.md`: `blocks.js` builds the nodes and these rules draw
    them. Colours are the brand tokens above and nothing else — a block card must look like the
-   transcript it sits in, not like a widget from another product. Nothing here is sized in `rem`
-   against a second font: the card inherits the page's face and line height. */
+   transcript it sits in, not like a widget from another product. The layer tones are palette
+   steps of the sand ramp (plus ember and mute), because the brand has no seventh colour: the
+   tone names survive, the hues are the four the mark is painted with. Nothing here is sized in
+   `rem` against a second font: the card inherits the page's face and line height. */
 
 .blocks { margin: 10px 0 4px; }
 .blk-card {
   display: flex; flex-direction: column; gap: 10px;
-  padding: 12px 14px; border-radius: var(--radius);
+  padding: 12px 14px; border-radius: var(--radius-card);
   background: var(--db-surface); border: 1px solid var(--db-dusk);
 }
 .blk-card.blk-failed {
-  background: rgba(192, 57, 43, 0.12); border-color: rgba(192, 57, 43, 0.5);
-  color: var(--db-cream); font-size: 13px;
+  background: var(--db-blocked-wash); border-color: var(--db-blocked);
+  color: var(--db-cream); font-size: var(--text-md);
 }
-.blk-title, .blk-heading { margin: 0; font-size: 13px; font-weight: 600; color: var(--db-soft); letter-spacing: .01em; }
-.blk-heading { font-size: 15px; color: var(--db-cream); }
+.blk-title, .blk-heading { margin: 0; font-size: var(--text-md); font-weight: 600; color: var(--db-soft); letter-spacing: .01em; }
+.blk-heading { font-size: var(--text-header); color: var(--db-cream); }
 .blk-text { margin: 0; }
-.blk-meta { margin: 2px 0 0; font-size: 12px; color: var(--db-quiet); }
-.blk-error { color: var(--db-emberHot); font-size: 12px; font-weight: 500; }
+.blk-meta { margin: 2px 0 0; font-size: var(--text-roster-meta); color: var(--db-quiet); }
+.blk-error { color: var(--db-ember-hot); font-size: var(--text-roster-meta); font-weight: 500; }
 .blk-divider { border: 0; border-top: 1px solid var(--db-dusk); margin: 4px 0; }
 
 /* containers */
 .blk-section { display: flex; flex-direction: column; gap: 8px; }
-.blk-section > h4 { margin: 0; font-size: 13px; color: var(--db-sandLight); }
+.blk-section > h4 { margin: 0; font-size: var(--text-md); color: var(--db-sand-light); }
 .blk-children { display: flex; flex-direction: column; gap: 8px; }
 .blk-children.row { flex-direction: row; flex-wrap: wrap; align-items: stretch; }
 .blk-children.row > * { flex: 1 1 140px; min-width: 0; }
 .blk-children.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .blk-children.columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
-.blk-fold > summary { cursor: pointer; color: var(--db-sandLight); font-size: 13px; }
+.blk-fold > summary { cursor: pointer; color: var(--db-sand-light); font-size: var(--text-md); }
 .blk-tabs { display: flex; flex-direction: column; gap: 8px; }
 .blk-tab-strip { display: flex; gap: 6px; flex-wrap: wrap; }
 .blk-tab {
   background: transparent; color: var(--db-soft); border: 1px solid var(--db-dusk);
-  border-radius: 999px; padding: 4px 12px; font: inherit; font-size: 12px; cursor: pointer;
+  border-radius: 999px; padding: 4px 12px; font: inherit; font-size: var(--text-roster-meta); cursor: pointer;
 }
-.blk-tab.active { background: rgba(227, 183, 127, 0.16); color: var(--db-cream); border-color: rgba(227, 183, 127, 0.45); }
+.blk-tab.active { background: var(--db-wash-selected); color: var(--db-cream); border-color: var(--db-wash-line); }
 .blk-tab-panel { display: flex; flex-direction: column; gap: 8px; }
-.blk-include { font-size: 12px; color: var(--db-quiet); border: 1px dashed var(--db-dusk); border-radius: 10px; padding: 8px 10px; }
+.blk-include { font-size: var(--text-roster-meta); color: var(--db-quiet); border: 1px dashed var(--db-dusk); border-radius: var(--radius-control); padding: 8px 10px; }
 
 /* numbers */
 .blk-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
-.blk-kpi, .blk-stat, .blk-output { background: rgba(245, 239, 230, 0.03); border-radius: 10px; padding: 8px 10px; }
-.blk-kpi-label { margin: 0; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--db-quiet); }
+.blk-kpi, .blk-stat, .blk-output { background: var(--db-wash-hover); border-radius: var(--radius-control); padding: 8px 10px; }
+.blk-kpi-label { margin: 0; font-size: var(--text-caption); text-transform: uppercase; letter-spacing: .06em; color: var(--db-quiet); }
 .blk-kpi-value { margin: 2px 0 0; font-size: 20px; font-variant-numeric: tabular-nums; color: var(--db-cream); }
-.blk-unit { font-size: 12px; color: var(--db-soft); margin-left: 3px; }
-.blk-change { display: inline-block; margin-top: 2px; font-size: 12px; color: var(--db-sand); }
-.blk-change.down { color: var(--db-emberHot); }
+.blk-unit { font-size: var(--text-roster-meta); color: var(--db-soft); margin-left: 3px; }
+.blk-change { display: inline-block; margin-top: 2px; font-size: var(--text-roster-meta); color: var(--db-sun); }
+.blk-change.down { color: var(--db-ember-hot); }
 .blk-spark { display: block; margin-top: 4px; width: 90px; height: 22px; }
 .blk-bar-block { display: flex; flex-direction: column; gap: 4px; }
-.blk-track { height: 6px; border-radius: 999px; background: rgba(245, 239, 230, 0.1); overflow: hidden; }
+.blk-track { height: 6px; border-radius: 999px; background: var(--db-wash-hover); overflow: hidden; }
 .blk-fill { height: 100%; background: var(--db-sand); border-radius: 999px; }
 
 /* charts */
 .blk-chart { margin: 0; display: flex; flex-direction: column; gap: 6px; }
-.blk-chart figcaption, .blk-table figcaption, .blk-heatmap figcaption { font-size: 12px; color: var(--db-soft); }
+.blk-chart figcaption, .blk-table figcaption, .blk-heatmap figcaption { font-size: var(--text-roster-meta); color: var(--db-soft); }
 .blk-chart-svg { width: 100%; height: auto; max-height: 260px; }
 .blk-chart-svg.blk-pie { max-width: 240px; max-height: 240px; }
-.blk-axis-line { stroke: rgba(245, 239, 230, 0.12); stroke-width: 1; }
-.blk-axis-label { fill: var(--db-quiet); font-size: 10px; font-family: inherit; }
+.blk-axis-line { stroke: var(--db-dusk); stroke-width: 1; }
+.blk-axis-label { fill: var(--db-quiet); font-size: var(--text-caption); font-family: inherit; }
 .blk-bar { opacity: .92; }
 .blk-legend { display: flex; flex-wrap: wrap; gap: 10px; }
-.blk-legend-item { display: inline-flex; align-items: center; gap: 5px; font-size: 11px; color: var(--db-soft); }
+.blk-legend-item { display: inline-flex; align-items: center; gap: 5px; font-size: var(--text-caption); color: var(--db-soft); }
 .blk-swatch { width: 9px; height: 9px; border-radius: 3px; display: inline-block; }
 
 /* tables */
 .blk-table { margin: 0; overflow-x: auto; }
-.blk-table table, .blk-heat { border-collapse: collapse; width: 100%; font-size: 13px; }
-.blk-table th, .blk-table td { text-align: left; padding: 5px 8px; border-bottom: 1px solid rgba(245, 239, 230, 0.07); }
-.blk-table th { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--db-quiet); font-weight: 500; }
+.blk-table table, .blk-heat { border-collapse: collapse; width: 100%; font-size: var(--text-md); }
+.blk-table th, .blk-table td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--db-dusk); }
+.blk-table th { font-size: var(--text-caption); text-transform: uppercase; letter-spacing: .05em; color: var(--db-quiet); font-weight: 500; }
 .blk-table td { font-variant-numeric: tabular-nums; }
-.blk-table tr.good td, .blk-table td.good { background: rgba(227, 183, 127, 0.12); }
-.blk-heat th { font-size: 11px; color: var(--db-quiet); font-weight: 500; padding: 4px 6px; text-align: left; }
+.blk-table tr.good td, .blk-table td.good { background: var(--db-wash-selected); }
+.blk-heat th { font-size: var(--text-caption); color: var(--db-quiet); font-weight: 500; padding: 4px 6px; text-align: left; }
 .blk-heat td { padding: 6px; text-align: center; border-radius: 6px; font-variant-numeric: tabular-nums; color: var(--db-cream); }
 
 /* lists, rows, steps */
 .blk-list, .blk-steps, .blk-timeline, .blk-layers { display: flex; flex-direction: column; gap: 6px; }
 .blk-row, .blk-step-row, .blk-event { display: flex; align-items: flex-start; gap: 8px; }
 .blk-row-body { min-width: 0; flex: 1 1 auto; }
-.blk-row-title { margin: 0; font-size: 13px; color: var(--db-cream); display: flex; align-items: center; gap: 5px; }
-.blk-row-value { font-variant-numeric: tabular-nums; color: var(--db-sand); font-size: 13px; }
+.blk-row-title { margin: 0; font-size: var(--text-md); color: var(--db-cream); display: flex; align-items: center; gap: 5px; }
+.blk-row-value { font-variant-numeric: tabular-nums; color: var(--db-sand); font-size: var(--text-md); }
 .blk-rank {
   flex: none; width: 20px; height: 20px; border-radius: 999px; display: grid; place-items: center;
-  background: rgba(227, 183, 127, 0.16); color: var(--db-sandLight); font-size: 11px;
+  background: var(--db-wash-selected); color: var(--db-sand-light); font-size: var(--text-caption);
 }
-.blk-thumb { width: 28px; height: 28px; border-radius: 8px; object-fit: cover; }
+.blk-thumb { width: 28px; height: 28px; border-radius: var(--radius-small); object-fit: cover; }
 .blk-icon { flex: none; color: var(--db-sand); }
-.blk-time { color: var(--db-sandDeep); }
-.blk-group { margin: 6px 0 0; font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--db-quiet); }
+.blk-time { color: var(--db-quiet); }
+.blk-group { margin: 6px 0 0; font-size: var(--text-caption); text-transform: uppercase; letter-spacing: .06em; color: var(--db-quiet); }
 
 /* progress, streak */
 .blk-progress { display: flex; flex-direction: column; gap: 6px; }
 .blk-step {
   display: inline-block; margin: 4px 6px 0 0; padding: 2px 8px; border-radius: 999px;
-  background: rgba(245, 239, 230, 0.06); color: var(--db-soft); font-size: 11px;
+  background: var(--db-wash-hover); color: var(--db-soft); font-size: var(--text-caption);
 }
-.blk-step.done { background: rgba(227, 183, 127, 0.2); color: var(--db-cream); }
+.blk-step.done { background: var(--db-wash-selected); color: var(--db-cream); }
 .blk-streak { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
 .blk-week { display: flex; gap: 4px; flex-basis: 100%; }
 .blk-day {
-  width: 26px; height: 26px; display: grid; place-items: center; border-radius: 8px;
-  background: rgba(245, 239, 230, 0.06); font-size: 11px; color: var(--db-quiet);
+  width: 26px; height: 26px; display: grid; place-items: center; border-radius: var(--radius-small);
+  background: var(--db-wash-hover); font-size: var(--text-caption); color: var(--db-quiet);
 }
-.blk-day.done { background: rgba(227, 183, 127, 0.25); color: var(--db-cream); }
-.blk-day.today { outline: 1px solid rgba(224, 122, 63, 0.6); }
+.blk-day.done { background: var(--db-wash-selected); color: var(--db-cream); }
+.blk-day.today { outline: 1px solid var(--db-sun-deep); }
 
 /* flow, layers */
 .blk-flow { display: flex; flex-direction: column; gap: 6px; }
 .blk-nodes { display: flex; align-items: stretch; gap: 4px; flex-wrap: wrap; }
 .blk-flow.down .blk-nodes { flex-direction: column; }
 .blk-node {
-  flex: 1 1 110px; min-width: 0; padding: 7px 9px; border-radius: 10px;
-  background: rgba(245, 239, 230, 0.04); border: 1px solid var(--db-dusk);
+  flex: 1 1 110px; min-width: 0; padding: 7px 9px; border-radius: var(--radius-control);
+  background: var(--db-wash-hover); border: 1px solid var(--db-dusk);
 }
-.blk-node-label { margin: 0; font-size: 12px; color: var(--db-cream); display: flex; align-items: center; gap: 4px; }
-.blk-arrow { align-self: center; color: var(--db-sandDeep); }
+.blk-node-label { margin: 0; font-size: var(--text-roster-meta); color: var(--db-cream); display: flex; align-items: center; gap: 4px; }
+.blk-arrow { align-self: center; color: var(--db-sand-lo); }
 .blk-flow.down .blk-arrow { align-self: flex-start; }
 .blk-chips { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 5px; }
 .blk-chip {
-  padding: 1px 6px; border-radius: 999px; font-size: 10px;
-  background: rgba(227, 183, 127, 0.14); color: var(--db-sandLight);
+  padding: 1px 6px; border-radius: 999px; font-size: var(--text-caption);
+  background: var(--db-wash-selected); color: var(--db-sand-light);
 }
-.blk-chip.accent { background: rgba(224, 122, 63, 0.24); color: var(--db-cream); }
-.blk-layer { padding: 8px 10px; border-radius: 10px; border-left: 3px solid var(--db-sandDeep); background: rgba(245, 239, 230, 0.04); }
-.blk-layer.blue { border-left-color: #6C8CD5; }
-.blk-layer.green { border-left-color: #7FBF8E; }
-.blk-layer.violet { border-left-color: #A98BD0; }
+.blk-chip.accent { background: var(--db-ember-wash); color: var(--db-cream); }
+.blk-layer { padding: 8px 10px; border-radius: var(--radius-control); border-left: 3px solid var(--db-sand-deep); background: var(--db-wash-hover); }
+/* The six tones, in palette steps only: the cream end, the sand, the shadow side, ember, and mute. */
+.blk-layer.blue { border-left-color: var(--db-sand-light); }
+.blk-layer.green { border-left-color: var(--db-sand-lo); }
+.blk-layer.violet { border-left-color: var(--db-sand-deep); }
 .blk-layer.amber { border-left-color: var(--db-sand); }
 .blk-layer.accent { border-left-color: var(--db-ember); }
 .blk-layer.grey { border-left-color: var(--db-mute); }
@@ -595,11 +737,11 @@ td.meta { color: var(--db-quiet); }
 /* flip */
 .blk-flips { display: flex; flex-wrap: wrap; gap: 8px; }
 .blk-flip {
-  font: inherit; min-width: 140px; padding: 10px 12px; border-radius: 10px;
-  background: rgba(245, 239, 230, 0.04); border: 1px solid var(--db-dusk);
+  font: inherit; min-width: 140px; padding: 10px 12px; border-radius: var(--radius-control);
+  background: var(--db-wash-hover); border: 1px solid var(--db-dusk);
   color: var(--db-cream); text-align: left; cursor: pointer;
 }
-.blk-flip.back { border-color: rgba(227, 183, 127, 0.5); background: rgba(227, 183, 127, 0.1); }
+.blk-flip.back { border-color: var(--db-wash-line); background: var(--db-wash-selected); }
 
 /* checklist, form, calculator, simulate */
 .blk-checklist ol { margin: 4px 0 0; padding-left: 18px; }
@@ -608,14 +750,14 @@ td.meta { color: var(--db-quiet); }
 .blk-checklist label { display: flex; align-items: flex-start; gap: 7px; cursor: pointer; }
 .blk-form, .blk-calculator, .blk-simulate { display: flex; flex-direction: column; gap: 8px; }
 .blk-field { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-items: center; }
-.blk-field label { font-size: 12px; color: var(--db-soft); }
+.blk-field label { font-size: var(--text-roster-meta); color: var(--db-soft); }
 .blk-field input[type="range"] { grid-column: 1 / -1; width: 100%; accent-color: var(--db-ember); }
 .blk-field input[type="text"], .blk-field select, .blk-field textarea {
-  grid-column: 1 / -1; font: inherit; font-size: 13px; color: var(--db-cream);
-  background: rgba(245, 239, 230, 0.05); border: 1px solid var(--db-dusk);
-  border-radius: 8px; padding: 6px 8px;
+  grid-column: 1 / -1; font: inherit; font-size: var(--text-md); color: var(--db-cream);
+  background: var(--db-well); border: 1px solid var(--db-dusk);
+  border-radius: var(--radius-small); padding: 6px 8px;
 }
-.blk-readout { font-size: 12px; color: var(--db-sand); font-variant-numeric: tabular-nums; }
+.blk-readout { font-size: var(--text-roster-meta); color: var(--db-sand); font-variant-numeric: tabular-nums; }
 .blk-outputs { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
 .blk-dots { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 3px; }
 .blk-dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
@@ -623,34 +765,34 @@ td.meta { color: var(--db-quiet); }
 .blk-stage { min-height: 24px; }
 
 /* words and acts */
-.blk-callout { border-radius: 10px; padding: 9px 11px; border-left: 3px solid var(--db-sandDeep); background: rgba(245, 239, 230, 0.04); }
-.blk-callout.warn { border-left-color: var(--db-blocked); background: rgba(192, 57, 43, 0.1); }
-.blk-callout.tip { border-left-color: var(--db-sand); background: rgba(227, 183, 127, 0.08); }
+.blk-callout { border-radius: var(--radius-control); padding: 9px 11px; border-left: 3px solid var(--db-sand-deep); background: var(--db-wash-hover); }
+.blk-callout.warn { border-left-color: var(--db-blocked); background: var(--db-blocked-wash); }
+.blk-callout.tip { border-left-color: var(--db-sand); background: var(--db-wash-hover); }
 .blk-callout p { margin: 3px 0 0; }
 .blk-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .blk-button {
-  font: inherit; font-size: 13px; padding: 6px 14px; border-radius: 999px; cursor: pointer;
+  font: inherit; font-size: var(--text-md); padding: 6px 14px; border-radius: 999px; cursor: pointer;
   color: var(--db-night); background: var(--db-sand); border: 1px solid var(--db-sand);
 }
 .blk-button[disabled] { opacity: .6; cursor: default; }
-.blk-link, .blk-link-button { color: var(--db-sand); font-size: 13px; }
-.blk-link-button { background: none; border: 0; padding: 0 4px; cursor: pointer; font: inherit; font-size: 13px; }
+.blk-link, .blk-link-button { color: var(--db-sand); font-size: var(--text-md); }
+.blk-link-button { background: none; border: 0; padding: 0 4px; cursor: pointer; font: inherit; font-size: var(--text-md); }
 .blk-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
 .blk-tile {
-  font: inherit; text-align: left; padding: 10px; border-radius: 10px; cursor: pointer;
-  background: rgba(245, 239, 230, 0.04); border: 1px solid var(--db-dusk); color: var(--db-cream);
+  font: inherit; text-align: left; padding: 10px; border-radius: var(--radius-control); cursor: pointer;
+  background: var(--db-wash-hover); border: 1px solid var(--db-dusk); color: var(--db-cream);
   display: flex; flex-direction: column; gap: 4px;
 }
-.blk-tile-image { width: 100%; height: 84px; object-fit: cover; border-radius: 8px; }
+.blk-tile-image { width: 100%; height: 84px; object-fit: cover; border-radius: var(--radius-small); }
 .blk-images { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; }
 .blk-photo { margin: 0; }
-.blk-photo img { width: 100%; height: auto; border-radius: 10px; display: block; }
-.blk-photo figcaption { font-size: 11px; color: var(--db-soft); margin-top: 3px; }
+.blk-photo img { width: 100%; height: auto; border-radius: var(--radius-control); display: block; }
+.blk-photo figcaption { font-size: var(--text-caption); color: var(--db-soft); margin-top: 3px; }
 .blk-badge {
-  display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 11px;
-  background: rgba(245, 239, 230, 0.08); color: var(--db-soft); align-self: flex-start;
+  display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: var(--text-caption);
+  background: var(--db-wash-hover); color: var(--db-soft); align-self: flex-start;
 }
-.blk-badge.good { background: rgba(127, 191, 142, 0.2); color: #BFE3C7; }
-.blk-badge.warn { background: rgba(192, 57, 43, 0.22); color: var(--db-cream); }
+.blk-badge.good { background: var(--db-wash-selected); color: var(--db-sand-light); }
+.blk-badge.warn { background: var(--db-blocked-wash); color: var(--db-cream); }
 .blk-link-line { margin: 0; }
-.blk-source { margin: 0; font-size: 11px; color: var(--db-quiet); }
+.blk-source { margin: 0; font-size: var(--text-caption); color: var(--db-quiet); }

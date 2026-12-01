@@ -27,6 +27,8 @@
 
 mod assets;
 mod migrate;
+mod face;
+mod roster;
 mod setup;
 mod store;
 mod turn;
@@ -643,6 +645,15 @@ pub struct BotRow {
     /// so rather than pretending the default was chosen.
     pub bound: bool,
     pub problem: Option<String>,
+    /// The host's group for this bot, written by [`roster::group`] from the categories document it
+    /// was handed. `None` is Uncategorized — or a list that has not been grouped (the bots table on
+    /// `/app/bots` does not need it).
+    pub category: Option<String>,
+    /// The last thing this bot said, one line, for the sidebar's second line. Read from the same
+    /// transcript the conversation draws — a preview is not a second store.
+    pub preview: Option<String>,
+    /// When that line was written (the row's own `timestamp`), for the row's stamp.
+    pub at: Option<f64>,
 }
 
 /// Every bot this host can run: `$DUNE_HOME/bots/<id>` (harness bindings) plus the engine's own
@@ -673,6 +684,10 @@ pub fn bots(web: &Web) -> Vec<BotRow> {
     ids.iter()
         .map(|id| {
             let bound = web.home.join("bots").join(id).join("harness").join(binding::BINDING_FILE).is_file();
+            // The row's second line and its stamp: the newest row of the same transcript the
+            // conversation pages (`Store::harness_page`), asked for a handful at a time so an answer
+            // still being written — an empty row — is skipped rather than shown as a blank preview.
+            let (preview, at) = latest(&web.app.store, id);
             match binding::load(&web.home, id) {
                 Ok(bot) => BotRow {
                     id: id.clone(),
@@ -681,6 +696,9 @@ pub fn bots(web: &Web) -> Vec<BotRow> {
                     live: live.contains(id),
                     bound,
                     problem: None,
+                    category: None,
+                    preview,
+                    at,
                 },
                 Err(error) => BotRow {
                     id: id.clone(),
@@ -689,10 +707,49 @@ pub fn bots(web: &Web) -> Vec<BotRow> {
                     live: live.contains(id),
                     bound,
                     problem: Some(error.message),
+                    category: None,
+                    preview,
+                    at,
                 },
             }
         })
         .collect()
+}
+
+/// The newest words in a bot's current conversation, as one line, and when they were written.
+///
+/// The reader is `Store::harness_page` — the same one the conversation and `GET /v1/bots/{bot}/messages`
+/// use — so a preview cannot describe a conversation the page would not draw. A reply still being
+/// written has a row with no text yet; it is skipped, and the last complete line stands.
+fn latest(store: &crate::store::Store, bot: &str) -> (Option<String>, Option<f64>) {
+    let rows = store.harness_page(bot, None, 8);
+    for row in rows.iter().rev() {
+        // The prose the bubble would draw, not the raw row: a reply that carries a block card has a
+        // `::card{…}` line in it, and a row preview is not the place to read that grammar. A message
+        // that is only cards has nothing to preview, so the line before it stands.
+        let prose = scan_blocks(&row.content);
+        let line = one_line(prose.prose.trim());
+        if line.is_empty() {
+            continue;
+        }
+        return (Some(line), Some(row.timestamp));
+    }
+    (None, None)
+}
+
+/// A preview is one line: the first line of the message, collapsed whitespace, cut at a word where
+/// there is one. The cut is done once, here, so the CSS only has to ellipsise what is left.
+fn one_line(text: &str) -> String {
+    const LIMIT: usize = 160;
+    let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.chars().count() <= LIMIT {
+        return flat;
+    }
+    let cut: String = flat.chars().take(LIMIT).collect();
+    match cut.rfind(' ') {
+        Some(at) if at > LIMIT / 2 => format!("{}…", &cut[..at]),
+        _ => format!("{cut}…"),
+    }
 }
 
 fn find_bot(web: &Web, id: &str) -> Option<BotRow> {
@@ -714,7 +771,7 @@ pub(crate) fn forget_bot(home: &FsPath, bot: &str) {
 
 async fn bot_list(State(web): State<Arc<Web>>, headers: HeaderMap) -> Response {
     let session = page_or_login!(&web, &headers, "%2Fapp%2Fbots");
-    bot_list_page(&web, &session, None)
+    bot_list_page(&web, &session, None).await
 }
 
 /// The bots page: the roster, the new-bot form, and the way to each bot's delete question.
@@ -724,13 +781,15 @@ async fn bot_list(State(web): State<Arc<Web>>, headers: HeaderMap) -> Response {
 ///
 /// A refusal is drawn on this same page with the status the API would have answered: the person is
 /// still looking at the form they need to correct.
-fn bot_list_page(web: &Web, session: &Session, notice: Option<(StatusCode, String)>) -> Response {
+async fn bot_list_page(web: &Web, session: &Session, notice: Option<(StatusCode, String)>) -> Response {
     let rows = bots(web);
     let drivers = crate::harness::drivers::ids();
     let status = notice.as_ref().map(|(status, _)| *status).unwrap_or(StatusCode::OK);
+    let roster = roster::read(web).await;
     let body = Html(shell(
         web,
         session,
+        &roster,
         "Bots",
         None,
         Section::Bots,
@@ -836,7 +895,7 @@ async fn create_bot(
     let path_env = std::env::var_os("PATH");
     match crate::bot_admin::create(&web.home, &web.app.engine_home, path_env.as_deref(), &new) {
         Ok(_) => Redirect::to("/app/bots").into_response(),
-        Err(error) => bot_list_page(&web, &session, Some((error.status, error.detail))),
+        Err(error) => bot_list_page(&web, &session, Some((error.status, error.detail))).await,
     }
 }
 
@@ -855,9 +914,11 @@ async fn delete_confirm(
     let Some(row) = find_bot(&web, &bot) else {
         return not_found(&format!("There is no bot called `{bot}` on this host."));
     };
+    let roster = roster::read(&web).await;
     Html(shell(
         &web,
         &session,
+        &roster,
         "Delete bot",
         Some(&bot),
         Section::Bots,
@@ -1011,18 +1072,28 @@ async fn conversation(
         .unwrap_or_else(|| crate::harness_turn::transcript_session(&bot));
     let spent = usage_for_page(&web, &bot, &conversation_id);
 
+    let roster = roster::read(&web).await;
+    // The bot's face, from the one table the rail already read: the pill and the row must not be two
+    // different colours for one bot.
+    let faces = face::table(&web.app.store);
     Html(shell(
         &web,
         &session,
+        &roster,
         &bot,
         Some(&bot),
         Section::Bots,
         html! {
-            // One title, and the harness as a quiet fact beside it. Nothing is said twice.
-            header class="topbar" {
-                h1 { (bot) }
-                span class="pill" title="harness" { (row.harness) }
-                span class="spacer" {}
+            // The chat header, as the Mac draws it: a floating pill of face and name, not a bar with
+            // a title and a harness chip. The harness stays as the pill's tooltip — a fact about the
+            // bot, not a second headline. The pill opens the bot's panel on the Mac; the web app has
+            // no panel yet, so it is drawn as what it is rather than as a link that goes nowhere.
+            header class="chat-head" {
+                div class="bot-pill" data-harness=(row.harness)
+                     title=(format!("{bot} · {}. The bot panel is not in the web app yet.", row.harness)) {
+                    (face::markup(&bot, &face::for_bot(&faces, &bot), "face"))
+                    span class="name" { (bot) }
+                }
             }
             // The transcript scrolls inside this region and nothing else does, so a long
             // conversation never moves the composer.
@@ -1698,9 +1769,11 @@ async fn attachments_page(State(web): State<Arc<Web>>, Path(bot): Path<String>, 
         return not_found(&format!("There is no bot called `{bot}` on this host."));
     }
     let rows = web.shelf.list(&bot);
+    let roster = roster::read(&web).await;
     Html(shell(
         &web,
         &session,
+        &roster,
         &format!("{bot} attachments"),
         Some(&bot),
         Section::Bots,
@@ -1862,9 +1935,11 @@ async fn download_attachment(
 async fn cards_page(State(web): State<Arc<Web>>, headers: HeaderMap) -> Response {
     let session = page_or_login!(&web, &headers, "%2Fapp%2Fcards");
     let cards = credentials::pending(&web.app);
+    let roster = roster::read(&web).await;
     Html(shell(
         &web,
         &session,
+        &roster,
         "Requests",
         None,
         Section::Requests,
@@ -2101,17 +2176,19 @@ const PROVIDERS: &[&str] = &[
 /// `GET /app/providers` — the host's logins, as masks, with the form that adds one.
 async fn providers_page(State(web): State<Arc<Web>>, headers: HeaderMap) -> Response {
     let session = page_or_login!(&web, &headers, "%2Fapp%2Fproviders");
-    providers_page_body(&web, &session, None)
+    providers_page_body(&web, &session, None).await
 }
 
-fn providers_page_body(web: &Web, session: &Session, notice: Option<(StatusCode, String)>) -> Response {
+async fn providers_page_body(web: &Web, session: &Session, notice: Option<(StatusCode, String)>) -> Response {
     let path_env = std::env::var_os("PATH");
     let drivers = crate::harness::credentials::list(&web.home, path_env.as_deref()).unwrap_or_default();
     let writable: Vec<_> = drivers.iter().filter(|d| d.supported).collect();
     let status = notice.as_ref().map(|(status, _)| *status).unwrap_or(StatusCode::OK);
+    let roster = roster::read(web).await;
     let body = Html(shell(
         web,
         session,
+        &roster,
         "Providers",
         None,
         Section::Providers,
@@ -2335,7 +2412,7 @@ async fn set_integration_key(
                         status.source
                     ),
                 )),
-            )
+            ).await
         }
         Err(error) => {
             web.audit(&session, "integrations.key_set", &name, "refused", error.code);
@@ -2346,7 +2423,7 @@ async fn set_integration_key(
                     StatusCode::from_u16(error.status).unwrap_or(StatusCode::BAD_REQUEST),
                     error.message,
                 )),
-            )
+            ).await
         }
     }
 }
@@ -2371,7 +2448,7 @@ async fn delete_integration_key(
             } else {
                 format!("{name}: no key was stored.")
             };
-            providers_page_body(&web, &session, Some((StatusCode::OK, message)))
+            providers_page_body(&web, &session, Some((StatusCode::OK, message))).await
         }
         Err(error) => {
             web.audit(&session, "integrations.key_removed", &name, "refused", error.code);
@@ -2382,7 +2459,7 @@ async fn delete_integration_key(
                     StatusCode::from_u16(error.status).unwrap_or(StatusCode::BAD_REQUEST),
                     error.message,
                 )),
-            )
+            ).await
         }
     }
 }
@@ -2410,7 +2487,7 @@ async fn set_provider(
             &web,
             &session,
             Some((StatusCode::UNPROCESSABLE_ENTITY, "The key was empty; nothing was changed.".to_string())),
-        );
+        ).await;
     }
 
     let entry = match crate::harness::credentials::set(
@@ -2428,7 +2505,7 @@ async fn set_provider(
                 &web,
                 &session,
                 Some((StatusCode::from_u16(error.status).unwrap_or(StatusCode::BAD_REQUEST), error.message)),
-            );
+            ).await;
         }
     };
     web.audit(&session, "harness.credential_set", driver_id, "stored", &entry.provider);
@@ -2450,7 +2527,7 @@ async fn set_provider(
         entry.mask,
         check.message
     );
-    providers_page_body(&web, &session, Some((StatusCode::OK, message)))
+    providers_page_body(&web, &session, Some((StatusCode::OK, message))).await
 }
 
 /// `POST /app/providers/delete` — remove one provider's login. A form, because the web app has no
@@ -2473,20 +2550,20 @@ async fn delete_provider(
                 &web,
                 &session,
                 Some((StatusCode::OK, format!("Removed {provider} from {driver_id}."))),
-            )
+            ).await
         }
         Ok(_) => providers_page_body(
             &web,
             &session,
             Some((StatusCode::NOT_FOUND, format!("{driver_id} holds no login for {provider}."))),
-        ),
+        ).await,
         Err(error) => {
             web.audit(&session, "harness.credential_removed", driver_id, "refused", provider);
             providers_page_body(
                 &web,
                 &session,
                 Some((StatusCode::from_u16(error.status).unwrap_or(StatusCode::BAD_REQUEST), error.message)),
-            )
+            ).await
         }
     }
 }
@@ -2512,8 +2589,8 @@ async fn asset(Path(file): Path<String>) -> Response {
 // Pages
 // ---------------------------------------------------------------------------------------------
 
-/// Which of the two tabs is the current one. Passed by the handler, never guessed from a URL, so a
-/// page cannot light the wrong tab.
+/// Which part of the app the current page belongs to. Passed by the handler, never guessed from a
+/// URL, so a page cannot light the wrong row.
 #[derive(Clone, Copy, PartialEq)]
 enum Section {
     Bots,
@@ -2525,63 +2602,177 @@ enum Section {
     Settings,
 }
 
-fn nav(web: &Web, session: &Session, active: Option<&str>, section: Section) -> Markup {
-    let rows = bots(web);
-    let bots_tab = if section == Section::Bots { "tab active" } else { "tab" };
-    let cards_tab = if section == Section::Requests { "tab active" } else { "tab" };
-    let providers_tab = if section == Section::Providers { "tab active" } else { "tab" };
-    let settings_tab = if section == Section::Settings { "tab active" } else { "tab" };
+/// A roster row's stamp: the clock reading, localised by the page's own script.
+///
+/// The Mac draws `09:25` today, `Yesterday`, the weekday inside the last six days, else `7 Nov`. The
+/// server cannot know the reader's zone, so it prints the UTC clock and the script rewrites the text
+/// into that same shape (`data-rel`, in `assets.rs`). With script off the reading is still honest.
+fn row_stamp(at: Option<f64>) -> Markup {
+    let Some(at) = at else {
+        return html! { span class="row-time" {} };
+    };
+    let Some((year, month, day, hour, minute, second)) = broken_down(at) else {
+        return html! { span class="row-time" {} };
+    };
+    let iso = format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z");
     html! {
-        aside class="rail" {
+        time class="row-time" datetime=(iso) data-at=(format!("{}", at.floor() as i64)) data-rel="1" {
+            (format!("{hour:02}:{minute:02}"))
+        }
+    }
+}
+
+/// The rail: this host, its bots under the owner's own categories, and the Mac's three floor
+/// controls.
+///
+/// Every heading and every count comes from `roster`, which read the host's categories for **this
+/// request** — nothing here is a cached grouping, so a bot moved in an app is moved here on the next
+/// render. The group's count is its own length: the apps badge the heading with the number of bots
+/// under it, and a count computed anywhere else would eventually disagree with the rows below it.
+fn nav(
+    web: &Web,
+    session: &Session,
+    roster: &roster::Roster,
+    active: Option<&str>,
+    section: Section,
+) -> Markup {
+    let faces = face::table(&web.app.store);
+    html! {
+        aside class="rail" aria-label="Bots" {
             div class="brandrow" {
-                img src="/app/assets/mark.svg" alt="" width="30" height="30";
+                img src="/app/assets/mark.svg" alt="" width="28" height="28";
                 span class="word" { "Dunebot" }
                 // The host's own name — the one setup recorded, or the one its environment gives
                 // it — in the place a placeholder used to sit.
                 span class="host meta"
-                     title=(format!("this browser's session: {}", session.device)) { (host_name(web)) }
+                     title=(format!("this host · this browser's session: {}", session.device)) { (host_name(web)) }
+                // The Mac's **+**: where a bot is added. Here it opens the page that has the form,
+                // so the door is never a dead rectangle.
+                a class="foot-btn add" href="/app/bots" title="All bots — create one or delete one"
+                  aria-current=(if section == Section::Bots && active.is_none() { "page" } else { "false" }) {
+                    (maud::PreEscaped(PLUS))
+                }
             }
-            ul class="bots" {
-                @for row in &rows {
-                    li {
-                        a href={ "/app/bots/" (row.id) }
-                          class=(if active == Some(row.id.as_str()) { "navlink active" } else { "navlink" })
-                          aria-current=(if active == Some(row.id.as_str()) { "page" } else { "false" }) {
-                            span class=(if row.live { "dot live" } else { "dot" }) {}
-                            span class="name" { (row.id) }
+            nav class="roster" aria-label="Bots, grouped by category"
+                data-source=(match roster.source {
+                    roster::Source::Host => "host",
+                    roster::Source::Engine => "engine",
+                    roster::Source::None => "none",
+                }) {
+                @for group in &roster.groups {
+                    section class="group" data-category=(group.name)
+                            data-uncategorised=(if group.uncategorised { "true" } else { "false" }) {
+                        h2 class="group-head" {
+                            span class="group-name" { (group.name.to_uppercase()) }
+                            span class="group-count" title=(format!("{} bot(s) in {}", group.bots.len(), group.name)) {
+                                (group.bots.len())
+                            }
+                        }
+                        @if roster.fallback() {
+                            // The fallback says it is one. A single heading over every bot means
+                            // "this host has no categories yet", and the page must not let that
+                            // read as a group somebody chose.
+                            p class="group-note" data-note="no-categories" { (roster::NO_CATEGORIES) }
+                        } @else if group.bots.is_empty() {
+                            p class="group-note" { "No bots here yet." }
+                        }
+                        @if !group.bots.is_empty() {
+                            ul class="rows" {
+                                @for row in &group.bots {
+                                    li {
+                                        a class=(if active == Some(row.id.as_str()) { "row is-selected" } else { "row" })
+                                          href={ "/app/bots/" (row.id) }
+                                          aria-current=(if active == Some(row.id.as_str()) { "page" } else { "false" })
+                                          data-bot=(row.id) data-category=(group.name) {
+                                            (face::markup(&row.id, &face::for_bot(&faces, &row.id), "face"))
+                                            span class="row-main" {
+                                                span class="row-top" {
+                                                    span class="row-name" { (row.id) }
+                                                    (row_stamp(row.at))
+                                                }
+                                                // The second line is what it last said; a bot with
+                                                // nothing said yet falls back to what it runs, so
+                                                // the line is never empty.
+                                                span class="row-preview" {
+                                                    (row.preview.as_deref().unwrap_or(row.harness.as_str()))
+                                                }
+                                            }
+                                            @if row.live {
+                                                span class="row-beacon" title="answering" {}
+                                            }
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
-                @if rows.is_empty() {
-                    li { span class="meta pad" { "No bots" } }
+                // The two host-level destinations. Not categories — a category belongs to a bot —
+                // and not on the Mac either, so they are grouped under the host's own heading rather
+                // than pretending to be one of the owner's groups.
+                section class="group group-host" data-category="Host" {
+                    h2 class="group-head" {
+                        span class="group-name" { "Host" }
+                        span class="group-count" { "2" }
+                    }
+                    ul class="rows" {
+                        li {
+                            a class=(if section == Section::Requests { "row is-selected" } else { "row" })
+                              href="/app/cards"
+                              aria-current=(if section == Section::Requests { "page" } else { "false" }) {
+                                span class="row-main" {
+                                    span class="row-top" { span class="row-name" { "Requests" } }
+                                    span class="row-preview" { "Credential cards waiting on you" }
+                                }
+                            }
+                        }
+                        li {
+                            a class=(if section == Section::Providers { "row is-selected" } else { "row" })
+                              href="/app/providers"
+                              aria-current=(if section == Section::Providers { "page" } else { "false" }) {
+                                span class="row-main" {
+                                    span class="row-top" { span class="row-name" { "Providers" } }
+                                    span class="row-preview" { "The host's harness logins" }
+                                }
+                            }
+                        }
+                    }
                 }
             }
+            // Settings on the left; search and the panel's toggle on the right — the Mac's floor.
+            // Signing out moved to Settings: it ends a session, it is not a place in the app.
             div class="railfoot" {
-                // Two destinations, drawn as tabs so the current one is obvious at a glance.
-                nav class="tabs" aria-label="Sections" {
-                    a href="/app/bots" class=(bots_tab)
-                      aria-current=(if section == Section::Bots { "page" } else { "false" }) { "All bots" }
-                    a href="/app/cards" class=(cards_tab)
-                      aria-current=(if section == Section::Requests { "page" } else { "false" }) { "Requests" }
-                    // The host's logins: one per harness, used by every bot. Beside Requests because
-                    // both are host-level, and outside a bot's page because the credential is not a
-                    // bot's.
-                    a href="/app/providers" class=(providers_tab)
-                      aria-current=(if section == Section::Providers { "page" } else { "false" }) { "Providers" }
-                    // The host itself: what it is called, and how it is reached. Last, because it is
-                    // the least-visited and the one that changes least.
-                    a href="/app/settings" class=(settings_tab)
-                      aria-current=(if section == Section::Settings { "page" } else { "false" }) { "Settings" }
+                a class="foot-btn" href="/app/settings" title="Settings"
+                  aria-label="Settings"
+                  aria-current=(if section == Section::Settings { "page" } else { "false" }) {
+                    (maud::PreEscaped(GEAR))
                 }
-                // Signing out ends the session; it is not a third place to be.
-                form method="post" action="/app/logout" class="inline" {
-                    input type="hidden" name="_csrf" value=(session.csrf);
-                    button type="submit" class="signout" { "Sign out" }
+                // No web destination yet. Drawn, so the shape of the shell is honest, and disabled
+                // with the reason in its title rather than wired to a route that does not exist.
+                button class="foot-btn spacer" type="button" disabled
+                       title="Search bots and messages — search is not built in the web app yet"
+                       aria-label="Search (not built in the web app yet)" {
+                    (maud::PreEscaped(LUPA))
+                }
+                button class="foot-btn" type="button" disabled
+                       title="Collapse the bot list — the web app keeps it open for now"
+                       aria-label="Collapse the bot list (not built in the web app yet)" {
+                    (maud::PreEscaped(SIDEBAR))
                 }
             }
         }
     }
 }
+
+/// The rail's three glyphs, inline: the app ships no icon font and the CSP allows no second origin.
+/// `currentColor` keeps each in its control's own ink.
+const GEAR: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.56V21a2 2 0 1 1-4 0v-.11a1.7 1.7 0 0 0-1.11-1.56 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.56-1H3a2 2 0 1 1 0-4h.11a1.7 1.7 0 0 0 1.56-1.11 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34H9a1.7 1.7 0 0 0 1-1.56V3a2 2 0 1 1 4 0v.11a1.7 1.7 0 0 0 1 1.56 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87V9a1.7 1.7 0 0 0 1.56 1H21a2 2 0 1 1 0 4h-.11a1.7 1.7 0 0 0-1.49 1z"/></svg>"#;
+
+const LUPA: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>"#;
+
+const SIDEBAR: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg>"#;
+
+const PLUS: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>"#;
 
 /// What this host is called: the name first boot recorded, or the one its environment gives it.
 /// One function so the rail, the settings page and any later page cannot say three different things.
@@ -2648,7 +2839,15 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
     (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
-fn shell(web: &Web, session: &Session, title: &str, active: Option<&str>, section: Section, body: Markup) -> String {
+fn shell(
+    web: &Web,
+    session: &Session,
+    roster: &roster::Roster,
+    title: &str,
+    active: Option<&str>,
+    section: Section,
+    body: Markup,
+) -> String {
     let markup = html! {
         (DOCTYPE)
         html lang="en" {
@@ -2666,7 +2865,7 @@ fn shell(web: &Web, session: &Session, title: &str, active: Option<&str>, sectio
             }
             body {
                 div class="shell" {
-                    (nav(web, session, active, section))
+                    (nav(web, session, roster, active, section))
                     main class="main" { (body) }
                 }
             }

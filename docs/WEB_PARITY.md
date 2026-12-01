@@ -18,11 +18,12 @@ so one bot has one conversation. What follows describes what shipped.
 
 ## Why it looks different
 
-The web page is Rust-rendered HTML (`duned/src/web/mod.rs`, ~2.7k lines) with `app.css` (656 lines)
-and its own accent colour. The Mac app is SwiftUI sharing `Sources/DuneUI` components. Nothing forces
-the two to agree, so they don't: text-only sidebar rows with no avatars or previews, a `MODEL` row
-with a **Use** button instead of a model pill, an orange send button, no message action row, no long
-message collapse, and a different brand header.
+The web page is Rust-rendered HTML (`duned/src/web/mod.rs`), with `app.css` and the same tokens the
+apps draw with (Phase 1). The Mac app is SwiftUI sharing `Sources/DuneUI` components. Nothing forced
+the two to agree, and the shell did not: text-only sidebar rows with no avatars or previews, a
+`MODEL` row with a **Use** button instead of a model pill, an orange send button, no message action
+row, no long message collapse, and a different brand header. Phases 1–2 fixed the tokens and the
+shell; the composer and the transcript below are still the web app's own.
 
 ## The plan
 
@@ -58,21 +59,55 @@ What shipped, and what a reader can check:
 Everything below Phase 0 is unchanged by it: the same history is what makes the visual comparison
 meaningful.
 
-### Phase 1 — one set of tokens
+### Phase 1 — one set of tokens — **done**
 
-`Sources/DuneUI/Tokens.swift` and `app.css` must not carry two palettes. Emit the web's CSS custom
-properties from the same values (a small `Tools/release/web_tokens.py` that prints/validates them),
-and add `Tests/test_web_tokens.py`: every colour, radius and type size used by the shell must match
-its Swift counterpart by name. Drift then fails a test instead of needing a screenshot review.
+What shipped, and what a reader can check:
 
-### Phase 2 — the shell
+1. **One declaration site.** `Tools/release/web_tokens.py` prints the `:root` block `app.css`
+   carries, and `--check` validates the copy. It reads the palette from `docs/brand/tokens.css` and
+   the three ramps `docs/brand/icon.svg` is painted with (`sky`, `sand`, `sun`), and every radius,
+   type size and shell dimension from `Tokens.swift` / `Components.swift`. No hex, radius or size is
+   typed twice: a value that is not in one of those files cannot be a web token.
+2. **The copy is checked, not generated.** `app.css` holds the block so a change is visible in a
+   diff; `Tests/test_web_tokens.py` fails when the copy and the sources disagree, when a colour in
+   the stylesheet is outside the palette (including an `rgba()` whose RGB is not a brand colour),
+   when a token is renumbered in Swift, or when the shell names a length directly instead of a
+   token.
+3. **The palette is the brand's**, not the previous orange-on-black: `sky #101528 / #0B1020 /
+   #080B14` for the field and its raised rail, sand `#F2D9AE / #E3B77F / #C98B52`, ember `#E07A3F`,
+   sun `#FFE3B8 / #F0B06A`. A filled control is a sand pill with night ink, which is the mark's own
+   skin — the send button is no longer ember.
+4. **`--db-quiet` is the ramp's deep sand (`#C98B52`), not the guide's `sandDeep` (`#B87A44`)**: 6.6:1
+   on night against 5.3:1, for a 12 px label. Both are palette values; the deeper one is legible.
 
-Sidebar: grouped by category with the counts the apps show, each row a bot with its avatar tile, its
-name, a one-line latest-message preview and a timestamp; the selected row highlighted the same way.
-Footer: the same three controls (settings, search, sidebar toggle). Header: the bot pill with avatar
-and name, as on the Mac, rather than a bare title plus a provider pill.
+### Phase 2 — the shell — **done**
 
-### Phase 3 — the composer
+What shipped, and what a reader can check:
+
+1. **The sidebar is the roster.** Bots are grouped under the host's own categories
+   (`web/roster.rs`), read **per request** from `$DUNE_HOME/categories.json` — or from the engine's
+   `bots.categories` on a host the engine owns, which is the apps' own precedence — so a bot moved in
+   an app is moved here on the next page load. A group with no bots still gets its heading, and
+   **Uncategorized** is always last, exactly `BotGrouping.groups`. A host with no categories is one
+   heading over everything, and the markup says so (`data-note="no-categories"`).
+2. **Each row is four facts**: the bot's face (a dune tile in the colour the apps' identity hash
+   gives it, `web/face.rs`), its name, one line of the last thing it said and the clock reading —
+   the Mac's row, not a text-only list with a bullet. The selected row gets the wash and the hairline
+   the Mac fills it with.
+3. **The floor is three controls**: Settings (which reaches a page), Search and the panel's toggle
+   (drawn disabled, each with a title saying the web app has no search or collapse yet). Requests,
+   Providers and All bots stay one click away under a **Host** heading in the list; signing out moved
+   to Settings, where a session's end belongs.
+4. **The header is the bot pill**: a face and a name in a capsule over the transcript, with the
+   harness as its tooltip — not a bare title beside a provider chip.
+5. **Acceptance.** `the_sidebar_groups_bots_by_the_hosts_own_categories` (order, counts, and a move
+   read without a restart), `a_host_with_no_categories_is_one_group_and_says_so`,
+   `a_sidebar_row_carries_the_face_the_name_the_preview_and_the_time`,
+   `the_floor_is_the_macs_three_controls` and `the_chat_header_is_the_bot_pill` in
+   `duned/src/web/tests.rs`; `Tests/test_web_shell.py` for the checklist of Mac elements, the
+   one-grouping rule and the face palette/hash parity.
+
+### Phase 3 — the composer### Phase 3 — the composer
 
 One row, one baseline, exactly like the Mac: attach, placeholder, voice, send; the model as a pill
 with its icon; the context counter inside the composer at the right (`263k/1M`, never a session
