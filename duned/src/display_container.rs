@@ -4,9 +4,9 @@
 //! start|stop|observe`, and a viewer socket. The difference is only *where* the sandbox lives: one
 //! container per bot instead of a process tree.
 //!
-//! Chosen when `DUNE_DISPLAY_BACKEND=container`, or automatically on a non-Linux host that has a
-//! container runtime (a Mac). `DUNE_DISPLAY_BACKEND=engine` forces the engine path, which is what
-//! Linux uses.
+//! Chosen by `display_host::choose`: `DUNE_DISPLAY_BACKEND=container` says so explicitly, and it is
+//! the automatic answer on a non-Linux host with a container runtime (a Mac, whose own image has no
+//! X). A Linux host with no engine serves the screen itself instead — `display_host.rs`.
 //!
 //! Isolation, which is the whole point of the container:
 //!
@@ -44,13 +44,9 @@ fn has_runtime() -> bool {
     Command::new(docker()).arg("version").arg("--format").arg("{{.Server.Version}}").output().map(|o| o.status.success()).unwrap_or(false)
 }
 
-/// Whether this host should use the container backend.
-pub fn active() -> bool {
-    match env("DUNE_DISPLAY_BACKEND", "auto").as_str() {
-        "container" => has_runtime(),
-        "engine" => false,
-        _ => !cfg!(target_os = "linux") && has_runtime(),
-    }
+/// Whether a container runtime answers on this host.
+pub fn runtime_present() -> bool {
+    has_runtime()
 }
 
 fn container_name(profile: &str) -> String {
@@ -138,7 +134,10 @@ pub fn start(profile: &str) -> Result<Value, String> {
         return Err("no container runtime on this host".to_string());
     }
     if !image_present() {
-        return Err(format!("the bot desktop image {} is not built (scripts/build-botdesktop-image.sh)", image()));
+        return Err(format!(
+            "the bot desktop image {} is not built — build it with `docker build -t {0} -f deploy/docker/Dockerfile.botdesktop .`, or unset DUNE_DISPLAY_BACKEND and let this host run the screen itself (Xvfb + x11vnc)",
+            image()
+        ));
     }
     if container_running(profile) {
         return Ok(status(profile));
@@ -182,17 +181,19 @@ pub fn stop(profile: &str) -> Value {
     status(profile)
 }
 
-/// One JPEG of the sandbox screen, as a data URL.
+/// One PNG of the sandbox screen, as a data URL.
+///
+/// Read over RFB by `rfb.rs`, not by a screenshot binary: the container image no longer has to carry
+/// ImageMagick, and a frame is the same code path as the host backend's.
 pub fn thumbnail(profile: &str) -> Option<String> {
-    if !container_running(profile) {
-        return None;
-    }
-    let script = "import -window root /tmp/dune-shot.jpg 2>/dev/null && base64 -w0 /tmp/dune-shot.jpg";
-    let (ok, out, _) = run(&["exec", &container_name(profile), "sh", "-c", script]);
-    if !ok || out.is_empty() {
-        return None;
-    }
-    Some(format!("data:image/jpeg;base64,{out}"))
+    let port = rfb_port(profile)?;
+    let mut viewer = crate::rfb::Viewer::connect(port).ok()?;
+    Some(viewer.capture().ok()?.data_url())
+}
+
+/// The loopback port this bot's screen answers RFB on, when its container is running.
+pub fn rfb_port(profile: &str) -> Option<u16> {
+    container_running(profile).then(|| published_port(profile))
 }
 
 // ---- viewer tickets: single use, bound to a profile and its port -------------------------------

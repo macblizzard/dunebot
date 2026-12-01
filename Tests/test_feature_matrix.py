@@ -436,10 +436,16 @@ class TheThreeChannelsAreCheckedEndToEnd(unittest.TestCase):
 class AnEngineHostedSubsystemIsNotCalledHost(unittest.TestCase):
     """A handler that dials the engine is not a host route, however ordinary its path looks.
 
-    `rooms.rs` translates `groups.*` and `display.rs` splices the engine's RFB socket. Both are
-    registered on `main.rs` like every other route, so a reader — and an earlier version of the
-    matrix — took them for `host`. The rule is written against the handler, not the doc: while those
-    modules dial the engine, no row may claim their routes work without one.
+    `rooms.rs` translates `groups.*`; `display.rs` still translates `display.*` when the host has an
+    engine. Both are registered on `main.rs` like every other route, so a reader — and an earlier
+    version of the matrix — took them for `host`. The rule is written against the handler, not the
+    doc: while a module dials the engine **and has no branch that runs without one**, no row may
+    claim its routes work without an engine.
+
+    The escape is deliberately narrow and mechanical. `display.rs` left this list by growing
+    `display_host.rs` — this process starts Xvfb and x11vnc itself on a host with no engine — and the
+    rows say `host` because that branch exists, not because the wording changed. Any module that
+    dials the engine without such a branch still turns its rows red.
     """
 
     SUBSYSTEMS = (
@@ -453,6 +459,11 @@ class AnEngineHostedSubsystemIsNotCalledHost(unittest.TestCase):
             dials = bool(re.search(r"engine_client::|\brpc_strict\(|st\.engine_ws|display\.call\(", source))
             if not dials:
                 continue  # the daemon grew its own store for it; the rows may be `host` now
+            # A branch that serves the feature with no engine: for the display that is
+            # `display_host`, decided once at boot and dispatched on `st.display_backend`.
+            host_branch = module == "display.rs" and "display_host::" in source and "Backend::Host" in source
+            if host_branch:
+                continue
             offenders = [
                 row["feature"] for row in ROWS
                 if state_of(row) == "host"

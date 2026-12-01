@@ -31,6 +31,21 @@ from the repository's history and the published release pages.
   Connection refused…` and the sheet showed that verbatim. The routes now answer `503 engine_only`
   with one sentence naming `cron.manage`, and the sheet draws that sentence as its content — no
   banner, no retry, no ＋. The feature-matrix row stays `engineOnly`.
+- **The bot's computer runs on the host, and a host with no engine has one.** Opening **Shared
+  computer** on a harness-only host answered `the host refused the screen (502): engine unreachable:
+  IO error: Connection refused (os error 111)` and the pane sat on *asking the host about the screen…*:
+  every `/v1/display/*` route translated `display.*` to an engine that host does not have. `duned` now
+  decides at boot where the screen comes from — an engine if one answers, otherwise **this host**, which
+  starts `Xvfb` and `x11vnc` per bot itself (`display_host.rs`), one `-noreset` screen so reopening the
+  pane resumes it, RFB bound to loopback and reached only through a single-use ticket. The thumbnail is
+  one raw RFB frame encoded as a PNG by the daemon and `POST /v1/display/input` sends one
+  `PointerEvent`/`KeyEvent`, both over that same socket — no screenshot binary, no X client library,
+  and `display_container`'s ImageMagick dependency is gone with it. When the image genuinely has no
+  display the refusal is one sentence naming what to install
+  (*"this host has no display: Xvfb and x11vnc are not installed — install the screen packages …"*)
+  instead of a 502 about a socket the owner does not own. `deploy/docker/Dockerfile.full` installs the
+  screen packages, `DUNE_DISPLAY_BACKEND=host|engine|container` forces a backend, and the four display
+  rows in `docs/FEATURE_MATRIX.md` are `host`.
 
 - **Settings → Bots: the default-instructions box is an editor, not a page.** The pane drew
   `TextEditor` with a minimum height inside a `List` row, so it grew to fill whatever the row was

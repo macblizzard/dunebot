@@ -741,6 +741,42 @@ measures the canvas's *rendered* rect and the page divides its own transform bac
 While you hold control every bot is refused (`human_has_control`), because they share the same
 screen — that is what makes "sign in once, then let the bot continue" work.
 
+### The bot's computer on a Dunebot host
+
+A Dunebot host is the machine; the bot's computer is a screen **on it**. On a host with no engine —
+harness bots only, nothing listening on the engine socket — `duned` starts that screen itself, one per
+bot, when the pane is first opened or the bot asks for it:
+
+- `Xvfb :90 … -screen 0 1440x900x24 -noreset` is the display. `-noreset` is what makes *resume* a
+  resume: the desktop survives the last viewer leaving, so reopening the pane finds the windows where
+  you left them instead of an empty root window.
+- `x11vnc` serves it as RFB on loopback (`127.0.0.1:591x`), with no password, because the bind is the
+  whole of the access control: the app reaches it through the host and a single-use ticket, never
+  directly. A window manager is started too when the image has one (`fluxbox`, `openbox`) — the screen
+  works without it.
+- The **thumbnail** is one raw RFB frame turned into a PNG by the daemon, and **input** is one
+  `PointerEvent`/`KeyEvent` on the same connection. Neither needs a screenshot binary or an X client in
+  the image.
+
+**What the host needs.** Two binaries: `Xvfb` and `x11vnc` (`apk add xvfb x11vnc fluxbox` on Alpine,
+`apt-get install xvfb x11vnc` on Debian). The published full image ships them. Without them the pane
+does not fail silently and does not mention an engine: it shows one sentence —
+*"this host has no display: Xvfb and x11vnc are not installed — install the screen packages …"* — and
+`POST /v1/display/start` refuses with the same words.
+
+**Turning it on and off.** Nothing to switch: the backend is chosen at boot from whether an engine
+answers, and printed in the boot line (`display: host (no engine on ws://…; Xvfb + x11vnc run here)`).
+`DUNE_DISPLAY_BACKEND=host|engine|container` forces one; `DUNE_BOTDESKTOP_GEOMETRY` (default
+`1440x900`) sets the screen's size; logs for one bot's screen are `<state>/display/<bot>.{xvfb,vnc,wm}.log`.
+A screen that is already up after a `duned` restart is adopted from `<state>/display/<bot>.json` rather
+than duplicated.
+
+**Driving it without a pane.** `POST /v1/display/input` takes one event for a script or a bot —
+`{"profile":"bob","kind":"pointer","x":40,"y":50,"button":1}` or `{"profile":"bob","kind":"key","text":"a"}`
+— and answers `{"accepted": true, "screen": {"width": …, "height": …}}`. A click is move, press, release;
+a point outside the screen is refused before anything is sent. The apps' own input still rides the
+viewer socket, which is the right transport for a continuous stream of moves.
+
 ## Computer use on your own Mac
 
 *Bot computer* above is the host's **shared** desktop, viewed from either app. The Mac has a second,

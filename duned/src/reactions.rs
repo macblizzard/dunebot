@@ -491,6 +491,7 @@ mod tests {
             local_computers: Default::default(),
             browsers: Default::default(),
             display: DisplayHub::spawn(engine_ws, Some(token_file)),
+            display_backend: crate::display_host::default_backend("ws://127.0.0.1:9121/api/ws"),
             relay_sockets: Default::default(),
             reactions: Registry::in_dir(dir),
             audit: Arc::new(crate::audit::AuditLog::in_dir(dir)),

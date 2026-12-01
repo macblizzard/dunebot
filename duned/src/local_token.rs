@@ -430,6 +430,12 @@ impl LocalToken {
     /// Constant-time comparison. Lengths are not secret (the token is a fixed-size base64 string),
     /// so a length difference answers `false` immediately; every byte of an equal-length guess is
     /// compared regardless of where the first mismatch is.
+    /// The bearer itself, for tests that have to send it. Never called outside `cfg(test)`.
+    #[cfg(test)]
+    pub(crate) fn value_for_test(&self) -> &str {
+        &self.token
+    }
+
     pub fn matches(&self, presented: &str) -> bool {
         if presented.is_empty() {
             return false;

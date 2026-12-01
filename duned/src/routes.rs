@@ -26,6 +26,10 @@ pub struct AppState {
     /// One serialised engine socket: display viewer ids are minted per connection, so observe and
     /// the takeover that follows it must ride the same one.
     pub display: Arc<crate::display::DisplayHub>,
+    /// Where the bot's computer comes from: the engine, a container per bot, or this host's own
+    /// Xvfb (`display_host`). Decided once at boot — a host with no engine serves the screen itself
+    /// — and read by every `/v1/display/*` route instead of guessing per request.
+    pub display_backend: crate::display_host::Backend,
     /// Open app-facing relays, grouped by device, so `DELETE /v1/devices/{id}` can close the
     /// conversations a revoked device already has open, and so the upgrade path can enforce
     /// `relay::MAX_SOCKETS_PER_DEVICE` / `relay::MAX_SOCKETS_TOTAL` by evicting (see
@@ -681,6 +685,7 @@ mod tests {
             )),
             local_computers: Default::default(),
             browsers: Default::default(),
+            display_backend: crate::display_host::default_backend(&engine_ws),
             display: crate::display::DisplayHub::spawn(engine_ws, Some(token_file)),
             relay_sockets: Default::default(),
             reactions: crate::reactions::Registry::in_dir(dir),
