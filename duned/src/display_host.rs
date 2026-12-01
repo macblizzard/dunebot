@@ -12,8 +12,8 @@
 //! * `Xvfb :N -screen 0 <geometry>x24 -noreset` — the screen. `-noreset` is what makes a resume a
 //!   resume: without it the server resets to an empty root window the moment the last client
 //!   disconnects, so reopening the pane would find the desktop wiped.
-//! * a window manager when the image has one (`fluxbox`, `openbox`), best effort: decorations and a
-//!   usable taskbar are nice, and the screen works without them.
+//! * the desktop — window manager, panel, icons, wallpaper, launchers (`desktop.rs`), best effort:
+//!   the screen works without them, and an image with none of them still gets a window manager.
 //! * `x11vnc -display :N -rfbport <port> -listen 127.0.0.1 -nopw -forever -shared -norc` — RFB,
 //!   bound to loopback so nothing on the LAN or the tailnet can reach a screen with no password.
 //!   The viewer socket splices to it with a single-use ticket, exactly like the container backend.
@@ -39,8 +39,6 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 /// The binaries a screen needs here. Missing either one is the whole of "this host has no display".
 pub const REQUIRED: [&str; 2] = ["Xvfb", "x11vnc"];
-/// Window managers tried in this order; none is required.
-const MANAGERS: [&str; 2] = ["fluxbox", "openbox"];
 
 const RFB_PORT_BASE: u16 = 5910;
 const RFB_PORT_SPAN: u16 = 60;
@@ -96,7 +94,8 @@ pub fn refusal(absent: &[String]) -> String {
     let verb = if absent.len() == 1 { "is" } else { "are" };
     format!(
         "this host has no display: {what} {verb} not installed — install the screen packages \
-         (`apk add xvfb x11vnc fluxbox` on Alpine, `apt-get install xvfb x11vnc` on Debian) and \
+         (`apk add xvfb x11vnc openbox tint2 pcmanfm lxterminal xwallpaper` on Alpine, \
+         `apt-get install xvfb x11vnc openbox tint2 pcmanfm lxterminal xwallpaper` on Debian) and \
          restart duned"
     )
 }
@@ -229,6 +228,8 @@ struct Screen {
     xvfb_pid: u32,
     vnc_pid: u32,
     manager_pid: Option<u32>,
+    /// The desktop session's processes (window manager, panel, icons): `desktop.rs`.
+    desktop_pids: Vec<u32>,
     started: u64,
 }
 
@@ -255,6 +256,7 @@ fn persist(home: &Path, profile: &str, screen: &Screen) {
         "xvfb_pid": screen.xvfb_pid,
         "vnc_pid": screen.vnc_pid,
         "manager_pid": screen.manager_pid,
+        "desktop_pids": screen.desktop_pids,
         "started": screen.started,
     });
     let path = state_file(home, profile);
@@ -275,6 +277,11 @@ fn read_state(home: &Path, profile: &str) -> Option<Screen> {
         xvfb_pid: document.get("xvfb_pid")?.as_u64()? as u32,
         vnc_pid: document.get("vnc_pid")?.as_u64()? as u32,
         manager_pid: document.get("manager_pid").and_then(|p| p.as_u64()).map(|p| p as u32),
+        desktop_pids: document
+            .get("desktop_pids")
+            .and_then(|p| p.as_array())
+            .map(|list| list.iter().filter_map(Value::as_u64).map(|p| p as u32).collect())
+            .unwrap_or_default(),
         started: document.get("started").and_then(|s| s.as_u64()).unwrap_or(0),
     })
 }
@@ -432,12 +439,13 @@ pub fn start(home: &Path, profile: &str) -> Result<Value, String> {
     // outlive this request, and the pid is what later calls signal.
     drop(xvfb_child);
 
-    let manager = MANAGERS.iter().find_map(|name| {
-        let path = lookup(name)?;
-        let mut command = Command::new(path);
-        command.arg("-display").arg(format!(":{number}"));
-        spawn(command, home, profile, "wm").ok().map(|child| child.id())
-    });
+    // The desktop proper — window manager, panel, icons, wallpaper, launchers (`desktop.rs`). This
+    // replaced a bare `fluxbox`, which is a window manager and not a desktop: the owner's frame was a
+    // grey rectangle with a `Workspace 1` pill. A host whose image predates the desktop packages still
+    // gets a window manager (the fallback inside), so an old image degrades to what it had.
+    let session = crate::desktop::start(number, home, profile).ok();
+    let desktop_pids = session.as_ref().map(|s| s.pids.clone()).unwrap_or_default();
+    let manager = desktop_pids.first().copied();
 
     let Some(port) = free_rfb_port() else {
         signal(xvfb_pid, libc::SIGTERM);
@@ -479,10 +487,16 @@ pub fn start(home: &Path, profile: &str) -> Result<Value, String> {
                 xvfb_pid,
                 vnc_pid,
                 manager_pid: manager,
+                desktop_pids: desktop_pids.clone(),
                 started: SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
             };
             persist(home, profile, &screen);
             screens().lock().unwrap().insert(profile.to_string(), screen);
+            // The browser the bot drives, on this screen. Best effort: a screen without a browser is
+            // still a screen, and `GET /v1/bots/{bot}/browser` says exactly what is missing.
+            if let Err(why) = crate::bot_browser::start(home, profile) {
+                eprintln!("display: {profile}: browser not started: {why}");
+            }
             return Ok(status(home, profile));
         }
         std::thread::sleep(Duration::from_millis(250));
@@ -502,7 +516,7 @@ fn signal(pid: u32, number: i32) {
     }
 }
 
-fn terminate(pid: u32) {
+pub fn terminate(pid: u32) {
     if !alive(pid) {
         return;
     }
@@ -522,6 +536,12 @@ pub fn stop(home: &Path, profile: &str) -> Value {
     let screen = current(home, profile).or_else(|| read_state(home, profile));
     if let Some(screen) = screen {
         terminate(screen.vnc_pid);
+        crate::bot_browser::stop(profile);
+        // Every process of the desktop, not only the manager: the panel and the icon manager outlive
+        // their parent, and one left behind is a window on a dead screen.
+        for pid in &screen.desktop_pids {
+            terminate(*pid);
+        }
         if let Some(manager) = screen.manager_pid {
             terminate(manager);
         }
@@ -539,6 +559,13 @@ pub fn thumbnail(home: &Path, profile: &str) -> Option<String> {
     let mut viewer = rfb::Viewer::connect(screen.rfb_port).ok()?;
     let frame = viewer.capture().ok()?;
     Some(frame.data_url())
+}
+
+/// The live screen's X display number and geometry — what the browser's window is sized from.
+pub fn screen_geometry(home: &Path, profile: &str) -> Option<(u16, String)> {
+    let screen = current(home, profile)?;
+    let number = screen.display.trim_start_matches(':').parse().ok()?;
+    Some((number, screen.geometry))
 }
 
 /// The size of the screen, for the `input` answer and for a test that wants to know a frame is real.

@@ -45,6 +45,12 @@ ARG RUST_IMAGE=rust:1-alpine
 FROM ${RUST_IMAGE} AS build
 
 ARG TARGETARCH
+# How many rustc processes the build may run at once. Cargo's default is every core, and a release
+# build with LTO links at close to a gigabyte per job: on a small host (the one that produced the
+# measurements in README.md has 6 GB) that is an OOM kill in the middle of a build. Passing
+# `--build-arg CARGO_BUILD_JOBS=1` makes the build fit; the default leaves cargo's own choice.
+ARG CARGO_BUILD_JOBS=default
+ENV CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS}
 
 RUN apk add --no-cache musl-dev
 
@@ -172,14 +178,30 @@ LABEL org.opencontainers.image.title="duned + opencode + omp + codex" \
 # libstdc++ is the harness's one shared dependency (see the harness stage); bash is what its shell
 # tool runs; git is what an agent asked about a repository needs; tini is PID 1.
 #
-# `xvfb x11vnc fluxbox` are the bot's computer: on this image duned starts each bot a screen of its
-# own (`duned/src/display_host.rs`) and serves it to the app as RFB, with frames and input read and
-# written over that same loopback socket — so there is no screenshot binary and no X client here.
+# The bot's computer is four groups of packages, and each group is a file that starts them:
+#
+#   xvfb x11vnc            the screen, and RFB on loopback (duned/src/display_host.rs). Frames and
+#                          input are read and written over that socket by `rfb.rs`, so there is no
+#                          screenshot binary here and no X client library.
+#   openbox tint2          the desktop (duned/src/desktop.rs): window manager with a root menu, and a
+#                          panel carrying launchers, a window list and a clock. `fluxbox` is gone: it
+#                          drew a grey rectangle with a `Workspace 1` pill and nothing else.
+#   pcmanfm lxterminal     desktop icons and wallpaper (pcmanfm, with the Dunebot sand-on-dusk PNG
+#     xwallpaper font-dejavu  embedded in the binary) and a terminal to open from the panel.
+#   chromium               the browser the bot drives over CDP (duned/src/bot_browser.rs), one profile
+#                          per bot, debugging port on 127.0.0.1 only.
+#   xprop xwininfo xdotool `GET …/desktop/windows` (the EWMH client list, each window's title and
+#                          geometry) and `POST …/desktop/focus`, as native binaries. Not `wmctrl`: it
+#                          is not in Alpine 3.22, and the build is what found that.
+#
+# Measured cost of the desktop group: ~68 MB installed on top of xvfb/x11vnc's ~349 MB; Chromium is
+# the large one (~740 MB with its libraries on this Alpine). The image's own sizes are in README.md.
 # Without them the pane still works but says so in one sentence ("this host has no display: Xvfb and
-# x11vnc are not installed — …") instead of pretending. Measured cost: ~350 MB installed (Mesa comes
-# with Xvfb); the image's own size is in README.md.
+# x11vnc are not installed — …") instead of pretending.
 RUN apk add --no-cache tini bash git ca-certificates libstdc++ \
-    xvfb x11vnc fluxbox \
+    xvfb x11vnc \
+    openbox tint2 pcmanfm lxterminal xwallpaper font-dejavu xprop xwininfo xdotool \
+    chromium \
  && addgroup -g 65532 -S duned \
  && adduser -u 65532 -G duned -S -H -h /data duned
 

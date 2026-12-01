@@ -19,6 +19,11 @@ Package.resolved
 # Rust (duned)
 duned/target/
 
+# The bundled-skill installer resolves its target from `DUNE_HOME`; a test run with it unset writes
+# the skills into the tree it ran from. Never a source file — but never committed either.
+duned/.claude/
+duned/.omp/
+
 # Python
 __pycache__/
 *.pyc

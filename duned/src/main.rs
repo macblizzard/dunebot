@@ -24,6 +24,7 @@ mod bot_docs;
 mod bot_message;
 mod bot_mcp;
 mod bot_sessions;
+mod bot_browser;
 mod bot_skills;
 mod bots_index;
 mod categories;
@@ -32,9 +33,11 @@ mod bridge_routes;
 mod cards;
 mod backup;
 mod client_logs;
+mod cdp;
 mod cli;
 mod conversation;
 mod credentials;
+mod desktop;
 mod secrets;
 mod search;
 mod transfers;
@@ -968,6 +971,32 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         // input rides the viewer socket; this is the discrete half. See display.rs.
         .route("/v1/display/input", post(display::input))
         .route("/v1/display/ws", get(display::display_ws))
+        // The bot's **browser**: the Chromium baked into the full image, on the bot's own screen,
+        // driven over CDP by this daemon (`bot_browser.rs`). Not `/v1/browser/*` — that is the
+        // sign-in extension's unauthenticated channel on its own loopback port, and it is a different
+        // browser. These are behind the same device credential as every other `/v1` route, and the
+        // Chromium they drive listens on loopback only.
+        .route("/v1/bots/{profile}/browser", get(bot_browser::status))
+        .route("/v1/bots/{profile}/browser/tabs", get(bot_browser::tab_list))
+        .route(
+            "/v1/bots/{profile}/browser/navigate",
+            post(bot_browser::navigate_route),
+        )
+        .route(
+            "/v1/bots/{profile}/browser/screenshot",
+            get(bot_browser::screenshot_route).post(bot_browser::screenshot_route),
+        )
+        .route("/v1/bots/{profile}/browser/click", post(bot_browser::click_route))
+        .route("/v1/bots/{profile}/browser/type", post(bot_browser::type_route))
+        .route("/v1/bots/{profile}/browser/keys", post(bot_browser::keys_route))
+        .route("/v1/bots/{profile}/browser/eval", post(bot_browser::eval_route))
+        // A **vault reference**, never a value: duned resolves it and types it with CDP
+        // `Input.insertText`. See `bot_browser.rs` — the response has no field for a secret.
+        .route("/v1/bots/{profile}/browser/fill", post(bot_browser::fill_route))
+        // The desktop proper: what is on the screen, and opening something on it.
+        .route("/v1/bots/{profile}/desktop/windows", get(bot_browser::windows_route))
+        .route("/v1/bots/{profile}/desktop/launch", post(bot_browser::launch_route))
+        .route("/v1/bots/{profile}/desktop/focus", post(bot_browser::focus_route))
         .route(
             "/v1/bots/previews",
             get(previews::previews_get).post(previews::previews_post),

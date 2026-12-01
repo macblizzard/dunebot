@@ -124,6 +124,26 @@ from the repository's history and the published release pages.
   document under a bot did nothing until its session was dropped, and a pre-warmed first turn never
   saw it at all. `TurnContext` now carries `instructions` apart from `context`: history goes only
   into a new session, standing instructions ride every turn.
+- **The bot's computer is a computer now: a desktop, and a Chromium the bot drives.** The screen
+  came up as a grey rectangle with a `Workspace 1` pill, because `fluxbox` is a window manager and
+  not a desktop. `duned/src/desktop.rs` now starts a whole session per bot — `openbox` with a
+  right-click root menu, `tint2` with launcher icons, a window list and a clock, `pcmanfm` drawing
+  icons on a Dunebot sand-on-dusk wallpaper that is `include_bytes!`ed into the binary (so nothing is
+  fetched, and a host with no network gets the same frame), `lxterminal`, and `xwallpaper`. Every file
+  is written per bot into `<state>/display/desktop/<bot>/`. The `full` image installs `chromium` too,
+  and `duned/src/bot_browser.rs` runs one instance on that screen — its own profile, a debugging port
+  on **loopback only**, a fixed window size, a start page, the host's locale and timezone, and a
+  `Page.addScriptToEvaluateOnNewDocument` shim for the simple headless tells. A bot drives it over
+  CDP through `duned/src/cdp.rs`, a hand-written HTTP + WebSocket client (no Node, no puppeteer):
+  `GET /v1/bots/{bot}/browser`, `…/browser/tabs`, and `POST …/browser/{navigate,screenshot,click,
+  type,keys,eval,fill}`. **`fill` takes a vault reference, never a value** — `{selector|role, item,
+  field}` is resolved by the host in `secrets.rs` and typed with `Input.insertText`, so a bot can sign
+  in without the password ever reaching its context (and `eval` refuses to read a field's value back
+  for five minutes after a fill). The desktop is controllable too: `GET …/desktop/windows`,
+  `POST …/desktop/launch` (a fixed app table, never a command line) and `POST …/desktop/focus`. A new
+  bundled skill, `bot-computer`, teaches a bot all of it — when to use this browser instead of a plain
+  fetch, the screenshot-before-you-click loop, the fill rule, and what this does *not* beat
+  (commercial anti-bot services, and a site's terms still apply).
 - **Skills, MCP and Library: Done works again, and each row has a switch.** On 0.1.715 the Done
   button did nothing on exactly those three sheets. The cause was `duneSwipeToDismiss()`: its swipe
   affordance was a transparent 44 pt band laid over the top of the sheet with a

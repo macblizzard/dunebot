@@ -962,17 +962,33 @@ bot, when the pane is first opened or the bot asks for it:
   you left them instead of an empty root window.
 - `x11vnc` serves it as RFB on loopback (`127.0.0.1:591x`), with no password, because the bind is the
   whole of the access control: the app reaches it through the host and a single-use ticket, never
-  directly. A window manager is started too when the image has one (`fluxbox`, `openbox`) — the screen
-  works without it.
+  directly.
+- **The desktop is a desktop, not a window manager.** `openbox` (with a right-click root menu),
+  `tint2` (a panel with launchers, a window list and a clock), `pcmanfm` (icons on the desktop and a
+  Dunebot sand-on-dusk wallpaper embedded in the daemon), `lxterminal`, and `xwallpaper`. `fluxbox` is
+  gone: it drew a grey rectangle with a `Workspace 1` pill, which is exactly what the owner saw and
+  reported. All of it is written per bot into `<state>/display/desktop/<bot>/`, and every asset is
+  `include_bytes!`ed — nothing is fetched, so the frame is the same on a host with no network.
+- **A Chromium is baked into the full image and started on the same screen**, one profile per bot,
+  debugging port on loopback only. A bot drives it through `/v1/bots/{bot}/browser/*` (navigate,
+  screenshot, click, type, keys, eval, and `fill`, which types a *vault item's* value without the bot
+  ever seeing it), and opens or finds windows with `/v1/bots/{bot}/desktop/{launch,windows,focus}`.
 - The **thumbnail** is one raw RFB frame turned into a PNG by the daemon, and **input** is one
   `PointerEvent`/`KeyEvent` on the same connection. Neither needs a screenshot binary or an X client in
   the image.
 
-**What the host needs.** Two binaries: `Xvfb` and `x11vnc` (`apk add xvfb x11vnc fluxbox` on Alpine,
-`apt-get install xvfb x11vnc` on Debian). The published full image ships them. Without them the pane
-does not fail silently and does not mention an engine: it shows one sentence —
-*"this host has no display: Xvfb and x11vnc are not installed — install the screen packages …"* — and
-`POST /v1/display/start` refuses with the same words.
+**What the host needs.** `Xvfb` and `x11vnc` for the screen; `openbox tint2 pcmanfm lxterminal
+xwallpaper xprop xwininfo xdotool` for the desktop; `chromium` for the browser (`apk add …` on Alpine,
+`apt-get install …` on Debian). The published full image ships all of it, and the slim image ships
+none of it. Without the screen the pane does not fail silently and does not mention an engine: it shows
+one sentence — *"this host has no display: Xvfb and x11vnc are not installed — install the screen
+packages …"* — and `POST /v1/display/start` refuses with the same words. Without Chromium,
+`GET /v1/bots/{bot}/browser` says so the same way (`installed: false`, one sentence naming
+`apk add chromium`).
+
+**The routes and the rules are in [`BOT-COMPUTER.md`](BOT-COMPUTER.md)** — every route with its shape,
+the fill-from-the-vault rule and its masking rule, and what this browser does and does not do about
+anti-bot services. Every bot also gets a bundled skill, `bot-computer`, that teaches it all of it.
 
 **Turning it on and off.** Nothing to switch: the backend is chosen at boot from whether an engine
 answers, and printed in the boot line (`display: host (no engine on ws://…; Xvfb + x11vnc run here)`).
