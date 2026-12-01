@@ -116,10 +116,10 @@ RUN set -eu; \
 # only unzipped) so a corrupt or wrong-arch download fails the build rather than the first bot turn.
 RUN set -eu; \
     target_arch="${TARGETARCH:-amd64}"; \
-    case "${target_arch}" in
-      amd64) arch="x64";   sha="${OMP_SHA256_X64}" ;;
-      arm64) arch="arm64"; sha="${OMP_SHA256_ARM64}" ;;
-      *) echo "omp publishes no ${target_arch} Linux build; use --platform linux/amd64 or linux/arm64" >&2; exit 1 ;;
+    case "${target_arch}" in \
+      amd64) arch="x64";   sha="${OMP_SHA256_X64}" ;; \
+      arm64) arch="arm64"; sha="${OMP_SHA256_ARM64}" ;; \
+      *) echo "omp publishes no ${target_arch} Linux build; use --platform linux/amd64 or linux/arm64" >&2; exit 1 ;; \
     esac; \
     url="https://github.com/can1357/oh-my-pi/releases/download/v${OMP_VERSION}/omp-linux-musl-${arch}"; \
     echo "fetching ${url}"; \
