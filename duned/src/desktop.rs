@@ -52,11 +52,6 @@ use std::time::{Duration, Instant};
 /// package, and "no external fetch at runtime" is then a property of the binary.
 pub const WALLPAPER_PNG: &[u8] = include_bytes!("../assets/desktop/wallpaper.png");
 
-/// The same wallpaper as a BMP, because pcmanfm's gdk-pixbuf on Alpine carries **no PNG loader**
-/// (`libpixbufloader-png.so` is absent from the package), so a PNG there paints the root window
-/// black and covers the one `xwallpaper` drew. BMP's loader is built in. Same picture, two files:
-/// `xwallpaper` gets the PNG, pcmanfm's conf points at this.
-pub const WALLPAPER_BMP: &[u8] = include_bytes!("../assets/desktop/wallpaper.bmp");
 /// The browser's start page: the same dusk, one self-contained file.
 pub const START_PAGE_HTML: &str = include_str!("../assets/desktop/start.html");
 const ICON_TERMINAL: &[u8] = include_bytes!("../assets/desktop/icons/terminal.png");
@@ -182,7 +177,6 @@ fn xml(text: &str) -> String {
 pub fn prepare(home: &Path, profile: &str) -> Result<Prepared, String> {
     let dir = dir(home, profile);
     let wallpaper = dir.join("wallpaper.png");
-    write(&dir.join("wallpaper.bmp"), WALLPAPER_BMP)?;
     let start_page = dir.join("start.html");
     write(&wallpaper, WALLPAPER_PNG)?;
     write(&start_page, START_PAGE_HTML.as_bytes())?;
@@ -238,7 +232,7 @@ pub fn prepare(home: &Path, profile: &str) -> Result<Prepared, String> {
     write(&dir.join("tint2").join("tint2rc"), tint2rc(&dir).as_bytes())?;
     write(
         &dir.join("pcmanfm").join("dunebot").join("pcmanfm.conf"),
-        pcmanfm_conf(&dir.join("wallpaper.bmp")).as_bytes(),
+        pcmanfm_conf().as_bytes(),
     )?;
     Ok(Prepared { dir, wallpaper, start_page })
 }
@@ -370,12 +364,16 @@ mouse_right = close
     )
 }
 
-fn pcmanfm_conf(wallpaper: &Path) -> String {
-    format!(
-        "[config]\nbm_open_method=0\n\n[desktop]\nwallpaper={}\nwallpaper_mode=zoom\nshow_documents=0\n\
-         show_trash=0\nshow_mounts=0\n",
-        wallpaper.display()
-    )
+/// pcmanfm's desktop configuration.
+///
+/// **It paints no wallpaper on purpose.** Its root window came out black on this image (its
+/// gdk-pixbuf carries no PNG loader, and even a BMP it could not show), which covered the picture
+/// `xwallpaper` had already drawn. With `wallpaper_mode=none` pcmanfm still owns the desktop icons
+/// and the window menu, and the wallpaper stays what `xwallpaper` put there.
+fn pcmanfm_conf() -> String {
+    "[config]\nbm_open_method=0\n\n[desktop]\nwallpaper=\nwallpaper_mode=none\nshow_documents=0\n\
+     show_trash=0\nshow_mounts=0\n"
+        .to_string()
 }
 
 /// One prepared session's live processes.
@@ -835,13 +833,10 @@ mod tests {
         assert!(panel.contains("time1_format"), "the panel has no clock");
         assert_eq!(panel.matches("launcher_item_app").count(), 3, "three launchers: {panel}");
         let conf = std::fs::read_to_string(prepared.dir.join("pcmanfm/dunebot/pcmanfm.conf")).expect("conf");
-        // pcmanfm's gdk-pixbuf on Alpine has no PNG loader, so a PNG there paints the root window
-        // black: the conf must point at the BMP, and the BMP must be written beside the PNG.
-        assert!(prepared.dir.join("wallpaper.bmp").is_file(), "no BMP for pcmanfm");
-        assert!(
-            conf.contains(&prepared.dir.join("wallpaper.bmp").display().to_string()),
-            "pcmanfm is not pointed at the BMP: {conf}"
-        );
+        // pcmanfm must not paint a background at all: on this image its root window comes out
+        // black (no PNG loader in its gdk-pixbuf) and covers what `xwallpaper` drew.
+        assert!(conf.contains("wallpaper_mode=none"), "pcmanfm still paints a background: {conf}");
+        assert!(conf.contains("wallpaper=\n"), "pcmanfm is still pointed at an image: {conf}");
         assert!(prepared.dir.join("Desktop/terminal.desktop").is_file(), "no desktop icons");
         let _ = std::fs::remove_dir_all(&home);
     }

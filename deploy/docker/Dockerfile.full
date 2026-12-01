@@ -35,7 +35,7 @@ ARG TARGETARCH
 # build with LTO links at close to a gigabyte per job: on a small host (the one that produced the
 # measurements in README.md has 6 GB) that is an OOM kill in the middle of a build. Passing
 # `--build-arg CARGO_BUILD_JOBS=1` makes the build fit; the default leaves cargo's own choice.
-ARG CARGO_BUILD_JOBS=
+ARG CARGO_BUILD_JOBS=default
 ENV CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS}
 
 RUN apk add --no-cache musl-dev
