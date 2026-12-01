@@ -14,7 +14,7 @@ use crate::display_container as sandbox;
 use crate::routes::{require_device, AppState};
 use axum::extract::ws::{Message as Ax, WebSocket, WebSocketUpgrade};
 use tokio_tungstenite::tungstenite::Message as Tg;
-use axum::extract::{Query, State, Path};
+use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::Json;

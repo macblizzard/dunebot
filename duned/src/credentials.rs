@@ -722,7 +722,7 @@ mod tests {
             "no value exists at ask time, so the card must not carry one: {created}"
         );
 
-        answer_card(
+        let _ = answer_card(
             State(Arc::clone(&st)),
             auth(),
             Path(id.clone()),
@@ -874,7 +874,7 @@ mod tests {
         assert_eq!(created["masked"][0], "api key", "an api key is a masked field");
         assert!(created.get("values").is_none());
 
-        answer_card(
+        let _ = answer_card(
             State(Arc::clone(&st)),
             auth(),
             Path(id.clone()),
@@ -958,7 +958,7 @@ mod tests {
         .0;
         assert_eq!(created["store"], true);
         let id = created["id"].as_str().unwrap().to_string();
-        answer_card(
+        let _ = answer_card(
             State(Arc::clone(&st)),
             auth(),
             Path(id.clone()),
@@ -1056,7 +1056,7 @@ mod tests {
         .as_str()
         .unwrap()
         .to_string();
-        answer_card(
+        let _ = answer_card(
             State(Arc::clone(&st)),
             auth(),
             Path(id.clone()),

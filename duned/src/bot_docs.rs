@@ -444,7 +444,7 @@ pub async fn notes_put(
 mod tests {
     use super::*;
     use axum::http::header::AUTHORIZATION;
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
 
     const LOCAL: &str = "local-cli-token-0123456789abcdef0123456789abcdef";
 
@@ -754,7 +754,7 @@ mod tests {
         // Not running as root in CI: a read-only directory cannot accept the temp file, so the rename
         // never happens. Under root (this host) the mode is not enforced, so the check would be a lie —
         // skip rather than assert something the kernel ignores.
-        if unsafe { libc_geteuid() } == 0 {
+        if libc_geteuid() == 0 {
             return;
         }
         let dir = scratch("nopartial");
@@ -817,7 +817,7 @@ mod tests {
         assert_eq!(value.0["chars"], json!(0));
         assert_eq!(value.0["bytes"], json!(0));
 
-        memory_put(
+        let _ = memory_put(
             State(st.clone()),
             auth(),
             Path(("ops".to_string(), "USER.md".to_string())),

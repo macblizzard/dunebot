@@ -543,7 +543,7 @@ mod tests {
         let dir = scratch("put");
         let st = state(&dir);
 
-        put_reaction(
+        let _ = put_reaction(
             State(Arc::clone(&st)),
             auth(),
             Json(put_body(BOT, SESSION, "row:41", "👍", "Mo's Mac")),
@@ -560,7 +560,7 @@ mod tests {
         );
 
         // A second device reacting replaces rather than adding: one message, one emoji.
-        put_reaction(
+        let _ = put_reaction(
             State(Arc::clone(&st)),
             auth(),
             Json(put_body(BOT, SESSION, "row:41", "🎉", "iPhone")),
@@ -602,7 +602,7 @@ mod tests {
             ("cody", "20261123_110000_ffffff", "row:1"),
             ("ops", SESSION, "row:1"),
         ] {
-            put_reaction(
+            let _ = put_reaction(
                 State(Arc::clone(&st)),
                 auth(),
                 Json(put_body(bot, session, message, "👍", "Mo's Mac")),
@@ -761,7 +761,7 @@ mod tests {
         let dir = scratch("persist");
         {
             let st = state(&dir);
-            put_reaction(
+            let _ = put_reaction(
                 State(Arc::clone(&st)),
                 auth(),
                 Json(put_body(BOT, SESSION, "row:41", "👍", "Mo's Mac")),
@@ -798,7 +798,7 @@ mod tests {
         std::fs::write(dir.join("reactions.json"), "{not json").unwrap();
         let st = state(&dir);
 
-        put_reaction(
+        let _ = put_reaction(
             State(Arc::clone(&st)),
             auth(),
             Json(put_body(BOT, SESSION, "row:1", "👍", "Mac")),
@@ -883,7 +883,7 @@ mod tests {
         let st = state(&dir);
         let mut heard = st.relay_sockets.subscribe();
 
-        put_reaction(
+        let _ = put_reaction(
             State(Arc::clone(&st)),
             auth(),
             Json(put_body(BOT, SESSION, "row:41", "👍", "Mo's Mac")),
@@ -939,7 +939,7 @@ mod tests {
         let phone = device_header(&st, "device-phone");
         let mut heard = st.relay_sockets.subscribe();
 
-        put_reaction(
+        let _ = put_reaction(
             State(Arc::clone(&st)),
             mac.clone(),
             Json(put_body(BOT, SESSION, "row:7", "👍", "Mo's Mac")),
@@ -961,7 +961,7 @@ mod tests {
 
         // The phone reacts to the same message: it replaces rather than adding a second badge, and
         // the Mac's open socket hears it without asking.
-        put_reaction(
+        let _ = put_reaction(
             State(Arc::clone(&st)),
             phone.clone(),
             Json(put_body(BOT, SESSION, "row:7", "❤️", "iPhone")),
@@ -978,7 +978,7 @@ mod tests {
 
         // Cleared on the phone: the frame says `null` (not "absent"), and the Mac's next read is
         // empty — so the badge cannot survive on either device.
-        put_reaction(
+        let _ = put_reaction(
             State(Arc::clone(&st)),
             phone.clone(),
             Json(put_body(BOT, SESSION, "row:7", "", "iPhone")),

@@ -5,7 +5,7 @@ use crate::auth::{hash_refresh, random_token, Tickets};
 use crate::pairing::{now, Pairing};
 use crate::store::Store;
 use axum::extract::ws::WebSocketUpgrade;
-use axum::extract::{ConnectInfo, Path, Query, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::Json;
@@ -633,6 +633,7 @@ mod tests {
     // each construction is marked `nosemgrep` with this note above it — the rule is not switched
     // off for the file, and a plaintext URL built anywhere else in it would still be reported.
     use super::*;
+    use axum::extract::ConnectInfo;
     use std::path::{Path, PathBuf};
 
     const LOCAL: &str = "local-cli-token-0123456789abcdef0123456789abcdef";

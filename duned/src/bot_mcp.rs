@@ -400,7 +400,7 @@ mod tests {
         assert!(session_entries(&binding::harness_home(&st.home, "aria")).is_empty());
 
         // Idempotent, then back on.
-        set_enabled(
+        let _ = set_enabled(
             State(Arc::clone(&st)),
             auth(),
             Path(("aria".to_string(), "github".to_string())),
@@ -436,7 +436,7 @@ mod tests {
             json!([{"name": "github", "transport": "http", "url": "https://mcp.example/mcp",
                     "enabled": true}]),
         );
-        set_enabled(
+        let _ = set_enabled(
             State(Arc::clone(&st)),
             auth(),
             Path(("aria".to_string(), "github".to_string())),

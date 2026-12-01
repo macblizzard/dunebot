@@ -466,7 +466,7 @@ mod tests {
         let dir = crate::test_support::scratch("bot-avatar-round-trip");
         let st = Arc::new(crate::test_support::state(&dir));
 
-        put(&st, "cody", json!({
+        let _ = put(&st, "cody", json!({
             "avatar": "#A97EFE::shape_1",
             "definition": definition(),
             "color": "#A97EFE",
@@ -518,17 +518,17 @@ mod tests {
         let dir = crate::test_support::scratch("bot-avatar-clear");
         let st = Arc::new(crate::test_support::state(&dir));
 
-        put(&st, "cody", json!({ "avatar": "#A97EFE", "definition": definition() }))
+        let _ = put(&st, "cody", json!({ "avatar": "#A97EFE", "definition": definition() }))
             .await
             .expect("stored");
         // The old picker's own write: it only ever sends `avatar`, and clearing the face must not
         // touch the avatar it does not know about.
-        put(&st, "cody", json!({ "avatar": null }))
+        let _ = put(&st, "cody", json!({ "avatar": null }))
             .await
             .expect("cleared face");
         assert_eq!(get(&st).await["faces"]["cody"]["definition"], definition());
 
-        put(&st, "cody", json!({ "definition": null }))
+        let _ = put(&st, "cody", json!({ "definition": null }))
             .await
             .expect("cleared avatar");
         assert_eq!(get(&st).await["faces"].as_object().map(|f| f.len()), Some(0));
@@ -539,7 +539,7 @@ mod tests {
         let dir = crate::test_support::scratch("bot-avatar-material");
         let st = Arc::new(crate::test_support::state(&dir));
 
-        put(&st, "cody", json!({
+        let _ = put(&st, "cody", json!({
             "definition": definition(),
             "color": "#A97EFE",
             "material": "glass",
@@ -553,7 +553,7 @@ mod tests {
         assert_eq!(get(&st).await["faces"]["cody"]["material"], json!("glass"));
 
         // Back to solid: the field is stored, not dropped, because a bot may choose it explicitly.
-        put(&st, "cody", json!({ "material": "solid" }))
+        let _ = put(&st, "cody", json!({ "material": "solid" }))
             .await
             .expect("solid is a material");
         assert_eq!(get(&st).await["faces"]["cody"]["material"], json!("solid"));
@@ -564,7 +564,7 @@ mod tests {
         let dir = crate::test_support::scratch("bot-avatar-material-absent");
         let st = Arc::new(crate::test_support::state(&dir));
 
-        put(&st, "cody", json!({ "definition": definition(), "color": "#A97EFE" }))
+        let _ = put(&st, "cody", json!({ "definition": definition(), "color": "#A97EFE" }))
             .await
             .expect("stored");
         // Absent, not defaulted into the document: nothing already saved is rewritten, and every
@@ -572,7 +572,7 @@ mod tests {
         assert!(get(&st).await["faces"]["cody"].get("material").is_none());
 
         // An explicit null is the same thing: solid, and not a value in the document.
-        put(&st, "cody", json!({ "material": null })).await.expect("null clears");
+        let _ = put(&st, "cody", json!({ "material": null })).await.expect("null clears");
         assert!(get(&st).await["faces"]["cody"].get("material").is_none());
     }
 
@@ -606,7 +606,7 @@ mod tests {
         let st = Arc::new(crate::test_support::state(&dir));
 
         for material in crate::bot_avatar::MATERIALS {
-            put(&st, "cody", json!({ "definition": definition(), "material": material }))
+            let _ = put(&st, "cody", json!({ "definition": definition(), "material": material }))
                 .await
                 .unwrap_or_else(|(status, body)| {
                     panic!("{material} is not storable: {status} {}", body.0)
@@ -620,12 +620,12 @@ mod tests {
         let dir = crate::test_support::scratch("bot-avatar-material-clear");
         let st = Arc::new(crate::test_support::state(&dir));
 
-        put(&st, "cody", json!({ "definition": definition(), "material": "glass" }))
+        let _ = put(&st, "cody", json!({ "definition": definition(), "material": "glass" }))
             .await
             .expect("stored");
         assert_eq!(get(&st).await["faces"]["cody"]["material"], json!("glass"));
 
-        put(&st, "cody", json!({ "definition": null }))
+        let _ = put(&st, "cody", json!({ "definition": null }))
             .await
             .expect("cleared");
         // A material describes how to paint a definition; with the definition gone it is a setting

@@ -295,30 +295,21 @@ fn open_stream_from(port: u16, bot: &str, token: &str, last_event_id: Option<&st
     rx
 }
 
-fn next_event(rx: &Receiver<Sse>, name: &str) -> Sse {
-    let deadline = Duration::from_secs(30);
-    loop {
-        match rx.recv_timeout(deadline) {
-            Ok(event) => {
-                if event.0 == name {
-                    return event;
-                }
-                // Other events are skipped, but never silently: the sequence test below asserts
-                // the order through a separate drain.
-            }
-            Err(RecvTimeoutError::Timeout) => panic!("no {name} event within {deadline:?}"),
-            Err(RecvTimeoutError::Disconnected) => panic!("the SSE stream closed before {name}"),
-        }
-    }
-}
 
-/// Every event between now and `until` (inclusive), in arrival order.
+/// Every **frame** between now and `until` (inclusive), in arrival order.
+///
+/// Comments are skipped: an SSE comment is liveness, not an event, and a stream opens with one (so
+/// a client's dial has a byte to finish on). `an_idle_stream_carries_a_heartbeat_comment` reads the
+/// receiver directly, because that is the test whose subject *is* the comment.
 fn drain_until(rx: &Receiver<Sse>, until: &str) -> Vec<(String, Value)> {
     let mut seen = Vec::new();
     let deadline = Duration::from_secs(45);
     loop {
         match rx.recv_timeout(deadline) {
             Ok(Sse(name, value)) => {
+                if name == ":comment" {
+                    continue;
+                }
                 seen.push((name.clone(), value.clone()));
                 if name == until {
                     return seen;
@@ -1265,6 +1256,12 @@ fn a_prewarm_opens_the_session_and_the_first_send_pays_nothing_for_it() {
     assert_eq!(status, 200, "an idempotent call is not an error: {again}");
     assert_eq!(again["status"], "already_warm", "{again}");
     assert_eq!(again["alreadyWarm"], true, "{again}");
+    // …and it names the session that is already open. A repeat that answers an empty `session`
+    // cannot be told from a fresh one, in a log or by a client.
+    assert_eq!(
+        again["session"], warmed["session"],
+        "the repeat answers the session the first call opened: {again}"
+    );
 
     let spawned = log_lines(&home, "duned prewarm ")
         .into_iter()
@@ -1292,6 +1289,42 @@ fn a_prewarm_opens_the_session_and_the_first_send_pays_nothing_for_it() {
     ] {
         assert_eq!(field(&turns[0], key), want, "{}", turns[0]);
     }
+}
+
+/// Two pre-warm calls that arrive together open **one** session: the second waits on the bot's own
+/// slot, finds the pool already holding a child and answers the session the first one opened.
+///
+/// This is what keeps a storm of opens (every tap, every return to the foreground, a reconnect)
+/// from being a process per call, and it is the half a client can rely on: the answer names the
+/// session, so "did that open anything?" is a field, not a guess from timing.
+#[test]
+fn two_prewarms_that_arrive_together_open_one_session() {
+    let (server, home) = serve("prewarm-slot", "turn");
+    write_binding(&home, "aria", r#"{"harness":"opencode"}"#);
+    let addr = server.addr;
+    let one = server.token.clone();
+    let two = server.token.clone();
+    let first = std::thread::spawn(move || prewarm(addr, &one, "aria"));
+    let second = std::thread::spawn(move || prewarm(addr, &two, "aria"));
+    let (status_a, a) = first.join().expect("the first caller");
+    let (status_b, b) = second.join().expect("the second caller");
+    assert_eq!(status_a, 200, "{a}");
+    assert_eq!(status_b, 200, "{b}");
+
+    // Whichever won the race opened it; the other is a no-op that names the same session.
+    let statuses = [a["status"].as_str().unwrap_or_default(), b["status"].as_str().unwrap_or_default()];
+    assert_eq!(statuses.iter().filter(|s| **s == "warmed").count(), 1, "{a} / {b}");
+    assert_eq!(statuses.iter().filter(|s| **s == "already_warm").count(), 1, "{a} / {b}");
+    let session_a = a["session"].as_str().unwrap_or_default();
+    let session_b = b["session"].as_str().unwrap_or_default();
+    assert!(!session_a.is_empty() && !session_b.is_empty(), "{a} / {b}");
+    assert_eq!(session_a, session_b, "one session, named twice: {a} / {b}");
+
+    let spawned = log_lines(&home, "duned prewarm ")
+        .into_iter()
+        .filter(|line| line.contains("warm=warmed"))
+        .count();
+    assert_eq!(spawned, 1, "two callers, one child: {:?}", log_lines(&home, "duned prewarm "));
 }
 
 /// A pre-warm must never queue behind a turn: the route refuses (409) while the bot is answering,

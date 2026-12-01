@@ -126,9 +126,12 @@ class TheRouteIsOnTheDaemonsOwnSurface(unittest.TestCase):
 
     def test_it_is_idempotent_and_one_per_window(self) -> None:
         code = read(PREWARM_RS).split("#[cfg(test)]", 1)[0]
-        # Already warm: answered without spawning, and the parked entry is left for the turn.
-        self.assertTrue("pool.peek(&bound.bot_id, bound.driver.id)" in code,
-                        "a second call cannot tell it is already warm")
+        # Already warm: answered without spawning, the parked entry is left for the turn, and the
+        # answer names the session that is already open (`peek` alone cannot say which one it is).
+        self.assertTrue("pool.parked_session(&bound.bot_id, bound.driver.id)" in code,
+                        "a second call cannot tell it is already warm, or which session it is")
+        self.assertTrue("report.session = session" in code,
+                        "`already_warm` answers with no session, which reads like a fresh one")
         self.assertTrue("Outcome::AlreadyWarm" in code)
         # A repeat inside the pool's own window spawns nothing either.
         self.assertTrue("within_window(&bound.bot_id, pool.idle())" in code,

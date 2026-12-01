@@ -667,7 +667,7 @@ mod tests {
         let dir = scratch("bot-skills-create-perms");
         let st = state_on(&dir);
         binding_for(&st.home, "aria", r#"{"harness":"claude-code"}"#);
-        create(
+        let _ = create(
             State(Arc::clone(&st)),
             auth(),
             Path("aria".to_string()),

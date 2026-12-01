@@ -202,13 +202,19 @@ pub async fn warm(bound: &BoundBot, conversation: &str) -> Result<PrewarmReport,
     let _held = slot.lock().await;
 
     // Re-checked under the lock: the caller that held it before us may have filled the pool.
-    if pool.peek(&bound.bot_id, bound.driver.id) {
+    // The answer names the session that is *already open*, not just the fact of one: a repeat call
+    // is a no-op, and a no-op that reports an empty session reads like a fresh one to the client.
+    if let Some(session) = pool.parked_session(&bound.bot_id, bound.driver.id) {
         report.outcome = Outcome::AlreadyWarm;
+        report.session = session;
         report.total = started.elapsed();
         return Ok(report);
     }
     if gate().within_window(&bound.bot_id, pool.idle()) {
         report.outcome = Outcome::RecentlyWarmed;
+        report.session = pool
+            .parked_session(&bound.bot_id, bound.driver.id)
+            .unwrap_or_default();
         report.total = started.elapsed();
         return Ok(report);
     }
