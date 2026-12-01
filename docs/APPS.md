@@ -302,7 +302,7 @@ any bot the host serves, and keep the engine's RPCs for a bot the engine holds:
 | Archive | `POST /v1/bots/{bot}/conversation/archive` | The panel's and the drawer's *Archive conversation*. The host refuses an empty conversation with `409 empty_conversation` and a sentence, which is what the composer shows. |
 | Previous conversations | `GET /v1/bots/{bot}/conversation/archived` | A read-only list: name, message count, first/last said, when it was archived. There is no route that pages an archived conversation, so the row opens its **record** and says where the words are rather than drawing an empty chat. |
 | Compact | `POST /v1/bots/{bot}/conversation/compress` | `/compact`, the panel row, the drawer row, the palette command. Every row stays; the summary replaces the *context* the next turn is injected with, so the transcript does not change and the context gauge is cleared. |
-| Steer | `POST /v1/bots/{bot}/messages/{turn}/steer` | A second send while a turn is running offers **Send as correction**. `202` means the turn queued it and wrote the row — the app re-reads and the correction appears at the point it was sent. `501 steer_unsupported` is the host's sentence, shown as-is, with the text back in the composer. |
+| Steer | `POST /v1/bots/{bot}/messages/{turn}/steer` | **Sending while a turn runs is a correction, not a choice**: the composer calls this route itself on a driver whose table says it steers (`GET /v1/providers` → `session_steer`), and `202` means the turn queued it and wrote the row — the app re-reads and the correction appears at the point it was sent. A driver that cannot steer (or one that answers `501 steer_unsupported` anyway) gets the fallback bar instead: **Cancel and send** — cancel the turn, then send — or **Send after**, with the host's `501` sentence naming the driver. |
 | Instructions | `GET`+`PUT` `/v1/bots/{bot}/instructions` | The **Soul and persona** pane, for a bot the host serves: the persona (`binding.json`'s own field, so a save is read on the next turn) as one field and the `soul` document as the other. No toggles — there is no index to turn an entry off in; a document is text the bot follows. The `memory` and `user` documents of the same route are the **Memory** pane's. |
 | Skills | `GET`+`POST` `/v1/bots/{bot}/skills`, `PATCH` `/v1/bots/{bot}/skills/{name}` | The **Skills** sheet, and the only thing on it: one row per folder in the bot's own `harness/.claude/skills`, with the line its `SKILL.md` says about itself. A switch sets one aside without deleting it (`SKILL.md` → `SKILL.md.disabled`, the harness's own rule), and **Add skill** writes a new one. |
 | MCP servers | `GET`+`POST` `/v1/bots/{bot}/mcp-servers`, `PATCH`+`DELETE` `/v1/bots/{bot}/mcp-servers/{name}` | The **MCP** sheet: the servers the bot's next session is given, a switch for each, **Add server**, and a delete. `env`/`header` values go in and never come back — see *Adding a skill and an MCP server* below. |
@@ -316,12 +316,13 @@ the next turn reads), and the **soul** is `GET`/`PUT` `/v1/bots/{bot}/instructio
 turn's context. Both are `HostRoute` capabilities (`botSoul`, `botMemory`), so a host with no engine
 never reaches `profiles.configure`, and a refusal reaches the sheet verbatim.
 
-**Steering is the one verb the app does not decide for the host.** ACP has no steering notification,
+**Steering is the composer's default, not a question it asks.** ACP has no steering notification,
 so whether a driver queues a second `session/prompt` is a property of the CLI rather than of the
-protocol. The app therefore always calls the route and shows the answer: a driver that gains
-steering needs no app change, and a driver that has not been observed queueing one answers `501`
-with a sentence naming itself. That is the one honest refusal left in the shape — not a control the
-app pre-empts.
+protocol; the host's table (`GET /v1/providers` → `session_steer`) is what the app reads. A message
+sent while a turn is running therefore goes in as a correction with no choice drawn: the app calls
+the route and shows the answer. Only a driver the table says cannot steer — or one that answers
+`501` anyway, the table can be wrong about a CLI — gets the fallback bar, **Cancel and send** or
+**Send after**, and the host's sentence naming itself.
 
 ## One table for every route
 

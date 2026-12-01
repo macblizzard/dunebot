@@ -161,29 +161,22 @@ struct MacComposerBar: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            // A message typed into a turn that is still running. Which offer is honest is the
-            // host's answer: `GET /v1/harness/providers` reports each driver's `session_steer`. A
-            // driver that queues a second prompt gets **Send as correction**; every other driver
-            // gets **Cancel and send**, which cancels the turn and sends — a control that always
-            // works. Nobody is offered a correction the host would answer `501`.
+            // A message sent into a turn that is still running is a **correction**, and on a driver
+            // that takes one it goes in without a choice being drawn — `send()` calls the steer
+            // route itself. This bar is only the fallback: the driver's table says it cannot take a
+            // mid-turn correction (or answered `501` anyway), so the words are held here and the
+            // owner gets the one control that always works — cancel the turn and send — beside
+            // **Send after**, which puts them back untouched.
             if let offer = model.steerOffer {
                 HStack(spacing: 8) {
-                    Image(systemName: offer.steerable ? "arrow.uturn.backward.circle" : "stop.circle")
+                    Image(systemName: "stop.circle")
                         .font(.system(size: 11, weight: .medium))
-                    Text(offer.steerable
-                         ? "This turn is still running — send this as a correction?"
-                         : "This bot's driver cannot take a mid-turn correction — cancel the turn and send?")
+                    Text("This bot's driver cannot take a mid-turn correction — cancel the turn and send?")
                         .font(TypeScale.font(TypeScale.caption))
                         .lineLimit(2)
                     Spacer(minLength: 6)
-                    if offer.steerable {
-                        TextButton("Send as correction", tone: Tokens.accentText) {
-                            Task { await model.confirmSteer() }
-                        }
-                    } else {
-                        TextButton("Cancel and send", tone: Tokens.accentText) {
-                            Task { await model.confirmCancelAndSend() }
-                        }
+                    TextButton("Cancel and send", tone: Tokens.accentText) {
+                        Task { await model.confirmCancelAndSend() }
                     }
                     TextButton("Send after", tone: Tokens.textSecondary) {
                         model.declineSteer()

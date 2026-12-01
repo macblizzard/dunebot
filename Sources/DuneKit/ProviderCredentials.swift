@@ -228,9 +228,10 @@ public struct ProviderDriver: Sendable, Equatable, Identifiable {
     /// a config file this build cannot write; the row says so rather than offering a form.
     public let supported: Bool
     /// Whether this driver queues a second prompt mid-turn (`Capabilities::session_steer` on the
-    /// host). The composer offers **Send as correction** only when this is true, and offers
-    /// **Cancel and send** — which works everywhere — when it is false. An older host does not send
-    /// the field; absent reads as `false`, the safe answer.
+    /// host). A message sent while a turn runs is a **correction** and goes in without a choice on a
+    /// driver where this is true; a driver where it is false gets the fallback bar — **Cancel and
+    /// send**, which works everywhere, or **Send after**. An older host does not send the field;
+    /// absent reads as `false`, so the fallback is what is offered.
     public let canSteer: Bool
     /// Where the file lives on the host. Not a secret; the operator's next question. For a driver
     /// with no credential file this is the first path it *does* read (`omp`: its `models.yml`).

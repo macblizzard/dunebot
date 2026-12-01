@@ -103,11 +103,11 @@ can grep for `| MISSING`.
 | --- | --- | --- | --- | --- |
 | Open a bot's transcript | `Apps/DuneMac/Workspace/MacBotPanel.swift`, `Apps/DuneMobile/Views/ConversationScreen.swift` | bridge HTTP | `GET /v1/bots/{profile}/messages` | host |
 | Watch a turn stream in | `Sources/DuneKit/BotEventsClient.swift` — the event stream | bridge HTTP (SSE) | `GET /v1/bots/{profile}/events` | host |
-| Is a turn running, and which one | `Apps/DuneMac/Conversation/MacComposerBar.swift`, `Apps/DuneMobile/Views/ConversationScreen.swift` — Stop, Send as correction | bridge HTTP | `GET /v1/bots/{profile}/turn` | host |
+| Is a turn running, and which one | `Apps/DuneMac/Conversation/MacComposerBar.swift`, `Apps/DuneMobile/Views/ConversationScreen.swift` — Stop, the steer fallback bar | bridge HTTP | `GET /v1/bots/{profile}/turn` | host |
 | Open the bot's harness before the owner types | `Sources/DuneAppKit/AppModel.swift` (`prewarmSelectedConversation`) | bridge HTTP | `POST /v1/bots/{profile}/prewarm` | host |
 | Send a message | `Sources/DuneUI/Composer.swift`, `Apps/DuneMac/Conversation/MacComposerBar.swift`, `Apps/DuneMobile/Views/ConversationScreen.swift` — Send | bridge HTTP | `POST /v1/bots/{profile}/messages` | host |
 | Stop a running turn | both composers — Stop | bridge HTTP | `POST /v1/bots/{profile}/messages/{turn_id}/cancel` | host |
-| Send as correction (steer the live turn) | both composers — the correction offer | bridge HTTP | `POST /v1/bots/{profile}/messages/{turn_id}/steer` | host |
+| Send as correction (steer the live turn) | both composers — `send()` calls the route itself when the driver steers | bridge HTTP | `POST /v1/bots/{profile}/messages/{turn_id}/steer` | host |
 | Answer an approval or an owner question | `Apps/DuneMac/Conversation/ApprovalRequestView.swift`, `Apps/DuneMac/Views/MacClarifyCard.swift`, `Apps/DuneMobile/Views/MobileApproval.swift` | bridge HTTP | `POST /v1/bots/{profile}/messages/{turn_id}/answer` | host |
 | Attach a file or picture to a turn | `Apps/DuneMac/Conversation/MacAttachmentMenu.swift`, `Apps/DuneMobile/Views/AttachmentMenu.swift` | bridge HTTP | `POST /v1/bots/{profile}/attachments` | host |
 | Edit and resend, delete a message | `Apps/DuneMac/Conversation/MessageContextMenu.swift`, `Apps/DuneMobile/Views/ConversationScreen.swift` — Edit, Delete | bridge HTTP → engine | `POST /v1/messages/delete`, `POST /v1/messages/truncate` | engineOnly — both routes ask the engine's live registry first and answer `503 engine_unavailable` without one |

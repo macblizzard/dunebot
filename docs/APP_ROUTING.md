@@ -99,7 +99,8 @@ once per host. From that moment:
 * the Mac's *Compact conversation*, *Rename conversation…*, *Archive conversation* and *Previous
   conversations…* rows and palette commands are drawn, and *Reset conversation…* is enabled;
 * the phone's drawer draws *Reset chat*, *Name this conversation*, *Archive conversation* and
-  *Previous conversations*, and its *Send as correction* offer appears whenever a turn is running;
+  *Previous conversations*, and a send into a running turn goes in as a correction (the fallback
+  offer — *Cancel and send* / *Send after* — appears only for a driver that cannot steer);
 * the Skills sheet is the host's own list — `/v1/bots/{bot}/skills`, the folders its harness loads —
   instead of an engine index it cannot reach, and the documents are edited where they live: the
   persona and `soul` in the Soul pane, `memory` and `user` in the Memory pane
