@@ -416,39 +416,59 @@ pub fn registry_document(dir: &FsPath) -> Option<Value> {
 }
 
 /// How long a parsed registry is reused. Every request that names a model — the model sheet, the
-/// usage route (twice a conversation open), the web page's own render — asks for the same windows,
-/// and the document behind them is megabytes of models.dev JSON that changes when the driver pulls a
-/// new catalogue, not between two requests. Thirty seconds is short enough that a fresh login or an
-/// updated registry is picked up while the owner is still in the sheet, and long enough that a page
-/// render does not parse it twice.
+/// usage route, the web page's own render — asks for the same document, and it is megabytes of
+/// models.dev JSON (or a `kv` row of the same size in the driver's database) that changes when the
+/// driver pulls a new catalogue, not between two requests. Thirty seconds keeps a fresh login or an
+/// updated registry visible while the owner is still in the sheet.
+///
+/// The boot warm fills this, which is the rest of the cold-start fix: parsing the driver's registry
+/// the first time on this host took ~4 s (models.dev, 329 providers), and that was the first picker
+/// open. Now the warm pays it, off the request path.
 const REGISTRY_TTL: Duration = Duration::from_secs(30);
 
-/// The parsed windows, per driver directory, with the moment they were read.
-fn registry_cache() -> &'static std::sync::Mutex<std::collections::HashMap<PathBuf, (Instant, std::collections::HashMap<String, u64>)>> {
+/// One driver's registry, parsed once, with the windows derived from it.
+struct CachedRegistry {
+    read_at: Instant,
+    document: Arc<Value>,
+    windows: Arc<std::collections::HashMap<String, u64>>,
+}
+
+fn registry_cache() -> &'static std::sync::Mutex<std::collections::HashMap<PathBuf, Arc<CachedRegistry>>> {
     static CACHE: std::sync::OnceLock<
-        std::sync::Mutex<std::collections::HashMap<PathBuf, (Instant, std::collections::HashMap<String, u64>)>>,
+        std::sync::Mutex<std::collections::HashMap<PathBuf, Arc<CachedRegistry>>>,
     > = std::sync::OnceLock::new();
     CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
-/// The windows a registry document states, keyed `provider/model` and by bare model name, cached
-/// per directory for [`REGISTRY_TTL`]. A miss — no document at all — is not cached: a driver that is
-/// installed a moment later must not be shadowed by a remembered absence.
-fn contexts_cached(dir: &FsPath) -> std::collections::HashMap<String, u64> {
+/// The driver's registry document, parsed, with its windows — from the cache when it is fresh.
+///
+/// A miss (no document at all) is **not** cached: a driver installed a moment later must not be
+/// shadowed by a remembered absence.
+fn registry_cached(dir: &FsPath) -> Option<Arc<CachedRegistry>> {
     if let Ok(cache) = registry_cache().lock() {
-        if let Some((read_at, windows)) = cache.get(dir) {
-            if read_at.elapsed() < REGISTRY_TTL {
-                return windows.clone();
+        if let Some(entry) = cache.get(dir) {
+            if entry.read_at.elapsed() < REGISTRY_TTL {
+                return Some(Arc::clone(entry));
             }
         }
     }
-    let windows = registry_document(dir).map(|document| contexts_from(&document)).unwrap_or_default();
-    if !windows.is_empty() {
-        if let Ok(mut cache) = registry_cache().lock() {
-            cache.insert(dir.to_path_buf(), (Instant::now(), windows.clone()));
-        }
+    let document = registry_document(dir)?;
+    let entry = Arc::new(CachedRegistry {
+        read_at: Instant::now(),
+        windows: Arc::new(contexts_from(&document)),
+        document: Arc::new(document),
+    });
+    if let Ok(mut cache) = registry_cache().lock() {
+        cache.insert(dir.to_path_buf(), Arc::clone(&entry));
     }
-    windows
+    Some(entry)
+}
+
+/// The windows a registry states for one driver directory.
+fn contexts_cached(dir: &FsPath) -> std::collections::HashMap<String, u64> {
+    registry_cached(dir)
+        .map(|entry| (*entry.windows).clone())
+        .unwrap_or_default()
 }
 
 /// The windows a registry document states, keyed `provider/model` and by bare model name.
@@ -827,11 +847,11 @@ pub fn catalogue_for(dune_home: &FsPath, driver: &str, pin: Option<&str>) -> Cat
     // once per option: the list may come from the CLI or the config even when the registry is
     // absent, so the two reads are deliberately independent. The parse is shared (see
     // `contexts_cached`): a page render asks for it twice.
-    let registry = registry_document(&dir);
-    let contexts = match registry.as_ref() {
-        Some(document) => contexts_from(document),
-        None => std::collections::HashMap::new(),
-    };
+    let registry = registry_cached(&dir);
+    let contexts = registry
+        .as_ref()
+        .map(|entry| (*entry.windows).clone())
+        .unwrap_or_default();
     let credentialed = credentialed_providers(dune_home, driver);
     let config_default = std::fs::read_to_string(dir.join(".config/opencode/opencode.json"))
         .ok()
@@ -841,7 +861,7 @@ pub fn catalogue_for(dune_home: &FsPath, driver: &str, pin: Option<&str>) -> Cat
 
     // 1. The driver's own cached model registry — the richest, and the one that changes when the
     //    owner signs a provider in.
-    if let Some(document) = registry.as_ref() {
+    if let Some(document) = registry.as_ref().map(|entry| entry.document.as_ref()) {
         let mut models = declared_models(document);
         models.sort_by(|a, b| a.provider.cmp(&b.provider).then_with(|| a.model.cmp(&b.model)));
         models.dedup();
