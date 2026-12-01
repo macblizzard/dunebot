@@ -130,11 +130,20 @@ public final class UpdateChecker: ObservableObject {
     /// that is always the app feed; the release asset and the Mac document are fallbacks, and the
     /// check says in its log which one answered.
     static var feedURLs: [URL] {
+        // **The Mac reads `mac.json` first.** `altstore.json` is the phone's document: it names the
+        // `.ipa`, so a Mac that read it first offered an update and then opened a `.ipa` — a file
+        // macOS cannot install — instead of the `.dmg` beside it. Both documents are written by one
+        // publish from one measurement, so the Mac is not losing a build by preferring its own; it
+        // is reading the one whose `url` is a disk image.
+        #if os(macOS)
+        let ordered = [Self.fallbackSourceURL, Self.sourceURL, Self.releaseSourceURL]
+        #else
+        let ordered = [Self.sourceURL, Self.releaseSourceURL, Self.fallbackSourceURL]
+        #endif
         // Same document twice is one attempt, not two: the list is read in order and the first
         // answer wins, so a duplicate would only cost a round trip.
         var seen: [URL] = []
-        for url in [Self.sourceURL, Self.releaseSourceURL, Self.fallbackSourceURL].compactMap({ $0 })
-        where !seen.contains(url) {
+        for url in ordered.compactMap({ $0 }) where !seen.contains(url) {
             seen.append(url)
         }
         return seen

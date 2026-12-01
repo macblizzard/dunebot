@@ -55,12 +55,14 @@ class TheCheckerIsSharedAndReadsTheFeed(unittest.TestCase):
         self.assertIn("https://github.com/macblizzard/dunebot-releases/releases/latest/download/altstore.json", self.source)
         self.assertIn("https://github.com/macblizzard/dunebot-releases/releases/latest/download/mac.json", self.source)
         self.assertNotIn("github.com/macblizzard/dunebot/releases/", self.source)
-        # The ordered list is what the read walks, and it starts with the Pages document.
-        feeds = self.source.split("static var feedURLs: [URL] {", 1)[1].split("}", 1)[0]
-        order = [feeds.index(name) for name in
+        # The ordered list is what the read walks. It is per platform now: a phone starts with the
+        # document that names its `.ipa`, a Mac with the one that names the `.dmg`.
+        feeds = self.source.split("static var feedURLs: [URL] {", 1)[1]
+        phone = feeds.split("#else", 1)[1].split("#endif", 1)[0]
+        order = [phone.index(name) for name in
                  ("Self.sourceURL", "Self.releaseSourceURL", "Self.fallbackSourceURL")]
         self.assertEqual(order, sorted(order),
-                         "the Pages app feed answers first; the release asset and mac.json fall back")
+                         "the Pages app feed answers first on a phone; the release asset and mac.json fall back")
 
     def test_both_published_shapes_are_understood(self):
         # altstore.json is a document of documents; mac.json is a single object. A parser that only

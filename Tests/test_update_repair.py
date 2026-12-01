@@ -74,10 +74,13 @@ class TheFeedOrderPutsThePagesDocumentFirst(unittest.TestCase):
                          "the Pages site was never published")
 
     def test_the_check_reads_pages_first_then_the_release_then_the_mac_document(self) -> None:
-        order = [self.feeds.index(name) for name in
+        # On a phone. The Mac reverses the last two so it is handed a `.dmg`, never the `.ipa` its
+        # own document would offer — see `Tests/test_mac_reads_the_dmg_feed.py`.
+        phone = self.feeds.split("#else", 1)[1].split("#endif", 1)[0]
+        order = [phone.index(name) for name in
                  ("Self.sourceURL", "Self.releaseSourceURL", "Self.fallbackSourceURL")]
         self.assertEqual(order, sorted(order),
-                         "the Pages app feed answers first; the others are fallbacks")
+                         "the Pages app feed answers first on a phone; the others are fallbacks")
         self.assertIn("for url in Self.feedURLs", self.checker,
                       "the read walks the ordered list, not two hand-picked URLs")
 
