@@ -655,7 +655,9 @@ fn a_fill_needs_a_selector_or_a_role_and_quotes_the_selector() {
     let quoted = focus_js(Some("#a[data-x=\"y\"]"), None).expect("a selector");
     assert!(quoted.contains("\"#a[data-x=\\\"y\\\"]\""), "the selector must be a JSON string: {quoted}");
     let role = focus_js(None, Some("password")).expect("a role");
-    assert!(role.contains("input[type=\\\"password\\\"]"), "{role}");
+    // The role becomes a plain selector inside the JS: `input[type="password"]`, quoted once, as
+    // the JS string is single-quoted.
+    assert!(role.contains("input[type=\"password\"]"), "{role}");
     let error = focus_js(None, Some("nickname")).expect_err("not a role");
     assert!(error.contains("username, password, otp"), "{error}");
     assert!(focus_js(None, None).is_err());

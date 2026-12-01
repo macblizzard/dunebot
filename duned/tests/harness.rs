@@ -379,7 +379,8 @@ fn probe_reports_capabilities_and_fails_loudly() {
     assert_eq!(report[0]["agent"]["name"], "fake-acp");
 
     // An unknown driver is a non-zero exit with the table named — never a silent fallback.
-    let out = duned(&home, &path, &["harness", "probe", "codex"]);
+    // `codex` is a real driver now, so the unknown one has to be a name nothing claims.
+    let out = duned(&home, &path, &["harness", "probe", "aider-acp"]);
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
     assert_eq!(out.status.code(), Some(1), "{stderr}");
     assert!(stderr.contains("not in the driver table"), "{stderr}");

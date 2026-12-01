@@ -480,6 +480,21 @@ pub fn start(display: u16, home: &Path, profile: &str) -> Result<Session, String
         }
     }
 
+    // And the wallpaper once more, after the icons are up. pcmanfm clears the root when it takes
+    // over the desktop, so a picture set before it started is gone; measured: corner (0,0,0) with
+    // this call missing, (33,22,48) with it.
+    if let Some(wallpaper) = lookup("xwallpaper") {
+        std::thread::sleep(Duration::from_millis(700));
+        let _ = spawn(
+            &wallpaper,
+            &["--zoom".to_string(), prepared.wallpaper.display().to_string()],
+            display,
+            &dir,
+            "wallpaper-login",
+            &log,
+        );
+    }
+
     Ok(Session { pids, dir })
 }
 
