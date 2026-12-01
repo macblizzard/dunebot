@@ -66,6 +66,58 @@ pub enum HomeStrategy {
     InheritHome,
 }
 
+/// How a driver's ACP surface is reached.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Acp {
+    /// The CLI itself speaks ACP over stdio (`opencode acp`, `omp acp`).
+    Native,
+    /// A separate adapter speaks ACP and starts the CLI behind it. Codex has no ACP of its own:
+    /// `codex-acp` starts the Codex App Server and translates ACP to it over stdio.
+    Adapter { program: &'static str },
+}
+
+/// How an owner signs a driver in — what the Providers panel offers for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Login {
+    /// The CLI's own browser/device login (`codex login`), which writes `auth_file`. `args` is the
+    /// command that starts it; `--device-auth` is the headless form, which prints a URL and a code
+    /// instead of opening a browser.
+    ChatGpt { args: &'static [&'static str] },
+    /// A list of providers, each signed in with one API key written to `auth_file`.
+    ProviderPicker,
+    /// No route writes this driver's login: it is a hand-edited config file, and the panel only
+    /// shows where it is. Kept as a kind so the panel's shape is uniform, not because a driver uses
+    /// it today.
+    #[allow(dead_code)]
+    ConfigFile,
+}
+
+impl Login {
+    /// The `setup.kind` string the panel switches on.
+    pub fn kind(&self) -> &'static str {
+        match self {
+            Login::ChatGpt { .. } => "chatgpt",
+            Login::ProviderPicker => "provider-picker",
+            Login::ConfigFile => "config-file",
+        }
+    }
+
+    /// The command that starts this login, when it is a child process (`codex login --device-auth`).
+    pub fn argv(&self) -> &'static [&'static str] {
+        match self {
+            Login::ChatGpt { args } => args,
+            _ => &[],
+        }
+    }
+}
+
+/// One entry of a picker: a provider id the CLI knows, and the label a panel shows for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Picker {
+    pub id: &'static str,
+    pub label: &'static str,
+}
+
 /// Where a driver reads its model selection from, when it reads one from a file at all.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ModelConfig {
@@ -74,6 +126,19 @@ pub enum ModelConfig {
     /// No file-based model selection: the binding's `model` is recorded for `bot_state` and the
     /// driver's own default applies.
     None,
+}
+
+/// Where a driver can accept an API key that this host writes for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KeySink {
+    /// A JSON object of `provider → {type, key}` at `auth_file` — opencode's own `auth.json`.
+    AuthJson,
+    /// The CLI's own importer, `omp auth import -`: it parses the JSON on stdin and encrypts it into
+    /// its store. The host never writes omp's database itself.
+    CliImport,
+    /// Codex's `auth.json` with `OPENAI_API_KEY` in it — the file `codex login --with-api-key`
+    /// writes, and the one Codex reads in API-key mode.
+    CodexAuth,
 }
 
 /// One harness. All fields are `'static` so the table is a `const` and lookup is a scan of a slice.
@@ -85,14 +150,29 @@ pub struct Driver {
     /// The executable. Resolved through `PATH` by the OS, deliberately: a full path would bake this
     /// host's install location into the table.
     pub program: &'static str,
-    /// Arguments that put the CLI into ACP mode over stdio.
+    /// Arguments that put the CLI into ACP mode over stdio. Empty when an adapter speaks ACP for it.
     pub args: &'static [&'static str],
+    /// How the ACP surface is reached: the CLI itself, or an adapter process.
+    pub acp: Acp,
     /// Extra environment. `{home}` is replaced with the bot's harness directory.
     pub env: &'static [(&'static str, &'static str)],
     pub default_model: Option<&'static str>,
     pub capabilities: Capabilities,
     pub home: HomeStrategy,
     pub model_config: ModelConfig,
+    /// Where the CLI keeps its configuration, relative to the home its environment gives it
+    /// (`.codex`, `.config/opencode`). Documentation for the panel and the docs; the CLI is what
+    /// actually reads it.
+    pub config_dir: &'static str,
+    /// The folder this CLI reads **per-bot** skills from, relative to that home. `opencode` reads
+    /// `~/.claude/skills` (among others), `omp` and Codex read `~/.agents/skills`; the bot's own
+    /// skill is written there by `bot_skills`, so a skill the panel shows is a skill the harness
+    /// loads.
+    pub skills_dir: Option<&'static str>,
+    /// How the owner signs this driver in.
+    pub login: Login,
+    /// The providers a [`Login::ProviderPicker`] offers, in the order the panel lists them.
+    pub picker: &'static [Picker],
     /// Where the CLI reads the provider login it was given, **relative to the home its environment
     /// gives it** (`{home}/.local/share/opencode/auth.json` is `.local/share/opencode/auth.json`).
     ///
@@ -104,10 +184,46 @@ pub struct Driver {
     /// Why the flags above are what they are. Printed by `probe --json` next to the negotiated
     /// capabilities so the two can be compared without reading this file.
     pub notes: &'static str,
+    /// How this host may write an API key for the driver (see [`KeySink`]).
+    pub key_sink: KeySink,
 }
 
-/// The whole table. Order is the order `duned harness probe` lists candidates in.
-pub const DRIVERS: &[Driver] = &[OPENCODE, OMP];
+/// The whole table. Order is the order `duned harness probe` lists candidates in, and the order the
+/// Providers panel draws: OpenCode, `omp`, Codex.
+pub const DRIVERS: &[Driver] = &[OPENCODE, OMP, CODEX];
+
+/// The providers OpenCode's own `auth.json` is keyed by. Kept short on purpose: the panel offers the
+/// ones an owner is likely to hold, and a key for any other slug is still accepted by the write
+/// route (the CLI is the authority on what it can use).
+const OPENCODE_PICKER: &[Picker] = &[
+    Picker { id: "opencode-go", label: "OpenCode Go" },
+    Picker { id: "anthropic", label: "Anthropic" },
+    Picker { id: "openai", label: "OpenAI" },
+    Picker { id: "google", label: "Google" },
+    Picker { id: "openrouter", label: "OpenRouter" },
+    Picker { id: "deepseek", label: "DeepSeek" },
+    Picker { id: "xai", label: "xAI" },
+    Picker { id: "groq", label: "Groq" },
+    Picker { id: "mistral", label: "Mistral" },
+];
+
+/// The provider ids `omp auth import` accepts (its registry ids, the same words it reads from
+/// `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, … in its environment list).
+const OMP_PICKER: &[Picker] = &[
+    Picker { id: "anthropic", label: "Anthropic" },
+    Picker { id: "openai", label: "OpenAI" },
+    Picker { id: "openai-codex", label: "OpenAI (ChatGPT plan)" },
+    Picker { id: "google", label: "Google" },
+    Picker { id: "xai", label: "xAI" },
+    Picker { id: "groq", label: "Groq" },
+    Picker { id: "openrouter", label: "OpenRouter" },
+    Picker { id: "mistral", label: "Mistral" },
+    Picker { id: "zai", label: "z.ai" },
+    Picker { id: "opencode", label: "OpenCode Zen" },
+];
+
+/// Codex is signed in with a ChatGPT account; an API key is the fallback, and it is one provider.
+const CODEX_PICKER: &[Picker] = &[Picker { id: "openai", label: "OpenAI" }];
 
 /// OpenCode (`opencode acp`). The first harness, and the one the slice is written against.
 ///
@@ -119,6 +235,7 @@ pub const OPENCODE: Driver = Driver {
     display_name: "OpenCode",
     program: "opencode",
     args: &["acp"],
+    acp: Acp::Native,
     env: &[
         ("XDG_CONFIG_HOME", "{home}/.config"),
         ("XDG_DATA_HOME", "{home}/.local/share"),
@@ -141,9 +258,16 @@ pub const OPENCODE: Driver = Driver {
     },
     home: HomeStrategy::IsolatedHome,
     model_config: ModelConfig::JsonFile { path: "{home}/.config/opencode/opencode.json", key: "model" },
+    config_dir: ".config/opencode",
+    // opencode reads `~/.claude/skills` as one of its user roots, which is where the host has always
+    // written a bot's skills — keeping it means an existing bot's skills stay loaded.
+    skills_dir: Some(".claude/skills"),
+    login: Login::ProviderPicker,
+    picker: OPENCODE_PICKER,
     // The file `opencode` writes for `opencode auth login`, under XDG_DATA_HOME (which the per-bot
     // home redirects). One host-level copy is linked into every bot's home by `credentials::link`.
     auth_file: Some(".local/share/opencode/auth.json"),
+    key_sink: KeySink::AuthJson,
     notes: "ACP v1 core (prompt/update/cancel/mcpServers). loadSession, image and audio blocks have \
             not been observed; the persona is prepended to the prompt because sessionCapabilities\
             .systemPrompt postdates this CLI.",
@@ -159,10 +283,14 @@ pub const OMP: Driver = Driver {
     display_name: "omp",
     program: "omp",
     args: &["acp"],
+    acp: Acp::Native,
     env: &[
         ("XDG_CONFIG_HOME", "{home}/.config"),
         ("XDG_DATA_HOME", "{home}/.local/share"),
         ("XDG_CACHE_HOME", "{home}/.cache"),
+        // omp's own agent directory (config, credential store, sessions) — the variable its bundle
+        // reads, `PI_CODING_AGENT_DIR`.
+        ("PI_CODING_AGENT_DIR", "{home}/.omp/agent"),
     ],
     default_model: None,
     capabilities: Capabilities {
@@ -180,10 +308,73 @@ pub const OMP: Driver = Driver {
     },
     home: HomeStrategy::IsolatedHome,
     model_config: ModelConfig::None,
-    // No on-disk credential file has been observed for this CLI; its login is its own business.
-    auth_file: None,
+    config_dir: ".omp",
+    // omp loads user skills from `~/.agents/skills` (and the legacy `~/.omp/agent/skills`).
+    skills_dir: Some(".agents/skills"),
+    login: Login::ProviderPicker,
+    picker: OMP_PICKER,
+    // omp keeps its logins in `~/.omp/agent/agent.db`, a store encrypted with its own master key —
+    // not a JSON file. One host-level store is linked into every bot's home so one login serves
+    // every bot, and `harness::login` writes it through `omp auth import`, never by hand.
+    auth_file: Some(".omp/agent/agent.db"),
+    key_sink: KeySink::CliImport,
     notes: "ACP v1 core only. Permission flow unobserved, so the gateway does not rely on one; \
             model selection is left to the CLI's own profile.",
+};
+
+/// Codex (`codex-acp` → Codex App Server).
+///
+/// Codex has no ACP of its own. `codex-acp` is the adapter the product ships: it starts the Codex
+/// App Server and speaks ACP over stdio to us, so the ACP program in this entry is the adapter, not
+/// the CLI. Both are installed together from the pinned npm packages baked into
+/// `deploy/docker/Dockerfile.full`; `codex --version` is what answers "is it installed", because the
+/// adapter is useless without the CLI behind it.
+///
+/// Per-bot isolation: `HOME` and `CODEX_HOME` both point inside the bot's harness directory, so its
+/// `config.toml` (and anything else under `~/.codex`) is its own. The one login is the host-level
+/// `harness/codex/.codex/auth.json`, linked into each bot's home — the same rule as the other two.
+pub const CODEX: Driver = Driver {
+    id: "codex",
+    display_name: "Codex",
+    program: "codex",
+    // The adapter takes no arguments: it is an ACP stdio server and reads its own defaults.
+    args: &[],
+    acp: Acp::Adapter { program: "codex-acp" },
+    env: &[
+        ("CODEX_HOME", "{home}/.codex"),
+        // A browser that opens on the server is a browser nobody sees; the adapter advertises the
+        // account's API key instead of a login flow it cannot finish.
+        ("NO_BROWSER", "1"),
+    ],
+    default_model: None,
+    capabilities: Capabilities {
+        prompt_text: true,
+        session_updates: true,
+        session_cancel: true,
+        session_steer: false,
+        // codex-acp forwards Codex's approval prompts as ACP permission requests.
+        permission_requests: true,
+        session_load: false,
+        // The adapter forwards image prompt blocks; text is the only kind the gateway sends today.
+        images: false,
+        audio: false,
+        embedded_context: false,
+        session_mcp_servers: true,
+        system_prompt: false,
+    },
+    home: HomeStrategy::IsolatedHome,
+    model_config: ModelConfig::None,
+    config_dir: ".codex",
+    // Codex reads user skills from `~/.agents/skills` (and the legacy `~/.codex/skills`); it does
+    // not read `.claude/skills`.
+    skills_dir: Some(".agents/skills"),
+    login: Login::ChatGpt { args: &["login", "--device-auth"] },
+    picker: CODEX_PICKER,
+    auth_file: Some(".codex/auth.json"),
+    key_sink: KeySink::CodexAuth,
+    notes: "ACP through the `codex-acp` adapter (Codex App Server behind it). Text prompts, streaming \
+            updates, cancel, permission requests and mcpServers; image blocks are forwarded by the \
+            adapter but unused here, and no systemPrompt capability is assumed.",
 };
 
 /// Look a driver up by id. A linear scan of a handful of entries costs nothing and keeps the table a
@@ -198,9 +389,63 @@ pub fn ids() -> Vec<&'static str> {
 }
 
 impl Driver {
-    /// `program` plus `args`, ready for `AcpClient::spawn`.
+    /// The program that actually speaks ACP: the CLI itself, or the adapter that fronts it.
+    pub fn acp_program(&self) -> &'static str {
+        match self.acp {
+            Acp::Native => self.program,
+            Acp::Adapter { program } => program,
+        }
+    }
+
+    /// `prog` plus `args`, ready for `AcpClient::spawn` — the adapter when there is one.
     pub fn spawn_argv(&self) -> (String, Vec<String>) {
-        (self.program.to_string(), self.args.iter().map(|a| a.to_string()).collect())
+        (
+            self.acp_program().to_string(),
+            self.args.iter().map(|a| a.to_string()).collect(),
+        )
+    }
+
+    /// The word the panel and the docs use for how this driver is reached.
+    pub fn transport(&self) -> &'static str {
+        match self.acp {
+            Acp::Native => "acp",
+            Acp::Adapter { .. } => "acp-adapter",
+        }
+    }
+
+    /// `codex --version` is the install question for every driver; the adapter alone is not enough
+    /// for Codex, because it starts the CLI behind it.
+    pub fn version_argv(&self) -> (String, Vec<String>) {
+        (self.program.to_string(), vec!["--version".to_string()])
+    }
+
+    /// Whether the ACP program this entry needs is on `PATH`.
+    pub fn acp_installed(&self, path_env: Option<&std::ffi::OsStr>) -> bool {
+        crate::bot_admin::program_installed(self.acp_program(), path_env)
+    }
+
+    /// The install this host is missing to run the driver, when it is one: the adapter for Codex,
+    /// nothing for a native ACP CLI. One sentence, because it is shown to the owner as it is.
+    pub fn missing_acp_install(&self) -> Option<String> {
+        match self.acp {
+            Acp::Native => None,
+            Acp::Adapter { program } => Some(format!(
+                "{} runs through `{program}`, which is not installed — install \
+                 `@agentclientprotocol/codex-acp` (it is baked into the full image) and try again",
+                self.display_name
+            )),
+        }
+    }
+
+    /// The CLI's configuration directory, inside a bot's home.
+    pub fn config_path(&self, home: &Path) -> PathBuf {
+        home.join(self.config_dir)
+    }
+
+    /// The folder this CLI reads per-bot skills from, inside a bot's home — `None` for a driver with
+    /// no skills folder.
+    pub fn skills_path(&self, home: &Path) -> Option<PathBuf> {
+        self.skills_dir.map(|rel| home.join(rel))
     }
 
     /// The environment for one bot: its isolated home plus this driver's own XDG/other variables,
@@ -307,6 +552,43 @@ pub fn validate(driver: &Driver) -> Result<(), String> {
             ));
         }
     }
+    for (what, rel) in [("config", Some(driver.config_dir)), ("skills", driver.skills_dir)] {
+        let Some(rel) = rel else { continue };
+        let path = std::path::Path::new(rel);
+        if rel.is_empty() || path.is_absolute() || rel.contains("..") {
+            return Err(format!(
+                "driver `{id}` {what} directory `{rel}` must be a relative path inside {{home}}"
+            ));
+        }
+    }
+    // A key-written login needs somewhere to write it, and a picker with no provider offers an owner
+    // an empty list. Both are entry mistakes, caught here rather than in a 502 mid-turn.
+    if driver.key_sink != KeySink::AuthJson && driver.auth_file.is_none() {
+        return Err(format!(
+            "driver `{id}` writes keys through the CLI but names no credential file to report"
+        ));
+    }
+    if driver.login == Login::ProviderPicker && driver.picker.is_empty() {
+        return Err(format!("driver `{id}` offers a provider picker with no providers"));
+    }
+    let mut seen_providers: Vec<&str> = Vec::new();
+    for entry in driver.picker {
+        if entry.id.is_empty()
+            || !entry
+                .id
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+        {
+            return Err(format!("driver `{id}` picker provider `{}` is not a slug", entry.id));
+        }
+        if seen_providers.contains(&entry.id) {
+            return Err(format!("driver `{id}` lists picker provider `{}` twice", entry.id));
+        }
+        if entry.label.trim().is_empty() {
+            return Err(format!("driver `{id}` picker provider `{}` has no label", entry.id));
+        }
+        seen_providers.push(entry.id);
+    }
     // A turn cannot be run at all without these two: text in, updates out. Rejecting the entry here
     // is the difference between "the table is documentation" and "the table is checked".
     if !driver.capabilities.prompt_text {
@@ -335,7 +617,7 @@ mod tests {
             assert!(!seen.contains(&driver.id), "duplicate driver id `{}`", driver.id);
             seen.push(driver.id);
         }
-        assert_eq!(ids(), vec!["opencode", "omp"]);
+        assert_eq!(ids(), vec!["opencode", "omp", "codex"]);
     }
 
     #[test]
@@ -359,8 +641,55 @@ mod tests {
     }
 
     #[test]
+    fn codex_is_codex_acp_over_the_adapter_and_reads_its_own_folder() {
+        let driver = find("codex").expect("codex entry");
+        // The CLI is `codex`; the ACP program is the adapter, which starts the App Server behind it.
+        assert_eq!(driver.program, "codex");
+        assert_eq!(driver.acp_program(), "codex-acp");
+        assert_eq!(driver.spawn_argv(), ("codex-acp".to_string(), Vec::new()));
+        assert_eq!(driver.transport(), "acp-adapter");
+        assert_eq!(driver.version_argv(), ("codex".to_string(), vec!["--version".to_string()]));
+        // Config and the one login both live under the bot's own `~/.codex`, and per-bot skills are
+        // in `~/.agents/skills` — the folder Codex reads, not `.claude/skills`.
+        assert_eq!(driver.config_dir, ".codex");
+        assert_eq!(driver.auth_file, Some(".codex/auth.json"));
+        assert_eq!(driver.skills_dir, Some(".agents/skills"));
+        assert_eq!(driver.login.kind(), "chatgpt");
+        // `codex login --device-auth` is the headless path; the env gives the CLI a home to write.
+        let env = driver.home_env(Path::new("/bots/ada/harness"));
+        assert!(env.contains(&("CODEX_HOME".to_string(), "/bots/ada/harness/.codex".to_string())));
+        assert_eq!(
+            driver.config_path(Path::new("/bots/ada/harness")),
+            PathBuf::from("/bots/ada/harness/.codex")
+        );
+        assert_eq!(
+            driver.skills_path(Path::new("/bots/ada/harness")),
+            Some(PathBuf::from("/bots/ada/harness/.agents/skills"))
+        );
+        assert_eq!(
+            driver.auth_file_path(Path::new("/bots/ada/harness")),
+            Some(PathBuf::from("/bots/ada/harness/.codex/auth.json"))
+        );
+    }
+
+    #[test]
+    fn the_three_harnesses_are_opencode_omp_and_codex_in_that_order() {
+        assert_eq!(ids(), vec!["opencode", "omp", "codex"]);
+        let transports: Vec<&str> = DRIVERS.iter().map(|d| d.transport()).collect();
+        assert_eq!(transports, vec!["acp", "acp", "acp-adapter"]);
+        let kinds: Vec<&str> = DRIVERS.iter().map(|d| d.login.kind()).collect();
+        assert_eq!(kinds, vec!["provider-picker", "provider-picker", "chatgpt"]);
+        // Every one of them has a folder for a bot's own skills, and a login file it reads.
+        for driver in DRIVERS {
+            assert!(driver.skills_dir.is_some(), "{} has no skills folder", driver.id);
+            assert!(driver.auth_file.is_some(), "{} names no credential file", driver.id);
+        }
+    }
+
+    #[test]
     fn an_unknown_id_is_none_not_a_fallback_driver() {
-        assert!(find("codex").is_none());
+        assert!(find("aider-acp").is_none());
+        assert_eq!(find("codex").map(|d| d.id), Some("codex"));
         assert_eq!(find("opencode").map(|d| d.id), Some("opencode"));
     }
 
@@ -374,6 +703,7 @@ mod tests {
             display_name: "Aider (ACP)",
             program: "aider-acp",
             args: &["--acp"],
+            acp: Acp::Native,
             env: &[("XDG_CONFIG_HOME", "{home}/.config")],
             default_model: Some("provider/model"),
             capabilities: Capabilities {
@@ -391,7 +721,12 @@ mod tests {
             },
             home: HomeStrategy::IsolatedHome,
             model_config: ModelConfig::JsonFile { path: "{home}/.config/aider/settings.json", key: "model" },
+            config_dir: ".config/aider",
+            skills_dir: Some(".claude/skills"),
+            login: Login::ProviderPicker,
+            picker: &[Picker { id: "anthropic", label: "Anthropic" }],
             auth_file: Some(".local/share/aider/auth.json"),
+            key_sink: KeySink::AuthJson,
             notes: "hypothetical entry, used to prove the table is data",
         };
         validate(&AIDER).expect("a well-formed entry needs no other change");

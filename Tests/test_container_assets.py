@@ -141,10 +141,23 @@ class FullImage(unittest.TestCase):
         self.assertIn("HEALTHCHECK", self.runtime)
         self.assertIn("tini", self.runtime, "tini is what reaps the harness child as PID 1")
 
-    def test_it_carries_no_python_and_no_node(self) -> None:
+    def test_the_runtime_carries_no_python_and_no_package_manager(self) -> None:
+        """Node is in the full image for one reason, and npm still never reaches the runtime.
+
+        `codex` and `codex-acp` are npm packages, so the full image copies the Node binary and the
+        two global packages out of a build stage. Everything that *installs* stays in that stage:
+        the runtime has no npm, no pip and no Python, and the slim image has no Node at all.
+        """
         code = instructions(FULLFILE)
-        for needle in ["python3", "python-slim", "pip install", "npm ", "npm@", "nodejs"]:
-            self.assertFalse(needle in code, f"the full image must not involve {needle!r}")
+        self.assertIn("FROM node:22-alpine AS codex", code)
+        self.assertIn("--from=codex", code)
+        # The runtime stage is everything after the *plain* alpine base (the `harness` and `codex`
+        # stages also start from alpine, and they are where installing is allowed).
+        runtime = code.split("FROM alpine:3.22\n", 1)[1]
+        for needle in ["python3", "python-slim", "pip install", "npm install", "npm@", "nodejs",
+                       "apk add --no-cache npm"]:
+            self.assertFalse(needle in runtime,
+                             f"the runtime stage must not involve {needle!r}")
 
 
 class Compose(unittest.TestCase):

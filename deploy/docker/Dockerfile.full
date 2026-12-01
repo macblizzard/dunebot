@@ -14,6 +14,11 @@
 #   (`opencode-linux-…-musl.tar.gz`), because a glibc-linked binary cannot run in a musl/alpine
 #   image. It is the official single binary: it embeds its own runtime, and no `node` is installed in
 #   this image — `command -v node` finds nothing.
+# * **`codex` and `codex-acp`, pinned.** Codex has no ACP of its own; `codex-acp` is the adapter that
+#   starts the Codex App Server and speaks ACP over stdio, and both are published as npm packages.
+#   Node is installed here **only** for those two, as a copied-in binary plus the two global
+#   packages — no npm, no package manager at runtime. The adapter is pinned to the version whose
+#   `@openai/codex` dependency matches the Codex PIN below, so the pair is upgraded together.
 # * **`bash`, `git`, `ca-certificates`.** A coding harness without a shell or a VCS cannot do the work
 #   it is spawned for; these are the smallest set that makes the bash tool and repo access real.
 # * **`tini` as PID 1.** With a harness child in the picture, reaping and signal forwarding are worth
@@ -21,7 +26,8 @@
 # * The runtime base is `alpine` — it must match the musl harness binary and it provides the shell the
 #   slim image deliberately does not have. Measured sizes are in `deploy/docker/README.md`.
 #
-# Still absent, on purpose: Python, Node, npm, pip, a compiler, a package manager at runtime.
+# Still absent, on purpose: Python, pip, a compiler, and npm itself. Node exists as a runtime for the
+# two Codex packages and for nothing else; `Dockerfile` (the slim image) still has no Node at all.
 
 ARG RUST_IMAGE=rust:1-alpine
 
@@ -87,6 +93,25 @@ RUN set -eu; \
     /harness/bin/opencode --version
 
 # --------------------------------------------------------------------------------------------------
+# Codex and its ACP adapter: npm packages, pinned as a pair, installed in a stage that keeps npm out
+# of the runtime.
+# --------------------------------------------------------------------------------------------------
+FROM node:22-alpine AS codex
+
+# `codex-acp` is the ACP adapter; it starts the Codex App Server and translates ACP to it. Its own
+# `@openai/codex` dependency is pinned in its package.json, and the PIN below is the version that
+# dependency names — an adapter and a CLI from different releases are not a supported pair. The npm
+# registry serves integrity hashes for both tarballs, so the install is verified by npm itself.
+ARG CODEX_VERSION=0.172.0
+ARG CODEX_ACP_VERSION=2.12.1
+
+RUN npm install -g --no-audit --no-fund \
+      "@openai/codex@${CODEX_VERSION}" \
+      "@agentclientprotocol/codex-acp@${CODEX_ACP_VERSION}" \
+ && codex --version \
+ && codex-acp --version
+
+# --------------------------------------------------------------------------------------------------
 # Runtime: alpine (musl, like the harness), tini as PID 1, non-root, one volume.
 # --------------------------------------------------------------------------------------------------
 FROM alpine:3.22
@@ -94,9 +119,11 @@ FROM alpine:3.22
 ARG TARGETARCH
 ARG DUNED_VERSION=0.11.2
 ARG OPENCODE_VERSION=2.4.3
+ARG CODEX_VERSION=0.172.0
+ARG CODEX_ACP_VERSION=2.12.1
 
 LABEL org.opencontainers.image.title="duned + opencode" \
-      org.opencontainers.image.description="Dunebot host service plus the opencode ACP harness: one container that can run a bot end to end. Rust daemon, single-binary harness, no Python, no Node." \
+      org.opencontainers.image.description="Dunebot host service plus three ACP harnesses (opencode, omp, codex-acp): one container that can run a bot end to end. Rust daemon, no Python, no package manager." \
       org.opencontainers.image.source="https://github.com/macblizzard/dunebot" \
       org.opencontainers.image.url="https://github.com/macblizzard/dunebot" \
       org.opencontainers.image.documentation="https://github.com/macblizzard/dunebot/blob/main/deploy/docker/README.md" \
@@ -104,7 +131,9 @@ LABEL org.opencontainers.image.title="duned + opencode" \
       org.opencontainers.image.version="${DUNED_VERSION}" \
       org.opencontainers.image.base.name="docker.io/library/alpine:3.22" \
       com.dunebot.arch="${TARGETARCH}" \
-      com.dunebot.harness.opencode="${OPENCODE_VERSION}"
+      com.dunebot.harness.opencode="${OPENCODE_VERSION}" \
+      com.dunebot.harness.codex="${CODEX_VERSION}" \
+      com.dunebot.harness.codex-acp="${CODEX_ACP_VERSION}"
 
 # libstdc++ is the harness's one shared dependency (see the harness stage); bash is what its shell
 # tool runs; git is what an agent asked about a repository needs; tini is PID 1.
@@ -123,6 +152,13 @@ RUN apk add --no-cache tini bash git ca-certificates libstdc++ \
 COPY --from=build /out/duned /usr/local/bin/duned
 COPY --from=build --chown=65532:65532 /out/data /data
 COPY --from=harness /harness/bin/opencode /usr/local/bin/opencode
+# Node and its two global packages, copied in whole: no npm, no package manager, no build tools. The
+# `codex`/`codex-acp` shims in /usr/local/bin are symlinks into /usr/local/lib/node_modules, which is
+# why the directory copy and the two bin links must land together.
+COPY --from=codex /usr/local/bin/node /usr/local/bin/node
+COPY --from=codex /usr/local/lib/node_modules /usr/local/lib/node_modules
+COPY --from=codex /usr/local/bin/codex /usr/local/bin/codex
+COPY --from=codex /usr/local/bin/codex-acp /usr/local/bin/codex-acp
 
 ENV DUNE_HOME=/data \
     DUNED_HOME=/data \

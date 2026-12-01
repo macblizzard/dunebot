@@ -93,6 +93,10 @@ impl Drop for Server {
 /// are two different facts; both are waited on).
 fn serve(tag: &str) -> Server {
     let home = scratch(tag);
+    // Signed in, so the login gate is not what this suite is testing.
+    let auth = home.join("harness/opencode/auth.json");
+    std::fs::create_dir_all(auth.parent().expect("harness dir")).expect("harness dir");
+    std::fs::write(&auth, r#"{"opencode-go":{"type":"api","key":"sk-test-login"}}"#).expect("auth");
     let shim = home.join("shim");
     std::fs::create_dir_all(home.join("engine")).expect("engine home");
     let port = free_port();

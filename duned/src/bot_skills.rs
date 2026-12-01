@@ -130,11 +130,20 @@ fn bad(status: StatusCode, msg: impl Into<String>) -> Fail {
     (status, Json(json!({ "detail": msg.into() })))
 }
 
-/// The bot's own skills directory — its harness `HOME`'s `.claude/skills`.
+/// The bot's own skills directory — the folder its harness actually reads.
+///
+/// Each driver names that folder in the table: opencode reads `~/.claude/skills` (where the host has
+/// always written a bot's skills), `omp` and Codex read `~/.agents/skills`. A bot whose binding names
+/// a driver the table does not know keeps the old `.claude/skills` default, so such a bot's skills
+/// are neither lost nor moved.
 fn skills_dir(home: &FsPath, bot: &str) -> PathBuf {
-    binding::harness_home(home, bot)
-        .join(".claude")
-        .join("skills")
+    let base = binding::harness_home(home, bot);
+    if let Ok(bound) = binding::load(home, bot) {
+        if let Some(path) = bound.driver.skills_path(&base) {
+            return path;
+        }
+    }
+    base.join(".claude").join("skills")
 }
 
 /// A bot with no binding is not this route's to serve: its skills live in the engine's profile, and

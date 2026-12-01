@@ -202,8 +202,9 @@ class TheStoreCarriesTheConversation(unittest.TestCase):
 class SteerIsHonestAboutWhatAcpCanDo(unittest.TestCase):
     def test_the_capability_exists_and_no_driver_claims_it_unobserved(self):
         self.assertIn("pub session_steer: bool", DRIVERS)
-        # Both shipped drivers: unobserved, so `false` — and the route answers 501, never a silent drop.
-        self.assertEqual(DRIVERS.count("session_steer: false"), 3, "two drivers and the table test")
+        # All three shipped drivers: unobserved, so `false` — and the route answers 501, never a
+        # silent drop. (Three entries plus the table's own extensibility literal.)
+        self.assertEqual(DRIVERS.count("session_steer: false"), 4, "three drivers and the table test")
 
     def test_the_route_says_501_with_a_sentence(self):
         body = handler_body(TURNS, "steer_turn")

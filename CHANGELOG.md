@@ -9,6 +9,36 @@ from the repository's history and the published release pages.
 
 ## [Unreleased]
 
+- **Three harnesses, and each has a real login the app can drive.** `duned/src/harness/drivers.rs`
+  now holds OpenCode, `omp` **and Codex**, and one route — `GET /v1/providers` — answers all three with
+  the same shape: `id`, `label`, `installed`, `version`, `transport` (`acp` or `acp-adapter`) and
+  `login:{state, account, setup:{kind, url, code, instructions, providers?}}`, in table order. The
+  engine's provider catalogue that used to live at that path is unchanged and still served, at
+  `GET /v1/engine/providers`.
+- **Codex runs through `codex-acp`, and the panel signs it in.** Codex has no ACP of its own, so the
+  entry's ACP program is the `codex-acp` adapter (the CLI is still `codex`, which is what
+  `codex --version` answers for install state); a host without the adapter refuses a turn in one
+  sentence naming the install. `POST /v1/providers/codex/login` starts `codex login --device-auth`,
+  reads its output as it appears, and answers **202 with the link and the one-time code**;
+  `GET /v1/providers/codex/login/{id}` polls `harness/codex/auth.json` and flips to `ready` with the
+  account that file names. A build that offers only the localhost-callback flow is answered with the
+  link alone and an instruction that says no code is needed (never an invented one); a flow that
+  prints neither is refused with one sentence that offers the API-key path, and a flow nobody approves
+  stops being `pending` after fifteen minutes instead of waiting for ever. `cancel` kills the child.
+- **One key per provider, written where each CLI reads it.** `PUT|DELETE
+  /v1/providers/{id}/providers/{provider}`: opencode's key lands in `harness/opencode/auth.json`
+  (0600), `omp`'s is handed to `omp auth import -` (its own encrypted `agent.db`), and Codex accepts an
+  API key in the same `auth.json` it uses for ChatGPT. The answer carries `provider` and a `mask`,
+  never a value. `GET /v1/providers/{id}/models` answers each driver's own catalogue — opencode's
+  `models --standalone`, Codex's `debug models --bundled` (parsed as `provider/model`), `omp`'s config.
+- **A bot can be bound to a harness that is installed but not signed in**, and its first turn is
+  refused with one sentence naming the missing login (`409 harness_not_signed_in`) instead of a CLI's
+  own stderr. Per-bot skills follow the driver the bot runs: `opencode` keeps `~/.claude/skills`, `omp`
+  and Codex get `~/.agents/skills`, the folder they actually read.
+- **The full image bakes Codex and its adapter, pinned as a pair** (`@openai/codex@0.172.0`,
+  `@agentclientprotocol/codex-acp@2.12.1`, the version whose Codex dependency matches). Node enters
+  that image only as their runtime; the slim image still has no Node at all.
+
 - **Skills, MCP and Library: Done works again, and each row has a switch.** On 0.1.715 the Done
   button did nothing on exactly those three sheets. The cause was `duneSwipeToDismiss()`: its swipe
   affordance was a transparent 44 pt band laid over the top of the sheet with a

@@ -201,8 +201,16 @@ pub fn driver_dir(dune_home: &Path, driver_id: &str) -> PathBuf {
 
 /// `$DUNE_HOME/harness/<driver>/auth.json` — **the** credential file for that driver, in the shape
 /// the CLI reads. The one and only copy on the host.
+///
+/// A driver whose login is a CLI-owned store names its store file instead (`omp` keeps
+/// `agent.db` there and reads it through `PI_CODING_AGENT_DIR`), so the one file per driver is still
+/// one path, and [`link`] can point every bot at it.
 pub fn credentials_path(dune_home: &Path, driver_id: &str) -> PathBuf {
-    driver_dir(dune_home, driver_id).join(AUTH_FILE)
+    let name = match drivers::find(driver_id).map(|d| d.key_sink) {
+        Some(drivers::KeySink::CliImport) => "agent.db",
+        _ => AUTH_FILE,
+    };
+    driver_dir(dune_home, driver_id).join(name)
 }
 
 fn meta_path(dune_home: &Path, driver_id: &str) -> PathBuf {
@@ -226,6 +234,11 @@ pub fn driver(id: &str) -> Result<&'static Driver, CredentialError> {
 }
 
 /// A driver with a credential file the daemon knows how to write, or a 422 saying it has none.
+///
+/// A driver whose login is a CLI-owned store (`omp`'s encrypted `agent.db`, Codex's `auth.json`
+/// shape) is refused here: this writer produces opencode's `{provider:{type,key}}` document, and
+/// writing that into another CLI's store would either be ignored or corrupt it. Those write through
+/// `harness::login`, which uses the CLI's own importer.
 fn writable_driver(id: &str) -> Result<&'static Driver, CredentialError> {
     let driver = driver(id)?;
     if driver.auth_file.is_none() {
@@ -235,6 +248,16 @@ fn writable_driver(id: &str) -> Result<&'static Driver, CredentialError> {
                 "`{}` does not read a credential file this host knows about, so there is nowhere to \
                  put a login; configure it with its own CLI",
                 driver.id
+            ),
+        ));
+    }
+    if driver.key_sink != drivers::KeySink::AuthJson {
+        return Err(CredentialError::unprocessable(
+            "use_provider_route",
+            format!(
+                "`{}` keeps its login in its own store, so a key for it is written through \
+                 `PUT /v1/providers/{}/providers/{{provider}}` rather than here",
+                driver.id, driver.id
             ),
         ));
     }
@@ -423,7 +446,7 @@ fn read_meta(dune_home: &Path, driver_id: &str) -> Map<String, Value> {
 pub fn list(dune_home: &Path, path_env: Option<&std::ffi::OsStr>) -> Result<Vec<DriverView>, CredentialError> {
     let mut out = Vec::new();
     for driver in drivers::DRIVERS {
-        let supported = driver.auth_file.is_some();
+        let supported = driver.key_sink == drivers::KeySink::AuthJson;
         let providers = if supported { read(dune_home, driver.id)? } else { Vec::new() };
         out.push(DriverView {
             driver: driver.id.to_string(),
@@ -1016,12 +1039,12 @@ mod tests {
     #[test]
     fn an_unknown_driver_is_a_422_that_lists_the_ones_that_exist() {
         let home = scratch("driver");
-        let error = set(&home, "codex", "anthropic", "sk-ant-0123456789ab", None, false)
+        let error = set(&home, "ghost", "anthropic", "sk-ant-0123456789ab", None, false)
             .expect_err("no such driver");
         assert_eq!(error.status, 422);
         assert_eq!(error.code, "unknown_driver");
         assert!(error.message.contains("opencode"));
-        assert!(!credentials_path(&home, "codex").exists());
+        assert!(!credentials_path(&home, "ghost").exists());
         std::fs::remove_dir_all(&home).ok();
     }
 
@@ -1147,12 +1170,15 @@ mod tests {
     }
 
     #[test]
-    fn a_driver_with_no_credential_file_is_refused_by_name() {
+    fn a_driver_with_no_credential_file_points_at_the_provider_route() {
+        // `omp` keeps its key in its own encrypted store, so this route must point at the provider
+        // route instead of pretending there is an auth file to write.
         let home = scratch("omp");
         let error = set(&home, "omp", "anthropic", "sk-ant-0123456789ab", None, false)
-            .expect_err("omp has no file");
+            .expect_err("omp has no auth.json");
         assert_eq!(error.status, 422);
-        assert_eq!(error.code, "no_credential_file");
+        assert_eq!(error.code, "use_provider_route");
+        assert!(!error.message.is_empty());
         std::fs::remove_dir_all(&home).ok();
     }
 
