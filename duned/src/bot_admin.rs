@@ -1007,13 +1007,16 @@ mod tests {
 
     async fn save_default_soul(dir: &FsPath, text: &str) {
         let st = Arc::new(crate::test_support::state(dir));
-        crate::bridge_routes::put_defaults_soul(
+        let saved = crate::bridge_routes::put_defaults_soul(
             State(st),
             auth(),
             Json(json!({ "text": text })),
         )
         .await
         .expect("the default soul is saved");
+        // The route's own answer, so a save that quietly dropped the text fails here rather than
+        // in a create two steps later.
+        assert_eq!(saved.0["soul"]["text"], text);
     }
 
     /// The one file a bot's soul is, at the path the instructions route reads: `soul.md` beside the

@@ -108,12 +108,22 @@ class ANewBotStartsFromTheSavedDefaultSoul(unittest.TestCase):
                       "and writes it as the new bot's own soul document")
 
     def test_the_seed_is_the_same_document_the_route_writes(self) -> None:
-        # One path, one writer: the seed goes through `document_path`, not a second file
-        # convention that the Soul pane and the next turn would never read.
+        # One path, one writer: the seed goes through `document_path` and the same `write_document`
+        # the route wraps, not a second file convention the Soul pane would never read.
         self.assertIn('pub const SOUL: &str = "soul"', self.INSTRUCTIONS)
-        self.assertIn("write_atomic(&document_path(home, bot, SOUL), text)", self.INSTRUCTIONS)
+        self.assertIn("write_document(&document_path(home, bot, SOUL), text)", self.INSTRUCTIONS)
+        self.assertIn("fn write_atomic(path: &FsPath, text: &str) -> Result<(), Fail>", self.INSTRUCTIONS)
+        self.assertIn("write_document(path, text).map_err(|refusal| bad(refusal.status, refusal.message))",
+                      self.INSTRUCTIONS)
         # And the route's own ceiling, so a seeded soul cannot be one a save would refuse.
         self.assertIn("if text.len() > MAX_DOCUMENT_BYTES", self.INSTRUCTIONS)
+
+    def test_a_symlinked_soul_is_refused_on_both_writers(self) -> None:
+        # The seed shares the route's protection: a `soul.md` that is a symlink is a `409` on the
+        # route and a refusal on the seed, never a write through the link.
+        self.assertIn("StatusCode::CONFLICT,\n            \"refusing to write through a symlink\",",
+                      self.INSTRUCTIONS)
+        self.assertIn("fn a_seeded_soul_is_not_written_through_a_symlink()", self.INSTRUCTIONS)
 
     def test_an_empty_default_seeds_nothing(self) -> None:
         # A blank file would read as a soul that was written and then emptied; the pane promises

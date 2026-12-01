@@ -199,24 +199,41 @@ fn document_names(home: &FsPath, bot: &str) -> Vec<String> {
     names
 }
 
+/// Why a document write was refused: the status the instructions route answers with, and the sentence.
+///
+/// One refusal type for both writers — the route and a create seeding a soul — so a symlink is
+/// refused with `409` on both paths instead of a status one of them invented.
+struct WriteRefusal {
+    status: StatusCode,
+    message: String,
+}
+
+fn refuse(status: StatusCode, message: impl Into<String>) -> WriteRefusal {
+    WriteRefusal { status, message: message.into() }
+}
+
 /// Write `text` to `path` through a temp file, then rename it into place, mode 0600.
 ///
 /// Same two properties `bot_docs` keeps for a memory: the target only ever holds a complete document, and
-/// a rewrite never widens the mode of a file that is the bot's private instruction. The error is a
-/// plain sentence rather than an HTTP refusal because a create seeds a soul before any request is
-/// answered; the route turns it into its own `500` at the call site.
-fn write_atomic(path: &FsPath, text: &str) -> Result<(), String> {
+/// a rewrite never widens the mode of a file that is the bot's private instruction. The refusal carries
+/// its own status so the route (`write_atomic`) and a create seeding a soul (`seed_soul`) answer the
+/// same way — a symlink is `409` on both, never a write through it.
+fn write_document(path: &FsPath, text: &str) -> Result<(), WriteRefusal> {
     if std::fs::symlink_metadata(path)
         .map(|meta| meta.file_type().is_symlink())
         .unwrap_or(false)
     {
-        return Err("refusing to write through a symlink".to_string());
+        return Err(refuse(
+            StatusCode::CONFLICT,
+            "refusing to write through a symlink",
+        ));
     }
     let parent = path
         .parent()
-        .ok_or_else(|| "no instructions directory".to_string())?;
-    std::fs::create_dir_all(parent)
-        .map_err(|e| format!("could not prepare: {e}"))?;
+        .ok_or_else(|| refuse(StatusCode::INTERNAL_SERVER_ERROR, "no instructions directory"))?;
+    std::fs::create_dir_all(parent).map_err(|e| {
+        refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("could not prepare: {e}"))
+    })?;
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
@@ -228,14 +245,19 @@ fn write_atomic(path: &FsPath, text: &str) -> Result<(), String> {
     ));
     if let Err(e) = std::fs::write(&tmp, text.as_bytes()) {
         let _ = std::fs::remove_file(&tmp);
-        return Err(format!("could not write: {e}"));
+        return Err(refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("could not write: {e}")));
     }
     set_private(&tmp);
     if let Err(e) = std::fs::rename(&tmp, path) {
         let _ = std::fs::remove_file(&tmp);
-        return Err(format!("could not save: {e}"));
+        return Err(refuse(StatusCode::INTERNAL_SERVER_ERROR, format!("could not save: {e}")));
     }
     Ok(())
+}
+
+/// The route's own write: [`write_document`] with its refusal turned into the HTTP answer.
+fn write_atomic(path: &FsPath, text: &str) -> Result<(), Fail> {
+    write_document(path, text).map_err(|refusal| bad(refusal.status, refusal.message))
 }
 
 fn set_private(path: &FsPath) {
@@ -260,7 +282,9 @@ fn set_private(path: &FsPath) {
 /// empty file would read as a soul that was written and then blanked.
 ///
 /// Best-effort at the call site: a bot that exists without a soul can be given one, and a create must
-/// not be undone by a default it could not write.
+/// not be undone by a default it could not write. The refusal is the route's own — a `soul.md` that is
+/// a symlink is refused here exactly as `PUT …/instructions/soul` refuses it, so the create leaves the
+/// bot with no soul rather than following the link or writing an empty file over it.
 pub(crate) fn seed_soul(home: &FsPath, bot: &str, text: &str) -> Result<(), String> {
     if text.trim().is_empty() {
         return Ok(());
@@ -271,7 +295,7 @@ pub(crate) fn seed_soul(home: &FsPath, bot: &str, text: &str) -> Result<(), Stri
             text.len()
         ));
     }
-    write_atomic(&document_path(home, bot, SOUL), text)
+    write_document(&document_path(home, bot, SOUL), text).map_err(|refusal| refusal.message)
 }
 
 /// The documents block a turn is injected with, or `""` when the bot has none.
@@ -442,8 +466,7 @@ pub async fn put_one(
             ),
         ));
     }
-    write_atomic(&document_path(&st.home, &bot, &name), &body.text)
-        .map_err(|why| bad(StatusCode::INTERNAL_SERVER_ERROR, why))?;
+    write_atomic(&document_path(&st.home, &bot, &name), &body.text)?;
     Ok(Json(json!({ "bot": bot, "document": document_value(&st.home, &bot, &name) })))
 }
 
@@ -641,6 +664,30 @@ mod tests {
         .unwrap_err();
         assert_eq!(refused.0, StatusCode::CONFLICT);
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "secret");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The same refusal on the seed path: a create writes a soul through `write_document`, the one
+    /// the route uses, so a `soul.md` left as a symlink is refused there too rather than followed.
+    /// The create keeps its bot (best effort) and the link's target keeps its own bytes.
+    #[cfg(unix)]
+    #[test]
+    fn a_seeded_soul_is_not_written_through_a_symlink() {
+        let dir = scratch("instructions-seed-link");
+        let home = dir.join("home");
+        binding_for(&home, "aria", r#"{"harness":"opencode"}"#);
+        let target = dir.join("outside.md");
+        std::fs::write(&target, "secret").unwrap();
+        std::fs::create_dir_all(documents_dir(&home, "aria")).unwrap();
+        let soul = document_path(&home, "aria", SOUL);
+        std::os::unix::fs::symlink(&target, &soul).unwrap();
+
+        let refused = seed_soul(&home, "aria", "written through").expect_err("a symlink is refused");
+        assert!(refused.contains("symlink"), "{refused}");
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "secret",
+                   "the write must not land outside the bot");
+        assert!(std::fs::symlink_metadata(&soul).expect("the link").file_type().is_symlink(),
+                "the link is neither replaced nor written through");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
