@@ -395,15 +395,23 @@ public struct HostEndpoint: Sendable {
 /// GET  /v1/bots/{bot}/turn                        → {running, turn_id} | 404 (no binding)
 /// POST /v1/bots/{bot}/messages                    → {turn_id, status:"accepted"} | 409 turn_running
 /// POST /v1/bots/{bot}/messages/{turn_id}/answer    → {answered:true} | 409 request_not_waiting
-/// GET    /v1/harness/providers                      → {drivers:[{driver,…,providers:[{provider,mask}]}]}
-/// POST   /v1/harness/{driver}/credentials           → {…,mask,stored,configured,message} | 409 | 422
-/// DELETE /v1/harness/{driver}/credentials/{provider} → {removed,configured:false} | 404
+/// GET    /v1/providers                                   → {drivers:[{id,label,installed,version,
+///                                                            transport,login:{state,account,
+///                                                            setup:{kind,url,code,instructions,
+///                                                            providers:[{id,label,has_key}]}}}]}
+/// POST   /v1/providers/{id}/login                        → 202 {login_id,url,code,instructions}
+/// GET    /v1/providers/{id}/login/{login_id}             → {state,account,detail}
+/// POST   /v1/providers/{id}/login/cancel                 → 202
+/// PUT    /v1/providers/{id}/providers/{provider}         → {provider,mask} | 409 | 422
+/// DELETE /v1/providers/{id}/providers/{provider}         → {cleared:true} | 404
+/// GET    /v1/providers/{id}/models                       → the same catalogue as /v1/models?bot=
 /// ```
 ///
-/// The last three are the **host's** harness login, not a bot's: one credential per driver, shared by
-/// every bot on the host (`docs/HARNESS.md`). They are here because they are the daemon's HTTP
-/// surface and use the same bearer, and because a save screen is the only place a key should be
-/// typed — never a chat message, never a shell.
+/// The harness block is the **host's** login surface, not a bot's: one login per harness, shared by
+/// every bot on the host (`docs/HARNESS.md`). It is here because it is the daemon's HTTP surface and
+/// uses the same bearer, and because a sign-in sheet is the only place a key should be typed — never
+/// a chat message, never a shell. A `chatgpt` flow is polled through the login's status route; a
+/// `provider-picker` flow writes one provider's key and is answered with a mask, never the value.
 ///
 /// No third-party dependency: `URLSession.bytes(for:)` is the stream, and `SSEFrameParser` is the
 /// framing. Cancellation is the task's cancellation — `stop()` cancels the pump, which tears down
@@ -2489,35 +2497,64 @@ extension BotEventsClient {
                              headerKeys: (row["header_keys"] as? [String]) ?? [])
     }
 
-    // MARK: The host's harness logins
+    // MARK: The host's harnesses and their logins
 
-    /// `GET /v1/harness/providers` — one row per driver, with the masks this host holds.
+    /// `GET /v1/providers` — the host's harnesses, one row each (`opencode`, `omp`, `codex`).
     ///
-    /// Host-scoped, with no bot in the path: one credential serves every bot that runs that driver.
+    /// Host-scoped, with no bot in the path: a login is the harness's on this machine, and every bot
+    /// that runs that harness uses the same one.
     public static func providersURL(base: URL) -> URL {
-        base.appendingPathComponent("v1")
-            .appendingPathComponent("harness")
-            .appendingPathComponent("providers")
+        base.appendingPathComponent("v1").appendingPathComponent("providers")
     }
 
-    /// `POST|DELETE /v1/harness/{driver}/credentials[/{provider}]`.
+    /// `POST /v1/providers/{driver}/login` and
+    /// `GET /v1/providers/{driver}/login/{login_id}` — one flow, started then polled.
     ///
-    /// Component by component, so a driver id with anything odd is percent-encoded rather than
-    /// reshaping the path. The host validates both ids whatever is built here — this is not the
-    /// check, the route is.
-    public static func providerCredentialURL(driver: String, provider: String? = nil,
-                                             base: URL) -> URL {
+    /// Component by component, so a driver id is percent-encoded rather than reshaping the path.
+    public static func harnessLoginURL(driver: String, loginID: String? = nil,
+                                       base: URL) -> URL {
         var url = base.appendingPathComponent("v1")
-            .appendingPathComponent("harness")
+            .appendingPathComponent("providers")
             .appendingPathComponent(driver)
-            .appendingPathComponent("credentials")
-        if let provider, !provider.isEmpty {
-            url = url.appendingPathComponent(provider)
+            .appendingPathComponent("login")
+        if let loginID, !loginID.isEmpty {
+            url = url.appendingPathComponent(loginID)
         }
         return url
     }
 
-    /// What this host holds, as masks. No subprocess on the host and no value anywhere.
+    /// `POST /v1/providers/{driver}/login/cancel` — the owner closed the sheet while it waited.
+    public static func harnessLoginCancelURL(driver: String, base: URL) -> URL {
+        harnessLoginURL(driver: driver, loginID: nil, base: base)
+            .appendingPathComponent("cancel")
+    }
+
+    /// `PUT|DELETE /v1/providers/{driver}/providers/{provider}` — one provider's key, written or
+    /// cleared. The key travels in the PUT's body and nowhere else: not in a URL, not in a header,
+    /// not in a log line.
+    public static func harnessProviderURL(driver: String, provider: String,
+                                          base: URL) -> URL {
+        base.appendingPathComponent("v1")
+            .appendingPathComponent("providers")
+            .appendingPathComponent(driver)
+            .appendingPathComponent("providers")
+            .appendingPathComponent(provider)
+    }
+
+    /// `GET /v1/providers/{driver}/models` — what one harness can run, without naming a bot.
+    ///
+    /// The model sheet reads a bot's catalogue through `GET /v1/models?bot=` (the bot's harness is
+    /// the host's fact); this is the same catalogue asked for a harness the app is about to give to a
+    /// bot that does not exist yet.
+    public static func harnessModelsURL(driver: String, base: URL) -> URL {
+        base.appendingPathComponent("v1")
+            .appendingPathComponent("providers")
+            .appendingPathComponent(driver)
+            .appendingPathComponent("models")
+    }
+
+    /// The host's three harnesses, with login state, account and setup. No subprocess on the host
+    /// and no value anywhere.
     public func providerCredentials() async throws -> [ProviderDriver] {
         let endpoint = try await endpoint()
         var request = URLRequest(url: Self.providersURL(base: endpoint.baseURL))
@@ -2539,38 +2576,118 @@ extension BotEventsClient {
         }
     }
 
-    /// `POST /v1/harness/{driver}/credentials` — store one provider's key.
+    /// `POST /v1/providers/{driver}/login` — start that harness's sign-in, `202` with a handle.
     ///
-    /// The key travels in this body and nowhere else: not in a URL, not in a header, not in a log
-    /// line. The host writes it where the CLI reads it and answers with a mask plus what the CLI's own
-    /// check said. The timeout is longer than a read because the host *starts the CLI* to answer
-    /// "accepted or not" before replying.
-    public func setProviderCredential(driver: String, provider: String, key: String,
-                                      label: String? = nil, replace: Bool = false)
-        async throws -> ProviderCredentialReport {
+    /// The answer says where the owner goes and what to type there. Nothing about a credential is in
+    /// it: a `chatgpt` flow finishes on ChatGPT's own site, and the app learns the outcome by asking
+    /// [`harnessLoginStatus`] for it.
+    public func startHarnessLogin(driver: String) async throws -> HarnessLoginTicket {
         let name = driver.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { throw BotEventsError.malformedResponse }
         let endpoint = try await endpoint()
-        var request = URLRequest(url: Self.providerCredentialURL(driver: name, base: endpoint.baseURL))
+        var request = URLRequest(url: Self.harnessLoginURL(driver: name, base: endpoint.baseURL))
         request.httpMethod = "POST"
-        request.timeoutInterval = max(timeout, 45)
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        // Starting `codex login` may launch a CLI and wait for its first frame.
+        request.timeoutInterval = max(timeout, 30)
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        var body: [String: Any] = ["provider": provider, "key": key]
-        if let label, !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            body["label"] = label
-        }
-        if replace { body["replace"] = true }
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Data("{}".utf8)
         let (data, response) = try await perform(request, via: endpoint)
         guard let http = response as? HTTPURLResponse else { throw BotEventsError.notHTTP }
         switch http.statusCode {
         case 200..<300:
             guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-                  let report = ProviderCredentialReport.decode(object)
+                  let ticket = HarnessLoginTicket.decode(object)
             else { throw BotEventsError.malformedResponse }
-            return report
+            return ticket
+        case 404, 405:
+            throw BotEventsError.providersUnavailable
+        default:
+            throw BotEventsError.rejected(status: http.statusCode, detail: Self.detail(from: data))
+        }
+    }
+
+    /// `GET /v1/providers/{driver}/login/{login_id}` — how the flow is going.
+    ///
+    /// Polled while the sheet is open. `state: ready` is the host saying the CLI now holds a login;
+    /// `pending` is "still waiting for the owner"; `none` is a flow that ended without one, and the
+    /// host's `detail` says why when it said anything.
+    public func harnessLoginStatus(driver: String, loginID: String) async throws -> HarnessLoginStatus {
+        let name = driver.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, !loginID.isEmpty else { throw BotEventsError.malformedResponse }
+        let endpoint = try await endpoint()
+        var request = URLRequest(url: Self.harnessLoginURL(driver: name, loginID: loginID,
+                                                           base: endpoint.baseURL))
+        request.httpMethod = "GET"
+        request.timeoutInterval = timeout
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let (data, response) = try await perform(request, via: endpoint)
+        guard let http = response as? HTTPURLResponse else { throw BotEventsError.notHTTP }
+        switch http.statusCode {
+        case 200..<300:
+            guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            else { throw BotEventsError.malformedResponse }
+            return HarnessLoginStatus.decode(object)
+        case 404, 405:
+            throw BotEventsError.providersUnavailable
+        default:
+            throw BotEventsError.rejected(status: http.statusCode, detail: Self.detail(from: data))
+        }
+    }
+
+    /// `POST /v1/providers/{driver}/login/cancel` — stop waiting. A flow that is already gone is not
+    /// an error: another device may have finished it first.
+    public func cancelHarnessLogin(driver: String) async throws {
+        let name = driver.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { throw BotEventsError.malformedResponse }
+        let endpoint = try await endpoint()
+        var request = URLRequest(url: Self.harnessLoginCancelURL(driver: name, base: endpoint.baseURL))
+        request.httpMethod = "POST"
+        request.timeoutInterval = timeout
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Data("{}".utf8)
+        let (data, response) = try await perform(request, via: endpoint)
+        guard let http = response as? HTTPURLResponse else { throw BotEventsError.notHTTP }
+        switch http.statusCode {
+        case 200..<300:
+            return
+        case 404:
+            return
+        case 405:
+            throw BotEventsError.providersUnavailable
+        default:
+            throw BotEventsError.rejected(status: http.statusCode, detail: Self.detail(from: data))
+        }
+    }
+
+    /// `PUT /v1/providers/{driver}/providers/{provider}` — store one provider's key, write-only.
+    ///
+    /// The key is an argument and nothing else. The timeout is longer than a read because the host
+    /// starts the CLI to answer "accepted or not" before replying, and the reply is a mask plus the
+    /// id it stored — never the value.
+    public func setHarnessProviderKey(driver: String, provider: String,
+                                      key: String) async throws -> HarnessProviderWrite {
+        let name = driver.trimmingCharacters(in: .whitespacesAndNewlines)
+        let slug = provider.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, !slug.isEmpty else { throw BotEventsError.malformedResponse }
+        let endpoint = try await endpoint()
+        var request = URLRequest(url: Self.harnessProviderURL(driver: name, provider: slug,
+                                                              base: endpoint.baseURL))
+        request.httpMethod = "PUT"
+        request.timeoutInterval = max(timeout, 45)
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        // The one body the value ever travels in.
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["key": key])
+        let (data, response) = try await perform(request, via: endpoint)
+        guard let http = response as? HTTPURLResponse else { throw BotEventsError.notHTTP }
+        switch http.statusCode {
+        case 200..<300:
+            guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let write = HarnessProviderWrite.decode(object)
+            else { throw BotEventsError.malformedResponse }
+            return write
         case 404, 405:
             throw BotEventsError.providersUnavailable
         default:
@@ -2579,18 +2696,18 @@ extension BotEventsClient {
         }
     }
 
-    /// `DELETE /v1/harness/{driver}/credentials/{provider}` — remove one login.
+    /// `DELETE /v1/providers/{driver}/providers/{provider}` — clear one provider's key.
     ///
     /// `false` — not an error — when the host answers `404`: another device already removed it, and
     /// the row should disappear rather than an alert appear.
     @discardableResult
-    public func deleteProviderCredential(driver: String, provider: String) async throws -> Bool {
+    public func deleteHarnessProviderKey(driver: String, provider: String) async throws -> Bool {
         let name = driver.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { throw BotEventsError.malformedResponse }
+        let slug = provider.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, !slug.isEmpty else { throw BotEventsError.malformedResponse }
         let endpoint = try await endpoint()
-        var request = URLRequest(url: Self.providerCredentialURL(driver: name,
-                                                                provider: provider,
-                                                                base: endpoint.baseURL))
+        var request = URLRequest(url: Self.harnessProviderURL(driver: name, provider: slug,
+                                                              base: endpoint.baseURL))
         request.httpMethod = "DELETE"
         request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -2602,6 +2719,30 @@ extension BotEventsClient {
         case 404:
             return false
         case 405:
+            throw BotEventsError.providersUnavailable
+        default:
+            throw BotEventsError.rejected(status: http.statusCode, detail: Self.detail(from: data))
+        }
+    }
+
+    /// `GET /v1/providers/{driver}/models` — one harness's catalogue, for a bot that does not exist
+    /// yet. The same shape `GET /v1/models?bot=` answers, decoded by the same code.
+    public func harnessModels(driver: String) async throws -> ModelCatalog {
+        let name = driver.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { throw BotEventsError.malformedResponse }
+        let endpoint = try await endpoint()
+        var request = URLRequest(url: Self.harnessModelsURL(driver: name, base: endpoint.baseURL))
+        request.httpMethod = "GET"
+        request.timeoutInterval = timeout
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let (data, response) = try await perform(request, via: endpoint)
+        guard let http = response as? HTTPURLResponse else { throw BotEventsError.notHTTP }
+        switch http.statusCode {
+        case 200..<300:
+            guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
+            else { throw BotEventsError.malformedResponse }
+            return ModelCatalog.decode(object)
+        case 404, 405:
             throw BotEventsError.providersUnavailable
         default:
             throw BotEventsError.rejected(status: http.statusCode, detail: Self.detail(from: data))

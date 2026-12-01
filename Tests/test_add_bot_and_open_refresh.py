@@ -108,8 +108,10 @@ class AddBotPostsToTheHostRoute(unittest.TestCase):
         self.assertIn("providerCredentials()", drivers)
         self.assertIn("first(where: { $0.installed })", drivers)
 
-    def test_add_bot_carries_a_driver_and_a_model(self):
-        self.assertIn("driver: String? = nil, model: String? = nil", flat(ADDBOT))
+    def test_add_bot_carries_a_harness_and_a_model(self):
+        # `harness` is the binding's own field name and what the create route reads (`driver` is its
+        # accepted alias); the app's own vocabulary follows it.
+        self.assertIn("harness: String? = nil, model: String? = nil", flat(ADDBOT))
 
 
 class AddBotDoesNotRequireASocket(unittest.TestCase):

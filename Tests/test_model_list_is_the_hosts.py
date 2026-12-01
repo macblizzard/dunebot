@@ -160,10 +160,12 @@ class TheEmptyAndUnreachableStatesAreSentences(unittest.TestCase):
         self.assertIn("if let caveat = catalog.caveat {", PHONE)
         self.assertIn('accessibilityIdentifier("modelCatalogueNote")', PHONE)
         self.assertIn("guard !authoritative else { return nil }", CLIENT)
-        # And the bridge decode reads the fields that carry the whole answer.
+        # And the decode reads the fields that carry the whole answer — one function, on the
+        # catalogue itself, shared with a harness's own `/v1/providers/{id}/models`.
         for field in ('object["default"] as? String', 'object["note"] as? String',
-                      'object["authoritative"] as? Bool ?? true'):
-            self.assertIn(field, POINTER)
+                      'object["authoritative"] as? Bool ?? true',
+                      'object["context_window"] as? Int'):
+            self.assertIn(field, CLIENT, field)
 
     def test_both_sheets_read_the_same_catalogue(self) -> None:
         self.assertIn("model.modelCatalog(for: bot.id)", MAC)

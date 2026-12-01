@@ -267,9 +267,10 @@ class TheProviderIdIsFreeForm(unittest.TestCase):
                          "the id is drawn once, by `accountLine` — never beside its own mask as well")
         mobile_row = block(MOBILE_PROVIDERS, "ForEach(driver.credentials) { credential in", "Spacer(minLength: 4)")
         self.assertIn("Text(credential.provider)", mobile_row)
-        # And after a save, the id the host stored is printed beside the mask.
-        self.assertIn('Text("\\(report.provider) · \\(report.mask)")', MAC_PROVIDERS)
-        self.assertIn('Text("\\(report.provider) · \\(report.mask)")', MOBILE_PROVIDERS)
+        # And after a save, the host's own answer is printed beside its mask — the id it stored and
+        # the mask it wrote, never a value.
+        self.assertIn('Text("\\(write.provider) · \\(write.mask)")', MAC_PROVIDERS)
+        self.assertIn('Text("\\(write.provider) · \\(write.mask)")', MOBILE_PROVIDERS)
         # The web table's first column is the stored id, straight from `auth.json`'s key.
         self.assertIn('td class="mono" { (entry.provider) }', WEB)
 

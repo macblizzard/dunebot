@@ -248,12 +248,19 @@ class TheOperatorCanDoItFromAShell(unittest.TestCase):
 
 
 class TheAppsEnterIt(unittest.TestCase):
-    def test_the_client_posts_to_the_host_routes(self) -> None:
+    """The apps' half of the same contract, against `GET /v1/providers` and its four verbs."""
+
+    def test_the_client_speaks_the_harness_routes(self) -> None:
+        # The route family is `/v1/providers`, not the old `/v1/harness/{driver}/credentials`:
+        # one list of three drivers, one login flow per driver, one key per provider.
         for needle in (
-            'appendingPathComponent("harness")',
+            'appendingPathComponent("providers")',
             "public func providerCredentials() async throws -> [ProviderDriver]",
-            "public func setProviderCredential(driver: String, provider: String, key: String",
-            "public func deleteProviderCredential(driver: String, provider: String)",
+            "public func startHarnessLogin(driver: String) async throws -> HarnessLoginTicket",
+            "public func harnessLoginStatus(driver: String, loginID: String) async throws -> HarnessLoginStatus",
+            "public func cancelHarnessLogin(driver: String) async throws",
+            "public func setHarnessProviderKey(driver: String, provider: String",
+            "public func deleteHarnessProviderKey(driver: String, provider: String)",
             '"key": key',
         ):
             self.assertIn(needle, CLIENT, needle)
@@ -270,17 +277,18 @@ class TheAppsEnterIt(unittest.TestCase):
     def test_the_model_wires_it_and_holds_no_value(self) -> None:
         for method in (
             "public func providerCredentials() async throws -> [ProviderDriver]",
-            "public func setProviderCredential(driver: String, provider: String, key: String",
-            "public func deleteProviderCredential(driver: String, provider: String) async throws -> Bool",
+            "public func startHarnessLogin(driver: String) async throws -> HarnessLoginTicket",
+            "public func setHarnessProviderKey(driver: String, provider: String",
+            "public func deleteHarnessProviderKey(driver: String, provider: String) async throws -> Bool",
         ):
             self.assertIn(method, MODEL, method)
-        self.assertIn("try await botEvents.setProviderCredential(", MODEL)
+        self.assertIn("try await botEvents.setHarnessProviderKey(", MODEL)
 
     def test_both_sheets_mask_the_field_and_clear_it(self) -> None:
         for name, source in (("Mac", MAC_SHEET), ("iPhone", IOS_SHEET)):
             self.assertIn("SecureField(", source, f"{name}: the key field must be masked")
-            self.assertIn("key = \"\"", source, f"{name}: the value stays in the field")
-            self.assertIn("model.setProviderCredential(", source, name)
+            self.assertIn('key = ""', source, f"{name}: the value stays in the field")
+            self.assertIn("model.setHarnessProviderKey(", source, name)
             # Never a published property, never a log line, never a chat message.
             for banned in ("@Published var key", "ClientLog", "print(", "announce("):
                 self.assertNotIn(banned, source, f"{name}: {banned}")
@@ -294,7 +302,8 @@ class TheAppsEnterIt(unittest.TestCase):
     def test_settings_reach_it_from_the_host_level_not_a_bot(self) -> None:
         self.assertIn("ProvidersSettingsTab(store: store)", MAC_SETTINGS)
         self.assertIn("ProviderLoginsScreen(model: model)", IOS_SETTINGS)
-        # Not inside the bot's settings sheet: the login is the host's.
+        # Not inside the bot's settings sheet: the login is the host's. The bot's sheet names its
+        # harness and nothing about a credential.
         mac_bot_sheet = (ROOT / "Apps" / "DuneMac" / "Views" / "MacBotSettingsSheet.swift").read_text(
             encoding="utf-8"
         )

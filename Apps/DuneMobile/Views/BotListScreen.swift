@@ -307,9 +307,15 @@ struct BotListScreen: View {
             .duneSheetChrome()
         }
         .sheet(isPresented: $showAddBot) {
-            AddBotSheet { name, description, face in
+            AddBotSheet(
+                // The host's own three harnesses, so the picker is a read rather than a list this
+                // app keeps. An empty answer leaves Create working: the host picks its first
+                // installed driver when the sheet names none.
+                loadHarnesses: { HarnessOption.options(from: (try? await model.providerCredentials()) ?? []) }
+            ) { name, description, face, harness in
                 // No soul: who the bot is lives in its settings, where it can be edited later.
-                let created = try await model.addBot(name: name, description: description, soul: "")
+                let created = try await model.addBot(name: name, description: description, soul: "",
+                                                     harness: harness)
                 if let face { try? await app.saveBotFace(botID: created, face: face) }
             }
             .duneSheetChrome()

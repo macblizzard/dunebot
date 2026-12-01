@@ -15,24 +15,37 @@ import DuneKit
 /// The name is the profile name, which is also a directory name and a shell alias on the host, so
 /// it is normalised here rather than rejected later by the host: lowercase, dashes, no spaces.
 ///
-/// **What Create sends.** `onCreate(name, description, face)` reaches `AppModel.addBot`, which POSTs
-/// the host's own `POST /v1/bots` with `name`, the description as the binding's `persona`, and the
-/// driver and model the new bot will run (the first driver the host reports as installed, and the
-/// driver's own default model). None of that needs a relay socket: a host with no engine answers the
-/// route, which is the whole point — this sheet used to reach `profiles.create` over the relay and
-/// could only ever answer "not connected". There is deliberately **no** connected pre-condition
-/// here: the gate is whether the host answers, and the host's own sentence is what a refusal shows.
+/// **What Create sends.** `onCreate(name, description, face, harness)` reaches `AppModel.addBot`,
+/// which POSTs the host's own `POST /v1/bots` with `name`, the description as the binding's
+/// `persona`, and the harness the new bot will run. A harness that is named is sent as `harness`;
+/// one that is not is left out and the host picks the first driver it can execute. None of that
+/// needs a relay socket: a host with no engine answers the route, which is the whole point — this
+/// sheet used to reach `profiles.create` over the relay and could only ever answer "not connected".
+/// There is deliberately **no** connected pre-condition here: the gate is whether the host answers,
+/// and the host's own sentence is what a refusal shows.
+///
+/// **The Harness picker** is the owner's, not the host's: `opencode`, `omp` and `codex` are three
+/// different agents, and which one a bot runs is a decision about the bot. The list is read from
+/// `GET /v1/providers`, so a harness that is installed but has never been signed in is **still
+/// selectable** — the row says "not signed in — Sign in in Providers" instead of greying out — and
+/// one that is not installed at all is disabled with its reason on the row.
 public struct AddBotSheet: View {
-    private let onCreate: (String, String, BotFaceChoice?) async throws -> Void
+    private let onCreate: (String, String, BotFaceChoice?, String?) async throws -> Void
+    private let loadHarnesses: () async -> [HarnessOption]
 
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var description = ""
     @State private var face: BotFaceChoice?
+    /// The chosen harness id, or nil for "the host decides".
+    @State private var harness: String?
+    @State private var harnesses: [HarnessOption] = []
     @State private var busy = false
     @State private var failure: String?
 
-    public init(onCreate: @escaping (String, String, BotFaceChoice?) async throws -> Void) {
+    public init(loadHarnesses: @escaping () async -> [HarnessOption] = { [] },
+                onCreate: @escaping (String, String, BotFaceChoice?, String?) async throws -> Void) {
+        self.loadHarnesses = loadHarnesses
         self.onCreate = onCreate
     }
 
@@ -67,6 +80,14 @@ public struct AddBotSheet: View {
                             .lineLimit(2)
                     }
 
+                    // The agent this bot runs. Three harnesses, one choice; an installed one is
+                    // always selectable, and the row itself says when it still needs signing in.
+                    field("Harness", hint: "which agent answers as this bot") {
+                        HarnessPicker(options: harnesses,
+                                      selection: $harness,
+                                      emptySentence: "Reading the host's harnesses…")
+                    }
+
                     // Shape × colour, at the top, because the face is the first thing a person
                     // recognises in the list afterwards. No SOUL.md here: who the bot *is* is a
                     // long-form thing that belongs in the bot's own settings, next to its name and
@@ -86,6 +107,7 @@ public struct AddBotSheet: View {
             .navigationTitle("Add bot")
             .inlineSheetTitle()
             .sheetSizing()
+            .task { await readHarnesses() }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
@@ -125,13 +147,26 @@ public struct AddBotSheet: View {
         }
     }
 
+    /// Read the host's three harnesses, and choose one the way the host would choose with no
+    /// instruction: the first installed one. A signed-out harness is still chosen — an installed
+    /// harness is what "this bot can run at all" means — and its row says it needs a sign-in.
+    private func readHarnesses() async {
+        let options = await loadHarnesses()
+        harnesses = options
+        if harness == nil {
+            harness = (options.first(where: { $0.installed && $0.signedIn })
+                       ?? options.first(where: { $0.installed }))?.id
+        }
+    }
+
     private func create() async {
         busy = true
         failure = nil
         do {
             try await onCreate(normalised,
                                description.trimmingCharacters(in: .whitespacesAndNewlines),
-                               face)
+                               face,
+                               harness)
             dismiss()
         } catch {
             // The host's own words: "a bot called `aria` already exists on this host", "`Aria` is not

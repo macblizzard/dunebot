@@ -169,7 +169,10 @@ class ThePillAlwaysNamesAModel(unittest.TestCase):
 
 class ThePickerListsOptionsWhenTheCatalogueIsNotAuthoritative(unittest.TestCase):
     def test_the_bridge_reads_the_fields_that_are_the_whole_answer(self) -> None:
-        decode = between(POINTER, "public func modelCatalogue(bot: String)", "/// `GET /v1/bots/{bot}/usage`")
+        # One decode, on the catalogue itself, so `/v1/models?bot=` and a harness's own
+        # `/v1/providers/{id}/models` cannot read the fields differently.
+        decode = between(CLIENT, "public static func decode(_ object: [String: Any]) -> ModelCatalog {",
+                         "/// `provider/model` → (`provider`, `model`)")
         for field in ("object[\"default\"] as? String",
                       "object[\"driver\"] as? String",
                       "object[\"note\"] as? String",

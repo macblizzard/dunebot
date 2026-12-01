@@ -35,6 +35,12 @@ struct BotModelSettingsScreen: View {
     /// Classic pick and a drawn avatar cannot both be stored.
     var avatar: BotAvatarDocument? = nil
     var saveAvatar: ((BotAvatarSelection?) async throws -> Void)? = nil
+    /// The harnesses the host reports, and the one this bot is bound to. `nil` hides the section —
+    /// the same rule every other verb here follows: a client that cannot read or write this must not
+    /// offer it.
+    var loadHarnesses: (() async -> [HarnessOption])? = nil
+    var currentHarness: String? = nil
+    var chooseHarness: ((String) async throws -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
 
@@ -52,6 +58,13 @@ struct BotModelSettingsScreen: View {
     /// The face the Avatar tab is showing right now — the editor's draft, reported by
     /// `onFaceChange`. Nil until that tab has appeared, when the header draws the stored face.
     @State private var liveFace: BotAvatarSelection?
+    /// The host's harnesses, the chosen one, and the one the binding currently names — so a refused
+    /// write can put the picker back where the host still is.
+    @State private var harnesses: [HarnessOption] = []
+    @State private var harness: String?
+    @State private var savedHarness: String?
+    @State private var harnessBusy = false
+    @State private var harnessError: String?
 
     enum SettingsTab: String, CaseIterable, Identifiable {
         case about = "About"
@@ -66,7 +79,10 @@ struct BotModelSettingsScreen: View {
          memory: BotMemoryAccess? = nil,
          deleteBot: (() async throws -> Void)? = nil,
          avatar: BotAvatarDocument? = nil,
-         saveAvatar: ((BotAvatarSelection?) async throws -> Void)? = nil) {
+         saveAvatar: ((BotAvatarSelection?) async throws -> Void)? = nil,
+         loadHarnesses: (() async -> [HarnessOption])? = nil,
+         currentHarness: String? = nil,
+         chooseHarness: ((String) async throws -> Void)? = nil) {
         self.bot = bot
         self.icon = icon
         self.saveDescription = saveDescription
@@ -75,8 +91,13 @@ struct BotModelSettingsScreen: View {
         self.deleteBot = deleteBot
         self.avatar = avatar
         self.saveAvatar = saveAvatar
+        self.loadHarnesses = loadHarnesses
+        self.currentHarness = currentHarness
+        self.chooseHarness = chooseHarness
         _descriptionText = State(initialValue: bot.description ?? "")
         _savedDescription = State(initialValue: bot.description ?? "")
+        _harness = State(initialValue: currentHarness)
+        _savedHarness = State(initialValue: currentHarness)
     }
 
     var body: some View {
@@ -99,6 +120,7 @@ struct BotModelSettingsScreen: View {
                         avatarSection(save: saveAvatar)
                     } else {
                         identitySection
+                        harnessSection
                         descriptionSection
                         dangerSection
                     }
@@ -124,6 +146,7 @@ struct BotModelSettingsScreen: View {
                 ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() }.duneFocusQuiet() }
             }
         }
+        .task { await readHarnesses() }
     }
 
     /// The face the header draws: the tab's live draft when there is one, else what the host stores.
@@ -245,6 +268,71 @@ struct BotModelSettingsScreen: View {
                      + "Both are stored on the host; a conversation already open keeps the soul it "
                      + "started with until it is reset.")
             }
+        }
+    }
+
+    // MARK: Harness
+
+    /// Which agent answers as this bot — `opencode`, `omp` or `codex` — from the host's own list.
+    ///
+    /// An installed harness is selectable whether or not it is signed in (the row says "not signed
+    /// in — Sign in in Providers"), and an uninstalled one is disabled with its reason. The write is
+    /// the host's `PATCH /v1/bots/{bot}` with `harness`, and a refusal is printed in the host's own
+    /// words with the picker put back where the binding still is.
+    @ViewBuilder
+    private var harnessSection: some View {
+        if let loadHarnesses, let chooseHarness {
+            Section {
+                HarnessPicker(options: harnesses,
+                              selection: Binding(get: { harness },
+                                                 set: { chosen in
+                                                     guard let chosen, chosen != savedHarness else { return }
+                                                     harness = chosen
+                                                     Task { await writeHarness(chosen, save: chooseHarness) }
+                                                 }),
+                              isEnabled: !harnessBusy,
+                              emptySentence: "Reading the host's harnesses…")
+                if harnessBusy {
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text("Saving").font(TypeScale.font(TypeScale.caption))
+                            .foregroundStyle(Tokens.textMuted)
+                    }
+                }
+                if let harnessError {
+                    Text(harnessError)
+                        .font(TypeScale.font(TypeScale.caption))
+                        .foregroundStyle(Tokens.danger)
+                }
+            } header: {
+                Text("Harness")
+            } footer: {
+                Text("The agent that answers as this bot. Changing it keeps the conversation; the "
+                     + "Model row then lists this harness's own models.")
+            }
+        }
+    }
+
+    private func readHarnesses() async {
+        guard let loadHarnesses else { return }
+        harnesses = await loadHarnesses()
+        if savedHarness == nil {
+            savedHarness = currentHarness
+            harness = currentHarness
+        }
+    }
+
+    private func writeHarness(_ chosen: String, save: @escaping (String) async throws -> Void) async {
+        harnessBusy = true
+        harnessError = nil
+        defer { harnessBusy = false }
+        do {
+            try await save(chosen)
+            savedHarness = chosen
+            await readHarnesses()
+        } catch {
+            harnessError = error.localizedDescription
+            harness = savedHarness
         }
     }
 
