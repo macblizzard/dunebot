@@ -6341,8 +6341,11 @@ public final class AppModel: ObservableObject {
             modelProvider = settled.provider.isEmpty ? nil : settled.provider
             return
         }
-        // No pin and no catalogue: the driver the bot is bound to is still a true answer.
-        let driver = (selectedBot?.harness ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        // No pin and no catalogue: the driver the bot is bound to is still a true answer. The engine
+        // roster's `Bot` carries no harness field — a host-side bot's driver comes from the harness
+        // roster's own row, which is where `GET /v1/bots` puts it.
+        let boundDriver = harnessRoster.first { $0.id == selectedBotID }?.harness ?? ""
+        let driver = boundDriver.trimmingCharacters(in: .whitespacesAndNewlines)
         modelLabel = driver.isEmpty ? nil : driver
         modelProvider = nil
     }
