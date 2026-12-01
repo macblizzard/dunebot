@@ -80,6 +80,12 @@ public struct CardView: View {
                     // One shared layout, in `InfographicCard`: both apps reach it through this view,
                     // so the picture, the highlight and the rows cannot drift between them.
                     InfographicCard(card: card, theme: theme)
+                case .blocks:
+                    // The same promise for a whole answer: one renderer, in `BlocksCard`, for every
+                    // block in `docs/BLOCKS.md`. `blockSend` is what makes `actions`, `tiles`, a
+                    // `form` and a `checklist` reach the agent, and its absence on a read-only
+                    // surface is what makes them draw as text instead.
+                    BlocksCard(card: card, theme: theme, onSend: blockSend)
                 }
             }
         }
@@ -185,6 +191,24 @@ public struct CardView: View {
         // One element with children: VoiceOver reads a card as a card with a title, its facts and
         // its answers, not as seven unrelated labels.
         .accessibilityElement(children: .contain)
+    }
+
+    /// The path a block's tap takes when it has something to say.
+    ///
+    /// A `blocks` card is not answered the way an approval is — there is no `resolved`, no tick and
+    /// no lock, because a form can be filled twice and a tile is a shortcut rather than a decision.
+    /// So a tap becomes a `Card.Action` carrying the block's own words, and rides `onAction`, which
+    /// is the path every other card's button already uses: one send, one delivery, no second
+    /// transport in a renderer.
+    ///
+    /// `nil` when nothing can send — the transcript without a session, a quoted message, a preview —
+    /// and the interactive blocks then draw as text, which is the spec's rule for a read-only
+    /// surface.
+    private var blockSend: ((String) -> Void)? {
+        guard let onAction else { return nil }
+        return { text in
+            onAction(Card.Action(label: BlocksFormat.clip(text, to: 40), send: text))
+        }
     }
 
     // MARK: - Status chip

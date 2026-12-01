@@ -1,6 +1,7 @@
 import Foundation
 
-/// A decoded `card.v1` document.
+/// A decoded `card.v1` document — or a `blocks` document, which is `{kind, blocks}` (`docs/BLOCKS.md`)
+/// and is read by `BlocksModel`.
 ///
 /// The skill's file is written by a bot, not by this app, so decoding is deliberately forgiving:
 /// unknown fields are ignored, a missing optional is simply absent, and an unreadable or invalid
@@ -14,6 +15,10 @@ public struct Card: Sendable, Equatable {
         /// A short structured answer with one real picture: the glance a query like "where is the
         /// Golden Gate Bridge" or "find me this on amazon.de" deserves.
         case infographic
+        /// A structured answer drawn as blocks (`docs/BLOCKS.md`): charts, tables, tick lists, a
+        /// calculator. Its document is `{kind, blocks}` and carries no schema, title or status —
+        /// nothing in it is a question to answer, so nothing in it can be pending.
+        case blocks
 
         /// Unknown input is not coerced: it fails validation, so the card degrades to
         /// "Card not available" rather than drawing an unexpected layout.
@@ -214,6 +219,10 @@ public struct Card: Sendable, Equatable {
     public let email: Email?
     /// What an `infographic` carries. `nil` for the other kinds.
     public let infographic: Infographic?
+    /// What a `blocks` card carries, decoded: every block in the document, in order. `nil` for the
+    /// other kinds. A block type this build does not draw is still in here (as `.unknown`), so the
+    /// card never loses part of an answer between the host and the screen.
+    public let blocks: BlocksDocument?
 
     public init(schema: String = "card.v1",
                 kind: Kind,
@@ -223,7 +232,8 @@ public struct Card: Sendable, Equatable {
                 actions: [Action] = [],
                 resolved: Resolved? = nil,
                 email: Email? = nil,
-                infographic: Infographic? = nil) {
+                infographic: Infographic? = nil,
+                blocks: BlocksDocument? = nil) {
         self.schema = schema
         self.kind = kind
         self.title = title
@@ -233,6 +243,7 @@ public struct Card: Sendable, Equatable {
         self.resolved = resolved
         self.email = email
         self.infographic = infographic
+        self.blocks = blocks
     }
 
     /// Whether the owner has already chosen.
@@ -357,6 +368,9 @@ private struct RawCard: Decodable {
     var highlight: Failable<RawHighlight>?
     var link: Failable<RawLink>?
     var source: String?
+    /// `blocks` only: the card's own document, left as JSON until the kind is known (`BlocksModel`
+    /// reads it, and it is the only reader — one decode of the spec, in one place).
+    var blocks: [BlocksJSON]?
 }
 
 private struct RawHighlight: Decodable {
@@ -414,8 +428,21 @@ private extension RawCard {
     func validated() -> CardModel {
         let failure = CardModel.unavailable(CardModel.unavailableMessage)
 
-        guard let schema = schema, schema == "card.v1" else { return failure }
         guard let rawKind = Card.trimmed(kind), let kind = Card.Kind(wire: rawKind) else { return failure }
+
+        // A blocks card is a *different document*: `docs/BLOCKS.md` gives it `{kind, blocks}` and no
+        // schema, title or status, because nothing in it is a question with an answer. It is read
+        // here, before those guards, for exactly that reason — and a document with no blocks in it
+        // is still a broken card, so it degrades like any other.
+        if kind == .blocks {
+            guard let document = BlocksDocument.decode(blocks: blocks ?? []) else { return failure }
+            return .available(Card(kind: .blocks,
+                                   title: document.title,
+                                   status: Card.Status(state: .done),
+                                   blocks: document))
+        }
+
+        guard let schema = schema, schema == "card.v1" else { return failure }
         guard let title = Card.trimmed(title), !title.isEmpty else { return failure }
 
         // An infographic is of a place or a product, and it is finished the moment it is written:

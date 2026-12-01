@@ -139,7 +139,11 @@ public final class CardLoader {
                           body: card.body,
                           actions: card.actions,
                           resolved: Card.Resolved(action: action.send),
-                          email: card.email)
+                          email: card.email,
+                          // A block list is not a question, so it never resolves — but the copy is
+                          // still the whole card, and dropping the blocks would leave the cached
+                          // document unable to draw itself.
+                          blocks: card.blocks)
         let state = State.loaded(.available(ticked))
         states[key] = state
         return state

@@ -1,0 +1,21 @@
+{
+  "kind": "blocks",
+  "blocks": [
+    {
+      "type": "heading",
+      "text": "One block this build does not know"
+    },
+    {
+      "type": "hologram",
+      "title": "A future block",
+      "projection": {
+        "depth": 3,
+        "tint": "#F2D9AE"
+      }
+    },
+    {
+      "type": "text",
+      "text": "The rest of the answer still draws."
+    }
+  ]
+}

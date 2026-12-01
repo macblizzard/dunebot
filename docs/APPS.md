@@ -710,6 +710,23 @@ opens on the one you tapped and pages to its neighbours.
 Each picture still pinches to zoom, and the page turns only on a sideways drag — the pull-down that
 closes the viewer is deliberately not also a page turn.
 
+## Cards and blocks in a reply
+
+A bot's reply can carry a drawing as well as prose: the marker line stays in the message, the app
+fetches the document it names from the host and draws it under the text.
+
+- **A card** is a question or a receipt — an approval, a task with its status, a draft email you edit
+  and send, an infographic of a place or a product (`Sources/DuneCards/CardView.swift`).
+- **A block list** (`kind="blocks"`) is a whole answer drawn: charts, a table, KPIs, a heatmap, a
+  timeline, a flow, tick lists, a form, a calculator, a simulator and the small atoms around them.
+  Every block type draws on both the Mac and the iPhone, from one renderer —
+  blocks in `Sources/DuneCards/BlocksView.swift`, the same JSON the web page at `/app` draws.
+- **A block this build does not know** is drawn as a readable line naming it, never dropped and never
+  a crash; the rest of the answer still draws.
+- **The interactive blocks** (actions, tiles, a form, a tick list) post your tap as the next message,
+  through the same path a card's button uses. Where a surface cannot send — a quoted message, a
+  preview — they draw as the questions and answers instead of as dead controls.
+
 ## Excel, Word and PDF files
 
 Attach a document in either app and the bot reads it. The composer takes a `.xlsx`, `.docx` or `.pdf`
