@@ -210,13 +210,25 @@ COPY --from=build --chown=65532:65532 /out/data /data
 COPY --from=harness /harness/bin/opencode /usr/local/bin/opencode
 # The omp harness, same contract: one file, on PATH, no interpreter to find.
 COPY --from=harness /harness/bin/omp /usr/local/bin/omp
-# Node and its two global packages, copied in whole: no npm, no package manager, no build tools. The
-# `codex`/`codex-acp` shims in /usr/local/bin are symlinks into /usr/local/lib/node_modules, which is
-# why the directory copy and the two bin links must land together.
+# Node and its two global packages, copied in whole: no npm, no package manager, no build tools.
 COPY --from=codex /usr/local/bin/node /usr/local/bin/node
 COPY --from=codex /usr/local/lib/node_modules /usr/local/lib/node_modules
-COPY --from=codex /usr/local/bin/codex /usr/local/bin/codex
-COPY --from=codex /usr/local/bin/codex-acp /usr/local/bin/codex-acp
+
+# The two bin entries are **re-linked, not copied**. `COPY` dereferences a symlink, so copying npm's
+# `/usr/local/bin/codex` shim put a *copy* of `…/codex/bin/codex.js` in `/usr/local/bin`, and that
+# copy resolves `require("@openai/codex-linux-x64/package.json")` from `/usr/local/bin` — where there
+# is no `node_modules`, so the lookup failed and `codex --version` died with "Missing optional
+# dependency @openai/codex-linux-x64" while the platform package sat right there in the image. Tying
+# the shim to the package it belongs to is what makes the optional dependency found at all.
+# `codex-acp` is in the same position: it resolves `@openai/codex/bin/codex.js` the same way.
+#
+# The two version probes are the guard for the whole arrangement: they run against *this* stage's
+# wiring, so a shim that cannot find its package fails the build instead of the owner's login — which
+# is what "409 … codex printed no link or code" was.
+RUN ln -s ../lib/node_modules/@openai/codex/bin/codex.js /usr/local/bin/codex \
+ && ln -s ../lib/node_modules/@agentclientprotocol/codex-acp/dist/index.js /usr/local/bin/codex-acp \
+ && codex --version \
+ && codex-acp --version
 
 ENV DUNE_HOME=/data \
     DUNED_HOME=/data \

@@ -353,6 +353,73 @@ fn a_codex_login_that_prints_no_link_is_refused_in_one_sentence_and_offers_the_k
     assert!(!detail.contains("device code authentication is disabled"), "{detail}");
 }
 
+// omp's own importer takes the Go key under the provider id omp knows, and the picker says so.
+//
+// The row exists because the owner hit its absence, and the *shape* is the point: the key goes to
+// `omp auth import -` under `opencode-go` — the id omp's built-in Go provider is registered as, whose
+// base URL (`https://opencode.ai/inference/go/v1`) omp carries itself. Nothing is written to
+// `models.yml`: a hand-written provider entry there would shadow the built-in one with a definition
+// that has no model list, which is a login nothing can select.
+#[test]
+fn omp_hands_the_opencode_go_key_to_its_own_importer_under_the_id_it_knows() {
+    let shim_dir = scratch("omp-go-shim");
+    shims(&shim_dir, true);
+    let server = serve("omp-go", &shim_dir);
+
+    // The panel's answer names the row, so a phone can draw it without a second request.
+    let (status, text) = send(&server, "GET", "/v1/providers", None);
+    assert_eq!(status, 200, "{text}");
+    let listed = json_of(&text);
+    let omp = listed["drivers"]
+        .as_array()
+        .expect("drivers")
+        .iter()
+        .find(|row| row["id"] == json!("omp"))
+        .expect("omp row");
+    let picker = omp["login"]["setup"]["providers"].as_array().expect("setup providers");
+    let row = picker
+        .iter()
+        .find(|entry| entry["id"] == json!("opencode-go"))
+        .unwrap_or_else(|| panic!("omp offers no opencode-go: {omp}"));
+    assert_eq!(row["label"], json!("OpenCode Go"), "{omp}");
+    assert!(
+        !picker.iter().any(|entry| entry["id"] == json!("opencode")),
+        "`opencode` is not an omp provider id: {omp}"
+    );
+
+    let (status, text) = send(
+        &server,
+        "PUT",
+        "/v1/providers/omp/providers/opencode-go",
+        Some(&json!({"key": OMP_KEY}).to_string()),
+    );
+    assert_eq!(status, 200, "{text}");
+    assert!(!text.contains(OMP_KEY), "the key must not come back: {text}");
+    assert_eq!(json_of(&text)["provider"], json!("opencode-go"), "{text}");
+
+    // What the CLI was handed: the provider id omp knows, an api_key credential, the pasted key.
+    let handed: Value = serde_json::from_str(
+        &std::fs::read_to_string(server.home.join("harness/omp/omp-import.json")).expect("import file"),
+    )
+    .expect("import json");
+    assert_eq!(handed["credentials"][0]["provider"], json!("opencode-go"), "{handed}");
+    assert_eq!(handed["credentials"][0]["credential"]["type"], json!("api_key"));
+    assert_eq!(handed["credentials"][0]["credential"]["key"], json!(OMP_KEY));
+    assert!(server.home.join("harness/omp/agent.db").is_file(), "omp store was not created");
+
+    // An id omp does not have is refused *here*, in one sentence, instead of being imported into a
+    // store omp ignores: `omp auth import` accepts any string.
+    let (status, text) = send(
+        &server,
+        "PUT",
+        "/v1/providers/omp/providers/not-a-provider",
+        Some(&json!({"key": OMP_KEY}).to_string()),
+    );
+    assert_eq!(status, 422, "{text}");
+    assert_eq!(json_of(&text)["error"], json!("unknown_provider"), "{text}");
+    assert!(text.contains("opencode-go"), "the refusal names what it does know: {text}");
+}
+
 #[test]
 fn a_key_for_opencode_and_for_omp_comes_back_masked_and_nothing_reads_it_back() {
     let shim_dir = scratch("keys-shim");
