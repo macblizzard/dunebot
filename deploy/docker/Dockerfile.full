@@ -63,10 +63,26 @@ ENV CARGO_TERM_COLOR=never \
     CARGO_PROFILE_RELEASE_OPT_LEVEL=z
 
 COPY duned/Cargo.toml duned/Cargo.lock ./
+# **Dependencies first, in their own layer.** The single `cargo rustc` below rebuilt every crate in
+# the dependency tree on every image build — fifteen minutes of a two-minute change — because the
+# source directory was copied in the same instruction as the manifests. A stub `main.rs` compiles the
+# whole tree once, and the next layers only rebuild what changed.
+#
+# The cache mounts are the second half: with BuildKit (now installed here) the registry and the
+# target directory survive between builds, so a rebuild that changes only `duned/src` costs the crate
+# itself rather than the tree. They are `sharing=locked` because two builds may run in sequence.
+RUN --mount=type=cache,target=/cargo/registry,sharing=locked \
+    --mount=type=cache,target=/cargo/git,sharing=locked \
+    mkdir -p src && echo 'fn main() {}' > src/main.rs \
+ && cargo build --release --locked --target-dir /build --bin duned \
+ && rm -rf src
+
 COPY duned/src ./src
 COPY duned/assets ./assets
 
-RUN cargo rustc --release --locked --target-dir /build --bin duned -- -C relocation-model=static \
+RUN --mount=type=cache,target=/cargo/registry,sharing=locked \
+    --mount=type=cache,target=/cargo/git,sharing=locked \
+    cargo rustc --release --locked --target-dir /build --bin duned -- -C relocation-model=static \
  && install -D -m 0755 /build/release/duned /out/duned \
  && mkdir -p /out/data
 
