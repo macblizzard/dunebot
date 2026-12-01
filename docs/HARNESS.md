@@ -1189,6 +1189,12 @@ and never has to invent a spinner that might be lying about a dead turn. The mat
 the daemon's log line: `to_prompt_ms` is the host's own cost, and
 `first_token_ms - to_prompt_ms` is the provider's.
 
+The pre-warm itself is not free, it is only off the path: measured on the container built from
+`feat/prewarm` (opencode 2.4.3), it costs 4.3–6.6 s (spawn 0–2 ms, `initialize` 1.0–1.4 s,
+`session/new` 2.5–5.3 s), and the turn that follows reports `spawn_ms=0 initialize_ms=0
+session_new_ms=0` with `prompt_bytes` down from the context-carrying 173 to the message's own 50.
+
+
 ### Controls and failure modes
 
 * **One turn per bot.** The running table answers `409 turn_running` for a second send; another

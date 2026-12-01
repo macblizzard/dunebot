@@ -203,7 +203,7 @@ struct BlocksFormView: View {
         return rows
     }
 
-    private func rows<Content: View>(@ViewBuilder control: (BlocksBlock.FormField) -> Content) -> some View {
+    private func rows<Content: View>(@ViewBuilder control: @escaping (BlocksBlock.FormField) -> Content) -> some View {
         VStack(alignment: .leading, spacing: 7) {
             ForEach(Array(groupedFields.enumerated()), id: \.offset) { _, row in
                 if let heading = row.heading {
