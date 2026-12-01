@@ -83,11 +83,14 @@ struct SidebarBotList: View {
         model.bots.filter { model.isHidden(botID: $0.id) && matches($0) }
     }
 
-    /// Name first, then id: a bot called "Assistant" whose profile id is `assistant` answers to either.
-    /// The rule lives in `SidebarSearch` so the panel's keyboard list and this list cannot disagree
-    /// about which bots the query matches.
+    /// Name, then id, then the last line of the conversation: a bot called "Assistant" whose profile
+    /// id is `assistant` answers to either, and a row reading `the vault key is rotated` answers to
+    /// `vault` — that line is drawn on the row, so it is part of what the row is.
+    ///
+    /// The rule lives in `AppSearch`, which the phone's list calls too, so the two apps cannot
+    /// answer the same query differently.
     private func matches(_ bot: Bot) -> Bool {
-        SidebarSearch.matches(bot, query: trimmedQuery)
+        SidebarSearch.matches(bot, query: trimmedQuery, lastMessage: model.botPreviews[bot.id])
     }
 
     /// The state the field is in, from the three facts this panel has: what was typed, what the host
@@ -118,7 +121,7 @@ struct SidebarBotList: View {
 
     private var rowCount: Int {
         // A collapsed group contributes its heading and no rows: the block shrinks with it.
-        let bots = isSearching ? visibleBots.count + activeHits.count + 1
+        let bots = isSearching ? visibleBots.count + roomRows.count + activeHits.count + 1
                                : model.botGroups.reduce(0) { total, group in
                                    total + (isCollapsed(group) ? 0 : group.bots.count)
                                }
@@ -126,14 +129,17 @@ struct SidebarBotList: View {
     }
 
     /// One heading per group, drawn above its rows — plus the group chats' own caption, which is
-    /// only drawn when there are rooms to head.
+    /// only drawn when there are rooms to head. A search filters the rooms rather than hiding them,
+    /// so a matching room still brings its caption with it.
     private var captionCount: Int {
-        isSearching ? 0 : model.botGroups.count + (roomRows.isEmpty ? 0 : 1)
+        isSearching ? (roomRows.isEmpty ? 0 : 1)
+                    : model.botGroups.count + (roomRows.isEmpty ? 0 : 1)
     }
 
-    /// Group chats sit above the bots and are searchable only by their own names' absence: the
-    /// search box filters bots, so a search hides the rooms instead of pretending to match them.
-    private var roomRows: [RoomSummary] { isSearching ? [] : model.rooms }
+    /// Group chats sit above the bots and are **conversations**, so the same field filters them by
+    /// their name and their last line (`AppSearch.matches(room:)`). They used to vanish the moment
+    /// anyone typed — a search for the room you were in made it unreachable.
+    private var roomRows: [RoomSummary] { AppSearch.rooms(model.rooms, query: trimmedQuery) }
 
     /// The block sizes to its content and stops growing at about five rows, then scrolls.
     private var listHeight: CGFloat {
@@ -988,14 +994,18 @@ private struct DriftingFace: View {
 
             case .noMatches:
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("No matches for “\(trimmedQuery)”")
+                    // One sentence, from one place: `AppSearch.emptyState` is the same string the
+                    // phone's list prints, so "nothing matches" means the same thing on both apps.
+                    Text(AppSearch.emptyState(query: trimmedQuery) ?? "Nothing matches “\(trimmedQuery)”")
                         .font(TypeScale.font(TypeScale.caption))
                         .foregroundStyle(Tokens.textDim)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text("Searched every bot's conversation and the bot names.")
-                        .font(TypeScale.font(TypeScale.caption))
-                        .foregroundStyle(Tokens.textDim.opacity(0.75))
-                        .fixedSize(horizontal: false, vertical: true)
+                    if let detail = AppSearch.emptyStateDetail(query: trimmedQuery) {
+                        Text(detail)
+                            .font(TypeScale.font(TypeScale.caption))
+                            .foregroundStyle(Tokens.textDim.opacity(0.75))
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 4)

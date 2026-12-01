@@ -76,9 +76,9 @@ struct AboutSettingsTab: View {
                     .textSelection(.enabled)
                     .accessibilityIdentifier("aboutVersion")
 
-                // The manual check, beside the number it answers for. Sparkle's panel is the only
-                // UI: a build that is current gets its "up to date" notice, a newer one its notes
-                // and Install, and either can be dismissed without touching the workspace.
+                // The manual check, beside the number it answers for. It runs the app's own checker,
+                // so its answer is the same one the panel's glyph is drawn from; a newer build also
+                // puts the download glyph in the bot panel's floor bar.
                 Button("Check for Updates") {
                     checkForUpdates()
                 }
@@ -117,7 +117,7 @@ struct AboutSettingsTab: View {
 
                 Spacer()
 
-                Text("Updates are verified and installed in place by Sparkle.")
+                Text("Checked in the app; the disk image comes from the published feed.")
                     .font(TypeScale.font(TypeScale.micro))
                     .foregroundStyle(Tokens.textDim)
                     .lineLimit(1)

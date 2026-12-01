@@ -146,9 +146,14 @@ class TheAppOwnsTheUpdater(unittest.TestCase):
     def test_one_action_is_shared_by_the_menu_and_settings(self) -> None:
         self.assertIn("private var checkForUpdates: () -> Void {", APP)
         self.assertIn("self.updater.checkForUpdates(nil)", APP)
-        self.assertIn("WorkspaceCommands(store: store, checkForUpdates: checkForUpdates, "
+        # Both doors run the app's own check (`checkForUpdatesNow`), so what the menu says and what
+        # the panel's glyph draws come from the same answer. Sparkle's closure is still held — it is
+        # the only in-place installer — but it no longer decides whether an update exists.
+        self.assertIn("private var checkForUpdatesNow: () -> Void {", APP)
+        self.assertIn("await self.updates.check(manual: true)", APP)
+        self.assertIn("WorkspaceCommands(store: store, checkForUpdates: checkForUpdatesNow, "
                       "shortcuts: store.shortcuts)", APP)
-        self.assertIn("MacSettingsView(store: store, checkForUpdates: checkForUpdates)", APP)
+        self.assertIn("MacSettingsView(store: store, checkForUpdates: checkForUpdatesNow)", APP)
 
     def test_no_installer_of_ours(self) -> None:
         # Sparkle's own driver is the only install path; a second one is a second signature to get

@@ -45,14 +45,18 @@ public enum SidebarSearch {
         query.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// Name first, then id: a bot called "Assistant" whose profile id is `assistant` answers to
-    /// either, and to any casing of both. An empty query matches every bot, which is the unfiltered
-    /// roster.
-    public static func matches(_ bot: Bot, query: String) -> Bool {
+    /// Name first, then id, then the last line of the conversation: a bot called "Assistant" whose
+    /// profile id is `assistant` answers to either, and a row reading `the vault key is rotated`
+    /// answers to `vault` — that line is drawn on the row, so it is part of what the row is.
+    ///
+    /// The rule itself lives in `AppSearch`, which is also what the phone's list calls: one
+    /// implementation, so the panel's keyboard list and its rows cannot disagree, and neither can
+    /// the two apps. An empty query matches every bot here — this is the unfiltered roster, not a
+    /// search that came back empty.
+    public static func matches(_ bot: Bot, query: String, lastMessage: String? = nil) -> Bool {
         let needle = trimmed(query)
         guard !needle.isEmpty else { return true }
-        return bot.displayName.localizedCaseInsensitiveContains(needle)
-            || bot.id.localizedCaseInsensitiveContains(needle)
+        return AppSearch.matches(bot: bot, lastMessage: lastMessage, query: needle)
     }
 
     /// The state the panel is in, from the three facts it has.

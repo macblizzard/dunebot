@@ -25,12 +25,23 @@ struct BotSessionsSheet: View {
 
     private var rows: [SessionSummary] { model.sessions }
 
+    /// The conversations the field matches — title and preview, folded by `AppSearch`, the same rule
+    /// the bot panel uses. This is a picker over a list already in memory, so it answers at the first
+    /// character instead of waiting on the host.
+    private var filtered: [SessionSummary] { AppSearch.sessions(rows, query: query) }
+
+    private var isFilteredEmpty: Bool { !AppSearch.trimmed(query).isEmpty && filtered.isEmpty }
+
+    @State private var query = ""
+
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             header
 
             if model.sessionsLoading && rows.isEmpty {
                 loading
+            } else if isFilteredEmpty {
+                noMatches
             } else if rows.isEmpty {
                 empty
             } else {
@@ -57,6 +68,12 @@ struct BotSessionsSheet: View {
 
             Spacer(minLength: 8)
 
+            // The picker's own field. The panel's field filters bots; this one reaches inside a bot's
+            // conversations, which is a different list on a different surface.
+            MacSidebarSearchField(text: $query, prompt: "Search conversations")
+                .frame(width: 160)
+                .accessibilityIdentifier("sessions.search")
+
             DuneIconButton("arrow.clockwise", label: "Refresh", size: .small,
                               isBusy: model.sessionsLoading) {
                 Task { await model.loadSessions() }
@@ -71,7 +88,7 @@ struct BotSessionsSheet: View {
     private var list: some View {
         ScrollView(.vertical, showsIndicators: true) {
             LazyVStack(alignment: .leading, spacing: 1) {
-                ForEach(rows) { session in
+                ForEach(filtered) { session in
                     row(session)
                 }
             }
@@ -185,6 +202,24 @@ struct BotSessionsSheet: View {
                     .font(TypeScale.font(Tokens.textSM))
                     .foregroundStyle(Tokens.textMuted)
             }
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    /// The phrase matched no conversation: one sentence, quoted, from `AppSearch` — the same words
+    /// the panel and the phone print.
+    private var noMatches: some View {
+        VStack(spacing: 6) {
+            Spacer()
+            Text(AppSearch.emptyState(query: query) ?? "Nothing matches")
+                .font(TypeScale.font(Tokens.textSM, weight: .medium))
+                .foregroundStyle(Tokens.textSecondary)
+            Text("Searches conversation titles and their newest line, as you type.")
+                .font(TypeScale.font(Tokens.textSM))
+                .foregroundStyle(Tokens.textMuted)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 24)
             Spacer()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

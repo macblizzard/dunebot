@@ -1,0 +1,34 @@
+{
+  "name": "Dunebot",
+  "identifier": "dev.dunebot.app.source",
+  "subtitle": "Your bots, on your phone",
+  "description": "Dunebot: the native client for your own bot host.",
+  "iconURL": "https://raw.githubusercontent.com/macblizzard/dunebot/main/icon-512.png",
+  "tintColor": "#9A9AA0",
+  "sourceURL": "https://github.com/macblizzard/dunebot-releases/releases/latest/download/altstore.json",
+  "apps": [
+    {
+      "name": "Dunebot",
+      "bundleIdentifier": "dev.dunebot.app",
+      "developerName": "Dunebot",
+      "subtitle": "Your bots, on your phone",
+      "localizedDescription": "Chats with every Dunebot bot, streaming replies and an account sign-in.",
+      "iconURL": "https://raw.githubusercontent.com/macblizzard/dunebot/main/icon-512.png",
+      "tintColor": "#9A9AA0",
+      "category": "utilities",
+      "screenshots": [],
+      "versions": [
+        {
+          "version": "0.1.715",
+          "buildVersion": "716",
+          "date": "2026-12-01",
+          "downloadURL": "https://github.com/macblizzard/dunebot-releases/releases/download/v0.1.715/Dunebot-0.1.715-b716.ipa",
+          "size": 6647972,
+          "minOSVersion": "17.0",
+          "sha256": "951945bb8475559e5fece3af29c07cc5c289507f2e5acf6e1b34994f77486164",
+          "localizedDescription": "The model picker lists the driver's real models, and any model id can be typed."
+        }
+      ]
+    }
+  ]
+}
