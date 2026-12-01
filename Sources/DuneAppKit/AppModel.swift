@@ -5618,6 +5618,20 @@ public final class AppModel: ObservableObject {
         return try await events.getInstructions(bot: bot)
     }
 
+    /// `GET /v1/bots/{bot}/skills` — the skills this bot's harness actually loads.
+    ///
+    /// The other half of the same panel. `instructions(for:)` answers what the bot *reads*; this
+    /// answers what it can *do*. Read-only: a skill is a directory in the bot's harness home, and the
+    /// pane that lists them does not turn one off — `skills.manage` on an engine host is where that
+    /// lives, and a host-served bot has no engine to turn it off in.
+    public func skills(for bot: BotID) async throws -> [HostSkill] {
+        guard case .host = path(for: .skillsManage, bot: bot) else {
+            throw HostRouteRefusal(.skillsManage)
+        }
+        guard let events = botEvents else { throw BotEventsError.notHarnessBacked }
+        return try await events.getSkills(bot: bot)
+    }
+
     /// `PUT /v1/bots/{bot}/instructions[/{name}]` — replace the persona (`name: nil`) or a document.
     ///
     /// The persona is `binding.json`'s own field, so this is what the bot reads on its next turn;

@@ -297,7 +297,7 @@ class SettingsCanAddAnotherHost(unittest.TestCase):
 
     def test_the_phone_connection_section_offers_it(self):
         section = block(MOBILE_SETTINGS, "private var connectionSection: some View", "private func hostRow")
-        self.assertIn('Label("Connect a new server"', section)
+        self.assertIn('Label("Connect a server"', section)
         # Presented by the Settings sheet itself, never from the root behind it.
         self.assertIn("showAddHost = true", section)
         self.assertIn(".sheet(isPresented: $showAddHost) {\n            OnboardingScreen(flow: .anotherHost)",
@@ -431,8 +431,11 @@ class ASignedOutEntrySaysSo(unittest.TestCase):
         # The pane's three actions, and no fourth row pretending to be a verb.
         self.assertNotIn('Button("Disconnect")', mac)
         self.assertNotIn("isSignInSheetPresented", mac)
+        # The phone carries the same three verbs: its pane was left behind when the Mac's was cut
+        # down, and offered five rows with two of them the same door.
         phone = block(MOBILE_SETTINGS, "private var connectionSection: some View", "private func hostRow")
-        self.assertIn('Label("Connect a new server"', phone)
+        self.assertIn('Label("Connect a server"', phone)
+        self.assertIn('Label("Manage Devices"', phone)
         self.assertIn('Label("Sign out"', phone)
 
 

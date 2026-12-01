@@ -170,6 +170,12 @@ command for anyone who wants to stop it by hand. Saved hosts below the three act
 buttons — a press opens (or signs in to) that host, and the one quiet **Forget** beside it removes
 the row.
 
+**The phone carries the same three** (Settings → Connection: *Connect a server*, *Manage Devices*,
+*Sign out*), and its Skills sheet is two sections instead of one: **Instructions** — the persona,
+`soul` and `memory` from `/v1/bots/{bot}/instructions`, one row each with its character count, with
+`memory` listed even before it has been written — and **Skills** — the folders the bot's harness
+loads, from `/v1/bots/{bot}/skills`, name and one line each.
+
 ### Several hosts
 
 Each saved host keeps its own credential, its own last-opened bot and its own conversation cache,
@@ -291,7 +297,8 @@ any bot the host serves, and keep the engine's RPCs for a bot the engine holds:
 | Previous conversations | `GET /v1/bots/{bot}/conversation/archived` | A read-only list: name, message count, first/last said, when it was archived. There is no route that pages an archived conversation, so the row opens its **record** and says where the words are rather than drawing an empty chat. |
 | Compact | `POST /v1/bots/{bot}/conversation/compress` | `/compact`, the panel row, the drawer row, the palette command. Every row stays; the summary replaces the *context* the next turn is injected with, so the transcript does not change and the context gauge is cleared. |
 | Steer | `POST /v1/bots/{bot}/messages/{turn}/steer` | A second send while a turn is running offers **Send as correction**. `202` means the turn queued it and wrote the row — the app re-reads and the correction appears at the point it was sent. `501 steer_unsupported` is the host's sentence, shown as-is, with the text back in the composer. |
-| Instructions | `GET`+`PUT` `/v1/bots/{bot}/instructions` | The Skills sheet, for a bot the host serves: the persona (`binding.json`'s own field, so a save is read on the next turn) and each named document. No toggles — there is no index to turn an entry off in; a document is text the bot follows. |
+| Instructions | `GET`+`PUT` `/v1/bots/{bot}/instructions` | The Skills sheet's **Instructions** section, for a bot the host serves: the persona (`binding.json`'s own field, so a save is read on the next turn) and each named document. No toggles — there is no index to turn an entry off in; a document is text the bot follows. |
+| Skills | `GET` /v1/bots/{bot}/skills | The same sheet's **Skills** section: one row per folder in the bot's own `harness/.claude/skills`, with the line its `SKILL.md` says about itself. Read-only — a skill is a file the harness loads, not an index entry to switch off. |
 
 **Soul = persona, memory = the `memory` document.** The two editors a bot's settings opens use
 exactly the routes above, for a bot the host serves — the same two the Skills/Instructions panel
