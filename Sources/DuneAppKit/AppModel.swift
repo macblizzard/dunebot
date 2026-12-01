@@ -606,6 +606,16 @@ public final class AppModel: ObservableObject {
 
     /// The open in flight, so a newer open can cancel it and a disappearing screen can too.
     private var openTask: Task<SessionID?, Never>?
+    /// When each bot was last asked to pre-warm, so one conversation asks once.
+    ///
+    /// Every open of a conversation and every return to the foreground calls the route, and without
+    /// this a minute of ordinary use asked a dozen times for the same bot: twelve requests whose
+    /// only product was a log line, while the host answered `already_warm` behind them. The window is
+    /// the daemon's own comfort zone (`DUNE_HARNESS_WARM_IDLE`, five minutes), so a repeat inside it
+    /// could not have opened anything anyway.
+    private var prewarmedAt: [String: Date] = [:]
+    /// How long one bot's pre-warm is taken as still holding. See `prewarmedAt`.
+    static let prewarmRepeatWindow: TimeInterval = 300
     /// Which open the state above belongs to. A late answer from a superseded open must not clear
     /// the newer one's state.
     private var openGeneration = 0
@@ -1558,6 +1568,9 @@ public final class AppModel: ObservableObject {
         eventTask = nil
         unreadSweepTask?.cancel()
         unreadSweepTask = nil
+        // The host and everything parked on it are gone with this model: the next one may be a
+        // different machine, and a window from this launch must not silence its first pre-warm.
+        prewarmedAt = [:]
         // A press in flight keeps its poll: the owner asked for an update, and cancelling here would
         // leave the row frozen at "Downloading…" with nothing looking for the answer.
         await client.disconnect()
@@ -2361,16 +2374,29 @@ public final class AppModel: ObservableObject {
     /// The host answers 409 while the bot is answering a turn, 404 on a build without the route,
     /// and an older bridge has nothing to warm — every one of those is a line in this device's log,
     /// because a hint that did not land must not become an error on a screen the owner just opened.
+    ///
+    /// **One per bot per window.** The call sites are every open of a conversation and every return
+    /// to the foreground, so a minute of use asked a dozen times for the same bot and printed a
+    /// dozen "the host opened the session" lines — a storm in the log with one child behind it,
+    /// because the host answers the repeats `already_warm`. A window in the app's own vocabulary
+    /// (the same five minutes the daemon parks a session for) makes the repeat a no-op that never
+    /// leaves the device, and the line is worded as what it is: an ask, not a session.
     public func prewarmConversation(_ botID: String) {
         // An engine bot has no child to warm; the route would 404 and this would be a wasted call
         // per open.
         guard harnessOwns(botID) else { return }
+        let now = Date()
+        if let asked = prewarmedAt[botID], now.timeIntervalSince(asked) < Self.prewarmRepeatWindow {
+            return
+        }
+        prewarmedAt[botID] = now
         Task { [weak self] in
             guard let self else { return }
             do {
                 try await self.client.prewarmBot(botID)
-                ClientLog.note("prewarm \(botID): the host opened the session", level: .info,
-                               category: "session")
+                ClientLog.note("prewarm \(botID): asked the host to open the session (one per "
+                               + "conversation; repeats are the host's own `already_warm`)",
+                               level: .info, category: "session")
             } catch {
                 ClientLog.note("prewarm \(botID) not taken: \(error.localizedDescription)",
                                level: .info, category: "session")

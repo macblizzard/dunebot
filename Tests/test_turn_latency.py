@@ -116,17 +116,23 @@ class ReplayAnswersWhatWasMissed(unittest.TestCase):
 
 
 class TheIdleStreamSaysItIsAlive(unittest.TestCase):
-    def test_the_heartbeat_is_ten_seconds_and_a_comment(self) -> None:
-        self.assertIn("const EVENT_HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(10);", TURN)
+    def test_the_heartbeat_is_five_seconds_and_a_comment(self) -> None:
+        # Five seconds, not ten. Ten seconds was the whole fault: a client that counts bytes (and
+        # re-dials a stream silent for its own timeout) sat exactly one dropped write away from
+        # re-dialling a healthy stream, and the app's own log shows it giving up at 41 s.
+        self.assertIn("pub const EVENT_HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(5);", TURN)
         events = block(TURN, "pub async fn events(", "\n}\n")
-        self.assertIn("KeepAlive::new().interval(heartbeat())", events,
-                      "axum's default is 15 s and only counts when idle; the interval is the contract")
+        self.assertIn("event_stream(bot, receiver, replay, heartbeat())", events,
+                      "the stream is not handed the heartbeat interval")
+        self.assertNotIn(".keep_alive(", events,
+                         "a second timer writing its own comment is one writer too many")
 
-    def test_the_interval_is_a_knob_with_a_floor(self) -> None:
+    def test_the_interval_is_a_knob_with_a_floor_and_a_ceiling(self) -> None:
         heartbeat = block(TURN, "fn heartbeat() -> std::time::Duration {", "\n}\n")
         self.assertIn('std::env::var("DUNE_EVENTS_HEARTBEAT")', heartbeat)
-        self.assertIn(".map(|s| std::time::Duration::from_secs(s.max(1)))", heartbeat,
-                      "a zero interval would be a busy loop")
+        self.assertIn(".map(|s| std::time::Duration::from_secs(s.clamp(1, EVENT_HEARTBEAT.as_secs())))",
+                      heartbeat,
+                      "a zero interval is a busy loop, and one over five seconds is the fault itself")
         self.assertIn(".unwrap_or(EVENT_HEARTBEAT)", heartbeat)
 
     def test_the_app_treats_missing_heartbeats_as_death_and_nothing_else(self) -> None:

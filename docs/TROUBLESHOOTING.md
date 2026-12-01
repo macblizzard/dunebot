@@ -68,6 +68,22 @@ Remember there is no port in the URL. If a `:8443` is in the app's saved host, e
 - `curl https://<host>.<tailnet>.ts.net/v1/health` from another tailnet device — if that fails, the
   problem is the host, not the app.
 
+## A turn stream that opens slowly or goes silent
+
+`GET /v1/bots/{bot}/events` is a stream, not a turn: the head is written the moment the route runs
+and the body's first line is a keepalive comment, so an app's dial is finished in milliseconds even
+with nothing to say. If a client still logs `HTTP 200 after 10000 ms`, it is measuring the first
+**body** byte and the host is writing nothing until the first frame — the old build sent headers at
+3 ms and its first body byte at 10 005 ms, exactly one keepalive interval, which is what the app
+reported as a ten-second open. If it logs `has carried no bytes for 40s — no heartbeat either`, the
+keepalive is missing or longer than the client's patience: on a current host an idle stream carries a
+`:` comment every five seconds (`DUNE_EVENTS_HEARTBEAT` lowers it, capped at 5), so prove it with
+`timeout 20 curl -sN -H "authorization: Bearer $(sudo cat /var/lib/duned/local.token)" https://<host>/v1/bots/<bot>/events`
+and watch the lines arrive five seconds apart — a re-dial that opens a new harness session each time
+is the other half of the same fault, because `POST /v1/bots/{bot}/prewarm` is idempotent per bot: the
+second call inside the idle window answers `already_warm` with the session that is already open, in
+0 ms, and never spawns a second child.
+
 ## Pairing was removed
 
 Codes are single-use and expire in minutes. Mint a fresh one:

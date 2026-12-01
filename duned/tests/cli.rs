@@ -517,7 +517,6 @@ fn fake_engine_and_service(wants_token: bool, devices: u16, devices_body: &'stat
                             )
                             .await;
                     } else if let Ok(mut ws) = tokio_tungstenite::accept_async(stream).await {
-                        use futures_util::SinkExt;
                         let _ = ws.close(None).await;
                     }
                     continue;

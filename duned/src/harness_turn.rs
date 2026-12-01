@@ -84,7 +84,7 @@ use crate::routes::{require_device, AppState, PROXY_HEADERS};
 use crate::store::{HarnessRow, Store};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use axum::response::sse::{Event as SseEvent, KeepAlive, Sse};
+use axum::response::sse::{Event as SseEvent, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::{Deserialize, Serialize};
@@ -227,19 +227,36 @@ struct Frame {
 /// subscriber that asks for them is told (`replay.gap`) rather than handed a silently short turn.
 pub const EVENT_RING_FRAMES: usize = 256;
 pub const EVENT_RING_BYTES: usize = 1 << 20;
-/// The heartbeat an idle stream carries, in seconds. Well under the app's 30 s "this stream is
-/// dead" rule, so a quiet turn and a severed connection can never look alike.
-const EVENT_HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(10);
+/// The longest an events stream may stay silent, in seconds. A stream writes one as soon as it
+/// opens and another whenever it has had nothing to say for this long — so a healthy stream is
+/// never silent past it, and a client's "no bytes for N seconds means dead" rule can be well under
+/// the app's own 20 s re-dial threshold.
+///
+/// Two seconds of headroom under a 5 s client rule is deliberate: the send is best effort, so the
+/// gap a client actually measures is this interval plus the write, never less than the interval.
+/// Five seconds is also what makes the app's 20 s "the stream carried nothing" line impossible on a
+/// healthy stream: four comments arrive inside any such window.
+pub const EVENT_HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// `DUNE_EVENTS_HEARTBEAT`, in seconds — the test seam for [`EVENT_HEARTBEAT`]. The default is the
-/// contract; the knob exists so a test can prove the comment is emitted without waiting ten
-/// seconds, and it is floored at one second because a zero interval is a busy loop.
+/// The comment an idle stream carries. An SSE comment (`:` + text) is not a frame: a conforming
+/// client ignores it as data, and every transport — a proxy, `URLSession`, a raw socket — counts its
+/// bytes as liveness. That is the whole point: liveness without inventing an event.
+const HEARTBEAT_COMMENT: &str = "keepalive";
+
+/// `DUNE_EVENTS_HEARTBEAT`, in seconds — the knob for [`EVENT_HEARTBEAT`]. Floored at one second
+/// because a zero interval is a busy loop, and capped at five because a longer one is the fault
+/// this constant exists to prevent: a stream the app re-dials while it is perfectly healthy.
 fn heartbeat() -> std::time::Duration {
     std::env::var("DUNE_EVENTS_HEARTBEAT")
         .ok()
         .and_then(|v| v.trim().parse::<u64>().ok())
-        .map(|s| std::time::Duration::from_secs(s.max(1)))
+        .map(|s| std::time::Duration::from_secs(s.clamp(1, EVENT_HEARTBEAT.as_secs())))
         .unwrap_or(EVENT_HEARTBEAT)
+}
+
+/// The keepalive line: a bare SSE comment, ignored as a frame and counted as bytes.
+fn heartbeat_line() -> SseEvent {
+    SseEvent::default().comment(HEARTBEAT_COMMENT)
 }
 
 /// One bot's events: the live fan-out plus the ring a late subscriber is served from.
@@ -1429,8 +1446,15 @@ pub async fn get_messages(
 /// When the requested range has already rolled out of the bot's ring the stream says so with a
 /// `replay.gap` frame — never a silently short turn — and `GET …/messages` is the durable copy.
 ///
-/// An idle stream carries a comment line every [`EVENT_HEARTBEAT`] seconds, so a client can tell
-/// "quiet" from "dead" without re-dialling and a proxy cannot time the stream out.
+/// **The head goes out first, and the first body byte with it.** A stream is not a turn: the status
+/// line and the headers are written the moment the route runs, and the body's first write is a
+/// keepalive comment that is emitted before anything else can hold it up — before the replay, before
+/// the first frame, and with no turn in flight at all. That is what makes the dial instant, and it
+/// is why this handler contains no `await` on a turn: a route that waits for its first frame makes
+/// every open wait for the model, and the owner reads 10 s of that as a broken app.
+///
+/// An idle stream then carries a comment line every [`EVENT_HEARTBEAT`] seconds, so a client can
+/// tell "quiet" from "dead" without re-dialling, and a proxy cannot time the stream out.
 pub async fn events(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -1450,10 +1474,16 @@ pub async fn events(
     // while the ring was being read; the overlap between the two is dropped by id in the stream.
     let receiver = hub().channel(&bot).subscribe();
     let replay = hub().replay(&bot, last_id);
-    let stream = event_stream(bot, receiver, replay);
-    Ok(Sse::new(stream)
-        .keep_alive(KeepAlive::new().interval(heartbeat()))
-        .into_response())
+    let stream = event_stream(bot, receiver, replay, heartbeat());
+    // The head is written from a stream that has already been handed its first line, so the
+    // response is complete before this function returns. No turn is awaited here and none may be:
+    // that is the difference between a 2 ms dial and a 10 s one.
+    //
+    // No `KeepAlive` layer either. It is a second timer writing an empty comment on its own clock,
+    // and two writers with one contract is how a stream ends up with comments at 5 s *and* at 10 s
+    // and nobody able to say which interval the client is relying on. The stream owns the
+    // heartbeat, at `heartbeat()`, measured from the last thing it wrote.
+    Ok(Sse::new(stream).into_response())
 }
 
 /// One `Frame` on the wire: its name, its id and its payload.
@@ -1466,18 +1496,33 @@ fn frame_event(frame: Frame) -> SseEvent {
 
 /// Map the broadcast receiver (a sync `recv`) onto the async stream SSE wants, after the replay.
 ///
-/// Order is the contract: `replay.gap` (when the buffer had rolled over), then the buffered frames
-/// oldest-first, then the live ones — filtered to `id >= from` so a frame that was in both the
-/// snapshot and the receiver's queue is delivered once. A lagged subscriber skips forward (the
-/// frames it missed are in the ring, and the next dial asks for them by id); a closed channel ends
-/// the stream, and the client re-subscribes with its `Last-Event-ID`.
+/// Order is the contract: **the opening keepalive**, then `replay.gap` (when the buffer had rolled
+/// over), then the buffered frames oldest-first, then the live ones — filtered to `id >= from` so a
+/// frame that was in both the snapshot and the receiver's queue is delivered once, and with a
+/// comment whenever `every` has passed with nothing sent.
+///
+/// The opening comment is the first thing written on *every* stream, idle or busy. It is what a
+/// client's "the dial opened" milestone is measured against (`URLSession.bytes` does not answer
+/// until the first body byte arrives), so a stream that only speaks when it has a frame makes every
+/// open take as long as the first keepalive tick — ten seconds of an app that looks hung for no
+/// reason the owner can see.
+///
+/// A lagged subscriber skips forward (the frames it missed are in the ring, and the next dial asks
+/// for them by id); a closed channel ends the stream, and the client re-subscribes with its
+/// `Last-Event-ID`.
 fn event_stream(
     bot: String,
     mut receiver: tokio::sync::broadcast::Receiver<Frame>,
     replay: Replay,
+    every: std::time::Duration,
 ) -> futures_util::stream::BoxStream<'static, Result<SseEvent, Infallible>> {
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel::<Result<SseEvent, Infallible>>();
     tokio::spawn(async move {
+        // First body byte, unconditionally: the head is already written by the time this runs, and
+        // a stream that has written nothing yet is a stream the client cannot call open.
+        if tx.send(Ok(heartbeat_line())).is_err() {
+            return;
+        }
         if let Some(gap) = replay.gap {
             // Not an error and not a past-tense transcript: a statement of what this client did not
             // see, so a reader can fetch it (`GET /v1/bots/{bot}/messages`) instead of showing a
@@ -1512,19 +1557,32 @@ fn event_stream(
                 return;
             }
         }
+        // Silence, measured from the last thing written rather than from a fixed ticker: a turn that
+        // is streaming deltas is never interrupted by a comment, and a stream with nothing to say
+        // writes one the moment `every` has elapsed.
+        let mut due = tokio::time::Instant::now() + every;
         loop {
-            match receiver.recv().await {
-                Ok(frame) => {
-                    // Already delivered in the snapshot.
-                    if frame.id < from {
-                        continue;
+            tokio::select! {
+                received = receiver.recv() => match received {
+                    Ok(frame) => {
+                        // Already delivered in the snapshot.
+                        if frame.id < from {
+                            continue;
+                        }
+                        if tx.send(Ok(frame_event(frame))).is_err() {
+                            return;
+                        }
+                        due = tokio::time::Instant::now() + every;
                     }
-                    if tx.send(Ok(frame_event(frame))).is_err() {
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
+                },
+                _ = tokio::time::sleep_until(due) => {
+                    if tx.send(Ok(heartbeat_line())).is_err() {
                         return;
                     }
+                    due = tokio::time::Instant::now() + every;
                 }
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => continue,
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
             }
         }
     });
@@ -1659,6 +1717,7 @@ mod tests {
     use crate::display::DisplayHub;
     use crate::pairing::Pairing;
     use crate::test_support::scratch;
+    use futures_util::StreamExt as _;
     use std::path::Path;
 
     fn state_on(dir: &Path) -> Arc<AppState> {
@@ -1770,6 +1829,108 @@ mod tests {
         let mut rx = hub.channel("bruno").subscribe();
         hub.publish("aria", "message.done", &json!({}));
         rx.try_recv().expect_err("another bot's events are not this bot's");
+    }
+
+    // ---- the stream's own words: a keepalive before anything else ---------------------------------
+
+    /// Render one SSE event the way the socket would, so a test can tell a comment from a frame.
+    async fn rendered(event: SseEvent) -> String {
+        let body = Sse::new(futures_util::stream::iter(vec![Ok::<SseEvent, Infallible>(event)]))
+            .into_response()
+            .into_body();
+        let bytes = axum::body::to_bytes(body, 4096).await.expect("the event's bytes");
+        String::from_utf8_lossy(&bytes).to_string()
+    }
+
+    /// The 10-second dial: a client counts the stream as open when its first **body byte** arrives,
+    /// so a stream that writes nothing until it has a frame — or until the first keepalive tick —
+    /// makes every open wait that long. The first thing an idle stream writes is a comment, now.
+    #[tokio::test]
+    async fn a_stream_writes_a_keepalive_before_it_has_anything_to_say() {
+        let (_sender, receiver) = tokio::sync::broadcast::channel::<Frame>(8);
+        // Two seconds: if the opening comment came from the ticker instead of the open, this test
+        // would take two seconds and fail its own budget.
+        let mut stream = event_stream(
+            "aria".to_string(),
+            receiver,
+            Replay::default(),
+            std::time::Duration::from_secs(2),
+        );
+        let started = std::time::Instant::now();
+        let first = tokio::time::timeout(std::time::Duration::from_millis(500), stream.next())
+            .await
+            .expect("a byte at the open, not a wait")
+            .expect("one item")
+            .expect("not an error");
+        let elapsed = started.elapsed();
+        assert_eq!(rendered(first).await, format!(": {HEARTBEAT_COMMENT}\n\n"));
+        assert!(
+            elapsed < std::time::Duration::from_millis(200),
+            "the open wrote nothing for {elapsed:?} — a client measures its dial against this"
+        );
+    }
+
+    /// Silence is bounded: with nothing to say, the stream writes a comment every `every`, so a
+    /// client's "no bytes means dead" rule can never fire on a healthy stream.
+    #[tokio::test]
+    async fn an_idle_stream_keeps_talking_at_the_heartbeat_interval() {
+        let (_sender, receiver) = tokio::sync::broadcast::channel::<Frame>(8);
+        let every = std::time::Duration::from_millis(40);
+        let mut stream = event_stream("aria".to_string(), receiver, Replay::default(), every);
+        let started = std::time::Instant::now();
+        let mut arrivals = Vec::new();
+        for _ in 0..4 {
+            let item = tokio::time::timeout(std::time::Duration::from_secs(2), stream.next())
+                .await
+                .expect("the stream never went quiet")
+                .expect("one item")
+                .expect("not an error");
+            assert_eq!(rendered(item).await, format!(": {HEARTBEAT_COMMENT}\n\n"));
+            arrivals.push(started.elapsed());
+        }
+        // The first is the open, the rest are ticks: no gap may be longer than one interval plus
+        // enough slack for a loaded box to run the task.
+        let slack = std::time::Duration::from_millis(120);
+        for pair in arrivals.windows(2) {
+            let gap = pair[1] - pair[0];
+            assert!(gap <= every + slack, "a {gap:?} gap with a {every:?} heartbeat: {arrivals:?}");
+        }
+        assert!(
+            arrivals[3] < every * 4 + slack,
+            "four comments inside four intervals: {arrivals:?}"
+        );
+    }
+
+    /// A frame is what a busy stream writes, and the heartbeat hides behind it: the comment is
+    /// timed from the last thing sent, so a turn that is streaming is never interleaved with
+    /// keepalives it does not need.
+    #[tokio::test]
+    async fn a_frame_takes_the_place_of_the_comment_that_was_due() {
+        let (sender, receiver) = tokio::sync::broadcast::channel::<Frame>(8);
+        let mut stream = event_stream(
+            "aria".to_string(),
+            receiver,
+            Replay::default(),
+            std::time::Duration::from_millis(400),
+        );
+        // The open.
+        let _ = tokio::time::timeout(std::time::Duration::from_millis(200), stream.next())
+            .await
+            .expect("open")
+            .expect("one item");
+        // A frame inside the interval: it arrives as itself, numbered, with no comment in front.
+        sender
+            .send(Frame { id: 7, name: "message.delta".to_string(), payload: json!({"text": "hi"}).to_string() })
+            .expect("a subscriber is attached");
+        let item = tokio::time::timeout(std::time::Duration::from_millis(200), stream.next())
+            .await
+            .expect("the frame")
+            .expect("one item")
+            .expect("not an error");
+        let wire = rendered(item).await;
+        assert!(wire.contains("event:message.delta") || wire.contains("event: message.delta"), "{wire}");
+        assert!(wire.contains("id:7") || wire.contains("id: 7"), "{wire}");
+        assert!(!wire.starts_with(':'), "a frame, not a comment: {wire}");
     }
 
     // ---- the ring: replay to a subscriber that arrived late -------------------------------------

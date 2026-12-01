@@ -782,7 +782,7 @@ mod tests {
             assert_eq!(plan.access, Access::OwnerOnly, "input {group:?}/{user:?}");
             assert!(plan.warning.is_some(), "input {group:?}/{user:?}");
 
-            let token = LocalToken::load_or_create_with(&path, &plan).unwrap();
+            let _token = LocalToken::load_or_create_with(&path, &plan).unwrap();
             assert_eq!(mode(&path), 0o600, "input {group:?}/{user:?}");
         }
         let _ = std::fs::remove_dir_all(&dir);

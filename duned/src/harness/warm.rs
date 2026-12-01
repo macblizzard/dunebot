@@ -160,20 +160,26 @@ impl Inner {
         None
     }
 
-    /// Whether a usable child is parked for this bot — asked **without** taking it.
+    /// The session the parked child is already holding open, or `None` when there is nothing parked.
     ///
-    /// `take` is the turn's claim and removes the entry; a pre-warm asking "is this bot already
-    /// covered?" must not disturb the turn that will claim it, so this reads the same three facts
-    /// `take` decides on (bot, driver, liveness, window) and leaves the entry where it is.
-    fn peek(&self, bot: &str, driver: &str) -> bool {
+    /// This is the pre-warm's "is this bot already covered?" — asked **without** taking anything, so
+    /// it never disturbs the turn that will claim the entry. It reads the same three facts `take`
+    /// decides on (bot, driver, liveness, window) and leaves the entry where it is, and it answers
+    /// the **session id** rather than a boolean: a pre-warm that finds one answers *that* session
+    /// instead of spawning a second, and a repeat call that said `already_warm` with an empty
+    /// `session` would look to a client — and to whoever greps the host log — like a fresh session
+    /// that has no id yet.
+    fn peek_session(&self, bot: &str, driver: &str) -> Option<String> {
         if !self.enabled() {
-            return false;
+            return None;
         }
         let entries = Self::lock(self.entries.lock());
-        match entries.get(bot) {
-            Some(warm) => warm.driver == driver && !warm.client.is_closed() && warm.idle_for() < self.idle,
-            None => false,
+        let warm = entries.get(bot)?;
+        let usable = warm.driver == driver && !warm.client.is_closed() && warm.idle_for() < self.idle;
+        if !usable {
+            return None;
         }
+        warm.link.as_ref().map(|link| link.session.clone())
     }
 
     fn put(&self, warm: Warm) -> bool {
@@ -257,11 +263,11 @@ impl Pool {
         self.inner.take(bot, driver)
     }
 
-    /// Is this bot already sitting in the pool? The pre-warm route's idempotence check: a bot that
-    /// is already warm answers without spawning a second child, and the entry is left for the turn
-    /// that will claim it.
-    pub fn peek(&self, bot: &str, driver: &str) -> bool {
-        self.inner.peek(bot, driver)
+    /// The session already open for this bot, when this bot is sitting in the pool. `None` means a
+    /// pre-warm has something to do; `Some(id)` is the answer a repeat call gives back, so the
+    /// second tap in a session names the session the first one opened instead of opening another.
+    pub fn parked_session(&self, bot: &str, driver: &str) -> Option<String> {
+        self.inner.peek_session(bot, driver)
     }
 
     /// The idle window this pool keeps a child for. The pre-warm throttle uses the same window, so

@@ -881,7 +881,7 @@ async fn run_wizard(
 /// wizard is one screen with the two choices and the honest warning about what the password is.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn before_the_first_user_every_page_is_the_wizard() {
-    let (mut browser, _web, app, dir) = boot_fresh("setup-only").await;
+    let (browser, _web, app, dir) = boot_fresh("setup-only").await;
     for path in [
         "/app",
         "/app/bots",
