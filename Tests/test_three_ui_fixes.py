@@ -201,11 +201,12 @@ class TheComposerNamesTheModelAndItsContext(unittest.TestCase):
             self.assertNotIn("ComposerModelPill(", source, name)
 
     def test_the_numbers_come_from_the_host_and_the_shared_token_rule(self) -> None:
-        # `TokenCount`, the rule the phone's header already prints, not a second rounding. Six uses
-        # of the one rounding: the context gauge's two halves, the turn tail, the gauge with no
-        # denominator, and the session total with and without its `+turn` tail. A seventh formatter
-        # elsewhere would still be a second answer; this counts the rule's own call sites.
-        self.assertEqual(self.LINE.count("TokenCount.short("), 6)
+        # `TokenCount`, the rule the phone's header already prints, not a second rounding. Five uses
+        # of the one rounding: the context gauge's two halves, the gauge with no denominator, and the
+        # session total with and without its `+turn` tail (the tooltip's, since the row stopped
+        # printing a delta). A seventh formatter elsewhere would still be a second answer; this
+        # counts the rule's own call sites.
+        self.assertEqual(self.LINE.count("TokenCount.short("), 5)
         self.assertIn('"\\(TokenCount.short(used))/\\(TokenCount.short(limit))"', self.LINE)
         self.assertIn("guard let limit, limit > 0 else { return TokenCount.short(used) }", self.LINE)
         # A provider and a model, in the host's own words; a name that already carries a slash is
@@ -254,7 +255,9 @@ class TheComposerNamesTheModelAndItsContext(unittest.TestCase):
         # `Text` fed by one rule (`ComposerSessionRow.gauge`: the host's window pair, else that pair
         # with a measured zero, else the same zero), in a fixed box, so no branch can forget the
         # width and no state can draw nothing.
-        self.assertIn("SessionLine.occupancy(used: used, limit: limit, turn: turn)", self.ROW)
+        self.assertIn("SessionLine.context(used: used, limit: limit)", self.ROW)
+        self.assertNotIn("SessionLine.occupancy(", self.ROW,
+                         "no `· +N` wrapper: the row prints the pair and nothing beside it")
         self.assertIn("Text(gauge)", self.ROW)
         gauge = between(self.ROW, "Text(gauge)", ".accessibilityLabel")
         self.assertIn(".frame(width: Self.gaugeWidth, alignment: .trailing)", gauge)

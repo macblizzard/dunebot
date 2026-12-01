@@ -34,21 +34,18 @@ public enum SessionLine {
     /// own context window in the catalogue. `0` is a measurement (an empty conversation); `nil` is
     /// "the host has not said", and only then is there no line — a made-up `1M` is exactly the kind
     /// of number a reader would trust.
+    ///
+    /// **This is the only thing the composer's row prints.** The row briefly wrapped it with a
+    /// `· +1.2k` tail for the turn that had just landed. That tail was the frame's `input_tokens +
+    /// output_tokens`, and on a cached prompt it is dominated by the cache re-read of the whole
+    /// conversation — so the row read `263k/1M · +150k` and described a context that had grown by
+    /// half a million tokens. It is noise beside a gauge. Asked 2026-12-01, from the shipped 0.1.718
+    /// build: gone. The turn's own tokens still answer a question, so they live in the row's tooltip
+    /// and its accessibility label, not on the row.
     public static func context(used: Int?, limit: Int?) -> String? {
         guard let used, used >= 0 else { return nil }
         guard let limit, limit > 0 else { return TokenCount.short(used) }
         return "\(TokenCount.short(used))/\(TokenCount.short(limit))"
-    }
-
-    /// `123k/1M · +1.2k` — the gauge, and the turn that just landed beside it.
-    ///
-    /// The tail is that frame's own tokens; it is deliberately quieter than the gauge and disappears
-    /// the moment the next send starts (`AppModel.turnTokens`), so the row has one number most of the
-    /// time and a second only for as long as it is news.
-    public static func occupancy(used: Int?, limit: Int?, turn: Int?) -> String? {
-        guard let gauge = context(used: used, limit: limit) else { return nil }
-        guard let turn, turn > 0 else { return gauge }
-        return "\(gauge) · +\(TokenCount.short(turn))"
     }
 
     /// `12.4k Tokens` — the conversation's running total — and `· +1.2k` when a turn just landed.
@@ -60,8 +57,10 @@ public enum SessionLine {
     /// paint is what keeps the count from appearing out of nowhere. `nil` — the host has not said —
     /// is the only value that has no line here, and the row has its own fallbacks for it.
     ///
-    /// No longer what the composer's row prints — see `occupancy`. It survives for the tooltip and
+    /// No longer what the composer's row prints — see `context`. It survives for the tooltip and
     /// the accessibility label, which is where a lifetime total belongs: available, not in the way.
+    /// The composer passes `turn: nil` and speaks the turn in words (`tokens in the last turn`), so
+    /// the `+N` tail here is for a caller that wants the pair in one string — never the row.
     public static func tokens(session: Int?, turn: Int?) -> String? {
         guard let session, session >= 0 else { return nil }
         let total = "\(TokenCount.short(session)) Tokens"

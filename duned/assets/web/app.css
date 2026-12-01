@@ -285,7 +285,8 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
   margin-left: auto; white-space: nowrap;
   font-variant-numeric: tabular-nums;  /* the counter never shifts when a digit changes */
   /* `used/window`, right-aligned in a box wide enough for the widest plausible pair: `0/1M` and
-     `123k/1M · +1.2k` occupy the same space, so a turn landing moves no layout. */
+     `999k/1M` occupy the same space, so a number landing moves no layout. The pair is the whole
+     counter: there is no `+N` turn tail on the row. */
   display: inline-block; min-width: 6.5ch; text-align: right;
   color: var(--db-quiet);
 }

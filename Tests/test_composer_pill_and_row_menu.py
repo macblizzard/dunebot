@@ -174,8 +174,10 @@ class TheComposerCarriesItsModelInTheRow(unittest.TestCase):
         self.assertIn(".truncationMode(.tail)", read(PILL),
                       "the model truncates rather than widening the pill")
         count = self.count_view()
-        self.assertIn("SessionLine.occupancy(used: used, limit: limit, turn: turn)", self.ROW_SOURCE,
+        self.assertIn("SessionLine.context(used: used, limit: limit)", self.ROW_SOURCE,
                       "the gauge comes from the one formatter both apps already share")
+        self.assertNotIn("SessionLine.occupancy(", self.ROW_SOURCE,
+                         "no `· +N` tail: the pair is the whole count")
         self.assertIn("Text(gauge)", self.ROW_SOURCE,
                       "one element, always drawn: no branch can leave the row blank")
         self.assertIn(".frame(width: Self.gaugeWidth, alignment: .trailing)", count,

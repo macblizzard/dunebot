@@ -1182,8 +1182,9 @@ fn composer_markup(
                 }
                 span class="spacer" {}
                 // The gauge: used of the model's window, fixed width and tabular digits so a
-                // number landing changes the digits and not the row. The session total lives in
-                // the tooltip — it answers "what has this chat cost", not "how full is it".
+                // number landing changes the digits and not the row. The pair is the whole counter
+                // — no `+N` for the turn that landed, which is mostly the prompt's cache re-read —
+                // and the session total and the turn's own tokens live in the tooltip.
                 span class="tokens" id="session-tokens"
                      data-window=(window.unwrap_or(0)) title=(gauge_title) {
                     (gauge)

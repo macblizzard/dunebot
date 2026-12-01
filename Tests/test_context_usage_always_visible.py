@@ -151,7 +151,10 @@ class TheRestoreComesFirst(unittest.TestCase):
                       "no record must mean the model alone, exactly as before")
 
     def test_the_one_formatter_is_still_the_composer_rows(self) -> None:
-        self.assertIn("SessionLine.occupancy(used: used, limit: limit, turn: turn)", ROW)
+        # One formatter for the pair: the row, the iPhone and the web page print `SessionLine`'s
+        # `context(used:limit:)` — there is no `+N` wrapper around it any more.
+        self.assertIn("SessionLine.context(used: used, limit: limit)", ROW)
+        self.assertNotIn("SessionLine.occupancy(", ROW)
         # The literal unit is the row's: a property may be *named* `sessionTokens` (the host's own
         # sum), but the model must never print one.
         self.assertNotIn('" Tokens"', code(MODEL),

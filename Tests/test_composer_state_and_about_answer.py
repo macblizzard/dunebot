@@ -25,7 +25,8 @@ What this holds, in the order the reader meets it:
   driver's name, and it is a button in every one of those states;
 * **the picker still lists options when the catalogue is non-authoritative**, with the host's `note`
   printed above them and the running model ticked;
-* **the counter prints a truthful zero** before any turn, and the host's total (with `+N`) after;
+* **the counter prints a truthful zero** before any turn, and `used/window` after — one pair, with
+  the lifetime total and the last turn's own tokens in the tooltip rather than on the row;
 * **About only says "could not check" when the check really failed** — an answered `available: false`
   reads `0.10.1 · no published build for linux-x86_64`, and the host's own `error` survives in the
   row's tooltip;
@@ -221,9 +222,11 @@ class TheCounterShowsATruthfulZero(unittest.TestCase):
 
     def test_the_row_is_never_blank_and_never_moves(self) -> None:
         # The visible number is the gauge — `used/window` — since 2026-12-01. `2.0M Tokens`, the
-        # conversation's lifetime sum, was printed here and was the complaint.
-        self.assertIn("SessionLine.occupancy(used: used, limit: limit, turn: turn)", COUNT)
-        self.assertIn("SessionLine.occupancy(used: 0, limit: limit, turn: turn)", COUNT,
+        # conversation's lifetime sum, was printed here and was the complaint; the `· +150k` tail
+        # that replaced its second half went the same way on 2026-12-01 (0.1.718). One pair, one
+        # number.
+        self.assertIn("SessionLine.context(used: used, limit: limit)", COUNT)
+        self.assertIn("SessionLine.context(used: 0, limit: limit)", COUNT,
                       "before any turn: a measured zero of the model's window")
         self.assertIn("?? SessionLine.noCountYet", COUNT)
         self.assertIn('public static let noCountYet = "0"', PILL)
@@ -246,7 +249,7 @@ class TheCounterShowsATruthfulZero(unittest.TestCase):
                         "case .toolStart(")
         self.assertIn("sessionTokens = sessionTotal", frame)
         self.assertIn("turnTokens = total > 0 ? total : nil", frame,
-                      "the `+N` is the turn's own news, and none of it is 0")
+                      "the turn's own news, for the tooltip: never a 0")
 
     def test_the_numbers_are_the_hosts_own(self) -> None:
         # The formatter reads no clock, counts no rows and derives nothing: each number is passed in.

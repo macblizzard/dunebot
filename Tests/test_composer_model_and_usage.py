@@ -168,8 +168,10 @@ class TheCounterShowsTurnAndSession(unittest.TestCase):
         self.assertIn("sessionTokens = sessionTotal", handler)
         self.assertIn("turnTokens = total > 0 ? total : nil", handler)
         # The row draws the gauge from `SessionLine` and keeps the totals for the tooltip, and
-        # neither composer computes anything. (Since 2026-12-01 the visible number is `used/window`.)
-        self.assertIn("SessionLine.occupancy(used: used, limit: limit, turn: turn)", ROW)
+        # neither composer computes anything. (Since 2026-12-01 the visible number is `used/window`,
+        # and since 0.1.718 it is that pair alone — no `· +N` tail.)
+        self.assertIn("SessionLine.context(used: used, limit: limit)", ROW)
+        self.assertNotIn("SessionLine.occupancy(", ROW)
         self.assertIn("SessionLine.tokens(session: session, turn: nil)", ROW)
         self.assertIn("public static func tokens(session: Int?, turn: Int?) -> String?", PILL)
         for source, name in ((MAC_BAR, "the Mac"), (PHONE_SCREEN, "the phone")):
@@ -186,7 +188,8 @@ class TheCounterShowsTurnAndSession(unittest.TestCase):
         # One line, fixed width, tabular digits: a number landing cannot move the row.
         self.assertIn(".frame(width: Self.gaugeWidth, alignment: .trailing)", ROW)
         self.assertIn(".monospacedDigit()", ROW)
-        # The previous turn's `+N` goes when the next send starts.
+        # The previous turn's number goes when the next send starts (it is the tooltip's, not the
+        # row's, but a `+150k` under a hover must not outlive its turn either).
         begin = between(MODEL, "private func beginLiveTurn() {", "\n    }")
         self.assertIn("turnTokens = nil", begin)
 
@@ -260,7 +263,8 @@ class TheDocsSayWhatWasBuilt(unittest.TestCase):
     def test_the_apps_doc_covers_the_picker_and_the_counter(self) -> None:
         for needle in ("The model pill, the picker and the token counter",
                        "PATCH /v1/bots/<bot>", "GET /v1/models?bot=",
-                       "GET /v1/bots/<bot>/usage", "+150"):
+                       "GET /v1/bots/<bot>/usage",
+                       "the composer shows context used out of the model's window"):
             self.assertIn(needle, APPS_DOC)
 
     def test_the_harness_doc_covers_the_catalogue_and_the_usage_frame(self) -> None:

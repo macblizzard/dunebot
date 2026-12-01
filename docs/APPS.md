@@ -358,12 +358,13 @@ opens on the Mac, and the drawer's on the phone. On a Dunebot host the list is t
   already fetches carries `model` and `effort`.
 
 **The counter.** Beside the pill, in the same row: `123k/1M` — **used of the model's context window**,
-not a running total — and, for as long as it is news, `· +150` for the turn that just landed. It reads
-`0/1M` before the first turn (the numerator is a measured zero, the denominator is the model's own
-window from `GET /v1/models`'s `context_window`); the conversation's lifetime total (`2.0M Tokens`,
-which this spot used to print) is in the tooltip and the accessibility label. `GET /v1/bots/{bot}/usage`
-answers the pair as `context: {used, window}`: `used` is the newest turn's `input_tokens +
-output_tokens`, `window` is the driver's registry value, `null` when it states none.
+not a running total — and nothing else: the composer shows context used out of the model's window, one
+number, with no `+N` turn tail beside it. It reads `0/1M` before the first turn (the numerator is a
+measured zero, the denominator is the model's own window from `GET /v1/models`'s `context_window`); the
+conversation's lifetime total (`2.0M Tokens`, which this spot used to print) and the last turn's own
+tokens are in the tooltip and the accessibility label. `GET /v1/bots/{bot}/usage` answers the pair as
+`context: {used, window}`: `used` is the newest turn's `input_tokens + output_tokens`, `window` is the
+driver's registry value, `null` when it states none.
 
 - **Both numbers come from the host.** The gauge's numerator rides the `usage` block on the final
   `message.done` frame of its stream (`context_used`, with the window in `context_max`), and

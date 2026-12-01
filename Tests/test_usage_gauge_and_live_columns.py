@@ -7,6 +7,11 @@ Two complaints from the shipped 0.1.715 build, measured on a live host with no e
   a question nobody asked. It is now the gauge: the newest turn's occupancy over the model's own
   context window, `0/1M` before the first turn, fixed width and tabular digits so a landing number
   moves no layout. The lifetime total moved to the tooltip and the accessibility label.
+* **The `+N` tail was noise.** The next pass put the turn that landed beside the gauge
+  (`263k/1M · +150k`, shipped in 0.1.718). That tail is the frame's `input_tokens + output_tokens`, and
+  a cached prompt re-reads the whole conversation, so it read as a context that had grown by half a
+  million. It is gone from every surface: the row prints `used/limit` and nothing else, and the turn's
+  own tokens join the lifetime total in the tooltip.
 * **Effort and the aux/vision model could not be chosen.** Every row of the Effort column was inert
   with `The bot's config could not be read.` beneath it, and `AUX · VISION MODEL` sat on
   `Reading the bot's config...`. Both reads went to `GET /v1/bots/{bot}/model-settings`, an engine
@@ -17,10 +22,12 @@ What each guard is for:
 
 * **One number, three surfaces.** The Mac, the iPhone and the web page all print `used/window`. Three
   formatters would be three answers, and the web page already had its own.
+* **One number, not two.** No surface prints a `+` delta on the row: a delta beside a gauge is a
+  second number answering a different question (this frame's tokens, cache re-read included).
 * **Nothing invented.** The numerator is the host's `context.used` (the newest turn's
   `input_tokens + output_tokens`); the denominator is the host's `context_window` from the driver's
   own registry. `nil` prints no denominator rather than a made-up `1M`.
-* **No layout jump.** `0/1M` and `123k/1M · +1.2k` must occupy one box: a fixed frame on the apps, a
+* **No layout jump.** `0/1M` and `999k/1M` must occupy one box: a fixed frame on the apps, a
   `min-width` in `ch` on the page, tabular digits everywhere.
 """
 
@@ -60,26 +67,42 @@ def code(text: str) -> str:
     return "\n".join(line.split("//", 1)[0] for line in text.splitlines())
 
 
-class TheCounterIsAUsedOfWindowGauge(unittest.TestCase):
-    """`123k/1M`, not `2.0M Tokens`."""
+def between(text: str, start: str, end: str) -> str:
+    """The slice from `start` up to the next `end`. Fails loudly rather than returning junk."""
+    begin = text.index(start) + len(start)
+    return text[begin:text.index(end, begin)]
 
-    def test_the_row_prints_the_pair_not_the_total(self) -> None:
+
+class TheCounterIsAUsedOfWindowGauge(unittest.TestCase):
+    """`123k/1M`, not `2.0M Tokens` — and not `123k/1M · +150k` either."""
+
+    def test_the_row_prints_the_pair_and_nothing_beside_it(self) -> None:
         body = code(ROW)
-        self.assertIn("SessionLine.occupancy(used: used, limit: limit, turn: turn)", body,
-                      "the visible number is used/window")
+        self.assertIn("SessionLine.context(used: used, limit: limit)", body,
+                      "the visible number is used/window, from the one formatter")
         self.assertNotIn("count = SessionLine.tokens(", body,
                          "the lifetime total was the shipped bug: it must not reach the text")
+        gauge = between(body, "private var gauge: String {", "\n    }")
+        self.assertNotIn("turn", gauge,
+                         "the turn's own tokens are the tooltip's, not the row's: a `+N` here is "
+                         "dominated by the prompt's cache re-read and reads as growth")
+        self.assertNotIn("+", gauge, "a gauge is one number")
 
     def test_the_gauge_is_the_two_numbers_from_the_host(self) -> None:
         self.assertIn('return "\\(TokenCount.short(used))/\\(TokenCount.short(limit))"', PILL)
         # With no window there is no denominator — and never a guessed one.
         self.assertIn("guard let limit, limit > 0 else { return TokenCount.short(used) }", PILL)
-        # The turn that just landed rides beside it, and only while it is news.
-        self.assertIn('return "\\(gauge) · +\\(TokenCount.short(turn))"', PILL)
+        # The pair is the whole of it: the `· +N` wrapper was deleted, so there is one formatter for
+        # the row and no second spelling of the same two numbers.
+        self.assertNotIn("func occupancy(", PILL)
+        pair = between(code(PILL), "public static func context(used: Int?, limit: Int?) -> String? {",
+                       "\n    }")
+        self.assertNotIn("turn:", pair, "the pair has no turn argument")
+        self.assertNotIn('"+"', pair)
 
     def test_before_any_turn_it_reads_zero_of_the_window(self) -> None:
-        self.assertIn("SessionLine.occupancy(used: 0, limit: limit, turn: turn)", ROW)
-        self.assertIn("public static let noCountYet = \"0\"", PILL)
+        self.assertIn("SessionLine.context(used: 0, limit: limit)", ROW)
+        self.assertIn('public static let noCountYet = "0"', PILL)
 
     def test_it_cannot_move_when_a_number_lands(self) -> None:
         body = code(ROW)
@@ -87,16 +110,22 @@ class TheCounterIsAUsedOfWindowGauge(unittest.TestCase):
         self.assertIn(".frame(width: Self.gaugeWidth, alignment: .trailing)", body,
                       "a fixed box, right-aligned: the edge the eye tracks never moves")
 
-    def test_the_session_total_moved_to_the_tooltip_and_the_label(self) -> None:
+    def test_the_session_total_and_the_turn_moved_to_the_tooltip_and_the_label(self) -> None:
         body = code(ROW)
         self.assertIn("SessionLine.tokens(session: session, turn: nil)", body,
                       "the total is still available, on hover")
         self.assertIn(".help(tooltip)", body)
         self.assertIn("accessibilityLabel(Self.accessibility(gauge: gauge, total: session, turn: turn))",
                       body)
+        tooltip = between(ROW, "private var tooltip: String {", "\n    }")
+        self.assertIn("tokens in the last turn", tooltip,
+                      "the turn's own tokens are named where they answer a question")
+        self.assertIn("spent since it started", tooltip, "and so is the conversation's sum")
         label = ROW.split("private static func accessibility(gauge: String, total: Int?, turn: Int?) -> String {", 1)[1]
         self.assertIn("tokens spent in this conversation", label,
                       "VoiceOver hears the gauge *and* the total, both named")
+        self.assertIn("plus \\(TokenCount.short(turn)) this turn", label,
+                      "and the turn, which the row no longer prints")
 
     def test_one_million_prints_as_one_m_not_one_point_zero(self) -> None:
         # A real window is 1 048 576. `1.0M` beside `123k` reads as a different unit.
@@ -152,6 +181,60 @@ class AllThreeSurfacesPrintTheSameGauge(unittest.TestCase):
         self.assertIn("min-width: 6.5ch", WEB_CSS)
         self.assertIn("Math.round((value / 1000000) * 10) / 10", WEB_JS,
                       "1 048 576 is `1M`, not `1.0M`, on the page too")
+
+
+class NoSurfacePrintsATurnDeltaOnTheRow(unittest.TestCase):
+    """`263k/1M`, never `263k/1M · +150k`.
+
+    The tail was the frame's `input_tokens + output_tokens`. A cached prompt re-reads the whole
+    conversation, so on a real turn the tail is mostly cache and the pair read as if the context had
+    grown by half a million tokens. Both surfaces now print the pair and nothing else; the turn's own
+    tokens live with the lifetime total in the tooltip.
+    """
+
+    def test_the_apps_row_prints_no_plus_and_no_turn(self) -> None:
+        body = code(ROW)
+        self.assertNotIn("· +", body, "no `· +N` tail on the row")
+        self.assertNotIn('"+"', body, "a delta would be a literal `+` in the drawn string")
+        # The only `Text` in the body is the gauge, so nothing else can be appended beside it.
+        self.assertEqual(body.count("Text("), 1)
+        self.assertIn("Text(gauge)", body)
+
+    def test_the_page_prints_no_plus_and_no_turn(self) -> None:
+        gauge = between(WEB_MOD, "let gauge = match window {", "\n    };")
+        self.assertNotIn('"+"', gauge, "the pair is two counts and a slash, nothing else")
+        self.assertIn('None => count_short(used)', gauge)
+        # The element's content is the pair, whole: no second span, no tail.
+        span = between(WEB_MOD, 'span class="tokens" id="session-tokens"', "(gauge)")
+        self.assertNotIn('"+"', span)
+        self.assertNotIn("turn", span.replace("turns", ""))
+        # …and the script that moves it on a frame writes the same pair.
+        script = between(WEB_JS, "function setContext(used, window) {", "\n  }")
+        self.assertNotIn('"+"', script)
+        self.assertIn('shortCount(used) + "/" + shortCount(limit)', script)
+        self.assertIn(": shortCount(used)", script, "no window: the count alone")
+
+    def test_the_tooltip_still_carries_the_turn_and_the_total(self) -> None:
+        tooltip = between(ROW, "private var tooltip: String {", "\n    }")
+        self.assertIn("tokens in the last turn", tooltip)
+        self.assertIn("TokenCount.short(turn)", tooltip)
+        self.assertIn("spent since it started", tooltip)
+        # The page's title carries the same two, in the host's own integers.
+        title = between(WEB_MOD, "let gauge_title = match window {", "\n    };")
+        self.assertIn("spent since it started", title)
+        self.assertIn("{input} in, {output} out", title)
+
+    def test_a_missing_window_does_not_fabricate_one(self) -> None:
+        # The one formatter, the page and its script each print the count alone rather than against
+        # an invented `1M`.
+        self.assertIn("guard let limit, limit > 0 else { return TokenCount.short(used) }", PILL)
+        self.assertIn("None => count_short(used)", WEB_MOD)
+        self.assertIn('limit > 0 ? shortCount(used) + "/" + shortCount(limit) : shortCount(used)', WEB_JS)
+        row = between(code(ROW), "private var gauge: String {", "\n    }")
+        self.assertIn("SessionLine.context(used: used, limit: limit)", row,
+                      "a missing window is the formatter's business: the row names no default")
+        self.assertNotIn("1_000_000", row)
+        self.assertNotIn("1M", row)
 
 
 class BothColumnsAreSelectable(unittest.TestCase):
