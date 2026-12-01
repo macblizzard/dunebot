@@ -1394,6 +1394,7 @@ mod tests {
                 "ws://127.0.0.1:1/api/ws".to_string(),
                 Some(dir.join("engine.token")),
             ),
+            display_backend: crate::display_host::default_backend("ws://127.0.0.1:1/api/ws"),
             relay_sockets: Default::default(),
             reactions: crate::reactions::Registry::in_dir(dir),
             home: dir.to_path_buf(),

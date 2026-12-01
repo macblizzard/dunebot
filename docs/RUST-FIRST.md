@@ -240,6 +240,7 @@ Verdicts:
 | `Apps/DuneMobile/Resources/novnc/` | the same 54 files for iOS | the app's `WKWebView` | KEEP_RUNTIME | Same |
 | — | the agent engine: bots, sessions, transcripts, 47 tools | host, beside `duned` | KEEP_RUNTIME | Supervised, not owned. It is the hole in this policy and the reason the harness path exists; it is not one this repository can close by porting a file |
 | — | harness binaries (`opencode`, `omp`) | host, spawned per turn | KEEP_RUNTIME | Third-party ACP agents we do not build; opt-in per bot, never bundled, never required to boot |
+| `duned/src/display_host.rs` | spawns `Xvfb`, `x11vnc` and a window manager per bot | host, one process tree per screen | KEEP_RUNTIME | The display *is* those two programs: there is no X server to link against without them, and writing one is not on the table. Frames and input do not shell out — `rfb.rs` reads a framebuffer and writes `PointerEvent`/`KeyEvent` over loopback, so no screenshot binary and no X client are in the image |
 | `duned/src/display_container.rs` | shells out to the `docker` CLI | container display backend only | KEEP_RUNTIME | Docker *is* the runtime being asked for; a Rust daemon API client would still need the daemon. Only reached when `DUNE_DISPLAY_BACKEND=container` |
 | `Tests/` | the Python suite, 193 files | build/test host | KEEP_BUILD_ONLY | Never installed by `setup/install.sh`, never named by a skill, never reachable from a route |
 | `Tools/` | 18 Python + 3 Node helpers: release, CI, docs site, fixtures | build/release host, operator's machine | KEEP_BUILD_ONLY | Signing, publishing, icon rendering, doc building. They talk to GitHub and Xcode, not to a running product |
@@ -250,7 +251,7 @@ Verdicts:
 | `Tools/local_computer.py` | a second copy of the bundled computer CLI | operator's machine | DELETE | Byte-identical to the bundled copy and pinned that way by a test; after the port there is one implementation and no copy to keep in sync |
 | `Tests/test_bundled_cli_matches_repo_copy.py` | the test whose only subject is that duplication | build/test host | DELETE | It exists to stop two copies drifting. Delete it in the same commit as the copy |
 
-Counts: **7 PORT_TO_RUST · 12 KEEP_RUNTIME · 6 KEEP_BUILD_ONLY · 2 DELETE** (27 rows).
+Counts: **7 PORT_TO_RUST · 13 KEEP_RUNTIME · 6 KEEP_BUILD_ONLY · 2 DELETE** (28 rows).
 
 ## Migration backlog
 

@@ -1,0 +1,39 @@
+# syntax=docker/dockerfile:1.7
+#
+# The bot's computer, as a container — for a host whose own image cannot run X (a Mac, or a Dunebot
+# host that would rather not carry Mesa). `duned` runs one of these per bot when
+# `DUNE_DISPLAY_BACKEND=container`, publishes its RFB port on **loopback only**, and splices the
+# app's viewer to it with a single-use ticket. See `duned/src/display_container.rs`.
+#
+#   docker build -f deploy/docker/Dockerfile.botdesktop -t dune-botdesktop:1 .
+#   docker run -d --rm --name dune-botdesktop-test -p 127.0.0.1:5910:5900 dune-botdesktop:1
+#
+# There is no password. The bind is the whole of the access control: `-p 127.0.0.1:<port>:5900`
+# keeps this off the LAN and the tailnet, and the only way in is through `duned` and its ticket.
+# Do not add a second `-p` and do not publish 5900 on 0.0.0.0.
+
+FROM alpine:3.22
+
+ARG GEOMETRY=1440x900
+
+# Xvfb is the screen, x11vnc serves it as RFB, fluxbox gives it a taskbar and window decorations.
+# Nothing else is installed: a browser is the bot's business, and this image stays small enough to
+# pull on a laptop.
+RUN apk add --no-cache xvfb x11vnc fluxbox \
+ && addgroup -g 65534 -S bot \
+ && adduser -u 65534 -G bot -S -H -h /tmp bot \
+ && mkdir -p /tmp/.X11-unix \
+ && chmod 1777 /tmp/.X11-unix
+
+ENV GEOMETRY=${GEOMETRY} \
+    DISPLAY=:0 \
+    HOME=/tmp
+
+USER 65534:65534
+WORKDIR /tmp
+
+EXPOSE 5900
+
+# `-noreset` keeps the desktop when the last viewer leaves, so reopening the pane resumes it rather
+# than finding an empty root window; `-forever` keeps the RFB server up after a viewer disconnects.
+CMD ["sh", "-c", "Xvfb :0 -screen 0 ${GEOMETRY}x24 -nolisten tcp -noreset & sleep 1; fluxbox >/dev/null 2>&1 & exec x11vnc -display :0 -rfbport 5900 -nopw -forever -shared -norc -quiet -noxdamage"]

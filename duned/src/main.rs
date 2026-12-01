@@ -50,6 +50,8 @@ mod local_computers;
 mod local_token;
 mod display;
 mod display_container;
+mod display_host;
+mod rfb;
 mod engine_auth;
 mod engine_client;
 mod messages;
@@ -413,6 +415,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // sent is undebuggable from a journal.
     let engine_auth = engine_auth::probe(&engine_ws).await;
     eprintln!("{}", engine_auth.boot_line(&engine_ws, &engine_token_file));
+    // The bot's computer: translated to the engine, or run here. Decided once, from whether anything
+    // is listening on the engine socket — a harness-only host has nothing to dial, and dialling it
+    // anyway is what answered the pane with `502 engine unreachable … Connection refused`.
+    let display_backend = display_host::choose(display_host::engine_listening(&engine_ws));
+    eprintln!("{}", display_host::boot_line(display_backend, &engine_ws));
 
     let salt = auth::load_or_create_salt(&home.join("bridge.salt"))?;
     // The bearer the bundled skill scripts send. Created here, once per boot: deleting the file and
@@ -463,6 +470,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             engine_ws,
             if engine_auth.send_token() { Some(engine_token_file) } else { None },
         ),
+        display_backend,
         attachments_dir: home.join("attachments"),
         home: home.clone(),
         local_token: Arc::clone(&local_token),
@@ -872,6 +880,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/v1/display/stop", post(display::stop))
         .route("/v1/display/lease", post(display::lease))
         .route("/v1/display/observe", post(display::observe))
+        // One pointer or key event, for a bot or a script driving its own screen. The apps' own
+        // input rides the viewer socket; this is the discrete half. See display.rs.
+        .route("/v1/display/input", post(display::input))
         .route("/v1/display/ws", get(display::display_ws))
         .route(
             "/v1/bots/previews",
@@ -1069,6 +1080,9 @@ pub(crate) mod test_support {
                 "ws://127.0.0.1:1/api/ws".to_string(),
                 Some(dir.join("engine.token")),
             ),
+            // The engine backend, which is what every test that was here before this field existed
+            // was written against. The host backend has its own tests that set it themselves.
+            display_backend: crate::display_host::default_backend("ws://127.0.0.1:1/api/ws"),
             relay_sockets: Default::default(),
             reactions: crate::reactions::Registry::in_dir(dir),
             home: dir.to_path_buf(),

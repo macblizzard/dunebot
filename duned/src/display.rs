@@ -1,7 +1,17 @@
-//! Bot computer: the six `/v1/display/*` routes plus the viewer socket.
+//! Bot computer: the `/v1/display/*` routes plus the viewer socket.
 //!
-//! The engine already runs the desktop (Xvfb + RFB behind a unix socket, `display.*` JSON-RPC), so
-//! this is a translator, exactly like rooms. One thing is NOT a plain translate-and-forget:
+//! **Where the screen comes from is decided once, at boot** (`display_host::choose`), and there are
+//! three answers:
+//!
+//! * [`Backend::Host`] — this process starts Xvfb + x11vnc itself (`display_host.rs`). This is the
+//!   default on a host with no engine: a harness-only Dunebot host *is* the machine, so its bots'
+//!   screen is its own business. Nothing here dials an engine on that path, which is the 502 the
+//!   pane used to show — `engine unreachable … Connection refused` — on a host that never had one.
+//! * [`Backend::Container`] — one bot desktop container per screen (`display_container.rs`), for a
+//!   host whose own image has no X.
+//! * [`Backend::Engine`] — `display.*` JSON-RPC over the engine socket, translated as before.
+//!
+//! On the engine path one thing is NOT a plain translate-and-forget:
 //!
 //! **`viewer_id` is minted per engine connection.** `display.lease.acquire` refuses an id the calling
 //! connection never minted ("viewer_id was not minted for this connection; call display.observe
@@ -11,10 +21,11 @@
 //! using short-lived ones.
 
 use crate::display_container as sandbox;
+use crate::display_host::{self, Backend};
 use crate::routes::{require_device, AppState};
 use axum::extract::ws::{Message as Ax, WebSocket, WebSocketUpgrade};
 use tokio_tungstenite::tungstenite::Message as Tg;
-use axum::extract::{Query, State, Path};
+use axum::extract::{Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::Json;
@@ -189,6 +200,21 @@ pub struct ProfileQuery {
     pub profile: String,
 }
 
+/// Run a blocking display call off the async runtime.
+///
+/// Starting a screen waits for Xvfb and for the RFB banner, and a frame is a TCP read of a few
+/// megabytes: both are blocking by nature, and doing either on a runtime thread would stall every
+/// other request on the host for the duration.
+async fn blocking<T, F>(work: F) -> Result<T, Fail>
+where
+    F: FnOnce() -> T + Send + 'static,
+    T: Send + 'static,
+{
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, format!("the display task ended early: {e}")))
+}
+
 pub async fn status(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -198,15 +224,22 @@ pub async fn status(
     if !valid_profile(&q.profile) {
         return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "invalid profile"));
     }
-    if sandbox::active() {
-        return Ok(Json(sandbox::status(&q.profile)));
+    match st.display_backend {
+        Backend::Host => {
+            let home = st.home.clone();
+            let profile = q.profile.clone();
+            Ok(Json(blocking(move || display_host::status(&home, &profile)).await?))
+        }
+        Backend::Container => Ok(Json(sandbox::status(&q.profile))),
+        Backend::Engine => {
+            let snap = st
+                .display
+                .call("display.status", json!({"profile": q.profile}))
+                .await
+                .map_err(engine_err_blocking)?;
+            Ok(Json(status_view(&snap)))
+        }
     }
-    let snap = st
-        .display
-        .call("display.status", json!({"profile": q.profile}))
-        .await
-        .map_err(|e| engine_err_blocking(e))?;
-    Ok(Json(status_view(&snap)))
 }
 
 fn engine_err_blocking(e: String) -> Fail {
@@ -222,21 +255,30 @@ pub async fn thumbnail(
     if !valid_profile(&q.profile) {
         return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "invalid profile"));
     }
-    if sandbox::active() {
-        return Ok(Json(json!({"dataUrl": sandbox::thumbnail(&q.profile)})));
-    }
-    match st.display.call("display.thumbnail", json!({"profile": q.profile})).await {
-        Ok(v) => {
-            let data = v
-                .get("dataUrl")
-                .or_else(|| v.get("data_url"))
-                .or_else(|| v.get("thumbnail"))
-                .cloned()
-                .unwrap_or(Value::Null);
-            Ok(Json(json!({"dataUrl": data})))
+    match st.display_backend {
+        Backend::Host => {
+            let home = st.home.clone();
+            let profile = q.profile.clone();
+            // `None` is not an error for the pane: it draws a placeholder.
+            let data_url = blocking(move || display_host::thumbnail(&home, &profile)).await?;
+            Ok(Json(json!({ "dataUrl": data_url })))
         }
-        // No picture is not an error for the pane: it shows a placeholder.
-        Err(_) => Ok(Json(json!({"dataUrl": Value::Null}))),
+        Backend::Container => Ok(Json(json!({ "dataUrl": sandbox::thumbnail(&q.profile) }))),
+        Backend::Engine => {
+            match st.display.call("display.thumbnail", json!({"profile": q.profile})).await {
+                Ok(v) => {
+                    let data = v
+                        .get("dataUrl")
+                        .or_else(|| v.get("data_url"))
+                        .or_else(|| v.get("thumbnail"))
+                        .cloned()
+                        .unwrap_or(Value::Null);
+                    Ok(Json(json!({ "dataUrl": data })))
+                }
+                // No picture is not an error for the pane: it shows a placeholder.
+                Err(_) => Ok(Json(json!({ "dataUrl": Value::Null }))),
+            }
+        }
     }
 }
 
@@ -254,7 +296,17 @@ pub async fn start(
     if !valid_profile(&body.profile) {
         return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "invalid profile"));
     }
-    if sandbox::active() {
+    if st.display_backend == Backend::Host {
+        let home = st.home.clone();
+        let profile = body.profile.clone();
+        return match blocking(move || display_host::start(&home, &profile)).await? {
+            Ok(snapshot) => Ok(Json(snapshot)),
+            // The sentence names the cause and the install — on this backend a missing display is a
+            // fact about the image, not an unreachable engine.
+            Err(e) => Err(bad(StatusCode::CONFLICT, e)),
+        };
+    }
+    if st.display_backend == Backend::Container {
         return match sandbox::start(&body.profile) {
             Ok(snapshot) => Ok(Json(snapshot)),
             Err(e) => Err(bad(StatusCode::CONFLICT, e)),
@@ -291,7 +343,12 @@ pub async fn stop(
             "stopping the bot computer ends whatever is on screen; pass confirm: true",
         ));
     }
-    if sandbox::active() {
+    if st.display_backend == Backend::Host {
+        let home = st.home.clone();
+        let profile = body.profile.clone();
+        return Ok(Json(blocking(move || display_host::stop(&home, &profile)).await?));
+    }
+    if st.display_backend == Backend::Container {
         return Ok(Json(sandbox::stop(&body.profile)));
     }
     let snap = st
@@ -350,6 +407,12 @@ pub async fn lease(
     let Some(viewer) = body.viewer_id.map(|v| v.trim().to_string()).filter(|v| !v.is_empty()) else {
         return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "viewer_id is required"));
     };
+    if st.display_backend == Backend::Host {
+        // Take-over on this host is bookkeeping, not arbitration: see `display_host::lease`.
+        let profile = body.profile.clone();
+        let lease = display_host::lease(&profile, acquire, &viewer);
+        return Ok(Json(lease));
+    }
     let method = if acquire { "display.lease.acquire" } else { "display.lease.release" };
     let mut params = json!({"profile": body.profile, "viewer_id": viewer});
     if !acquire {
@@ -398,7 +461,27 @@ pub async fn observe(
     if !valid_profile(&body.profile) {
         return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "invalid profile"));
     }
-    if sandbox::active() {
+    if st.display_backend == Backend::Host {
+        let home = st.home.clone();
+        let profile = body.profile.clone();
+        let minted = blocking(move || display_host::mint_ticket(&home, &profile)).await?;
+        let Some((ticket, profile, _port)) = minted else {
+            return Err(bad(
+                StatusCode::CONFLICT,
+                "this bot's screen is not running; POST /v1/display/start first",
+            ));
+        };
+        return Ok(Json(json!({
+            "ticket": ticket,
+            "path": "/v1/display/ws",
+            "expires_in": 60,
+            // A viewer identity is what the take-over switch names; nothing on this backend binds it
+            // to a socket, so a fresh one per observe is right.
+            "viewer_id": crate::auth::random_token(12),
+            "status": display_host::status(&st.home, &profile),
+        })));
+    }
+    if st.display_backend == Backend::Container {
         let Some((ticket, _profile, _port)) = sandbox::mint_ticket(&body.profile) else {
             return Err(bad(StatusCode::CONFLICT, "this profile's bot desktop is not running; start it first"));
         };
@@ -445,6 +528,10 @@ pub async fn display_ws(
     State(st): State<Arc<AppState>>,
     Query(q): Query<TicketQuery>,
 ) -> Response {
+    if st.display_backend == Backend::Host {
+        let ticket = q.display_ticket.clone();
+        return ws.on_upgrade(move |socket| display_host::splice_viewer(socket, ticket));
+    }
     // The display ticket is the ONLY credential this socket accepts: adding the engine token made
     // the engine refuse the upgrade (measured — ticket alone answers `RFB 003.008`).
     // `engine_ws` already ends in /api/ws, so the display path must be derived from the origin only —
@@ -454,11 +541,60 @@ pub async fn display_ws(
         "{origin}/api/display/ws?display_ticket={}",
         urlencoding::encode(&q.display_ticket)
     );
-    if sandbox::active() {
+    if st.display_backend == Backend::Container {
         let ticket = q.display_ticket.clone();
         return ws.on_upgrade(move |socket| sandbox::splice_viewer(socket, ticket));
     }
     ws.on_upgrade(move |socket| splice(socket, upstream))
+}
+
+/// `POST /v1/display/input` — one pointer or key event, for whoever is driving this bot's screen.
+///
+/// The apps send their input over the viewer socket (noVNC), which is right for a human: it is a
+/// continuous stream of moves. This route is the discrete half — a bot, a script, or a test pressing
+/// one key or clicking one point — and it exists so that a Dunebot host can be driven without a
+/// human in the loop and without an X client library in the image.
+///
+/// Body: `{"profile": "bob", "kind": "pointer", "x": 40, "y": 50, "button": 1, "click": true}` or
+/// `{"profile": "bob", "kind": "key", "text": "a"}` / `{"…": …, "keysym": 65293}`.
+pub async fn input(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>, Fail> {
+    require_device(&st, &headers)?;
+    let profile = body
+        .get("profile")
+        .and_then(|p| p.as_str())
+        .unwrap_or_default()
+        .to_string();
+    if !valid_profile(&profile) {
+        return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "invalid profile"));
+    }
+    if st.display_backend == Backend::Engine {
+        return Err(bad(
+            StatusCode::NOT_IMPLEMENTED,
+            "input is delivered by the host's own screen; this host's screen belongs to the engine, \
+             which takes input over /v1/display/ws",
+        ));
+    }
+    let event = display_host::InputEvent::parse(&body).map_err(|e| bad(StatusCode::UNPROCESSABLE_ENTITY, e))?;
+    if st.display_backend == Backend::Container {
+        // The container backend's screen is an RFB port like any other, so the same client sends the
+        // event; `display_container` keeps the ticket/port registry this needs.
+        let profile_for_call = profile.clone();
+        let accepted = blocking(move || -> Result<Value, String> {
+            let port = sandbox::rfb_port(&profile_for_call)
+                .ok_or_else(|| format!("{profile_for_call}'s bot desktop is not running"))?;
+            display_host::inject_on(port, &event)
+        })
+        .await?;
+        return accepted.map(Json).map_err(|e| bad(StatusCode::CONFLICT, e));
+    }
+    let home = st.home.clone();
+    let profile_for_call = profile.clone();
+    let accepted = blocking(move || display_host::inject(&home, &profile_for_call, &event)).await?;
+    accepted.map(Json).map_err(|e| bad(StatusCode::CONFLICT, e))
 }
 
 async fn splice(mut client: WebSocket, upstream: String) {
@@ -495,6 +631,412 @@ async fn splice(mut client: WebSocket, upstream: String) {
 #[cfg(test)]
 mod tests {
     use super::{lease_transition, LeaseBody};
+    use crate::display_host::Backend;
+    use crate::routes::AppState;
+    use axum::http::StatusCode;
+    use serde_json::{json, Value};
+    use std::sync::{Arc, Mutex};
+
+    // ---- a screen that is not X: the RFB server side, so the routes are driven for real ---------
+
+    /// A 4×3 RFB screen (or whatever size is asked for) that records the events it is sent.
+    ///
+    /// This is the half of `rfb.rs` the daemon never plays: a server. It exists so the route tests
+    /// can assert a *frame arrived* and a *click was taken* without an X server in the test image —
+    /// which is the whole point of speaking RFB here rather than shelling out to `import`.
+    struct FakeScreen {
+        port: u16,
+        events: Arc<Mutex<Vec<String>>>,
+    }
+
+    async fn fake_screen(width: u16, height: u16) -> FakeScreen {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let log = Arc::clone(&events);
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else { break };
+                let log = Arc::clone(&log);
+                tokio::spawn(async move {
+                    let mut scratch = [0u8; 64];
+                    let _ = socket.write_all(b"RFB 003.008\n").await;
+                    if socket.read_exact(&mut scratch[..12]).await.is_err() {
+                        return;
+                    }
+                    // one security type: None
+                    let _ = socket.write_all(&[1, 1]).await;
+                    if socket.read_exact(&mut scratch[..1]).await.is_err() {
+                        return;
+                    }
+                    let _ = socket.write_all(&[0, 0, 0, 0]).await; // SecurityResult: OK
+                    if socket.read_exact(&mut scratch[..1]).await.is_err() {
+                        return;
+                    }
+                    let mut init = Vec::new();
+                    init.extend_from_slice(&width.to_be_bytes());
+                    init.extend_from_slice(&height.to_be_bytes());
+                    // 32bpp, depth 24, little-endian, true colour, 255/255/255, shifts 16/8/0
+                    init.extend_from_slice(&[32, 24, 0, 1, 0, 255, 0, 255, 0, 255, 16, 8, 0, 0, 0, 0]);
+                    init.extend_from_slice(&0u32.to_be_bytes()); // no name
+                    let _ = socket.write_all(&init).await;
+                    loop {
+                        let mut kind = [0u8; 1];
+                        if socket.read_exact(&mut kind).await.is_err() {
+                            return;
+                        }
+                        match kind[0] {
+                            2 => {
+                                if socket.read_exact(&mut scratch[..3]).await.is_err() {
+                                    return;
+                                }
+                                let count = u16::from_be_bytes([scratch[1], scratch[2]]) as usize;
+                                if socket.read_exact(&mut scratch[..0]).await.is_err() {
+                                    return;
+                                }
+                                let mut encodings = vec![0u8; count * 4];
+                                if socket.read_exact(&mut encodings).await.is_err() {
+                                    return;
+                                }
+                            }
+                            3 => {
+                                if socket.read_exact(&mut scratch[..9]).await.is_err() {
+                                    return;
+                                }
+                                let mut update = Vec::new();
+                                update.extend_from_slice(&[0u8, 0]); // FramebufferUpdate
+                                update.extend_from_slice(&1u16.to_be_bytes()); // one rectangle
+                                update.extend_from_slice(&0u16.to_be_bytes()); // x
+                                update.extend_from_slice(&0u16.to_be_bytes()); // y
+                                update.extend_from_slice(&width.to_be_bytes());
+                                update.extend_from_slice(&height.to_be_bytes());
+                                update.extend_from_slice(&0u32.to_be_bytes()); // Raw
+                                // every pixel the same mid-blue, so the PNG has real content
+                                for _ in 0..(width as usize * height as usize) {
+                                    update.extend_from_slice(&[0x40, 0x80, 0xc0, 0x00]);
+                                }
+                                if socket.write_all(&update).await.is_err() {
+                                    return;
+                                }
+                            }
+                            5 => {
+                                if socket.read_exact(&mut scratch[..5]).await.is_err() {
+                                    return;
+                                }
+                                let buttons = scratch[0];
+                                let x = u16::from_be_bytes([scratch[1], scratch[2]]);
+                                let y = u16::from_be_bytes([scratch[3], scratch[4]]);
+                                log.lock().unwrap().push(format!("pointer {buttons} {x} {y}"));
+                            }
+                            4 => {
+                                if socket.read_exact(&mut scratch[..7]).await.is_err() {
+                                    return;
+                                }
+                                let keysym = u32::from_be_bytes([scratch[3], scratch[4], scratch[5], scratch[6]]);
+                                log.lock().unwrap().push(format!("key {} {keysym}", scratch[0]));
+                            }
+                            _ => return,
+                        }
+                    }
+                });
+            }
+        });
+        FakeScreen { port, events }
+    }
+
+    // ---- a state whose screen is the fake one, with no engine anywhere -------------------------
+
+    fn scratch(tag: &str) -> std::path::PathBuf {
+        crate::test_support::scratch(tag)
+    }
+
+    /// A host backend with no engine: exactly the owner's box, minus the X server.
+    fn host_state(dir: &std::path::Path) -> Arc<AppState> {
+        let mut state = crate::test_support::state(dir);
+        state.display_backend = Backend::Host;
+        Arc::new(state)
+    }
+
+    /// A screen the daemon believes it owns: the state file `start` would have written, with pids
+    /// that are alive (this test process) and a port that really answers RFB.
+    fn adopt(dir: &std::path::Path, profile: &str, port: u16) {
+        std::fs::create_dir_all(dir.join("display")).unwrap();
+        let pid = std::process::id();
+        let record = json!({
+            "profile": profile,
+            "display": ":90",
+            "rfb_port": port,
+            "geometry": "4x3",
+            "xvfb_pid": pid,
+            "vnc_pid": pid,
+            "manager_pid": null,
+            "started": 0,
+        });
+        std::fs::write(dir.join("display").join(format!("{profile}.json")), record.to_string()).unwrap();
+    }
+
+    async fn serve(st: Arc<AppState>) -> (String, tokio::task::JoinHandle<()>) {
+        use axum::routing::{get, post};
+        let app = axum::Router::new()
+            .route("/v1/display/status", get(super::status))
+            .route("/v1/display/thumbnail", get(super::thumbnail))
+            .route("/v1/display/start", post(super::start))
+            .route("/v1/display/stop", post(super::stop))
+            .route("/v1/display/lease", post(super::lease))
+            .route("/v1/display/observe", post(super::observe))
+            .route("/v1/display/input", post(super::input))
+            .with_state(st);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        (format!("http://{addr}"), server)
+    }
+
+    /// `(status code, body)` for one request, with the local bearer.
+    async fn call(
+        base: &str,
+        method: &str,
+        path: &str,
+        token: &str,
+        body: Option<Value>,
+    ) -> (StatusCode, Value) {
+        let client = reqwest::Client::new();
+        let request = match method {
+            "GET" => client.get(format!("{base}{path}")),
+            _ => client.post(format!("{base}{path}")).json(&body.unwrap_or(Value::Null)),
+        };
+        let response = request.bearer_auth(token).send().await.unwrap();
+        let status = response.status();
+        let text = response.text().await.unwrap();
+        let value = serde_json::from_str(&text).unwrap_or(Value::String(text));
+        (status, value)
+    }
+
+    /// **The bug this closes.** A host with no engine answered `GET /v1/display/status` with
+    /// `502 engine unreachable: … Connection refused`, and the pane sat on "asking the host about the
+    /// screen…". Every screen route must answer here, from this host, about this host's screen.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn every_screen_route_answers_on_a_host_with_no_engine() {
+        let _serial = crate::display_host::tests::env_guard();
+        let dir = scratch("display-no-engine");
+        let st = host_state(&dir);
+        let token = st.local_token.value_for_test().to_string();
+        let (base, server) = serve(Arc::clone(&st)).await;
+
+        let (status, body) = call(&base, "GET", "/v1/display/status?profile=bob", &token, None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["backend"], "host", "the answer says where the screen comes from: {body}");
+        assert_eq!(body["running"], false);
+        assert_eq!(body["input"], true);
+        assert!(!body.to_string().contains("engine unreachable"), "{body}");
+
+        // A stopped screen is not a picture; it is not an error either.
+        let (status, body) = call(&base, "GET", "/v1/display/thumbnail?profile=bob", &token, None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body["dataUrl"].is_null(), "{body}");
+
+        // Attaching to a stopped screen is a 409 with an instruction, never a 502 about a socket.
+        let (status, body) =
+            call(&base, "POST", "/v1/display/observe", &token, Some(json!({"profile": "bob"}))).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert!(body["detail"].as_str().unwrap().contains("start"), "{body}");
+
+        // Take-over and input answer about this host's screen too.
+        let (status, body) = call(
+            &base,
+            "POST",
+            "/v1/display/lease",
+            &token,
+            Some(json!({"profile": "bob", "action": "acquire", "viewer_id": "v1"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["lease"]["holder"], "human", "{body}");
+        let (status, body) = call(
+            &base,
+            "POST",
+            "/v1/display/input",
+            &token,
+            Some(json!({"profile": "bob", "kind": "pointer", "x": 1, "y": 1})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert!(body["detail"].as_str().unwrap().contains("not running"), "{body}");
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A real frame and a real click, through the routes, against an RFB screen.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_thumbnail_is_a_frame_and_input_is_accepted() {
+        let _serial = crate::display_host::tests::env_guard();
+        let dir = scratch("display-frame");
+        let screen = fake_screen(4, 3).await;
+        adopt(&dir, "bob", screen.port);
+        let st = host_state(&dir);
+        let token = st.local_token.value_for_test().to_string();
+        let (base, server) = serve(Arc::clone(&st)).await;
+
+        let (status, body) = call(&base, "GET", "/v1/display/status?profile=bob", &token, None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["running"], true, "{body}");
+        assert_eq!(body["display"], ":90", "{body}");
+
+        // The frame: a PNG data URL of the screen's own size, decoded here so "it is a PNG" is
+        // asserted rather than assumed.
+        let (status, body) = call(&base, "GET", "/v1/display/thumbnail?profile=bob", &token, None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let url = body["dataUrl"].as_str().expect("a data URL");
+        let encoded = url.strip_prefix("data:image/png;base64,").expect("a PNG data URL");
+        let bytes = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, encoded).unwrap();
+        assert_eq!(&bytes[..8], &[0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a]);
+        assert_eq!(&bytes[12..16], b"IHDR");
+        assert_eq!(u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]), 4);
+        assert_eq!(u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]), 3);
+        assert!(bytes.len() > 60, "a frame with pixels, not a signature alone");
+
+        // One click at (2, 1): a move, a press and a release, in that order.
+        let (status, body) = call(
+            &base,
+            "POST",
+            "/v1/display/input",
+            &token,
+            Some(json!({"profile": "bob", "kind": "pointer", "x": 2, "y": 1, "button": 1})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["accepted"], true, "{body}");
+        assert_eq!(body["screen"]["width"], 4, "{body}");
+        assert_eq!(body["screen"]["height"], 3, "{body}");
+        let events = screen.events.lock().unwrap().clone();
+        assert_eq!(
+            events,
+            vec!["pointer 0 2 1".to_string(), "pointer 1 2 1".to_string(), "pointer 0 2 1".to_string()],
+            "a click is move, press, release — not one event with the button held"
+        );
+
+        // A key is a keysym press and release, and a point off the screen is refused before it is sent.
+        let (status, _body) = call(
+            &base,
+            "POST",
+            "/v1/display/input",
+            &token,
+            Some(json!({"profile": "bob", "kind": "key", "text": "a"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let after_key = screen.events.lock().unwrap().clone();
+        assert_eq!(
+            &after_key[after_key.len() - 2..],
+            ["key 1 97", "key 0 97"],
+            "`a` arrives as a press and a release, in that order"
+        );
+        let (status, body) = call(
+            &base,
+            "POST",
+            "/v1/display/input",
+            &token,
+            Some(json!({"profile": "bob", "kind": "pointer", "x": 40, "y": 1})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{body}");
+        assert!(body["detail"].as_str().unwrap().contains("outside"), "{body}");
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The refusal, as the app receives it: one sentence in `detail`, naming the cause and the
+    /// install, on both `status` (the pane's blocker) and `start` (the button).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_host_that_cannot_start_a_screen_says_what_to_install() {
+        let _serial = crate::display_host::tests::env_guard();
+        let dir = scratch("display-refusal");
+        let st = host_state(&dir);
+        let token = st.local_token.value_for_test().to_string();
+        let (base, server) = serve(Arc::clone(&st)).await;
+        // Point both lookups at paths that do not exist: "this image has no display", stated rather
+        // than inherited from whatever the test machine happens to have installed.
+        std::env::set_var("DUNE_XVFB_BIN", "/nonexistent/Xvfb");
+        std::env::set_var("DUNE_X11VNC_BIN", "/nonexistent/x11vnc");
+
+        let (status, body) = call(&base, "GET", "/v1/display/status?profile=bob", &token, None).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["installed"], false, "{body}");
+        let blocker = body["blocker"].as_str().expect("a blocker sentence").to_string();
+
+        let (status, refused) =
+            call(&base, "POST", "/v1/display/start", &token, Some(json!({"profile": "bob"}))).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+        let detail = refused["detail"].as_str().expect("a sentence").to_string();
+
+        std::env::remove_var("DUNE_XVFB_BIN");
+        std::env::remove_var("DUNE_X11VNC_BIN");
+
+        assert_eq!(detail, blocker, "one sentence, wherever it is shown");
+        assert!(detail.contains("Xvfb") && detail.contains("x11vnc"), "{detail}");
+        assert!(detail.contains("not installed") && detail.contains("apk add"), "{detail}");
+        assert!(!detail.contains("engine"), "no engine is involved: {detail}");
+        assert!(!detail.contains("Connection refused"), "{detail}");
+        assert_ne!(status, StatusCode::BAD_GATEWAY);
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The take-over switch on this backend: recorded, never refused — and `resume` (observe again)
+    /// reattaches to the same screen rather than starting a second one.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn take_over_and_resume_work_on_the_hosts_own_screen() {
+        let _serial = crate::display_host::tests::env_guard();
+        let dir = scratch("display-resume");
+        let screen = fake_screen(4, 3).await;
+        adopt(&dir, "bob", screen.port);
+        let st = host_state(&dir);
+        let token = st.local_token.value_for_test().to_string();
+        let (base, server) = serve(Arc::clone(&st)).await;
+
+        let (status, body) = call(
+            &base,
+            "POST",
+            "/v1/display/lease",
+            &token,
+            Some(json!({"profile": "bob", "action": "acquire", "viewer_id": "v1"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["lease"]["holder"], "human");
+        let (_, body) = call(&base, "GET", "/v1/display/status?profile=bob", &token, None).await;
+        assert_eq!(body["lease"]["holder"], "human", "status agrees with the take-over: {body}");
+        let (_, body) = call(
+            &base,
+            "POST",
+            "/v1/display/lease",
+            &token,
+            Some(json!({"profile": "bob", "action": "release", "viewer_id": "v1"})),
+        )
+        .await;
+        assert_eq!(body["lease"]["holder"], "bot");
+
+        // `resume` is a second observe: a fresh single-use ticket for the screen that is already up.
+        let (status, first) =
+            call(&base, "POST", "/v1/display/observe", &token, Some(json!({"profile": "bob"}))).await;
+        assert_eq!(status, StatusCode::OK, "{first}");
+        assert_eq!(first["path"], "/v1/display/ws");
+        assert!(first["ticket"].as_str().unwrap().len() > 10);
+        let (status, second) =
+            call(&base, "POST", "/v1/display/observe", &token, Some(json!({"profile": "bob"}))).await;
+        assert_eq!(status, StatusCode::OK, "{second}");
+        assert_ne!(first["ticket"], second["ticket"], "a ticket is single use, so each observe mints one");
+        assert_eq!(second["status"]["running"], true, "the screen is the same one, still running");
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// The exact body `BotComputerClient.lease` sends. It must decode as a takeover.
     #[test]

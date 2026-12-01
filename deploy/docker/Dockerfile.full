@@ -108,7 +108,15 @@ LABEL org.opencontainers.image.title="duned + opencode" \
 
 # libstdc++ is the harness's one shared dependency (see the harness stage); bash is what its shell
 # tool runs; git is what an agent asked about a repository needs; tini is PID 1.
+#
+# `xvfb x11vnc fluxbox` are the bot's computer: on this image duned starts each bot a screen of its
+# own (`duned/src/display_host.rs`) and serves it to the app as RFB, with frames and input read and
+# written over that same loopback socket — so there is no screenshot binary and no X client here.
+# Without them the pane still works but says so in one sentence ("this host has no display: Xvfb and
+# x11vnc are not installed — …") instead of pretending. Measured cost: ~350 MB installed (Mesa comes
+# with Xvfb); the image's own size is in README.md.
 RUN apk add --no-cache tini bash git ca-certificates libstdc++ \
+    xvfb x11vnc fluxbox \
  && addgroup -g 65532 -S duned \
  && adduser -u 65532 -G duned -S -H -h /data duned
 

@@ -191,12 +191,21 @@ can grep for `| MISSING`.
 
 ## The bot's computer (a screen on the host)
 
+One screen per bot, running on the host, drawn from either app. `duned` decides once at boot which
+side runs it — this host's own Xvfb + x11vnc when nothing answers on the engine socket, the engine's
+display hub when something does, a container per bot when `DUNE_DISPLAY_BACKEND=container` — and says
+which in one boot line. The two host-side answers exist because the engine is not part of a
+harness-only Dunebot host: before this, those routes answered `502 engine unreachable … Connection
+refused` on a host that had never had an engine, and the pane sat on "asking the host about the
+screen…". What the host needs, and what it says when it has nobody: [`APPS.md`](APPS.md#the-bots-computer-on-a-dunebot-host).
+
 | Feature | App trigger | Transport | Host route | State |
 | --- | --- | --- | --- | --- |
-| The bot's desktop pane, with its status | `Sources/DuneUI/BotComputerPane.swift` | bridge HTTP → engine | `GET /v1/display/status`, `GET /v1/display/thumbnail` | engineOnly — the daemon's `DisplayHub` dials the engine's display socket; only `DUNE_DISPLAY_BACKEND=container` (the macOS default when Docker is present) serves a desktop without one |
-| Start or stop the bot's desktop | same pane, `Apps/DuneMac/Views/ComputerControlMenu.swift` | bridge HTTP → engine | `POST /v1/display/start`, `POST /v1/display/stop` | engineOnly — same hub, same condition |
-| Watch the screen live | `Sources/DuneKit/BotComputerViewer.swift`, `Sources/DuneUI/BotComputerWebView.swift` | bridge HTTP → engine | `POST /v1/display/observe`, `GET /v1/display/ws` | engineOnly — the viewer socket is spliced to the engine's RFB socket |
-| Take over / hand back | `Sources/DuneUI/BotComputerPane.swift` — the take-over switch | bridge HTTP → engine | `POST /v1/display/lease` | engineOnly — `display.lease.acquire` is the engine's |
+| The bot's desktop pane, with its status | `Sources/DuneUI/BotComputerPane.swift` | bridge HTTP | `GET /v1/display/status`, `GET /v1/display/thumbnail` | host — `duned` starts its own screen (`display_host.rs`: Xvfb + x11vnc per bot) whenever no engine answers on the socket; the picture is one raw RFB frame turned into a PNG here, not a screenshot inside the engine. On a host that *does* have an engine the same routes still translate `display.*`; `DUNE_DISPLAY_BACKEND` forces either |
+| Start or stop the bot's desktop | same pane, `Apps/DuneMac/Views/ComputerControlMenu.swift` | bridge HTTP | `POST /v1/display/start`, `POST /v1/display/stop` | host — `start` is idempotent and spawns the screen on this host; when the image cannot run one the refusal is one sentence naming the missing binaries and the install (`display_host::refusal`) |
+| Watch the screen live | `Sources/DuneKit/BotComputerViewer.swift`, `Sources/DuneUI/BotComputerWebView.swift` | bridge HTTP | `POST /v1/display/observe`, `GET /v1/display/ws` | host — a single-use ticket and a splice to this host's RFB port; `resume` is a second `observe` against the same `-noreset` screen, so reopening the pane finds the desktop as it was |
+| Take over / hand back | `Sources/DuneUI/BotComputerPane.swift` — the take-over switch | bridge HTTP | `POST /v1/display/lease` | host — the holder is this host's own record (there is no second party to arbitrate the one screen); the pane's switch says whose turn it is and no call is refused for "not the holder" |
+| A bot clicks or types on its own screen | `duned/assets/agent-skills/bin/dune_desktop.py` and any bundled script (the apps' own input rides the viewer socket) | bridge HTTP | `POST /v1/display/input` | host — one RFB `PointerEvent`/`KeyEvent` per call, sent by `rfb.rs` over loopback; a click is move/press/release, and a point outside the screen is refused before anything is sent |
 
 ## Voice
 
@@ -312,13 +321,13 @@ Written down here because the rows alone do not say it:
   matched verb-for-verb against the router, and every literal `/v1` path in either app resolves to
   a route `main.rs` registers. The failures below are not typos; they are routes that answer on a
   host the feature is not running on.
-* **Seven subsystems are served by a route that cannot serve them.** They look hosted and are not:
+* **Six subsystems are served by a route that cannot serve them.** They look hosted and are not:
   routines (`cron.manage`), message edit/delete (`session.close`), search (`profiles/*/state.db`),
-  group chats (every `groups.*` verb), the bot's computer (the engine's display hub, unless the
-  container backend is on), the vision/aux picker (a profile's `config.yaml`), and the pet's ask
-  (`session.*` over the socket). The **model catalogue was the eighth**, and is not any more: it is
-  `GET /v1/models`, read from the driver the host actually runs, and the pin is the binding's
-  `model` written by `PATCH /v1/bots/{bot}`. Each remaining one is a row above, marked `engineOnly`,
+  group chats (every `groups.*` verb), the vision/aux picker (a profile's `config.yaml`), and the pet's ask
+  (`session.*` over the socket). Two more have left this list by becoming host features: the
+  **model catalogue** (`GET /v1/models`, read from the driver the host actually runs, with the pin in
+  the binding's `model`) and the **bot's computer**, which now starts its own Xvfb + x11vnc
+  (`display_host.rs`) when no engine answers. Each remaining one is a row above, marked `engineOnly`,
   because "the route exists" and "the feature works" are different facts, and the owner has been
   told the first while hitting the second.
 * **The ninth is `MISSING` in the strict sense**: the install of a bot's instructions never
