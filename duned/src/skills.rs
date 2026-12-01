@@ -721,13 +721,27 @@ pub fn targets(engine_home: &Path) -> Vec<(String, PathBuf)> {
     out
 }
 
-/// Where an ACP harness looks for a skill: `<harness home>/.claude/skills/<name>/SKILL.md`.
+/// The fallback skills root for a harness bot: `<harness home>/.claude/skills/<name>/SKILL.md`.
 ///
-/// The harness child runs with `HOME` (and the XDG roots) pointed at
-/// `$DUNE_HOME/bots/<bot>/harness` — `harness::binding::harness_home` — so this is that bot's own
-/// `~/.claude/skills`. It is the directory opencode reads (`~/.claude/skills/*`, alongside the
-/// project's `.claude/skills`), and it belongs to one bot: two bots cannot read each other's.
+/// This is `opencode`'s root — the harness child runs with `HOME` (and the XDG roots) pointed at
+/// `$DUNE_HOME/bots/<bot>/harness`, so that directory **is** the bot's `~/.claude/skills`, and it
+/// belongs to one bot: two bots cannot read each other's.
+///
+/// It is a fallback, not the rule: a driver may read somewhere else (`omp` reads its agent
+/// directory's `skills/`), so every caller asks [`harness_skills_root`], which asks the driver.
 pub const HARNESS_SKILLS_DIR: &str = ".claude/skills";
+
+/// Where **this bot's driver** loads skills from, under `$DUNE_HOME`: the table's `skills_dir`, or
+/// [`HARNESS_SKILLS_DIR`] for a bot with no binding to ask.
+///
+/// One function, because two answers to "where does a bot's skill go" is how the Computer tab came
+/// to say "installed" while no bot could see the file.
+pub fn harness_skills_root(state_home: &Path, bot: &str) -> PathBuf {
+    let home = crate::harness::binding::harness_home(state_home, bot);
+    crate::harness::binding::load(state_home, bot)
+        .map(|bound| bound.driver.skills_dir(&home))
+        .unwrap_or_else(|_| home.join(HARNESS_SKILLS_DIR))
+}
 
 /// Every **bot** on this host that can receive a skill: `(label, skills root)`.
 ///
@@ -742,8 +756,7 @@ pub fn bot_targets(state_home: &Path) -> Vec<(String, PathBuf)> {
     crate::harness::binding::bound_bots(state_home)
         .into_iter()
         .map(|bot| {
-            let root = crate::harness::binding::harness_home(state_home, &bot)
-                .join(HARNESS_SKILLS_DIR);
+            let root = harness_skills_root(state_home, &bot);
             (format!("bot:{bot}"), root)
         })
         .collect()
@@ -1005,7 +1018,7 @@ pub fn install_for_bot(
 ) -> Vec<SkillResult> {
     let cli = state_home.join("bin").join(CLI_SCRIPT);
     let cli = cli.is_file().then_some(cli);
-    let root = crate::harness::binding::harness_home(state_home, bot).join(HARNESS_SKILLS_DIR);
+    let root = harness_skills_root(state_home, bot);
     install_into(&root, BUNDLED_SKILLS, host_os, cli.as_deref(), endpoints)
 }
 

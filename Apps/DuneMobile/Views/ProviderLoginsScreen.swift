@@ -80,10 +80,13 @@ struct ProviderLoginsScreen: View {
                     .foregroundStyle(Tokens.textDim)
             }
             if !driver.supported {
-                Text("This harness reads no credential file this build knows about. Configure it with "
-                     + "its own CLI.")
-                    .font(TypeScale.font(TypeScale.caption))
-                    .foregroundStyle(Tokens.textMuted)
+                // The host's own sentences: the paths it reads, what is present, and the command —
+                // not this app's guess at them (`credentials::auth_lines`).
+                ForEach(driver.lines, id: \.self) { line in
+                    Text(line)
+                        .font(TypeScale.font(TypeScale.caption))
+                        .foregroundStyle(Tokens.textMuted)
+                }
             } else if driver.credentials.isEmpty {
                 Text("No login stored yet")
                     .font(TypeScale.font(TypeScale.caption))

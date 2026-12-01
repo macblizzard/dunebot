@@ -201,7 +201,16 @@ name, program, args, env, default model, capability flags, home strategy, model-
 | id | argv | per-bot home | permission requests | loadSession | systemPrompt | model config |
 |---|---|---|---|---|---|---|
 | `opencode` | `opencode acp` | isolated (`HOME` + `XDG_*` → bot) | yes | no | no | `.config/opencode/opencode.json` → `model` |
-| `omp` | `omp acp` | isolated (`HOME` + `XDG_*` → bot) | no (unobserved) | no | no | none (the CLI's own profile) |
+| `omp` | `omp acp` | isolated (`PI_CODING_AGENT_DIR` + `HOME` → bot) | no (unobserved) | **yes** | no | `--model <provider/model>` on the argv |
+
+`omp` also takes the binary from `OMP_BIN` when it is set, and `omp` is the only driver with a
+**credential store** rather than a credential file — see *Oh My Pi* below.
+
+**Install state is the binary's own answer.** `drivers::install_state` locates the program (`bin_env`,
+else `PATH`) and runs `<program> --version` with a five-second deadline; a path that cannot say what
+it is (a half-downloaded file, a shim that exits 1, a binary for another libc) is *not* installed —
+it fails a turn later with a worse error. Answers are memoised for 30 s because the Providers page
+asks per render.
 
 **What the flags mean.** ACP v1 makes text prompts, `session/update` streaming and accepting
 `mcpServers` on `session/new` mandatory; everything else is optional. The table records what we have
@@ -223,6 +232,138 @@ driver `x` cannot receive mcpServers on session/new; host tools would be unreach
 
 Those two invariants are hard errors, not warnings: without them the harness is a process that cannot
 do the one thing the gateway exists for.
+
+## Oh My Pi (`omp`)
+
+Oh My Pi — `can1357/oh-my-pi`, CLI binary `omp` — is a coding agent written in TypeScript and shipped
+as a **bun-compiled single binary**. It is a full second harness, not a placeholder: a bot can be
+bound to it and run a turn end to end.
+
+### Transport
+
+`omp acp` speaks Agent Client Protocol v1 over stdio, the same transport `opencode acp` uses, so it
+goes through `AcpClient` unchanged (`duned/src/harness/acp.rs`). Its `initialize` answer (measured,
+19.4.0) is:
+
+```json
+{"protocolVersion":1,
+ "agentInfo":{"name":"omp","title":"omp","version":"19.4.0"},
+ "agentCapabilities":{"loadSession":true,
+                      "mcpCapabilities":{"http":true,"sse":true},
+                      "promptCapabilities":{"embeddedContext":true,"image":true},
+                      "sessionCapabilities":{"list":{},"fork":{},"resume":{},"close":{}}},
+ "_meta":{"steering":{"supported":true}}}
+```
+
+That is where the table's flags come from: `images`, `embedded_context`, `session_load` and
+`session_steer` are `true` because the agent advertised them; `system_prompt` is `false` (no
+`sessionCapabilities.systemPrompt`), so the persona is prepended to the prompt exactly as it is for
+`opencode`; `permission_requests` stays `false` because nothing has been observed asking for one.
+
+A pinned model rides the argv: `omp acp --model anthropic/claude-haiku-4-5`, and `session/new` then
+reports it back as the session's `model` config option, so the pin is a fact about the session rather
+than a file nobody re-reads.
+
+### Config: the agent directory is the isolation
+
+`omp` resolves one **agent directory** and keeps all per-user state in it (config, credential store,
+sessions, skills). `PI_CODING_AGENT_DIR` names it outright; without it the default is
+`$HOME/.omp/agent`, with `PI_CONFIG_DIR` renaming the `.omp` root. The driver sets both:
+
+```text
+HOME                → $DUNE_HOME/bots/<bot>/harness
+PI_CODING_AGENT_DIR → $DUNE_HOME/bots/<bot>/harness/.omp/agent
+PI_CONFIG_DIR       → .omp
+```
+
+`HOME` alone would usually be enough, and it is not relied on: `Command` inherits this service's
+environment, so a `PI_CODING_AGENT_DIR` set in the unit file would leak into every bot and two bots
+would share one credential store. Setting it explicitly makes the isolation a property of the table
+rather than of the host.
+
+### Credentials: what `omp` really reads
+
+There is **no `auth.json`** for this harness, and this build does not pretend otherwise. `omp`
+resolves a provider credential in its own order, and only these are files or variables:
+
+| Source | Path (host-level) | Written by |
+|---|---|---|
+| `apiKey:` pinned on a custom provider | `$DUNE_HOME/harness/omp/.omp/agent/models.yml` (then `.yaml`) | a person, by hand — this host never writes it |
+| Stored login (API key or OAuth) | `$DUNE_HOME/harness/omp/.omp/agent/agent.db` | `omp login <provider>`, its own command |
+| Provider environment variable | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, … | whoever runs the daemon |
+
+So `Driver::auth_file` is `None` and `Driver::store` carries those facts. The Providers row shows, for
+this host: the `models.yml` path and whether it exists, the `agent.db` path and whether it exists, the
+provider variables and whether each is set, and the exact command to sign in — with the agent
+directory made explicit, because `omp login` with a different one would write a login this daemon
+never reads:
+
+```text
+PI_CODING_AGENT_DIR=/data/harness/omp/.omp/agent omp login anthropic
+```
+
+`POST /v1/harness/omp/credentials` is refused with `no_credential_file` and that same sentence. A
+value never appears: the panel reports *presence*, never content.
+
+**Why a command and not a form.** The credentials are inside `agent.db`, a SQLite database with its
+own schema and its own machine-encryption key (`omp auth key`). Writing it from Rust would mean
+inventing that schema, and the only documented alternative — `omp auth import <file>` — takes the
+output of `omp auth export`, a shape this build has not observed and would therefore have to guess.
+The documented login command is real, it writes exactly where the harness reads, and it is what the
+panel prints.
+
+### Models
+
+`omp models --json` is its machine-readable listing and the source of the picker's list
+(`source: driver-cli`, cached at `$DUNE_HOME/harness/omp/models.cache.json`, warmed at boot like every
+other driver). Its answer is one document:
+
+```json
+{"models":[{"provider":"anthropic","kind":"chat","id":"claude-haiku-4-5",
+            "selector":"anthropic/claude-haiku-4-5","name":"Claude Haiku 4.5",
+            "contextWindow":200000,"maxTokens":64000,"reasoning":true}]}
+```
+
+Only `kind: "chat"` entries are offered (the same document also carries `tiny`, `stt`, `image` and
+`embedding` models with `--kind all`, and a speech-to-text model cannot answer a chat), the id is
+`provider/id` — the exact string a binding stores — and `contextWindow` becomes the composer's
+denominator when it is not `null`. A recorded answer is replayed by
+`Tests/…::omp_models_json_is_parsed_from_the_recorded_answer` from `fixtures/omp-models.json`.
+
+The listing is **credential-gated**: with no usable credential `omp models --json` answers
+`{"models":[]}` and the sheet says so, in `omp`'s own words, instead of showing the OpenCode stub:
+
+> omp listed no models, because this host holds no provider credential it can use. Sign a provider in
+> on the host (`omp login <provider>`, …) or set a provider API key in this daemon's environment, then
+> reopen this sheet.
+
+A prompt in that state fails with `-32603` and `"No model selected. Use /login, set an API key
+environment variable, or create …/agent.db"` — which is the same fact, from the agent.
+
+### Skills
+
+`omp` discovers skills from several providers. The one that matters here is `native` (priority 100),
+which scans **`<agent dir>/skills`**; the `claude` provider only reads `.claude/skills` at a *project*
+root, so a bot's `~/.claude/skills` is invisible to it. The table therefore carries
+
+```rust
+skills_dir: ".omp/agent/skills"   // opencode: ".claude/skills"
+```
+
+and `bot_skills.rs`, the bundled-skill install and the Computer tab all ask the driver
+(`Driver::skills_dir`, `skills::harness_skills_root`) rather than hard-coding a path. For an `omp` bot
+a skill lives at `bots/<bot>/harness/.omp/agent/skills/<name>/SKILL.md`, which is exactly where its
+`native` provider looks.
+
+### On the image
+
+`Dockerfile.full` bakes the **standalone musl release binary** (`omp-linux-musl-x64`,
+checksum-pinned) exactly as it bakes `opencode`, and runs `omp --version` during the build. The npm
+package is not used and could not be: its native addon (`@oh-my-pi/pi-natives-linux-x64`) is
+glibc-only with no musl build, so `npm i -g @oh-my-pi/pi-coding-agent` on alpine fails at load time
+with *"glibc-targeted native addons cannot be loaded on Alpine/musl even with gcompat"*. The release
+binary has one shared dependency, `libstdc++` — the same one opencode needs — and the image keeps its
+alpine base, its shell and its lack of any interpreter.
 
 ## Images the model can see
 
@@ -304,7 +445,9 @@ GET /v1/harness/{driver}/models   the same body, with no bot in it
    kept: a model with no credential cannot run, and offering it is a choice that fails after it is made.
 2. `driver-cli` — the driver's own command, `opencode models --standalone`, run with a 4 s deadline
    and the host-level driver home (`HOME`, `XDG_DATA_HOME`, …) so it reads the same `auth.json` the
-   turns do. Its answer is the list the CLI itself would print, so this source is `authoritative`.
+   turns do. For `omp` the command is `omp models --json`, run with that driver's own environment
+   (`PI_CODING_AGENT_DIR`), whose document also carries each model's `contextWindow` (see
+   *Oh My Pi → Models*). Its answer is the list the CLI itself would print, so this source is `authoritative`.
    One non-empty, whitespace-free line is one `provider/model` id; `provider` is everything before the
    first `/` and the rest is the model. The answer is cached for ten minutes at
    `harness/<driver>/models.cache.json` (mode `0600`), and the cache is discarded when `auth.json`'s

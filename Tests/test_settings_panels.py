@@ -249,9 +249,12 @@ class TheProvidersPaneIsATable(unittest.TestCase):
         self.assertIn(".lineLimit(2)", cell, "an explanation longer than two lines is a paragraph")
         self.assertIn(".frame(maxWidth: Self.noteMaxWidth, alignment: .leading)", cell,
                       "the sentence must not run the panel's width")
-        self.assertIn("This harness reads no credential file", PROVIDERS_CODE)
-        self.assertIn("guard !row.driver.supported else { return nil }", PROVIDERS_CODE,
-                      "only a harness that cannot take a login explains itself")
+        # The words are the host's (`lines`), never a paragraph baked into the app: the copy this
+        # replaced told the owner `omp` had nowhere to put a login, which was not true.
+        self.assertIn("row.driver.lines", PROVIDERS_CODE)
+        self.assertNotIn("This harness reads no credential file", PROVIDERS_CODE)
+        self.assertIn("guard row.carriesName else { return nil }", PROVIDERS_CODE,
+                      "only the driver's own line explains itself")
 
     def test_sign_in_stands_alone_when_there_is_no_login(self) -> None:
         verbs = self.actions()

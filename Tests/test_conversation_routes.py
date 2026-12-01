@@ -200,10 +200,21 @@ class TheStoreCarriesTheConversation(unittest.TestCase):
 
 
 class SteerIsHonestAboutWhatAcpCanDo(unittest.TestCase):
-    def test_the_capability_exists_and_no_driver_claims_it_unobserved(self):
+    def test_the_capability_exists_and_a_driver_claims_it_only_with_evidence(self):
         self.assertIn("pub session_steer: bool", DRIVERS)
-        # Both shipped drivers: unobserved, so `false` — and the route answers 501, never a silent drop.
-        self.assertEqual(DRIVERS.count("session_steer: false"), 3, "two drivers and the table test")
+        # `opencode` has never been observed queueing a second prompt, so it says `false` and the
+        # route answers 501 rather than dropping a correction. `omp` says `true` because its ACP
+        # `initialize` advertises `_meta.steering.supported` — evidence, not optimism. The table
+        # test's sample entry stays `false`, which is what a new entry should start as.
+        self.assertEqual(
+            DRIVERS.count("session_steer: false"),
+            2,
+            "opencode (unobserved) and the table test's sample entry",
+        )
+        omp = DRIVERS[DRIVERS.index("pub const OMP: Driver = Driver {"):]
+        omp = omp[: omp.index("\n};")]
+        self.assertIn("session_steer: true", omp)
+        self.assertIn("steering", omp, "the entry must say what the evidence was")
 
     def test_the_route_says_501_with_a_sentence(self):
         body = handler_body(TURNS, "steer_turn")

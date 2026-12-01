@@ -183,3 +183,35 @@ The Mac's own feed is *not* here, because it does not exist: `SUFeedURL` points 
 `https://macblizzard.github.io/dunebot-downloads/appcast.xml`, which answers **404** (GitHub Pages,
 "Site not found" — the `dunebot-downloads` repository is gone). That is why the app's own checker, not
 Sparkle, is what reports an update on macOS.
+
+---
+
+## 10. The `omp` model listing (`omp-models.json`)
+
+**Recorded bytes.** The stdout of
+
+```sh
+ANTHROPIC_API_KEY=fixture-not-a-key GEMINI_API_KEY=fixture-not-a-key omp models --json
+```
+
+from `omp 19.4.0`, run with a throwaway `HOME` and `PI_CODING_AGENT_DIR`. The two keys are
+**placeholders**: `omp models` lists only what a provider credential makes *available*, so without one
+the answer is `{"models":[]}` and there would be nothing to replay. Nothing was sent to either
+provider — the catalogue is bundled with the CLI — and no real secret is in this file.
+
+What the document is: `{"models":[{"provider","kind","id","selector","name","contextWindow",
+"maxTokens","reasoning","thinking","input","cost","pricingStatus","compat"}]}`, 69 entries, all
+`kind: "chat"`, across `anthropic` and `google`. `omp models --kind all` returns the same shape with
+`tiny`, `stt`, `image` and `embedding` rows as well; `duned` keeps only `chat`, because a
+speech-to-text model cannot answer a turn.
+
+Why it is here: `duned/src/model_catalogue.rs::parse_omp_models_json` turns this into the picker's
+options, and `contextWindow` into the composer's denominator. The test
+`omp_models_json_is_parsed_from_the_recorded_answer` reads **this file**, so the parser is checked
+against what the CLI printed rather than against a sketch of it — the same rule as §1: where a
+fixture and the docs disagree, the fixture wins.
+
+Same caveat as §8 in the other direction: this is a *recording*, but of one command on one day. A
+future `omp` that renames `contextWindow` would still parse (the model list is built from
+`provider`/`id`), and would lose only the window — which is why the parser treats a missing window as
+"the driver did not say" rather than guessing one.

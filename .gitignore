@@ -88,3 +88,8 @@ venv/
 
 # The proof tool writes PNGs here when a session pulls them back for review.
 .proof/
+
+# Test runs install the bundled skills into a scratch harness home; if one leaks into the repo it
+# must never be committed (the copies carry the engine's own names).
+duned/.claude/
+duned/.omp/

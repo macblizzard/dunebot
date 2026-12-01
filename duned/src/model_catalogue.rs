@@ -93,6 +93,18 @@ pub const BUILTIN_NOTE: &str =
      provider in its config), so this is a short built-in list. Pick one, or sign the driver in and \
      reopen this sheet.";
 
+/// The sentence a sheet shows for a store-backed driver (`omp`) that reported no models. Its own
+/// words, in effect: `omp models --json` answers `{"models":[]}` until a provider credential exists,
+/// and `session/prompt` refuses with "No model selected. Use /login, set an API key environment
+/// variable, or create <agent dir>/agent.db". Quoted here so the sheet and `docs/HARNESS.md` say the
+/// same thing as the CLI.
+pub const OMP_NO_MODELS_NOTE: &str =
+    "omp listed no models, because this host holds no provider credential it can use. Sign a \
+     provider in on the host (`omp login <provider>`, with PI_CODING_AGENT_DIR set to this \
+     harness's agent directory) or set a provider API key in this daemon's environment, then \
+     reopen this sheet. omp says the same thing itself: \"No model selected. Use /login, set an API \
+     key environment variable, or create …/agent.db\".";
+
 /// The last resort: a few models a freshly installed OpenCode can run, named so the sheet has
 /// something to choose from. Deliberately short — this is a stub, not a catalogue, and every entry
 /// is marked `"source": "builtin"` in the answer.
@@ -107,6 +119,21 @@ pub const BUILTIN: &[(&str, &str)] = &[
 /// child process every time, while an owner who signs a provider in sees it on the next open: the
 /// cache also records `auth.json`'s mtime, and a login rewrite invalidates it immediately.
 const CLI_CACHE_TTL: Duration = Duration::from_secs(600);
+
+/// How long a driver's own `models` command may take, per driver.
+///
+/// Measured on this bench: `opencode models --standalone` needs 4–8 s the first time, and
+/// `omp models --json` needs **10.6 s** cold (a bun process start plus reading its bundled catalog),
+/// 4–6 s warm. One deadline for both was 8 s — which silently dropped `omp` to the empty answer and
+/// made a signed-in host show no models at all. The warm-at-boot path still keeps the first sheet a
+/// file read; this deadline is only ever paid once.
+fn cli_timeout(driver: &str) -> Duration {
+    if driver == "omp" {
+        Duration::from_secs(25)
+    } else {
+        CLI_TIMEOUT
+    }
+}
 
 /// The most a catalogue request will wait for the driver.
 ///
@@ -280,7 +307,9 @@ impl Catalogue {
             body["bot"] = json!(bot);
         }
         let note = if self.source == Source::Builtin {
-            Some(BUILTIN_NOTE.to_string())
+            // A driver with its own sentence for "no list" keeps it; the stub's sentence is only for
+            // the built-in list itself, which `omp` never falls back to.
+            Some(self.note.clone().unwrap_or_else(|| BUILTIN_NOTE.to_string()))
         } else {
             self.note.clone()
         };
@@ -561,17 +590,38 @@ fn configured_model(document: &Value) -> Option<Model> {
 /// service. The service is started from the process environment (the host's `HOME`), so it does not
 /// see the per-driver `auth.json`; a second managed invocation also collides with its port. A private
 /// server reads the environment given below and prints the list the driver itself would use.
-fn cli_argv(driver: &str) -> Option<(&'static str, &'static [&'static str])> {
+///
+/// `omp models --json` is its own machine-readable mode (`{"models":[…]}`), which is why the JSON
+/// parser below exists: the plain listing is a human table, and re-parsing a table is how a picker
+/// grows a row that is not a model.
+pub fn cli_argv(driver: &str) -> Option<(String, &'static [&'static str])> {
     match driver {
-        "opencode" => Some(("opencode", &["models", "--standalone"])),
+        "opencode" => Some(("opencode".to_string(), &["models", "--standalone"])),
+        // The table's `bin_env` (`OMP_BIN`) moves discovery with the ACP child, so a host whose
+        // install is not on `PATH` needs one setting rather than two.
+        "omp" => {
+            let program = drivers::find("omp")
+                .map(|d| d.program_name())
+                .unwrap_or_else(|| "omp".to_string());
+            Some((program, &["models", "--json"]))
+        }
         _ => None,
     }
 }
 
-/// The environment that makes the CLI read the host-level driver home: `harness/<driver>` is the
-/// opencode data directory, so `XDG_DATA_HOME` is its parent (`<data>/opencode/auth.json` is
-/// `harness/<driver>/auth.json`, the file `credentials` writes and links into every bot).
-fn cli_env(driver_dir: &FsPath) -> Vec<(String, String)> {
+/// The environment that makes the CLI read the host-level driver home.
+///
+/// `opencode`'s login is `<data>/opencode/auth.json`, so its `XDG_DATA_HOME` is the *parent* of
+/// `harness/<driver>` — that is where `credentials` writes and what it links into every bot. `omp`
+/// takes its agent directory from `PI_CODING_AGENT_DIR`, so the table's own `home_env` is exactly
+/// right and is used unchanged: one place defines where a driver's home is, for the turn and for
+/// the catalogue.
+fn cli_env(driver: &str, driver_dir: &FsPath) -> Vec<(String, String)> {
+    if driver != "opencode" {
+        if let Some(entry) = drivers::find(driver) {
+            return entry.home_env(driver_dir);
+        }
+    }
     let parent = driver_dir.parent().unwrap_or(driver_dir);
     [
         ("HOME", driver_dir.to_path_buf()),
@@ -602,6 +652,70 @@ fn auth_stamp(dune_home: &FsPath, driver: &str) -> Option<u64> {
         .duration_since(UNIX_EPOCH)
         .ok()
         .map(|d| d.as_nanos() as u64)
+}
+
+/// One `omp models --json` answer → the chat models it lists, plus the context window each reports.
+///
+/// The document is `{"models":[{"provider":"anthropic","kind":"chat","id":"claude-haiku-4-5",
+/// "selector":"anthropic/claude-haiku-4-5","name":"…","contextWindow":200000,…}]}` — captured from
+/// `omp 19.4.0`, and in `fixtures/omp-models.json`. Only `kind: "chat"` is kept: the same document
+/// carries `tiny`, `stt`, `image` and `embedding` entries (with `omp models --kind all`), and a
+/// picker that offered a speech-to-text model would be offering a model that cannot answer a chat.
+///
+/// A model is named `provider/id`, which is exactly the string a binding stores, so nothing is
+/// re-derived from the display name. `contextWindow: null` is *no window stated*: it is left out of
+/// the map rather than guessed.
+pub fn parse_omp_models_json(text: &str) -> (Vec<Model>, std::collections::HashMap<String, u64>) {
+    let mut models: Vec<Model> = Vec::new();
+    let mut contexts: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
+    let trimmed = text.trim();
+    // A line-oriented answer from a future build is not this document; the caller falls back to
+    // `parse_cli_models`, which is tolerant by design.
+    if !trimmed.starts_with('{') {
+        return (models, contexts);
+    }
+    let Ok(document) = serde_json::from_str::<Value>(trimmed) else {
+        return (models, contexts);
+    };
+    let Some(entries) = document.get("models").and_then(Value::as_array) else {
+        return (models, contexts);
+    };
+    for entry in entries {
+        // Absent `kind` is treated as a chat model (the plain listing has no kind field at all);
+        // an explicit non-chat kind is not.
+        let kind = entry.get("kind").and_then(Value::as_str).unwrap_or("chat");
+        if kind != "chat" {
+            continue;
+        }
+        let provider = entry.get("provider").and_then(Value::as_str).unwrap_or("").trim();
+        let id = entry.get("id").and_then(Value::as_str).unwrap_or("").trim();
+        if provider.is_empty() || id.is_empty() || id.chars().any(char::is_whitespace) {
+            continue;
+        }
+        let model = Model { provider: provider.to_string(), model: id.to_string() };
+        if let Some(window) = entry.get("contextWindow").and_then(Value::as_u64) {
+            if window > 0 {
+                contexts.insert(model.id(), window);
+            }
+        }
+        if !models.contains(&model) {
+            models.push(model);
+        }
+    }
+    (models, contexts)
+}
+
+/// The parser for one driver's answer, and the context windows that came with it.
+fn parse_answer(driver: &str, text: &str) -> (Vec<Model>, std::collections::HashMap<String, u64>) {
+    if driver == "omp" {
+        let (models, contexts) = parse_omp_models_json(text);
+        if !models.is_empty() {
+            return (models, contexts);
+        }
+        // `omp models --json` answered a document with no chat models, or something that is not a
+        // document at all. The line parser is the fallback; it accepts `provider/model` lines.
+    }
+    (parse_cli_models(text), std::collections::HashMap::new())
 }
 
 /// One line of `opencode models` → one entry. The rule is deliberately strict: a non-empty,
@@ -684,6 +798,10 @@ fn run_cli(
 struct CachedModel {
     provider: String,
     label: String,
+    /// The window the driver stated for this model, when it stated one. Absent in a cache written
+    /// before `omp` existed, which is why it is `default`: an old file still reads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    context: Option<u64>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -699,31 +817,60 @@ fn cache_path(driver_dir: &FsPath) -> PathBuf {
     driver_dir.join(CLI_CACHE_FILE)
 }
 
+/// What the CLI said: its models, and the context window of each it named.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Discovered {
+    pub models: Vec<Model>,
+    /// `provider/model` → tokens, only for the models the driver stated a window for.
+    pub contexts: std::collections::HashMap<String, u64>,
+}
+
 /// The cached answer, when it is younger than [`CLI_CACHE_TTL`] and the login has not changed.
-fn read_cli_cache(driver_dir: &FsPath, auth_mtime: Option<u64>, now: u64) -> Option<Vec<Model>> {
+fn read_cli_cache(
+    driver_dir: &FsPath,
+    auth_mtime: Option<u64>,
+    now: u64,
+) -> Option<Discovered> {
     let text = std::fs::read_to_string(cache_path(driver_dir)).ok()?;
     let cache: CliCache = serde_json::from_str(&text).ok()?;
     if cache.auth_mtime != auth_mtime || now.saturating_sub(cache.fetched_at) > CLI_CACHE_TTL.as_secs() {
         return None;
     }
+    let mut contexts = std::collections::HashMap::new();
     let models: Vec<Model> = cache
         .models
         .into_iter()
         .filter(|m| !m.provider.is_empty() && !m.label.is_empty())
-        .map(|m| Model { provider: m.provider, model: m.label })
+        .map(|m| {
+            let entry = Model { provider: m.provider, model: m.label };
+            if let Some(window) = m.context {
+                contexts.insert(entry.id(), window);
+            }
+            entry
+        })
         .collect();
-    (!models.is_empty()).then_some(models)
+    (!models.is_empty()).then_some(Discovered { models, contexts })
 }
 
 /// Write the CLI's answer `0600`, replacing any older one. A cache the owner cannot read is not a
 /// credential, but it is a list of what this host can run and is kept as private as `auth.json`.
-fn write_cli_cache(driver_dir: &FsPath, auth_mtime: Option<u64>, now: u64, models: &[Model]) {
+fn write_cli_cache(
+    driver_dir: &FsPath,
+    auth_mtime: Option<u64>,
+    now: u64,
+    discovered: &Discovered,
+) {
     let document = CliCache {
         fetched_at: now,
         auth_mtime,
-        models: models
+        models: discovered
+            .models
             .iter()
-            .map(|m| CachedModel { provider: m.provider.clone(), label: m.model.clone() })
+            .map(|m| CachedModel {
+                provider: m.provider.clone(),
+                label: m.model.clone(),
+                context: discovered.contexts.get(&m.id()).copied(),
+            })
             .collect(),
     };
     let Ok(bytes) = serde_json::to_vec(&document) else { return };
@@ -750,9 +897,14 @@ fn write_cli_cache(driver_dir: &FsPath, auth_mtime: Option<u64>, now: u64, model
 /// Ask the driver's CLI, cache the answer, and return it. `None` for a driver with no discovery
 /// command, a missing binary, a timeout or an empty answer — every one of which is a fall-through,
 /// never an error.
-pub fn discover_cli(dune_home: &FsPath, driver: &str) -> Option<Vec<Model>> {
+pub fn discover_cli(dune_home: &FsPath, driver: &str) -> Option<Discovered> {
     let (program, args) = cli_argv(driver)?;
-    discover_cli_with(dune_home, driver, FsPath::new(program), args, CLI_TIMEOUT)
+    discovery(dune_home, driver, FsPath::new(&program), args, cli_timeout(driver))
+}
+
+/// [`discover_cli`] with only the model list — the shape the tests and the older callers use.
+pub fn discover_cli_models(dune_home: &FsPath, driver: &str) -> Option<Vec<Model>> {
+    discover_cli(dune_home, driver).map(|found| found.models)
 }
 
 /// The body of [`discover_cli`], with the program and deadline injectable so a test can point it at
@@ -764,22 +916,44 @@ pub fn discover_cli_with(
     args: &[&str],
     timeout: Duration,
 ) -> Option<Vec<Model>> {
+    discovery(dune_home, driver, program, args, timeout).map(|found| found.models)
+}
+
+fn discovery(
+    dune_home: &FsPath,
+    driver: &str,
+    program: &FsPath,
+    args: &[&str],
+    timeout: Duration,
+) -> Option<Discovered> {
     let dir = driver_dir(dune_home, driver);
     if !dir.is_dir() {
-        return None;
+        // A driver whose home has never been written (`omp` has no `auth.json` to create it) still
+        // starts from that directory — it is the agent directory the CLI reads, and `omp` will make
+        // it anyway. Creating it here, `0700`, means the catalogue works on a bot's *first* sheet
+        // rather than only after its first turn.
+        let mut builder = std::fs::DirBuilder::new();
+        builder.recursive(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        builder.create(&dir).ok()?;
     }
     let auth_mtime = auth_stamp(dune_home, driver);
     let now = now_secs();
-    if let Some(models) = read_cli_cache(&dir, auth_mtime, now) {
-        return Some(models);
+    if let Some(found) = read_cli_cache(&dir, auth_mtime, now) {
+        return Some(found);
     }
-    let text = run_cli(program, args, &cli_env(&dir), &dir, timeout)?;
-    let models = parse_cli_models(&text);
+    let text = run_cli(program, args, &cli_env(driver, &dir), &dir, timeout)?;
+    let (models, contexts) = parse_answer(driver, &text);
     if models.is_empty() {
         return None;
     }
-    write_cli_cache(&dir, auth_mtime, now, &models);
-    Some(models)
+    let found = Discovered { models, contexts };
+    write_cli_cache(&dir, auth_mtime, now, &found);
+    Some(found)
 }
 
 /// Add one entry for each configured provider the CLI's own list omits, so a provider this host holds
@@ -848,16 +1022,23 @@ pub fn catalogue_for(dune_home: &FsPath, driver: &str, pin: Option<&str>) -> Cat
     // absent, so the two reads are deliberately independent. The parse is shared (see
     // `contexts_cached`): a page render asks for it twice.
     let registry = registry_cached(&dir);
-    let contexts = registry
+    let mut contexts = registry
         .as_ref()
         .map(|entry| (*entry.windows).clone())
         .unwrap_or_default();
     let credentialed = credentialed_providers(dune_home, driver);
-    let config_default = std::fs::read_to_string(dir.join(".config/opencode/opencode.json"))
-        .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .and_then(|document| configured_model(&document))
-        .map(|m| m.id());
+    // The model a driver's own config pins. `opencode` states it in `opencode.json`; `omp` keeps
+    // model selection in `config.yml`/settings, which this build does not read — its pin arrives
+    // as `--model` on the turn instead, so there is nothing to fall back to here.
+    let config_default = if driver == "opencode" {
+        std::fs::read_to_string(dir.join(".config/opencode/opencode.json"))
+            .ok()
+            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+            .and_then(|document| configured_model(&document))
+            .map(|m| m.id())
+    } else {
+        None
+    };
 
     // 1. The driver's own cached model registry — the richest, and the one that changes when the
     //    owner signs a provider in.
@@ -897,7 +1078,14 @@ pub fn catalogue_for(dune_home: &FsPath, driver: &str, pin: Option<&str>) -> Cat
 
     // 2. The driver's own command. Its answer is the list `opencode models` prints; a configured
     //    provider it leaves out is appended from the pin/config/built-in default, with a note.
-    if let Some(mut models) = discover_cli(dune_home, driver) {
+    if let Some(found) = discover_cli(dune_home, driver) {
+        let mut models = found.models;
+        // The driver's own window wins over the registry's: it is a statement about *this* install,
+        // and `omp models --json` states it per model (`contextWindow`), where the registry is a
+        // downloaded document that may predate the model.
+        for (id, window) in found.contexts {
+            contexts.insert(id, window);
+        }
         let mut seen: Vec<Model> = Vec::new();
         models.retain(|m| {
             if seen.contains(m) {
@@ -952,7 +1140,22 @@ pub fn catalogue_for(dune_home: &FsPath, driver: &str, pin: Option<&str>) -> Cat
         };
     }
 
-    // 4. Nothing on disk: the driver is new, or was never signed in here.
+    // 4. A store-backed driver whose own command answered "no models": that is a login this host
+    //    does not have, and an empty list plus the driver's own instruction is the truth. The
+    //    built-in stub is OpenCode's list; showing it for `omp` would offer models the bot cannot
+    //    run, which is the shape of lie this catalogue exists to avoid.
+    if driver == "omp" {
+        return Catalogue {
+            driver: driver.to_string(),
+            source: Source::Builtin,
+            models: Vec::new(),
+            default: None,
+            note: Some(OMP_NO_MODELS_NOTE.to_string()),
+            contexts,
+        };
+    }
+
+    // 5. Nothing on disk: the driver is new, or was never signed in here.
     let models: Vec<Model> = BUILTIN
         .iter()
         .map(|(provider, model)| Model {
@@ -1219,6 +1422,71 @@ mod tests {
         assert_eq!(body["options"][0]["label"], "deepseek-v4.1-flash");
         assert_eq!(body["options"][0]["default"], true, "the first entry is the default");
         assert!(body.get("note").is_none(), "a real catalogue carries no caveat");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// The document is the real answer from `omp models --json` (19.4.0), captured with two
+    /// placeholder provider keys so the catalogue was populated: 69 chat models across `anthropic`
+    /// and `google`. Replayed here so the parser is checked against bytes rather than a sketch.
+    #[test]
+    fn omp_models_json_is_parsed_from_the_recorded_answer() {
+        let text = std::fs::read_to_string(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../fixtures/omp-models.json"),
+        )
+        .expect("fixtures/omp-models.json");
+        let (models, contexts) = parse_omp_models_json(&text);
+        assert_eq!(models.len(), 69, "every chat model in the answer is one option");
+        assert!(models.iter().all(|m| m.provider == "anthropic" || m.provider == "google"));
+        assert!(
+            models.iter().any(|m| m.id() == "anthropic/claude-haiku-4-5"),
+            "a model named the way a binding stores it: {models:?}"
+        );
+        // The window the CLI stated, keyed by the same `provider/model` string.
+        assert_eq!(contexts.get("anthropic/claude-haiku-4-5").copied(), Some(200_000));
+        assert_eq!(contexts.get("anthropic/claude-fable-5").copied(), Some(1_000_000));
+        // Nothing is invented for a model the document gave no window for.
+        assert!(contexts.values().all(|window| *window > 0));
+    }
+
+    #[test]
+    fn omp_models_json_keeps_chat_models_and_skips_the_rest() {
+        let text = r#"{"models":[
+            {"provider":"anthropic","kind":"chat","id":"claude-haiku-4-5","name":"Haiku","contextWindow":200000},
+            {"provider":"local","kind":"tiny","id":"falcon-h1-90m","name":"Tiny","contextWindow":null},
+            {"provider":"local","kind":"stt","id":"fluid-speech-pro","name":"Speech","contextWindow":null},
+            {"provider":"openai","kind":"chat","id":"gpt-5","name":"GPT 5","contextWindow":null}
+        ]}"#;
+        let (models, contexts) = parse_omp_models_json(text);
+        assert_eq!(
+            models.iter().map(Model::id).collect::<Vec<_>>(),
+            vec!["anthropic/claude-haiku-4-5", "openai/gpt-5"],
+            "a tiny/stt model is not a chat model, and a null window is not a window"
+        );
+        assert_eq!(contexts.len(), 1);
+
+        // Anything that is not that document falls back to the line parser, which is how a future
+        // build's plain listing still fills the sheet.
+        assert_eq!(parse_answer("omp", "a/b\nc/d").0.len(), 2);
+        assert!(parse_answer("omp", "").0.is_empty());
+    }
+
+    #[test]
+    fn an_omp_host_with_no_credential_offers_omp_own_refusal_not_opcodes_stub() {
+        let home = scratch("omp-empty");
+        std::fs::create_dir_all(driver_dir(&home, "omp")).unwrap();
+        let catalogue = catalogue(&home, "omp");
+        assert_eq!(catalogue.source, Source::Builtin);
+        assert!(
+            catalogue.models.is_empty(),
+            "the OpenCode stub must not be offered for an omp bot: {:?}",
+            catalogue.ids()
+        );
+        let body = catalogue.to_json(Some("ada"), None);
+        let note = body["note"].as_str().unwrap_or_default();
+        assert!(note.contains("omp listed no models"), "{note}");
+        assert!(note.contains("omp login"), "the note names the real command: {note}");
+        assert!(!note.contains("short built-in list"), "not the stub's sentence: {note}");
         let _ = std::fs::remove_dir_all(&home);
     }
 
@@ -1674,12 +1942,16 @@ mod tests {
         let dir = driver_dir(&home, "opencode");
         std::fs::create_dir_all(&dir).unwrap();
         // A fresh cache is enough: `discover_cli_with` answers from it without running the program,
-        // which is what makes the first picker open instant after `warm`.
+        // which is what makes the first picker open instant after `warm`. Written through the same
+        // `Discovered` the warm path writes, so the file on disk has one shape.
         write_cli_cache(
             &dir,
             None,
             now_secs(),
-            &[Model { provider: "opencode-go".into(), model: "deepseek-v4.1-flash".into() }],
+            &Discovered {
+                models: vec![Model { provider: "opencode-go".into(), model: "deepseek-v4.1-flash".into() }],
+                contexts: std::collections::HashMap::new(),
+            },
         );
         let missing = FsPath::new("/nonexistent/opencode");
         let models = discover_cli_with(&home, "opencode", missing, &["models"], Duration::from_millis(1))

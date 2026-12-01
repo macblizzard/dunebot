@@ -67,9 +67,23 @@ temporary".
 ### 1. Third-party harness binaries we do not build
 
 `duned harness run` spawns a coding-agent CLI and speaks ACP to it. Those CLIs are other people's
-products — `opencode` is a Node program, `omp` is a Go binary — and we supervise them, so their
-runtime is their business. The gateway cannot make them Rust, and pretending otherwise would mean
-not supporting harnesses at all.
+products — `opencode` and `omp` (Oh My Pi) are both TypeScript programs — and we supervise them, so
+their runtime is their business. The gateway cannot make them Rust, and pretending otherwise would
+mean not supporting harnesses at all.
+
+**What "a harness binary" is allowed to be.** Both are shipped as **one compiled executable** with
+their runtime *embedded*: `opencode`'s musl single binary and `omp`'s bun-compiled standalone.
+Neither image installs an interpreter, a package manager or a `node_modules` tree — `command -v node
+python3` finds nothing in either image, and that is checked (`Tests/test_container_assets.py`). Their
+one shared runtime dependency is a C++ library, `libstdc++`, which is in the inventory below because
+it is a non-Rust runtime dependency even though it is not an interpreter.
+
+This matters because the npm package for `omp` **cannot** be used, and was measured rather than
+assumed: its native addon (`@oh-my-pi/pi-natives-linux-x64`) is glibc-only with no musl build, so on
+an alpine base `bun` refuses to load it (*"glibc-targeted native addons cannot be loaded on
+Alpine/musl even with gcompat"*). The exception is therefore used in its narrowest form: the pinned
+**release binary**, checksum-verified at build time, run once during the build so a wrong download
+fails there rather than at the first turn.
 
 The constraints that keep this from becoming a loophole:
 
@@ -77,7 +91,8 @@ The constraints that keep this from becoming a loophole:
   boots, pairs and serves every route. `duned harness probe <driver>` is how an operator finds out
   what is missing, in one sentence.
 * We do not **vendor, bundle or install** a harness's runtime. No `node_modules` in our image, no
-  Python in a harness's place. If the host has no `opencode`, `probe` says so.
+  npm/bun install step, no Python in a harness's place. If the host has no `opencode`, `probe` says
+  so.
 * The ACP client, the driver table, the MCP host and the supervisor are ours and are Rust
   (`duned/src/harness/`). The exception covers the child process, not the glue.
 
@@ -240,7 +255,8 @@ Verdicts:
 | `Apps/DuneMac/Resources/novnc/` | 54 vendored noVNC files (the bot-computer viewer) | the app's `WKWebView` | KEEP_RUNTIME | Third-party vendor code shipped inside the app bundle, not the container. Replacing it would mean rewriting a VNC client for no gain |
 | `Apps/DuneMobile/Resources/novnc/` | the same 54 files for iOS | the app's `WKWebView` | KEEP_RUNTIME | Same |
 | — | the agent engine: bots, sessions, transcripts, 47 tools | host, beside `duned` | KEEP_RUNTIME | Supervised, not owned. It is the hole in this policy and the reason the harness path exists; it is not one this repository can close by porting a file |
-| — | harness binaries (`opencode`, `omp`) | host, spawned per turn | KEEP_RUNTIME | Third-party ACP agents we do not build; opt-in per bot, never bundled, never required to boot |
+| — | harness binaries (`opencode`, `omp`) | host, spawned per turn | KEEP_RUNTIME | Third-party ACP agents we do not build; opt-in per bot, never required to boot. In the full image each is **one checksum-pinned release binary** with its runtime embedded (opencode: Node; omp: bun) — no `node_modules`, no `npm`, no `bun` on the image, and `command -v node` finds nothing |
+| — | `libstdc++` (both harness binaries link it) | full image only | KEEP_RUNTIME | The one shared object either binary needs, and a C++ runtime rather than an interpreter: it is the reason the full image is not distroless, and it is absent from the slim image |
 | `duned/src/display_host.rs` | spawns `Xvfb`, `x11vnc` and a window manager per bot | host, one process tree per screen | KEEP_RUNTIME | The display *is* those two programs: there is no X server to link against without them, and writing one is not on the table. Frames and input do not shell out — `rfb.rs` reads a framebuffer and writes `PointerEvent`/`KeyEvent` over loopback, so no screenshot binary and no X client are in the image |
 | `duned/src/display_container.rs` | shells out to the `docker` CLI | container display backend only | KEEP_RUNTIME | Docker *is* the runtime being asked for; a Rust daemon API client would still need the daemon. Only reached when `DUNE_DISPLAY_BACKEND=container` |
 | `Tests/` | the Python suite, 193 files | build/test host | KEEP_BUILD_ONLY | Never installed by `setup/install.sh`, never named by a skill, never reachable from a route |
@@ -252,7 +268,7 @@ Verdicts:
 | `Tools/local_computer.py` | a second copy of the bundled computer CLI | operator's machine | DELETE | Byte-identical to the bundled copy and pinned that way by a test; after the port there is one implementation and no copy to keep in sync |
 | `Tests/test_bundled_cli_matches_repo_copy.py` | the test whose only subject is that duplication | build/test host | DELETE | It exists to stop two copies drifting. Delete it in the same commit as the copy |
 
-Counts: **7 PORT_TO_RUST · 14 KEEP_RUNTIME · 6 KEEP_BUILD_ONLY · 2 DELETE** (29 rows).
+Counts: **7 PORT_TO_RUST · 15 KEEP_RUNTIME · 6 KEEP_BUILD_ONLY · 2 DELETE** (30 rows).
 
 ## Migration backlog
 
