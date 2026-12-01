@@ -215,10 +215,14 @@ class Workflow(unittest.TestCase):
         self.assertIn("cache-from: type=gha", self.text, "no layer cache: every build starts cold")
         self.assertIn("cache-to: type=gha", self.text)
 
-    def test_it_pushes_to_ghcr_on_main_and_tags(self) -> None:
+    def test_it_pushes_to_ghcr_on_release_tags(self) -> None:
+        # A push to `main` does not start a build any more: the same Dockerfiles are built on the host
+        # that runs them, and the runner that mail-reported failures every push was not the gate. A
+        # tag still publishes an image, because an image is an installable artifact.
         self.assertIn("ghcr.io", self.text)
-        self.assertRegex(self.text, r"branches:\s*\[main\]", "no build on main")
         self.assertIn("duned-v*", self.text, "a release tag no longer builds an image")
+        self.assertNotRegex(self.text, r"(?m)^\s+branches:\s*\[main\]\s*$",
+                            "a push to main still starts an image build")
         self.assertIn("docker/login-action", self.text, "no registry login, so the push cannot work")
         self.assertIn("push:", self.text)
 

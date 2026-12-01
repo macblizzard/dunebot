@@ -1,4 +1,4 @@
-"""The Mac's in-app updates: Sparkle 2, a Pages appcast, and one controller the app owns.
+"""The Mac's in-app updates: Sparkle 2, a release-asset appcast, and one controller the app owns.
 
 Nothing here can be compiled on Linux — the shell is an app target — so this pins the contract the
 way the other cross-platform guards do, from source:
@@ -34,7 +34,9 @@ SETTINGS = (MAC / "Views" / "MacSettingsView.swift").read_text(encoding="utf-8")
 PROJECT = yaml.safe_load(PROJECT_YML.read_text(encoding="utf-8"))
 PROJECT_TEXT = PROJECT_YML.read_text(encoding="utf-8")
 
-FEED_URL = "https://macblizzard.github.io/dunebot-downloads/appcast.xml"
+# The feed is an asset of the release now: the Pages host this named stopped existing, so
+# Sparkle answered every check with "Update Error!" and no Mac build could update itself.
+FEED_URL = "https://github.com/macblizzard/dunebot-releases/releases/latest/download/appcast.xml"
 # The public half of the one EdDSA keypair. The private half lives outside the tree (CI secret /
 # /etc/dune), and rotating this value breaks update trust for every older build.
 PUBLIC_KEY = "ezxgxj3MqbAIuclhB15SoXkIuZzYTkUtKlSB9SeCEGk="
@@ -78,7 +80,7 @@ class TheBundleCarriesTheContract(unittest.TestCase):
         self.assertEqual(mac_info()["path"], "Apps/DuneMac/Info.plist")
 
     def test_the_feed_is_the_published_appcast(self) -> None:
-        # Not a placeholder, not the tailnet address: the Pages appcast is the only feed that a
+        # Not a placeholder, not the tailnet address: the published appcast is the only feed that a
         # machine outside the tailnet can reach, which is every machine that needs an update.
         self.assertEqual(effective_info_plist()["SUFeedURL"], FEED_URL)
 

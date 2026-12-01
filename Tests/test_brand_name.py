@@ -257,7 +257,9 @@ class NoBundleValueCarriesTheOldName(unittest.TestCase):
         feed = properties("DuneMac")["SUFeedURL"]
         self.assertTrue(feed.startswith("https://"), feed)
         self.assertIsNone(OLD_NAME.search(feed), f"the update feed still points at the old name: {feed}")
-        self.assertIn("dunebot-downloads", feed, "the update feed is not the dunebot-downloads one")
+        # The slug that must appear is the *release* repo's, not a Pages one: the feed is an asset of
+        # the release, and a Pages site that no longer exists is not a feed at all.
+        self.assertIn("dunebot-releases", feed, "the update feed is not the dunebot-releases one")
 
     def test_the_background_task_identifier_belongs_to_the_new_bundle(self) -> None:
         # iOS refuses a refresh for an identifier the plist does not list, silently; the identifier
