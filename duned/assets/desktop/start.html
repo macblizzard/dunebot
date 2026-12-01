@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>This computer is yours</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  /* No font fetch, no image fetch: this page is one file the host writes, and it must render the
+     same on a host with no network. */
+  :root { color-scheme: dark; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: flex; align-items: center; justify-content: center;
+    background: linear-gradient(180deg, #201630 0%, #563048 55%, #ce7654 100%);
+    color: #f4ece1;
+    font: 16px/1.5 -apple-system, "Segoe UI", "DejaVu Sans", sans-serif;
+  }
+  main { max-width: 34rem; padding: 2rem; }
+  h1 { margin: 0 0 .25rem; font-size: 2.5rem; font-weight: 600; letter-spacing: -.02em; }
+  .tag { margin: 0 0 2rem; color: #e6c9b2; }
+  ul { margin: 0; padding-left: 1.1rem; }
+  li { margin: .4rem 0; }
+  code { background: rgba(0,0,0,.28); padding: .1rem .35rem; border-radius: .3rem; font-size: .92em; }
+  .foot { margin-top: 2rem; color: #cda78d; font-size: .85rem; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Dunebot</h1>
+  <p class="tag">This desktop is the bot's own computer: a screen, a panel, and this browser.</p>
+  <ul>
+    <li>Sign in on a site the way a person would — the host fills passwords, never the bot.</li>
+    <li>Read a page that blocks plain fetches: it runs the real JavaScript here.</li>
+    <li>Open a terminal from the panel, or launch anything from the desktop menu (right-click).</li>
+  </ul>
+  <p class="foot">Start page — served from this host, no network needed.</p>
+</main>
+</body>
+</html>

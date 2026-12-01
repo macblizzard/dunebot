@@ -5,6 +5,11 @@ SSH, no Remote Login, no inbound port. The app keeps one **outbound** socket to 
 command arrives on it. This page is the host side of that: what the app registers with, what a
 credential card is and where the value ends up, and what the bot-instruction install writes.
 
+> **Not this page:** a host that runs its own bots also gives each one a computer *on the host* — an
+> X desktop with a Chromium on it. That is [`BOT-COMPUTER.md`](BOT-COMPUTER.md); it shares the
+> credential-card path below (a stored card is where a `browser/fill` value comes from) and nothing
+> else.
+
 It works on a host with **no engine**. A Dunebot host (`duned`) is the only server involved; nothing
 here is a relay to an engine, and no engine RPC is called on any of the three paths below.
 

@@ -104,6 +104,14 @@ pub const BUNDLED_SKILLS: &[Skill] = &[
         name: "office-files",
         template: include_str!("../assets/agent-skills/office-files/SKILL.md"),
     },
+    // The bot's **own** computer: the desktop and Chromium inside this image, driven by
+    // `bot_browser.rs`. Separate from `bot-desktop`, which teaches the Hermes install's shared screen
+    // (a different machine, a different browser, a different set of files) — a bot that conflated the
+    // two drove the wrong screen, which is the failure that skill already documents.
+    Skill {
+        name: "bot-computer",
+        template: include_str!("../assets/agent-skills/bot-computer/SKILL.md"),
+    },
 ];
 
 /// Every script the bundled skills name, byte for byte as the bridge ships it.
