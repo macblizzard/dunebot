@@ -412,8 +412,9 @@ three different sheets:
 
 - **Skills** — two sections, two routes. *Instructions* is what the bot reads on its next turn
   (`GET|PUT /v1/bots/<bot>/instructions`: the persona, then the named documents). *Skills* is what its
-  harness loads (`GET /v1/bots/<bot>/skills`): one directory per skill under
-  `bots/<bot>/harness/.claude/skills`, with the line its `SKILL.md` says about itself.
+  harness loads (`GET /v1/bots/<bot>/skills`): one directory per skill under the directory **that
+  harness** reads — `bots/<bot>/harness/.claude/skills` for `opencode`,
+  `bots/<bot>/harness/.omp/agent/skills` for `omp` — with the line its `SKILL.md` says about itself.
   - **A switch per skill.** Off does not delete anything: the host renames the marker inside the
     skill's own folder — `SKILL.md` → `SKILL.md.disabled` — which is the harness's own rule for what it
     loads, so a skill that is off is not loaded on the next turn and its text is still there to switch
@@ -662,6 +663,11 @@ is hidden — a long bot name gets the width instead. Hovering a row also wakes 
 hop, so a list of bots reads as alive before you open any of them.
 
 ## Settings: a sidebar, not a tab strip
+
+**Providers** is a row per harness, and the row says what that harness really reads: `opencode` gets a
+key form and its `auth.json`; `omp` gets its agent directory, the `models.yml` and `agent.db` paths with
+*whether they exist*, the provider variables with *whether they are set*, and the login command to run —
+no form, because the daemon does not write that store.
 
 Settings, opened with ⌘, is a vertical sidebar of sections with icons, in four groups — **Conversations**
 (Chat, Bots, Approvals), **Host** (Providers, Integrations, Computer, Connection), **Account** (Vault,

@@ -177,10 +177,15 @@ class CTheInstallReachesEveryBot(unittest.TestCase):
 
     def test_the_install_targets_a_bots_harness_home(self) -> None:
         skills = text(SKILLS_RS)
+        # `.claude/skills` is the fallback and opencode's root, not the rule: the target is whatever
+        # the bot's own driver reads (`harness_skills_root`), which is `.omp/agent/skills` for an
+        # `omp` bot.
         self.assertIn('pub const HARNESS_SKILLS_DIR: &str = ".claude/skills";', skills)
+        self.assertIn("pub fn harness_skills_root(state_home: &Path, bot: &str)", skills)
         self.assertIn("pub fn bot_targets(state_home: &Path)", skills)
         self.assertIn("crate::harness::binding::bound_bots(state_home)", skills)
-        self.assertIn("harness_home(state_home, &bot)", skills)
+        # Inside `harness_skills_root`: the bot's harness home, resolved by name.
+        self.assertIn("harness_home(state_home, bot)", skills)
         self.assertIn('.join(HARNESS_SKILLS_DIR)', skills)
 
     def test_the_install_and_the_status_use_the_same_target_set(self) -> None:

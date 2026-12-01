@@ -9,6 +9,40 @@ from the repository's history and the published release pages.
 
 ## [Unreleased]
 
+- **Oh My Pi (`omp`) is a harness now, not a placeholder row.** The Providers panel listed `omp` with
+  `/data/harness/omp/auth.json` — a file it never reads — and one sentence saying there was nowhere to
+  put a login. It is now a real driver beside `opencode`: `omp acp` over stdio through the same ACP
+  client, `OMP_BIN` naming the binary when it is not on `PATH`, and `PI_CODING_AGENT_DIR` pointing at
+  the bot's own agent directory (`.omp/agent`) so config, credential store and skills are per-bot and
+  owner-only. A bot bound to `omp` runs a turn end to end, and a pinned model rides the argv as
+  `omp acp --model provider/model` — `session/new` reports it back as the session's model.
+- **The `omp` row says what `omp` really reads.** No invented credential file: its logins live in
+  `<agent dir>/agent.db` (written by `omp login <provider>`) and in provider environment variables
+  (`ANTHROPIC_API_KEY`, …), and a custom provider may pin an `apiKey` in `<agent dir>/models.yml`. The
+  row prints those paths with whether each exists, each variable with whether it is set, and the login
+  command with the agent directory made explicit — presence only, never a value. `Sign in` is that
+  command rather than a form, because writing `agent.db` from here would mean inventing a schema (and
+  the only documented alternative, `omp auth import`, takes a shape this build has not observed). The
+  write routes refuse `omp` with `no_credential_file` and that same sentence.
+- **The model picker learns `omp`'s own list.** `model_catalogue` runs `omp models --json` (its
+  machine-readable mode), keeps only `kind: "chat"` entries, uses `provider/id` as the id a binding
+  stores, and takes each model's `contextWindow` as the composer's denominator. Cached at
+  `harness/omp/models.cache.json` and warmed at boot like every other driver; `source: driver-cli`.
+  With no usable credential the answer is an **empty list and `omp`'s own sentence**, never OpenCode's
+  built-in stub.
+- **The Agents pane installs skills where `omp` looks.** `omp`'s `native` provider reads
+  `<agent dir>/skills`; its Claude provider reads `.claude/skills` only at a *project* root, so the
+  old hard-coded path would have been invisible to it. The driver table now carries `skills_dir`
+  (`opencode`: `.claude/skills`, `omp`: `.omp/agent/skills`) and `bot_skills.rs`, the bundled-skill
+  install and the Computer tab all ask it.
+- **`Dockerfile.full` bakes `omp` in, and the slim image is untouched.** The extra layer is the
+  upstream *musl standalone* release binary (`omp-linux-musl-x64`), checksum-pinned and run once during
+  the build — the same shape as `opencode`, so the image still has no `node`, no `npm` and no `bun`.
+  The npm package cannot be used at all: its native addon is glibc-only with no musl build.
+  `docs/RUST-FIRST.md` records the exception in the narrowest terms.
+- **The app's own copy of the sentence is gone.** Both apps render the host's `lines` verbatim
+  (`credentials::auth_lines`), so the Mac, the phone and the web page cannot describe the same driver
+  differently — which is how the false one shipped.
 - **Skills, MCP and Library: Done works again, and each row has a switch.** On 0.1.715 the Done
   button did nothing on exactly those three sheets. The cause was `duneSwipeToDismiss()`: its swipe
   affordance was a transparent 44 pt band laid over the top of the sheet with a

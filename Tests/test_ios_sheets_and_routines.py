@@ -241,7 +241,11 @@ class AddASkill(unittest.TestCase):
                       DUNED_SKILLS)
         self.assertIn('.mode(0o600)', DUNED_SKILLS)
         self.assertIn("Permissions::from_mode(0o700)", DUNED_SKILLS)
-        self.assertIn('format!(".claude/skills/{name}/{SKILL_FILE}")', DUNED_SKILLS)
+        # The path in the answer is the **driver's** skills root, not a hard-coded Claude one: an
+        # `omp` bot writes to `.omp/agent/skills`, and a reply naming `.claude/skills` would be a
+        # path that bot's harness never reads.
+        self.assertIn('format!("{}/{name}/{SKILL_FILE}", skills_relative_dir(&st.home, &bot))',
+                      DUNED_SKILLS)
 
 
 class RoutinesSaysWhatItNeeds(unittest.TestCase):

@@ -141,6 +141,22 @@ class FullImage(unittest.TestCase):
         self.assertIn("HEALTHCHECK", self.runtime)
         self.assertIn("tini", self.runtime, "tini is what reaps the harness child as PID 1")
 
+    def test_the_second_harness_is_pinned_and_verified_too(self) -> None:
+        # `omp` (Oh My Pi) ships as one compiled release binary with its runtime embedded, so it is
+        # baked exactly like opencode: a pinned version, a checksum that is actually checked, and one
+        # run at build time so a bad download fails the build rather than the first bot turn.
+        self.assertRegex(self.text, r"ARG OMP_VERSION=\d+\.\d+\.\d+",
+                         "omp must be pinned to a version, not `latest`")
+        self.assertRegex(self.text, r"OMP_SHA256_X64=[0-9a-f]{64}",
+                         "the omp download must be checksum-pinned")
+        self.assertIn("omp-linux-musl-${arch}", self.text,
+                      "the musl standalone binary is what this image can run — the npm package's "
+                      "native addon is glibc-only")
+        self.assertIn('echo "${sha}  omp" | sha256sum -c -', self.text)
+        self.assertIn("/harness/bin/omp --version", self.text,
+                      "the binary is run during the build, like opencode's")
+        self.assertIn("COPY --from=harness /harness/bin/omp /usr/local/bin/omp", self.text)
+
     def test_it_carries_no_python_and_no_node(self) -> None:
         code = instructions(FULLFILE)
         for needle in ["python3", "python-slim", "pip install", "npm ", "npm@", "nodejs"]:
@@ -276,6 +292,10 @@ class RuntimeImage(unittest.TestCase):
         self.assertEqual(found.stdout.strip(), "", f"interpreters found: {found.stdout!r}")
         harness = self._run("--entrypoint", "/usr/local/bin/opencode", image, "--version")
         self.assertEqual(harness.returncode, 0, harness.stderr)
+        # The second harness answers the same check the driver's install state asks.
+        second = self._run("--entrypoint", "/usr/local/bin/omp", image, "--version")
+        self.assertEqual(second.returncode, 0, second.stderr)
+        self.assertIn("omp/", second.stdout, "`omp --version` prints its version and nothing else")
 
 
 if __name__ == "__main__":

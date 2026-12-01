@@ -1906,10 +1906,11 @@ fn providers_page_body(web: &Web, session: &Session, notice: Option<(StatusCode,
                 section class="card" {
                     h2 { "The harness login" }
                     p class="meta" {
-                        "One login per harness for this whole host — the single "
-                        code { "opencode" } " account every bot uses. It is written where the CLI "
-                        "reads it, owner-only, and it is never shown again: this page and the apps "
-                        "only ever see a mask."
+                        "One login per harness for this whole host. A harness with a credential file "
+                        "this host knows how to write gets one copy, owner-only, where that CLI "
+                        "reads it; a harness that keeps its own store is shown with the paths it "
+                        "really reads and the command that writes them. No value is ever shown "
+                        "again: this page and the apps only ever see a mask."
                     }
                     @if writable.is_empty() {
                         div class="notice bad" {
@@ -1968,29 +1969,48 @@ fn providers_page_body(web: &Web, session: &Session, notice: Option<(StatusCode,
                             @if driver.installed { "installed" } @else { "not installed on this host" }
                             " · file " code { (driver.path) }
                         }
-                        @if !driver.supported {
-                            p class="meta" {
-                                "This harness reads no credential file this build knows about, so
-                                 there is nowhere to put a login. Configure it with its own CLI."
-                            }
-                        } @else if driver.providers.is_empty() {
-                            p class="meta" { "No login stored for this harness yet." }
-                        } @else {
-                            table {
-                                thead { tr { th { "Provider" } th { "Key" } th { "Label" } th {} } }
-                                tbody {
-                                    @for entry in &driver.providers {
-                                        tr {
-                                            td class="mono" { (entry.provider) }
-                                            td class="mono" { (entry.mask) }
-                                            td class="meta" { (entry.label.as_deref().unwrap_or("")) }
-                                            td {
-                                                form method="post" action="/app/providers/delete" class="inline" {
-                                                    input type="hidden" name="_csrf" value=(session.csrf);
-                                                    input type="hidden" name="driver" value=(driver.driver);
-                                                    input type="hidden" name="provider" value=(entry.provider);
-                                                    button type="submit" class="signout" { "Remove" }
+                        // What this harness actually reads, in its own words: a JSON login this
+                        // host writes, or the CLI's own agent directory plus provider environment
+                        // variables. Rendered from the facts, so a path here is a path the CLI
+                        // reads — never a placeholder for one it does not.
+                        @for line in &driver.lines {
+                            p class="meta" { (line) }
+                        }
+                        @if driver.supported {
+                            @if driver.providers.is_empty() {
+                                p class="meta" { "No login stored for this harness yet." }
+                            } @else {
+                                table {
+                                    thead { tr { th { "Provider" } th { "Key" } th { "Label" } th {} } }
+                                    tbody {
+                                        @for entry in &driver.providers {
+                                            tr {
+                                                td class="mono" { (entry.provider) }
+                                                td class="mono" { (entry.mask) }
+                                                td class="meta" { (entry.label.as_deref().unwrap_or("")) }
+                                                td {
+                                                    form method="post" action="/app/providers/delete" class="inline" {
+                                                        input type="hidden" name="_csrf" value=(session.csrf);
+                                                        input type="hidden" name="driver" value=(driver.driver);
+                                                        input type="hidden" name="provider" value=(entry.provider);
+                                                        button type="submit" class="signout" { "Remove" }
+                                                    }
                                                 }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } @else if !driver.auth.env.is_empty() {
+                            // Presence only: the panel says which variables are set, never a value.
+                            table {
+                                thead { tr { th { "Provider key variable" } th { "State" } } }
+                                tbody {
+                                    @for env in &driver.auth.env {
+                                        tr {
+                                            td class="mono" { (env.name) }
+                                            td {
+                                                @if env.present { "set" } @else { "not set" }
                                             }
                                         }
                                     }

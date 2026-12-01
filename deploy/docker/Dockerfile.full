@@ -14,6 +14,14 @@
 #   (`opencode-linux-…-musl.tar.gz`), because a glibc-linked binary cannot run in a musl/alpine
 #   image. It is the official single binary: it embeds its own runtime, and no `node` is installed in
 #   this image — `command -v node` finds nothing.
+# * **`omp` (Oh My Pi), pinned and checksum-verified, the same way.** Its *musl* standalone release
+#   binary (`omp-linux-musl-x64`) is a bun-compiled, self-contained executable: its one shared
+#   dependency is `libstdc++`, exactly like opencode's, so it needs no `node`, no `npm` and no `bun`
+#   in the image and the alpine base does not change. The npm package
+#   (`@oh-my-pi/pi-coding-agent`) is deliberately **not** used: its native addon
+#   (`@oh-my-pi/pi-natives-linux-x64`) is glibc-only and has no musl build, so an npm install cannot
+#   run here at all — measured, not assumed (`Bun` says so itself: "glibc-targeted native addons
+#   cannot be loaded on Alpine/musl even with gcompat").
 # * **`bash`, `git`, `ca-certificates`.** A coding harness without a shell or a VCS cannot do the work
 #   it is spawned for; these are the smallest set that makes the bash tool and repo access real.
 # * **`tini` as PID 1.** With a harness child in the picture, reaping and signal forwarding are worth
@@ -62,6 +70,12 @@ ARG OPENCODE_VERSION=2.4.3
 #   opencode-linux-arm64-musl.tar.gz (v2.4.3)
 ARG OPENCODE_SHA256_X64=c20fcaac71aec0b6d34c474f5679406862e4cd6dd307a10a2fc8f59b229ac09f
 ARG OPENCODE_SHA256_ARM64=25523be398c27925efb7265a1834e8544eec9f95ebbf33583ed268f81f726979
+# `omp` (Oh My Pi) — skip the upstream release asset, not an npm package: see the note at the top.
+#   omp-linux-musl-x64   (v19.4.0)
+#   omp-linux-musl-arm64 (v19.4.0)
+ARG OMP_VERSION=19.4.0
+ARG OMP_SHA256_X64=280d96afec3d2efedcc573ea112018bfb070a4d9cc608e7db1f401eec15168ac
+ARG OMP_SHA256_ARM64=00197eca3f997f58a14b5f84865a4e9a59d333a06d9ad55e49bf7c4fddb4a450
 
 # The musl build of opencode is dynamically linked, but only against musl's libc and libstdc++ —
 # `readelf -d` lists exactly those two. curl is for the download; libstdc++ is so the version check
@@ -86,6 +100,24 @@ RUN set -eu; \
     install -D -m 0755 ./opencode /harness/bin/opencode; \
     /harness/bin/opencode --version
 
+# The second harness: one self-contained binary, checksum-pinned like the first. It is run here (not
+# only unzipped) so a corrupt or wrong-arch download fails the build rather than the first bot turn.
+RUN set -eu; \
+    target_arch="${TARGETARCH:-amd64}"; \
+    case "${target_arch}" in
+      amd64) arch="x64";   sha="${OMP_SHA256_X64}" ;;
+      arm64) arch="arm64"; sha="${OMP_SHA256_ARM64}" ;;
+      *) echo "omp publishes no ${target_arch} Linux build; use --platform linux/amd64 or linux/arm64" >&2; exit 1 ;;
+    esac; \
+    url="https://github.com/can1357/oh-my-pi/releases/download/v${OMP_VERSION}/omp-linux-musl-${arch}"; \
+    echo "fetching ${url}"; \
+    curl -fsSL -o omp "${url}"; \
+    echo "${sha}  omp" | sha256sum -c -; \
+    install -D -m 0755 ./omp /harness/bin/omp; \
+    mkdir -p /harness/probe-home; \
+    HOME=/harness/probe-home PI_CODING_AGENT_DIR=/harness/probe-home/.omp/agent \
+      /harness/bin/omp --version
+
 # --------------------------------------------------------------------------------------------------
 # Runtime: alpine (musl, like the harness), tini as PID 1, non-root, one volume.
 # --------------------------------------------------------------------------------------------------
@@ -94,9 +126,10 @@ FROM alpine:3.22
 ARG TARGETARCH
 ARG DUNED_VERSION=0.11.2
 ARG OPENCODE_VERSION=2.4.3
+ARG OMP_VERSION=19.4.0
 
-LABEL org.opencontainers.image.title="duned + opencode" \
-      org.opencontainers.image.description="Dunebot host service plus the opencode ACP harness: one container that can run a bot end to end. Rust daemon, single-binary harness, no Python, no Node." \
+LABEL org.opencontainers.image.title="duned + opencode + omp" \
+      org.opencontainers.image.description="Dunebot host service plus two ACP harnesses (opencode and Oh My Pi): one container that can run a bot end to end. Rust daemon, single-binary harnesses, no Python, no Node." \
       org.opencontainers.image.source="https://github.com/macblizzard/dunebot" \
       org.opencontainers.image.url="https://github.com/macblizzard/dunebot" \
       org.opencontainers.image.documentation="https://github.com/macblizzard/dunebot/blob/main/deploy/docker/README.md" \
@@ -104,7 +137,8 @@ LABEL org.opencontainers.image.title="duned + opencode" \
       org.opencontainers.image.version="${DUNED_VERSION}" \
       org.opencontainers.image.base.name="docker.io/library/alpine:3.22" \
       com.dunebot.arch="${TARGETARCH}" \
-      com.dunebot.harness.opencode="${OPENCODE_VERSION}"
+      com.dunebot.harness.opencode="${OPENCODE_VERSION}" \
+      com.dunebot.harness.omp="${OMP_VERSION}"
 
 # libstdc++ is the harness's one shared dependency (see the harness stage); bash is what its shell
 # tool runs; git is what an agent asked about a repository needs; tini is PID 1.
@@ -123,6 +157,8 @@ RUN apk add --no-cache tini bash git ca-certificates libstdc++ \
 COPY --from=build /out/duned /usr/local/bin/duned
 COPY --from=build --chown=65532:65532 /out/data /data
 COPY --from=harness /harness/bin/opencode /usr/local/bin/opencode
+# The second harness, same contract: one file, on PATH, no interpreter to find.
+COPY --from=harness /harness/bin/omp /usr/local/bin/omp
 
 ENV DUNE_HOME=/data \
     DUNED_HOME=/data \

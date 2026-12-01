@@ -53,9 +53,13 @@ public struct ProviderCredential: Sendable, Equatable, Identifiable {
 
 /// One harness on the host, with whatever logins this host holds for it.
 ///
-/// `supported` is the host's own statement that it knows where this CLI reads a credential file. A
-/// driver with `supported == false` cannot be given a login from an app at all, and the sheet says so
-/// rather than offering a form that would write a file nothing reads.
+/// `supported` is the host's own statement that it knows where this CLI reads a **credential file it
+/// can write**. A driver with `supported == false` cannot be given a login from an app at all — and
+/// the sheet says so rather than offering a form that would write a file nothing reads. That is not
+/// the same as "has nowhere to sign in": `omp` keeps its logins in its own agent directory, so its row
+/// carries `lines` (the host's own sentences naming the real paths and the login command) instead of a
+/// form. The copy lives in `credentials::auth_lines` on the host, so the Mac, the phone and the web
+/// page cannot describe the same driver differently.
 public struct ProviderDriver: Sendable, Equatable, Identifiable {
     public let driver: String
     public let displayName: String
@@ -67,15 +71,20 @@ public struct ProviderDriver: Sendable, Equatable, Identifiable {
     /// **Cancel and send** — which works everywhere — when it is false. An older host does not send
     /// the field; absent reads as `false`, the safe answer.
     public let canSteer: Bool
-    /// Where the file lives on the host. Not a secret; the operator's next question.
+    /// Where the file lives on the host. Not a secret; the operator's next question. For a driver
+    /// with no credential file this is the first path it *does* read (`omp`: its `models.yml`).
     public let path: String
     public let credentials: [ProviderCredential]
+    /// The host's own sentences about how this harness takes a login — the real paths, whether they
+    /// exist, the provider variables and whether they are set, and the command to run. Rendered
+    /// verbatim; an app that wrote its own copy would be the fourth place to get it wrong.
+    public let lines: [String]
 
     public var id: String { driver }
 
     public init(driver: String, displayName: String, installed: Bool, supported: Bool,
                 canSteer: Bool = false, path: String = "",
-                credentials: [ProviderCredential] = []) {
+                credentials: [ProviderCredential] = [], lines: [String] = []) {
         self.driver = driver
         self.displayName = displayName
         self.installed = installed
@@ -83,6 +92,7 @@ public struct ProviderDriver: Sendable, Equatable, Identifiable {
         self.canSteer = canSteer
         self.path = path
         self.credentials = credentials
+        self.lines = lines
     }
 
     static func decode(_ row: [String: Any]) -> ProviderDriver? {
@@ -92,13 +102,19 @@ public struct ProviderDriver: Sendable, Equatable, Identifiable {
         let name = (row["displayName"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? driver
         let credentials = (row["providers"] as? [[String: Any]] ?? []).compactMap(
             ProviderCredential.decode)
+        // A host that predates this field sends no `lines`; the row then falls back to its own
+        // sentence about `supported`, which is still true of it.
+        let lines = (row["lines"] as? [String] ?? [])
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
         return ProviderDriver(driver: driver,
                               displayName: name,
                               installed: (row["installed"] as? Bool) ?? false,
                               supported: (row["supported"] as? Bool) ?? false,
                               canSteer: (row["steer"] as? Bool) ?? false,
                               path: (row["path"] as? String) ?? "",
-                              credentials: credentials)
+                              credentials: credentials,
+                              lines: lines)
     }
 }
 

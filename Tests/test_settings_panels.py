@@ -176,8 +176,11 @@ class TheProvidersPaneIsOneGrid(unittest.TestCase):
                             ".frame(maxWidth: .infinity, alignment: .leading)")
         self.assertIn("note(for: row)", name_column,
                       "the row's own sentence belongs in its text column")
-        self.assertIn("This harness reads no credential file", PROVIDERS_CODE)
-        self.assertIn("guard row.carriesName, !row.driver.supported else { return nil }", PROVIDERS_CODE,
+        # The sentence is the host's (`lines`), not a paragraph baked into the app: the app used to
+        # tell the owner `omp` had "nowhere to put a login", which was not true of the harness.
+        self.assertIn("row.driver.lines", PROVIDERS_CODE)
+        self.assertNotIn("This harness reads no credential file", PROVIDERS_CODE)
+        self.assertIn("guard row.carriesName else { return nil }", PROVIDERS_CODE,
                       "only the driver's own line explains itself")
 
     def test_the_footer_wraps_inside_the_text_column(self) -> None:

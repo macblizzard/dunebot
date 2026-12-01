@@ -265,7 +265,8 @@ async fn open(
         attachments: Vec::new(),
     });
 
-    let (program, args) = bound.driver.spawn_argv();
+    // A pinned model is part of the launch where the driver takes it on argv (`omp acp --model`).
+    let (program, args) = bound.driver.spawn_argv_for(bound.binding.model.as_deref());
     let spawning = Instant::now();
     let client = match acp::AcpClient::spawn(
         &program,
@@ -279,7 +280,7 @@ async fn open(
             host.stop();
             return Err(HarnessError::new(
                 "harness_spawn",
-                format!("{e} — is `{}` installed and on PATH for this user?", bound.driver.program),
+                format!("{e} — is `{program}` installed and on PATH for this user?"),
             ));
         }
     };

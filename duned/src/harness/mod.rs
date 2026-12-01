@@ -336,7 +336,7 @@ pub async fn probe(driver_id: &str, dune_home: &Path) -> Result<ProbeReport, Har
         .map_err(|e| {
             HarnessError::new(
                 "harness_spawn",
-                format!("{e} — is `{}` installed and on PATH for this user?", driver.program),
+                format!("{e} — is `{program}` installed and on PATH for this user?"),
             )
         })?;
     let mut argv = vec![program];
@@ -834,7 +834,8 @@ async fn run_turn_body(
             (warm.client, warm.initialized, host)
         }
         None => {
-            let (program, args) = bot.driver.spawn_argv();
+            // The bot's pin rides the argv for a driver that takes one there (`omp acp --model`).
+            let (program, args) = bot.driver.spawn_argv_for(bot.binding.model.as_deref());
             let started = Instant::now();
             let client = match acp::AcpClient::spawn(
                 &program,
@@ -847,7 +848,7 @@ async fn run_turn_body(
                     host.stop();
                     return Err(HarnessError::new(
                         "harness_spawn",
-                        format!("{e} — is `{}` installed and on PATH for this user?", bot.driver.program),
+                        format!("{e} — is `{program}` installed and on PATH for this user?"),
                     ));
                 }
             };

@@ -24,10 +24,17 @@
 //! the file it wrote, relative to the bot's home, so the sheet can say what happened without the
 //! host's own paths.
 //!
-//! Where they live: `bots/{bot}/harness/.claude/skills/{name}/SKILL.md`. The harness child runs with
-//! the bot's own `HOME`, so that directory **is** the bot's `~/.claude/skills` — the bundled skills
-//! are written there at boot and at bot creation (`skills.rs`, `docs/LOCAL_COMPUTER.md`), and a skill
-//! the owner adds to that folder is loaded the same way. A directory with no `SKILL.md` is not a
+//! Where they live is the **driver's** answer (`harness::drivers::Driver::skills_dir`), because the
+//! two harnesses disagree about which directory they read:
+//!
+//! * `opencode` — `bots/{bot}/harness/.claude/skills/{name}/SKILL.md`. The harness child runs with
+//!   the bot's own `HOME`, so that directory **is** the bot's `~/.claude/skills`.
+//! * `omp` — `bots/{bot}/harness/.omp/agent/skills/{name}/SKILL.md`, the `skills/` folder of the
+//!   agent directory its per-bot `PI_CODING_AGENT_DIR` names. Its Claude-compatible provider reads
+//!   `.claude/skills` only at a *project* root, so that folder would be invisible to it.
+//!
+//! The bundled skills are written to the same place at boot and at bot creation (`skills.rs`,
+//! `docs/LOCAL_COMPUTER.md`), and a skill the owner adds to that folder is loaded the same way. A directory with no `SKILL.md` is not a
 //! skill the harness loads, so it is not listed.
 //!
 //! Why a route and not `skills.manage`: that RPC enumerates the **engine's** `profiles/<bot>/skills/`,
@@ -130,11 +137,25 @@ fn bad(status: StatusCode, msg: impl Into<String>) -> Fail {
     (status, Json(json!({ "detail": msg.into() })))
 }
 
-/// The bot's own skills directory — its harness `HOME`'s `.claude/skills`.
+/// The bot's own skills directory: the one **its driver** loads, from the table.
+///
+/// This used to be hard-coded to `.claude/skills` — right for `opencode`, wrong for `omp`, whose
+/// Claude-compatible provider reads `.claude/skills` only at a *project* root while its own
+/// highest-precedence provider scans `<agent dir>/skills`. Installing a skill where the harness
+/// never looks would leave the Agents pane listing skills the bot does not have.
 fn skills_dir(home: &FsPath, bot: &str) -> PathBuf {
-    binding::harness_home(home, bot)
-        .join(".claude")
-        .join("skills")
+    let harness_home = binding::harness_home(home, bot);
+    binding::load(home, bot)
+        .map(|bound| bound.driver.skills_dir(&harness_home))
+        .unwrap_or_else(|_| harness_home.join(".claude").join("skills"))
+}
+
+/// The same directory, relative to the bot's harness home — what an answer names so the sheet shows
+/// a path without the host's own layout.
+fn skills_relative_dir(home: &FsPath, bot: &str) -> String {
+    binding::load(home, bot)
+        .map(|bound| bound.driver.skills_dir.to_string())
+        .unwrap_or_else(|_| ".claude/skills".to_string())
 }
 
 /// A bot with no binding is not this route's to serve: its skills live in the engine's profile, and
@@ -379,7 +400,7 @@ pub async fn create(
             "bot": bot,
             "skill": row(&after),
             // Relative to the bot's harness home: what was written, named without the host's paths.
-            "path": format!(".claude/skills/{name}/{SKILL_FILE}"),
+            "path": format!("{}/{name}/{SKILL_FILE}", skills_relative_dir(&st.home, &bot)),
             "bytes": text.len(),
         })),
     ))

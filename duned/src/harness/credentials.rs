@@ -144,7 +144,8 @@ pub struct Report {
 pub struct DriverView {
     pub driver: String,
     pub display_name: String,
-    /// The CLI is on `PATH`.
+    /// The CLI is on `PATH` **and answers its version**. A path that cannot say what it is fails a
+    /// turn later with a worse error, so it does not count as an install here.
     pub installed: bool,
     /// The driver has a credential file this host can write at all.
     pub supported: bool,
@@ -152,8 +153,49 @@ pub struct DriverView {
     /// apps read it to decide between offering a correction and offering cancel-and-send, instead
     /// of offering a correction this driver can only refuse with `501`.
     pub steer: bool,
+    /// The real path the driver reads a login from: its credential file when this host writes one,
+    /// else its agent directory's config file. Never a path nothing reads.
     pub path: String,
     pub providers: Vec<Entry>,
+    /// What this driver reads, structurally: paths and variable names, presence only.
+    pub auth: AuthFacts,
+    /// The same facts as sentences a panel prints, built once here so the web page and both apps
+    /// cannot describe the same driver differently.
+    pub lines: Vec<String>,
+}
+
+/// One file the driver reads a login (or a key) from, and whether it is there.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PathFact {
+    /// What the file is for (`config`, `credentials`), which is what a sentence calls it.
+    pub label: String,
+    pub path: String,
+    pub present: bool,
+}
+
+/// One provider environment variable, by name, presence only. A value here would be a secret on a
+/// web page; there is deliberately no field it could travel in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EnvFact {
+    pub name: String,
+    pub present: bool,
+}
+
+/// How one driver takes a provider credential.
+///
+/// Two shapes exist and the difference is not cosmetic: `json-file` is a login **this host writes**
+/// (one owner-only file per driver, linked into every bot), and `agent-store` is a login the CLI
+/// writes **itself** into its own agent directory — where writing from here would mean inventing a
+/// schema. The panel can offer a form for the first and only a command for the second.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuthFacts {
+    /// `json-file` or `agent-store`.
+    pub kind: String,
+    /// The documented command a person runs on the host, when there is one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub login: Option<String>,
+    pub files: Vec<PathFact>,
+    pub env: Vec<EnvFact>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -229,14 +271,22 @@ pub fn driver(id: &str) -> Result<&'static Driver, CredentialError> {
 fn writable_driver(id: &str) -> Result<&'static Driver, CredentialError> {
     let driver = driver(id)?;
     if driver.auth_file.is_none() {
-        return Err(CredentialError::unprocessable(
-            "no_credential_file",
-            format!(
+        // A store-backed driver still has a login path — it just is not a file this host writes.
+        let message = match driver.store {
+            Some(store) => format!(
+                "`{}` keeps its provider logins in its own agent directory ({}), not in a file this \
+                 host writes; run `{}` on the host, or set a provider environment variable",
+                driver.id,
+                store.store_file,
+                store.login.replace("{provider}", "<provider>")
+            ),
+            None => format!(
                 "`{}` does not read a credential file this host knows about, so there is nowhere to \
                  put a login; configure it with its own CLI",
                 driver.id
             ),
-        ));
+        };
+        return Err(CredentialError::unprocessable("no_credential_file", message));
     }
     Ok(driver)
 }
@@ -425,17 +475,148 @@ pub fn list(dune_home: &Path, path_env: Option<&std::ffi::OsStr>) -> Result<Vec<
     for driver in drivers::DRIVERS {
         let supported = driver.auth_file.is_some();
         let providers = if supported { read(dune_home, driver.id)? } else { Vec::new() };
+        let home = driver_dir(dune_home, driver.id);
+        let auth = auth_facts(driver, &home);
         out.push(DriverView {
             driver: driver.id.to_string(),
             display_name: driver.display_name.to_string(),
-            installed: crate::bot_admin::program_installed(driver.program, path_env),
+            installed: drivers::install_state(driver, path_env),
             supported,
             steer: driver.capabilities.session_steer,
-            path: credentials_path(dune_home, driver.id).to_string_lossy().to_string(),
+            path: auth
+                .files
+                .first()
+                .map(|file| file.path.clone())
+                .unwrap_or_else(|| home.to_string_lossy().to_string()),
             providers,
+            lines: auth_lines(driver, &auth),
+            auth,
         });
     }
     Ok(out)
+}
+
+/// What one driver reads for a provider login, from the table alone plus the state of `home` — the
+/// host-level directory `$DUNE_HOME/harness/<driver>`, which is where the host-level login lives.
+///
+/// Both shapes are reported the same way: real paths, presence, and the command a person runs. No
+/// path is manufactured: a driver with no JSON file gets no `auth.json` row, and a driver with one
+/// does not get an invented agent directory.
+pub fn auth_facts(driver: &Driver, home: &Path) -> AuthFacts {
+    if let Some(relative) = driver.auth_file {
+        let path = home.join(relative);
+        return AuthFacts {
+            kind: "json-file".to_string(),
+            login: Some(format!("{} auth login", driver.program)),
+            files: vec![PathFact {
+                label: "credentials".to_string(),
+                path: path.to_string_lossy().to_string(),
+                present: path.is_file(),
+            }],
+            env: Vec::new(),
+        };
+    }
+    let Some(store) = driver.store else {
+        return AuthFacts {
+            kind: "none".to_string(),
+            login: None,
+            files: Vec::new(),
+            env: Vec::new(),
+        };
+    };
+    let dir = driver.store_dir(home).unwrap_or_else(|| home.to_path_buf());
+    let mut files: Vec<PathFact> = driver
+        .store_config_files(home)
+        .into_iter()
+        .map(|(path, present)| PathFact {
+            label: "config".to_string(),
+            path: path.to_string_lossy().to_string(),
+            present,
+        })
+        .collect();
+    files.push(PathFact {
+        label: "credentials".to_string(),
+        path: dir.join(store.store_file).to_string_lossy().to_string(),
+        // The store the CLI's own `login` writes. Its presence is a login having happened; it is
+        // not a file this host may write.
+        present: dir.join(store.store_file).is_file(),
+    });
+    AuthFacts {
+        kind: "agent-store".to_string(),
+        login: driver.login_command(home, "<provider>"),
+        files,
+        env: store
+            .env
+            .iter()
+            .map(|name| EnvFact {
+                name: (*name).to_string(),
+                present: std::env::var_os(name).is_some_and(|value| !value.is_empty()),
+            })
+            .collect(),
+    }
+}
+
+/// The facts as the sentences a panel prints. One builder, so `/app/providers`, the Mac tab and the
+/// iOS sheet cannot disagree — and so a test can assert the words rather than three renderers.
+pub fn auth_lines(driver: &Driver, facts: &AuthFacts) -> Vec<String> {
+    let mut lines = Vec::new();
+    if facts.kind == "json-file" {
+        if let Some(file) = facts.files.first() {
+            lines.push(format!(
+                "{} reads its provider login from {} ({}).",
+                driver.display_name,
+                file.path,
+                if file.present { "present" } else { "not written yet" }
+            ));
+        }
+        if let Some(login) = &facts.login {
+            lines.push(format!("Sign in on the host with `{login}`, or add a login here."));
+        }
+        return lines;
+    }
+    if facts.kind != "agent-store" {
+        return vec![format!(
+            "{} reads no credential this build can see or write; configure it with its own CLI.",
+            driver.display_name
+        )];
+    }
+    // `omp`'s answer: its own agent directory (config + credential store) and provider env vars.
+    if let Some(config) = facts.files.iter().find(|file| file.label == "config") {
+        lines.push(format!(
+            "Config: {} ({}). A custom provider's `apiKey:` may be pinned there; this host does \
+             not write it.",
+            config.path,
+            if config.present { "present" } else { "absent" }
+        ));
+    }
+    if let Some(store) = facts.files.iter().find(|file| file.label == "credentials") {
+        lines.push(format!(
+            "Stored logins: {} ({}), written by the harness's own login command.",
+            store.path,
+            if store.present { "present" } else { "absent" }
+        ));
+    }
+    if let Some(login) = &facts.login {
+        lines.push(format!("Sign in on the host with `{login}`."));
+    }
+    if !facts.env.is_empty() {
+        let listed = facts
+            .env
+            .iter()
+            .map(|env| {
+                format!(
+                    "{} {}",
+                    env.name,
+                    if env.present { "(set)" } else { "(not set)" }
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        lines.push(format!(
+            "Provider keys may also come from the environment this daemon runs in: {listed}."
+        ));
+    }
+    lines
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -212,10 +212,21 @@ struct ProvidersSettingsTab: View {
     }
 
     /// What a row has to explain about itself, in its own column.
+    ///
+    /// The words are the **host's** (`GET /v1/harness/providers` → `lines`): the file it really
+    /// reads, whether that file is there, which provider variables are set, and the command to run.
+    /// An app that wrote this itself would be a fourth copy of a fact the host already knows — and
+    /// the last copy is what told the owner `omp` had "nowhere to put a login".
     private func note(for row: Row) -> String? {
-        guard row.carriesName, !row.driver.supported else { return nil }
-        return "This harness reads no credential file this build knows about, so there is "
-            + "nowhere to put a login. Configure it with its own CLI."
+        guard row.carriesName else { return nil }
+        let lines = row.driver.lines
+        guard !lines.isEmpty else {
+            // An older host sends no `lines`; it still told us whether it can write a login.
+            return row.driver.supported
+                ? nil
+                : "This host did not say how this harness takes a login."
+        }
+        return lines.joined(separator: " ")
     }
 
     /// The pane's explanation, wrapped inside the text column.
