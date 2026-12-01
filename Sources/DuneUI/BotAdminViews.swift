@@ -434,9 +434,9 @@ public struct SoulEditorSheet: View {
     @State private var failure: String?
     @State private var saved = false
 
-    /// The editor's height: six to eight lines at the body size. **Fixed**, not a minimum, for the
-    /// reason `DefaultSoulPane` records: a `TextEditor` given a minimum grows to fill whatever it is
-    /// handed, and two of those in one sheet would leave Save off the bottom of the pane.
+    /// The floor of one editor: six to eight lines at the body size. **A floor, not a height** — the
+    /// soul document grows past it into whatever the pane has left, because two fixed boxes left the
+    /// rest of the sheet as dead space. The persona stays at the floor: it is a sentence, not a file.
     private static let editorHeight: CGFloat = 132
 
     public init(botName: String, fields: @escaping () async throws -> [SoulField]) {
@@ -454,14 +454,17 @@ public struct SoulEditorSheet: View {
                 if loading {
                     ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 20) {
-                            ForEach(listing) { field in
-                                section(field)
-                            }
+                    // **The pane fills the sheet.** It used to be a `ScrollView`, which sizes its
+                    // content to the content — so the flexible soul editor never got the space the
+                    // sheet had left, and the sheet drew a hole under the editors instead. The
+                    // editors scroll their own text; the pane does not need to scroll as well.
+                    VStack(alignment: .leading, spacing: 20) {
+                        ForEach(listing) { field in
+                            section(field)
                         }
-                        .padding(16)
                     }
+                    .padding(16)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     Text(saved
                          ? "Saved — this is the text \(botName) reads on its next turn."
                          : "A turn already running keeps the text it started with; the next turn reads this.")
@@ -519,10 +522,15 @@ public struct SoulEditorSheet: View {
                 .foregroundStyle(Tokens.textMuted)
                 .fixedSize(horizontal: false, vertical: true)
 
+            // **One box grows.** Two fixed-height editors left the sheet's own height as dead space
+            // under them — a hole the owner could see and nothing could use. The soul document is
+            // the long one, so it takes what the pane has above the floor; the persona keeps the
+            // fixed height, because it is a sentence or two, not a file.
             TextEditor(text: draft(for: field))
                 .font(.system(size: TypeScale.sm, design: .monospaced))
                 .scrollContentBackground(.hidden)
-                .frame(height: Self.editorHeight)
+                .frame(minHeight: Self.editorHeight,
+                       maxHeight: field.id == "soul" ? .infinity : Self.editorHeight)
                 .padding(8)
                 .background(RoundedRectangle(cornerRadius: Tokens.radiusCard, style: .continuous)
                     .fill(Tokens.surface))
