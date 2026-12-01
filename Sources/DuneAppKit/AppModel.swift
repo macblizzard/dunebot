@@ -6455,19 +6455,25 @@ public final class AppModel: ObservableObject {
 
     /// Read the host's current model for the header chip and the composer's pill.
     ///
-    /// Three answers, in the order the host can be believed — and the chain is the whole point,
-    /// because on a host that has never had its model set (`GET /v1/bots` says `model: null`) the
-    /// first one is empty on every bot:
+    /// Four answers, in the order the host can be believed — and the chain is the whole point,
+    /// because a host bot's roster row carries no model, the harness roster can be empty on this
+    /// path, and a catalogue can be silent about a pin. Those three silences together are what
+    /// printed the fallback word `Model` over a bot that had a model selected:
     ///
-    /// 1. **the roster's own `model`**, which is where a host bot's pin lives;
-    /// 2. **the catalogue's `default`**, what the driver runs for a bot with no pin of its own
+    /// 1. **the bot's own binding on the host** — `GET /v1/bots/{bot}` (`client.botBinding`),
+    ///    served by `read_route` in `duned/src/bot_admin.rs`, and the route the Model sheet's save
+    ///    is a `PATCH` of. This is the model the owner chose, and the answer that cannot be
+    ///    unknown for a bot that has a model;
+    /// 2. **the roster's own `model`**, the mirror `configureModel` keeps so the list and the pill
+    ///    move together;
+    /// 3. **the catalogue's `settled`**, what the driver runs for a bot with no pin of its own
     ///    (`GET /v1/models?bot=` answers `current: null` beside a `default` and a note);
-    /// 3. **the driver's name** (`opencode`), the last thing still true when nothing is named.
+    /// 4. **the driver's name** (`opencode`), the last thing still true when nothing is named.
     ///
     /// Reading only `current` is what left the pill empty on a fresh host: `current` is the *pin*,
-    /// and a pin nobody made is null. A failure at step 2 still leaves step 3, so the pill never
-    /// disappears; only a host that names nothing at all and has no roster row leaves it unnamed,
-    /// and the pill is a door even then.
+    /// and a pin nobody made is null. Only a bot that names nothing at all — no binding, no roster
+    /// row, no catalogue, no harness row — leaves the pill unnamed, and the pill is a door even
+    /// then (`ComposerModelPill.unnamedPill`).
     ///
     /// The answer belongs to the bot that was selected when the read started. Every read bumps
     /// ``modelLabelEpoch``, and only the newest read — still on the still-selected bot — publishes:
@@ -6497,20 +6503,34 @@ public final class AppModel: ObservableObject {
                 answer = (nil, nil)
             }
         } else {
+            // 1. The bot's own binding on the host. `GET /v1/bots/{bot}` is the route the Model
+            //    sheet's save is a `PATCH` of, so it names the model the owner actually chose —
+            //    including when the engine roster's row carries nothing (every host bot) and the
+            //    harness roster has not been read yet (it is empty on this path).
+            var boundModel: String?
+            if let botID, let binding = try? await client.botBinding(bot: botID) {
+                let name = (binding.model ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if !name.isEmpty { boundModel = name }
+            }
+            // 2. The roster's mirror of the same pin, kept current by `configureModel`.
             let pinned = (selectedBot?.model ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            if !pinned.isEmpty {
-                // A pin is the bot's own answer, and it is where a host bot's model lives. A name
-                // that already carries its provider (`opencode-go/deepseek-v4.1-flash`) is printed
-                // exactly as pinned: `SessionLine.model` leaves a slashed name alone rather than
-                // prefixing it.
+            if let boundModel {
+                // Printed exactly as the binding stores it: a name that already carries its
+                // provider (`opencode-go/deepseek-v4.1-flash`) is left whole by
+                // `SessionLine.model`, and a bare name is printed on its own rather than given a
+                // provider this end invented.
+                answer = (boundModel, nil)
+            } else if !pinned.isEmpty {
                 answer = (selectedBot?.model, nil)
             } else if let botID, let catalogue = try? await modelCatalog(for: botID),
                       let settled = catalogue.settled {
+                // 3. No binding and no mirror: the catalogue says what the driver runs by default.
                 answer = (settled.label, settled.provider.isEmpty ? nil : settled.provider)
             } else {
-                // No pin and no catalogue: the driver the bot is bound to is still a true answer.
-                // The engine roster's `Bot` carries no harness field — a host-side bot's driver
-                // comes from the harness roster's own row, which is where `GET /v1/bots` puts it.
+                // 4. No pin and no catalogue: the driver the bot is bound to is still a true
+                //    answer. The engine roster's `Bot` carries no harness field — a host-side bot's
+                //    driver comes from the harness roster's own row, which is where `GET /v1/bots`
+                //    puts it.
                 let boundDriver = harnessRoster.first { $0.id == botID }?.harness ?? ""
                 let driver = boundDriver.trimmingCharacters(in: .whitespacesAndNewlines)
                 answer = (driver.isEmpty ? nil : driver, nil)

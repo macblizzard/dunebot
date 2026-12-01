@@ -82,6 +82,27 @@ public struct BotPreviewFeed: Sendable, Equatable {
     }
 }
 
+/// One host bot's own binding, as `GET /v1/bots/{bot}` reports it (`duned/src/bot_admin.rs`,
+/// `read_route` → `view`).
+///
+/// Two fields and nothing else, because only two are answers this side asks for: the model the
+/// binding pins (`provider/model` or a bare name, exactly as stored) and the driver it runs. The
+/// roster's row and the harness roster can both be silent about the model — the first never carries
+/// one for a host bot, the second can be empty — so the binding is the only answer that cannot be
+/// unknown for a bot that has a model.
+public struct HostBotBinding: Sendable, Equatable {
+    /// `null` when the bot was made without a model: it runs the driver's default, and the
+    /// catalogue, not this field, is what names that.
+    public let model: String?
+    /// The harness driver id (`opencode`, `claude`, …).
+    public let harness: String?
+
+    public init(model: String?, harness: String?) {
+        self.model = model
+        self.harness = harness
+    }
+}
+
 public protocol BotSessionPointerStore: Sendable {
     /// `GET /v1/bots/{profile}/session` — the shared stored session id, or `nil` when the bridge
     /// has none for this bot yet (unset, or a route the deployed bridge does not serve).
@@ -159,6 +180,14 @@ public protocol BotSessionPointerStore: Sendable {
     ///
     /// Defaulted to a refusal: a counter that drew `0` for a host it never asked would be trusted.
     func botUsage(bot: String) async throws -> BotUsage
+
+    /// `GET /v1/bots/{bot}` — one bot's own binding: the model it is pinned to and the driver it
+    /// runs. The same route the Model sheet's save is a `PATCH` of (`duned/src/bot_admin.rs`,
+    /// `read_route` → `view`), and the only source that always names a host bot's model.
+    ///
+    /// Defaulted to a refusal: a store with no bridge has no binding to read, and an empty answer
+    /// would be printed as "this bot has no model".
+    func botBinding(bot: String) async throws -> HostBotBinding
 
     /// `GET`/`PUT /v1/bots/{profile}/model-settings` — the effort level and the aux/vision model.
     ///
@@ -619,6 +648,13 @@ extension BotSessionPointerStore {
         throw BotAdminUnavailable()
     }
 
+    /// A store with no `GET /v1/bots/{bot}` has no binding to read, and says so — rather than
+    /// answering `model: nil`, which the pill would draw as "this bot runs nothing".
+    public func botBinding(bot: String) async throws -> HostBotBinding {
+        _ = bot
+        throw BotAdminUnavailable()
+    }
+
     public func editBot(_ profile: String, persona: String?, model: String?,
                         driver: String?) async throws {
         _ = (profile, persona, model, driver)
@@ -940,6 +976,27 @@ enum Failure: Error, Equatable, LocalizedError {
         // answer on a fresh host: nothing is pinned, so `current` is null and the host says what the
         // *driver* would run instead. One decode, shared with `GET /v1/providers/{driver}/models`.
         return ModelCatalog.decode(object)
+    }
+
+    /// `GET /v1/bots/{bot}` — the bot's own binding: its `model` and `harness`.
+    ///
+    /// The read the pill was missing. `GET /v1/models?bot=` answers *what the driver can run*, and
+    /// on a host that has not cached a catalogue it can say nothing (or answer with `current: null`
+    /// beside no `default`); the binding is the bot's own stored model, written by `POST /v1/bots`
+    /// and `PATCH /v1/bots/{bot}` — the same write the Model sheet performs. An absent or empty
+    /// field reads as `nil` so the caller's chain falls through to the catalogue deliberately.
+    public func botBinding(bot: String) async throws -> HostBotBinding {
+        let escaped = bot.addingPercentEncoding(withAllowedCharacters: URLPath.componentAllowed) ?? bot
+        let data = try await bridgeGET("v1/bots/\(escaped)")
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw Failure.malformedResponse
+        }
+        func field(_ key: String) -> String? {
+            guard let text = (object[key] as? String)?
+                .trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { return nil }
+            return text
+        }
+        return HostBotBinding(model: field("model"), harness: field("harness"))
     }
 
     /// `GET /v1/bots/{bot}/usage` — the conversation's totals, the bot's, and the newest turn.

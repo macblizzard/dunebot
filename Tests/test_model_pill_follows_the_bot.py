@@ -115,6 +115,88 @@ class TheAnswerBelongsToTheBotThatAsked(unittest.TestCase):
         self.assertNotIn("for: selectedBotID", LOAD)
 
 
+class TheBindingAnswersBeforeAnythingThatCanBeSilent(unittest.TestCase):
+    """The case `fa4481d` shipped without: a host bot has a model and the pill still said `Model`.
+
+    After that fix Codex turns ran, so the host was fine — the chain was not. It asked the engine
+    roster's `Bot` (a host bot carries no model there), the catalogue (a host may answer with no
+    `current` and no `default`), and the harness roster (empty until it is fetched); three silences
+    left the literal fallback. `GET /v1/bots/{bot}` is the route the Model sheet's save is a
+    `PATCH` of, so it is asked first now — and it is the answer that cannot be unknown for a bot
+    that has a model.
+
+    Source-level, like the rest of this file: it pins the order and the route, not the host's
+    runtime answer. That a real host serves the binding is `duned/src/bot_admin.rs`'s own tests.
+    """
+
+    def test_the_binding_is_read_before_the_roster_and_the_catalogue(self) -> None:
+        binding = LOAD.index("client.botBinding(bot: botID)")
+        self.assertLess(binding, LOAD.index("selectedBot?.model"),
+                        "the roster's row — empty for a host bot — was asked before the binding")
+        self.assertLess(binding, LOAD.index("modelCatalog(for: botID)"),
+                        "the catalogue was asked before the bot's own binding")
+        self.assertLess(binding, LOAD.index("harnessRoster.first { $0.id == botID }"),
+                        "the driver's name is the last resort; the binding is the first read")
+
+    def test_a_bound_model_is_published_verbatim_and_returns(self) -> None:
+        self.assertIn("answer = (boundModel, nil)", LOAD,
+                      "the binding's model is the answer; no provider is split in here")
+        self.assertLess(LOAD.index("answer = (boundModel, nil)"),
+                        LOAD.index("let catalogue = try? await modelCatalog(for: botID)"),
+                        "a bot with a bound model must not wait for a catalogue to name it")
+
+    def test_the_case_that_shipped_the_word_model(self) -> None:
+        """`provider/model` in the binding, no roster model, empty harness roster ⇒ provider/model.
+
+        The three facts of the report, as a guard on the branch: the binding's `if let boundModel`
+        is the first arm of the chain, it assigns the string exactly as stored, it consults neither
+        of the other two sources, and `SessionLine.model` leaves a slashed name whole — so the pill
+        reads `opencode-go/deepseek-v4.1-flash`, never `Model`.
+        """
+        self.assertIn("if let boundModel {", LOAD,
+                      "the binding's answer is the chain's first branch")
+        arm = LOAD.index("if let boundModel {")
+        self.assertLess(arm, LOAD.index("else if !pinned.isEmpty"))
+        self.assertLess(arm, LOAD.index("else if let botID, let catalogue"))
+        bound_body = LOAD[arm:LOAD.index("} else if !pinned.isEmpty {", arm)]
+        self.assertNotIn("selectedBot", bound_body,
+                         "the binding's arm must not consult the roster it outranks")
+        self.assertNotIn("harnessRoster", bound_body,
+                         "the binding's arm must not consult a roster that can be empty")
+        self.assertIn('guard !name.contains("/") else { return name }', PILL,
+                      "a pinned `provider/model` is printed whole, not prefixed a second time")
+
+    def test_the_read_is_the_route_the_model_sheet_saves_through(self) -> None:
+        pointer = (ROOT / "Sources" / "DuneKit" / "EndlessSessionPointer.swift").read_text(
+            encoding="utf-8")
+        self.assertIn('bridgeGET("v1/bots/\\(escaped)")', pointer,
+                      "the client must GET the bot's own route (`duned/src/bot_admin.rs` "
+                      "`read_route`), not a second catalogue")
+        self.assertIn('HostBotBinding(model: field("model"), harness: field("harness"))', pointer)
+        client = (ROOT / "Sources" / "DuneKit" / "GatewayClient.swift").read_text(encoding="utf-8")
+        self.assertIn("func botBinding(bot: String) async throws -> HostBotBinding", client,
+                      "the protocol must expose the binding, or the app cannot ask for it")
+
+    def test_the_fallback_word_is_reached_only_after_four_answers(self) -> None:
+        # Every attempt, in the order the code must make them. `Model` is nowhere in this list:
+        # it is only the `??` after the view has drawn whatever the chain resolved.
+        attempts = [
+            "client.botBinding(bot: botID)",
+            "answer = (boundModel, nil)",
+            "answer = (selectedBot?.model, nil)",
+            "let catalogue = try? await modelCatalog(for: botID)",
+            "let boundDriver = harnessRoster.first { $0.id == botID }",
+        ]
+        positions = [LOAD.index(token) for token in attempts]
+        self.assertEqual(positions, sorted(positions),
+                         "the chain must be binding → roster pin → catalogue → driver; the pill's "
+                         "word is a last resort, not the first answer")
+        body = between(code(PILL), "public var body: some View {", "private func modelName")
+        self.assertIn("SessionLine.model(provider: provider, model: model) ?? Self.unnamedPill", body)
+        self.assertEqual(code(PILL).count("unnamedPill"), 2,
+                         "the word is defined once and used once, as the final `??`")
+
+
 class TheHonestFallbacksSurvive(unittest.TestCase):
     def test_a_pinned_model_is_printed_as_pinned(self) -> None:
         self.assertIn("answer = (selectedBot?.model, nil)", LOAD,

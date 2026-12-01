@@ -507,6 +507,14 @@ public protocol GatewayClientProtocol: AnyObject, Sendable {
     /// asked would be a number the owner would trust.
     func botUsage(bot: String) async throws -> BotUsage
 
+    /// `GET /v1/bots/{bot}` — one bot's own binding: the model it is pinned to and the driver it
+    /// runs. The authoritative source for a host bot's model, and the route the Model sheet saves
+    /// through (`duned/src/bot_admin.rs`, `read_route`).
+    ///
+    /// Defaulted to a refusal so a client with no bridge behind it says so instead of drawing the
+    /// pill's `Model` over a bot that has a model.
+    func botBinding(bot: String) async throws -> HostBotBinding
+
     /// Set a bot's **profile default** model (`profiles.configure`, model section only).
     ///
     /// This does not touch an existing conversation: a live session may carry its own model
@@ -1699,6 +1707,13 @@ public extension GatewayClientProtocol {
     }
 
     func botUsage(bot: String) async throws -> BotUsage {
+        _ = bot
+        throw BotAdminUnavailable()
+    }
+
+    /// A client with no bridge has no binding to read: it says so, and the chain falls through to
+    /// whatever else it can learn.
+    func botBinding(bot: String) async throws -> HostBotBinding {
         _ = bot
         throw BotAdminUnavailable()
     }

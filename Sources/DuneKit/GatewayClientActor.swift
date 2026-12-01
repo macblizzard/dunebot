@@ -723,6 +723,15 @@ public actor GatewayClient: GatewayClientProtocol {
         return try await sessionPointer.botUsage(bot: bot)
     }
 
+    /// `GET /v1/bots/{bot}` — the bot's own binding (its model and driver).
+    ///
+    /// The authoritative read for the composer's pill: it is the host's stored model, not a
+    /// catalogue that may not have answered yet.
+    public func botBinding(bot: String) async throws -> HostBotBinding {
+        guard let sessionPointer else { throw BotAdminUnavailable() }
+        return try await sessionPointer.botBinding(bot: bot)
+    }
+
     /// `POST /v1/bots` — the host's own create, for a bot the daemon owns.
     ///
     /// The routing table's `botCreate` (`HostRoute.botCreate`): on a host with no engine this is

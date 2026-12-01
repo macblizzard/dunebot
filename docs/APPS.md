@@ -392,10 +392,11 @@ wears comes from one chain, resolved in `AppModel.loadModelLabel` and printed th
 
 | State | The pill reads | Why |
 |---|---|---|
-| The bot has a pin (`GET /v1/bots` → `model: "opencode-go/deepseek-v4.1-flash"`) | `opencode-go/deepseek-v4.1-flash` | The binding is the bot's own answer. |
+| The bot's binding names a model (`GET /v1/bots/{bot}` → `model: "opencode-go/deepseek-v4.1-flash"`) | `opencode-go/deepseek-v4.1-flash` | The binding is the bot's own answer, written by the same route the Model sheet saves through, and the first read `loadModelLabel` makes. |
+| No binding model, but the roster row names one | `opencode-go/deepseek-v4.1-flash` | The mirror `configureModel` keeps, so the list and the pill move together. |
 | No pin, catalogue names a default (`current: null`, `default: "opencode-go/deepseek-v4.1-flash"`) | `opencode-go/deepseek-v4.1-flash` | A fresh host: nothing is pinned, and the driver's default is the model that will actually answer the next message. |
 | No pin and no catalogue answer, but the bot has a driver | `opencode` | The driver is the last thing still true when no model is named. |
-| The host named none of the three | `Model` | The door stays, with a plain word on it; the sheet can still be opened and a model chosen. |
+| The host named none of the four | `Model` | The door stays, with a plain word on it; the sheet can still be opened and a model chosen. |
 
 The picker follows the same chain: its "current" line prints the *running* model (pin, else default,
 else driver) and ticks that entry, so it cannot claim "the host named no model" about a host that named

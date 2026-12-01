@@ -93,13 +93,17 @@ TONE = between(ABOUT, "private var hostLineTone: Color {", "/// The host line:")
 
 
 class ThePillAlwaysNamesAModel(unittest.TestCase):
-    """Three states, in the order the host can be believed — and never nothing."""
+    """Four states, in the order the host can be believed — and never nothing."""
 
-    def test_the_chain_is_pin_then_default_then_driver(self) -> None:
-        # The roster's `model` is the bot's own answer, so it is read first and returns.
+    def test_the_chain_is_binding_then_pin_then_default_then_driver(self) -> None:
+        # The host's binding (`GET /v1/bots/{bot}`) is the bot's own answer and is read first;
+        # the roster's `model` is its local mirror and comes second.
+        binding = LABEL.index("client.botBinding(bot: botID)")
         pinned = LABEL.index("answer = (selectedBot?.model, nil)")
         catalogue = LABEL.index("let catalogue = try? await modelCatalog(for: botID)")
         driver = LABEL.index("answer = (driver.isEmpty ? nil : driver, nil)")
+        self.assertLess(binding, pinned,
+                        "a host bot's binding must win over a roster row that carries nothing")
         self.assertLess(pinned, catalogue, "a bot's own pin must win over the catalogue's default")
         self.assertLess(catalogue, driver, "the driver's name is the last resort, not the first")
         self.assertIn("if !pinned.isEmpty {", LABEL)
@@ -200,7 +204,7 @@ class ThePickerListsOptionsWhenTheCatalogueIsNotAuthoritative(unittest.TestCase)
     def test_the_sheets_name_the_running_model_by_the_same_chain_and_tick_it(self) -> None:
         # `current` is null on a fresh host, so "the host named no model" was the wrong sentence and
         # nothing was ticked. Both sheets read `settled`, and the plain sentence survives only as
-        # the `??` fallback for a host that really named none of the three.
+        # the `??` fallback for a host that really named none of the four.
         current = between(MAC_SHEET, "private func currentSection", "private func columns")
         self.assertIn('Text(catalog.settled.map { "\\($0.label) · \\($0.provider)" }', current)
         self.assertEqual(code(MAC_SHEET).count("The host named no model."), 1,

@@ -77,6 +77,9 @@ BRIDGE_METHODS: dict[str, str | None] = {
     # engine's catalogue and has no usage at all, so neither has an engine twin.
     "hostModelCatalogue": None,
     "botUsage": None,
+    # `GET /v1/bots/{bot}` — the bot's own binding (model + driver). The route the Model sheet
+    # saves through; no engine twin, and the answer the pill reads first.
+    "botBinding": None,
     # No engine twin.
     "answerCredentialCard": None,
     "approvalSettings": None,
