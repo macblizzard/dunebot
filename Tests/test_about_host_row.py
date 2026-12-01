@@ -63,7 +63,9 @@ class TheRowIsOneLine(unittest.TestCase):
                          "the host line is drawn once, not once per state")
         self.assertIn('"\\(status.current) · \\(latest) available"', LINE)
         self.assertIn('"\\(status.current) · \\(latest) is out; this host does not update itself"', LINE)
-        self.assertIn('"\\(status.current) · could not check"', LINE)
+        # An answered "nothing is published for this platform" is a sentence; "could not check" is
+        # reserved for a check that really failed (a press the host never answered).
+        self.assertIn('"\\(status.current) · \\(status.noPublishedBuildSentence)"', LINE)
         self.assertIn('"\\(status.current) · up to date"', LINE)
         # The version is a monospaced number beside its status, not a heading of its own.
         section_text = SECTION.split("Text(hostLine)", 1)[1]
@@ -90,8 +92,11 @@ class TheThreeAnswersReadDifferently(unittest.TestCase):
 
     def test_up_to_date_is_muted_and_never_claims_a_version_that_does_not_exist(self) -> None:
         self.assertIn("return Tokens.textMuted", TONE)
-        self.assertIn('if status.latest == nil { return Tokens.warning }', TONE,
-                      "a check that failed is not the same grey as one that answered")
+        # Three tones now, because there are three states: answered-with-a-release, answered-with-
+        # nothing-published (a fact, neutral) and a check that failed (the warning).
+        self.assertIn("if status.latest == nil { return status.hasNoPublishedBuild ? Tokens.textMuted : Tokens.warning }",
+                      TONE,
+                      "an answered \"no published build\" is not the same grey as a failed check")
 
     def test_an_available_update_is_the_accent_and_names_the_version_to_move_to(self) -> None:
         self.assertIn("if status.hasNewerRelease { return status.canSelfUpdate ? Tokens.accentText : Tokens.warning }",

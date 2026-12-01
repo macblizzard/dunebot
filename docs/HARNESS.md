@@ -316,6 +316,28 @@ pinned to (even if the stub does not list it), and the sheet lets the owner choo
 refused (`422 unknown_model`) when the catalogue is the driver's own and the name is not in it — the
 sentence names the driver, the source and a few names it could run instead.
 
+### What a non-authoritative catalogue means
+
+`"authoritative": false` is the one field a caller needs before it believes anything else in the body.
+It says the list did **not** come from the driver: the host is quoting its four-entry built-in stub
+because the driver has told it nothing (never installed, never signed in, no cached registry). Three
+consequences, and the apps honour all three:
+
+- **`current` may be null while a model is still clearly in play.** `current` is the bot's *pin*. A
+  host that has never had a model set answers `current: null` beside `default:
+  "opencode-go/deepseek-v4.1-flash"` and a `note` — so a client that reads only `current` shows no
+  model on a host that is running one. The composer's pill therefore names the pin, else `default`,
+  else `driver`, and the picker ticks the same entry; `current` is never the only field read.
+- **The list is a menu, not an authority.** The host refuses nothing picked from a stub
+  (`if !catalogue.source.authoritative() || catalogue.contains(model)`), so a name outside it is
+  written and the next turn either runs or the driver's own login says no. Offering a menu the host
+  would reject is the bug this field prevents.
+- **The `note` is the host's sentence, and it is shown.** It says why the list is short and what to do
+  about it ("… sign the driver in and reopen this sheet."). Both sheets print it as a line above the
+  options, which they still list in full; a caveat that folded the menu away would trade a wrong answer
+  for no answer. The exact string is `BUILTIN_NOTE` in `duned/src/model_catalogue.rs`, quoted by
+  `docs/HARNESS.md` and drawn by the sheets, so the code and the docs cannot drift.
+
 **The pin.** `PATCH /v1/bots/{bot}` takes `model` (and `effort`; see below), writes it to
 `binding.json` and merges it into the driver's own config, so the next turn runs the new model. The
 roster (`GET /v1/bots`) reports `model` and `effort` for every bot, which is where the apps read them

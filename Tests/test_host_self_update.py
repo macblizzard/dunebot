@@ -328,8 +328,11 @@ class TheAppsDrawItOnlyWhenTheHostSaysSo(unittest.TestCase):
         # The version is derived from the last answer, so the row, the bell and About agree.
         self.assertIn("@Published public private(set) var hostStatus: HostUpdateStatus?", MODEL)
         self.assertIn("public var hostVersion: String? { hostStatus?.current }", MODEL)
-        # And "up to date" is never said about a host that could not be asked.
-        self.assertIn('return "\(status.current) · could not check"', MAC_ABOUT)
+        # And "up to date" is never said about a host that could not be asked. A host that answered
+        # with no published build is *not* such a host: it says so, in its own `arch`.
+        self.assertIn("status.hasNoPublishedBuild", MAC_ABOUT)
+        self.assertIn('"\(status.current) · \(status.noPublishedBuildSentence)"', MAC_ABOUT)
+        self.assertIn('could not check: \(failure)', MAC_ABOUT)
 
     def test_the_link_to_the_notes_is_quiet_and_optional(self) -> None:
         self.assertIn("public var showsNotes: Bool { notesURL != nil && !isBusy }", ROW_TYPE)
@@ -370,7 +373,7 @@ class TheNamesAgreeAcrossTheTwoLanguages(unittest.TestCase):
     def test_the_version_was_bumped_and_the_docs_say_so(self) -> None:
         # Every bump lands here, by design: the release tag and the version the About row reads
         # come from this number, and a stale pin is how the two drift apart.
-        self.assertIn('version = "0.10.1"', CARGO)
+        self.assertIn('version = "0.11.0"', CARGO)
         self.assertIn("## Self-update — `GET/POST /v1/update`", DOCS)
         for phrase in ("checksum", "rolled-back", "pending", "healthy",
                        "SHA256SUMS"):

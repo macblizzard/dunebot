@@ -1405,13 +1405,80 @@ public struct BotUsage: Equatable, Sendable {
 }
 
 public struct ModelCatalog: Equatable, Sendable {
-    /// The model the next turn will use. `nil` when the host did not name one.
+    /// The model the next turn will use. `nil` when the bot has no pin of its own — a fresh host,
+    /// where the driver's default is what actually answers.
     public let current: ModelOption?
     public let options: [ModelOption]
+    /// The id the driver would run with no pin of its own (`default` on the wire).
+    ///
+    /// This is the field that used to be dropped, and dropping it is why a fresh host drew no model
+    /// at all: `current` is null on every bot that has never had its model set, while `default`
+    /// names the model that will answer the next message.
+    public let defaultID: String?
+    /// The driver's own name (`opencode`), for the last step of the chain below.
+    public let driver: String?
+    /// The host's own sentence for a catalogue it cannot vouch for — set only when
+    /// `authoritative` is false (the built-in stub), and quoted verbatim by both sheets.
+    public let note: String?
+    /// Whether the list is the driver's own answer. False means the host is guessing, which is why
+    /// it also refuses nothing: a pick outside a stub list is accepted (`model_catalogue::check_model`).
+    public let authoritative: Bool
 
-    public init(current: ModelOption?, options: [ModelOption]) {
+    public init(current: ModelOption?,
+                options: [ModelOption],
+                defaultID: String? = nil,
+                driver: String? = nil,
+                note: String? = nil,
+                authoritative: Bool = true) {
         self.current = current
         self.options = options
+        self.defaultID = defaultID
+        self.driver = driver
+        self.note = note
+        self.authoritative = authoritative
+    }
+
+    /// What the composer's pill and the header chip name, in the order the host can be believed:
+    ///
+    /// 1. `current` — the bot's own pin, when the catalogue reports one;
+    /// 2. `default` — what the driver runs for a bot with no pin of its own, resolved against
+    ///    `options` so the provider and label are the host's, not one this end split by hand;
+    /// 3. `driver` — the last thing still true when nothing is named.
+    ///
+    /// `nil` only when the host answered with none of the three, which is the one state that has
+    /// nothing to say. A fresh host pins nothing and reports `current: null` beside a `default`,
+    /// and that case is exactly the one the pill used to vanish in.
+    public var settled: ModelOption? {
+        if let current { return current }
+        if let id = defaultID?.trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty {
+            if let entry = options.first(where: { $0.id == id }) { return entry }
+            let (provider, label) = ModelCatalog.split(id)
+            return ModelOption(id: id, provider: provider, label: label)
+        }
+        if let driver = driver?.trimmingCharacters(in: .whitespacesAndNewlines), !driver.isEmpty {
+            return ModelOption(id: driver, provider: "", label: driver)
+        }
+        return nil
+    }
+
+    /// The caveat the picker prints above its list, or nil for a catalogue the host stands behind.
+    /// A non-authoritative list is still a list: the sheet shows these words *and* every option, so
+    /// a pick is possible in the state that most needs one.
+    public var caveat: String? {
+        guard !authoritative else { return nil }
+        let sentence = note?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return sentence.isEmpty
+            ? "The host has not confirmed which models this driver can run. The list below is its fallback."
+            : sentence
+    }
+
+    /// `provider/model` → (`provider`, `model`), the host's own rule (`model_catalogue::split_model`):
+    /// a bare name has no provider, and a name with more than one slash keeps everything after the
+    /// first as the model.
+    public static func split(_ value: String) -> (String, String) {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let slash = trimmed.firstIndex(of: "/") else { return ("", trimmed) }
+        return (String(trimmed[..<slash]), String(trimmed[trimmed.index(after: slash)...]))
     }
 }
 

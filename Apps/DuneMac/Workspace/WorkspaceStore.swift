@@ -389,7 +389,10 @@ final class WorkspaceStore: ObservableObject {
             return
         }
         do {
-            openModelLabel = try await model.modelCatalog(for: id).current?.label
+            // `settled`, not `current`: the header chip names the model that will answer, and a
+            // bot with no pin is on its driver's default — `current` is null there, which left the
+            // chip blank on exactly the host this reads.
+            openModelLabel = try await model.modelCatalog(for: id).settled?.label
         } catch {
             openModelLabel = nil
         }

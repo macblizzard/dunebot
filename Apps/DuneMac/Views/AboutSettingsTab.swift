@@ -156,6 +156,11 @@ struct AboutSettingsTab: View {
                     .lineLimit(2)
                     .textSelection(.enabled)
                     .accessibilityIdentifier("aboutHostVersion")
+                    // The host's own sentence when there is one — the `error` a 404 on its release
+                    // feed arrived with, or why a press went unanswered. Kept rather than swallowed:
+                    // the line is one sentence by design, this is the detail behind it.
+                    .help(hostDetail ?? hostLine)
+                    .accessibilityHint(hostDetail ?? "")
 
                 Spacer(minLength: 8)
 
@@ -246,7 +251,11 @@ struct AboutSettingsTab: View {
         // good one: the number is a fact, but "and I just checked" is not, and saying nothing about
         // that is how a press reads as a no-op.
         if store.model.hostCheckFailure != nil { return Tokens.warning }
-        if status.latest == nil { return Tokens.warning }
+        // The host answered that there is nothing published for it: a fact, in a neutral tone.
+        // Only a check that really failed (a press the host never answered, or a feed it could not
+        // read) earns the warning — painting "no published build" as a fault asked the owner to
+        // look into a release series that is simply still empty.
+        if status.latest == nil { return status.hasNoPublishedBuild ? Tokens.textMuted : Tokens.warning }
         // `accentText`, not `accent`: this is a 12 pt line of text, and the accent used as a wash
         // behind a selected row is not always readable as a sentence on the canvas.
         if status.hasNewerRelease { return status.canSelfUpdate ? Tokens.accentText : Tokens.warning }
@@ -260,6 +269,12 @@ struct AboutSettingsTab: View {
     /// reads as "up to date" because that is what it is, and the number on the left is never a
     /// cached or earlier one. A check that could not be answered keeps that number and says why
     /// beside it — "up to date" is only ever said about a host that answered.
+    ///
+    /// **"could not check" is only for a check that failed.** A host with no published build
+    /// answers `200` with `available: false, can_self_update: false, error: "the release feed
+    /// answered 404"` — an answer, and the row states it (`0.10.1 · no published build for
+    /// linux-x86_64`, in the host's own `arch`). Only a *press* the host never answered
+    /// (`hostCheckFailure`, a transport error or a timeout) may read "could not check".
     private var hostLine: String {
         guard store.isPaired else { return "not signed in" }
         if let status = store.model.hostStatus {
@@ -278,12 +293,34 @@ struct AboutSettingsTab: View {
                     ? "\(status.current) · \(latest) available"
                     : "\(status.current) · \(latest) is out; this host does not update itself"
             }
-            if status.latest == nil { return "\(status.current) · could not check" }
+            if status.hasNoPublishedBuild {
+                // The host answered: nothing is published for this platform. Its `arch` is which
+                // platform, and its own `error` sentence is in the row's tooltip.
+                return "\(status.current) · \(status.noPublishedBuildSentence)"
+            }
+            if let reason = status.error {
+                // The host answered, and the check it made on its own behalf failed (an unreachable
+                // feed, a rate limit). Still not a failure of *this* press, so the row prints the
+                // host's own sentence rather than claiming a check it never made.
+                return "\(status.current) · \(reason)"
+            }
             return "\(status.current) · up to date"
         }
         // No answer has ever arrived: the reason a press did nothing is the only thing worth saying.
         if let failure = store.model.hostCheckFailure { return "could not check: \(failure)" }
         return "version unavailable"
+    }
+
+    /// The host's own words for whatever the line had to abbreviate — the `error` a `404` on the
+    /// release feed arrived with, why the feed could not be read, or what a failed press said.
+    ///
+    /// A tooltip rather than a second line: the row is one line by design, and the sentence is the
+    /// detail a person needs only when they ask for it.
+    private var hostDetail: String? {
+        if let failure = store.model.hostCheckFailure { return failure }
+        guard let status = store.model.hostStatus else { return nil }
+        if let error = status.error, !error.isEmpty { return error }
+        return nil
     }
 
     /// What the log is *about*: build, OS, host, connection. The same header the phone puts above

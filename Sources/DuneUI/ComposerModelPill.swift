@@ -39,18 +39,26 @@ public enum SessionLine {
     ///
     /// The total is the host's own sum over the conversation's turns (`GET /v1/bots/{bot}/usage`,
     /// and the `usage` block on a turn's final frame); the tail is that frame's own tokens. Both
-    /// numbers come from the host, and `nil` for the total means the host has never said — the row
-    /// then falls back to the window pair above rather than drawing a zero.
+    /// numbers come from the host. A total the host measured as **0** is printed as `0 Tokens`: it
+    /// is an answer (nothing has run in this conversation yet), and printing it from the first
+    /// paint is what keeps the count from appearing out of nowhere. `nil` — the host has not said —
+    /// is the only value that has no line here, and the row has its own fallbacks for it.
     ///
     /// The tail is deliberately quieter than the total and disappears the moment the next send
     /// starts (`AppModel.turnTokens`), so the row has one number most of the time and a second only
     /// for as long as it is news.
     public static func tokens(session: Int?, turn: Int?) -> String? {
-        guard let session, session > 0 else { return nil }
+        guard let session, session >= 0 else { return nil }
         let total = "\(TokenCount.short(session)) Tokens"
         guard let turn, turn > 0 else { return total }
         return "\(total) · +\(TokenCount.short(turn))"
     }
+
+    /// What the row prints when the host has said nothing yet and there is no window to print
+    /// either: the same words a measured zero uses, so the first number to land changes the digits
+    /// and not the element. The row is never blank, and nothing is invented — this is the zero the
+    /// host would answer with anyway (`GET /v1/bots/{bot}/usage` on a fresh bot).
+    public static let noCountYet = "0 Tokens"
 }
 
 /// The session's model — and the door to its picker — as a pill in the composer's own control row.
@@ -117,48 +125,52 @@ public struct ComposerModelPill: View, Equatable {
     /// `Composer`, so the lozenge is level with the paperclip and the send arrow.
     private var glyphSide: CGFloat { 16 }
 
-    public var body: some View {
-        let name = SessionLine.model(provider: provider, model: model)
+    /// The words a pill with nothing to name still wears. The pill is a *door*, and a door that
+    /// vanishes when the host has not answered is a picker nobody can reach — which is exactly what
+    /// a fresh host used to do (no pin, so no name, so no pill).
+    public static let unnamedPill = "Model"
 
-        // No model name, no pill: an empty dark lozenge would be a control that says nothing and
-        // opens a picker for a bot whose model the host never named.
-        if let name {
-            Button(action: onOpen) {
-                HStack(spacing: 5) {
-                    glyph
-                    // The pill holds the model alone. The context count is its own text at the far
-                    // right of the same row (`ComposerSessionRow`), so neither half can squeeze the
-                    // other: the name truncates here, the count keeps its room there.
-                    modelName(name)
-                    chevron
-                }
-                .padding(.horizontal, 12)
-                // Fills the row's control height — the row's height is the pill's height.
-                .frame(maxHeight: .infinity)
-                // Dark lozenge, no border: the fill the bar composer already uses, one step lighter
-                // under the pointer — and on keyboard focus, which is why focus needs no rim here
-                // and gets none: a rim inside the field would read as a text field inside the field.
-                .background(Capsule().fill(isEnabled && (isHovered || isFocused) ? Tokens.controlHover
-                                                                                : Tokens.control))
-                .contentShape(Capsule())
+    public var body: some View {
+        // Never absent: `provider`/`model` resolve to the roster's pin, the catalogue's default or
+        // the driver's name on the app side (`AppModel.loadModelLabel`), and a host that answered
+        // none of the three still gets the door with a plain word on it.
+        let name = SessionLine.model(provider: provider, model: model) ?? SessionLine.unnamedPill
+
+        Button(action: onOpen) {
+            HStack(spacing: 5) {
+                glyph
+                // The pill holds the model alone. The context count is its own text at the far
+                // right of the same row (`ComposerSessionRow`), so neither half can squeeze the
+                // other: the name truncates here, the count keeps its room there.
+                modelName(name)
+                chevron
             }
-            .buttonStyle(PressableButtonStyle())
-            // Focus lands and draws the pill's own fill; the system's accent ring does not.
-            .focused($isFocused)
-            .onHoverCompat { isHovered = $0 }
-            .disabled(!isEnabled)
-            .opacity(isEnabled ? 1 : 0.55)
-            .lineLimit(1)
-            // One element to VoiceOver. The count is announced by the row that draws it, not here.
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Model \(name)")
-            .accessibilityHint("Opens this bot's model picker")
-            .accessibilityAddTraits(.isButton)
-            .duneFocusQuiet()
-            #if os(macOS)
-            .help("Model: \(name)")
-            #endif
+            .padding(.horizontal, 12)
+            // Fills the row's control height — the row's height is the pill's height.
+            .frame(maxHeight: .infinity)
+            // Dark lozenge, no border: the fill the bar composer already uses, one step lighter
+            // under the pointer — and on keyboard focus, which is why focus needs no rim here
+            // and gets none: a rim inside the field would read as a text field inside the field.
+            .background(Capsule().fill(isEnabled && (isHovered || isFocused) ? Tokens.controlHover
+                                                                            : Tokens.control))
+            .contentShape(Capsule())
         }
+        .buttonStyle(PressableButtonStyle())
+        // Focus lands and draws the pill's own fill; the system's accent ring does not.
+        .focused($isFocused)
+        .onHoverCompat { isHovered = $0 }
+        .disabled(!isEnabled)
+        .opacity(isEnabled ? 1 : 0.55)
+        .lineLimit(1)
+        // One element to VoiceOver. The count is announced by the row that draws it, not here.
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Model \(name)")
+        .accessibilityHint("Opens this bot's model picker")
+        .accessibilityAddTraits(.isButton)
+        .duneFocusQuiet()
+        #if os(macOS)
+        .help("Model: \(name)")
+        #endif
     }
 
     private func modelName(_ name: String) -> some View {

@@ -250,14 +250,16 @@ class TheComposerNamesTheModelAndItsContext(unittest.TestCase):
         self.assertIn(".lineLimit(1)", self.LINE)
         self.assertIn(".truncationMode(.tail)", self.LINE)
         self.assertNotIn("ViewThatFits(in: .horizontal)", self.LINE)
-        # The count, drawn by the row, is the half that never shrinks or truncates.
-        count = between(self.ROW, "if let tokens =", "\n        }\n    }")
+        # The count, drawn by the row, is the half that never shrinks or truncates. It is one
+        # `Text` fed by one rule (`ComposerSessionRow.count`: the host's sum, else its window, else
+        # a measured zero), so no branch can forget the width and no state can draw nothing.
         self.assertIn("SessionLine.context(used: used, limit: limit)", self.ROW)
-        self.assertIn("Text(tokens)", count)
+        self.assertIn("Text(count)", self.ROW)
+        count = between(self.ROW, "Text(count)", ".accessibilityLabel")
         self.assertIn(".fixedSize(horizontal: true, vertical: false)", count)
         self.assertNotIn(".truncationMode", count)
         self.assertIn("Spacer(minLength: 8)", self.ROW)
-        self.assertLess(self.ROW.index("ComposerModelPill("), self.ROW.index("Text(tokens)"))
+        self.assertLess(self.ROW.index("ComposerModelPill("), self.ROW.index("Text(count)"))
         # No geometry, no draft: neither half can read the width or the text, so neither reflows.
         for source in (self.LINE, self.ROW):
             self.assertNotIn("GeometryReader", source)

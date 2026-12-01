@@ -316,8 +316,10 @@ public final class AppModel: ObservableObject {
     @Published public private(set) var contextMax: Int?
 
     /// Tokens this conversation has spent, as the host totals them (`GET /v1/bots/{bot}/usage` and
-    /// the `usage` block on a turn's final frame). `nil` means "the host has not said" — the counter
-    /// then draws nothing, rather than a zero that reads as a measurement.
+    /// the `usage` block on a turn's final frame). `nil` means "the host has not said"; `0` is a
+    /// measurement the host made ("nothing has run here yet"), and the row prints it — a measured
+    /// zero that stands from the first paint is what keeps the count from appearing out of nowhere
+    /// and nudging the row when the first turn lands.
     ///
     /// Kept apart from `contextUsed`/`contextMax` on purpose: those are a *window* (how full the
     /// context is, against a limit), and this pair is a *sum* (what the conversation has cost). A
@@ -6288,31 +6290,61 @@ public final class AppModel: ObservableObject {
         return isForgottenSession(gateway)
     }
 
-    /// Read the host's current model for the header chip.
+    /// Read the host's current model for the header chip and the composer's pill.
     ///
-    /// Silent on failure: no chip is honest, a wrong model name is the bug this replaced.
+    /// Three answers, in the order the host can be believed — and the chain is the whole point,
+    /// because on a host that has never had its model set (`GET /v1/bots` says `model: null`) the
+    /// first one is empty on every bot:
+    ///
+    /// 1. **the roster's own `model`**, which is where a host bot's pin lives;
+    /// 2. **the catalogue's `default`**, what the driver runs for a bot with no pin of its own
+    ///    (`GET /v1/models?bot=` answers `current: null` beside a `default` and a note);
+    /// 3. **the driver's name** (`opencode`), the last thing still true when nothing is named.
+    ///
+    /// Reading only `current` is what left the pill empty on a fresh host: `current` is the *pin*,
+    /// and a pin nobody made is null. A failure at step 2 still leaves step 3, so the pill never
+    /// disappears; only a host that names nothing at all and has no roster row leaves it unnamed,
+    /// and the pill is a door even then.
     private func loadModelLabel() async {
-        // A harness bot's model is its binding's, stated by `GET /v1/bots`; there is no engine
-        // catalogue to ask, and `model.options` on a host with no engine answered nothing — or, worse,
-        // the gateway's default profile's model, a name the bot is not running.
-        if selectedBotID != nil, !isEnginePath(.botEdit) {
+        // `HostRoute.botEdit` is the capability either way: the engine's `model.options` and the
+        // host's `GET /v1/models?bot=` answer the same question, and the table picks. A host bot
+        // never reaches the socket.
+        guard selectedBotID != nil, !isEnginePath(.botEdit) else {
+            // The engine's answer names the running model at the top level (`model` + `provider`),
+            // scoped to the bot so an unscoped catalogue cannot answer for the gateway's default
+            // profile instead. Silent on failure: no chip is honest, a wrong name is the bug this
+            // replaced.
+            do {
+                let current = try await client.modelCatalog(profile: selectedBotID).current
+                modelLabel = current?.label
+                // The provider travels with the model: the composer's chrome prints
+                // `provider/model`, and a label on its own cannot say which provider answers.
+                modelProvider = current?.provider
+            } catch {
+                modelLabel = nil
+                modelProvider = nil
+            }
+            return
+        }
+        let pinned = (selectedBot?.model ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !pinned.isEmpty {
+            // A pin is the bot's own answer, and it is where a host bot's model lives. A name that
+            // already carries its provider (`opencode-go/deepseek-v4.1-flash`) is printed exactly
+            // as pinned: `SessionLine.model` leaves a slashed name alone rather than prefixing it.
             modelLabel = selectedBot?.model
             modelProvider = nil
             return
         }
-        do {
-            // Scoped to the open bot: an unscoped catalogue answers for whichever profile the
-            // gateway defaults to, which is why the chip kept saying deepseek after a bot's own
-            // default had been changed to something else.
-            let current = try await client.modelCatalog(profile: selectedBotID).current
-            modelLabel = current?.label
-            // The provider travels with the model: the composer's chrome prints `provider/model`,
-            // and a label on its own cannot say which provider is answering.
-            modelProvider = current?.provider
-        } catch {
-            modelLabel = nil
-            modelProvider = nil
+        if let botID = selectedBotID, let catalogue = try? await modelCatalog(for: botID),
+           let settled = catalogue.settled {
+            modelLabel = settled.label
+            modelProvider = settled.provider.isEmpty ? nil : settled.provider
+            return
         }
+        // No pin and no catalogue: the driver the bot is bound to is still a true answer.
+        let driver = (selectedBot?.harness ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        modelLabel = driver.isEmpty ? nil : driver
+        modelProvider = nil
     }
 
     // MARK: Unread
@@ -7314,10 +7346,12 @@ public final class AppModel: ObservableObject {
         do {
             let usage = try await client.botUsage(bot: botID)
             guard botID == selectedBotID else { return usage }
-            // Only the conversation's total, and only when it is a real measurement. The `+N`
-            // beside it is a *frame's* news — the turn that just landed — so a launch that reads
-            // the store does not claim one: the newest turn may be from yesterday.
-            sessionTokens = usage.conversation.totalTokens > 0 ? usage.conversation.totalTokens : nil
+            // The host's own sum, zero included: `0` is a measurement ("no turn has run in this
+            // conversation"), and the row prints it rather than drawing nothing and then jumping
+            // when the first number lands. `nil` stays nil for a host that never answered.
+            // The `+N` beside it is a *frame's* news — the turn that just landed — so a launch that
+            // reads the store does not claim one: the newest turn may be from yesterday.
+            sessionTokens = usage.conversation.totalTokens
             return usage
         } catch {
             ClientLog.note("usage for \(botID) is not readable: \(error.localizedDescription)",

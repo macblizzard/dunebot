@@ -47,6 +47,29 @@ public struct HostUpdateStatus: Equatable, Sendable {
         return HostVersion.isNewer(latest, than: current)
     }
 
+    /// The host answered, and its answer was "there is no build for me to install".
+    ///
+    /// `latest` is nil whenever the host could not read the release feed, and the reason is in
+    /// `error`. A `404` is the one reason that is not a failure: nothing is published for this
+    /// platform (or `duned-v*` has never been tagged), which is a fact about the release series, not
+    /// about the check. The host itself answers `200` with `available: false` in that state — so
+    /// drawing "could not check" over it reported a failure that never happened.
+    ///
+    /// A transport error, a rate limit or an unreadable feed are *not* this: those are a check that
+    /// really failed, and the row says which one.
+    public var hasNoPublishedBuild: Bool {
+        guard latest == nil, let error else { return false }
+        return error.contains("404")
+    }
+
+    /// What a host that answered with no release to offer is called, in this host's own terms.
+    /// `linux-x86_64` on the shelf, `darwin-arm64` on a Mac — the platform the missing build would
+    /// have been for. Empty `arch` (an older host) falls back to the plain sentence.
+    public var noPublishedBuildSentence: String {
+        let platform = arch.trimmingCharacters(in: .whitespacesAndNewlines)
+        return platform.isEmpty ? "no published build yet" : "no published build for \(platform)"
+    }
+
     public init(current: String,
                 latest: String? = nil,
                 available: Bool = false,

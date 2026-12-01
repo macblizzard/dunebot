@@ -174,10 +174,12 @@ class TheCounterShowsTurnAndSession(unittest.TestCase):
             self.assertIn("session: model.sessionTokens", source, name)
             self.assertIn("turn: model.turnTokens", source, name)
 
-    def test_no_zero_is_invented_and_nothing_jumps(self) -> None:
-        # The formatter refuses a nil/zero total rather than printing "0 Tokens".
+    def test_a_measured_zero_is_drawn_and_nothing_jumps(self) -> None:
+        # The formatter prints a zero the host measured (`0 Tokens`) and still nothing at all for a
+        # host that has not said (`nil`) — the row, not this, supplies the pre-answer zero.
         tokens = between(PILL, "public static func tokens(session: Int?, turn: Int?) -> String?", "\n    }\n")
-        self.assertIn("guard let session, session > 0 else { return nil }", tokens)
+        self.assertIn("guard let session, session >= 0 else { return nil }", tokens,
+                      "a measured zero is an answer; only `nil` (the host has not said) is not")
         self.assertIn("guard let turn, turn > 0 else { return total }", tokens)
         # One line, fixed width, tabular digits: a number landing cannot move the pill.
         self.assertIn(".fixedSize(horizontal: true, vertical: false)", ROW)
