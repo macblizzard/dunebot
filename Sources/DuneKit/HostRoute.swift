@@ -165,6 +165,9 @@ public extension HostRoute {
         // memory pane reads and writes `instructions/memory` instead.
         case .botSoul: return "GET|PUT /v1/bots/{bot}/instructions"
         case .botMemory: return "GET|PUT /v1/bots/{bot}/instructions/{name}"
+        // The harness surface. The strings track the daemon's router in this tree; the harness
+        // branch (`feat/three-harnesses`) moves it to `GET /v1/providers` with a login per driver,
+        // and both lines move with it.
         case .providers: return "GET /v1/harness/providers"
         case .credentials: return "POST /v1/harness/{driver}/credentials"
         case .sessionsList: return "GET /v1/bots/{bot}/messages"

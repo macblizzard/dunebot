@@ -936,29 +936,10 @@ enum Failure: Error, Equatable, LocalizedError {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw Failure.malformedResponse
         }
-        let options: [ModelOption] = (object["options"] as? [[String: Any]] ?? []).compactMap { entry in
-            guard let id = entry["id"] as? String, !id.isEmpty else { return nil }
-            return ModelOption(id: id,
-                               provider: entry["provider"] as? String ?? "",
-                               label: entry["label"] as? String ?? id)
-        }
-        let current: ModelOption? = (object["current"] as? [String: Any]).flatMap { entry in
-            guard let id = entry["id"] as? String, !id.isEmpty else { return nil }
-            return ModelOption(id: id,
-                               provider: entry["provider"] as? String ?? "",
-                               label: entry["label"] as? String ?? id)
-        }
-        return ModelCatalog(current: current,
-                            options: options,
-                            defaultID: object["default"] as? String,
-                            driver: object["driver"] as? String,
-                            note: object["note"] as? String,
-                            // A bridge that predates the field answered a real list, so silence is
-                            // read as "the driver's own answer" rather than as a caveat.
-                            authoritative: object["authoritative"] as? Bool ?? true,
-                            // The denominator the composer divides by; `null` when the driver has
-                            // never stated a window for this model.
-                            contextWindow: (object["context_window"] as? Int).flatMap { $0 > 0 ? $0 : nil })
+        // `default`, `driver`, `note` and `authoritative` are read too, because they are the whole
+        // answer on a fresh host: nothing is pinned, so `current` is null and the host says what the
+        // *driver* would run instead. One decode, shared with `GET /v1/providers/{driver}/models`.
+        return ModelCatalog.decode(object)
     }
 
     /// `GET /v1/bots/{bot}/usage` — the conversation's totals, the bot's, and the newest turn.

@@ -42,6 +42,14 @@ struct BotSettingsDoor: View {
             avatar: app.botAvatars[bot.id],
             saveAvatar: { selection in
                 try await app.saveBotAvatar(botID: bot.id, selection: selection)
+            },
+            // The harness this bot runs: the host's list, the binding's answer, and one write.
+            loadHarnesses: {
+                HarnessOption.options(from: (try? await model.providerCredentials()) ?? [])
+            },
+            currentHarness: model.harness(for: bot.id),
+            chooseHarness: { harness in
+                try await model.setBotHarness(harness, for: bot.id)
             })
         .sheet(item: $soulBot) { bot in
             SoulEditorSheet(

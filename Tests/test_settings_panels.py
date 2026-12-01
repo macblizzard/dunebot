@@ -224,13 +224,17 @@ class TheProvidersPaneIsATable(unittest.TestCase):
         self.assertEqual(PROVIDERS_CODE.count("credential.mask"), 1,
                          "the mask is read in one place, in one cell")
 
-    def test_the_name_and_path_truncate_in_the_middle(self) -> None:
+    def test_the_name_and_its_second_line_truncate_in_the_middle(self) -> None:
         cell = block(PROVIDERS_CODE, "private func harnessCell(_ row: Row) -> some View {",
                       "\n    static func accountLine")
         self.assertIn("Text(row.driver.displayName)", cell)
-        self.assertIn("Text(row.driver.path)", cell)
+        self.assertIn("Text(detail)", cell)
+        # `version · transport`, or the credential path when the host sent neither.
+        detail = block(PROVIDERS_CODE, "private func detailLine(_ driver: ProviderDriver) -> String? {",
+                       "\n    }")
+        self.assertIn("driver.path", detail)
         self.assertEqual(cell.count(".truncationMode(.middle)"), 2,
-                         "the name and the path both keep their ends")
+                         "the name and its second line both keep their ends")
 
     def test_the_provider_label_appears_once(self) -> None:
         # The old row was `Text(credential.provider)` + mask + `credential.label`, and for a login
@@ -255,10 +259,26 @@ class TheProvidersPaneIsATable(unittest.TestCase):
         self.assertNotIn("This harness reads no credential file", PROVIDERS_CODE)
         self.assertIn("guard row.carriesName else { return nil }", PROVIDERS_CODE,
                       "only the driver's own line explains itself")
+        # One sentence is still the app's: the config-file harness, for a host that sent no `lines`.
+        # It is reached only when the host said the driver cannot take a login — never printed beside
+        # a harness that could — so the ordering is what this pins.
+        note = block(PROVIDERS_CODE, "private func note(for row: Row) -> String? {",
+                     "\n    /// The pane's one host-wide fact")
+        self.assertIn("This harness reads its own config file", note)
+        self.assertIn("guard !row.driver.supported else {", note,
+                      "only a harness that cannot take a login explains itself")
+        self.assertLess(note.index("guard !row.driver.supported else {"),
+                        note.index("This harness reads its own config file"),
+                        "the config-file sentence must sit behind the supported guard")
+        self.assertLess(note.index("row.driver.lines"),
+                        note.index("guard !row.driver.supported else {"),
+                        "the host's own lines come first, and silence the app's copy")
 
     def test_sign_in_stands_alone_when_there_is_no_login(self) -> None:
         verbs = self.actions()
-        self.assertIn("if let credential = row.credential {", verbs)
+        # Three arms, derived from the login's state: waiting, signed in, neither.
+        self.assertIn("if row.driver.login.isPending {", verbs)
+        self.assertIn("} else if row.driver.hasLogin {", verbs)
         self.assertIn("} else if row.driver.supported {", verbs)
         # No catch-all arm: a harness that cannot take a login gets no buttons at all.
         self.assertNotIn("} else {", verbs)
@@ -274,15 +294,15 @@ class TheProvidersPaneIsATable(unittest.TestCase):
 
     def test_replace_and_remove_when_there_is_a_login(self) -> None:
         verbs = self.actions()
-        branch = block(verbs, "if let credential = row.credential {", "} else if row.driver.supported")
+        branch = block(verbs, "} else if row.driver.hasLogin {", "} else if row.driver.supported")
         self.assertIn('Button("Replace")', branch)
         self.assertIn('sheetDriver = row.driver', branch)
         self.assertIn("RemoveAction(", branch)
-        self.assertIn("await remove(driver: row.driver, credential: credential)", branch)
+        self.assertIn("await remove(driver: row.driver)", branch)
 
     def test_remove_is_destructive_and_tints_on_hover(self) -> None:
         remove = block(PROVIDERS_CODE, "private struct RemoveAction: View {",
-                       "\nstruct ProviderCredentialSheet: View {")
+                       "\nstruct ProviderSignInSheet: View {")
         self.assertTrue(remove, "the destructive verb is gone")
         self.assertIn("Tokens.danger", remove)
         self.assertIn("hovering ? Tokens.dangerSoft : Color.clear", remove)

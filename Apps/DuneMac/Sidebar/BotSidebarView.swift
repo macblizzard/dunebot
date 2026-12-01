@@ -125,9 +125,15 @@ struct BotSidebarView: View {
             Text("The room is removed from every device. Its transcript stays on the host.")
         }
         .sheet(isPresented: $store.isAddBotPresented) {
-            AddBotSheet { name, description, face in
+            AddBotSheet(
+                // The host's three harnesses, read here so the sheet's picker is the host's answer
+                // and not a list this app keeps a copy of. A host that cannot answer leaves the
+                // picker empty; Create still works and the host picks its first installed driver.
+                loadHarnesses: { HarnessOption.options(from: (try? await model.providerCredentials()) ?? []) }
+            ) { name, description, face, harness in
                 // No soul: who the bot is lives in its settings, where it can be edited later.
-                let created = try await model.addBot(name: name, description: description, soul: "")
+                let created = try await model.addBot(name: name, description: description, soul: "",
+                                                     harness: harness)
                 if let face { try? await store.saveBotFace(botID: created, face: face) }
             }
             .duneSheetChrome()

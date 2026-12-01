@@ -34,6 +34,16 @@ struct MacBotSettingsSheet: View {
     @State private var descriptionError: String?
     @State private var descriptionSaved = false
 
+    /// The host's three harnesses and the one this bot is bound to.
+    ///
+    /// The choice is a **binding**, not a bot field this side keeps: `PATCH /v1/bots/{bot}` writes
+    /// `harness`, and the roster read that follows is what the row and the model sheet believe.
+    @State private var harnesses: [HarnessOption] = []
+    @State private var harness: String?
+    @State private var savedHarness: String?
+    @State private var harnessBusy = false
+    @State private var harnessError: String?
+
     /// The pet switch, mirrored from `PetSettings` so a pet closed from its own menu moves it.
     @State private var petEnabled: Bool
     /// The face the Avatar tab is showing right now — the editor's draft, reported by
@@ -132,6 +142,7 @@ struct MacBotSettingsSheet: View {
                 .font(TypeScale.font(TypeScale.caption)).foregroundStyle(Tokens.danger)
         }
         soulSection
+        harnessSection
         descriptionSection
         petSection
 
@@ -282,6 +293,78 @@ struct MacBotSettingsSheet: View {
                 .font(TypeScale.font(TypeScale.caption))
                 .foregroundStyle(Tokens.textDim)
                 .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    // MARK: Harness
+
+    /// Which agent answers as this bot: `opencode`, `omp` or `codex`.
+    ///
+    /// The list is the host's (`GET /v1/providers`) and the write is the host's (`PATCH
+    /// /v1/bots/{bot}` with `harness`), so this section holds no list of its own and no guess. An
+    /// installed harness is selectable whether or not it is signed in — the row says "not signed in
+    /// — Sign in in Providers" — and an uninstalled one is disabled with its reason, because a bot
+    /// bound to a CLI the host cannot run is a bot whose every turn fails.
+    private var harnessSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            SectionCaption("HARNESS")
+
+            HarnessPicker(options: harnesses,
+                          selection: Binding(get: { harness },
+                                             set: { chosen in
+                                                 guard let chosen, chosen != savedHarness else { return }
+                                                 harness = chosen
+                                                 Task { await chooseHarness(chosen) }
+                                             }),
+                          isEnabled: !harnessBusy,
+                          emptySentence: "Reading the host's harnesses…")
+
+            if harnessBusy {
+                HStack(spacing: 6) {
+                    SpinningRing(color: Tokens.textDim, size: 9, lineWidth: 1.3)
+                    Text("Saving")
+                        .font(TypeScale.font(TypeScale.caption))
+                        .foregroundStyle(Tokens.textMuted)
+                }
+            } else if let harnessError {
+                Text(harnessError)
+                    .font(TypeScale.font(TypeScale.caption))
+                    .foregroundStyle(Tokens.danger)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            Text("The agent that answers as this bot. Changing it keeps the conversation; the model "
+                 + "menu then lists this harness's own models.")
+                .font(TypeScale.font(TypeScale.caption))
+                .foregroundStyle(Tokens.textDim)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .task { await readHarnesses() }
+    }
+
+    /// The host's answer, and the harness the binding currently names.
+    private func readHarnesses() async {
+        harnesses = HarnessOption.options(from: (try? await model.providerCredentials()) ?? [])
+        let current = model.harness(for: bot.id) ?? harness
+        harness = current
+        savedHarness = current
+    }
+
+    /// One write, and the host's own sentence if it refuses — a harness the host cannot run is a
+    /// `422` written for a person, not something this sheet paraphrases.
+    private func chooseHarness(_ chosen: String) async {
+        harnessBusy = true
+        harnessError = nil
+        defer { harnessBusy = false }
+        do {
+            try await model.setBotHarness(chosen, for: bot.id)
+            savedHarness = chosen
+            // The picker's notes follow the host (`signed in as …`), and the roster read inside
+            // `setBotHarness` is what makes the new binding the row's own answer.
+            await readHarnesses()
+        } catch {
+            harnessError = error.localizedDescription
+            harness = savedHarness
         }
     }
 

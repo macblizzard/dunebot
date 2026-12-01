@@ -44,6 +44,9 @@ PILL = (ROOT / "Sources" / "DuneUI" / "ComposerModelPill.swift").read_text(encod
 TOKENS = (ROOT / "Sources" / "DuneUI" / "TokenCount.swift").read_text(encoding="utf-8")
 MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
 CLIENT = (ROOT / "Sources" / "DuneKit" / "EndlessSessionPointer.swift").read_text(encoding="utf-8")
+# The catalogue's one decode lives on `ModelCatalog` itself (`GatewayClient.swift`), shared by
+# `GET /v1/models?bot=` and `GET /v1/providers/{id}/models`.
+GATEWAY = (ROOT / "Sources" / "DuneKit" / "GatewayClient.swift").read_text(encoding="utf-8")
 CATALOGUE = (ROOT / "Sources" / "DuneKit" / "GatewayClient.swift").read_text(encoding="utf-8")
 
 MAC_BAR = (ROOT / "Apps" / "DuneMac" / "Conversation" / "MacComposerBar.swift").read_text(encoding="utf-8")
@@ -150,7 +153,7 @@ class AllThreeSurfacesPrintTheSameGauge(unittest.TestCase):
         # `GET /v1/bots/{bot}/usage` now answers `context: {used, window}`; the catalogue answers the
         # window for the model itself, which is what draws `0/1M` before the first turn.
         self.assertIn("ContextOccupancy.decode(object[\"context\"])", CLIENT)
-        self.assertIn("contextWindow: (object[\"context_window\"] as? Int)", CLIENT)
+        self.assertIn("contextWindow: (object[\"context_window\"] as? Int)", GATEWAY)
         self.assertIn("claimContextUsage(used: occupancy.used,", MODEL)
         self.assertIn("applyCatalogueWindow(catalogue)", MODEL)
         self.assertIn("contextMax = window", MODEL)

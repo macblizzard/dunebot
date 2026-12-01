@@ -84,6 +84,13 @@ struct BotModelSheet: View {
     @ViewBuilder
     private var currentSection: some View {
         Section {
+            // Which harness's catalogue this is. The list below is that driver's own answer
+            // (`GET /v1/models?bot=`, the host's read of the bot's binding), so naming the harness
+            // is what stops a bot's models being read as "the host's models".
+            if let harness = model.harness(for: bot.id) ?? catalog?.driver {
+                row(title: "Harness", detail: harness)
+                    .accessibilityIdentifier("modelSheetHarness")
+            }
             if let catalog, let settled = catalog.settled {
                 // The same chain the desktop's sheet and the composer's pill print
                 // (`ModelCatalog.settled`): the bot's pin, else the driver's default, else the

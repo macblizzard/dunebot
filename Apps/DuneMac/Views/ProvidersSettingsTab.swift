@@ -3,41 +3,42 @@ import DuneKit
 import DuneUI
 import SwiftUI
 
-/// The host's harness logins, one per driver, from the Mac.
+/// The host's three harnesses — `opencode`, `omp`, `codex` — and the login each one holds, from the Mac.
 ///
 /// This is not inside a bot's settings, because the credential is not a bot's: `opencode` has **one**
 /// API login on this machine and every bot that runs `opencode` uses it. The pane lists what the host
-/// holds as masks, lets the owner add one, and lets them remove one.
+/// holds, lets the owner sign a harness in, replace that login, or remove it.
 ///
 /// It is drawn as a **table**, because its facts are columns: `STATUS · HARNESS · LOGIN · ACTIONS` in
-/// one header row, one row per harness under it, a hairline between rows. Until 2026-12-01 it was a
-/// stack of `HStack`s with no header and no rules, so the masked login floated in the middle of the
-/// row at no column's x, `Add login` sat beside a login that already existed, and the host-wide note
-/// was indented under the last harness and read as that harness's explanation (reported with a
-/// screenshot). One set of stops now serves the header and every row, and the actions are derived
-/// from whether a login exists rather than laid out per driver.
+/// one header row, one row per harness under it, a hairline between rows. The table arrived on
+/// 2026-12-01 (before it was a stack of `HStack`s with no header and no rules); the three-state
+/// LOGIN column arrived with the harness contract — `GET /v1/providers` answers a `login` object per
+/// driver, so a row can say *not signed in*, *waiting for you* (with the URL or code and a copy
+/// button) or *signed in as X*, instead of only "a mask exists or nothing does".
+///
+/// While any row is pending the pane polls, so a flow the owner is approving in a browser flips this
+/// table to "Signed in as …" on its own — no manual refresh, and no second sheet to reopen.
 ///
 /// The value the owner types exists in exactly one place — the `SecureField` in
-/// [`ProviderCredentialSheet`] — and it is cleared the moment it is sent. Nothing here stores it, logs
-/// it, puts it in a notification, or draws it after the save.
+/// [`ProviderSignInSheet`] — and it is cleared the moment it is sent. Nothing here stores it, logs
+/// it, puts it in a notification, or draws it after the save; the only form of a key this file can
+/// print is the mask the host answered with.
 struct ProvidersSettingsTab: View {
     @ObservedObject var store: WorkspaceStore
 
     // MARK: The table's stops
 
     /// One set of stops for the header and every row, so a column is a column and not a diagonal.
-    /// Status is the dot and its word; login holds an account name over its mask; actions holds
-    /// **Replace** and **Remove** on one baseline, or **Sign in** alone. A number that moves here
-    /// moves the header with it.
-    private static let statusColumn: CGFloat = 84
-    private static let loginColumn: CGFloat = 132
-    private static let actionColumn: CGFloat = 156
-    private static let columnGap: CGFloat = 12
+    /// Status is the dot and its word; login holds the state — an account, a waiting code, or "Not
+    /// signed in"; actions holds **Replace** and **Remove**, or **Sign in** alone. A number that
+    /// moves here moves the header with it.
+    private static let statusColumn: CGFloat = 78
+    private static let loginColumn: CGFloat = 176
+    private static let actionColumn: CGFloat = 208
+    private static let columnGap: CGFloat = 10
 
     /// The pane's one inset — the same 20 pt `Integrations`, `Vault` and `Appearance` draw at
-    /// (`Geometry.settingsPaneInset`), so switching panes never shifts the text sideways. The old
-    /// pane sat flush against the window's edges: no horizontal inset, no top inset, and rows whose
-    /// text touched their own dividers (reported with a screenshot, 2026-12-01).
+    /// (`Geometry.settingsPaneInset`), so switching panes never shifts the text sideways.
     private static let panelInset: CGFloat = Geometry.settingsPaneInset
     /// Room under the window's title bar, above the header row.
     private static let topInset: CGFloat = 18
@@ -46,6 +47,9 @@ struct ProvidersSettingsTab: View {
     /// The measure for anything that is a sentence rather than a cell: past ~460 pt one line of
     /// explanation runs the panel's whole width and stops being readable.
     private static let noteMaxWidth: CGFloat = 460
+    /// How often a pending row asks the host again. Two seconds is the pace of a browser approval —
+    /// fast enough to feel like the app noticed, slow enough to be nothing on the host.
+    private static let pollInterval: UInt64 = 2_000_000_000
 
     @State private var drivers: [ProviderDriver] = []
     @State private var failure: String?
@@ -56,27 +60,24 @@ struct ProvidersSettingsTab: View {
     private var model: AppModel { store.model }
 
     /// One harness, one row.
-    ///
-    /// The host holds **one** login per harness, so a row is a line of the table rather than a
-    /// driver with its logins hanging underneath it — the shape that put `Remove` on a different
-    /// baseline from `Add login`. A host that answers with more than one (it should not) says so in
-    /// the login column, and the actions act on the first.
     private struct Row: Identifiable {
         /// The row's place in the table: the wash on every other row is drawn from it.
         let index: Int
         let driver: ProviderDriver
-        let credential: ProviderCredential?
-        let extraLogins: Int
-        var id: String { driver.id }
+        var id: String { driver.driver }
+
+        /// Whether this row is the one that prints the harness's name — and so the one that may
+        /// carry the harness's own sentence underneath it.
+        ///
+        /// One row per harness is the table's shape now that the LOGIN column holds the state, so
+        /// every row carries the name. The guard in `note(for:)` stays because the sentence belongs
+        /// to the harness and not to a credential: a table that ever splits one harness across rows
+        /// again — as it did when it drew one row per stored mask — must not repeat it.
+        var carriesName: Bool { true }
     }
 
     private var rows: [Row] {
-        drivers.enumerated().map { index, driver in
-            Row(index: index,
-                driver: driver,
-                credential: driver.credentials.first,
-                extraLogins: max(0, driver.credentials.count - 1))
-        }
+        drivers.enumerated().map { index, driver in Row(index: index, driver: driver) }
     }
 
     var body: some View {
@@ -87,7 +88,7 @@ struct ProvidersSettingsTab: View {
                 .padding(.bottom, 10)
 
             if drivers.isEmpty {
-                Text(loaded ? "This host reported no harnesses." : "Reading the host's logins…")
+                Text(loaded ? "This host reported no harnesses." : "Reading the host's harnesses…")
                     .font(TypeScale.font(TypeScale.caption))
                     .foregroundStyle(Tokens.textMuted)
                     .padding(.vertical, Self.rowPadding)
@@ -100,7 +101,7 @@ struct ProvidersSettingsTab: View {
                         hairline
                         ForEach(rows) { row in
                             rowView(row)
-                                // A wash on every other row: it is what makes eight two-line rows
+                                // A wash on every other row: it is what makes three two-line rows
                                 // read as one table at a glance.
                                 .background(row.index.isMultiple(of: 2)
                                             ? Color.clear
@@ -119,6 +120,7 @@ struct ProvidersSettingsTab: View {
                     .foregroundStyle(Tokens.textMuted)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 12)
+                    .accessibilityIdentifier("providersFailure")
             }
         }
         // The one padding container: every cell, every divider and the footer are inset by this,
@@ -129,10 +131,12 @@ struct ProvidersSettingsTab: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Tokens.canvas)
         .task { await reload() }
+        // The pending row keeps asking until it is not pending — and the loop is restarted whenever
+        // a state changes, so a flow that finishes while this pane is open is seen here first.
+        .task(id: stateSignature) { await pollWhilePending() }
         .sheet(item: $sheetDriver) { driver in
-            ProviderCredentialSheet(model: model, driver: driver) {
+            ProviderSignInSheet(model: model, driver: driver) {
                 await reload()
-                sheetDriver = nil
             }
             .duneSheetChrome()
         }
@@ -187,6 +191,7 @@ struct ProvidersSettingsTab: View {
                 .frame(width: Self.actionColumn, alignment: .trailing)
         }
         .padding(.vertical, Self.rowPadding)
+        .accessibilityIdentifier("harnessRow.\(row.driver.driver)")
     }
 
     /// The leading column: a dot and whether the CLI is on the host.
@@ -202,8 +207,8 @@ struct ProvidersSettingsTab: View {
         }
     }
 
-    /// Name, credential path, and — for a harness that cannot take a login — the reason, clamped to
-    /// two lines inside the text column rather than wrapped across the panel.
+    /// Name, what the harness says about itself, and — for a harness that cannot take a login — the
+    /// reason, clamped to two lines inside the text column rather than wrapped across the panel.
     private func harnessCell(_ row: Row) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(row.driver.displayName)
@@ -211,8 +216,8 @@ struct ProvidersSettingsTab: View {
                 .foregroundStyle(Tokens.textPrimary)
                 .lineLimit(1)
                 .truncationMode(.middle)
-            if !row.driver.path.isEmpty {
-                Text(row.driver.path)
+            if let detail = detailLine(row.driver) {
+                Text(detail)
                     .font(.system(.caption2, design: .monospaced))
                     .foregroundStyle(Tokens.textDim)
                     .lineLimit(1)
@@ -230,9 +235,18 @@ struct ProvidersSettingsTab: View {
         }
     }
 
+    /// `version · transport` when the host sent them, else the credential path an operator asks for
+    /// next. Not a secret either way.
+    private func detailLine(_ driver: ProviderDriver) -> String? {
+        var parts: [String] = []
+        if let version = driver.version { parts.append("v\(version)") }
+        if let transport = driver.transport { parts.append(transport) }
+        if !parts.isEmpty { return parts.joined(separator: " · ") }
+        return driver.path.isEmpty ? nil : driver.path
+    }
+
     /// The account a login belongs to: the provider id the CLI stored, and the owner's label only
-    /// when it says something the id does not. Drawn once, above its mask — the old row printed
-    /// `opencode-go ••••qsYb opencode-go`, because the label the CLI wrote *was* the id.
+    /// when it says something the id does not.
     static func accountLine(driver: ProviderDriver, credential: ProviderCredential) -> String {
         if let label = credential.label,
            !label.isEmpty,
@@ -244,31 +258,51 @@ struct ProvidersSettingsTab: View {
         return credential.provider
     }
 
-    /// The login column: the account over its mask, both inside the one fixed stop, so a mask can
-    /// never float between the name and the buttons.
+    /// The login column: the row's **true state**, in one of three shapes.
+    ///
+    /// * **signed in** — the host's account sentence; an older host's mask list underneath, because
+    ///   that is all it ever answered;
+    /// * **waiting for you** — the code (short) or the URL, with the copy button beside it, because
+    ///   the owner's next move is somewhere else and retyping a code is how they get it wrong;
+    /// * **not signed in** — plainly, so the ACTION column's **Sign in** has something to answer.
     @ViewBuilder
     private func loginCell(_ row: Row) -> some View {
-        if let credential = row.credential {
+        if row.driver.login.isReady {
             VStack(alignment: .leading, spacing: 1) {
-                Text(Self.accountLine(driver: row.driver, credential: credential))
+                Text(row.driver.login.summary)
                     .font(TypeScale.font(TypeScale.caption, weight: .medium))
                     .foregroundStyle(Tokens.textSecondary)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                // The mask is the only form of the key this app ever holds.
-                Text(credential.mask)
-                    .font(.system(.caption, design: .monospaced))
-                    .foregroundStyle(Tokens.textMuted)
-                    .lineLimit(1)
-                if row.extraLogins > 0 {
-                    Text("+\(row.extraLogins) more")
+                // Against the older host shape there is no account, only masks — and a mask is the
+                // only form of the key this app ever holds.
+                if let credential = row.driver.credentials.first {
+                    Text(Self.accountLine(driver: row.driver, credential: credential))
                         .font(TypeScale.font(TypeScale.caption))
-                        .foregroundStyle(Tokens.textDim)
+                        .foregroundStyle(Tokens.textMuted)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Text(credential.mask)
+                        .font(.system(.caption, design: .monospaced))
+                        .foregroundStyle(Tokens.textMuted)
+                        .lineLimit(1)
+                } else if let provider = keyedProvider(row.driver) {
+                    Text(provider)
+                        .font(.system(.caption, design: .monospaced))
+                        .foregroundStyle(Tokens.textMuted)
                         .lineLimit(1)
                 }
             }
+        } else if row.driver.login.isPending {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(row.driver.login.summary)
+                    .font(TypeScale.font(TypeScale.caption, weight: .medium))
+                    .foregroundStyle(Tokens.warning)
+                    .lineLimit(1)
+                pendingDetail(row.driver)
+            }
         } else if row.driver.supported {
-            Text("No login")
+            Text("Not signed in")
                 .font(TypeScale.font(TypeScale.caption))
                 .foregroundStyle(Tokens.textDim)
                 .lineLimit(1)
@@ -280,20 +314,53 @@ struct ProvidersSettingsTab: View {
         }
     }
 
+    /// A waiting flow's one thing to carry: the code when the host gave one, else the URL.
+    @ViewBuilder
+    private func pendingDetail(_ driver: ProviderDriver) -> some View {
+        if let code = driver.login.setup?.code {
+            HarnessSetupLine(label: "code", value: code, monospaced: true)
+        } else if let url = driver.login.setup?.url {
+            HarnessSetupLine(label: "link", value: url)
+        } else {
+            Text("Finish it in the harness")
+                .font(TypeScale.font(TypeScale.caption))
+                .foregroundStyle(Tokens.textDim)
+                .lineLimit(1)
+        }
+    }
+
+    /// The provider a ready picker login is for, when the host names one with a key.
+    private func keyedProvider(_ driver: ProviderDriver) -> String? {
+        driver.login.setup?.providers.first(where: { $0.hasKey })?.id
+    }
+
     /// The verbs, derived from what the row holds: **Sign in** alone when there is no login,
-    /// **Replace** and a destructive **Remove** when there is one, and nothing at all for a harness
-    /// that cannot take a login — its own row says why instead.
+    /// **Replace** and a destructive **Remove** when there is one, **Continue** and **Cancel** while
+    /// a flow waits, and nothing at all for a harness that cannot take a login — its own row says
+    /// why instead.
     @ViewBuilder
     private func actionCell(_ row: Row) -> some View {
-        if let credential = row.credential {
+        if row.driver.login.isPending {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Button("Continue") { sheetDriver = row.driver }
+                    .controlSize(.small)
+                    .duneFocusQuiet()
+                Button(removing == row.driver.driver ? "Cancelling" : "Cancel") {
+                    Task { await cancel(driver: row.driver) }
+                }
+                .controlSize(.small)
+                .disabled(removing != nil)
+                .duneFocusQuiet()
+            }
+        } else if row.driver.hasLogin {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Button("Replace") { sheetDriver = row.driver }
                     .controlSize(.small)
                     .disabled(removing != nil)
                     .duneFocusQuiet()
-                RemoveAction(title: removing == credential.provider ? "Removing" : "Remove",
+                RemoveAction(title: removing == row.driver.driver ? "Removing" : "Remove",
                              enabled: removing == nil) {
-                    Task { await remove(driver: row.driver, credential: credential) }
+                    Task { await remove(driver: row.driver) }
                 }
             }
         } else if row.driver.supported {
@@ -313,26 +380,26 @@ struct ProvidersSettingsTab: View {
     /// the last copy is what told the owner `omp` had "nowhere to put a login".
     private func note(for row: Row) -> String? {
         guard row.carriesName else { return nil }
+        // The host's own words first: the file it really reads, whether that file is there, and the
+        // command to run. This is the sentence the owner needs, and the host is the only place that
+        // knows it for a harness that keeps its logins outside a credential file.
         let lines = row.driver.lines
-        guard !lines.isEmpty else {
-            // An older host sends no `lines`; it still told us whether it can write a login.
-            return row.driver.supported
-                ? nil
-                : "This host did not say how this harness takes a login."
+        if !lines.isEmpty { return lines.joined(separator: " ") }
+        // An older host sends no `lines`. It still told us whether it can write a login at all: a
+        // harness that reads a config file this build cannot write says so in its own words, and one
+        // that can take a login but did not explain is honest that the host was silent.
+        guard !row.driver.supported else {
+            return "This host did not say how this harness takes a login."
         }
-        return lines.joined(separator: " ")
+        return "This harness reads its own config file, so there is no login to give it from here. "
+            + "Configure it with its own CLI on the host."
     }
 
     /// The pane's one host-wide fact: below the last row, behind the hairline that closes it.
-    ///
-    /// It is a footer of the table, not a cell of a row and not a `Section` footer. Indented under
-    /// the last harness it read as that harness's explanation (`omp`'s, in the report), and a
-    /// grouped section footer spans the whole row, which printed the paragraph under the buttons
-    /// and the masks — three unrelated columns across the middle of one sentence.
     private var footerNote: some View {
         Text("One login per harness for this whole host — the single `opencode` account every bot "
-             + "uses. It is written owner-only where the CLI reads it and never shown again: this "
-             + "list only ever has a mask.")
+             + "uses. A key is written owner-only where the CLI reads it and never shown again: this "
+             + "list only ever has the host's mask.")
             .font(TypeScale.font(TypeScale.caption))
             .foregroundStyle(Tokens.textDim)
             .fixedSize(horizontal: false, vertical: true)
@@ -341,6 +408,8 @@ struct ProvidersSettingsTab: View {
             .padding(.bottom, 4)
             .frame(maxWidth: .infinity, alignment: .leading)
     }
+
+    // MARK: Reading
 
     private func reload() async {
         do {
@@ -353,12 +422,54 @@ struct ProvidersSettingsTab: View {
         loaded = true
     }
 
-    private func remove(driver: ProviderDriver, credential: ProviderCredential) async {
-        removing = credential.provider
+    /// A string that changes whenever a row's state does — the id of the polling task, so a state
+    /// change restarts the loop instead of leaving a stale one asleep.
+    private var stateSignature: String {
+        drivers.map { "\($0.driver):\($0.login.state.rawValue)" }.joined(separator: ",")
+    }
+
+    /// Ask the host again every couple of seconds while any row waits.
+    ///
+    /// A `chatgpt` flow finishes on somebody else's web page; the only way this table can say so
+    /// without a refresh button is to keep asking. It stops the moment nothing is pending, and it is
+    /// cancelled with the view.
+    private func pollWhilePending() async {
+        while !Task.isCancelled, drivers.contains(where: { $0.login.isPending }) {
+            try? await Task.sleep(nanoseconds: Self.pollInterval)
+            if Task.isCancelled { return }
+            await reload()
+        }
+    }
+
+    private func remove(driver: ProviderDriver) async {
+        removing = driver.driver
+        defer { removing = nil }
+        let keyed = driver.login.setup?.providers.filter(\.hasKey).map(\.id) ?? []
+        let legacy = driver.credentials.map(\.provider)
+        // A `chatgpt` login's key is the `chatgpt` provider the host named in its setup, so removing
+        // it is the same DELETE with that one id rather than a route of its own.
+        let fallback: [String] = driver.login.setup?.kind == .chatgpt ? ["chatgpt"] : legacy
+        let targets = keyed.isEmpty ? fallback : keyed
+        guard !targets.isEmpty else {
+            failure = "This host did not say which provider holds \(driver.displayName)'s login, so "
+                + "there is nothing to remove from here."
+            return
+        }
+        do {
+            for provider in targets {
+                _ = try await model.deleteHarnessProviderKey(driver: driver.driver, provider: provider)
+            }
+            await reload()
+        } catch {
+            failure = Self.sentence(for: error)
+        }
+    }
+
+    private func cancel(driver: ProviderDriver) async {
+        removing = driver.driver
         defer { removing = nil }
         do {
-            _ = try await model.deleteProviderCredential(driver: driver.driver,
-                                                         provider: credential.provider)
+            try await model.cancelHarnessLogin(driver: driver.driver)
             await reload()
         } catch {
             failure = Self.sentence(for: error)
@@ -372,6 +483,8 @@ struct ProvidersSettingsTab: View {
             return "This host does not take harness logins from an app yet. Update it (`duned` 0.10 or "
                 + "newer) or run `duned auth set` on the host."
         }
+        // The host's own sentence, verbatim: a refusal is written for the person, and a rewrite here
+        // would hide which rule it was.
         return error.localizedDescription
     }
 }
@@ -406,28 +519,65 @@ private struct RemoveAction: View {
     }
 }
 
-/// The form. One masked field, one provider picker, one button.
+/// The sign-in sheet, which is **one sheet for three flows**.
 ///
-/// The value lives in `@State key` for as long as it takes to send, and is emptied on the way out —
-/// success or failure — so a field left behind cannot be re-read off the screen.
-struct ProviderCredentialSheet: View {
+/// The host names the shape (`login.setup.kind`), and this draws it:
+///
+/// * **chatgpt** (Codex) — a **Start sign-in** button; the host answers a URL and a code, which is
+///   shown with a copy button; the sheet then polls `GET /v1/providers/:id/login/:login_id` every
+///   two seconds and flips to *signed in* on its own when the browser approval lands. Closing the
+///   sheet while it waits cancels the flow on the host.
+/// * **provider-picker** (`opencode`, `omp`) — a picker of the providers this driver knows, a field
+///   for another id, and one masked field for the key. The key is written with
+///   `PUT /v1/providers/:id/providers/:provider` (write-only) and the host's mask is echoed back —
+///   never the key, and never a mask this app composed.
+/// * **config-file** — no form at all: the harness reads a file this build cannot write, and the
+///   sheet says to configure it with its own CLI instead of offering a field that would go nowhere.
+///
+/// The typed value lives in `@State key` for as long as it takes to send, and is emptied on the way
+/// out — success or failure — so a field left behind cannot be re-read off the screen.
+struct ProviderSignInSheet: View {
     let model: AppModel
     let driver: ProviderDriver
-    let onSaved: () async -> Void
+    let onChanged: () async -> Void
 
     @Environment(\.dismiss) private var dismiss
 
-    @State private var provider = "anthropic"
+    @State private var provider: String = ""
     @State private var otherProvider = ""
     @State private var key = ""
-    @State private var label = ""
     @State private var busy = false
-    @State private var conflict = false
     @State private var failure: String?
-    @State private var report: ProviderCredentialReport?
+    @State private var write: HarnessProviderWrite?
+    @State private var ticket: HarnessLoginTicket?
+    @State private var state: HarnessLoginState
+    @State private var account: String?
+    @State private var waiting = false
+
+    init(model: AppModel, driver: ProviderDriver, onChanged: @escaping () async -> Void) {
+        self.model = model
+        self.driver = driver
+        self.onChanged = onChanged
+        let choices = driver.login.setup?.providers ?? []
+        _provider = State(initialValue: choices.first?.id ?? "")
+        _state = State(initialValue: driver.login.state)
+        _account = State(initialValue: driver.login.account)
+    }
+
+    /// The flow the host named — and, when it named none (an older host answered no `login` at all),
+    /// what this build knows about that driver's sign-in rather than a guess.
+    private var setupKind: HarnessLoginSetupKind {
+        driver.login.setup?.kind ?? HarnessContract.kind(for: driver.driver) ?? .configFile
+    }
 
     private var typedProvider: String {
         ProviderCatalog.chosen(picked: provider, typed: otherProvider)
+    }
+
+    private var choices: [HarnessProviderChoice] {
+        let listed = driver.login.setup?.providers ?? []
+        if !listed.isEmpty { return listed }
+        return ProviderCatalog.common.map { HarnessProviderChoice(id: $0) }
     }
 
     var body: some View {
@@ -435,7 +585,7 @@ struct ProviderCredentialSheet: View {
             HStack(spacing: 8) {
                 Image(systemName: "lock.shield")
                     .foregroundStyle(Tokens.accent)
-                Text("\(driver.displayName) login for this host")
+                Text("\(driver.displayName) sign-in for this host")
                     .font(.headline)
                 Spacer()
             }
@@ -443,99 +593,265 @@ struct ProviderCredentialSheet: View {
                 .font(TypeScale.font(TypeScale.caption))
                 .foregroundStyle(Tokens.textMuted)
 
-            if let report {
-                Text(report.headline)
-                    .font(TypeScale.font(TypeScale.caption, weight: .medium))
-                    .foregroundStyle(report.configured ? Tokens.accent : Tokens.textPrimary)
-                // The id the host actually stored, verbatim: it is the key in `auth.json`, and a
-                // display name here would hide whether the save landed under `opencode-go` or
-                // something else.
-                Text("\(report.provider) · \(report.mask)")
-                    .font(.system(.caption, design: .monospaced))
-                    .foregroundStyle(Tokens.textMuted)
-                Text(report.message)
+            switch setupKind {
+            case .chatgpt:
+                chatGPTFlow
+            case .providerPicker:
+                providerFlow
+            case .configFile:
+                configFlow
+            }
+
+            if let failure {
+                Text(failure)
                     .font(TypeScale.font(TypeScale.caption))
-                    .foregroundStyle(Tokens.textMuted)
-                HStack {
-                    Spacer()
-                    Button("Done") {
-                        Task { await onSaved() }
-                    }
-                    .keyboardShortcut(.defaultAction)
+                    .foregroundStyle(Tokens.danger)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("signInFailure")
+            }
+
+            HStack {
+                Text(driver.path.isEmpty ? "" : "Written owner-only to \(driver.path)")
+                    .font(TypeScale.font(TypeScale.caption))
+                    .foregroundStyle(Tokens.textDim)
+                    .lineLimit(2)
+                Spacer()
+                Button("Close") { close() }
+                    .keyboardShortcut(.cancelAction)
                     .duneFocusQuiet()
-                }
-            } else {
-                Picker("Provider", selection: $provider) {
-                    ForEach(ProviderCatalog.common, id: \.self) { id in
-                        Text(id).tag(id)
-                    }
-                }
-                .duneFocusQuiet()
-                TextField("Or another provider id", text: $otherProvider)
-                    .textFieldStyle(.roundedBorder)
-                    .autocorrectionDisabled()
-                // The only place the key is typed. Masked by the platform, never echoed back.
-                SecureField("API key", text: $key)
-                    .textFieldStyle(.roundedBorder)
-                TextField("Label (optional)", text: $label)
-                    .textFieldStyle(.roundedBorder)
-                if let failure {
-                    Text(failure)
-                        .font(TypeScale.font(TypeScale.caption))
-                        .foregroundStyle(.red)
-                }
-                HStack {
-                    Text("Written owner-only to \(driver.path)")
-                        .font(TypeScale.font(TypeScale.caption))
-                        .foregroundStyle(Tokens.textDim)
-                        .lineLimit(2)
-                    Spacer()
-                    Button("Cancel") { dismiss() }
-                        .keyboardShortcut(.cancelAction)
-                        .duneFocusQuiet()
-                    if conflict {
-                        Button(busy ? "Replacing" : "Replace the existing login") {
-                            Task { await save(replace: true) }
-                        }
-                        .disabled(busy || key.isEmpty)
-                        .duneFocusQuiet()
-                    }
-                    Button(busy ? "Saving" : "Save") {
-                        Task { await save(replace: false) }
-                    }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(busy || key.isEmpty || typedProvider.isEmpty)
-                    .duneFocusQuiet()
-                }
             }
         }
         .padding(20)
-        .frame(width: 420)
+        .frame(width: 460)
+        // Resumed from a flow this app did not start (started on the phone, say): ask the host what
+        // it holds until the row stops saying otherwise.
+        .task { await resumeIfWaiting() }
     }
 
-    private func save(replace: Bool) async {
-        busy = true
-        failure = nil
-        conflict = false
-        let typed = key
-        do {
-            report = try await model.setProviderCredential(driver: driver.driver,
-                                                           provider: typedProvider,
-                                                           key: typed,
-                                                           label: label.isEmpty ? nil : label,
-                                                           replace: replace)
-        } catch {
-            // A second entry for a provider the host already holds is refused on purpose; the fix
-            // is one deliberate press, not a retype of the key.
-            if let botError = error as? BotEventsError,
-               case .rejected(let status, let detail) = botError, status == 409 {
-                conflict = true
-                failure = detail ?? "This host already holds a login for \(typedProvider)."
-            } else {
-                failure = ProvidersSettingsTab.sentence(for: error)
+    // MARK: Codex — a browser page and a code
+
+    @ViewBuilder
+    private var chatGPTFlow: some View {
+        if state == .ready {
+            Text(account.map { "Signed in as \($0)" } ?? "Signed in")
+                .font(TypeScale.font(TypeScale.caption, weight: .medium))
+                .foregroundStyle(Tokens.accent)
+            Text("This host already holds a ChatGPT login for \(driver.displayName). Signing in again "
+                 + "replaces it; every bot that runs this harness picks the new one up on its next turn.")
+                .font(TypeScale.font(TypeScale.caption))
+                .foregroundStyle(Tokens.textMuted)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button(busy ? "Starting" : "Sign in again") { Task { await start() } }
+                    .disabled(busy)
+                    .duneFocusQuiet()
+            }
+        } else if let ticket {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(ticket.instructions ?? driver.login.setup?.instructions
+                     ?? "Open the page below and enter the code. This window will notice when it is done.")
+                    .font(TypeScale.font(TypeScale.caption))
+                    .foregroundStyle(Tokens.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let url = ticket.url ?? driver.login.setup?.url {
+                    HarnessSetupLine(label: "URL", value: url)
+                }
+                if let code = ticket.code ?? driver.login.setup?.code {
+                    HarnessSetupLine(label: "Code", value: code, monospaced: true)
+                }
+                HStack(spacing: 8) {
+                    if waiting { ProgressView().controlSize(.small) }
+                    Text(waiting ? "Waiting for you — nothing to press here." : "Not finished yet.")
+                        .font(TypeScale.font(TypeScale.caption))
+                        .foregroundStyle(Tokens.textMuted)
+                }
+            }
+            HStack {
+                Spacer()
+                Button("Cancel sign-in") { Task { await cancel() } }
+                    .disabled(busy)
+                    .duneFocusQuiet()
+            }
+        } else {
+            Text(driver.login.setup?.instructions
+                 ?? "Sign in with the ChatGPT account this host's \(driver.displayName) uses. The host "
+                 + "opens its own page; the code it prints goes there, not here.")
+                .font(TypeScale.font(TypeScale.caption))
+                .foregroundStyle(Tokens.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button(busy ? "Starting" : "Start sign-in") { Task { await start() } }
+                    .disabled(busy)
+                    .keyboardShortcut(.defaultAction)
+                    .duneFocusQuiet()
             }
         }
+    }
+
+    // MARK: opencode and omp — a provider and one key
+
+    @ViewBuilder
+    private var providerFlow: some View {
+        if let write {
+            Text("Saved — \(write.provider)")
+                .font(TypeScale.font(TypeScale.caption, weight: .medium))
+                .foregroundStyle(Tokens.accent)
+            // The only form of the key that reaches this app: the mask the host wrote.
+            Text("\(write.provider) · \(write.mask)")
+                .font(.system(.caption, design: .monospaced))
+                .foregroundStyle(Tokens.textMuted)
+                .accessibilityIdentifier("savedMask")
+            Text("Every bot that runs \(driver.displayName) uses it from its next turn. The key is not "
+                 + "kept anywhere in this app.")
+                .font(TypeScale.font(TypeScale.caption))
+                .foregroundStyle(Tokens.textMuted)
+            HStack {
+                Spacer()
+                Button("Done") { close() }
+                    .keyboardShortcut(.defaultAction)
+                    .duneFocusQuiet()
+            }
+        } else {
+            Picker("Provider", selection: $provider) {
+                ForEach(choices) { choice in
+                    Text(choice.hasKey ? "\(choice.label) — key stored" : choice.label)
+                        .tag(choice.id)
+                }
+            }
+            .duneFocusQuiet()
+            TextField("Or another provider id", text: $otherProvider)
+                .textFieldStyle(.roundedBorder)
+                .autocorrectionDisabled()
+            // The only place the key is typed. Masked by the platform, never echoed back.
+            SecureField("API key", text: $key)
+                .textFieldStyle(.roundedBorder)
+                .accessibilityIdentifier("harnessKeyField")
+            HStack {
+                Spacer()
+                Button(busy ? "Saving" : "Save key") { Task { await save() } }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(busy || key.isEmpty || typedProvider.isEmpty)
+                    .duneFocusQuiet()
+            }
+        }
+    }
+
+    // MARK: A harness with no app login
+
+    @ViewBuilder
+    private var configFlow: some View {
+        Text(driver.login.setup?.instructions
+             ?? "\(driver.displayName) reads its own config file, which this app does not write. "
+             + "Configure it with its own CLI on the host; its login is not something an app can set.")
+            .font(TypeScale.font(TypeScale.caption))
+            .foregroundStyle(Tokens.textSecondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+
+    // MARK: Doing it
+
+    private func save() async {
+        busy = true
+        failure = nil
+        let typed = key
+        do {
+            write = try await model.setHarnessProviderKey(driver: driver.driver,
+                                                          provider: typedProvider,
+                                                          key: typed)
+            await onChanged()
+        } catch {
+            failure = ProvidersSettingsTab.sentence(for: error)
+        }
+        // Emptied on the way out, success or failure.
         key = ""
         busy = false
+    }
+
+    private func start() async {
+        busy = true
+        failure = nil
+        do {
+            let started = try await model.startHarnessLogin(driver: driver.driver)
+            ticket = started
+            await onChanged()
+            await poll(loginID: started.loginID)
+        } catch {
+            failure = ProvidersSettingsTab.sentence(for: error)
+        }
+        busy = false
+    }
+
+    /// Ask the host how the flow is going, every two seconds, until it is done or the sheet closes.
+    private func poll(loginID: String) async {
+        waiting = true
+        defer { waiting = false }
+        while !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            if Task.isCancelled { return }
+            do {
+                let status = try await model.harnessLoginStatus(driver: driver.driver,
+                                                                loginID: loginID)
+                state = status.state
+                account = status.account
+                if status.isReady {
+                    ticket = nil
+                    await onChanged()
+                    return
+                }
+                if status.state == .none {
+                    ticket = nil
+                    if let detail = status.detail { failure = detail }
+                    await onChanged()
+                    return
+                }
+            } catch {
+                failure = ProvidersSettingsTab.sentence(for: error)
+                return
+            }
+        }
+    }
+
+    /// A flow this app did not start has no `login_id` here, so the sheet asks the driver list
+    /// instead of the status route: the same answer, without an id it was never given.
+    private func resumeIfWaiting() async {
+        guard driver.login.isPending else { return }
+        waiting = true
+        defer { waiting = false }
+        while !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            if Task.isCancelled { return }
+            guard let fresh = try? await model.providerCredentials(),
+                  let row = fresh.first(where: { $0.driver == driver.driver })
+            else { continue }
+            state = row.login.state
+            account = row.login.account
+            if row.login.state != .pending {
+                await onChanged()
+                return
+            }
+        }
+    }
+
+    private func cancel() async {
+        busy = true
+        defer { busy = false }
+        do {
+            try await model.cancelHarnessLogin(driver: driver.driver)
+        } catch {
+            failure = ProvidersSettingsTab.sentence(for: error)
+        }
+        ticket = nil
+        await onChanged()
+    }
+
+    /// Closing a sheet that is still waiting is a cancel: a flow nobody is watching should not stay
+    /// pending on the host.
+    private func close() {
+        let stillWaiting = ticket != nil
+        dismiss()
+        guard stillWaiting else { return }
+        Task { try? await model.cancelHarnessLogin(driver: driver.driver) }
     }
 }

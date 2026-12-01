@@ -110,6 +110,15 @@ struct MacModelSheet: View {
 
     private func currentSection(_ catalog: ModelCatalog) -> some View {
         VStack(alignment: .leading, spacing: 4) {
+            // Which harness's catalogue this is. The list below is that driver's own answer
+            // (`GET /v1/models?bot=`, the host's read of the bot's binding), so naming the harness
+            // is what stops a bot's models being read as "the host's models".
+            SectionCaption("HARNESS · MODEL")
+            Text(model.harness(for: bot.id) ?? catalog.driver ?? "—")
+                .font(.system(.caption, design: .monospaced))
+                .foregroundStyle(Tokens.textSecondary)
+                .lineLimit(1)
+                .accessibilityIdentifier("modelSheetHarness")
             SectionCaption("PROFILE DEFAULT")
             // The same chain the composer's pill prints (`ModelCatalog.settled`): the bot's pin,
             // else the driver's default, else the driver's name. A fresh host has no pin at all,

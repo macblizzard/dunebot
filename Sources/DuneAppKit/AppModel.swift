@@ -5313,7 +5313,7 @@ public final class AppModel: ObservableObject {
     /// A message typed into a turn that is still running, waiting for the owner to say whether it
     /// is a **correction** to that turn or an ordinary message after it.
     ///
-    /// `steerable` is the host's answer, not the app's assumption: `GET /v1/harness/providers`
+    /// `steerable` is the host's answer, not the app's assumption: `GET /v1/providers`
     /// reports each driver's `session_steer`, and only a driver that queues a second prompt gets a
     /// **Send as correction** button. Every other driver gets **Cancel and send**, which cancels the
     /// running turn and sends the words as an ordinary message — a control that always works, in
@@ -5337,7 +5337,7 @@ public final class AppModel: ObservableObject {
     @Published public var steerOffer: SteerOffer?
 
     /// The drivers on this host that queue a second prompt mid-turn — `steer` on
-    /// `GET /v1/harness/providers`, which is the host's own driver table.
+    /// `GET /v1/providers`, which is the host's own driver table.
     ///
     /// Empty until that list has been read, and empty when it cannot be read. Both read the same
     /// way on purpose: the composer then offers **Cancel and send**, which works on every driver,
@@ -6975,9 +6975,9 @@ public final class AppModel: ObservableObject {
                                               note: note)
     }
 
-    // MARK: - The host's harness logins (one per driver, every bot)
+    // MARK: - The host's harnesses, and the login each one holds
 
-    /// `GET /v1/harness/providers` — the host's logins, as masks.
+    /// `GET /v1/providers` — the host's three harnesses, with login state, account and setup.
     ///
     /// Host-level, not per bot: `opencode` has one login on this machine and every bot that runs it
     /// uses that one. A host older than the route throws `.providersUnavailable`, which the sheet
@@ -6987,23 +6987,82 @@ public final class AppModel: ObservableObject {
         return try await botEvents.providerCredentials()
     }
 
-    /// Store one provider's key for one driver, then read what the driver said about it.
+    /// `POST /v1/providers/{driver}/login` — start one harness's sign-in.
     ///
-    /// The key is an argument and nothing else: it is not stored on the model, not published, and not
-    /// kept after the call. The sheet clears its own field the moment this returns.
-    public func setProviderCredential(driver: String, provider: String, key: String,
-                                      label: String? = nil,
-                                      replace: Bool = false) async throws -> ProviderCredentialReport {
+    /// Returns the handle to poll and where the owner goes; `nil`-free, because a `202` without a
+    /// `login_id` is not a flow this app can follow and is refused as malformed.
+    public func startHarnessLogin(driver: String) async throws -> HarnessLoginTicket {
         guard let botEvents else { throw BotEventsError.providersUnavailable }
-        return try await botEvents.setProviderCredential(driver: driver, provider: provider,
-                                                         key: key, label: label, replace: replace)
+        return try await botEvents.startHarnessLogin(driver: driver)
     }
 
-    /// Remove one login. `false` means another device already did, which is not an error.
-    @discardableResult
-    public func deleteProviderCredential(driver: String, provider: String) async throws -> Bool {
+    /// `GET /v1/providers/{driver}/login/{login_id}` — poll one flow.
+    ///
+    /// The sheet calls this on a timer while it is open; `ready` is the host saying the CLI now
+    /// holds a login, and that is what flips the row without a manual refresh.
+    public func harnessLoginStatus(driver: String,
+                                   loginID: String) async throws -> HarnessLoginStatus {
         guard let botEvents else { throw BotEventsError.providersUnavailable }
-        return try await botEvents.deleteProviderCredential(driver: driver, provider: provider)
+        return try await botEvents.harnessLoginStatus(driver: driver, loginID: loginID)
+    }
+
+    /// `POST /v1/providers/{driver}/login/cancel` — stop waiting. Closing the sheet is a cancel, so
+    /// a flow nobody is watching does not stay pending on the host.
+    public func cancelHarnessLogin(driver: String) async throws {
+        guard let botEvents else { throw BotEventsError.providersUnavailable }
+        try await botEvents.cancelHarnessLogin(driver: driver)
+    }
+
+    /// `PUT /v1/providers/{driver}/providers/{provider}` — store one provider's key, write-only.
+    ///
+    /// The key is an argument and nothing else: it is not stored on the model, not published, and not
+    /// kept after the call. The sheet clears its own field the moment this returns, and the answer is
+    /// a mask the host composed.
+    public func setHarnessProviderKey(driver: String, provider: String,
+                                      key: String) async throws -> HarnessProviderWrite {
+        guard let botEvents else { throw BotEventsError.providersUnavailable }
+        return try await botEvents.setHarnessProviderKey(driver: driver, provider: provider, key: key)
+    }
+
+    /// Remove one provider's key. `false` means another device already did, which is not an error.
+    @discardableResult
+    public func deleteHarnessProviderKey(driver: String, provider: String) async throws -> Bool {
+        guard let botEvents else { throw BotEventsError.providersUnavailable }
+        return try await botEvents.deleteHarnessProviderKey(driver: driver, provider: provider)
+    }
+
+    /// `GET /v1/providers/{driver}/models` — one harness's catalogue, before a bot exists.
+    ///
+    /// The model sheet reads a bot's catalogue through `GET /v1/models?bot=`, which is the bot's
+    /// harness's answer; this is the same question asked for a harness the create sheet is about to
+    /// give a new bot.
+    public func harnessModels(driver: String) async throws -> ModelCatalog {
+        guard let botEvents else { throw BotEventsError.providersUnavailable }
+        return try await botEvents.harnessModels(driver: driver)
+    }
+
+    /// Which harness a bot runs, from the host's own roster row.
+    ///
+    /// The binding is the authority (`GET /v1/bots` reads `harness` from it), so this is a read of
+    /// what the host said, not of what this app last wrote.
+    public func harness(for bot: BotID?) -> String? {
+        guard let bot else { return nil }
+        return harnessRoster.first { $0.id == bot }?.harness
+    }
+
+    /// `PATCH /v1/bots/{bot}` with `harness` — the only writer of a bot's harness.
+    ///
+    /// A bot's model pin belongs to its harness: a pin written for `opencode` is meaningless to
+    /// `codex`. The host clears what it must (the route's own rule); this side re-reads the roster so
+    /// the settings row and the model sheet agree with the binding immediately, rather than after the
+    /// next sweep.
+    public func setBotHarness(_ harness: String, for bot: BotID) async throws {
+        let name = harness.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { throw BotEventsError.malformedResponse }
+        try await client.editBot(bot, persona: nil, model: nil, driver: name)
+        // `Bot` carries no harness field — the roster does — so one roster read is what makes the
+        // change visible to the settings row and to the model sheet in the same turn.
+        await refreshHarnessRoster()
     }
 
     /// One native agent card (`GET /v1/cards/{id}?session=…&message=…`) — the document a `::card{…}`
@@ -7696,7 +7755,7 @@ public final class AppModel: ObservableObject {
     /// default portrait.
     @discardableResult
     public func addBot(name: String, description: String, soul: String,
-                       driver: String? = nil, model: String? = nil) async throws -> String {
+                       harness: String? = nil, model: String? = nil) async throws -> String {
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedDescription = description.trimmingCharacters(in: .whitespacesAndNewlines)
         let slug = trimmedName.lowercased().replacingOccurrences(of: " ", with: "-")
@@ -7706,7 +7765,7 @@ public final class AppModel: ObservableObject {
         switch hostPath(for: .botCreate) {
         case .host:
             return try await createBotOnHost(slug, persona: trimmedDescription,
-                                             driver: driver, model: model)
+                                             harness: harness, model: model)
         case .engine:
             do {
                 let created = try await client.createProfile(
@@ -7724,7 +7783,7 @@ public final class AppModel: ObservableObject {
                 guard Self.meansNoEngine(error.localizedDescription)
                         || Self.meansNotConnected(error) else { throw error }
                 return try await createBotOnHost(slug, persona: trimmedDescription,
-                                                 driver: driver, model: model)
+                                                 harness: harness, model: model)
             }
         case .unavailable:
             // `botCreate` is `.host`, so a host that cannot serve it has said why in the table's
@@ -7740,13 +7799,14 @@ public final class AppModel: ObservableObject {
     /// name, so no call site here composes a URL or a header. The row the app paints afterwards is
     /// the host's own roster row — one read in the same turn the sheet closes, so nothing the reader
     /// does can race it, and nothing is invented from the sheet's fields.
-    private func createBotOnHost(_ name: String, persona: String, driver: String?,
+    private func createBotOnHost(_ name: String, persona: String, harness: String?,
                                  model: String?) async throws -> String {
-        // Naming the driver explicitly is what the route asks for, and `??`'s autoclosure cannot
-        // carry an `await`, so the fallback is spelled out.
+        // Naming the harness explicitly is what the route asks for (`NewBot.harness`, with `driver`
+        // as its alias), and `??`'s autoclosure cannot carry an `await`, so the fallback is spelled
+        // out.
         let chosen: String?
-        if let driver, !driver.isEmpty {
-            chosen = driver
+        if let harness, !harness.isEmpty {
+            chosen = harness
         } else {
             chosen = await firstInstalledDriver()
         }
@@ -7760,7 +7820,7 @@ public final class AppModel: ObservableObject {
 
     /// The driver a fresh bot will run: the first one the host can actually execute.
     ///
-    /// Asked of the host (`GET /v1/harness/providers` lists `installed` per driver) rather than
+    /// Asked of the host (`GET /v1/providers` lists `installed` per driver) rather than
     /// assumed: naming a driver the host has not got is the 422 that used to greet a new bot. A host
     /// that cannot answer leaves it nil, and the daemon makes the same choice itself.
     private func firstInstalledDriver() async -> String? {

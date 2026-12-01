@@ -1559,6 +1559,36 @@ public struct ModelCatalog: Equatable, Sendable {
             : sentence
     }
 
+    /// The wire shape, decoded once so `/v1/models?bot=` and `/v1/providers/{driver}/models` cannot
+    /// disagree about it. Deliberately forgiving: `options` without `current` is a bot on the
+    /// driver's default, and an entry with a missing `label` falls back to its id — the sheet can
+    /// draw all three, and refusing the whole catalogue over one short field would hide the rest.
+    public static func decode(_ object: [String: Any]) -> ModelCatalog {
+        let options: [ModelOption] = (object["options"] as? [[String: Any]] ?? []).compactMap { entry in
+            guard let id = entry["id"] as? String, !id.isEmpty else { return nil }
+            return ModelOption(id: id,
+                               provider: entry["provider"] as? String ?? "",
+                               label: entry["label"] as? String ?? id)
+        }
+        let current: ModelOption? = (object["current"] as? [String: Any]).flatMap { entry in
+            guard let id = entry["id"] as? String, !id.isEmpty else { return nil }
+            return ModelOption(id: id,
+                               provider: entry["provider"] as? String ?? "",
+                               label: entry["label"] as? String ?? id)
+        }
+        return ModelCatalog(current: current,
+                            options: options,
+                            defaultID: object["default"] as? String,
+                            driver: object["driver"] as? String,
+                            note: object["note"] as? String,
+                            // A host that predates the field answered a real list, so silence is
+                            // read as "the driver's own answer" rather than as a caveat.
+                            authoritative: object["authoritative"] as? Bool ?? true,
+                            // The denominator the composer divides by; `nil` when the driver has
+                            // never stated a window for this model.
+                            contextWindow: (object["context_window"] as? Int).flatMap { $0 > 0 ? $0 : nil })
+    }
+
     /// `provider/model` → (`provider`, `model`), the host's own rule (`model_catalogue::split_model`):
     /// a bare name has no provider, and a name with more than one slash keeps everything after the
     /// first as the model.

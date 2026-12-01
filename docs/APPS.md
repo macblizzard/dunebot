@@ -741,11 +741,64 @@ Nothing moved out of Settings: every pane that existed before is one click away 
 ## Settings: the Providers table
 
 **Providers** is one table: a `STATUS · HARNESS · LOGIN · ACTIONS` header over a hairline, one row per
-harness with its credential path and, where the harness cannot take a login, the reason under it; the
-account over its mask in a column of its own; **Sign in** when the harness holds no login and
-**Replace** with a red **Remove** when it does; and the one-login-per-harness note in a footer below
-the last row. The pane insets its whole table by the settings window's own 20 pt, scrolls when the
-window is short, and rows are tall enough that no divider touches their text.
+harness — **OpenCode**, **OhMyPi** and **Codex** — with its version and transport under the name and,
+where the harness cannot take a login from an app, the reason under that; the harness's **true login
+state** in a column of its own; **Sign in** when there is no login, **Continue** and **Cancel** while
+one waits, and **Replace** with a red **Remove** when one exists; and the one-login-per-harness note
+in a footer below the last row. The pane insets its whole table by the settings window's own 20 pt,
+scrolls when the window is short, and rows are tall enough that no divider touches their text. The
+phone's **Settings → Providers** draws the same three rows and the same verbs.
+
+The LOGIN column is the state, not a mask: **Not signed in**, **Waiting for you** — with the URL or
+the one-time code and a **Copy** button beside it — or **Signed in as** the account the host named.
+While any row is waiting, both apps poll the host every two seconds, so approving the login in a
+browser flips the row to *Signed in as …* on its own; there is no refresh button and no sheet to
+reopen.
+
+## Choosing a harness, and signing each one in
+
+### The harness is the bot's choice
+
+Three harnesses, and which one a bot runs is a fact about the bot:
+
+* **Add bot** (Mac and phone) carries a **Harness** picker under the description: OpenCode, OhMyPi,
+  Codex. The list is the host's (`GET /v1/providers`), not a list the app keeps.
+* A bot's **settings** carry the same picker — the Mac's bot sheet and the phone's bot settings both
+  have a **Harness** section, and choosing one writes `PATCH /v1/bots/{bot}` with `harness`. The
+  conversation is kept; the **Model** sheet then lists that harness's own models, grouped by provider
+  as before, because it asks the host for the bot's catalogue (`GET /v1/models?bot=`), which is the
+  binding's answer.
+
+Two states are drawn plainly on each row, because they mean different things:
+
+* **not signed in — Sign in in Providers** — the harness is installed and **selectable**. A bot may
+  be given a harness that has never been signed in; the app says where to fix it rather than greying
+  the row out and leaving the owner to guess.
+* **not installed on this host** — the row is **disabled** with that reason, because a bot bound to a
+  CLI the host cannot run would fail every turn.
+
+### Signing in, one harness at a time
+
+A login belongs to the **host**, not to a bot: one login per harness serves every bot that runs it.
+**Sign in** (or **Replace**) on a Providers row opens one sheet, and the host's own `login.setup.kind`
+decides what it asks for:
+
+* **Codex — a ChatGPT sign-in.** **Start sign-in** asks the host, which answers a URL and a one-time
+  code. Both are shown with a **Copy** button; enter the code on that page and the sheet polls the
+  login's status until the host reports it ready, then flips to **Signed in as …** with no refresh.
+  Closing the sheet while it waits cancels the flow on the host.
+* **OpenCode and OhMyPi — a provider and a key.** The sheet lists the providers that driver knows
+  (one that already holds a key says *key stored*), takes another id by hand, and one **masked**
+  field for the key. **Save** writes `PUT /v1/providers/{id}/providers/{provider}`, which is
+  write-only: the field is emptied the moment it is sent, the key never appears in a log, a tooltip, an
+  error or a label, and the only thing that comes back is the host's mask, echoed once as
+  `provider · ••••abcd`.
+* **A harness with no app login** — a config-file harness — draws no form at all and says to
+  configure it with its own CLI on the host, instead of offering a field that would go nowhere.
+
+A refusal is the host's own sentence, verbatim: a wrong key, a provider the driver does not know, or
+a host too old for these routes (**update it, or run `duned auth set` on the host**). Nothing in
+either app can show a key, and nothing composes a mask of its own.
 
 ## Keyboard shortcuts
 
