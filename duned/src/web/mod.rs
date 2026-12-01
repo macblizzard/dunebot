@@ -1270,6 +1270,15 @@ fn composer_markup(
         }
     }
     let PageUsage { used, window, total, input, output } = *spent;
+    // **The pill says which model, not the word "model".** The owner picked a provider and a model
+    // and the composer kept reading `Model` — a caption where the answer belongs. The select is the
+    // control; its label is the current choice, and when the host states none the label names the
+    // driver instead of nothing.
+    let selected_label = selected
+        .as_ref()
+        .and_then(|id| options.iter().find(|(option, _)| option == id).map(|(_, label)| label.clone()))
+        .or_else(|| selected.clone())
+        .unwrap_or_else(|| catalogue.driver.clone());
     // `0/1M` before any turn, `14k/1M` after one: the gauge, not the conversation's lifetime sum.
     // `window` missing is not a zero — the count is printed alone, with no made-up denominator.
     let gauge = match window {
@@ -1289,7 +1298,7 @@ fn composer_markup(
             div class="session-line" {
                 form method="post" action={ "/app/bots/" (bot) "/model" } class="model-form" {
                     input type="hidden" name="_csrf" value=(session.csrf);
-                    label class="model-label" for="model-select" { "Model" }
+                    label class="model-label" for="model-select" data-model=(selected_label.clone()) { (selected_label) }
                     select id="model-select" name="model" disabled[busy] {
                         @for (id, label) in &options {
                             option value=(id) selected[selected.as_deref() == Some(id.as_str())] { (label) }

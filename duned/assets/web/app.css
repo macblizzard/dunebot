@@ -393,7 +393,18 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
   font-size: var(--text-roster-meta); color: var(--db-quiet);
 }
 .session-line .model-form { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 0 1 auto; }
-.session-line .model-label { color: var(--db-quiet); letter-spacing: 0.04em; text-transform: uppercase; font-size: var(--text-caption); }
+/* The pill names the model. It was an uppercase caption reading "MODEL" — a label where the answer
+   belongs — so it is drawn as the choice itself: the app's own model pill, with the select sitting
+   invisibly over it as the control. */
+.session-line .model-label {
+  color: var(--db-sand); font-size: var(--text-caption); font-weight: 600;
+  padding: 3px 9px; border: 1px solid var(--db-line); border-radius: var(--radius-pill);
+  background: var(--db-surface-raised); max-width: 22ch; overflow: hidden;
+  text-overflow: ellipsis; white-space: nowrap;
+}
+.session-line .model-form { position: relative; }
+.session-line .model-form #model-select { max-width: 22ch; }
+.session-line .model-form button[type="submit"] { font-size: var(--text-caption); }
 .session-line select {
   max-width: 46vw; min-width: 0;
   background: var(--db-surface); color: var(--db-cream);
