@@ -826,6 +826,10 @@ public final class AppModel: ObservableObject {
     /// Bumped whenever the selected bot changes. An in-flight `session.list` compares it before
     /// publishing, so a slow answer for the bot we left cannot overwrite the bot we are on.
     private var botEpoch = 0
+    /// The same rule for the composer's model pill: one counter per `loadModelLabel` call, and an
+    /// answer is published only by the newest one. Two bots means two catalogue reads in flight, and
+    /// the slower one arriving last used to print bot A's model on bot B's pill.
+    private var modelLabelEpoch = 0
 
     // MARK: Reactions
 
@@ -2516,6 +2520,10 @@ public final class AppModel: ObservableObject {
         resetForBotSwitch()
         // [B2 navigation] the bot list / restore picked this bot: a move the owner asked for.
         selectedBotID = resolved
+        // The pill is part of the pane, and the pane was just reset with it: re-read the model for
+        // the bot now selected. This used to be missing on this door alone, so switching bots left
+        // the previous bot's model printed until something else happened to refresh it.
+        await loadModelLabel()
         // Picking a bot is picking a different conversation: the room it is replacing must not come
         // back when the next launch restores the pane.
         activeRoom = nil
@@ -3005,6 +3013,11 @@ public final class AppModel: ObservableObject {
         // the switch even for the frame it takes to load the new one.
         reactionsTask?.cancel()
         reactions = [:]
+        // And so does the model on the pill. Every door that switches bots re-reads it
+        // (`loadModelLabel`) a moment later; until that answer lands the honest state is "none",
+        // not the model of the bot that was just left.
+        modelLabel = nil
+        modelProvider = nil
     }
 
     /// The host's own timestamp for the newest message it holds for a bot.
@@ -6455,49 +6468,59 @@ public final class AppModel: ObservableObject {
     /// and a pin nobody made is null. A failure at step 2 still leaves step 3, so the pill never
     /// disappears; only a host that names nothing at all and has no roster row leaves it unnamed,
     /// and the pill is a door even then.
+    ///
+    /// The answer belongs to the bot that was selected when the read started. Every read bumps
+    /// ``modelLabelEpoch``, and only the newest read — still on the still-selected bot — publishes:
+    /// switching bots fires a read each and the two answers arrive in whatever order the host
+    /// chooses, so without this a slow first read printed bot A's model on bot B's pill.
     private func loadModelLabel() async {
+        modelLabelEpoch &+= 1
+        let epoch = modelLabelEpoch
+        // The bot this read is for, captured before the first `await`: `selectedBotID` can move
+        // while a catalogue call is in flight.
+        let botID = selectedBotID
+        var answer: (label: String?, provider: String?)
         // `HostRoute.botEdit` is the capability either way: the engine's `model.options` and the
         // host's `GET /v1/models?bot=` answer the same question, and the table picks. A host bot
         // never reaches the socket.
-        guard selectedBotID != nil, !isEnginePath(.botEdit) else {
+        if botID == nil || isEnginePath(.botEdit) {
             // The engine's answer names the running model at the top level (`model` + `provider`),
             // scoped to the bot so an unscoped catalogue cannot answer for the gateway's default
             // profile instead. Silent on failure: no chip is honest, a wrong name is the bug this
             // replaced.
             do {
-                let current = try await client.modelCatalog(profile: selectedBotID).current
-                modelLabel = current?.label
+                let current = try await client.modelCatalog(profile: botID).current
                 // The provider travels with the model: the composer's chrome prints
                 // `provider/model`, and a label on its own cannot say which provider answers.
-                modelProvider = current?.provider
+                answer = (current?.label, current?.provider)
             } catch {
-                modelLabel = nil
-                modelProvider = nil
+                answer = (nil, nil)
             }
-            return
+        } else {
+            let pinned = (selectedBot?.model ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !pinned.isEmpty {
+                // A pin is the bot's own answer, and it is where a host bot's model lives. A name
+                // that already carries its provider (`opencode-go/deepseek-v4.1-flash`) is printed
+                // exactly as pinned: `SessionLine.model` leaves a slashed name alone rather than
+                // prefixing it.
+                answer = (selectedBot?.model, nil)
+            } else if let botID, let catalogue = try? await modelCatalog(for: botID),
+                      let settled = catalogue.settled {
+                answer = (settled.label, settled.provider.isEmpty ? nil : settled.provider)
+            } else {
+                // No pin and no catalogue: the driver the bot is bound to is still a true answer.
+                // The engine roster's `Bot` carries no harness field — a host-side bot's driver
+                // comes from the harness roster's own row, which is where `GET /v1/bots` puts it.
+                let boundDriver = harnessRoster.first { $0.id == botID }?.harness ?? ""
+                let driver = boundDriver.trimmingCharacters(in: .whitespacesAndNewlines)
+                answer = (driver.isEmpty ? nil : driver, nil)
+            }
         }
-        let pinned = (selectedBot?.model ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if !pinned.isEmpty {
-            // A pin is the bot's own answer, and it is where a host bot's model lives. A name that
-            // already carries its provider (`opencode-go/deepseek-v4.1-flash`) is printed exactly
-            // as pinned: `SessionLine.model` leaves a slashed name alone rather than prefixing it.
-            modelLabel = selectedBot?.model
-            modelProvider = nil
-            return
-        }
-        if let botID = selectedBotID, let catalogue = try? await modelCatalog(for: botID),
-           let settled = catalogue.settled {
-            modelLabel = settled.label
-            modelProvider = settled.provider.isEmpty ? nil : settled.provider
-            return
-        }
-        // No pin and no catalogue: the driver the bot is bound to is still a true answer. The engine
-        // roster's `Bot` carries no harness field — a host-side bot's driver comes from the harness
-        // roster's own row, which is where `GET /v1/bots` puts it.
-        let boundDriver = harnessRoster.first { $0.id == selectedBotID }?.harness ?? ""
-        let driver = boundDriver.trimmingCharacters(in: .whitespacesAndNewlines)
-        modelLabel = driver.isEmpty ? nil : driver
-        modelProvider = nil
+        // A newer read owns the pill now, or the owner has moved on to another bot: either way this
+        // answer is about a selection that is no longer on screen.
+        guard epoch == modelLabelEpoch, botID == selectedBotID else { return }
+        modelLabel = answer.label
+        modelProvider = answer.provider
     }
 
     // MARK: Unread
@@ -8104,6 +8127,10 @@ public final class AppModel: ObservableObject {
             transcript = []
             transcriptOwner = nil
             selectedSessionID = nil
+            // The pill named the bot that was just deleted; re-read it for the replacement.
+            modelLabel = nil
+            modelProvider = nil
+            await loadModelLabel()
         }
         await loadBots()
     }

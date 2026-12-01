@@ -279,8 +279,8 @@ class AttachmentsAndPersonaComeFromTheHost(unittest.TestCase):
         self.assertIn("model: row.model", describe)
         self.assertIn("return try await client.describeProfile(profile)", describe)
         label = block(MODEL, "private func loadModelLabel() async {", "// MARK: Unread")
-        self.assertIn("modelLabel = selectedBot?.model", label)
-        self.assertIn("let current = try await client.modelCatalog(profile: selectedBotID).current", label)
+        self.assertIn("answer = (selectedBot?.model, nil)", label)
+        self.assertIn("let current = try await client.modelCatalog(profile: botID).current", label)
 
 
 class NoSurfaceWaitsForTheEngine(unittest.TestCase):
@@ -350,7 +350,7 @@ class TheRelayPathStillWorksForEngineBots(unittest.TestCase):
         self.assertIn("let receipt = try await client.attach(session: sid, name: attachment.name,", MODEL)
         self.assertIn("let loaded = try await client.listSessions(limit: 50, profile: bot, includeHidden: true)", MODEL)
         self.assertIn("try? await client.interrupt(session: sid)", MODEL)
-        self.assertIn("let current = try await client.modelCatalog(profile: selectedBotID).current", MODEL)
+        self.assertIn("let current = try await client.modelCatalog(profile: botID).current", MODEL)
 
     def test_one_route_switch_decides_and_the_default_is_the_old_path(self):
         self.assertIn("public func turnRoute(for bot: BotID) -> BotTurnRoute { turnRoutes[bot] ?? .relay }", MODEL)

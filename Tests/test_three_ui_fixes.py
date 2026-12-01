@@ -219,8 +219,8 @@ class TheComposerNamesTheModelAndItsContext(unittest.TestCase):
 
     def test_the_provider_travels_with_the_model(self) -> None:
         self.assertIn("public private(set) var modelProvider: String?", self.MODEL)
-        self.assertIn("modelProvider = current?.provider", self.MODEL)
-        self.assertIn("modelProvider = nil", self.MODEL)
+        self.assertIn("answer = (current?.label, current?.provider)", self.MODEL)
+        self.assertIn("modelProvider = answer.provider", self.MODEL)
 
     def test_the_phone_keeps_no_second_formatter(self) -> None:
         self.assertNotIn("MobileTokens.short(used)", self.PHONE)

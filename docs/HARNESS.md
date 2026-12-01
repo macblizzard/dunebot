@@ -222,7 +222,10 @@ starts the Codex App Server and translates ACP to it over stdio. The entry's `pr
 `codex` — `codex --version` is the install question, because an adapter with no CLI behind it is
 useless — and `spawn_argv()` answers `codex-acp` with no arguments. Both are installed together from
 the pinned npm packages in `deploy/docker/Dockerfile.full`; on a host where the adapter is missing, a
-turn is refused in one sentence naming the install rather than spawning nothing.
+turn is refused in one sentence naming the install rather than spawning nothing. `codex-acp` is also
+strict about the handshake: the client must send `notifications/initialized` after a successful
+`initialize` (opencode and omp tolerate its absence) and `session/new`'s `systemPrompt.content` must
+be an array of content blocks, or the turn fails with `Invalid params (-32602)`.
 
 **Where each CLI keeps its own state**, inside a bot's harness directory (which is its `HOME`):
 

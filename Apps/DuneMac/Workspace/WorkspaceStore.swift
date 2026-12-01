@@ -417,8 +417,13 @@ final class WorkspaceStore: ObservableObject {
             // `settled`, not `current`: the header chip names the model that will answer, and a
             // bot with no pin is on its driver's default — `current` is null there, which left the
             // chip blank on exactly the host this reads.
-            openModelLabel = try await model.modelCatalog(for: id).settled?.label
+            let label = try await model.modelCatalog(for: id).settled?.label
+            // The chip is the *open* bot's, and the owner can move while the catalogue is in
+            // flight: an answer for the bot we left must not overwrite the one we are on.
+            guard model.selectedBotID == id else { return }
+            openModelLabel = label
         } catch {
+            guard model.selectedBotID == id else { return }
             openModelLabel = nil
         }
     }

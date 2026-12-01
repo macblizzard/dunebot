@@ -703,6 +703,13 @@ impl AcpClient {
             let value = self.call("initialize", params, timeout).await?;
             let parsed: InitializeResult = serde_json::from_value(value)
                 .map_err(|e| AcpError::Protocol(format!("initialize result: {e}")))?;
+            // ACP § initialize ends the handshake with the client's `notifications/initialized`.
+            // It is a notification (no id, no reply) and the LSP-style frame carries no params.
+            // `codex-acp` refuses `session/new` until it has seen it — opencode and omp tolerate
+            // its absence, which is why the omission went unnoticed — so it is sent here, after a
+            // successful result and never after a failed one: a refused `initialize` has no
+            // handshake to confirm.
+            self.send(json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))?;
             Ok(parsed)
         }
     }
@@ -721,7 +728,14 @@ impl AcpClient {
             "mcpServers": mcp_servers,
         });
         if let Some(prompt) = system_prompt.filter(|p| !p.trim().is_empty()) {
-            params["systemPrompt"] = json!({"mode": "append", "content": prompt});
+            // ACP's `session/new` `systemPrompt` is `{mode, content}` where `content` is a
+            // **content-block array**, not a bare string: codex-acp validates it with a schema and
+            // answers a string with `Invalid params (-32602)`. `mode` is `append` because that is
+            // the only mode the adapter accepts today (its own error for `replace` says so).
+            params["systemPrompt"] = json!({
+                "mode": "append",
+                "content": [{"type": "text", "text": prompt}],
+            });
         }
         let value = self.call("session/new", params, timeout).await?;
         value
@@ -1286,8 +1300,94 @@ mod tests {
         agent.await.unwrap();
         let frames = seen.lock().unwrap();
         assert!(frames[0]["params"].get("systemPrompt").is_none());
-        assert_eq!(frames[1]["params"]["systemPrompt"]["content"], "be terse");
+        // ACP's systemPrompt content is a content-block array (a bare string is `Invalid params`
+        // to codex-acp), append mode, one text block carrying the persona.
+        assert_eq!(frames[1]["params"]["systemPrompt"]["mode"], "append");
+        assert_eq!(
+            frames[1]["params"]["systemPrompt"]["content"],
+            json!([{"type": "text", "text": "be terse"}])
+        );
         assert_eq!(frames[1]["params"]["cwd"], "/tmp");
+    }
+
+    /// The handshake is `initialize`, a reply, then the client's `notifications/initialized`.
+    /// `codex-acp` refuses `session/new` until it has seen that notification, and a client that
+    /// never sends it fails every Codex turn.
+    #[tokio::test]
+    async fn initialize_confirms_the_handshake_exactly_once_after_a_result() {
+        let (client_side, agent_side) = tokio::io::duplex(64 * 1024);
+        let (cr, cw) = tokio::io::split(client_side);
+        let client = Arc::new(AcpClient::from_parts(cw, cr));
+        let (ar, mut aw) = tokio::io::split(agent_side);
+        let mut lines = BufReader::new(ar).lines();
+
+        let call = {
+            let client = Arc::clone(&client);
+            tokio::spawn(async move { client.initialize(Duration::from_secs(5)).await })
+        };
+        let request: Value =
+            serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+        assert_eq!(request["method"], "initialize");
+        let reply = json!({
+            "jsonrpc": "2.0", "id": request["id"],
+            "result": {"protocolVersion": PROTOCOL_VERSION, "agentCapabilities": {}}
+        });
+        aw.write_all(format!("{reply}\n").as_bytes()).await.unwrap();
+        aw.flush().await.unwrap();
+
+        call.await.unwrap().expect("a successful initialize");
+
+        let note: Value = serde_json::from_str(
+            &tokio::time::timeout(Duration::from_secs(5), lines.next_line())
+                .await
+                .expect("the confirmation frame")
+                .unwrap()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(note["method"], "notifications/initialized", "{note}");
+        assert!(note.get("id").is_none(), "a notification carries no id: {note}");
+        assert!(note.get("params").is_none(), "the LSP-style frame has no params: {note}");
+        // Exactly once: no second copy behind it.
+        assert!(
+            tokio::time::timeout(Duration::from_millis(300), lines.next_line())
+                .await
+                .is_err(),
+            "initialize confirmed the handshake more than once"
+        );
+    }
+
+    /// A refused `initialize` is not a handshake: confirming it would tell the agent a connection
+    /// exists that it just rejected.
+    #[tokio::test]
+    async fn initialize_does_not_confirm_a_failed_handshake() {
+        let (client_side, agent_side) = tokio::io::duplex(64 * 1024);
+        let (cr, cw) = tokio::io::split(client_side);
+        let client = Arc::new(AcpClient::from_parts(cw, cr));
+        let (ar, mut aw) = tokio::io::split(agent_side);
+        let mut lines = BufReader::new(ar).lines();
+
+        let call = {
+            let client = Arc::clone(&client);
+            tokio::spawn(async move { client.initialize(Duration::from_secs(5)).await })
+        };
+        let request: Value =
+            serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+        let reply = json!({
+            "jsonrpc": "2.0", "id": request["id"],
+            "error": {"code": -32600, "message": "Invalid request"}
+        });
+        aw.write_all(format!("{reply}\n").as_bytes()).await.unwrap();
+        aw.flush().await.unwrap();
+
+        let result = call.await.unwrap();
+        assert!(matches!(result, Err(AcpError::Rpc { .. })), "got {result:?}");
+        assert!(
+            tokio::time::timeout(Duration::from_millis(300), lines.next_line())
+                .await
+                .is_err(),
+            "a failed initialize must not send notifications/initialized"
+        );
     }
 
     /// A steer is a *second* `session/prompt` written while one is already in flight, and it must not

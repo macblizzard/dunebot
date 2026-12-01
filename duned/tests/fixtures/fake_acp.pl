@@ -511,7 +511,7 @@ sub handle_prompt {
 }
 
 sub main {
-    my $state = { session => undef, mcp => undef, news => 0, prompts => 0, answered => {} };
+    my $state = { session => undef, mcp => undef, news => 0, prompts => 0, answered => {}, initialized => 0 };
     note_spawn();
     logf('ready');
     while (1) {
@@ -551,6 +551,31 @@ sub main {
             });
         } elsif ($method eq 'session/new') {
             my $params = $message->{params} || {};
+            # `codex-acp` refuses this until the client has confirmed the handshake, and it validates
+            # `systemPrompt` with a schema: a bare string content is `Invalid params (-32602)`. Both
+            # refusals are real (probed against codex-acp 2.x), so a client that regresses either one
+            # fails here rather than on the owner's screen.
+            if (!$state->{initialized}) {
+                send_frame({
+                    jsonrpc => '2.0',
+                    id      => $message_id,
+                    error   => { code => -32002, message => "ACP connection must be initialized before 'session/new'" },
+                });
+                next;
+            }
+            my $system_prompt = $params->{systemPrompt};
+            if (defined $system_prompt) {
+                my $content = ref $system_prompt eq 'HASH' ? $system_prompt->{content} : undef;
+                my $mode = ref $system_prompt eq 'HASH' ? ($system_prompt->{mode} // '') : '';
+                if (ref $content ne 'ARRAY' || $mode ne 'append') {
+                    send_frame({
+                        jsonrpc => '2.0',
+                        id      => $message_id,
+                        error   => { code => -32602, message => 'Invalid params: systemPrompt requires append mode and an array of content blocks' },
+                    });
+                    next;
+                }
+            }
             $state->{news}++;
             $state->{mcp} = $params->{mcpServers} || [];
             $state->{cwd} = $params->{cwd};
@@ -567,6 +592,10 @@ sub main {
             handle_prompt($message_id, $message->{params} || {}, $state);
         } elsif ($method eq 'session/cancel') {
             logf('cancel requested');
+        } elsif ($method eq 'notifications/initialized') {
+            # The handshake confirmation. No reply: it is a notification.
+            $state->{initialized} = 1;
+            logf('initialized');
         } else {
             send_frame({
                 jsonrpc => '2.0',

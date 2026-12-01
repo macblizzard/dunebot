@@ -1390,6 +1390,17 @@ pub struct KeyBody {
 mod tests {
     use super::*;
 
+    /// A login flow lives in one process-global map keyed by driver, because the daemon serves one
+    /// home and a driver has at most one flow in flight. Two tests here start an `opencode` flow in
+    /// two different scratch homes, so whichever starts second replaces the first and the other's
+    /// `status`/`cancel` answers `unknown_login` — a property of running many homes in one test
+    /// binary, not of the host. They take this lock so the pair cannot interleave.
+    static LOGIN_FLOW_GUARD: Mutex<()> = Mutex::new(());
+
+    fn flow_guard() -> std::sync::MutexGuard<'static, ()> {
+        LOGIN_FLOW_GUARD.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
     fn scratch(tag: &str) -> PathBuf {
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -1525,6 +1536,7 @@ mod tests {
 
     #[test]
     fn a_picker_login_is_pending_until_a_key_is_written() {
+        let _flow = flow_guard();
         let dir = scratch("picker-login");
         let started = start(&dir, "opencode", None).expect("start");
         assert!(!started.login_id.is_empty());
@@ -1545,6 +1557,7 @@ mod tests {
 
     #[test]
     fn an_unknown_login_id_is_a_404_for_that_driver() {
+        let _flow = flow_guard();
         let dir = scratch("unknown-login");
         let started = start(&dir, "opencode", None).expect("start");
         let wrong = status(&dir, "opencode", "lgn_deadbeef", None).expect_err("unknown id");
