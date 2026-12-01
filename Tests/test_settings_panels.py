@@ -7,6 +7,14 @@ inside a `List` row grows to fill whatever the row is given, so "What a new bot 
 empty box the height of the window with Save pushed off the bottom — and the pane said the same
 thing twice, under a section header "New bots start from" and again as its own title.
 
+The first fix put a fixed height on the editor and the box still filled the pane (second screenshot,
+2026-12-01). A fixed height bounds the editor; it does not bound the *pane*, and the pane is the
+content of a `Section` in a `List`, whose row is proposed the rest of the panel's height. A `VStack`
+containing a `TextEditor` — an `NSScrollView` with no intrinsic height — accepts that proposal, so
+the rounded box drawn around the editor grew with the row while the text view inside it stayed eight
+lines. The pane now pins its own vertical size (`.fixedSize(horizontal: false, vertical: true)`), so
+the row has nothing left to hand it. Both halves are guarded below.
+
 **2. Providers — a ragged right column.** Every driver drew its own `HStack`, so the name, the
 `installed` pill, the mask and the buttons each started wherever that row's own text ended, and a
 login the CLI wrote read `opencode-go ••••qsYb opencode-go` — the id printed beside itself.
@@ -79,6 +87,27 @@ class TheInstructionsBoxIsAnEditorNotAPage(unittest.TestCase):
         editor = block(PANES_CODE, "TextEditor(text: $text)", ".overlay(alignment: .topLeading)")
         self.assertIn(".scrollContentBackground(.hidden)", editor)
         self.assertIn(".padding(8)", editor)
+
+    def test_the_frame_is_on_the_editor_not_on_the_box_around_it(self) -> None:
+        # A frame on the padded, rounded wrapper would leave the editor itself flexible, and a
+        # flexible AppKit scroll view is exactly what the row grew.
+        editor = block(PANES_CODE, "TextEditor(text: $text)", ".padding(8)")
+        self.assertIn(".frame(height: Self.editorHeight)", editor,
+                      "the height must be applied to the TextEditor, before the padding")
+
+    def test_the_pane_pins_its_own_vertical_size(self) -> None:
+        # The half a fixed editor height cannot do: the pane is the row's content, so it must
+        # report an ideal height instead of accepting the row's proposal.
+        body = block(PANES_CODE, "public var body: some View {", "private func commit")
+        self.assertTrue(body, "the pane's body is gone")
+        self.assertIn(".fixedSize(horizontal: false, vertical: true)", body,
+                      "the pane no longer pins its own height")
+
+    def test_no_stack_in_the_pane_asks_for_the_whole_height(self) -> None:
+        # `.frame(maxHeight: .infinity)` on the pane or a stack above it is what handed the box the
+        # rest of the panel in the first place.
+        self.assertNotIn("maxHeight", PANES_CODE,
+                         "the instructions pane must not ask for the whole pane's height")
 
     def test_one_heading_names_the_pane(self) -> None:
         # The list header is the heading; the pane is built without its own.

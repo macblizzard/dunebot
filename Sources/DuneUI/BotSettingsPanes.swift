@@ -18,12 +18,15 @@ public struct DefaultSoulPane: View {
     @State private var status: String?
     @State private var working = false
 
-    /// The editor's height: about eight lines at the body size.
+    /// The editor's height: six to eight lines at the body size.
     ///
-    /// **Fixed**, not a minimum. A `TextEditor` given a minimum height grows to fill whatever the
-    /// row is handed, so in the Mac's Bots pane the box took the rest of the panel and pushed Save
-    /// and the status line off the bottom (reported with a screenshot, 2026-12-01). Eight lines is
-    /// enough to read the instructions; the editor scrolls inside itself past that.
+    /// **Fixed**, not a minimum. A `TextEditor` given a minimum height grows to fill whatever it is
+    /// handed, so in the Mac's Bots pane the box took the rest of the panel (reported with a
+    /// screenshot, 2026-12-01). Eight lines is enough to read the instructions; the editor scrolls
+    /// inside itself past that.
+    ///
+    /// A fixed height on the `TextEditor` is only half of it — see the comment on the pane's own
+    /// `.fixedSize` below, which is what stops the row growing the box around it.
     private static let editorHeight: CGFloat = 148
 
     /// - Parameters:
@@ -122,6 +125,16 @@ public struct DefaultSoulPane: View {
             }
         }
         .padding(.vertical, 4)
+        // The pane's own vertical size, not the row's.
+        //
+        // This is the half a fixed editor height cannot do. In the Mac's Bots list this pane is the
+        // content of a `Section` inside a `List`, and a `List` row is proposed the rest of the
+        // panel's height; a `VStack` with a `TextEditor` in it accepts that proposal, so the
+        // rounded box drawn around the editor grew with the row even though the editor itself was
+        // 148 pt tall. `fixedSize(vertical:)` makes the pane report its ideal height, so the row
+        // has nothing left to hand it and Save / Reset / the count sit under the box they belong
+        // to.
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     private func commit(reset: Bool) async {

@@ -11,11 +11,23 @@ from the repository's history and the published release pages.
 
 - **Settings → Bots: the default-instructions box is an editor, not a page.** The pane drew
   `TextEditor` with a minimum height inside a `List` row, so it grew to fill whatever the row was
-  given and took the rest of the panel, pushing **Save** and its status line off the bottom. It is
-  now a fixed eight-line box that scrolls inside itself, under **one** heading: the list's section
-  header says *What a new bot starts from* and the pane no longer repeats it as its own title (the
-  phone keeps the title, because its section has no header to borrow). The bot rows above keep their
-  **Pinned** checkbox and **Settings** button.
+  given and took the rest of the panel, pushing **Save** and its status line off the bottom. A fixed
+  height on the editor alone did not hold (second screenshot, 2026-12-01): the row is proposed the
+  rest of the panel, and the pane — a `VStack` with a `TextEditor` in it — accepted that proposal, so
+  the box grew while the text view inside it stayed put. The editor is now a fixed eight-line box
+  that scrolls inside itself **and** the pane pins its own vertical size, under **one** heading: the
+  list's section header says *What a new bot starts from* and the pane no longer repeats it as its
+  own title (the phone keeps the title, because its section has no header to borrow). The bot rows
+  above keep their **Pinned** checkbox and **Settings** button.
+- **The Mac's Skills sheet is two sections, like the phone's.** Bots → *Skills* listed the persona
+  and its documents under a title that said *Skills*, dropped `memory` whenever the bot had not
+  written it yet, and said nothing about the folders the harness was loading. It is titled
+  **Instructions and Skills** now: **Instructions** first — persona, `soul` and `memory` with their
+  character counts, an empty document saying it is not written yet, a row opening the shared editor
+  — then **Skills** from `GET /v1/bots/{bot}/skills`, name and the one line its `SKILL.md` says
+  about itself, with *"has no skills in its harness folder yet"* when the host lists none. The
+  filter, refresh and **Done** stay, and a filter never drops one of the three documents a bot always
+  reads.
 - **Settings → Providers: one grid, one mask, the provider id once.** Every driver drew its own
   `HStack`, so the name, the `installed` pill, the mask and the buttons each started wherever that
   row's own text ended — a ragged right column. The pane is now four columns on one set of stops: a

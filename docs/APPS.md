@@ -176,6 +176,12 @@ the row.
 `memory` listed even before it has been written — and **Skills** — the folders the bot's harness
 loads, from `/v1/bots/{bot}/skills`, name and one line each.
 
+**The Mac's sheet has the same two sections.** Bots → *Skills* is titled *Instructions and Skills*
+for a bot the host serves: **Instructions** first (persona, `soul`, `memory`, a filter cannot drop
+one of the three), then **Skills** from `/v1/bots/{bot}/skills`, with *"has no skills in its harness
+folder yet"* when the host lists none. A row in the first section opens the shared editor; a row in
+the second is read-only, because a skill is a folder the harness loads.
+
 ### Several hosts
 
 Each saved host keeps its own credential, its own last-opened bot and its own conversation cache,
