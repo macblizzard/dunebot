@@ -102,6 +102,12 @@ struct RootView: View {
                     // time, and a fresh subtree is the one guarantee that none of them kept the
                     // old palette.
                     .id(themeID)
+                    // The update is a row above the list, not only a sheet: dismissing the card does
+                    // not un-tell the fact, and this is drawn from `available` — recomputed by every
+                    // check, so a relaunch derives it again instead of remembering it.
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        UpdateBanner(updates: app.updates)
+                    }
             }
         }
             .tint(Tokens.accent)
@@ -150,6 +156,11 @@ struct RootView: View {
             }
             // The card is advisory and sits over the app; nothing below it is disabled or hidden.
             .updatePrompt(app.updates)
+            // The schedule, alongside the launch and foreground checks: this view opens, the launch
+            // check has just asked, and from here the loop asks again every six hours while the
+            // phone is on screen. One left open on a charger learns about a build published that
+            // morning.
+            .task { await app.updates.runScheduledChecks() }
             // Warm every bot's conversation behind the list, so opening one paints instead of
             // waiting. Runs on the shell's own task — after the launch gate, never during the
             // splash — and again when the socket comes back, which is the moment a cold start's

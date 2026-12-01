@@ -52,7 +52,9 @@ class ThePhoneStillHeadsItsRooms(unittest.TestCase):
     def test_the_heading_scrolls_with_the_rows_like_every_other(self) -> None:
         body = member(IOS_LIST.read_text(encoding="utf-8"), "private var roomsSection: some View")
         self.assertIn("scrollingHeading { listHeading(BotGrouping.roomsName.uppercased()) }", body)
-        self.assertIn("ForEach(model.rooms)", body)
+        # The rows are the filtered ones (`AppSearch.rooms`), so a search narrows the group chats
+        # instead of hiding them — the heading still heads what it draws.
+        self.assertIn("ForEach(matchingRooms)", body)
 
 
 class TheMacHeadsThemToo(unittest.TestCase):

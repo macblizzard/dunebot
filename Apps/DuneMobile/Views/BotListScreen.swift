@@ -111,12 +111,26 @@ struct BotListScreen: View {
 
     private var filtered: [Bot] {
         // Pinned first, then by last message; hidden bots are excluded by the model's ordering.
-        let ordered = model.orderedBots
-        guard !trimmedQuery.isEmpty else { return ordered }
-        return ordered.filter { bot in
-            bot.displayName.localizedCaseInsensitiveContains(trimmedQuery)
-                || bot.id.localizedCaseInsensitiveContains(trimmedQuery)
-        }
+        // The rule is `AppSearch`'s — name, id and the last line drawn on the row — so the phone and
+        // the Mac answer the same keystrokes with the same bots.
+        AppSearch.bots(model.orderedBots, query: trimmedQuery) { model.botPreviews[$0.id] }
+    }
+
+    /// The group chats the query matches. They are conversations, so the same field filters them by
+    /// name and by their last line instead of hiding them.
+    private var matchingRooms: [RoomSummary] {
+        AppSearch.rooms(model.rooms, query: trimmedQuery)
+    }
+
+    /// Nothing at all answered the phrase: no bot row, no room, and nothing from the host's
+    /// transcript search. This is the one case that may say "nothing matches" — a phrase still on
+    /// its way to the host says nothing, and a phrase that found only messages is not empty.
+    private var isFilteredEmpty: Bool {
+        !trimmedQuery.isEmpty
+            && filtered.isEmpty
+            && matchingRooms.isEmpty
+            && model.searchPage.hits.isEmpty
+            && !model.searchRunning
     }
 
     /// The bell's list: the model's own unread state, the roster's names, the preview cache's lines
@@ -166,8 +180,14 @@ struct BotListScreen: View {
                 // Findings first: a phrase is the thing being looked for. The bot rows follow, so a
                 // name search still works exactly as it did.
                 findingsSection
-                Section {
-                    ForEach(filtered) { bot in row(for: bot) }
+                if isFilteredEmpty {
+                    // No bot, no room and no finding answered it: say so, once, with the phrase
+                    // quoted — the same sentence the Mac's panel prints.
+                    emptySection
+                } else if !filtered.isEmpty {
+                    Section {
+                        ForEach(filtered) { bot in row(for: bot) }
+                    }
                 }
             } else {
                 chatsSection
@@ -645,10 +665,10 @@ struct BotListScreen: View {
     /// what the type checker will accept in one expression.
     @ViewBuilder
     private var roomsSection: some View {
-        if !model.rooms.isEmpty {
+        if !matchingRooms.isEmpty {
             Section {
                 scrollingHeading { listHeading(BotGrouping.roomsName.uppercased()) }
-                ForEach(model.rooms) { room in
+                ForEach(matchingRooms) { room in
                     roomRow(room)
                 }
             }
@@ -1022,8 +1042,8 @@ struct BotListScreen: View {
             Group {
                 if !trimmedQuery.isEmpty {
                     messageBlock(icon: "magnifyingglass",
-                                 title: "No matches",
-                                 body: "No bot on this host matches “\(trimmedQuery)”.")
+                                 title: AppSearch.emptyState(query: trimmedQuery) ?? "No matches",
+                                 body: AppSearch.emptyStateDetail(query: trimmedQuery) ?? "")
                 } else if !app.isPaired {
                     unpairedState
                 } else if model.botsError == nil && !model.rosterAnswered {

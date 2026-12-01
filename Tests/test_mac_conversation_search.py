@@ -29,6 +29,7 @@ PANEL = (MAC / "Workspace" / "MacBotPanel.swift").read_text(encoding="utf-8")
 SIDEBAR = (MAC / "Sidebar" / "BotSidebarView.swift").read_text(encoding="utf-8")
 LIST = (MAC / "Sidebar" / "SidebarBotList.swift").read_text(encoding="utf-8")
 PROBE = (MAC / "Support" / "ScrollViewportProbe.swift").read_text(encoding="utf-8")
+APP_SEARCH = (ROOT / "Sources" / "DuneAppKit" / "AppSearch.swift").read_text(encoding="utf-8")
 IOS_SCREEN = (ROOT / "Apps" / "DuneMobile" / "Views" / "ConversationScreen.swift").read_text(encoding="utf-8")
 MATCHER = (ROOT / "Sources" / "DuneKit" / "ConversationSearch.swift").read_text(encoding="utf-8")
 STATE = (ROOT / "Sources" / "DuneKit" / "TranscriptSearchState.swift").read_text(encoding="utf-8")
@@ -70,10 +71,12 @@ class TheBarIsOverTheTranscript(unittest.TestCase):
 
     def test_the_sidebar_empty_state_no_longer_claims_it_searched_bots_only(self) -> None:
         # It used to say "Bots only — ⌘F searches the open conversation". The field now sends the
-        # phrase to the host, so the empty state has to describe both halves of the answer.
+        # phrase to the host, so the empty state has to describe both halves of the answer — and it
+        # is the *shared* sentence, so the phone prints exactly the same words.
         self.assertNotIn("Bots only", LIST)
-        self.assertIn('Text("No matches for “\\(trimmedQuery)”")', LIST)
-        self.assertIn("Searched every bot's conversation and the bot names.", LIST)
+        self.assertIn("AppSearch.emptyState(query: trimmedQuery)", LIST)
+        self.assertIn("AppSearch.emptyStateDetail(query: trimmedQuery)", LIST)
+        self.assertIn("Nothing matches \u201c\\(needle)\u201d", APP_SEARCH)
 
 
 class ItUsesTheOneMatcher(unittest.TestCase):

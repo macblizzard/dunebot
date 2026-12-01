@@ -429,15 +429,21 @@ struct BotSidebarView: View {
     }
 
     /// The bots the query matches, in the order the list draws them: visible first, then the hidden
-    /// ones when the panel is showing them.
+    /// ones when the panel is showing them. The rule is `AppSearch`'s — name, id and last message —
+    /// so the keyboard's walk and the rows the list draws are the same set.
     private var matchingBotIDs: [String] {
         guard isSearching else { return [] }
         var ids = model.orderedBots
-            .filter { SidebarSearch.matches($0, query: searchQuery) }
+            .filter { SidebarSearch.matches($0, query: searchQuery,
+                                            lastMessage: model.botPreviews[$0.id]) }
             .map(\.id)
         if showsHiddenBots {
             ids += model.bots
-                .filter { model.isHidden(botID: $0.id) && SidebarSearch.matches($0, query: searchQuery) }
+                .filter {
+                    model.isHidden(botID: $0.id)
+                        && SidebarSearch.matches($0, query: searchQuery,
+                                                 lastMessage: model.botPreviews[$0.id])
+                }
                 .map(\.id)
         }
         return ids

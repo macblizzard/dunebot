@@ -1,0 +1,9 @@
+{
+  "version": "0.1.715",
+  "build": 716,
+  "size": 22473605,
+  "sha256": "25fa9e135c549bbc862eeb72596fb713511d9f7c6ec0f7bf15500e68b5de6e05",
+  "url": "https://github.com/macblizzard/dunebot-releases/releases/download/v0.1.715/Dunebot-macOS-0.1.715.dmg",
+  "publishedAt": "2026-12-01T07:50:00Z",
+  "notes": "The model picker lists the driver's real models; a model id can be typed."
+}

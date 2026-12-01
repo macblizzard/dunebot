@@ -142,7 +142,9 @@ class TheMacPanelSearchesEveryConversation(unittest.TestCase):
 
     def test_nothing_at_all_names_the_phrase_once(self) -> None:
         self.assertIn("case .noMatches:", MAC_LIST)
-        self.assertIn("No matches for “\\(trimmedQuery)”", MAC_LIST)
+        # The sentence is the shared one (`AppSearch.emptyState`), so the phone prints the same
+        # words for the same answer rather than a second phrasing that drifts.
+        self.assertIn("AppSearch.emptyState(query: trimmedQuery)", MAC_LIST)
 
     def test_the_snippet_is_emphasised_by_range_not_markup(self) -> None:
         self.assertIn("private func emphasising(_ hit: BotSearchHit) -> AttributedString", MAC_LIST)

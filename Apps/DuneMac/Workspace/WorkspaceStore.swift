@@ -229,12 +229,37 @@ final class WorkspaceStore: ObservableObject {
         if version == nil { isInstallingUpdate = false }
     }
 
-    /// The floor bar's press: the *user-initiated* check, which is the same closure the menu bar,
-    /// the palette and Settings → About run — so Sparkle draws its own download-and-install UI and
-    /// nothing is installed without this press. The latch is set first so a double press cannot
-    /// start a second check.
+    /// The offer the app's own checker found — the same `UpdateChecker` the phone runs, reading the
+    /// same public feed. This is the reporter now, not Sparkle: Sparkle's appcast is a Pages document
+    /// on a host that no longer exists, so a silent Sparkle is not evidence of being current.
+    @Published private(set) var availableUpdate: AvailableUpdate?
+
+    /// What the glyph's press opens: the feed's own download URL, taken exactly as published.
+    @Published private(set) var updateDownloadURL: URL?
+
+    /// Adopt one answer from the shared checker. One call, so the glyph's word and the link behind
+    /// it can never describe two different builds.
+    func adoptUpdate(_ update: AvailableUpdate?) {
+        availableUpdate = update
+        updateDownloadURL = update?.url
+        offerUpdate(update?.version)
+    }
+
+    /// The floor bar's press: open the artifact the check just found.
+    ///
+    /// A Mac that was sideloaded has no installer of its own, so "download" is the honest verb: the
+    /// feed's URL opens in the browser and the disk image is mounted from there. Sparkle is still
+    /// asked when the app has no link of its own — it is the only in-place installer — but it is no
+    /// longer the thing that decides whether an update exists.
     func installAvailableUpdate() {
-        guard updateAvailable != nil, !isInstallingUpdate, let check = checkForUpdates else { return }
+        guard updateAvailable != nil, !isInstallingUpdate else { return }
+        if let url = updateDownloadURL {
+            // No latch: opening a URL is instant and idempotent, and a spinner that has nothing to
+            // wait for is a spinner that lies. The glyph stays until a check stops naming a build.
+            NSWorkspace.shared.open(url)
+            return
+        }
+        guard let check = checkForUpdates else { return }
         isInstallingUpdate = true
         check()
     }

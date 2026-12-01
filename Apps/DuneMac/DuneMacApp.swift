@@ -27,6 +27,12 @@ struct DuneMacApp: App {
     /// see another while it is being initialized.
     @StateObject private var store: WorkspaceStore
 
+    /// The app's own update checker — the same `UpdateChecker` the phone runs, against the same
+    /// public feed. It is the reporter: Sparkle's appcast lives on a GitHub Pages host that does not
+    /// exist (the downloads site was never published), and a check that cannot reach its feed is
+    /// silent, which is indistinguishable from being current.
+    @StateObject private var updates: UpdateChecker
+
     #if canImport(Sparkle)
     /// The standard user driver's delegate *and* the updater's: the launch check reports what it
     /// found here instead of opening a window, and the bot panel's floor bar draws it.
@@ -55,6 +61,7 @@ struct DuneMacApp: App {
         NSWindow.allowsAutomaticWindowTabbing = false
 
         let store = UITestFixture.storeForLaunch()
+        _updates = StateObject(wrappedValue: UpdateChecker())
         #if canImport(Sparkle)
         // Before the controller exists, so the launch check's first answer has somewhere to land:
         // Sparkle calls this on the main thread, and the store is the panel's one source for
@@ -78,6 +85,17 @@ struct DuneMacApp: App {
         #else
         return {}
         #endif
+    }
+
+    /// The manual check the menu bar, the palette and Settings → About actually run.
+    ///
+    /// The app's own checker, not Sparkle's: the answer has to be the same answer the panel's glyph
+    /// and the banner are drawn from, or "Check for Updates" and the badge can disagree about
+    /// whether a build exists — which is exactly the shape of the report this replaces. Sparkle's
+    /// controller is kept for the one thing only it can do (install in place), and it is asked only
+    /// when the feed names nothing to download.
+    private var checkForUpdatesNow: () -> Void {
+        { Task { await self.updates.check(manual: true) } }
     }
 
     /// Subsystem for the one thing about updates that has to be observable from outside the app.
@@ -120,6 +138,10 @@ struct DuneMacApp: App {
                 BootScreen()
             } content: {
                 WorkspaceRoot(store: store)
+                    // The shared checker's answer is what the panel's glyph says and what its press
+                    // opens. A modifier rather than an `onChange` in the scene: this is a real view,
+                    // so it re-evaluates the moment the checker publishes.
+                    .modifier(UpdateBadgeBridge(updates: updates, store: store))
             }
                 // The shell lays out exactly this much chrome around the conversation: the bot
                 // panel at its floor, the divider strip and its hairline, and — when it is open —
@@ -150,6 +172,12 @@ struct DuneMacApp: App {
                     LocalComputerService.shared.pairingChanged(address: store.pairing)
                     // Last, so dialling the host is not delayed by the feed.
                     checkForUpdatesAtLaunch()
+                    // …and the answer that actually reports. Sparkle's call above is kept for the
+                    // in-place install it alone can do, but its feed is a Pages document on a host
+                    // that no longer exists, so it has nothing to say and never will until that
+                    // site is published again. The app's own check reads the release assets, which
+                    // are 200, and its answer is what the panel's glyph draws.
+                    await updates.check(atLaunch: true)
                     // Then warm every bot's conversation behind the window, so switching bots
                     // paints instead of waiting on a resume. The model owns the task so a click on
                     // a bot can stand the walk down the way a tap does on the phone.
@@ -160,17 +188,20 @@ struct DuneMacApp: App {
                     // see `ShortcutMenuSync`.
                     store.shortcuts.installMenuSync()
                 }
+                // The schedule: one check now (already made above), then one every six hours while
+                // this window is open. Cancelled with the view, so a closed window stops asking.
+                .task { await updates.runScheduledChecks() }
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1240, height: 840)
         .commands {
-            WorkspaceCommands(store: store, checkForUpdates: checkForUpdates, shortcuts: store.shortcuts)
+            WorkspaceCommands(store: store, checkForUpdates: checkForUpdatesNow, shortcuts: store.shortcuts)
         }
 
         // A real Settings scene: ⌘, opens it, and it stays open beside the workspace instead of
         // stacking a third modal sheet over the window the user is trying to read.
         Settings {
-            MacSettingsView(store: store, checkForUpdates: checkForUpdates)
+            MacSettingsView(store: store, checkForUpdates: checkForUpdatesNow)
         }
 
         // The takeover indicator: always present, because "a bot may drive this Mac" is a fact about
@@ -185,6 +216,24 @@ struct DuneMacApp: App {
             MacDevicesView(store: store)
         }
         .defaultSize(width: 560, height: 440)
+    }
+}
+
+/// Carries the shared checker's answer into the store, once per change.
+///
+/// The panel's glyph reads `store.updateAvailable` (a word) and its press reads
+/// `store.updateDownloadURL` (the feed's link). Both are written from one place here, so the glyph
+/// can never name one build and open another one's disk image.
+private struct UpdateBadgeBridge: ViewModifier {
+    @ObservedObject var updates: UpdateChecker
+    @ObservedObject var store: WorkspaceStore
+
+    func body(content: Content) -> some View {
+        content
+            // The launch check can answer before this view is ever drawn (the store is built in
+            // `init`), so the first adoption is an `onAppear` rather than a change.
+            .onAppear { store.adoptUpdate(updates.available) }
+            .onChange(of: updates.available) { _, found in store.adoptUpdate(found) }
     }
 }
 

@@ -414,17 +414,37 @@ it is where the names and counts live.
 
 ## Updating from the app
 
-The app checks once when it opens and does not put a window in front of you with the answer. When a
-newer build exists, a **↓** button appears on the bot list's bottom bar, immediately left of search;
-press it and the normal download-and-install window opens. Nothing installs without that press.
+One checker, `Sources/DuneAppKit/Updates/UpdateChecker.swift`, runs in both apps against the published
+feed: `https://github.com/macblizzard/dunebot-releases/releases/latest/download/altstore.json`, with
+`.../mac.json` as the fallback (the release assets — the source repository is private, so a feed inside
+it answers 404). It checks **at every launch, on every return to the foreground, and every six hours
+while the app is open**.
 
-- **A skipped update stays quiet.** Choose Skip and the button stays away until the next launch, which
-  checks again.
-- **Asking for a check is unchanged.** Settings → **About** → *Check for Updates…* goes straight to the
-  same window, as does the menu bar's own item: a check you asked for is never turned into a button
-  instead.
-- **The launch check never opens anything.** It reports the version to the bar and stops there, which
-  is the window the button replaces.
+- **The phone tells you without being asked.** A newer build puts a row above the bot list — *"0.1.716
+  is available"* — that stays until you act on it. Press it and the IPA's own published URL opens in
+  Safari, which hands it to AltStore/SideStore; nothing installs itself.
+- **The Mac tells you the same way.** A **↓** glyph appears on the bot panel's floor bar, immediately
+  left of search; pressing it opens the disk image's published URL. *Check for Updates…* (menu bar,
+  ⌘K, Settings → About) runs the same check, so the row and the glyph cannot disagree.
+- **Nothing about the notification is stored.** Both are drawn from the feed answer and re-derived by
+  every check, so a relaunch shows them again. A "Not now" hides the *sheet*, never the row.
+- **Sparkle cannot report on the Mac.** Its feed (`SUFeedURL` — the Pages `appcast.xml` on
+  `dunebot-downloads`) answers 404, because that Pages site does not exist; a check that cannot reach
+  its feed is silent, which reads exactly like "up to date". The app's own checker is what reports;
+  Sparkle stays in the bundle for the in-place install only.
+- **A check that fails still says why.** Settings → About prints the outcome — *Up to date · build 716*,
+  *Could not check · build 716*, *Build 717 is not installable here* — and every attempt writes one
+  line to the `update` log naming the URL, the transport state and the offer.
+
+## Search
+
+One filter, `AppSearch` in `Sources/DuneAppKit/AppSearch.swift`, behind the field on both apps: the
+Mac's bot panel and the phone's list and conversation picker. It matches as you type, **case- and
+accent-insensitively** (folded through `ConversationSearch`, so `cafe` finds `café`): a **bot** by
+display name, id and the last message drawn on its row; a **group chat** by name, who spoke last and
+its last line; a **conversation** in the picker by title and preview. A phrase that matches nothing
+says `Nothing matches “…”` — and stays quiet while the host's transcript search is still answering,
+so a slow answer is never reported as an empty one.
 
 ## Desktop pets
 

@@ -414,13 +414,18 @@ public final class UpdateChecker: ObservableObject {
                     "none (installed \(installed))")
         }
 
-        // Unsolicited: a build the user already declined stays declined until a newer one appears.
-        // Manual: the request was "tell me", so the skip does not apply.
+        // Unsolicited: a build the user already declined does not re-open the *card* — that is the
+        // whole promise of "Not now". But the offer itself stays known, because the update is still
+        // there: the row, the badge and the banner read `available`, and a notification that a
+        // single dismissal can erase is not a notification. `isPromptVisible` is the card; the
+        // offer is the fact.
+        //
+        // Manual: the request was "tell me", so the skip does not apply and the card opens again.
         if !manual, found.build == skippedBuild {
-            available = nil
+            available = found
             isPromptVisible = false
             return (.declined(build: found.build),
-                    "none (skipped \(found.build))")
+                    "none (card suppressed, \(found.build) still offered)")
         }
 
         available = found
@@ -448,6 +453,49 @@ public final class UpdateChecker: ObservableObject {
     public func shellDidReveal() {
         guard !isShellReady else { return }
         isShellReady = true
+    }
+
+    // MARK: The schedule, and the badge
+
+    /// How often the in-session schedule asks again.
+    ///
+    /// Six hours: often enough that a Mac left open across a working day learns about a build
+    /// published that morning, rare enough that a public feed is not polled like a socket. A launch
+    /// and a return to the foreground are separate, always-asked events — this is the third path, for
+    /// the device that is simply *left open*.
+    public static let scheduleInterval: TimeInterval = 6 * 60 * 60
+
+    /// Whether an update is known right now. One input for every persistent indicator — the bot
+    /// panel's glyph on the Mac, the banner over the phone's list — so those cannot disagree about
+    /// whether there is something to tell the user.
+    ///
+    /// It is derived from the feed and the running build on every check, which is why it survives a
+    /// relaunch: nothing about it is stored, so there is nothing to lose. A "Not now" suppresses the
+    /// *card* (`isPromptVisible`), never this.
+    public var hasOffer: Bool { available != nil }
+
+    /// The update the user should be told about, when there is one. Nil is the resting state.
+    public var offer: AvailableUpdate? { available }
+
+    /// Run the schedule: ask once as soon as this starts, then once every `interval`.
+    ///
+    /// This is what makes "and on a schedule" true on both apps. A loop rather than a `Timer`,
+    /// deliberately: it lives on the main actor beside the checker, so it cannot outlive the object
+    /// that owns it, and the `await` between iterations is cancelled with the enclosing `.task` — a
+    /// window that closes, or an app that leaves the foreground, stops asking instead of waking a
+    /// checker nobody is looking at.
+    ///
+    /// It is not a throttle and must not become one. The interval decides *when this loop asks*;
+    /// `check` still owns every rule about what an answer becomes.
+    public func runScheduledChecks(every interval: TimeInterval = UpdateChecker.scheduleInterval) async {
+        // Sleep *first*: the launch check has just asked, and one round trip is one answer. A check
+        // made here seconds later would be refused by the in-session window anyway, and a log full
+        // of `throttle=hit` lines hides the one line that matters.
+        while !Task.isCancelled {
+            try? await Task.sleep(nanoseconds: UInt64(max(interval, 60) * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            await check()
+        }
     }
 
 

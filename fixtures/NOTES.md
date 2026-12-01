@@ -154,3 +154,32 @@ numbers no frames, so `Last-Event-ID` is a client-side promise kept for the day 
 
 `Tests/test_bot_events_client.py` parses it with a line-for-line mirror of `SSEFrameParser`, one
 byte at a time, and asserts each frame's name and payload.
+
+---
+
+## 9. The published update feeds (`fixtures/updates/`)
+
+**Recorded bytes.** `curl -sL` against the two documents the apps' update checker reads, on
+1 Dec 2026, while `0.1.715` (build `716`) was the newest release:
+
+```
+https://github.com/macblizzard/dunebot-releases/releases/latest/download/altstore.json  -> altstore-0.1.715.json
+https://github.com/macblizzard/dunebot-releases/releases/latest/download/mac.json       -> mac-0.1.715.json
+```
+
+They are here because the *decode* is what the tests prove, and a test cannot curl from CI. The pair
+is worth keeping byte-identical to what was served, because the shapes disagree in ways that matter:
+`altstore.json` is a document of documents (`apps[].versions[]`) whose `buildVersion` is a **string**
+and whose notes are `localizedDescription` on the *version*; `mac.json` is one object whose `build` is
+a **number** and whose notes are `notes`. A parser that knew one shape would go quiet the day the other
+was served.
+
+`Tests/test_updates_end_to_end.py` decodes these with a line-for-line mirror of
+`UpdateChecker.update(in:)` — and, when a network is present, re-fetches the same URLs and requires
+the live document to still decode and to be **at least** this new. A feed that moves forward is not a
+failure; the fixture is the floor, not a claim about today.
+
+The Mac's own feed is *not* here, because it does not exist: `SUFeedURL` points at
+`https://macblizzard.github.io/dunebot-downloads/appcast.xml`, which answers **404** (GitHub Pages,
+"Site not found" — the `dunebot-downloads` repository is gone). That is why the app's own checker, not
+Sparkle, is what reports an update on macOS.

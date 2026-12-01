@@ -30,6 +30,20 @@ struct BotSessionsSheet: View {
 
     private var rows: [SessionSummary] { isScopedToBot ? model.sessions : [] }
 
+    /// The conversations the field matches: the title and the preview line, folded by `AppSearch` —
+    /// the same rule the bot list uses, so "search" means one thing in this app.
+    private var filtered: [SessionSummary] { AppSearch.sessions(rows, query: query) }
+
+    /// The phrase matched no conversation. Only then may the sheet say "nothing matches": an empty
+    /// query over an empty host is a different sentence (`empty`).
+    private var isFilteredEmpty: Bool {
+        !AppSearch.trimmed(query).isEmpty && filtered.isEmpty
+    }
+
+    /// The query as typed — the filter, not the host's search: this is a picker over a list that is
+    /// already in memory, so it answers at the first character.
+    @State private var query = ""
+
     private var isLoading: Bool { !isScopedToBot || (model.sessionsLoading && rows.isEmpty) }
 
     var body: some View {
@@ -37,6 +51,8 @@ struct BotSessionsSheet: View {
             Group {
                 if isLoading {
                     loading
+                } else if isFilteredEmpty {
+                    noMatches
                 } else if rows.isEmpty {
                     empty
                 } else {
@@ -45,6 +61,10 @@ struct BotSessionsSheet: View {
             }
             .navigationTitle(bot.displayName)
             .navigationBarTitleDisplayMode(.inline)
+            // Native search on the picker: the sheet lists every conversation this bot has, and the
+            // phone's list field cannot reach inside it.
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
+                        prompt: "Search conversations")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) { refreshButton }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -64,7 +84,7 @@ struct BotSessionsSheet: View {
     private var list: some View {
         List {
             Section {
-                ForEach(rows) { session in
+                ForEach(filtered) { session in
                     row(session)
                 }
             } footer: {
@@ -192,6 +212,19 @@ struct BotSessionsSheet: View {
                 Task { await model.loadSessions() }
             }
             .duneFocusQuiet()
+        }
+    }
+
+    /// The phrase matched no conversation. It quotes the phrase, from the one shared sentence, so a
+    /// typo cannot be read as "this bot has one conversation".
+    private var noMatches: some View {
+        ContentUnavailableView {
+            Label(AppSearch.emptyState(query: query) ?? "Nothing matches", systemImage: "magnifyingglass")
+        } description: {
+            Text("Searches conversation titles and their newest line, as you type.")
+        } actions: {
+            Button("Clear search") { query = "" }
+                .duneFocusQuiet()
         }
     }
 
