@@ -12,12 +12,19 @@
 //!   user's words, the assistant's own words — is written to `bridge.db`
 //!   (`store::harness_messages`). History, paging, previews and unread counts read that table, so
 //!   a harness bot's conversation survives an engine swap and never touches the engine at all.
-//! * **The event names are the contract.** A client reads `message.start`, `message.delta`,
-//!   `message.thought`, `tool.update`, `server_request`, `request.cancel`, `approval`,
-//!   `message.done`, `cancel`, `error` and `turn.idle` on the SSE stream
+//! * **The event names are the contract.** A client reads `message.start`, `turn.stage`,
+//!   `message.delta`, `message.thought`, `tool.update`, `server_request`, `request.cancel`,
+//!   `approval`, `message.done`, `cancel`, `error` and `turn.idle` on the SSE stream
 //!   (`GET /v1/bots/{bot}/events`) — one name per thing the app already reacts to, nothing invented
 //!   per turn. `message.delta` is the answer and only the answer; `message.thought` is the model's
 //!   reasoning, on a stream of its own, and it is never written to the transcript.
+//!
+//!   `turn.stage` is the turn's own progress, and it exists because of what the stream used to look
+//!   like: `message.start` at 30 ms, then nothing at all until the first delta 4.8–41 s later. The
+//!   three stages are facts this host knows — `queued` (claimed; `child: warm|cold` says whether a
+//!   parked child answered or one is being opened), `sent` (the `session/prompt` frame went to the
+//!   agent, so from here the wait is the model's) and `thinking` (the agent has begun producing
+//!   something). A composer can say "waiting for the model" instead of sitting silent.
 //!
 //! ## Asking the owner
 //!
@@ -802,6 +809,25 @@ async fn drive_turn(st: Arc<AppState>, input: TurnInput) {
                     }),
                 );
             }
+            "stage" => {
+                // The harness's own progress, for a composer that would otherwise sit silent: the
+                // whole point is that a cold turn spends seconds before the model is asked anything,
+                // and a thinking one spends more before it says a word. Three stages, each a fact
+                // this host knows rather than a guess:
+                //
+                // * `queued` — the turn is claimed; `child: warm|cold` says whether a parked child
+                //   answered it or one is being opened, which is the difference between "now" and
+                //   ten seconds;
+                // * `sent` — the prompt frame went to the agent. Everything from here is the model;
+                // * `thinking` — the agent has begun producing something (a thought, a tool call, a
+                //   word). Said once.
+                let stage = event.get("stage").and_then(Value::as_str).unwrap_or("");
+                let mut payload = json!({"bot": emit_bot, "turn_id": emit_turn, "stage": stage});
+                if let Some(child) = event.get("child").and_then(Value::as_str) {
+                    payload["child"] = json!(child);
+                }
+                hub().publish(&emit_bot, "turn.stage", &payload);
+            }
             _ => {}
         }
     };
@@ -812,6 +838,9 @@ async fn drive_turn(st: Arc<AppState>, input: TurnInput) {
     let ctx = harness::TurnContext {
         conversation: session.clone(),
         context,
+        // The owner's documents are standing instructions, not history: they ride every turn,
+        // including one whose live session already holds the conversation (see `harness::drive`).
+        instructions: documents,
         resume: loadable
             .then_some(resume_candidate)
             .filter(|s| !s.is_empty()),
@@ -1419,6 +1448,9 @@ pub async fn get_messages(
         ));
     }
     let limit = page.limit.unwrap_or(50).clamp(1, 200);
+    // Reading the transcript is how a conversation is opened; that is the owner about to type. The
+    // same free moment the events dial uses — see `prewarm_in_background`.
+    prewarm_in_background(&st, &bot);
     let rows: Vec<HarnessRow> = st.store.harness_page(&bot, page.before, limit);
     let session_id = st
         .store
@@ -1446,9 +1478,10 @@ pub async fn get_messages(
 
 /// `GET /v1/bots/{bot}/events` — the turn stream.
 ///
-/// Server-sent events, one `event:` name per contract line: `message.start`, `message.delta`,
-/// `thought`, `tool.update`, `approval`, `message.done`, `cancel`, `error`, `turn.idle` — every
-/// frame numbered (`id:`) so the next dial can resume from `Last-Event-ID`.
+/// Server-sent events, one `event:` name per contract line: `message.start`, `turn.stage`,
+/// `message.delta`, `message.thought`, `tool.update`, `approval`, `message.done`, `cancel`,
+/// `error`, `turn.idle` — every frame numbered (`id:`) so the next dial can resume from
+/// `Last-Event-ID`.
 ///
 /// **Subscribing before sending is now a habit, not a requirement.** A subscriber that connects
 /// after a turn has started is handed the turn from its `message.start` (and every delta since),
@@ -1480,6 +1513,12 @@ pub async fn events(
         .get("last-event-id")
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.trim().parse::<u64>().ok());
+    // The app dials this stream when it opens a conversation — seconds before the owner has typed
+    // anything. That is the one moment a child and a session can be opened for free, so the turn
+    // that follows starts at `session/prompt` instead of paying `spawn` + `initialize` +
+    // `session/new` (measured on the live host: 0 ms warm, 3.5–15 s cold). It cannot delay the
+    // dial: the work is a task, the answer is a log line, and a turn never requires it.
+    prewarm_in_background(&st, &bot);
     // Subscribe **first**, snapshot **second**. The receiver therefore holds every frame published
     // while the ring was being read; the overlap between the two is dropped by id in the stream.
     let receiver = hub().channel(&bot).subscribe();

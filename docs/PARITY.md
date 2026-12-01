@@ -115,7 +115,7 @@ Bytes in and bytes out of a turn.
 | `att-office` | Excel, Word and PDF: text extracted on the host and sent with the turn | `daemon` | `WORKS_AS_IS` | none | duned/src/office.rs; duned/src/bot_message.rs (documents on a delivery); Apps/DuneMac/Conversation/MacAttachmentQuickLook.swift |
 | `att-thumbnails` | Thumbnails and full-size pictures in a transcript, cached on the device | `daemon` | `WORKS_AS_IS` | none | duned/src/parity_gaps.rs (attachment_file); duned/src/attachment_refs.rs; Sources/DuneKit/AttachmentImageStore.swift; Apps/DuneMobile/Views/AttachmentThumbnail.swift |
 | `att-upload` | Upload a file to the host (25 MiB, raw body) | `daemon` | `WORKS_AS_IS` | none | duned/src/routes.rs (upload_attachment, download_attachment, delete_attachment); duned/src/attachments.rs |
-| `att-vision` | A picture the model can actually see | `daemon` | `WORKS_AS_IS` | none | duned/src/harness/images.rs (route: image_blocks or text_fallback, with the reason); duned/src/harness/mod.rs (the attachments event); duned/src/harness/mcp_host.rs (fs_read bytes/base64); duned/tests/fixtures/fake_acp.py; docs/HARNESS.md (Images the model can see) |
+| `att-vision` | A picture the model can actually see | `daemon` | `WORKS_AS_IS` | none | duned/src/harness/images.rs (route: image_blocks or text_fallback, with the reason); duned/src/harness/mod.rs (the attachments event); duned/src/harness/mcp_host.rs (fs_read bytes/base64); duned/tests/fixtures/fake_acp.pl; docs/HARNESS.md (Images the model can see) |
 
 ## Cards & rich surfaces
 

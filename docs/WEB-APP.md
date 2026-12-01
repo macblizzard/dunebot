@@ -198,9 +198,9 @@ gap list above and the map cannot drift apart. The seven surfaces the browser ha
 * `duned/src/web/tests.rs` — one test per page, the auth refusals, the CSRF refusals on every
   state-changing form, an upload, a stored credential answer, a clarify answer, paging, and the
   "nothing reaches another host" scan.
-* `duned/tests/web.rs` — one full turn through the web app against `tests/fixtures/fake_acp.py`:
+* `duned/tests/web.rs` — one full turn through the web app against `tests/fixtures/fake_acp.pl`:
   pairing, login, send, SSE, the approval form answered mid-turn, and the transcript after the reload.
-  It skips when `python3` is absent (the fixture is a Python program), and says so.
+  It skips when `perl` is absent (the fixture is a Perl program), and says so.
 
 Run them:
 

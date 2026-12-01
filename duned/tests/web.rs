@@ -3,10 +3,10 @@
 //! This boots the real `duned` binary, pairs by minting a code the way `duned pair` does, signs a
 //! browser in with it, posts a message to `/app/bots/aria/send`, reads the SSE stream the page would
 //! read, answers the permission request the form would answer, and then asks the conversation page
-//! what it recorded. Nothing is stubbed: the harness child is `tests/fixtures/fake_acp.py` behind an
+//! what it recorded. Nothing is stubbed: the harness child is `tests/fixtures/fake_acp.pl` behind an
 //! `opencode` shim on `PATH`, exactly as `tests/harness.rs` runs it.
 //!
-//! It skips (loudly) when `python3` is not on `PATH`, because the fixture is a Python program and this
+//! It skips (loudly) when `perl` is not on `PATH`, because the fixture is a Perl program and this
 //! suite must pass in an image that has no interpreter. The skip is printed; a skipped test that says
 //! so is honest, a silently passing one is not.
 
@@ -39,16 +39,20 @@ fn free_port() -> u16 {
 }
 
 fn fake_opencode(shim_dir: &Path) -> bool {
-    if Command::new("python3").arg("--version").output().is_err() {
+    if Command::new("perl")
+        .args(["-MJSON::PP", "-MIO::Socket::INET", "-e", "1"])
+        .output()
+        .is_err()
+    {
         return false;
     }
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake_acp.py");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake_acp.pl");
     if !fixture.exists() {
         return false;
     }
     fs::create_dir_all(shim_dir).expect("shim dir");
     let script = format!(
-        "#!/bin/sh\nexec python3 '{}' \"$@\"\n",
+        "#!/bin/sh\nexec perl '{}' \"$@\"\n",
         fixture.display()
     );
     let path = shim_dir.join("opencode");
@@ -217,7 +221,7 @@ async fn a_full_turn_streams_asks_for_approval_and_lands_in_the_conversation() {
     let home = scratch("turn");
     let shim = home.join("shim");
     if !fake_opencode(&shim) {
-        eprintln!("skipping: python3 (or the ACP fixture) is not available for the fake child");
+        eprintln!("skipping: perl (or the ACP fixture) is not available for the fake child");
         return;
     }
     let bot_dir = home.join("bots/aria/harness");

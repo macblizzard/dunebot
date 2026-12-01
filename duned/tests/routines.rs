@@ -13,7 +13,7 @@
 //! * a deleted routine never fires;
 //! * "run now" works, and a second run-now while the bot is answering answers 409 with a sentence.
 //!
-//! It skips (loudly) when `python3` is not on `PATH`, exactly like `tests/web.rs`: the fixture is
+//! It skips (loudly) when `perl` is not on `PATH`, exactly like `tests/web.rs`: the fixture is
 //! a Python program, and the suite must pass in an image with no interpreter.
 
 use serde_json::Value;
@@ -48,15 +48,19 @@ fn free_port() -> u16 {
 }
 
 fn fake_opencode(shim_dir: &Path) -> bool {
-    if Command::new("python3").arg("--version").output().is_err() {
+    if Command::new("perl")
+        .args(["-MJSON::PP", "-MIO::Socket::INET", "-e", "1"])
+        .output()
+        .is_err()
+    {
         return false;
     }
-    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake_acp.py");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fake_acp.pl");
     if !fixture.exists() {
         return false;
     }
     fs::create_dir_all(shim_dir).expect("shim dir");
-    let script = format!("#!/bin/sh\nexec python3 '{}' \"$@\"\n", fixture.display());
+    let script = format!("#!/bin/sh\nexec perl '{}' \"$@\"\n", fixture.display());
     let path = shim_dir.join("opencode");
     fs::write(&path, script).expect("write shim");
     #[cfg(unix)]
@@ -244,7 +248,7 @@ async fn a_one_shot_fires_once_records_and_reads_completed() {
     let home = scratch("fire");
     let shim = home.join("shim");
     if !fake_opencode(&shim) {
-        eprintln!("skipping: python3 (or the ACP fixture) is not available for the fake child");
+        eprintln!("skipping: perl (or the ACP fixture) is not available for the fake child");
         fs::remove_dir_all(&home).ok();
         return;
     }
@@ -410,7 +414,7 @@ async fn a_window_missed_while_the_host_was_off_runs_once_on_boot_and_late() {
     let home = scratch("missed");
     let shim = home.join("shim");
     if !fake_opencode(&shim) {
-        eprintln!("skipping: python3 (or the ACP fixture) is not available for the fake child");
+        eprintln!("skipping: perl (or the ACP fixture) is not available for the fake child");
         fs::remove_dir_all(&home).ok();
         return;
     }
@@ -503,7 +507,7 @@ async fn run_now_works_a_second_is_refused_and_a_delete_stops_it() {
     let home = scratch("run-delete");
     let shim = home.join("shim");
     if !fake_opencode(&shim) {
-        eprintln!("skipping: python3 (or the ACP fixture) is not available for the fake child");
+        eprintln!("skipping: perl (or the ACP fixture) is not available for the fake child");
         fs::remove_dir_all(&home).ok();
         return;
     }
