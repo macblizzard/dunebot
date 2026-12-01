@@ -929,11 +929,24 @@ mod tests {
         )
         .await;
         assert_eq!(status, StatusCode::OK);
-        let after_key = screen.events.lock().unwrap().clone();
+        // Wait for the tail of the log to BE the two key events, rather than counting from the
+        // click: the viewer writes on its own writer task, and an event of its own can land between
+        // the click and the key — counting from a snapshot is what made this fail one run in two.
+        let mut after_key: Vec<String> = Vec::new();
+        for _ in 0..80 {
+            after_key = screen.events.lock().unwrap().clone();
+            if after_key.len() >= 2
+                && after_key[after_key.len() - 2] == "key 1 97"
+                && after_key[after_key.len() - 1] == "key 0 97"
+            {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
         assert_eq!(
-            &after_key[after_key.len() - 2..],
+            &after_key[after_key.len().saturating_sub(2)..],
             ["key 1 97", "key 0 97"],
-            "`a` arrives as a press and a release, in that order"
+            "`a` arrives as a press and a release, in that order (log: {after_key:?})"
         );
         let (status, body) = call(
             &base,
