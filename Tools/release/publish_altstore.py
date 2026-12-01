@@ -375,6 +375,33 @@ def main() -> int:
     if installer.is_file():
         run(["gh", "release", "upload", tag, str(installer), "-R", args.repo, "--clobber"])
 
+    # **`mac.json` belongs to the release, not to a Pages repo that may not exist.** It used to be
+    # written only inside `push_to_downloads_repo`, so a release cut without `--downloads-repo` (or
+    # with a downloads repo that has no `gh-pages` branch) shipped a DMG and no manifest — and the
+    # Mac app, whose `fallbackSourceURL` is `releases/latest/download/mac.json`, saw 404 and no
+    # update. Written here from the same DMG every time; uploading with `--clobber` keeps a re-run
+    # honest.
+    if args.mac_dmg and args.mac_dmg.exists():
+        dmg = args.mac_dmg
+        mac_stamp = dt.datetime.fromtimestamp(dmg.stat().st_mtime, dt.timezone.utc)
+        manifest = {
+            "version": version,
+            "build": int(build) if str(build).isdigit() else build,
+            "size": dmg.stat().st_size,
+            "sha256": hashlib.sha256(dmg.read_bytes()).hexdigest(),
+            "url": f"https://github.com/{args.repo}/releases/download/{tag}/{dmg.name}",
+            "publishedAt": mac_stamp.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            "notes": notes,
+        }
+        staging = Path(tempfile.mkdtemp())
+        try:
+            (staging / "mac.json").write_text(json.dumps(manifest, indent=2) + "\n")
+            run(["gh", "release", "upload", tag, str(staging / "mac.json"), "-R", args.repo,
+                 "--clobber"])
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
+        print(f"  mac.json {version} ({build}) -> release asset")
+
     entry = {
         "version": version,
         "buildVersion": build,
