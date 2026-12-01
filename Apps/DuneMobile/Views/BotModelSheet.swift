@@ -28,6 +28,7 @@ struct BotModelSheet: View {
     @State private var confirmation = ""
     @State private var customModel = ""
     @State private var showingCustom = false
+    @State private var query = ""
 
     var body: some View {
         NavigationStack {
@@ -97,7 +98,17 @@ struct BotModelSheet: View {
                         .foregroundStyle(Tokens.textMuted)
                         .accessibilityIdentifier("modelCatalogueNote")
                 }
-            } else if catalog == nil, error == nil {
+            } else if let error {
+                // The list is the host's answer, and there is none: a sentence about the state,
+                // never a model that was not offered. The host's own words stay at the top of the
+                // sheet; this is what they mean for the list. One sentence, drawn where the
+                // catalogue would be — the sections below are gone with it, because inventing a
+                // provider row here is how a single model once stood in for a whole catalogue.
+                Text("The model list is what the host's driver can run, and the host did not answer — there is nothing to choose from until it does.")
+                    .font(TypeScale.font(TypeScale.sm))
+                    .foregroundStyle(Tokens.textMuted)
+                    .accessibilityIdentifier("modelListUnreachable")
+            } else if catalog == nil {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text("Reading the model catalogue…")
@@ -163,12 +174,31 @@ struct BotModelSheet: View {
         }
     }
 
-    /// Every model the host offers, grouped by provider — the desktop's middle column, one level down.
+    /// Every model the host offers, grouped by provider — the desktop's middle column, one level
+    /// down, searchable the way the desktop's is: a query narrows the rows to the ones whose
+    /// `provider/model` id, bare id, label or provider it matches, and the groups shrink with them.
+    /// The filter runs over `catalog.options` and nothing else — every row on screen is one the
+    /// host sent, and a query that matches nothing names that instead of widening the list.
     private func modelList(_ catalog: ModelCatalog) -> some View {
         List {
-            ForEach(providers(catalog), id: \.self) { name in
+            let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            let visible = providers(catalog).filter { name in
+                catalog.options.contains { $0.provider == name && matches($0) }
+            }
+            if visible.isEmpty {
+                // Two empties, two sentences: the host listed nothing, and the query matched
+                // nothing. Neither one widens the list to fill the space.
+                Section {
+                    Text(trimmed.isEmpty
+                         ? "The host listed no models."
+                         : "No models match “\(trimmed)”.")
+                        .font(TypeScale.font(TypeScale.sm))
+                        .foregroundStyle(Tokens.textMuted)
+                }
+            }
+            ForEach(visible, id: \.self) { name in
                 Section(name) {
-                    ForEach(catalog.options.filter { $0.provider == name }, id: \.self) { option in
+                    ForEach(catalog.options.filter { $0.provider == name && matches($0) }, id: \.self) { option in
                         Button {
                             Task { await select(option, confirmed: false) }
                         } label: {
@@ -229,6 +259,19 @@ struct BotModelSheet: View {
         }
         .navigationTitle("Model")
         .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
+                    prompt: Text("Search models"))
+    }
+
+    /// The desktop's filter, on the phone's list: a query matches an option's label (the bare id
+    /// the host printed), its `provider/model` id, or its provider slug — so `deepseek`,
+    /// `opencode-go/deepseek-v4.1-flash` and `opencode-go` all find the same row.
+    private func matches(_ option: ModelOption) -> Bool {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return true }
+        return option.label.localizedCaseInsensitiveContains(trimmed)
+            || option.id.localizedCaseInsensitiveContains(trimmed)
+            || option.provider.localizedCaseInsensitiveContains(trimmed)
     }
 
     @ViewBuilder

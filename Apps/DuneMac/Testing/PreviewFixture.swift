@@ -315,19 +315,15 @@ final class FixtureGatewayClient: GatewayClientProtocol, @unchecked Sendable {
 
     // MARK: Discovery
 
-    private static let currentModel = ModelOption(id: "deepseek-v4.1-flash",
-                                                  provider: "opencode-go",
-                                                  label: "deepseek-v4.1-flash")
+    /// No catalogue in the fixture either: this store is the frozen, offline UI-test launch, and a
+    /// hardcoded model list here is the same lie the preview stub told — one `deepseek` on the
+    /// sheet as if the host had named it. The sheet's unreachable state is what a UI test sees,
+    /// which is the state this store actually represents.
+    func modelOptions() async throws -> [ModelOption] { throw GatewayError.notConnected }
 
-    func modelOptions() async throws -> [ModelOption] { [Self.currentModel] }
+    func modelCatalog() async throws -> ModelCatalog { throw GatewayError.notConnected }
 
-    func modelCatalog() async throws -> ModelCatalog {
-        ModelCatalog(current: Self.currentModel, options: [Self.currentModel])
-    }
-
-    func modelCatalog(profile: String?) async throws -> ModelCatalog {
-        ModelCatalog(current: Self.currentModel, options: [Self.currentModel])
-    }
+    func modelCatalog(profile: String?) async throws -> ModelCatalog { throw GatewayError.notConnected }
 
     func configureModel(profile: String, model: String, provider: String, confirm: Bool) async throws -> ProfileModelChange {
         throw GatewayError.notConnected
