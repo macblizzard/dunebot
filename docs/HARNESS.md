@@ -302,25 +302,45 @@ GET /v1/harness/{driver}/models   the same body, with no bot in it
    (`harness/<driver>/.cache/opencode/models.json`, the models.dev document `opencode` writes). When
    the host also holds `auth.json` (the one login every bot shares), only the providers named there are
    kept: a model with no credential cannot run, and offering it is a choice that fails after it is made.
-2. `driver-config` — the driver's own config (`harness/<driver>/.config/opencode/opencode.json`):
+2. `driver-cli` — the driver's own command, `opencode models --standalone`, run with a 4 s deadline
+   and the host-level driver home (`HOME`, `XDG_DATA_HOME`, …) so it reads the same `auth.json` the
+   turns do. Its answer is the list the CLI itself would print, so this source is `authoritative`.
+   One non-empty, whitespace-free line is one `provider/model` id; `provider` is everything before the
+   first `/` and the rest is the model. The answer is cached for ten minutes at
+   `harness/<driver>/models.cache.json` (mode `0600`), and the cache is discarded when `auth.json`'s
+   mtime changes, so signing a provider in is visible on the next open. A missing binary, a non-zero
+   exit, an empty answer or a missed deadline falls through to the next source. `opencode auth list`
+   is not consulted: on the CLI this host runs it prints display labels ("OpenCode Go"), not the
+   provider keys the ids use; `auth.json`'s keys are the machine-readable answer.
+3. `driver-config` — the driver's own config (`harness/<driver>/.config/opencode/opencode.json`):
    `provider.<name>.models` when it declares any, plus whatever `model` it pins.
-3. `builtin` — four well-known entries, when the driver has told us nothing (never installed, never
+4. `builtin` — four well-known entries, when the driver has told us nothing (never installed, never
    signed in). The answer then carries `"authoritative": false` and a `note` saying so, the page labels
    it `built-in list`, and **nothing is refused**: the host has no list to judge by.
 
-Nothing here spawns the CLI. `opencode models` would answer the same question, but a route that runs a
-child on every sheet open is a latency and a failure mode the cached registry does not have.
+**A configured provider the CLI omits is still selectable.** The keys of `auth.json` are the
+providers this host holds a credential for. If `opencode models` lists none of a configured provider's
+models (a common shape: the anonymous `opencode/*` entries come back, the paid `opencode-go` ones do
+not), the host keeps the CLI's list and appends one entry for that provider taken from the bot's pin,
+else the driver config's `model`, else the built-in default for the provider. The answer stays
+`"source": "driver-cli"` and `"authoritative": true`, with a `note` that names the added id and says
+where it came from — so `opencode-go` is always on the sheet.
 
-**A driver with no list** is not an error: the stub is served, `current` still shows what the bot is
-pinned to (even if the stub does not list it), and the sheet lets the owner choose. A pin is only
-refused (`422 unknown_model`) when the catalogue is the driver's own and the name is not in it — the
-sentence names the driver, the source and a few names it could run instead.
+**What `authoritative` means now.** It still means "the driver itself answered", but it no longer
+means "anything outside this list cannot run". A `PATCH` model is accepted when the catalogue lists it
+*or* when its `provider` is a key in `auth.json` — the owner may know a model the driver's `models`
+command has not printed. A bare id (no `/`) is accepted too: it names no provider, so the driver
+decides what it means. The one remaining refusal is an explicit `provider/model` whose provider is in
+neither `auth.json` nor the catalogue (`422 unknown_provider`), with a sentence naming the model, the
+provider, the driver and the providers it does know. A stub catalogue (`"authoritative": false`) still
+refuses nothing beyond the name's shape.
 
 ### What a non-authoritative catalogue means
 
 `"authoritative": false` is the one field a caller needs before it believes anything else in the body.
 It says the list did **not** come from the driver: the host is quoting its four-entry built-in stub
-because the driver has told it nothing (never installed, never signed in, no cached registry). Three
+because the driver has told it nothing (never installed, never signed in, no cached registry and no
+answer to `opencode models`). Three
 consequences, and the apps honour all three:
 
 - **`current` may be null while a model is still clearly in play.** `current` is the bot's *pin*. A

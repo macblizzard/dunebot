@@ -119,8 +119,8 @@ class ChoosingAModelPatchesTheBot(unittest.TestCase):
     def test_the_daemon_validates_the_name_against_the_drivers_catalogue(self) -> None:
         self.assertIn("crate::model_catalogue::check_model(home, &current.harness,", (ROOT / "duned" / "src" / "bot_admin.rs").read_text(encoding="utf-8"))
         self.assertIn("pub fn check_model(", CATALOGUE)
-        self.assertIn("\"unknown_model\"", CATALOGUE)
-        # An authoritative catalogue refuses; a stub does not pretend to know better.
+        self.assertIn("unknown_provider", CATALOGUE)
+        # An authoritative catalogue refuses only an unknown provider; a stub does not pretend to know better.
         self.assertIn("if !catalogue.source.authoritative() || catalogue.contains(model)", CATALOGUE)
 
     def test_a_refusal_is_a_sentence_the_surface_shows_and_the_pin_survives(self) -> None:

@@ -26,6 +26,8 @@ struct BotModelSheet: View {
     @State private var busy = false
     @State private var pending: ModelOption?
     @State private var confirmation = ""
+    @State private var customModel = ""
+    @State private var showingCustom = false
 
     var body: some View {
         NavigationStack {
@@ -188,6 +190,41 @@ struct BotModelSheet: View {
                         .duneFocusQuiet()
                     }
                 }
+            }
+
+            // The last row is an escape hatch: a model id the driver's `models` command has not
+            // printed yet. The host accepts it when its provider is configured.
+            Section {
+                Button {
+                    showingCustom.toggle()
+                } label: {
+                    HStack {
+                        Label("Use a model id", systemImage: "keyboard")
+                            .foregroundStyle(Tokens.textPrimary)
+                        Spacer()
+                        Image(systemName: showingCustom ? "chevron.up" : "chevron.down")
+                            .font(TypeScale.font(TypeScale.caption))
+                            .foregroundStyle(Tokens.textMuted)
+                            .accessibilityHidden(true)
+                    }
+                }
+                .disabled(busy)
+                .duneFocusQuiet()
+                .accessibilityIdentifier("useModelIDRow")
+
+                if showingCustom {
+                    TextField("provider/model or model id", text: $customModel)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .accessibilityIdentifier("customModelField")
+                    Button("Use this model") {
+                        Task { await selectCustom() }
+                    }
+                    .disabled(busy || customModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .duneFocusQuiet()
+                }
+            } footer: {
+                Text("A model id this host has not listed is accepted when its provider is configured.")
             }
         }
         .navigationTitle("Model")
@@ -357,6 +394,22 @@ struct BotModelSheet: View {
             self.error = error.localizedDescription
         }
         settings = try? await model.modelSettings(for: bot.id)
+    }
+
+    /// The free-form row: `provider/model` or a bare id, written through the same
+    /// `configureModel` → `PATCH /v1/bots/{bot}` path as a listed option. `provider` is only the part
+    /// before the first `/`; a bare id sends an empty provider, and the host accepts it.
+    private func selectCustom() async {
+        let raw = customModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return }
+        let parts = raw.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false)
+        let provider = parts.count > 1 ? String(parts[0]) : ""
+        let label = parts.count > 1 ? String(parts[1]) : raw
+        await select(ModelOption(id: raw, provider: provider, label: label), confirmed: false)
+        if error == nil {
+            customModel = ""
+            showingCustom = false
+        }
     }
 
     private func select(_ option: ModelOption, confirmed: Bool) async {

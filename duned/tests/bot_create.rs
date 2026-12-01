@@ -463,9 +463,10 @@ fn a_patch_pins_the_model_and_the_roster_reads_it_back() {
     assert!(cleared["effort"].is_null(), "{cleared}");
 }
 
-/// A model the driver cannot run is refused with the host's own sentence, and the pin is untouched.
+/// A model naming a provider the host does not know is refused with the host's own sentence, and the
+/// pin is untouched.
 #[test]
-fn an_unknown_model_is_refused_with_a_sentence_and_changes_nothing() {
+fn an_unknown_provider_is_refused_with_a_sentence_and_changes_nothing() {
     let server = serve("unknown-model");
     create(&server, json!({"name": "aria", "harness": "opencode"})).0;
     let dir = server.home.join("harness/opencode/.cache/opencode");
@@ -479,9 +480,10 @@ fn an_unknown_model_is_refused_with_a_sentence_and_changes_nothing() {
 
     let (status, refused) = request(&server, "PATCH", "/v1/bots/aria", Some(&json!({"model": "nobody/nothing"})));
     assert_eq!(status, 422, "{refused}");
-    assert_eq!(refused["code"], "unknown_model");
+    assert_eq!(refused["code"], "unknown_provider");
     let detail = refused["detail"].as_str().expect("a sentence");
     assert!(detail.contains("nobody/nothing"), "the sentence names the model: {detail}");
+    assert!(detail.contains("nobody"), "…and the provider: {detail}");
     assert!(detail.contains("opencode"), "…and the driver: {detail}");
     assert!(detail.contains("deepseek-v4.1-flash"), "…and what it could run instead: {detail}");
 
@@ -492,7 +494,7 @@ fn an_unknown_model_is_refused_with_a_sentence_and_changes_nothing() {
     // A create with the same bad model is refused the same way, and makes nothing.
     let (status, refused) = create(&server, json!({"name": "bruno", "harness": "opencode", "model": "nobody/nothing"}));
     assert_eq!(status, 422, "{refused}");
-    assert_eq!(refused["code"], "unknown_model");
+    assert_eq!(refused["code"], "unknown_provider");
     assert!(!server.home.join("bots/bruno").exists(), "nothing was created");
 }
 

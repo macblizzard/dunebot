@@ -333,12 +333,16 @@ part of what you type.
 opens on the Mac, and the drawer's on the phone. On a Dunebot host the list is the *host's*:
 
 - `GET /v1/models?bot=<bot>` answers what the driver can actually run (from the driver's own cached
-  model registry, else its config, else a marked built-in stub), with the bot's pin as `current`.
+  model registry, else `opencode models` itself, else its config, else a marked built-in stub), with
+  the bot's pin as `current`.
 - Choosing one sends `PATCH /v1/bots/<bot> {"model": "provider/model"}`. The host validates the name
   against that catalogue and stores it in the bot's binding, so the **next turn** runs it.
-- A refusal is the host's own sentence — "`nobody/nothing` is not a model `opencode` can run on this
-  host …" — shown in the sheet, with the old model still the one on the pill. Nothing is cleared by a
-  refused change.
+- Both sheets end the model list with **Use a model id**: a field taking `provider/model` or a bare
+  id, written through that same `PATCH`. A model the catalogue did not list is accepted when its
+  provider is configured, so an id the driver's `models` command has not printed yet is still usable.
+- A refusal is the host's own sentence — "`nobody/nothing` names the provider `nobody`, which
+  `opencode` does not have a credential or a model entry for …" — shown in the sheet, with the old
+  model still the one on the pill. Nothing is cleared by a refused change.
 - The pin is read back from the roster (`GET /v1/bots`), not from a second route: the row the bot list
   already fetches carries `model` and `effort`.
 

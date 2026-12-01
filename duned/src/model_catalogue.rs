@@ -24,17 +24,27 @@
 //!    also holds `auth.json` (the one login every bot shares), only the providers named there are
 //!    kept: a model with no credential cannot run, and offering it would be a choice that fails
 //!    after the owner made it.
-//! 2. **`driver-config`** — the driver's own config file (`harness/<driver>/.config/opencode/opencode.json`):
+//! 2. **`driver-cli`** — the driver's own command, `opencode models` (run with `--standalone` so a
+//!    second foreground invocation cannot fight the host's background service for its port). One
+//!    non-empty line is one `provider/model` id; the provider is the part before the first `/`. It
+//!    is asked with a 4 s deadline and its answer is cached for ten minutes at
+//!    `harness/<driver>/models.cache.json` (0600), invalidated when `auth.json`'s mtime changes.
+//!    This is the list the CLI itself would print, so it is authoritative.
+//! 3. **`driver-config`** — the driver's own config file (`harness/<driver>/.config/opencode/opencode.json`):
 //!    `provider.<name>.models` when it declares any, plus whatever `model` it names (the configured
 //!    default is a model this host runs, by definition).
-//! 3. **`builtin`** — a four-entry stub when the driver has told us nothing (never installed, never
+//! 4. **`builtin`** — a four-entry stub when the driver has told us nothing (never installed, never
 //!    logged in). It exists so the sheet draws a list instead of an empty state, is marked
 //!    `"source": "builtin"`, and [`BUILTIN_NOTE`] says so in a sentence both the sheet and the docs
 //!    can quote.
 //!
-//! Nothing here spawns the CLI. `opencode models` would answer the same question, but a route that
-//! runs a child on every sheet open is a latency and a failure mode the cached registry does not
-//! have — and on a host where the CLI is missing the answer would be a 500 rather than the stub.
+//! `opencode auth list` is not a source: on the CLI this host runs (v2.4.3) it prints display labels
+//! ("OpenCode Go  API key  stored"), not the `opencode-go` provider key the model ids use. The
+//! machine-readable provider keys are the keys of `auth.json`, which is what the augmentation below
+//! reads. A configured provider the CLI's list omits is still offered: one entry comes from the
+//! bot's pin (else the config's model, else the built-in default for that provider) and the answer's
+//! `note` says so. That is how `opencode-go` stays selectable on a host whose `opencode models`
+//! answers only the anonymous `opencode/*` entries.
 //!
 //! ## The shape
 //!
@@ -55,9 +65,10 @@
 //!
 //! `id` is the string a `PATCH` writes (`provider/model`, or a bare model name when the provider is
 //! unknown); `label` is the model alone, which is what the sheet prints beside the provider column.
-//! `authoritative` is the one field a caller needs to decide whether a refusal is meaningful: when
-//! the list came from the driver, a model outside it cannot run; when it is the stub, the host has
-//! no basis to refuse anything.
+//! `authoritative` is the one field a caller needs to decide whether a refusal is meaningful: a list
+//! from the driver means the host knows what it can run, but a model outside it is still accepted
+//! when its provider is configured (the owner may know one the CLI has not printed); a stub has no
+//! basis to refuse anything. Only an explicit unknown provider is refused, with a sentence naming it.
 
 use crate::harness::binding;
 use crate::harness::drivers;
@@ -65,10 +76,13 @@ use crate::routes::{require_device, AppState};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
+use std::io::{Read, Write};
 use std::path::{Path as FsPath, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 type Fail = (StatusCode, Json<Value>);
 
@@ -89,11 +103,26 @@ pub const BUILTIN: &[(&str, &str)] = &[
     ("google", "gemini-2.5-pro"),
 ];
 
+/// How long the driver's own answer is trusted. Ten minutes keeps a sheet open fast without asking a
+/// child process every time, while an owner who signs a provider in sees it on the next open: the
+/// cache also records `auth.json`'s mtime, and a login rewrite invalidates it immediately.
+const CLI_CACHE_TTL: Duration = Duration::from_secs(600);
+
+/// The most a catalogue request will wait for the driver. The live `opencode models --standalone`
+/// answers in ~2.5–4 s once its database is warm; a cold start that misses this deadline falls
+/// through to the cached registry, the config or the stub rather than holding the sheet open.
+const CLI_TIMEOUT: Duration = Duration::from_secs(4);
+
+/// `harness/<driver>/models.cache.json` — the CLI's own answer, cached between opens.
+const CLI_CACHE_FILE: &str = "models.cache.json";
+
 /// Where a catalogue came from. Ordered most authoritative first, which is also the discovery order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
     /// The model registry in the driver's own cache.
     DriverModels,
+    /// The driver's own command (`opencode models`), cached for ten minutes.
+    DriverCli,
     /// The models the driver's own config declares, plus the one it is pinned to.
     DriverConfig,
     /// The built-in stub.
@@ -104,6 +133,7 @@ impl Source {
     pub fn as_str(&self) -> &'static str {
         match self {
             Source::DriverModels => "driver-models",
+            Source::DriverCli => "driver-cli",
             Source::DriverConfig => "driver-config",
             Source::Builtin => "builtin",
         }
@@ -153,6 +183,9 @@ pub struct Catalogue {
     pub models: Vec<Model>,
     /// The model the driver would use with no pin of its own.
     pub default: Option<String>,
+    /// The host's own sentence when the list needs one: the built-in stub, or a CLI list that had a
+    /// configured provider added to it. Quoted verbatim by both sheets.
+    pub note: Option<String>,
 }
 
 impl Catalogue {
@@ -201,8 +234,13 @@ impl Catalogue {
         if let Some(bot) = bot {
             body["bot"] = json!(bot);
         }
-        if self.source == Source::Builtin {
-            body["note"] = json!(BUILTIN_NOTE);
+        let note = if self.source == Source::Builtin {
+            Some(BUILTIN_NOTE.to_string())
+        } else {
+            self.note.clone()
+        };
+        if let Some(note) = note {
+            body["note"] = json!(note);
         }
         body
     }
@@ -275,14 +313,304 @@ fn configured_model(document: &Value) -> Option<Model> {
     Some(Model { provider, model })
 }
 
-/// The catalogue for one driver on one host.
+// ---------------------------------------------------------------------------------------------
+// The driver's own command
+// ---------------------------------------------------------------------------------------------
+
+/// The command that asks a driver for its models, if it has one that answers on stdout.
 ///
-/// `path_env` is not consulted: the catalogue is about what the driver *can* run, and a host may
-/// write a bot's binding before the CLI is installed (`bot_admin::resolve_driver` allows exactly
-/// that). The sources are files the driver itself writes, so a missing CLI simply means the stub.
-pub fn catalogue(dune_home: &FsPath, driver: &str) -> Catalogue {
+/// `--standalone` gives `opencode models` a private server instead of the host's managed background
+/// service. The service is started from the process environment (the host's `HOME`), so it does not
+/// see the per-driver `auth.json`; a second managed invocation also collides with its port. A private
+/// server reads the environment given below and prints the list the driver itself would use.
+fn cli_argv(driver: &str) -> Option<(&'static str, &'static [&'static str])> {
+    match driver {
+        "opencode" => Some(("opencode", &["models", "--standalone"])),
+        _ => None,
+    }
+}
+
+/// The environment that makes the CLI read the host-level driver home: `harness/<driver>` is the
+/// opencode data directory, so `XDG_DATA_HOME` is its parent (`<data>/opencode/auth.json` is
+/// `harness/<driver>/auth.json`, the file `credentials` writes and links into every bot).
+fn cli_env(driver_dir: &FsPath) -> Vec<(String, String)> {
+    let parent = driver_dir.parent().unwrap_or(driver_dir);
+    [
+        ("HOME", driver_dir.to_path_buf()),
+        ("XDG_CONFIG_HOME", driver_dir.join(".config")),
+        ("XDG_DATA_HOME", parent.to_path_buf()),
+        ("XDG_STATE_HOME", driver_dir.join(".local/state")),
+        ("XDG_CACHE_HOME", driver_dir.join(".cache")),
+    ]
+    .into_iter()
+    .map(|(key, value)| (key.to_string(), value.to_string_lossy().to_string()))
+    .collect()
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// `auth.json`'s mtime in whole nanoseconds, or `None` when the host holds no login. A rewrite
+/// changes this stamp, which is what makes the cached CLI list expire the moment the owner signs in.
+/// Nanoseconds, not seconds: a login written twice inside one second must still invalidate.
+fn auth_stamp(dune_home: &FsPath, driver: &str) -> Option<u64> {
+    let meta = std::fs::metadata(crate::harness::credentials::credentials_path(dune_home, driver)).ok()?;
+    meta.modified()
+        .ok()?
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .map(|d| d.as_nanos() as u64)
+}
+
+/// One line of `opencode models` → one entry. The rule is deliberately strict: a non-empty,
+/// whitespace-free line with a `/`, a non-empty provider before the first `/` and a non-empty model
+/// after it. Anything else (a log line, a banner, a blank line) is not a model and is skipped.
+pub fn parse_cli_models(text: &str) -> Vec<Model> {
+    let mut out: Vec<Model> = Vec::new();
+    for line in text.lines() {
+        let id = line.trim();
+        if id.is_empty() || id.chars().any(char::is_whitespace) {
+            continue;
+        }
+        let Some((provider, model)) = id.split_once('/') else { continue };
+        if provider.is_empty()
+            || model.is_empty()
+            || !provider.chars().next().map(|c| c.is_ascii_alphanumeric()).unwrap_or(false)
+            || !id.chars().all(|c| {
+                c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | '/' | ':' | '@' | '+')
+            })
+        {
+            continue;
+        }
+        let entry = Model { provider: provider.to_string(), model: model.to_string() };
+        if !out.contains(&entry) {
+            out.push(entry);
+        }
+    }
+    out
+}
+
+/// Spawn `program args…`, drain stdout, and give up at `timeout`. `None` for a missing binary, a
+/// non-zero exit, or a process still running at the deadline — the caller then falls through to the
+/// next source. A child that hangs must not hold the catalogue route open forever.
+fn run_cli(
+    program: &FsPath,
+    args: &[&str],
+    env: &[(String, String)],
+    cwd: &FsPath,
+    timeout: Duration,
+) -> Option<String> {
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .envs(env.iter().map(|(k, v)| (k.clone(), v.clone())))
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    let mut child = command.spawn().ok()?;
+    let mut stdout = child.stdout.take()?;
+    // Drain on a thread: a pipe that fills while we poll `try_wait` would deadlock the child.
+    let (tx, rx) = std::sync::mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        let mut text = String::new();
+        let _ = stdout.read_to_string(&mut text);
+        let _ = tx.send(text);
+    });
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) => {}
+            Err(_) => break None,
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(25));
+    };
+    let text = rx.recv_timeout(Duration::from_millis(500)).unwrap_or_default();
+    match status {
+        Some(status) if status.success() && !text.is_empty() => Some(text),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct CachedModel {
+    provider: String,
+    label: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct CliCache {
+    /// Unix seconds when the command answered.
+    fetched_at: u64,
+    /// `auth.json`'s mtime at that moment; a different stamp means the login changed under it.
+    auth_mtime: Option<u64>,
+    models: Vec<CachedModel>,
+}
+
+fn cache_path(driver_dir: &FsPath) -> PathBuf {
+    driver_dir.join(CLI_CACHE_FILE)
+}
+
+/// The cached answer, when it is younger than [`CLI_CACHE_TTL`] and the login has not changed.
+fn read_cli_cache(driver_dir: &FsPath, auth_mtime: Option<u64>, now: u64) -> Option<Vec<Model>> {
+    let text = std::fs::read_to_string(cache_path(driver_dir)).ok()?;
+    let cache: CliCache = serde_json::from_str(&text).ok()?;
+    if cache.auth_mtime != auth_mtime || now.saturating_sub(cache.fetched_at) > CLI_CACHE_TTL.as_secs() {
+        return None;
+    }
+    let models: Vec<Model> = cache
+        .models
+        .into_iter()
+        .filter(|m| !m.provider.is_empty() && !m.label.is_empty())
+        .map(|m| Model { provider: m.provider, model: m.label })
+        .collect();
+    (!models.is_empty()).then_some(models)
+}
+
+/// Write the CLI's answer `0600`, replacing any older one. A cache the owner cannot read is not a
+/// credential, but it is a list of what this host can run and is kept as private as `auth.json`.
+fn write_cli_cache(driver_dir: &FsPath, auth_mtime: Option<u64>, now: u64, models: &[Model]) {
+    let document = CliCache {
+        fetched_at: now,
+        auth_mtime,
+        models: models
+            .iter()
+            .map(|m| CachedModel { provider: m.provider.clone(), label: m.model.clone() })
+            .collect(),
+    };
+    let Ok(bytes) = serde_json::to_vec(&document) else { return };
+    let path = cache_path(driver_dir);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let Ok(mut file) = options.open(&path) else { return };
+    if file.write_all(&bytes).is_err() {
+        return;
+    }
+    // An existing file keeps its old mode through `open`; make it private explicitly.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    }
+}
+
+/// Ask the driver's CLI, cache the answer, and return it. `None` for a driver with no discovery
+/// command, a missing binary, a timeout or an empty answer — every one of which is a fall-through,
+/// never an error.
+pub fn discover_cli(dune_home: &FsPath, driver: &str) -> Option<Vec<Model>> {
+    let (program, args) = cli_argv(driver)?;
+    discover_cli_with(dune_home, driver, FsPath::new(program), args, CLI_TIMEOUT)
+}
+
+/// The body of [`discover_cli`], with the program and deadline injectable so a test can point it at
+/// a script instead of the real driver and can use a deadline of milliseconds.
+pub fn discover_cli_with(
+    dune_home: &FsPath,
+    driver: &str,
+    program: &FsPath,
+    args: &[&str],
+    timeout: Duration,
+) -> Option<Vec<Model>> {
+    let dir = driver_dir(dune_home, driver);
+    if !dir.is_dir() {
+        return None;
+    }
+    let auth_mtime = auth_stamp(dune_home, driver);
+    let now = now_secs();
+    if let Some(models) = read_cli_cache(&dir, auth_mtime, now) {
+        return Some(models);
+    }
+    let text = run_cli(program, args, &cli_env(&dir), &dir, timeout)?;
+    let models = parse_cli_models(&text);
+    if models.is_empty() {
+        return None;
+    }
+    write_cli_cache(&dir, auth_mtime, now, &models);
+    Some(models)
+}
+
+/// Add one entry for each configured provider the CLI's own list omits, so a provider this host holds
+/// a credential for is always selectable. The candidate is the bot's pin, else the driver config's
+/// model, else the built-in default for that provider. Returns the note naming what was added and
+/// where each entry came from, or `None` when nothing had to be added.
+fn include_configured_providers(
+    models: &mut Vec<Model>,
+    configured: &[String],
+    pin: Option<&str>,
+    config_default: Option<&str>,
+) -> Option<String> {
+    let mut added: Vec<(String, &'static str)> = Vec::new();
+    for provider in configured {
+        if models.iter().any(|m| &m.provider == provider) {
+            continue;
+        }
+        let from_pin = pin.and_then(|id| {
+            let (p, model) = split_model(id);
+            (p == provider.as_str() && !model.is_empty()).then_some(Model { provider: p, model })
+        });
+        let from_config = config_default.and_then(|id| {
+            let (p, model) = split_model(id);
+            (p == provider.as_str() && !model.is_empty()).then_some(Model { provider: p, model })
+        });
+        let from_builtin = BUILTIN
+            .iter()
+            .find(|(p, _)| *p == provider.as_str())
+            .map(|(p, model)| Model { provider: (*p).to_string(), model: (*model).to_string() });
+        let (model, origin) = match (from_pin, from_config, from_builtin) {
+            (Some(model), _, _) => (model, "this bot's pin"),
+            (_, Some(model), _) => (model, "the driver config's model"),
+            (_, _, Some(model)) => (model, "the built-in default for that provider"),
+            _ => continue,
+        };
+        models.push(model);
+        let id = models.last().map(Model::id).unwrap_or_default();
+        added.push((id, origin));
+    }
+    if added.is_empty() {
+        return None;
+    }
+    let entries = added
+        .iter()
+        .map(|(id, origin)| format!("`{id}` (from {origin})"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    Some(format!(
+        "`{CLI_PROGRAM}` listed no model for a provider this host is signed in to, so the list also \
+         carries {entries}. The rest came from the driver's own command; a model id outside this \
+         list is still accepted when its provider is configured."
+    ))
+}
+
+/// The program name quoted in the note above. One driver has a discovery command today, and its
+/// name is what the sentence should say.
+const CLI_PROGRAM: &str = "opencode models";
+
+/// The catalogue for one driver on one host. `pin` is the bot's own model when the caller is asking
+/// for a bot: a configured provider the CLI's list omits borrows that id, so the bot's current pin is
+/// always among the options.
+pub fn catalogue_for(dune_home: &FsPath, driver: &str, pin: Option<&str>) -> Catalogue {
     let dir = driver_dir(dune_home, driver);
     let credentialed = credentialed_providers(dune_home, driver);
+    let config_default = std::fs::read_to_string(dir.join(".config/opencode/opencode.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
+        .and_then(|document| configured_model(&document))
+        .map(|m| m.id());
 
     // 1. The driver's own cached model registry — the richest, and the one that changes when the
     //    owner signs a provider in.
@@ -315,10 +643,43 @@ pub fn catalogue(dune_home: &FsPath, driver: &str) -> Catalogue {
         let default = configured_model(&document)
             .map(|m| m.id())
             .or_else(|| models.first().map(Model::id));
-        return Catalogue { driver: driver.to_string(), source: Source::DriverModels, models, default };
+        return Catalogue {
+            driver: driver.to_string(),
+            source: Source::DriverModels,
+            models,
+            default,
+            note: None,
+        };
     }
 
-    // 2. The driver's config: what it declares, plus the model it is pinned to.
+    // 2. The driver's own command. Its answer is the list `opencode models` prints; a configured
+    //    provider it leaves out is appended from the pin/config/built-in default, with a note.
+    if let Some(mut models) = discover_cli(dune_home, driver) {
+        let mut seen: Vec<Model> = Vec::new();
+        models.retain(|m| {
+            if seen.contains(m) {
+                false
+            } else {
+                seen.push(m.clone());
+                true
+            }
+        });
+        let note = credentialed.as_deref().and_then(|configured| {
+            include_configured_providers(&mut models, configured, pin, config_default.as_deref())
+        });
+        return Catalogue {
+            driver: driver.to_string(),
+            source: Source::DriverCli,
+            default: config_default
+                .clone()
+                .filter(|id| models.iter().any(|m| &m.id() == id))
+                .or_else(|| models.first().map(Model::id)),
+            models,
+            note,
+        };
+    }
+
+    // 3. The driver's config: what it declares, plus the model it is pinned to.
     for relative in [".config/opencode/opencode.json", "opencode.json"] {
         let path = dir.join(relative);
         let Ok(text) = std::fs::read_to_string(&path) else { continue };
@@ -337,10 +698,16 @@ pub fn catalogue(dune_home: &FsPath, driver: &str) -> Catalogue {
         let default = configured
             .map(|m| m.id())
             .or_else(|| models.first().map(Model::id));
-        return Catalogue { driver: driver.to_string(), source: Source::DriverConfig, models, default };
+        return Catalogue {
+            driver: driver.to_string(),
+            source: Source::DriverConfig,
+            models,
+            default,
+            note: None,
+        };
     }
 
-    // 3. Nothing on disk: the driver is new, or was never signed in here.
+    // 4. Nothing on disk: the driver is new, or was never signed in here.
     let models: Vec<Model> = BUILTIN
         .iter()
         .map(|(provider, model)| Model {
@@ -353,7 +720,13 @@ pub fn catalogue(dune_home: &FsPath, driver: &str) -> Catalogue {
         source: Source::Builtin,
         default: models.first().map(Model::id),
         models,
+        note: None,
     }
+}
+
+/// The catalogue with no bot pin — for `/v1/harness/{driver}/models` and for validation.
+pub fn catalogue(dune_home: &FsPath, driver: &str) -> Catalogue {
+    catalogue_for(dune_home, driver, None)
 }
 
 /// The driver a catalogue request is about: the named one, else the bot's, else the first driver
@@ -415,10 +788,10 @@ pub async fn models_route(
         }
     }
     let driver = resolve_driver(&st.home, query.driver.as_deref(), bot, std::env::var_os("PATH").as_deref());
-    let catalogue = catalogue(&st.home, &driver);
     let current = bot
         .and_then(|bot| binding::load(&st.home, bot).ok())
         .and_then(|bound| bound.binding.model);
+    let catalogue = catalogue_for(&st.home, &driver, current.as_deref());
     Ok(Json(catalogue.to_json(bot, current.as_deref())))
 }
 
@@ -448,11 +821,13 @@ pub async fn driver_models_route(
 
 /// Validate a model a caller wants to pin, against the catalogue the bot's driver actually has.
 ///
-/// `Ok` carries the trimmed model. A refusal is a `422 unknown_model` naming the driver, the source
-/// and the nearest options — a sentence the sheet can show verbatim. When the catalogue is the
-/// built-in stub, nothing is refused: the host has no list to judge by, and refusing a model that
-/// would have run is worse than accepting one that will not (the driver says so on the next turn,
-/// with its own sentence).
+/// `Ok` carries the trimmed model. Three things are refused, and only three: a name longer than
+/// `MAX_MODEL_BYTES`, a name containing whitespace or a control character, and an explicit
+/// `provider/model` whose provider this host knows neither from `auth.json` nor from the catalogue.
+/// A model id from a *configured* provider is accepted even when the catalogue did not list it — the
+/// owner may know a model the driver's own `models` command has not printed — and a bare id names no
+/// provider, so the driver decides what it means. When the catalogue is the built-in stub, nothing is
+/// refused beyond those shape checks: the host has no list to judge by.
 pub fn check_model(
     dune_home: &FsPath,
     driver: &str,
@@ -481,25 +856,51 @@ pub fn check_model(
     if !catalogue.source.authoritative() || catalogue.contains(model) {
         return Ok(Some(model.to_string()));
     }
-    let mut nearest: Vec<String> = catalogue
+    let (provider, _) = split_model(model);
+    // A bare id names no provider, so there is nothing to be wrong about: the driver decides what it
+    // means. This is the free-form row's `provider/model or bare id` path.
+    if provider.is_empty() {
+        return Ok(Some(model.to_string()));
+    }
+    // A configured provider's model is accepted even when the catalogue does not list it: the CLI's
+    // list can be stale or narrower than the provider's account, and the owner may know a model the
+    // driver's own `models` command has not printed yet. The provider is the part we can check.
+    let configured = credentialed_providers(dune_home, driver).unwrap_or_default();
+    if configured.iter().any(|p| p == &provider) {
+        return Ok(Some(model.to_string()));
+    }
+    // An explicit provider this host has neither a credential for nor in the catalogue is the one
+    // refusal left: it cannot run, and the sentence names the provider, this model, and what the
+    // host does know.
+    let mut known: Vec<String> = configured.clone();
+    known.extend(catalogue.models.iter().map(|m| m.provider.clone()));
+    known.sort();
+    known.dedup();
+    let examples = catalogue
         .models
         .iter()
-        .map(Model::id)
-        .filter(|id| id.contains(model) || model.contains(id.split('/').next_back().unwrap_or("")))
+        .filter(|m| known.iter().any(|p| p == &m.provider))
         .take(3)
-        .collect();
-    if nearest.is_empty() {
-        nearest = catalogue.ids().into_iter().take(3).collect();
-    }
+        .map(Model::id)
+        .collect::<Vec<_>>();
+    let known_sentence = if known.is_empty() {
+        "no provider at all".to_string()
+    } else {
+        format!("`{}`", known.join("`, `"))
+    };
+    let example_sentence = if examples.is_empty() {
+        String::new()
+    } else {
+        format!(" (e.g. {})", examples.join(", "))
+    };
     Err(crate::bot_admin::BotError::refusal(
         StatusCode::UNPROCESSABLE_ENTITY,
-        "unknown_model",
+        "unknown_provider",
         format!(
-            "`{model}` is not a model `{driver}` can run on this host — its list came from {} \
-             ({} models, e.g. {}). Open the model sheet to see them all.",
-            catalogue.source.as_str(),
-            catalogue.models.len(),
-            nearest.join(", ")
+            "`{model}` names the provider `{provider}`, which `{driver}` does not have a credential \
+             or a model entry for on this host — it knows {known_sentence}{example_sentence}. A \
+             model from a configured provider is accepted even when the driver's list omits it; use \
+             one of those, or sign `{provider}` in and reopen the model sheet."
         ),
     ))
 }
@@ -634,19 +1035,21 @@ mod tests {
     }
 
     #[test]
-    fn an_authoritative_catalogue_refuses_an_unknown_model_with_a_sentence() {
+    fn an_authoritative_catalogue_refuses_an_unknown_provider_with_a_sentence() {
         let home = scratch("refuse");
         let dir = driver_dir(&home, "opencode");
         write(
             &dir.join(".cache/opencode/models.json"),
             r#"{"opencode-go": {"models": {"deepseek-v4.1-flash": {}}}}"#,
         );
-        let error = check_model(&home, "opencode", Some("nope/nope"))
-            .expect_err("a model the driver does not list");
-        assert_eq!(error.code, "unknown_model");
+        let error = check_model(&home, "opencode", Some("nobody/nothing"))
+            .expect_err("a provider the host does not know");
+        assert_eq!(error.code, "unknown_provider");
         assert_eq!(error.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(error.detail.contains("nobody/nothing"), "{}", error.detail);
+        assert!(error.detail.contains("nobody"), "{}", error.detail);
         assert!(error.detail.contains("opencode"), "{}", error.detail);
-        assert!(error.detail.contains("driver-models"), "{}", error.detail);
+        assert!(error.detail.contains("opencode-go"), "{}", error.detail);
         assert!(error.detail.contains("deepseek-v4.1-flash"), "{}", error.detail);
 
         // The model it does list, and the driver's own default, both pass.
@@ -656,6 +1059,209 @@ mod tests {
         );
         assert_eq!(check_model(&home, "opencode", None).expect("no model"), None);
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_configured_providers_model_is_accepted_even_when_the_list_omits_it() {
+        let home = scratch("configured-model");
+        let dir = driver_dir(&home, "opencode");
+        write(
+            &dir.join(".cache/opencode/models.json"),
+            r#"{"opencode-go": {"models": {"deepseek-v4.1-flash": {}}}}"#,
+        );
+        write(&dir.join("auth.json"), r#"{"opencode-go": {"type": "api", "key": "x"}}"#);
+        // `opencode-go/kimi-k3` is not in `models.json`, but the provider is configured: the owner
+        // may know a model the driver's own list has not printed. It is written, not refused.
+        assert_eq!(
+            check_model(&home, "opencode", Some("opencode-go/kimi-k3")).expect("configured"),
+            Some("opencode-go/kimi-k3".to_string())
+        );
+        // A bare id names no provider, so shape is all the host can judge.
+        assert_eq!(
+            check_model(&home, "opencode", Some("something-new")).expect("bare id"),
+            Some("something-new".to_string())
+        );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn the_cli_parser_takes_one_whitespace_free_provider_slash_model_per_line() {
+        let models = parse_cli_models(
+            "opencode/beam-free\n\
+             \n\
+             opencode-go/kimi-k3\n\
+             opencode-go/kimi-k3\n\
+             openrouter/anthropic/claude\n\
+             a log line with spaces\n\
+             /leading\n\
+             trailing/\n\
+             *banner*\n",
+        );
+        assert_eq!(
+            models.iter().map(Model::id).collect::<Vec<_>>(),
+            vec![
+                "opencode/beam-free",
+                "opencode-go/kimi-k3",
+                "openrouter/anthropic/claude"
+            ]
+        );
+        assert_eq!(models[2].provider, "openrouter");
+        assert_eq!(models[2].model, "anthropic/claude");
+    }
+
+    #[test]
+    fn the_cli_answer_is_cached_private_and_a_second_call_does_not_run_the_command_again() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let home = scratch("cli-cache");
+            let dir = driver_dir(&home, "opencode");
+            std::fs::create_dir_all(&dir).unwrap();
+            write(&dir.join("auth.json"), r#"{"opencode-go": {"type": "api", "key": "x"}}"#);
+            let program = dir.join("fake-opencode");
+            let install = |body: &str| {
+                std::fs::write(&program, format!("#!/bin/sh\n{body}\n")).unwrap();
+                std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+            };
+            install("printf 'opencode/first\\n'");
+            let first = discover_cli_with(&home, "opencode", &program, &["models"], Duration::from_secs(2))
+                .expect("the fake driver answers");
+            assert_eq!(first.iter().map(Model::id).collect::<Vec<_>>(), vec!["opencode/first"]);
+
+            let cache = cache_path(&dir);
+            let meta = std::fs::metadata(&cache).expect("cache written");
+            assert_eq!(meta.permissions().mode() & 0o777, 0o600, "the cache is private");
+
+            // A different answer from the command must not be seen while the cache is fresh.
+            install("printf 'opencode/second\\n'");
+            let again = discover_cli_with(&home, "opencode", &program, &["models"], Duration::from_secs(2))
+                .expect("cached");
+            assert_eq!(again.iter().map(Model::id).collect::<Vec<_>>(), vec!["opencode/first"]);
+            let _ = std::fs::remove_dir_all(&home);
+        }
+    }
+
+    #[test]
+    fn an_expired_cli_cache_is_asked_again() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let home = scratch("cli-ttl");
+            let dir = driver_dir(&home, "opencode");
+            std::fs::create_dir_all(&dir).unwrap();
+            let program = dir.join("fake-opencode");
+            let install = |body: &str| {
+                std::fs::write(&program, format!("#!/bin/sh\n{body}\n")).unwrap();
+                std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+            };
+            install("printf 'opencode/old\\n'");
+            discover_cli_with(&home, "opencode", &program, &["models"], Duration::from_secs(2))
+                .expect("first answer");
+
+            // Age the cache past the TTL, keeping its other fields intact.
+            let mut cache: CliCache =
+                serde_json::from_str(&std::fs::read_to_string(cache_path(&dir)).unwrap()).unwrap();
+            cache.fetched_at = 0;
+            std::fs::write(cache_path(&dir), serde_json::to_vec(&cache).unwrap()).unwrap();
+
+            install("printf 'opencode/new\\n'");
+            let again = discover_cli_with(&home, "opencode", &program, &["models"], Duration::from_secs(2))
+                .expect("fresh answer");
+            assert_eq!(again.iter().map(Model::id).collect::<Vec<_>>(), vec!["opencode/new"]);
+            let _ = std::fs::remove_dir_all(&home);
+        }
+    }
+
+    #[test]
+    fn a_new_auth_mtime_invalidates_the_cli_cache() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let home = scratch("cli-auth-mtime");
+            let dir = driver_dir(&home, "opencode");
+            std::fs::create_dir_all(&dir).unwrap();
+            write(&dir.join("auth.json"), r#"{"opencode-go": {"type": "api", "key": "x"}}"#);
+            let program = dir.join("fake-opencode");
+            let install = |body: &str| {
+                std::fs::write(&program, format!("#!/bin/sh\n{body}\n")).unwrap();
+                std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+            };
+            install("printf 'opencode/before-login\\n'");
+            discover_cli_with(&home, "opencode", &program, &["models"], Duration::from_secs(2))
+                .expect("before");
+
+            // A login rewrite changes `auth.json`'s mtime; a cache carrying the old stamp is stale.
+            let mut cache: CliCache =
+                serde_json::from_str(&std::fs::read_to_string(cache_path(&dir)).unwrap()).unwrap();
+            cache.auth_mtime = cache.auth_mtime.map(|stamp| stamp + 1);
+            std::fs::write(cache_path(&dir), serde_json::to_vec(&cache).unwrap()).unwrap();
+
+            install("printf 'opencode/after-login\\n'");
+            let again = discover_cli_with(&home, "opencode", &program, &["models"], Duration::from_secs(2))
+                .expect("after");
+            assert_eq!(again.iter().map(Model::id).collect::<Vec<_>>(), vec!["opencode/after-login"]);
+            let _ = std::fs::remove_dir_all(&home);
+        }
+    }
+
+    #[test]
+    fn a_configured_provider_the_cli_omits_is_added_from_the_pin_and_says_so() {
+        let mut models = vec![Model {
+            provider: "opencode".to_string(),
+            model: "beam-free".to_string(),
+        }];
+        let note = include_configured_providers(
+            &mut models,
+            &["opencode-go".to_string()],
+            Some("opencode-go/kimi-k3"),
+            None,
+        )
+        .expect("opencode-go was added");
+        assert_eq!(models.len(), 2);
+        assert_eq!(models[1].id(), "opencode-go/kimi-k3");
+        assert!(note.contains("opencode-go/kimi-k3"), "{note}");
+        assert!(note.contains("pin"), "{note}");
+        assert!(note.contains("opencode models"), "{note}");
+
+        // No pin: the built-in default keeps the provider selectable and the note says where from.
+        let mut models = vec![Model {
+            provider: "opencode".to_string(),
+            model: "beam-free".to_string(),
+        }];
+        let note = include_configured_providers(
+            &mut models,
+            &["opencode-go".to_string()],
+            None,
+            None,
+        )
+        .expect("built-in default");
+        assert_eq!(models[1].id(), "opencode-go/deepseek-v4.1-flash");
+        assert!(note.contains("built-in"), "{note}");
+    }
+
+    #[test]
+    fn a_cli_that_misses_the_deadline_falls_through_instead_of_holding_the_route() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let home = scratch("cli-timeout");
+            let dir = driver_dir(&home, "opencode");
+            std::fs::create_dir_all(&dir).unwrap();
+            let program = dir.join("slow-opencode");
+            std::fs::write(&program, "#!/bin/sh\nsleep 5\nprintf 'opencode/late\\n'\n").unwrap();
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let started = Instant::now();
+            let result = discover_cli_with(
+                &home,
+                "opencode",
+                &program,
+                &["models"],
+                Duration::from_millis(200),
+            );
+            assert!(result.is_none());
+            assert!(started.elapsed() < Duration::from_secs(2), "the child was cut off");
+            let _ = std::fs::remove_dir_all(&home);
+        }
     }
 
     #[test]

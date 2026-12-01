@@ -45,6 +45,8 @@ struct MacModelSheet: View {
     @State private var confirmation = ""
     @State private var provider: String?
     @State private var query = ""
+    @State private var customModel = ""
+    @State private var showingCustom = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -240,6 +242,54 @@ struct MacModelSheet: View {
                     }
                 }
                 .frame(height: 178)
+            }
+
+            // The last row is an escape hatch: a model id the driver's `models` command has not
+            // printed yet. The host accepts it when its provider is configured, even though the
+            // catalogue above does not list it.
+            Divider()
+                .padding(.vertical, 2)
+            Button {
+                showingCustom.toggle()
+                if showingCustom { query = "" }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "keyboard")
+                        .font(TypeScale.font(TypeScale.caption))
+                        .foregroundStyle(Tokens.textMuted)
+                        .accessibilityHidden(true)
+                    Text("Use a model id")
+                        .font(TypeScale.font(Tokens.textSM, weight: .regular))
+                        .foregroundStyle(Tokens.textPrimary)
+                    Spacer(minLength: 4)
+                }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(busy)
+            .duneFocusQuiet()
+            .accessibilityIdentifier("useModelIDRow")
+
+            if showingCustom {
+                HStack(spacing: 6) {
+                    TextField("provider/model or model id", text: $customModel)
+                        .textFieldStyle(.plain)
+                        .font(TypeScale.font(Tokens.textSM))
+                        .onSubmit { Task { await selectCustom() } }
+                        .accessibilityIdentifier("customModelField")
+                    DuneButton("Use", kind: .secondary, size: .small) {
+                        Task { await selectCustom() }
+                    }
+                    .disabled(busy || customModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                .padding(.horizontal, 8)
+                Text("A model id this host has not listed is accepted when its provider is configured.")
+                    .font(TypeScale.font(TypeScale.caption))
+                    .foregroundStyle(Tokens.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 8)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -500,6 +550,22 @@ struct MacModelSheet: View {
         // The effort level and the aux model live in the bot's config, which is a second, independent
         // read: a host without that route leaves the effort column inert rather than wrong.
         settings = try? await model.modelSettings(for: bot.id)
+    }
+
+    /// The free-form row: `provider/model` or a bare id, written through the same
+    /// `configureModel` → `PATCH /v1/bots/{bot}` path as a listed option. `provider` is only the part
+    /// before the first `/`; a bare id sends an empty provider, and the host accepts it.
+    private func selectCustom() async {
+        let raw = customModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return }
+        let parts = raw.split(separator: "/", maxSplits: 1, omittingEmptySubsequences: false)
+        let provider = parts.count > 1 ? String(parts[0]) : ""
+        let label = parts.count > 1 ? String(parts[1]) : raw
+        await select(ModelOption(id: raw, provider: provider, label: label), confirmed: false)
+        if error == nil {
+            customModel = ""
+            showingCustom = false
+        }
     }
 
     /// Mirrors the phone: ask without consent first, show the host's sentence, and only repeat the

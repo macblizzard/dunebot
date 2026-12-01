@@ -159,3 +159,42 @@ class ThePhoneHasTheDesktopsModelSheet(unittest.TestCase):
         # What it is for is still there.
         for section in ("identitySection", "descriptionSection", "dangerSection"):
             self.assertIn(section, self.EDIT)
+
+
+class TheLastRowIsAModelIDYouCanType(unittest.TestCase):
+    """A catalogue can be narrower than the account behind it — `opencode models` prints the CLI's
+    list, not every model a configured provider accepts. Both sheets therefore end their model list
+    with a free-form row, and it writes through the same `PATCH /v1/bots/{bot}` path."""
+
+    MAC = (ROOT / "Apps" / "DuneMac" / "Views" / "MacModelSheet.swift").read_text(encoding="utf-8")
+    PHONE = (ROOT / "Apps" / "DuneMobile" / "Views" / "BotModelSheet.swift").read_text(encoding="utf-8")
+
+    def testTheRowIsLastInBothModelLists(self) -> None:
+        for name, sheet in (("mac", self.MAC), ("phone", self.PHONE)):
+            with self.subTest(app=name):
+                self.assertIn("Use a model id", sheet)
+                self.assertIn('accessibilityIdentifier("useModelIDRow")', sheet)
+                # It sits after the catalogue's options, not among them.
+                started = sheet.index("ForEach(options") if name == "mac" \
+                    else sheet.index("ForEach(catalog.options")
+                self.assertLess(started, sheet.index("Use a model id"))
+
+    def testTheFieldTakesProviderSlashModelOrABareID(self) -> None:
+        for name, sheet in (("mac", self.MAC), ("phone", self.PHONE)):
+            with self.subTest(app=name):
+                self.assertIn('TextField("provider/model or model id"', sheet)
+                self.assertIn('accessibilityIdentifier("customModelField")', sheet)
+                self.assertIn('split(separator: "/", maxSplits: 1', sheet)
+                # A bare id sends an empty provider, which the host accepts.
+                self.assertIn('parts.count > 1 ? String(parts[0]) : ""', sheet)
+
+    def testTheFreeFormPathIsTheSameWrite(self) -> None:
+        for name, sheet in (("mac", self.MAC), ("phone", self.PHONE)):
+            with self.subTest(app=name):
+                custom = sheet[sheet.index("private func selectCustom()"):]
+                custom = custom[:custom.index("private func select(", 10)]
+                self.assertIn("await select(ModelOption(id: raw, provider: provider, label: label)",
+                              custom)
+                # `select` is the one place that writes: configureModel is not bypassed.
+                select = sheet[sheet.index("private func select(_ option: ModelOption"):]
+                self.assertIn("model.configureModel(botID: bot.id", select)
