@@ -238,18 +238,16 @@ class ResetShowsTheEmptyConversationWithoutARefresh(unittest.TestCase):
         self.assertIn("sessionID = model.selectedSessionID", phone)
 
 
-class SteerIsOfferedAndItsAnswerIsShown(unittest.TestCase):
-    def test_a_second_send_offers_a_correction_or_cancel_and_send(self) -> None:
+class ASecondSendSteersAndItsAnswerIsShown(unittest.TestCase):
+    def test_a_send_into_a_running_turn_goes_in_as_a_correction(self) -> None:
         send = body(MODEL_SRC, "public func send() async {", "\n    }")
         self.assertIn("let turn = await liveHostTurn(for: bot)", send)
-        # The offer carries the host's own answer about the driver, so a driver that cannot steer
-        # is offered Cancel and send instead of a correction it would refuse.
-        self.assertIn("offerSteer(text, turnID: turn, steerable: canSteer(bot))", send)
-        # Offered, not submitted: the words are held and the composer cleared.
-        offer = body(MODEL_SRC, "public func offerSteer(_ text: String, turnID: String, steerable: Bool)",
-                     "\n    }")
-        self.assertIn("steerOffer = SteerOffer(turnID: turnID, text: text, steerable: steerable)", offer)
-        self.assertIn('draft = ""', offer)
+        # The owner's report: no choice bar for a driver that steers — the send path calls the
+        # route itself, and the host's answer is the only thing the owner sees.
+        self.assertIn("if canSteer(bot) {", send)
+        self.assertIn("await steer(text, turnID: turn)", send)
+        steer = body(MODEL_SRC, "public func steer(_ text: String, turnID: String) async {", "\n    }")
+        self.assertIn("try await events.steer(bot: bot, turnID: turnID, text: text)", steer)
 
     def test_the_turn_id_comes_from_the_host_not_from_memory(self) -> None:
         live = body(MODEL_SRC, "private func liveHostTurn(for bot: BotID)", "\n    }")
@@ -257,32 +255,33 @@ class SteerIsOfferedAndItsAnswerIsShown(unittest.TestCase):
         self.assertIn("await events.turnID(for: bot)", live)
 
     def test_202_re_reads_and_a_501_falls_back_to_cancel_and_send(self) -> None:
-        confirm = body(MODEL_SRC, "public func confirmSteer() async {", "\n    }")
-        self.assertIn("try await events.steer(bot: bot, turnID: offer.turnID, text: offer.text)",
-                      confirm)
+        steer = body(MODEL_SRC, "public func steer(_ text: String, turnID: String) async {", "\n    }")
+        self.assertIn("try await events.steer(bot: bot, turnID: turnID, text: text)", steer)
         # 202 — said and recorded — so the host's own row is what the read finds.
-        self.assertIn("await refreshHarnessTranscript(bot)", confirm)
-        # 501 is the probe being wrong, not a paragraph to show: the same offer becomes
-        # cancel-and-send, which works on every driver.
-        self.assertIn("if Self.isSteerUnsupported(error) {", confirm)
-        self.assertIn("steerable: false", confirm)
+        self.assertIn("await refreshHarnessTranscript(bot)", steer)
+        # 501 is the table being wrong, not a paragraph to show: the same words become the
+        # cancel-and-send offer, which works on every driver.
+        self.assertIn("if Self.isSteerUnsupported(error) {", steer)
+        self.assertIn("steerOffer = SteerOffer(turnID: turnID, text: text)", steer)
         # Every other refusal still puts the words back where they were.
-        self.assertIn("draft = offer.text", confirm)
-        self.assertIn("lastSendError = why", confirm)
+        self.assertIn("draft = text", steer)
+        self.assertIn("lastSendError = why", steer)
 
     def test_declining_keeps_the_text(self) -> None:
         decline = body(MODEL_SRC, "public func declineSteer()", "\n    }")
         self.assertIn("draft = offer.text", decline)
 
-    def test_both_shells_draw_the_offer_and_both_answers(self) -> None:
+    def test_both_shells_draw_only_the_fallback_and_both_its_answers(self) -> None:
         for path in (MAC_BAR, PHONE_CHAT):
             code = path.read_text(encoding="utf-8")
             with self.subTest(file=path.name):
                 self.assertIn("model.steerOffer", code)
-                self.assertIn("confirmSteer()", code)
-                self.assertIn("declineSteer()", code)
-                self.assertIn("Send as correction", code)
+                self.assertIn("model.confirmCancelAndSend()", code)
+                self.assertIn("model.declineSteer()", code)
                 self.assertIn("steerOffer", code)
+                # The steer verb is not a button any more: sending is how a correction is sent.
+                self.assertNotIn("Send as correction", code)
+                self.assertNotIn("confirmSteer", code)
 
 
 class InstructionsAreReadAndWrittenThroughTheHost(unittest.TestCase):

@@ -194,7 +194,7 @@ swap. Shapes were taken from the Swift decoders, not invented.
 A host **with** an engine keeps its categories on the engine's socket (`bots.categories`), so the
 `/v1/categories` routes answer `501` with `code: "engine_only"` there; the apps ask the host first and
 fall back on that answer (`Sources/DuneAppKit/BotCategoryRoutes.swift`).
-| `GET /v1/bot-defaults` · `PUT /v1/bot-defaults/soul` | `{soul:{text,chars,present,updated_at}, built_in}` |
+| `GET /v1/bot-defaults` · `PUT /v1/bot-defaults/soul` | `{soul:{text,chars,present,updated_at}, built_in}` — read **at create**: a new bot is seeded with this text as its own `soul.md` (the same document `PUT /v1/bots/{bot}/instructions/soul` writes), an empty default seeds nothing, and an existing bot's soul is never touched |
 | `GET /v1/bot-icons` · `PUT /v1/bot-icons/{bot}` | `{faces:{bot:{avatar, definition?, color?, material?}}, icons:{}}` — `material` is `solid` (absent means this) or `glass`; anything else is a 400, and clearing `definition` clears it |
 | `GET /v1/bots/disabled` · `POST /v1/bots/{bot}/state` | `{disabled:[…]}` / `{enabled:bool}` |
 | `GET/PUT /v1/bots/approvals` | `{mode, profiles, unset, updated, failed}` |

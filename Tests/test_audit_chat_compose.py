@@ -77,7 +77,12 @@ class SendDoubleFireTests(unittest.TestCase):
 
     def test_the_claim_precedes_the_first_await(self) -> None:
         send_body = body(APP, "public func send() async {", "let attachedNames =")
-        claim = send_body.index("sending = true")
+        # The ordinary send's claim, which is the one the truncate below follows: the correction
+        # path above it claims too, and has no truncate to lose a race with.
+        claims = [at for at in range(len(send_body))
+                  if send_body.startswith("sending = true", at)]
+        self.assertTrue(claims, "send() claims the turn")
+        claim = claims[-1]
         truncate = send_body.index("await client.truncateMessages")
         self.assertLess(claim, truncate,
                         "a second Send during the truncate round-trip re-enters while "
@@ -85,10 +90,19 @@ class SendDoubleFireTests(unittest.TestCase):
         self.assertIn("defer { sending = false }", send_body)
 
     def test_every_exit_path_is_covered_by_the_defer(self) -> None:
-        # The explicit releases are gone: only the entry claim and its defer remain.
+        # Two paths claim the turn — the correction sent into the running turn, and the ordinary
+        # send — and each one is released by its own `defer`. There is no explicit release left, so
+        # no exit path can leave `sending` claimed.
         send_body = body(APP, "public func send() async {", "private func announce(")
-        self.assertEqual(send_body.count("sending = true"), 1)
-        self.assertEqual(send_body.count("sending = false"), 1)
+        claims = [at for at in range(len(send_body))
+                  if send_body.startswith("sending = true", at)]
+        self.assertEqual(len(claims), 2,
+                         "the correction into a running turn, and the ordinary send")
+        for at in claims:
+            self.assertIn("defer { sending = false }", send_body[at:at + 240],
+                          "every claim is paired with a defer that releases it")
+        self.assertEqual(send_body.count("sending = false"), 2,
+                         "a release outside a defer is the bug the defer exists to prevent")
 
 
 class MacAttachmentOnlySendTests(unittest.TestCase):

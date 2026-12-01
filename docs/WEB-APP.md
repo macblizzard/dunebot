@@ -122,7 +122,7 @@ none of the four is wired here yet — and the table says so rather than implyin
 | Rename | `PATCH /v1/bots/{bot}/conversation` | yes — inline field (Mac), name sheet (phone) | **no** — no title control on the page |
 | Archive + the archive | `POST /v1/bots/{bot}/conversation/archive`, `GET /v1/bots/{bot}/conversation/archived` | yes — panel/drawer rows, read-only archive | **no** — nothing is archived because nothing is the daemon's conversation |
 | Compact | `POST /v1/bots/{bot}/conversation/compress` | yes — `/compact`, panel row, palette | **no** — the page's transcript is not the daemon's, so there is nothing to compact |
-| Steer | `POST /v1/bots/{bot}/messages/{turn}/steer` | yes — *Send as correction*, with the host's `202`/`501` | **no** — one send is a new turn; a second send while one runs is refused by the page |
+| Steer | `POST /v1/bots/{bot}/messages/{turn}/steer` | yes — a send into a running turn is a correction, with the host's `202`/`501` | **no** — one send is a new turn; a second send while one runs is refused by the page |
 
 Closing this is the same piece of work as parity item 1 below: the browser would have to read and
 write the daemon's conversation store (`harness_messages`) instead of its own file. Until then the

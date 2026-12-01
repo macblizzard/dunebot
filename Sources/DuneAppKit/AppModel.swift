@@ -3903,17 +3903,30 @@ public final class AppModel: ObservableObject {
         guard let sid = selectedSessionID, !sending,
               !text.isEmpty || !pendingAttachments.isEmpty else { return }
         // A second send into a turn the host is still answering is a **correction**, not a second
-        // prompt. On a Dunebot host there is no busy policy to queue it: the one mid-turn verb the
-        // daemon has is `POST /v1/bots/{bot}/messages/{turn}/steer`, and it answers `501` for a
-        // driver that cannot be steered. So the app *offers* the correction instead of assuming it:
-        // the host's answer — `202` or the 501 sentence — is what the owner sees.
+        // prompt — and for a driver that takes one it goes in without asking. On a Dunebot host
+        // there is no busy policy to queue it: the one mid-turn verb the daemon has is
+        // `POST /v1/bots/{bot}/messages/{turn}/steer`. So the composer decides nothing: the words go
+        // to that route and the host's answer (`202`, or the `501` sentence) is what the owner sees.
+        //
+        // Only a driver whose table says it cannot steer is offered the fallback — cancel the turn
+        // and send, or send after — because a correction it would refuse is not a choice worth
+        // drawing. `canSteer` reads that table (`GET /v1/providers` → `session_steer`).
         if isStreaming, !text.isEmpty, pendingAttachments.isEmpty,
            let bot = selectedBotID, let turn = await liveHostTurn(for: bot) {
-            // Which offer is honest is the host's answer: its driver table says whether this CLI
-            // queues a second prompt. Read once per session, and only when a turn is busy — the
-            // ordinary send pays nothing for it.
+            // Read once per session, and only when a turn is busy — the ordinary send pays nothing
+            // for it. A table that could not be read is treated as "cannot steer", which is the
+            // answer that always has a working control behind it.
             if steerableDrivers.isEmpty { await refreshSteerCapability() }
-            offerSteer(text, turnID: turn, steerable: canSteer(bot))
+            if canSteer(bot) {
+                // Claim the turn while the route answers, exactly as an ordinary send does: a
+                // second ⌘↩ in the same instant must not post the correction twice.
+                sending = true
+                defer { sending = false }
+                draft = ""
+                await steer(text, turnID: turn)
+            } else {
+                offerSteer(text, turnID: turn)
+            }
             return
         }
         // Claim the turn **synchronously**, before the first await. The edit below (and the
@@ -5310,27 +5323,24 @@ public final class AppModel: ObservableObject {
     /// empty shelf, because "nothing was ever archived" and "I could not ask" are different.
     @Published public private(set) var archivedProblem: String?
 
-    /// A message typed into a turn that is still running, waiting for the owner to say whether it
-    /// is a **correction** to that turn or an ordinary message after it.
+    /// The words of a message sent into a turn that is still running, held by the **fallback** bar
+    /// for a driver that cannot take a correction.
     ///
-    /// `steerable` is the host's answer, not the app's assumption: `GET /v1/providers`
-    /// reports each driver's `session_steer`, and only a driver that queues a second prompt gets a
-    /// **Send as correction** button. Every other driver gets **Cancel and send**, which cancels the
-    /// running turn and sends the words as an ordinary message — a control that always works, in
-    /// place of one the host would answer `501`.
+    /// The default is not this: a send into a running turn goes straight in as a correction on a
+    /// driver whose table says it steers (`GET /v1/providers` → `session_steer`), with no choice
+    /// drawn. This offer exists only for the driver that cannot, and for a `501 steer_unsupported`
+    /// that contradicts the table — the composer then offers **Cancel and send**, which cancels the
+    /// running turn and sends the words as an ordinary message, and **Send after**, which keeps them
+    /// in the composer untouched.
     public struct SteerOffer: Identifiable, Equatable, Sendable {
         public let id: UUID
         public let turnID: String
         public let text: String
-        /// Whether this bot's driver takes a correction mid-turn. False means the composer offers
-        /// cancel-and-send instead, and never draws the correction button.
-        public let steerable: Bool
 
-        public init(turnID: String, text: String, steerable: Bool = false) {
+        public init(turnID: String, text: String) {
             self.id = UUID()
             self.turnID = turnID
             self.text = text
-            self.steerable = steerable
         }
     }
 
@@ -5531,45 +5541,46 @@ public final class AppModel: ObservableObject {
     ///
     /// Called by `send()` when a turn is in flight. The words are held here and the composer is
     /// cleared; declining puts them back, so nothing is lost either way.
-    public func offerSteer(_ text: String, turnID: String, steerable: Bool) {
-        steerOffer = SteerOffer(turnID: turnID, text: text, steerable: steerable)
+    public func offerSteer(_ text: String, turnID: String) {
+        steerOffer = SteerOffer(turnID: turnID, text: text)
         draft = ""
     }
 
-    /// "Send as correction" — the app calls the host's steer route and shows what it answers.
+    /// Put a message into the turn that is running — the composer's **default** for a second send.
+    ///
+    /// No choice is offered first: a driver whose table says it queues a second prompt gets the words
+    /// straight away, and the host's own answer is what the owner sees.
     ///
     /// * `202` → the turn queued a second prompt and wrote the correction as the owner's own row at
     ///   the point it was sent, so a re-read of the conversation shows it in place.
     /// * `501 steer_unsupported` → the host's sentence names the driver and says the correction was
-    ///   **not** dropped into the conversation. It goes in `lastSendError` and the text goes back in
-    ///   the composer, because the only thing the owner can do next is send it as a new message.
-    public func confirmSteer() async {
-        guard let offer = steerOffer else { return }
-        steerOffer = nil
+    ///   **not** dropped into the conversation. The table can be wrong about a CLI, so the same
+    ///   words become the fallback offer — cancel the turn and send, or send after — rather than a
+    ///   paragraph about ACP.
+    /// * Any other refusal → the host's sentence above the composer and the words back in it,
+    ///   because the only thing the owner can do next is send them again.
+    public func steer(_ text: String, turnID: String) async {
         guard let bot = selectedBotID, let events = botEvents else {
-            draft = offer.text
+            draft = text
             announceNote(HostRouteRefusal(.sessionSteer).message)
             return
         }
         do {
-            let ack = try await events.steer(bot: bot, turnID: offer.turnID, text: offer.text)
+            let ack = try await events.steer(bot: bot, turnID: turnID, text: text)
             // The host wrote the row before it answered, so the read is what puts it in the
             // transcript — at the point it was sent, above the rest of the answer.
             let read = await refreshHarnessTranscript(bot)
             if !read {
                 // The conversation could not be re-read (a dropped stream, a host that stopped
                 // answering): echo the words locally rather than pretend the correction vanished.
-                transcript.append(TranscriptEntry(id: "steer-\(ack.turnID)-\(offer.id.uuidString)",
+                transcript.append(TranscriptEntry(id: "steer-\(ack.turnID)-\(UUID().uuidString)",
                                                   role: .user, text: ack.text, at: ack.at ?? Date()))
             }
             announceNote("Correction sent into the turn that is running")
             lastSendError = nil
         } catch {
-            // A driver the probe said could steer answered `501` anyway — the probe is the host's
-            // table, and a table can be wrong about a CLI. Rather than print the 501 paragraph as a
-            // surprise, the same offer turns into the one control that always works.
             if Self.isSteerUnsupported(error) {
-                steerOffer = SteerOffer(turnID: offer.turnID, text: offer.text, steerable: false)
+                steerOffer = SteerOffer(turnID: turnID, text: text)
                 lastSendError = nil
                 announceNote("This bot's driver cannot take a mid-turn correction — cancel the turn "
                              + "and send instead?")
@@ -5580,7 +5591,7 @@ public final class AppModel: ObservableObject {
             let why = Self.retireReason(error)
             lastSendError = why
             announceNote(why)
-            draft = offer.text
+            draft = text
             ClientLog.note("steer refused: \(why)", level: .warning, category: "send")
         }
     }

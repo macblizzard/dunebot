@@ -1239,38 +1239,27 @@ struct ConversationScreen: View {
                 sendErrorBar(error)
             }
 
-            // A message typed into a turn that is still running. Which offer is honest is the
-            // host's answer: `GET /v1/harness/providers` reports each driver's `session_steer`. A
-            // driver that queues a second prompt gets **Send as correction**; every other driver
-            // gets **Cancel and send** (cancel the turn, then send), which always works.
+            // A message sent into a turn that is still running is a **correction**, and on a driver
+            // that takes one it goes in without a choice being drawn — `send()` calls the steer route
+            // itself. This bar is only the fallback: the driver's table says it cannot take a
+            // mid-turn correction (or answered `501` anyway), so the words are held here and the
+            // owner gets the one control that always works — cancel the turn and send — beside
+            // **Send after**, which puts them back untouched.
             if let offer = model.steerOffer {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(offer.steerable
-                         ? "This turn is still running — send this as a correction?"
-                         : "This bot's driver cannot take a mid-turn correction — cancel the turn and send?")
+                    Text("This bot's driver cannot take a mid-turn correction — cancel the turn and send?")
                         .font(TypeScale.font(TypeScale.caption))
                         .foregroundStyle(Tokens.accentText)
                         .fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 10) {
-                        if offer.steerable {
-                            Button("Send as correction") {
-                                Haptics.selection()
-                                Task { await model.confirmSteer() }
-                            }
-                            .buttonStyle(.plain)
-                            .font(TypeScale.font(TypeScale.sm, weight: .semibold))
-                            .foregroundStyle(Tokens.accentText)
-                            .duneFocusQuiet()
-                        } else {
-                            Button("Cancel and send") {
-                                Haptics.selection()
-                                Task { await model.confirmCancelAndSend() }
-                            }
-                            .buttonStyle(.plain)
-                            .font(TypeScale.font(TypeScale.sm, weight: .semibold))
-                            .foregroundStyle(Tokens.accentText)
-                            .duneFocusQuiet()
+                        Button("Cancel and send") {
+                            Haptics.selection()
+                            Task { await model.confirmCancelAndSend() }
                         }
+                        .buttonStyle(.plain)
+                        .font(TypeScale.font(TypeScale.sm, weight: .semibold))
+                        .foregroundStyle(Tokens.accentText)
+                        .duneFocusQuiet()
                         Button("Send after") {
                             Haptics.selection()
                             model.declineSteer()

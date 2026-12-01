@@ -117,28 +117,36 @@ class TheCorrectionIsOfferedOnlyWhenTheDriverCanSteer(unittest.TestCase):
         self.assertIn("harnessRoster.first(where: { $0.id == bot })", body)
         self.assertIn("steerableDrivers.contains(row.harness)", body)
 
-    def test_the_offer_carries_the_capability(self):
-        body = function_body(MODEL_SRC, "public func offerSteer(_ text: String, turnID: String")
-        self.assertIn("steerable: Bool", body)
-        self.assertIn("SteerOffer(turnID: turnID, text: text, steerable: steerable)", body)
+    def test_a_send_into_a_running_turn_steers_without_asking(self):
+        """The owner's report: sending while the bot works must *steer*, not offer a choice."""
         send = function_body(MODEL_SRC, "public func send() async")
-        self.assertIn("offerSteer(text, turnID: turn, steerable: canSteer(bot))", send)
+        self.assertIn("if canSteer(bot) {", send,
+                      "the host's driver table is what decides, and a steerable driver steers")
+        self.assertIn("await steer(text, turnID: turn)", send,
+                      "the steer route is called from the send path, not offered behind a button")
+        self.assertNotIn("offerSteer(text, turnID: turn, steerable:", send,
+                         "no offer is built for a steerable driver — there is nothing to choose")
 
-    def test_the_mac_never_draws_the_correction_without_the_capability(self):
-        source = MAC_BAR.read_text(encoding="utf-8")
-        at = source.index('TextButton("Send as correction"')
-        self.assertIn("if offer.steerable {", source[at - 400:at],
-                      "Send as correction must sit inside `if offer.steerable`")
-        at = source.index('TextButton("Cancel and send"')
-        self.assertIn("} else {", source[at - 200:at],
-                      "Cancel and send is the other branch, not an extra button")
+    def test_the_offer_is_only_the_fallback_for_a_driver_that_cannot_steer(self):
+        send = function_body(MODEL_SRC, "public func send() async")
+        fallback = send[send.index("if canSteer(bot) {"):]
+        self.assertIn("offerSteer(text, turnID: turn)", fallback,
+                      "the bar still exists, but only on the branch the driver cannot steer on")
+        offer = function_body(MODEL_SRC, "public func offerSteer(_ text: String, turnID: String")
+        self.assertNotIn("steerable", offer,
+                         "the offer no longer carries a capability: it is only drawn when there is none")
 
-    def test_the_phone_never_draws_the_correction_without_the_capability(self):
-        source = PHONE_CHAT.read_text(encoding="utf-8")
-        at = source.index('Button("Send as correction")')
-        self.assertIn("if offer.steerable {", source[at - 400:at])
-        at = source.index('Button("Cancel and send")')
-        self.assertIn("} else {", source[at - 200:at])
+    def test_neither_composer_draws_a_correction_button(self):
+        for path in (MAC_BAR, PHONE_CHAT):
+            source = path.read_text(encoding="utf-8")
+            with self.subTest(file=path.name):
+                # The choice is gone from both shells, not just the Mac's: a bar with two verbs is
+                # the thing the owner asked to be rid of.
+                self.assertNotIn("Send as correction", source)
+                self.assertIn('"Cancel and send"', source, "the fallback control is still there")
+                self.assertIn('"Send after"', source)
+                self.assertIn("model.confirmCancelAndSend()", source)
+                self.assertIn("model.declineSteer()", source)
 
 
 class CancelAndSendExistsOnBothShells(unittest.TestCase):
@@ -157,10 +165,10 @@ class CancelAndSendExistsOnBothShells(unittest.TestCase):
 
     def test_the_501_is_a_fallback_not_a_sentence_for_the_owner(self):
         self.assertIn("static func isSteerUnsupported(_ error: Error) -> Bool", MODEL_SRC)
-        body = function_body(MODEL_SRC, "public func confirmSteer() async")
+        body = function_body(MODEL_SRC, "public func steer(_ text: String, turnID: String) async")
         self.assertIn("if Self.isSteerUnsupported(error) {", body)
-        self.assertIn("steerable: false", body,
-                      "a 501 turns the same offer into cancel-and-send instead of showing the 501")
+        self.assertIn("steerOffer = SteerOffer(turnID: turnID, text: text)", body,
+                      "a 501 turns the correction into the fallback offer instead of showing the 501")
 
 
 if __name__ == "__main__":

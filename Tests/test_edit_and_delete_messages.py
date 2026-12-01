@@ -231,8 +231,11 @@ class TheAppConverges(unittest.TestCase):
         self.assertIn("draft = text", window, "the words go back into the composer")
         self.assertIn("return", window, "and nothing is sent")
         # The draft is only cleared after the truncate succeeded: the send path's `draft = ""` must
-        # come later in the function than the truncate call.
-        self.assertLess(truncate_at, send.find('draft = ""'))
+        # come later in the function than the truncate call. (The correction path above it clears
+        # the draft too, which is why this looks from the truncate forward.)
+        cleared = send.find('draft = ""', truncate_at)
+        self.assertGreaterEqual(cleared, 0, "the ordinary send clears the draft somewhere")
+        self.assertLess(truncate_at, cleared)
         self.assertIn("pendingEdit = nil", send)
 
     def test_the_composer_is_prefilled_from_the_message(self) -> None:

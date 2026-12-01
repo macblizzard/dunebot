@@ -42,3 +42,24 @@ out. It appears in the account's device list and can be revoked there; nothing c
 - On a LAN-only host the **password is the perimeter**: there is no tailnet identity in front of the
   port and no second factor behind it (`docs/ACCOUNTS.md` §4–§5).
 - The engine is separate. `DUNED_ENGINE_WS` must point at its WebSocket API.
+
+## Keeping the three harnesses current
+
+The full image bakes OpenCode, OhMyPi (`omp`) and Codex, each pinned by `ARG *_VERSION` in
+`deploy/docker/Dockerfile.full` with a checksum beside it. The pin is deliberate — an agent that
+changes under the owner is not a feature — but a pin nobody looks at becomes a year-old agent, and a
+bot that cannot reach a model its harness has learned to speak to is a bug the owner feels first.
+
+    python3 Tools/release/check_harness_pins.py          # prints pinned vs upstream, exit 1 on drift
+    python3 Tools/release/check_harness_pins.py --json   # for a schedule to diff
+
+Three readings matter:
+
+* **DRIFT** — upstream is ahead. Update the `ARG`, recompute the checksum the Dockerfile verifies
+  against, rebuild, then confirm the driver still answers: `duned harness probe <driver>`.
+* **in step** — nothing to do.
+* **pinned is NEWER than the published release** — the Dockerfile follows a repo whose tags are not
+  the ones upstream publishes. Look at the source, do not "fix" the number.
+
+A version's checksum lives beside its pin exactly so an update cannot quietly ship a different
+binary: the build fails rather than installing something unverified.

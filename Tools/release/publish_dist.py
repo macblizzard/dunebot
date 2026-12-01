@@ -219,7 +219,7 @@ def appcast_document(entry: dict, dmg_url: str, dmg_size: int, signature: str, n
         "page": html.escape(release_page, quote=True),
     }
     return f"""<?xml version="1.0" encoding="utf-8"?>
-rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
   <channel>
     <title>{SOURCE_NAME}</title>
     <link>{item['page']}</link>
