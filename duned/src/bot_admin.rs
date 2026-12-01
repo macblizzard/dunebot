@@ -488,6 +488,18 @@ pub fn create(
             eprintln!("skills: {} could not be written for bot {name}: {reason}", result.name);
         }
     }
+    // A new bot starts from the soul the owner saved for new bots (`PUT /v1/bot-defaults/soul`),
+    // written as this bot's own `soul.md` through the instruction path — the same file and the same
+    // ceiling `PUT /v1/bots/{bot}/instructions/soul` writes, so the Soul pane lists it and the next
+    // turn replays it. Nothing is written when no default was saved: the pane then says "Not written
+    // yet" rather than showing a document that reads as saved. Best effort, like the skills above:
+    // a default that cannot be written must not undo a bot that was created, and an existing bot's
+    // soul is never touched — the default is read at create time only.
+    if let Some(soul) = crate::bridge_routes::default_soul(home) {
+        if let Err(why) = crate::instructions::seed_soul(home, &name, &soul) {
+            eprintln!("soul: could not seed the default soul for bot {name}: {why}");
+        }
+    }
     view(home, &name)
 }
 
@@ -978,6 +990,126 @@ mod tests {
                 &crate::categories::read(&dir).unwrap_or_default()
             )["harness"],
             "omp"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The settings screen's own save, not a hand-written document: `PUT /v1/bot-defaults/soul` is
+    /// what the Bots pane calls, so the guard pins the bytes that route stores.
+    fn auth() -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            axum::http::header::AUTHORIZATION,
+            "Bearer test-local-token".parse().unwrap(),
+        );
+        headers
+    }
+
+    async fn save_default_soul(dir: &FsPath, text: &str) {
+        let st = Arc::new(crate::test_support::state(dir));
+        let saved = crate::bridge_routes::put_defaults_soul(
+            State(st),
+            auth(),
+            Json(json!({ "text": text })),
+        )
+        .await
+        .expect("the default soul is saved");
+        // The route's own answer, so a save that quietly dropped the text fails here rather than
+        // in a create two steps later.
+        assert_eq!(saved.0["soul"]["text"], text);
+    }
+
+    /// The one file a bot's soul is, at the path the instructions route reads: `soul.md` beside the
+    /// persona. Spelled out rather than reached through a helper, so a change to the convention
+    /// fails this file instead of following it.
+    fn soul_path(dir: &FsPath, bot: &str) -> std::path::PathBuf {
+        binding::harness_home(dir, bot)
+            .join("instructions")
+            .join(format!("{}.md", crate::instructions::SOUL))
+    }
+
+    /// What the Soul pane reads: the instructions route's own list, so "the file is there" and "the
+    /// pane shows it" cannot disagree.
+    async fn listed_documents(dir: &FsPath, bot: &str) -> Value {
+        let st = Arc::new(crate::test_support::state(dir));
+        crate::instructions::list(State(st), auth(), Path(bot.to_string()))
+            .await
+            .expect("the document list")
+            .0
+    }
+
+    #[tokio::test]
+    async fn a_new_bot_starts_from_the_saved_default_soul() {
+        let dir = scratch("default-soul");
+        let engine = dir.join("engine");
+        save_default_soul(&dir, "You are Nova. Be brief.").await;
+
+        create(&dir, &engine, None, &new_bot("aria")).expect("create");
+
+        // The owner's sentence, in the bot's own document — written at create, not at the next turn.
+        assert_eq!(
+            std::fs::read_to_string(soul_path(&dir, "aria")).expect("a seeded soul"),
+            "You are Nova. Be brief."
+        );
+        // And it is the same `soul` document the route and the pane read, not a second file.
+        let listed = listed_documents(&dir, "aria").await;
+        let soul = listed["documents"]
+            .as_array()
+            .expect("documents")
+            .iter()
+            .find(|doc| doc["name"] == crate::instructions::SOUL)
+            .expect("the seeded soul is a document the pane lists");
+        assert_eq!(soul["text"], "You are Nova. Be brief.");
+        assert_eq!(soul["present"], true, "{listed}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_bot_created_with_no_default_soul_gets_no_soul_document() {
+        for (tag, saved) in [("unset", None), ("blank", Some("   \n  "))] {
+            let dir = scratch(&format!("no-default-soul-{tag}"));
+            let engine = dir.join("engine");
+            if let Some(text) = saved {
+                save_default_soul(&dir, text).await;
+            }
+
+            create(&dir, &engine, None, &new_bot("aria")).expect("create");
+
+            // No file at all: an empty one would read as a soul that was written and then blanked,
+            // and the pane has to keep saying "Not written yet".
+            assert!(!soul_path(&dir, "aria").exists(), "{tag}: nothing was saved, so nothing is seeded");
+            let listed = listed_documents(&dir, "aria").await;
+            assert!(
+                listed["documents"]
+                    .as_array()
+                    .expect("documents")
+                    .iter()
+                    .all(|doc| doc["name"] != crate::instructions::SOUL),
+                "{tag}: the pane must not list a soul it never wrote: {listed}"
+            );
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[tokio::test]
+    async fn changing_the_default_soul_leaves_existing_bots_alone() {
+        let dir = scratch("default-soul-unchanged");
+        let engine = dir.join("engine");
+        save_default_soul(&dir, "The first default.").await;
+        create(&dir, &engine, None, &new_bot("aria")).expect("create aria");
+
+        // The settings screen promises "existing bots keep their own soul": this is that sentence.
+        save_default_soul(&dir, "The second default.").await;
+        assert_eq!(
+            std::fs::read_to_string(soul_path(&dir, "aria")).expect("aria's own soul"),
+            "The first default."
+        );
+
+        // The new default is not ignored either — the next bot created starts from it.
+        create(&dir, &engine, None, &new_bot("bruno")).expect("create bruno");
+        assert_eq!(
+            std::fs::read_to_string(soul_path(&dir, "bruno")).expect("bruno's seed"),
+            "The second default."
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -10,10 +10,12 @@
 
 
 use crate::routes::{require_device, AppState};
+use crate::store::Store;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
 use serde_json::{json, Value};
+use std::path::Path as FsPath;
 use std::sync::Arc;
 
 type AuthFail = (StatusCode, Json<Value>);
@@ -25,11 +27,30 @@ const DOC_APPROVALS: &str = "approvals";
 
 // ---- bot defaults -----------------------------------------------------------------
 
-fn defaults_doc(st: &AppState) -> Value {
-    st.store.doc_or(
+fn defaults_doc_in(store: &Store) -> Value {
+    store.doc_or(
         DOC_DEFAULTS,
         json!({"soul": {"text": "", "chars": 0, "present": false}, "built_in": null}),
     )
+}
+
+fn defaults_doc(st: &AppState) -> Value {
+    defaults_doc_in(&st.store)
+}
+
+/// The soul the settings screen saved for **new** bots, or `None` when nothing (or nothing but
+/// whitespace) has been saved.
+///
+/// Read from the same document `GET /v1/bot-defaults` serves, opening the state directory's own
+/// store rather than taking an [`AppState`]: `bot_admin::create` runs without one — the web form's
+/// create does too — and both must seed exactly the bytes the pane shows. A read failure is `None`
+/// for the same reason a fresh host is: nothing was saved, so a new bot starts with no soul and the
+/// pane says "not written yet" instead of claiming a document nobody wrote.
+pub(crate) fn default_soul(home: &FsPath) -> Option<String> {
+    let store = Store::open(&home.join("bridge.db")).ok()?;
+    let doc = defaults_doc_in(&store);
+    let text = doc.get("soul")?.get("text")?.as_str()?;
+    Some(text.to_string()).filter(|saved| !saved.trim().is_empty())
 }
 
 pub async fn get_defaults(

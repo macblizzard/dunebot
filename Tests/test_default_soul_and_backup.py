@@ -90,6 +90,55 @@ class TheBackupIsConfigOnly(unittest.TestCase):
         self.assertEqual(len(body), 2, "the import validates the name it is about to create")
 
 
+class ANewBotStartsFromTheSavedDefaultSoul(unittest.TestCase):
+    """The owner's report: a bot created from the app came up with an empty soul.
+
+    The Rust guard (`bot_admin::tests::a_new_bot_starts_from_the_saved_default_soul` and its two
+    neighbours) is the behaviour; this pins the shape of the write, because the failure mode was a
+    create that never wrote a soul at all.
+    """
+
+    BOT_ADMIN = (DAEMON / "src" / "bot_admin.rs").read_text(encoding="utf-8")
+    INSTRUCTIONS = (DAEMON / "src" / "instructions.rs").read_text(encoding="utf-8")
+
+    def test_create_reads_the_saved_default_and_seeds_it(self) -> None:
+        self.assertIn("crate::bridge_routes::default_soul(home)", self.BOT_ADMIN,
+                      "create reads `bot_defaults`, the document the settings screen wrote")
+        self.assertIn("crate::instructions::seed_soul(home, &name, &soul)", self.BOT_ADMIN,
+                      "and writes it as the new bot's own soul document")
+
+    def test_the_seed_is_the_same_document_the_route_writes(self) -> None:
+        # One path, one writer: the seed goes through `document_path` and the same `write_document`
+        # the route wraps, not a second file convention the Soul pane would never read.
+        self.assertIn('pub const SOUL: &str = "soul"', self.INSTRUCTIONS)
+        self.assertIn("write_document(&document_path(home, bot, SOUL), text)", self.INSTRUCTIONS)
+        self.assertIn("fn write_atomic(path: &FsPath, text: &str) -> Result<(), Fail>", self.INSTRUCTIONS)
+        self.assertIn("write_document(path, text).map_err(|refusal| bad(refusal.status, refusal.message))",
+                      self.INSTRUCTIONS)
+        # And the route's own ceiling, so a seeded soul cannot be one a save would refuse.
+        self.assertIn("if text.len() > MAX_DOCUMENT_BYTES", self.INSTRUCTIONS)
+
+    def test_a_symlinked_soul_is_refused_on_both_writers(self) -> None:
+        # The seed shares the route's protection: a `soul.md` that is a symlink is a `409` on the
+        # route and a refusal on the seed, never a write through the link.
+        self.assertIn("StatusCode::CONFLICT,\n            \"refusing to write through a symlink\",",
+                      self.INSTRUCTIONS)
+        self.assertIn("fn a_seeded_soul_is_not_written_through_a_symlink()", self.INSTRUCTIONS)
+
+    def test_an_empty_default_seeds_nothing(self) -> None:
+        # A blank file would read as a soul that was written and then emptied; the pane promises
+        # "Not written yet" instead, so nothing is written at all.
+        self.assertIn("Some(text.to_string()).filter(|saved| !saved.trim().is_empty())", DEFAULTS)
+        self.assertIn("if text.trim().is_empty() {\n        return Ok(());", self.INSTRUCTIONS)
+
+    def test_both_create_paths_are_the_one_create(self) -> None:
+        # `POST /v1/bots` and the web form's `POST /app/bots` both call `bot_admin::create`, so the
+        # seed cannot be applied to one surface only.
+        web = (DAEMON / "src" / "web" / "mod.rs").read_text(encoding="utf-8")
+        self.assertIn("crate::bot_admin::create(", web)
+        self.assertIn("create(&st.home, &st.engine_home, path_env.as_deref(), &new)", self.BOT_ADMIN)
+
+
 class BothAppsEditTheSameThing(unittest.TestCase):
     def test_the_client_carries_the_four_verbs(self) -> None:
         for token in ("func botDefaults", "func setDefaultSoul", "func exportBackup",
