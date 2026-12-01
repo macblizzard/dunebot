@@ -126,7 +126,7 @@ struct AppearanceSettingsTab: View {
 
             Spacer(minLength: 0)
         }
-        .padding(22)
+        .padding(Geometry.settingsPaneInset)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Tokens.canvas)
         // The settings window is its own scene; re-creating its content is what lets it wear the

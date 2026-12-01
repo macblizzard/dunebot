@@ -155,6 +155,15 @@ public enum Geometry {
     public static let composerInset: CGFloat = 24
     /// One inset for the bot panel: its header, rows, empty states and host chip agree.
     public static let sidebarInset: CGFloat = 12
+    /// One inset for a settings pane that draws its own container — Integrations, Vault, Appearance
+    /// and the Providers table all pass this, so switching panes does not shift the text sideways
+    /// by a few points. The grouped `Form` panes (Bots, Computer, Notifications, Caching, Approvals)
+    /// get the platform's own inset for free, which is this same measurement.
+    public static let settingsPaneInset: CGFloat = 20
+    /// Room at the end of a settings sidebar's scroll, so the last row is not cut by the window's
+    /// bottom edge on a borderless, edge-to-edge window (reported 2026-12-01: the last item was
+    /// clipped at the minimum height).
+    public static let settingsSidebarBottomInset: CGFloat = 20
     /// The window's own rounded clip, and the floating palette's.
     public static let radiusWindow: CGFloat = 12
     public static let radiusPalette: CGFloat = 16

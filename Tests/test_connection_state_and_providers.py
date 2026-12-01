@@ -254,15 +254,17 @@ class TheProviderIdIsFreeForm(unittest.TestCase):
 
     def test_the_stored_id_is_what_the_list_shows(self):
         # The list rows draw the provider id, not a display name that would hide which one it is.
-        # On the Mac it goes through `maskLine`, the one function that decides whether the id needs
-        # saying at all: the old row printed `provider · mask · label`, and for a CLI-written login
-        # the label *was* the id, so every row read `opencode-go ••••qsYb opencode-go`.
+        # On the Mac it is the login column's first line, through `accountLine` — the one function
+        # that decides whether the owner's label needs saying at all. (It was `maskLine`, which put
+        # the id and the mask on one run of text in the middle of the row; the table draws the
+        # account above its mask now, so the id keeps its own line and still appears once.)
         self.assertIn(
-            "static func maskLine(driver: ProviderDriver, credential: ProviderCredential) -> String",
+            "static func accountLine(driver: ProviderDriver, credential: ProviderCredential) -> String",
             MAC_PROVIDERS)
-        self.assertIn("Text(Self.maskLine(driver: row.driver, credential: credential))", MAC_PROVIDERS)
+        self.assertIn("Text(Self.accountLine(driver: row.driver, credential: credential))", MAC_PROVIDERS)
+        self.assertIn("Text(credential.mask)", MAC_PROVIDERS)
         self.assertNotIn("Text(credential.provider)", MAC_PROVIDERS,
-                         "the id is drawn once, by `maskLine` — never beside its own mask as well")
+                         "the id is drawn once, by `accountLine` — never beside its own mask as well")
         mobile_row = block(MOBILE_PROVIDERS, "ForEach(driver.credentials) { credential in", "Spacer(minLength: 4)")
         self.assertIn("Text(credential.provider)", mobile_row)
         # And after a save, the id the host stored is printed beside the mask.
