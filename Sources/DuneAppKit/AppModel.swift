@@ -9322,18 +9322,17 @@ public final class PreviewGatewayClient: GatewayClientProtocol, @unchecked Senda
     public func steer(session: SessionID, text: String) async throws {}
     public func interrupt(session: SessionID) async throws {}
     public func rewind(session: SessionID, toRowID: Int64, then text: String) async throws {}
+    /// No catalogue here, and no invented one: a hardcoded model list in this fixture is what put
+    /// a single `deepseek` on the sheet as if the host had named it — the one place a catalogue
+    /// could come from without a host behind it. The sheet's designed states are "reading…", the
+    /// host's own list, and the unreachable sentence; previews render the last like everything
+    /// else, so a preview can no longer sell a catalogue the host never sent.
     public func modelOptions() async throws -> [ModelOption] {
-        [ModelOption(id: "deepseek-v4.1-flash", provider: "opencode-go", label: "deepseek-v4.1-flash")]
+        throw GatewayError.notConnected
     }
 
-    /// The chip reads `current`, so a preview shows the same model the real host does.
     public func modelCatalog() async throws -> ModelCatalog {
-        let option = ModelOption(id: "deepseek-v4.1-flash", provider: "opencode-go",
-                                 label: "deepseek-v4.1-flash")
-        return ModelCatalog(current: option, options: [
-            ModelOption(id: "claude-fable", provider: "anthropic", label: "claude-fable"),
-            option,
-        ])
+        throw GatewayError.notConnected
     }
 
     /// Previews have no host to compact; answering is enough for the header's notice to render.

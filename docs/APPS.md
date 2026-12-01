@@ -335,6 +335,9 @@ opens on the Mac, and the drawer's on the phone. On a Dunebot host the list is t
 - `GET /v1/models?bot=<bot>` answers what the driver can actually run (from the driver's own cached
   model registry, else `opencode models` itself, else its config, else a marked built-in stub), with
   the bot's pin as `current`.
+- The list is the host's, and it is the same list on both apps: neither app keeps a fallback of its
+  own, so a host that does not answer leaves the sheet saying so in a sentence — where the list
+  would be — rather than naming a model nobody sent.
 - Choosing one sends `PATCH /v1/bots/<bot> {"model": "provider/model"}`. The host validates the name
   against that catalogue and stores it in the bot's binding, so the **next turn** runs it.
 - Both sheets end the model list with **Use a model id**: a field taking `provider/model` or a bare
