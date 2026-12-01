@@ -50,7 +50,10 @@ ROUTER_SRC = ROUTER.read_text(encoding="utf-8")
 #: Capabilities whose engine-side answer was never a JSON-RPC call, so the table records none.
 #: `botMemory` is the newest: a bot's memory was the bridge's own HTTP route and is a named
 #: instruction document on a Dunebot host — never an RPC, on either kind of host.
-BRIDGE_ONLY = {"answer", "botDelete", "botMemory", "providers", "credentials"}
+#: `routines` joined them when the host grew its own scheduler: an engine profile's schedules are
+#: still `cron.manage`, but the client reaches them over HTTP through the bridge's per-bot proxy
+#: route, so this table must not declare a frame nothing sends.
+BRIDGE_ONLY = {"answer", "botDelete", "botMemory", "providers", "credentials", "routines"}
 
 
 # --------------------------------------------------------------------------- helpers

@@ -652,6 +652,7 @@ mod tests {
             display_backend: crate::display_host::default_backend("ws://127.0.0.1:9121/api/ws"),
             relay_sockets: Default::default(),
             reactions: crate::reactions::Registry::in_dir(dir),
+            routines_host: crate::routines_host::RoutineStore::in_dir(dir),
             audit: Arc::new(crate::audit::AuditLog::in_dir(dir)),
         })
     }

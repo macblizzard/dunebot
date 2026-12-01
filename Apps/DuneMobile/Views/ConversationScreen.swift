@@ -430,6 +430,8 @@ struct ConversationScreen: View {
                 create: { draft in
                     try await model.createRoutine(draft, for: bot.id)
                 },
+                runNow: { id in try await model.runRoutineNow(id, for: bot.id) },
+                delete: { id in try await model.deleteRoutine(id, for: bot.id) },
                 deliveries: RoutineDelivery.options(
                     bots: model.bots.map { (profile: $0.id, name: $0.displayName) }))
             .duneSheetChrome()

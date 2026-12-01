@@ -69,6 +69,8 @@ mod providers;
 mod push;
 mod relay;
 mod routines;
+mod routines_host;
+mod routines_schedule;
 mod reactions;
 mod rooms;
 mod routes;
@@ -478,6 +480,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         local_token: Arc::clone(&local_token),
         // One bounded JSON-lines file beside `bridge.db`: who did what, how long, how many bytes.
         // No field can carry a prompt, a response or a credential (see audit.rs).
+        // The host's own routines: the scheduler and these routes read this one store.
+        routines_host: crate::routines_host::RoutineStore::in_dir(&home),
         audit: Arc::new(audit::AuditLog::in_dir(&home)),
     });
 
@@ -504,6 +508,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Banners for replies that arrive while no app is open. See push.rs for why the watcher, not
     // the WS relay, is the hook: the relay only exists while a device is connected.
     push::spawn_watcher(Arc::clone(&state));
+
+    // The host's own routine scheduler (`routines_host.rs`): started with the listeners, so a
+    // window missed while the host was off is due the moment serving begins, and cancelled with
+    // the shutdown future below.
+    let routines_shutdown = Arc::new(tokio::sync::Notify::new());
+    routines_host::spawn(Arc::clone(&state), Arc::clone(&routines_shutdown));
 
     // The browser channel lives on the second listener, not this router: `tailscale serve` publishes
     // this port, and `/v1/browser/*` needs no device credential (the extension and the on-host sign-in
@@ -792,6 +802,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/v1/bots/{profile}/routines/{job_id}",
             delete(routines::delete_routine),
         )
+        // The host's own routines (`routines_host.rs`): the scheduler's store, served on the
+        // global prefix so it is clearly not the engine translation beside it. The apps ask
+        // these first and fall back only on `engine_only`/404 (Sources/DuneKit/HostRoute.swift).
+        .route(
+            "/v1/routines",
+            get(routines_host::list_routines).post(routines_host::create_routine),
+        )
+        .route(
+            "/v1/routines/{id}",
+            axum::routing::patch(routines_host::patch_routine).delete(routines_host::delete_routine),
+        )
+        .route("/v1/routines/{id}/run", post(routines_host::run_routine))
         .route(
             "/v1/bots/{profile}/notes",
             get(bot_docs::notes_get).put(bot_docs::notes_put),
@@ -1035,13 +1057,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
 
     axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
-        .with_graceful_shutdown(async move {
-            match stop {
-                Some(stop) => stop.wait().await,
-                None => {
-                    eprintln!("cannot watch SIGINT/SIGTERM; only a kill will stop the service");
-                    let _ = tokio::signal::ctrl_c().await;
+        .with_graceful_shutdown({
+            let routines_shutdown = Arc::clone(&routines_shutdown);
+            async move {
+                match stop {
+                    Some(stop) => stop.wait().await,
+                    None => {
+                        eprintln!("cannot watch SIGINT/SIGTERM; only a kill will stop the service");
+                        let _ = tokio::signal::ctrl_c().await;
+                    }
                 }
+                // The scheduler's own stop signal: it returns from its loop at the next select.
+                routines_shutdown.notify_waiters();
             }
         })
         .await?;
@@ -1144,6 +1171,7 @@ pub(crate) mod test_support {
                 "test-local-token",
                 dir.join("local.token"),
             )),
+            routines_host: crate::routines_host::RoutineStore::in_dir(dir),
             audit: std::sync::Arc::new(crate::audit::AuditLog::in_dir(dir)),
         }
     }

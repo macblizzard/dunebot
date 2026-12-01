@@ -93,6 +93,13 @@ BRIDGE_METHODS: dict[str, str | None] = {
     "createCredentialCard": None,
     "createRoom": None,
     "createRoutine": None,
+    # The host's own routine store (`duned/src/routines_host.rs`): the capability's own routes. The
+    # three above are the per-bot proxy's spellings, kept as the fallback.
+    "routinesOnHost": "routines",
+    "createRoutineOnHost": "routines",
+    "setRoutinePausedOnHost": "routines",
+    "deleteRoutine": "routines",
+    "runRoutine": "routines",
     "credentialCards": None,
     "deleteBotCategory": None,
     "deleteMessages": None,

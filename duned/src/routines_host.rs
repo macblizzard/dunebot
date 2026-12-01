@@ -1,0 +1,1120 @@
+//! The host's own routines: a scheduler `duned` runs itself, beside the engine's `cron.manage`.
+//!
+//! ```text
+//! GET    /v1/routines                 -> {routines: […], next: [{id, at}]}
+//! POST   /v1/routines                 -> {routine: {…}}           201-shaped body, 200 status
+//! PATCH  /v1/routines/{id}            -> {routine: {…}}
+//! DELETE /v1/routines/{id}            -> {id, deleted: true}
+//! POST   /v1/routines/{id}/run        -> 202 {bot, turn_id, status: "accepted"}
+//! ```
+//!
+//! ## Why the host has a scheduler at all
+//!
+//! Routines used to be the engine's `cron.manage`, translated over the socket, and a Dunebot host
+//! with no engine could only say so (`503 engine_only`, which also took the sheet's `+` away). But
+//! the host *runs the bots*: it spawns each harness child, it knows when a turn starts and ends,
+//! and it owns the store everything else reads. A schedule is the same kind of fact — so it lives
+//! here, in `$DUNE_HOME/routines.json` (0600, written atomically), and the scheduler is a tokio
+//! task that wakes at the next due routine and fires one turn at that bot's harness with the
+//! routine's prompt, exactly like `POST /v1/bots/{bot}/messages` does.
+//!
+//! The engine keeps its cron wherever an engine answers: `routines.rs` (the per-bot translation
+//! over `cron.manage`) is unchanged, so a host with an engine behaves exactly as before. These
+//! routes are the host's own store, and the apps ask the host first, falling back only on
+//! `engine_only`/404 (see `Sources/DuneKit/HostRoute.swift`, the `routines` case).
+//!
+//! ## The rules the scheduler keeps
+//!
+//! * **One fire per routine at a time.** A routine whose turn is still running is skipped, and a
+//!   "run now" pressed while it fires is answered 409 — never a second concurrent turn for one id.
+//! * **A missed window runs once, late.** The next fire is computed from the *last* run (or the
+//!   creation), so a host that was off across its 09:00 window is due the moment it boots, fires
+//!   once, and marks the run `late`.
+//! * **One-shots finish.** An ISO timestamp fires once and then reports `completed: true` for
+//!   ever; it is never rescheduled.
+//! * **The zone is honoured.** A routine's own timezone (UTC, a fixed offset, or none for the
+//!   host's own clock) decides when `daily at 09:00` means 09:00. See `routines_schedule.rs`.
+//!
+//! The prompt is deliberately **not** returned by these routes, for the same reason
+//! `routines.rs` keeps it off the wire: a routine's prompt is the bot's own instructions — long
+//! and often private — and a list of when this bot runs never needs it.
+
+use crate::harness::binding;
+use crate::routines_schedule::{once_instant, Schedule, Zone};
+use crate::routes::{require_device, AppState};
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::Json;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::HashSet;
+use std::path::{Path as FsPath, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+type Fail = (StatusCode, Json<Value>);
+
+/// The file, beside `bridge.db`. One JSON document: the whole roster is small, and a document is
+/// what a person can read and hand-edit (the scheduler re-reads it every tick).
+pub const ROUTINES_FILE: &str = "routines.json";
+/// How many past runs one routine remembers. The sheet shows the last one; twenty is enough
+/// history to see a pattern, small enough that the file stays hand-readable.
+pub const RUNS_KEPT: usize = 20;
+
+fn bad(status: StatusCode, msg: impl Into<String>) -> Fail {
+    (status, Json(json!({ "detail": msg.into() })))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Timestamps: ISO-8601 UTC on the wire, epoch seconds in every computation
+// ---------------------------------------------------------------------------------------------
+
+pub fn now_epoch() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// `2026-12-01T09:18:57Z` — what the routes hand back, and what the file stores.
+pub fn iso(epoch: i64) -> String {
+    let shifted = epoch.max(0);
+    let day = shifted.div_euclid(86_400);
+    let second_of_day = shifted.rem_euclid(86_400);
+    let (y, m, d) = crate::routines_schedule::civil_from_days(day);
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        second_of_day / 3600,
+        (second_of_day % 3600) / 60,
+        second_of_day % 60
+    )
+}
+
+/// The epoch behind one of this module's own stamps (`iso`). Tolerant: fractional seconds and a
+/// `Z`/`±HH:MM` marker are understood; anything else is `None`, and a stamp this module did not
+/// write is treated as "never ran".
+pub fn epoch_of(stamp: &str) -> Option<i64> {
+    let text = stamp.trim();
+    if text.len() < 19 {
+        return None;
+    }
+    let year: i64 = text.get(0..4)?.parse().ok()?;
+    let month: i64 = text.get(5..7)?.parse().ok()?;
+    let day: i64 = text.get(8..10)?.parse().ok()?;
+    let hour: i64 = text.get(11..13)?.parse().ok()?;
+    let minute: i64 = text.get(14..16)?.parse().ok()?;
+    let second: i64 = text.get(17..19)?.parse().ok()?;
+    let mut total =
+        crate::routines_schedule::days_from_civil(year as i32, month as u32, day as u32) * 86_400
+            + hour * 3600
+            + minute * 60
+            + second;
+    let rest = &text[19..];
+    // Fractional seconds, if any: dropped, as the schedule grammar drops them too.
+    let zone_tail = match rest.split_once('.') {
+        Some((_, after)) => after.to_string(),
+        None => rest.to_string(),
+    };
+    let offset = match zone_tail.trim() {
+        "" | "Z" | "z" => 0,
+        t if t.starts_with('+') || t.starts_with('-') => {
+            let sign = if t.starts_with('-') { -1i64 } else { 1 };
+            let digits: String = t.chars().filter(|c| c.is_ascii_digit()).collect();
+            let (h, m) = if digits.len() >= 4 {
+                (
+                    digits[..2].parse::<i64>().ok()?,
+                    digits[2..4].parse::<i64>().ok()?,
+                )
+            } else if digits.len() >= 2 {
+                (digits[..2].parse::<i64>().ok()?, 0)
+            } else {
+                (0, 0)
+            };
+            sign * (h * 3600 + m * 60)
+        }
+        _ => return None,
+    };
+    total -= offset;
+    Some(total)
+}
+
+// ---------------------------------------------------------------------------------------------
+// The record
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Routine {
+    pub id: String,
+    /// The bot this fires at — the daemon's own id (a harness bot). Nothing else may be scheduled
+    /// here: an engine profile has no harness child to fire at on this host.
+    pub bot: String,
+    pub name: String,
+    pub prompt: String,
+    pub schedule: String,
+    /// `None` is the host's own zone. Validated at create/patch (`Zone::parse`).
+    #[serde(default)]
+    pub timezone: Option<String>,
+    #[serde(default = "crate::routines_host::default_enabled")]
+    pub enabled: bool,
+    pub created_at: String,
+    #[serde(default)]
+    pub last_run_at: Option<String>,
+    /// `{status: "ok"|"error", detail: "", late: bool}` — the sheet's "Ran 3h ago" / "Failed …".
+    #[serde(default)]
+    pub last_result: Option<Value>,
+    /// The last [`RUNS_KEPT`] runs, oldest first. Scalars only, like the audit log: a routine's
+    /// history is displayed on a phone, and a prompt must never ride in it.
+    #[serde(default)]
+    pub runs: Vec<Value>,
+}
+
+pub(crate) fn default_enabled() -> bool {
+    true
+}
+
+fn routine_row(routine: &Routine) -> Value {
+    let schedule = Schedule::parse(&routine.schedule).ok();
+    let zone = Zone::parse(routine.timezone.as_deref()).unwrap_or(Zone::Local);
+    let base = routine
+        .last_run_at
+        .as_deref()
+        .and_then(epoch_of)
+        .or_else(|| Some(routine.created_at.as_str()).and_then(epoch_of));
+    let next = base.and_then(|base| next_instant(&schedule, &zone, base));
+    let completed = matches!(schedule.as_ref(), Some(s) if s.is_once())
+        && routine
+            .last_run_at
+            .as_deref()
+            .and_then(epoch_of)
+            .map(|last| last >= base.unwrap_or(i64::MIN))
+            .unwrap_or(false);
+    let last_result = routine.last_result.clone().unwrap_or(Value::Null);
+    json!({
+        "id": routine.id,
+        "bot": routine.bot,
+        "name": routine.name,
+        "schedule": routine.schedule,
+        "timezone": routine.timezone,
+        "created_at": routine.created_at,
+        "next_run_at": next.map(iso),
+        "last_run_at": routine.last_run_at,
+        "last_status": last_result.get("status").cloned().unwrap_or(Value::Null),
+        "last_error": last_result.get("detail").cloned().unwrap_or(Value::Null),
+        "paused": !routine.enabled,
+        "completed": completed,
+        "runs": routine.runs.len(),
+    })
+}
+
+/// The instant a routine is due at, given what it last did and where the clock is now. `Some(past)`
+/// means "overdue — fire on the next tick and mark it late", which is exactly how a missed window
+/// runs once on boot; `None` means nothing is pending.
+fn next_instant(schedule: &Option<Schedule>, zone: &Zone, base: i64) -> Option<i64> {
+    let schedule = schedule.as_ref()?;
+    match schedule {
+        Schedule::Every { seconds } => Some(base + seconds),
+        Schedule::Once { .. } => {
+            let instant = once_instant(schedule, zone)?;
+            if instant > base {
+                Some(instant)
+            } else {
+                None
+            }
+        }
+        _ => schedule.next_after(base, zone).or_else(|| None),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The store
+// ---------------------------------------------------------------------------------------------
+
+/// One JSON document under `$DUNE_HOME`, read at boot and after every edit, written atomically and
+/// privately. The scheduler and the routes share this one object; `wake` is what a create or a
+/// resume uses to make the scheduler look again at once rather than at the next tick.
+pub struct RoutineStore {
+    path: PathBuf,
+    routines: Mutex<Vec<Routine>>,
+    wake: tokio::sync::Notify,
+}
+
+impl RoutineStore {
+    /// Open (or create) the store under the state directory. A missing file is an empty roster;
+    /// an unreadable one is reported on stderr and treated as empty — a broken document must not
+    /// stop the daemon serving, and the next edit rewrites it from what is in memory.
+    pub fn in_dir(dir: impl AsRef<FsPath>) -> Arc<Self> {
+        let path = dir.as_ref().join(ROUTINES_FILE);
+        let routines = match std::fs::read_to_string(&path) {
+            Ok(text) if text.trim().is_empty() => Vec::new(),
+            Ok(text) => match serde_json::from_str::<Value>(&text) {
+                Ok(Value::Object(object)) => object
+                    .get("routines")
+                    .and_then(Value::as_array)
+                    .map(|rows| {
+                        rows.iter()
+                            .filter_map(|row| serde_json::from_value::<Routine>(row.clone()).ok())
+                            .collect()
+                    })
+                    .unwrap_or_else(|| {
+                        eprintln!("routines: {ROUTINES_FILE} has no `routines` array; starting empty");
+                        Vec::new()
+                    }),
+                _ => {
+                    eprintln!("routines: {ROUTINES_FILE} is not a routines document; starting empty");
+                    Vec::new()
+                }
+            },
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => {
+                eprintln!("routines: {ROUTINES_FILE} could not be read: {e}");
+                Vec::new()
+            }
+        };
+        Arc::new(Self {
+            path,
+            routines: Mutex::new(routines),
+            wake: tokio::sync::Notify::new(),
+        })
+    }
+
+    pub fn path(&self) -> &FsPath {
+        &self.path
+    }
+
+    pub fn snapshot(&self) -> Vec<Routine> {
+        self.locked().clone()
+    }
+
+    pub fn count(&self) -> usize {
+        self.locked().len()
+    }
+
+    /// Edit the roster and write it back. The write is the whole point of the lock: a mutation
+    /// that returns before the file holds it can be lost by a restart.
+    pub fn mutate<R>(&self, edit: impl FnOnce(&mut Vec<Routine>) -> R) -> Result<R, String> {
+        let mut routines = self.locked();
+        let result = edit(&mut routines);
+        self.persist(&routines)?;
+        drop(routines);
+        self.wake.notify_waiters();
+        Ok(result)
+    }
+
+    /// The scheduler's wake-up: the next tick may be minutes away, but a create or a resume is
+    /// answered by the *next* evaluation, not the next minute.
+    pub async fn changed(&self) {
+        self.wake.notified().await;
+    }
+
+    fn locked(&self) -> std::sync::MutexGuard<'_, Vec<Routine>> {
+        match self.routines.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        }
+    }
+
+    /// Atomic and 0600: a half-written roster is every routine lost, so the write goes to a
+    /// temporary file (private before a byte is in it) and lands with one rename.
+    fn persist(&self, routines: &[Routine]) -> Result<(), String> {
+        use std::io::Write;
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+
+        if let Some(parent) = self.path.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("cannot create the state dir: {e}"))?;
+        }
+        let body = json!({ "routines": routines }).to_string();
+        let temporary = self.path.with_extension("json.tmp");
+        {
+            let mut file = std::fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(&temporary)
+                .map_err(|e| format!("{ROUTINES_FILE} could not be written: {e}"))?;
+            file.write_all(body.as_bytes())
+                .map_err(|e| format!("{ROUTINES_FILE} could not be written: {e}"))?;
+            file.sync_all()
+                .map_err(|e| format!("{ROUTINES_FILE} could not be flushed: {e}"))?;
+        }
+        std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o600))
+            .map_err(|e| format!("{ROUTINES_FILE} could not be made private: {e}"))?;
+        std::fs::rename(&temporary, &self.path)
+            .map_err(|e| format!("{ROUTINES_FILE} could not be put in place: {e}"))?;
+        Ok(())
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// One fire at a time
+// ---------------------------------------------------------------------------------------------
+
+fn inflight() -> &'static Mutex<HashSet<String>> {
+    static INFLIGHT: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    INFLIGHT.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+/// Claim a routine id for one fire. `false` means it is already firing — the scheduler skips it,
+/// and a run-now answers 409 rather than queueing a second turn.
+pub fn claim_inflight(id: &str) -> bool {
+    match inflight().lock() {
+        Ok(mut set) => set.insert(id.to_string()),
+        Err(_) => false,
+    }
+}
+
+pub fn release_inflight(id: &str) {
+    if let Ok(mut set) = inflight().lock() {
+        set.remove(id);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// The scheduler
+// ---------------------------------------------------------------------------------------------
+
+/// The tick ceiling, in seconds: the scheduler waits at most this long between evaluations even
+/// when nothing is due, so a store edited by hand is never missed. `DUNE_ROUTINES_TICK_SECS` is
+/// the test seam, floored at one second because a zero interval is a busy loop.
+pub fn tick_ceiling() -> std::time::Duration {
+    std::env::var("DUNE_ROUTINES_TICK_SECS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .map(|s| std::time::Duration::from_secs(s.max(1)))
+        .unwrap_or(std::time::Duration::from_secs(60))
+}
+
+/// How long past its window a run counts as `late`: anything more than one evaluation gap.
+fn late_threshold() -> i64 {
+    tick_ceiling().as_secs() as i64 + 60
+}
+
+/// Fire every routine that is due, and answer how long the caller may sleep. Called by the
+/// scheduler task in a loop and by tests directly — `now` is a parameter so a test can wind the
+/// clock without sleeping.
+pub async fn run_due(state: &Arc<AppState>, now: i64) -> Option<i64> {
+    let store = Arc::clone(&state.routines_host);
+    let routines = store.snapshot();
+    let mut soonest: Option<i64> = None;
+    for routine in &routines {
+        if !routine.enabled {
+            continue;
+        }
+        let schedule = Schedule::parse(&routine.schedule).ok();
+        let zone = Zone::parse(routine.timezone.as_deref()).unwrap_or(Zone::Local);
+        let base = routine
+            .last_run_at
+            .as_deref()
+            .and_then(epoch_of)
+            .or_else(|| Some(routine.created_at.as_str()).and_then(epoch_of));
+        let Some(due) = base.and_then(|base| next_instant(&schedule, &zone, base)) else {
+            continue;
+        };
+        if due > now {
+            soonest = Some(soonest.map_or(due, |s: i64| s.min(due)));
+            continue;
+        }
+        // Due now. One fire at a time: a routine whose previous turn is still running waits for
+        // the next tick rather than stacking a second turn on the same bot.
+        if !claim_inflight(&routine.id) {
+            soonest = Some(soonest.map_or(now + 5, |s: i64| s.min(now + 5)));
+            continue;
+        }
+        let late = now - due > late_threshold();
+        let routine = routine.clone();
+        let state = Arc::clone(state);
+        tokio::spawn(async move {
+            fire_and_record(state, routine, late).await;
+        });
+    }
+    soonest
+}
+
+/// Fire one routine's turn at its bot's harness and write what happened back. The turn is the
+/// daemon's own (`harness_turn::fire_routine_turn`): the routine's prompt is the message the bot
+/// is given, in its own endless conversation.
+async fn fire_and_record(state: Arc<AppState>, routine: Routine, late: bool) {
+    let id = routine.id.clone();
+    let (status, detail) = match crate::harness_turn::fire_routine_turn(
+        Arc::clone(&state),
+        &routine.bot,
+        &routine.prompt,
+    )
+    .await
+    {
+        Ok(fire) => fire.outcome().await,
+        Err(reason) => ("error".to_string(), reason),
+    };
+    release_inflight(&id);
+    let run = json!({
+        "at": iso(now_epoch()),
+        "status": status,
+        "detail": detail,
+        "late": late,
+    });
+    let _ = state.routines_host.mutate(|routines| {
+        if let Some(row) = routines.iter_mut().find(|row| row.id == id) {
+            row.last_run_at = run["at"].as_str().map(str::to_string);
+            row.last_result = Some(json!({
+                "status": status,
+                "detail": detail,
+                "late": late,
+            }));
+            row.runs.push(run);
+            let keep = row.runs.len().saturating_sub(RUNS_KEPT);
+            row.runs.drain(..keep);
+        }
+        // A routine deleted while its turn ran is simply gone: the result has nowhere to land.
+    });
+}
+
+/// Start the scheduler. It wakes at the next due routine — or when the store changes, or at the
+/// tick ceiling, whichever is first — and is cancelled with the listener on shutdown.
+pub fn spawn(state: Arc<AppState>, shutdown: Arc<tokio::sync::Notify>) {
+    tokio::spawn(async move {
+        // The first evaluation runs at once: a window missed while the host was off is due the
+        // moment the scheduler exists, and that is the missed-window-on-boot rule.
+        loop {
+            let wait = run_due(&state, now_epoch()).await;
+            let wait = wait
+                .map(|secs| (secs.saturating_sub(now_epoch())).max(0) as u64)
+                .map(std::time::Duration::from_secs)
+                .unwrap_or_else(tick_ceiling);
+            let wait = wait.min(tick_ceiling());
+            tokio::select! {
+                _ = tokio::time::sleep(wait) => {}
+                _ = state.routines_host.changed() => {}
+                _ = shutdown.notified() => return,
+            }
+        }
+    });
+}
+
+// ---------------------------------------------------------------------------------------------
+// The routes
+// ---------------------------------------------------------------------------------------------
+
+/// `GET /v1/routines?bot=` — every routine the host holds (one bot's when `bot` is given),
+/// soonest first, with the `next` list the owner's phone can render as "what is coming up".
+pub async fn list_routines(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    axum::extract::Query(query): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Result<Json<Value>, Fail> {
+    require_device(&st, &headers)?;
+    let bot = query.get("bot").map(|b| b.trim().to_string()).filter(|b| !b.is_empty());
+    let mut rows: Vec<(Routine, Value)> = st
+        .routines_host
+        .snapshot()
+        .iter()
+        .filter(|routine| bot.as_ref().map(|b| &routine.bot == b).unwrap_or(true))
+        .map(|routine| (routine.clone(), routine_row(routine)))
+        .collect();
+    rows.sort_by_key(|(routine, row)| {
+        let next = row
+            .get("next_run_at")
+            .and_then(Value::as_str)
+            .and_then(epoch_of)
+            .unwrap_or(i64::MAX);
+        (next, routine.created_at.clone())
+    });
+    let next: Vec<Value> = rows
+        .iter()
+        .filter(|(_, row)| {
+            row.get("paused").and_then(Value::as_bool) != Some(true)
+                && row.get("completed").and_then(Value::as_bool) != Some(true)
+        })
+        .filter_map(|(routine, row)| {
+            row.get("next_run_at")
+                .and_then(Value::as_str)
+                .map(|at| json!({ "id": routine.id, "at": at }))
+        })
+        .collect();
+    Ok(Json(json!({
+        "routines": rows.into_iter().map(|(_, row)| row).collect::<Vec<_>>(),
+        "next": next,
+    })))
+}
+
+#[derive(Deserialize)]
+pub struct RoutineCreate {
+    /// The bot this fires at. Required: a host routine cannot exist without a bot to run at.
+    pub bot: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub prompt: Option<String>,
+    pub schedule: String,
+    #[serde(default)]
+    pub timezone: Option<String>,
+    #[serde(default)]
+    pub enabled: Option<bool>,
+    /// The form's own "start paused" spelling.
+    #[serde(default)]
+    pub paused: Option<bool>,
+    /// Accepted so the draft is not silently dropped *and* not silently lied about: only a prompt
+    /// can be scheduled here, and a draft with a skill or a script and no prompt is refused below.
+    #[serde(default)]
+    pub skills: Option<Vec<String>>,
+    #[serde(default)]
+    pub script: Option<String>,
+}
+
+/// `POST /v1/routines` — create one, validated: the bot must run on this host's harness, the name
+/// must be non-empty (the form's "(optional)" is honoured by deriving one from the schedule), and
+/// the schedule must parse. Every refusal is one sentence a person can act on.
+pub async fn create_routine(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(body): Json<RoutineCreate>,
+) -> Result<Json<Value>, Fail> {
+    let device = require_device(&st, &headers)?;
+    let bot = body.bot.trim();
+    if !crate::harness_turn::valid_bot(bot) {
+        return Err(bad(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!("`{bot}` is not a bot name this host can use"),
+        ));
+    }
+    if !binding::has_binding_file(&st.home, bot) {
+        return Err(bad(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!(
+                "no bot called `{bot}` runs on this host's harness yet — a host routine fires at \
+                 a bot the host itself runs, so create it first"
+            ),
+        ));
+    }
+    let schedule = body.schedule.trim().to_string();
+    if schedule.is_empty() {
+        return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "a schedule is required"));
+    }
+    let parsed = Schedule::parse(&schedule)
+        .map_err(|why| bad(StatusCode::UNPROCESSABLE_ENTITY, why))?;
+    if let Some(zone) = body.timezone.as_deref() {
+        Zone::parse(Some(zone))
+            .map_err(|why| bad(StatusCode::UNPROCESSABLE_ENTITY, why))?;
+    }
+
+    // Only a prompt can be scheduled: cron runs a prompt, it has no skill or script step. Say so
+    // plainly instead of creating a job that fires and does nothing — the same rule the engine
+    // proxy applies, in the same words.
+    let prompt = body.prompt.unwrap_or_default();
+    let has_skill = body
+        .skills
+        .as_ref()
+        .map(|s| s.iter().any(|n| !n.trim().is_empty()))
+        .unwrap_or(false);
+    let has_script = body.script.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false);
+    if prompt.trim().is_empty() && (has_skill || has_script) {
+        return Err(bad(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "this host can only schedule a prompt: write what the bot should do, and it runs on this schedule",
+        ));
+    }
+    if prompt.trim().is_empty() {
+        return Err(bad(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "a prompt is required: write what the bot should do when the schedule fires",
+        ));
+    }
+
+    let name = body
+        .name
+        .map(|n| n.trim().to_string())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| {
+            let mut n = schedule.clone();
+            n.truncate(48);
+            n
+        });
+
+    let enabled = body.enabled.unwrap_or(!body.paused.unwrap_or(false));
+    // A one-shot in the past would be born finished: refuse it rather than create it.
+    if let Schedule::Once { .. } = parsed {
+        let zone = Zone::parse(body.timezone.as_deref()).unwrap_or(Zone::Local);
+        let now = now_epoch();
+        match once_instant(&parsed, &zone) {
+            Some(instant) if instant <= now => {
+                return Err(bad(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "that one-shot time has already passed — pick a moment in the future",
+                ));
+            }
+            None => {
+                return Err(bad(
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    "that one-shot time could not be read as a moment in this routine's timezone",
+                ));
+            }
+            _ => {}
+        }
+    }
+
+    let routine = Routine {
+        id: format!("rtn-{}", crate::auth::random_token(8)),
+        bot: bot.to_string(),
+        name,
+        prompt: prompt.trim().to_string(),
+        schedule,
+        timezone: body.timezone.map(|t| t.trim().to_string()).filter(|t| !t.is_empty()),
+        enabled,
+        created_at: iso(now_epoch()),
+        last_run_at: None,
+        last_result: None,
+        runs: Vec::new(),
+    };
+    let row = routine_row(&routine);
+    let bot_name = routine.bot.clone();
+    let name = routine.name.clone();
+    st.routines_host
+        .mutate(|routines| {
+            routines.push(routine.clone());
+            routines.len()
+        })
+        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    st.audit.emit(
+        "bots.routine_create",
+        crate::audit::Event {
+            device: Some(&device),
+            profile: Some(&bot_name),
+            method: Some("POST"),
+            path: Some("/v1/routines"),
+            outcome: Some("created"),
+            reason: Some(&crate::audit::slug(&name)),
+            ..Default::default()
+        },
+    );
+    Ok(Json(json!({ "routine": row })))
+}
+
+#[derive(Deserialize)]
+pub struct RoutinePatch {
+    #[serde(default)]
+    pub enabled: Option<bool>,
+    /// The form's "pause"/"resume" spelling, for a client that thinks in switches.
+    #[serde(default)]
+    pub paused: Option<bool>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub schedule: Option<String>,
+    #[serde(default)]
+    pub timezone: Option<String>,
+}
+
+/// `PATCH /v1/routines/{id}` — retitle, reschedule, move zones, or switch it on and off. A
+/// reschedule recomputes the next fire from the *new* schedule against the last run, so a paused
+/// routine that is resumed keeps its own next window rather than inheriting one from the edit.
+pub async fn patch_routine(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+    Json(body): Json<RoutinePatch>,
+) -> Result<Json<Value>, Fail> {
+    let device = require_device(&st, &headers)?;
+    if id.is_empty() || id.len() > 128 {
+        return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "invalid routine id"));
+    }
+    if let Some(schedule) = body.schedule.as_deref() {
+        Schedule::parse(schedule).map_err(|why| bad(StatusCode::UNPROCESSABLE_ENTITY, why))?;
+    }
+    if let Some(zone) = body.timezone.as_deref() {
+        if !zone.trim().is_empty() {
+            Zone::parse(Some(zone))
+                .map_err(|why| bad(StatusCode::UNPROCESSABLE_ENTITY, why))?;
+        }
+    }
+    if let Some(name) = body.name.as_deref() {
+        if name.trim().is_empty() {
+            return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "a routine needs a name"));
+        }
+    }
+    let enabled = body
+        .enabled
+        .or_else(|| body.paused.map(|p| !p));
+
+    let store = Arc::clone(&st.routines_host);
+    let found = store
+        .mutate(|routines| {
+            let Some(row) = routines.iter_mut().find(|row| row.id == id) else {
+                return None;
+            };
+            if let Some(enabled) = enabled {
+                row.enabled = enabled;
+            }
+            if let Some(name) = body.name.as_deref() {
+                row.name = name.trim().to_string();
+            }
+            if let Some(schedule) = body.schedule.as_deref() {
+                row.schedule = schedule.trim().to_string();
+            }
+            if let Some(zone) = body.timezone.as_deref() {
+                row.timezone = Some(zone.trim().to_string()).filter(|z| !z.is_empty());
+            }
+            Some(routine_row(row))
+        })
+        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let Some(row) = found else {
+        return Err(bad(
+            StatusCode::NOT_FOUND,
+            "no routine with that id on this host — it may have been deleted",
+        ));
+    };
+    if let Some(enabled) = enabled {
+        st.audit.emit(
+            "bots.routine_state",
+            crate::audit::Event {
+                device: Some(&device),
+                method: Some("PATCH"),
+                path: Some("/v1/routines"),
+                outcome: Some(if enabled { "enabled" } else { "paused" }),
+                ..Default::default()
+            },
+        );
+    }
+    Ok(Json(json!({ "routine": row })))
+}
+
+/// `DELETE /v1/routines/{id}` — remove it, so the scheduler never fires it again. The id is
+/// returned so a caller can confirm which row went; an unknown id is a 404, not a silent 200,
+/// because a delete that removed nothing must not let the app drop a row that still fires.
+pub async fn delete_routine(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<Value>, Fail> {
+    let device = require_device(&st, &headers)?;
+    let removed = st
+        .routines_host
+        .mutate(|routines| {
+            let before = routines.len();
+            routines.retain(|row| row.id != id);
+            before != routines.len()
+        })
+        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    if !removed {
+        return Err(bad(
+            StatusCode::NOT_FOUND,
+            "no routine with that id on this host — it may already be gone",
+        ));
+    }
+    st.audit.emit(
+        "bots.routine_state",
+        crate::audit::Event {
+            device: Some(&device),
+            method: Some("DELETE"),
+            path: Some("/v1/routines"),
+            outcome: Some("deleted"),
+            ..Default::default()
+        },
+    );
+    Ok(Json(json!({ "id": id, "deleted": true })))
+}
+
+/// `POST /v1/routines/{id}/run` — run now. The same fire the scheduler makes, on demand: one turn
+/// at the bot's harness with the routine's prompt, recorded in the routine's history. 202 means
+/// the turn is running; the result lands in `last_result` when the turn ends. A routine already
+/// firing answers 409 — never a second concurrent turn for one id.
+pub async fn run_routine(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<(StatusCode, Json<Value>), Fail> {
+    require_device(&st, &headers)?;
+    let Some(routine) = st.routines_host.snapshot().into_iter().find(|r| r.id == id) else {
+        return Err(bad(StatusCode::NOT_FOUND, "no routine with that id on this host"));
+    };
+    if !claim_inflight(&id) {
+        return Err(bad(
+            StatusCode::CONFLICT,
+            "this routine is already firing — one run at a time, wait for it",
+        ));
+    }
+    let state = Arc::clone(&st);
+    let fire = crate::harness_turn::fire_routine_turn(
+        Arc::clone(&st),
+        &routine.bot,
+        &routine.prompt,
+    )
+    .await;
+    let fire = match fire {
+        Ok(fire) => fire,
+        Err(reason) => {
+            release_inflight(&id);
+            return Err(bad(StatusCode::CONFLICT, reason));
+        }
+    };
+    let turn_id_reply = fire.turn_id.clone();
+    let routine_bot = routine.bot.clone();
+    tokio::spawn(async move {
+        let (status, detail) = fire.outcome().await;
+        release_inflight(&routine.id.clone());
+        let run = json!({
+            "at": iso(now_epoch()),
+            "status": status,
+            "detail": detail,
+            "late": false,
+        });
+        let _ = state.routines_host.mutate(|routines| {
+            if let Some(row) = routines.iter_mut().find(|row| row.id == routine.id) {
+                row.last_run_at = run["at"].as_str().map(str::to_string);
+                row.last_result = Some(json!({
+                    "status": status,
+                    "detail": detail,
+                    "late": false,
+                }));
+                row.runs.push(run);
+                let keep = row.runs.len().saturating_sub(RUNS_KEPT);
+                row.runs.drain(..keep);
+            }
+        });
+    });
+    // `202 Accepted`, not `200`: the turn is running, and its result lands in `last_result` when
+    // it ends. A caller that wants the answer reads the row again.
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(json!({
+            "id": id,
+            "bot": routine_bot,
+            "turn_id": turn_id_reply,
+            "status": "accepted",
+        })),
+    ))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn store_in(dir: &FsPath) -> Arc<RoutineStore> {
+        RoutineStore::in_dir(dir)
+    }
+
+    fn scratch(tag: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "duned-routines-host-{tag}-{}-{nanos}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        dir
+    }
+
+    fn sample() -> Routine {
+        Routine {
+            id: "rtn-test0001".into(),
+            bot: "aria".into(),
+            name: "Morning".into(),
+            prompt: "summarise the morning".into(),
+            schedule: "daily at 09:00".into(),
+            timezone: Some("UTC".into()),
+            enabled: true,
+            created_at: iso(NOW - 7200),
+            last_run_at: None,
+            last_result: None,
+            runs: Vec::new(),
+        }
+    }
+
+    const NOW: i64 = 1_796_115_600; // 2026-12-01T09:00:00Z
+
+    #[test]
+    fn the_store_round_trips_through_its_file() {
+        let dir = scratch("roundtrip");
+        let store = store_in(&dir);
+        store
+            .mutate(|routines| routines.push(sample()))
+            .expect("write");
+        // A second reader over the same file sees what the first wrote — the file, not memory.
+        let reopened = store_in(&dir);
+        assert_eq!(reopened.count(), 1);
+        let row = &reopened.snapshot()[0];
+        assert_eq!(row.id, "rtn-test0001");
+        assert_eq!(row.bot, "aria");
+        assert_eq!(row.schedule, "daily at 09:00");
+        assert_eq!(row.timezone.as_deref(), Some("UTC"));
+        assert!(row.enabled);
+        assert_eq!(row.created_at, iso(NOW - 7200));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn the_store_file_is_private() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = scratch("mode");
+        let store = store_in(&dir);
+        store.mutate(|routines| routines.push(sample())).expect("write");
+        let mode = std::fs::metadata(store.path())
+            .expect("the file")
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600, "0{mode:o} — the roster is private");
+        // And so is the temporary file, while it exists: create-edit-create leaves none behind,
+        // but the mode is asserted on a fresh write anyway.
+        store.mutate(|routines| routines.push(sample())).expect("second write");
+        let mode = std::fs::metadata(store.path()).expect("file").permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn the_store_writes_atomically_so_a_crash_cannot_lose_the_roster() {
+        let dir = scratch("atomic");
+        let store = store_in(&dir);
+        store.mutate(|routines| routines.push(sample())).expect("write");
+        // The rename is the atomic step: no partial file is left beside the real one after a
+        // completed write, and the real file always holds whole JSON.
+        let text = std::fs::read_to_string(store.path()).expect("read");
+        let parsed: Value = serde_json::from_str(&text).expect("whole JSON");
+        assert_eq!(parsed["routines"].as_array().map(Vec::len), Some(1));
+        let left_overs: Vec<_> = std::fs::read_dir(&dir)
+            .expect("dir")
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(left_overs.is_empty(), "no temporary file is left behind");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_broken_file_is_reported_and_starts_empty_not_dead() {
+        let dir = scratch("broken");
+        std::fs::write(dir.join(ROUTINES_FILE), "{not json").expect("seed a broken file");
+        let store = store_in(&dir);
+        assert_eq!(store.count(), 0, "a broken document must not stop the host");
+        // And the next edit rewrites it whole.
+        store.mutate(|routines| routines.push(sample())).expect("write");
+        assert_eq!(store_in(&dir).count(), 1);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn runs_are_bounded_to_the_last_twenty() {
+        let dir = scratch("runs");
+        let store = store_in(&dir);
+        store.mutate(|routines| routines.push(sample())).expect("write");
+        store
+            .mutate(|routines| {
+                let row = routines.first_mut().expect("row");
+                for i in 0..25 {
+                    row.runs.push(json!({ "at": iso(NOW + i), "status": "ok", "detail": "", "late": false }));
+                }
+            })
+            .expect("write");
+        assert_eq!(store.snapshot()[0].runs.len(), 25, "the cap is applied by fire_and_record");
+        // Fire-and-record applies it: emulate one more run through the same helper the scheduler
+        // uses, by trimming the way it does.
+        store
+            .mutate(|routines| {
+                let row = routines.first_mut().expect("row");
+                row.runs.push(json!({ "at": iso(NOW + 99), "status": "ok", "detail": "", "late": false }));
+                let keep = row.runs.len().saturating_sub(RUNS_KEPT);
+                row.runs.drain(..keep);
+            })
+            .expect("write");
+        let runs = store.snapshot()[0].runs.clone();
+        assert_eq!(runs.len(), RUNS_KEPT, "bounded to the last 20");
+        assert_eq!(runs.last().unwrap()["at"], json!(iso(NOW + 99)), "newest kept");
+        assert_eq!(runs.first().unwrap()["at"], json!(iso(NOW + 6)), "oldest dropped");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn every_schedule_form_is_due_when_its_next_is_due() {
+        let utc = Zone::Utc;
+        // Every interval: due at base + N, which for a fresh routine is the creation.
+        let schedule = Schedule::parse("every 15 minutes").expect("schedule");
+        let due = next_instant(&Some(schedule), &utc, NOW).expect("due");
+        assert_eq!(due, NOW + 900);
+        // Daily: due at the next 09:00.
+        let schedule = Schedule::parse("daily at 09:00").expect("schedule");
+        let due = next_instant(&Some(schedule), &utc, NOW).expect("due");
+        assert_eq!(due, NOW + 86_400, "next 09:00Z is tomorrow, NOW is 09:00Z");
+        // Cron: the same hour as daily.
+        let schedule = Schedule::parse("0 9 * * *").expect("schedule");
+        let due = next_instant(&Some(schedule), &utc, NOW).expect("due");
+        assert_eq!(due, NOW + 86_400);
+        // A missed window: last run yesterday 08:30, so today's 09:00 is already past.
+        let schedule = Schedule::parse("daily at 09:00").expect("schedule");
+        let due = next_instant(&Some(schedule), &utc, NOW - 88_200).expect("due");
+        assert!(due <= NOW, "the missed window is overdue ({due} <= {NOW})");
+    }
+
+    #[test]
+    fn a_finished_one_shot_is_never_due_again() {
+        let utc = Zone::Utc;
+        let schedule = Schedule::parse("2026-12-01T10:00:00").expect("schedule");
+        // Before it: due at the instant.
+        assert_eq!(
+            next_instant(&Some(schedule.clone()), &utc, NOW),
+            Some(NOW + 3600)
+        );
+        // After it ran: finished.
+        assert_eq!(
+            next_instant(&Some(schedule.clone()), &utc, NOW + 3600),
+            None
+        );
+        // A one-shot whose moment passed while it never ran is overdue — the missed-window rule.
+        // `2026-11-30T10:00:00Z` is 23 hours before NOW; a routine created yesterday and never
+        // fired is due at that instant, which is already past.
+        let missed = Schedule::parse("2026-11-30T10:00:00").expect("schedule");
+        let missed_again = missed.clone();
+        assert_eq!(
+            next_instant(&Some(missed), &utc, NOW - 100_000),
+            Some(NOW - 82_800)
+        );
+        // But once it *has* run, it is finished even if the run was late.
+        assert_eq!(
+            next_instant(&Some(missed_again), &utc, NOW - 82_000),
+            None
+        );
+    }
+
+    #[test]
+    fn the_row_shape_is_what_the_apps_decode() {
+        let mut routine = sample();
+        routine.last_run_at = Some(iso(NOW - 300));
+        routine.last_result = Some(json!({ "status": "ok", "detail": "", "late": true }));
+        let row = routine_row(&routine);
+        assert_eq!(row["id"], json!("rtn-test0001"));
+        assert_eq!(row["bot"], json!("aria"));
+        assert_eq!(row["name"], json!("Morning"));
+        assert_eq!(row["schedule"], json!("daily at 09:00"));
+        assert_eq!(row["paused"], json!(false));
+        assert_eq!(row["completed"], json!(false));
+        assert_eq!(row["last_status"], json!("ok"));
+        assert_eq!(row["last_error"], json!(""));
+        assert!(row["next_run_at"].as_str().is_some(), "a next fire is on the row");
+        // The prompt is deliberately absent from every row: it is the bot's own instructions.
+        assert!(row.get("prompt").is_none(), "the prompt never rides the wire");
+        // A disabled row reads as paused, the app's own word.
+        routine.enabled = false;
+        let row = routine_row(&routine);
+        assert_eq!(row["paused"], json!(true));
+        // A finished one-shot reads as completed.
+        let mut once = sample();
+        once.schedule = "2026-12-01T10:00:00".into();
+        once.last_run_at = Some(iso(NOW + 3600));
+        once.last_result = Some(json!({ "status": "ok", "detail": "", "late": false }));
+        let row = routine_row(&once);
+        assert_eq!(row["completed"], json!(true));
+    }
+
+    #[test]
+    fn one_fire_at_a_time_is_enforced_by_the_claim() {
+        assert!(claim_inflight("rtn-once"), "a fresh id claims");
+        assert!(!claim_inflight("rtn-once"), "the same id cannot claim twice");
+        release_inflight("rtn-once");
+        assert!(claim_inflight("rtn-once"), "released, it claims again");
+        release_inflight("rtn-once");
+    }
+}

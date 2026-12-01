@@ -103,7 +103,9 @@ pub fn transcript_session(bot: &str) -> String {
 }
 
 /// `^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$` — the bot key every other route accepts.
-fn valid_bot(bot: &str) -> bool {
+/// A bot name the routes accept. `pub(crate)`: the routines scheduler validates the same rule
+/// before it fires, and one validator means the two can never disagree.
+pub(crate) fn valid_bot(bot: &str) -> bool {
     let bytes = bot.as_bytes();
     match bytes.first() {
         Some(first) if first.is_ascii_alphanumeric() => {}
@@ -547,6 +549,12 @@ struct TurnInput {
     /// MCP host (`ask_owner`) and, because no separate approver is passed, to the ACP permission
     /// bridge — one store answers both.
     owner: Arc<OwnerHub>,
+    /// Nobody is watching this turn: a routine fired by the scheduler, not a person pressing Send.
+    /// A headless turn passes no owner to the harness, so an ACP permission request is answered at
+    /// once with the narrowest allow the agent offered (`harness`'s own headless rule) instead of
+    /// waiting for an app that is not going to answer — which is how a scheduled turn used to hang
+    /// until its ceiling and record a timeout on work it had already done.
+    headless: bool,
     /// The corrections this turn may receive (`POST …/messages/{turn_id}/steer`), and the switch that
     /// makes the turn loop drain them. `None` would mean "not steerable", which the route has already
     /// refused; the hub always builds one.
@@ -818,8 +826,9 @@ async fn drive_turn(st: Arc<AppState>, input: TurnInput) {
         hard_deadline: Some(ceiling + harness::INIT_TIMEOUT + harness::SESSION_TIMEOUT),
         // The app is the owner of this turn: both `ask_owner` and `session/request_permission`
         // become the `server_request` event it already renders, and its answer comes back on
-        // `POST …/messages/{turn_id}/answer`.
-        owner: Some(Arc::clone(&input.owner)),
+        // `POST …/messages/{turn_id}/answer`. A headless routine turn has no app attached, so it
+        // passes none and the harness answers a permission request itself.
+        owner: (!input.headless).then(|| Arc::clone(&input.owner)),
     };
 
     let prompt = input.text.clone();
@@ -1038,6 +1047,7 @@ pub async fn post_message(
             text,
             cancel: claimed.cancel,
             owner: claimed.owner,
+            headless: false,
             steered: claimed.steered,
             conversation_id: conversation.id.clone(),
         },
@@ -1661,6 +1671,129 @@ pub fn running_turn(bot: &str) -> Option<String> {
     hub().running_turn(bot).map(|(id, _, _)| id)
 }
 
+// ---------------------------------------------------------------------------------------------
+// A routine's turn: the same turn a send makes, fired by the scheduler
+// ---------------------------------------------------------------------------------------------
+
+/// Fire one turn at a bot's harness with the routine's prompt — exactly the turn
+/// `POST /v1/bots/{bot}/messages` spawns, minus the HTTP surface: the same slot claim (so a
+/// routine never stacks a second turn on a bot that is answering), the same owner channel, the
+/// same conversation, the same transcript rows.
+///
+/// `Ok` is the turn id to watch (`turn_outcome`); `Err` is the sentence the caller records in the
+/// routine's history — a bot that is disabled, not harness-backed, or already answering.
+pub(crate) async fn fire_routine_turn(
+    st: Arc<AppState>,
+    bot: &str,
+    prompt: &str,
+) -> Result<RoutineFire, String> {
+    if !valid_bot(bot) {
+        return Err(format!("`{bot}` is not a bot name this host can use"));
+    }
+    if disabled(&st, bot) {
+        return Err(format!("{bot} is disabled — its routines are paused"));
+    }
+    if !binding::has_binding_file(&st.home, bot) {
+        return Err(format!(
+            "{bot} does not run on this host's harness: a host routine can only fire at a bot \
+             the host itself runs"
+        ));
+    }
+    // Before the claim and the spawn: see `RoutineFire` — a frame published before this receiver
+    // exists is a frame this watcher will never see.
+    let receiver = hub().channel(bot).subscribe();
+    let conversation = st.store.conversation_ensure(bot);
+    let turn_id = format!("turn-{}", crate::auth::random_token(12));
+    let Some(claimed) = hub().claim(bot, &turn_id, false, &conversation.id) else {
+        return Err(format!(
+            "{bot} is already answering a turn — the routine waits for the next window"
+        ));
+    };
+    // No owner stream: a routine fires with nobody watching, so an approval request must not wait
+    // for an app that is not there. `headless` is what tells the harness to answer it itself.
+    tokio::spawn(drive_turn(
+        st,
+        TurnInput {
+            bot: bot.to_string(),
+            turn_id: turn_id.clone(),
+            text: prompt.to_string(),
+            cancel: claimed.cancel,
+            owner: claimed.owner,
+            headless: true,
+            steered: claimed.steered,
+            conversation_id: conversation.id.clone(),
+        },
+    ));
+    Ok(RoutineFire { turn_id, receiver })
+}
+
+/// A routine's turn, fired and **not yet waited on**: the id to answer with, and the live frame
+/// stream for it.
+///
+/// The receiver is taken *before* the turn is spawned. A broadcast channel keeps nothing for a
+/// subscriber that arrives late, and a routine's turn can answer in well under a second — so a
+/// watcher that subscribed after the fire would wait out the whole ceiling and record a timeout on
+/// a turn that succeeded. Subscribing first is what makes the outcome racy-free rather than lucky.
+pub(crate) struct RoutineFire {
+    pub turn_id: String,
+    receiver: tokio::sync::broadcast::Receiver<Frame>,
+}
+
+impl RoutineFire {
+    /// Wait for this turn to end and answer `(status, detail)`: `("ok", "")` on a turn that
+    /// answered, `("error", message)` on one that failed, timed out, was cancelled or said nothing.
+    ///
+    /// Frames for any other turn are skipped, so a receiver that also holds the tail of an earlier
+    /// turn still answers about this one. The ceiling is the harness's own whole-turn timeout, plus
+    /// the init/session steps, plus one minute of slack — the same bound `drive_turn` enforces, so
+    /// this cannot outwait a turn that is itself bounded.
+    pub(crate) async fn outcome(mut self) -> (String, String) {
+        let turn_id = self.turn_id.clone();
+        let ceiling = harness::turn_timeout() + harness::INIT_TIMEOUT + harness::SESSION_TIMEOUT
+            + std::time::Duration::from_secs(60);
+        let deadline = tokio::time::Instant::now() + ceiling;
+        loop {
+            let frame = match tokio::time::timeout_at(deadline, self.receiver.recv()).await {
+                Ok(Ok(frame)) => frame,
+                Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => continue,
+                Ok(Err(tokio::sync::broadcast::error::RecvError::Closed)) => {
+                    return (
+                        "error".to_string(),
+                        "the turn stream closed without an answer".to_string(),
+                    );
+                }
+                Err(_) => {
+                    return (
+                        "error".to_string(),
+                        format!(
+                            "the turn did not end within {}s — recorded as a failure",
+                            ceiling.as_secs()
+                        ),
+                    );
+                }
+            };
+            if frame.name != "message.done" && frame.name != "error" {
+                continue;
+            }
+            let payload: Value = serde_json::from_str(&frame.payload).unwrap_or(Value::Null);
+            if payload.get("turn_id").and_then(Value::as_str) != Some(turn_id.as_str()) {
+                continue;
+            }
+            return match frame.name.as_str() {
+                "error" => (
+                    "error".to_string(),
+                    payload
+                        .get("message")
+                        .and_then(Value::as_str)
+                        .unwrap_or("the turn failed")
+                        .to_string(),
+                ),
+                _ => ("ok".to_string(), String::new()),
+            };
+        }
+    }
+}
+
 /// Forget the daemon-side state a deleted bot leaves behind: the legacy `documents` row a pre-conversation
 /// build kept its ACP session id in, and the card snapshots recorded under its transcript session.
 /// Rows keyed by the bot itself — the transcript and the conversations — are `Store::forget_bot`'s; these
@@ -1748,6 +1881,7 @@ mod tests {
                 "test-local-token",
                 dir.join("local.token"),
             )),
+            routines_host: crate::routines_host::RoutineStore::in_dir(dir),
             audit: Arc::new(crate::audit::AuditLog::in_dir(dir)),
         })
     }

@@ -26,6 +26,11 @@ public struct BotRoutinesSheet: View {
     /// Creates one from the New Routine form. Nil closes the + button, for a shell that can read
     /// routines but cannot write them (a preview, or an older host).
     private let create: ((RoutineDraft) async throws -> BotRoutine)?
+    /// Fire one now (`POST /v1/routines/{id}/run`). Nil hides the row action: the engine's cron
+    /// has no run-now, so an engine bot's sheet does not offer it.
+    private let runNow: ((String) async throws -> Void)?
+    /// Delete one after the confirm. Nil hides the row action.
+    private let delete: ((String) async throws -> Void)?
     /// The form's "Send to" choices, supplied by the shell that knows the roster.
     private let deliveries: [RoutineDelivery]
 
@@ -40,16 +45,23 @@ public struct BotRoutinesSheet: View {
     @State private var engineReason: String?
     @State private var busyJobID: String?
     @State private var showNewRoutine = false
+    /// The routine whose Delete was pressed, waiting on the confirm. Nil closes the dialog.
+    @State private var pendingDelete: BotRoutine?
+    @State private var deletingJobID: String?
 
     public init(botName: String,
                 load: @escaping () async throws -> [BotRoutine],
                 setPaused: @escaping (String, Bool) async throws -> Void,
                 create: ((RoutineDraft) async throws -> BotRoutine)? = nil,
+                runNow: ((String) async throws -> Void)? = nil,
+                delete: ((String) async throws -> Void)? = nil,
                 deliveries: [RoutineDelivery] = [.local, .defaultBotChat]) {
         self.botName = botName
         self.load = load
         self.setPaused = setPaused
         self.create = create
+        self.runNow = runNow
+        self.delete = delete
         self.deliveries = deliveries
     }
 
@@ -156,6 +168,27 @@ public struct BotRoutinesSheet: View {
             }
         }
         .task { await reload() }
+        .confirmationDialog(
+            "Delete \(pendingDelete?.name ?? "this routine")?",
+            isPresented: Binding(
+                get: { pendingDelete != nil },
+                set: { shown in if !shown { pendingDelete = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Delete", role: .destructive) {
+                if let routine = pendingDelete {
+                    Task { await confirmDelete(routine) }
+                }
+                pendingDelete = nil
+            }
+            .accessibilityIdentifier("routines.deleteConfirm")
+            .duneFocusQuiet()
+            Button("Cancel", role: .cancel) { pendingDelete = nil }
+                .duneFocusQuiet()
+        } message: {
+            Text("\(pendingDelete?.name ?? "This routine") will never fire again. This cannot be undone.")
+        }
         .sheet(isPresented: $showNewRoutine) {
             if let create {
                 RoutineEditorSheet(botName: botName, deliveries: deliveries) { draft in
@@ -229,6 +262,61 @@ public struct BotRoutinesSheet: View {
             .lineLimit(2)
         }
         .padding(.vertical, 4)
+        .contextMenu { routineActions(routine) }
+    }
+
+    /// The row's own actions: run now, and delete behind a confirm. One menu, so a finger and a
+    /// cursor meet the same two verbs in the same place on both platforms.
+    @ViewBuilder
+    private func routineActions(_ routine: BotRoutine) -> some View {
+        if let runNow, !routine.completed {
+            Button {
+                Task { await fire(routine) }
+            } label: {
+                Label("Run now", systemImage: "play")
+            }
+            .disabled(busyJobID == routine.id || deletingJobID == routine.id)
+            .accessibilityIdentifier("routines.runNow")
+            .duneFocusQuiet()
+        }
+        if let delete {
+            Button(role: .destructive) {
+                pendingDelete = routine
+            } label: {
+                Label("Delete…", systemImage: "trash")
+            }
+            .accessibilityIdentifier("routines.delete")
+            .duneFocusQuiet()
+        }
+    }
+
+    /// Run now: the busy marker is the row's own, and a refusal is the host's sentence in the
+    /// footer — the row keeps its place.
+    private func fire(_ routine: BotRoutine) async {
+        guard let runNow else { return }
+        busyJobID = routine.id
+        failure = nil
+        do {
+            try await runNow(routine.id)
+        } catch {
+            failure = error.localizedDescription
+        }
+        busyJobID = nil
+    }
+
+    /// Delete, after the confirm: the row leaves only when the host said yes, so a refused
+    /// delete never takes a schedule that still fires off the screen.
+    private func confirmDelete(_ routine: BotRoutine) async {
+        guard let delete else { return }
+        deletingJobID = routine.id
+        failure = nil
+        do {
+            try await delete(routine.id)
+            await reload()
+        } catch {
+            failure = error.localizedDescription
+        }
+        deletingJobID = nil
     }
 
     private func reload() async {

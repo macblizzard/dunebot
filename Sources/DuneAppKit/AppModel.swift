@@ -8072,19 +8072,55 @@ public final class AppModel: ObservableObject {
                                           visionProvider: visionProvider, visionModel: visionModel)
     }
 
+    // MARK: Routines — the table decides where each bot's schedules live
+
+    /// Whether `bot`'s schedules are the **host's own** (`/v1/routines`, `duned/src/routines_host.rs`)
+    /// rather than the engine's `cron.manage`. A Dunebot host answers for the bots it runs itself;
+    /// an engine profile keeps the engine, so that bot's behaviour is unchanged.
+    public func usesHostRoutines(_ bot: BotID? = nil) -> Bool {
+        if case .host = path(for: .routines, bot: bot ?? selectedBotID) { return true }
+        return false
+    }
+
+    /// This bot's routines. Host first (`routinesOnHost`, which itself falls back to the per-bot
+    /// route only on `engine_only`/404); an engine bot reads the engine's cron exactly as before.
     public func routines(for profile: String) async throws -> [BotRoutine] {
-        try await client.routines(profile)
+        if usesHostRoutines(profile) {
+            return try await client.routinesOnHost(profile)
+        }
+        return try await client.routines(profile)
     }
 
     /// Create a routine from the New Routine form. Returns the row the host made, so the list can
-    /// show it without a re-read.
+    /// show it without a re-read. A refusal carries the host's own sentence.
     public func createRoutine(_ draft: RoutineDraft, for profile: String) async throws -> BotRoutine {
-        try await client.createRoutine(profile, draft: draft)
+        if usesHostRoutines(profile) {
+            return try await client.createRoutineOnHost(profile, draft: draft)
+        }
+        return try await client.createRoutine(profile, draft: draft)
     }
 
     /// Pause one routine, or put it back on its schedule.
     public func setRoutinePaused(_ jobID: String, paused: Bool, for profile: String) async throws {
-        try await client.setRoutinePaused(profile, jobID: jobID, paused: paused)
+        if usesHostRoutines(profile) {
+            return try await client.setRoutinePausedOnHost(profile, jobID: jobID, paused: paused)
+        }
+        return try await client.setRoutinePaused(profile, jobID: jobID, paused: paused)
+    }
+
+    /// Delete a routine — the one verb that serves both kinds of bot: the host store answers 404
+    /// for an engine cron id, and the per-bot fallback (`DELETE /v1/bots/{bot}/routines/{id}`)
+    /// takes it from the engine.
+    public func deleteRoutine(_ id: String, for profile: String) async throws {
+        try await client.deleteRoutine(profile, id: id)
+    }
+
+    /// Fire a routine now. The host's own scheduler answers `202` and the result lands in the
+    /// row's `last_result`; `409` arrives with its own sentence (the bot or the routine is
+    /// already firing). Engine cron has no run-now, so the sheet only draws it for a bot whose
+    /// schedules the host serves.
+    public func runRoutineNow(_ id: String, for profile: String) async throws {
+        try await client.runRoutine(profile, id: id)
     }
 
     /// What this bot carries into every turn, read fresh: memory is rewritten by the agent whenever
