@@ -21,6 +21,17 @@ from the repository's history and the published release pages.
   own route. The new bundled `agent-blocks` skill tells a bot when to reach for a block list, how to
   write the card, and that its numbers may only come from a tool or the owner. Golden documents live
   in `fixtures/blocks/`, one per type plus a refusal manifest that both renderers are checked against.
+- **A bot's answer can be drawn as blocks, on both apps.** The 36 block types `docs/BLOCKS.md`
+  defines now decode and draw on the Mac and the iPhone from one renderer
+  (`Sources/DuneCards/BlocksView.swift`, reached through `CardView`): the containers, eight chart
+  kinds drawn with `Path` and no charting dependency, a table with a highlighted row or column,
+  KPIs with sparklines, a heatmap, a progress bar, a streak, a timeline, a flow, a walkthrough,
+  layers, flip cards, a tick list, a form, a calculator and a simulator — with the twelve atoms
+  around them. `actions`, `tiles`, `form` and `checklist` send through the card's own action path,
+  and draw as text on a surface that cannot send. A block type a build does not know is drawn as a
+  readable line carrying its raw JSON — never dropped, never a crash — and the calculator/simulator
+  grammar is the spec's closed one, pinned by a corpus (`fixtures/blocks/formulas.json`) the web
+  page is checked against too.
 - **Skills, MCP and Library: Done works again, and each row has a switch.** On 0.1.715 the Done
   button did nothing on exactly those three sheets. The cause was `duneSwipeToDismiss()`: its swipe
   affordance was a transparent 44 pt band laid over the top of the sheet with a

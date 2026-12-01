@@ -154,10 +154,12 @@ class LoaderTests(unittest.TestCase):
         self.assertIn("resolved: Card.Resolved(action: action.send)", LOADER)
         self.assertIn("!card.isResolved", LOADER)
         # The card itself is never mutated: the tick is a copy of the host's document, and an
-        # optimistic tick must not lose the draft email it was drawn from.
+        # optimistic tick must not lose the draft email it was drawn from — or, for a `blocks` card,
+        # the block list that is the whole of what it draws.
         self.assertIn("public func choose(_ action: Card.Action,", LOADER)
         self.assertIn("message: String) -> State", LOADER)
-        self.assertIn("email: card.email)", LOADER)
+        self.assertIn("email: card.email,", LOADER)
+        self.assertIn("blocks: card.blocks)", LOADER)
 
     def test_the_loader_cases_are_pinned_in_swift(self) -> None:
         for name in (

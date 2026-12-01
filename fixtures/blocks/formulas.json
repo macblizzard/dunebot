@@ -1,0 +1,257 @@
+{
+  "kind": "blocks-formulas.v1",
+  "note": "The closed formula grammar of docs/BLOCKS.md, checked by both surfaces. `values` is the scope every case is evaluated in; `expect` is the number within `tolerance`; a case with `error` must be refused, and the reason must contain that word. Definitions of the financial helpers are in README.md beside this file.",
+  "values": {
+    "p": 4000000,
+    "r": 8.5,
+    "n": 20,
+    "monthly": 10000,
+    "extra": 100000,
+    "after": 5,
+    "part": 1,
+    "whole": 3,
+    "y": 10,
+    "x": 3
+  },
+  "cases": [
+    {
+      "expr": "1 + 2",
+      "expect": 3.0,
+      "tolerance": 1e-09
+    },
+    {
+      "expr": "2 + 3 * 4",
+      "expect": 14.0,
+      "tolerance": 1e-09
+    },
+    {
+      "expr": "(2 + 3) * 4",
+      "expect": 20.0,
+      "tolerance": 1e-09
+    },
+    {
+      "expr": "2 ^ 3 ^ 2",
+      "expect": 512.0,
+      "tolerance": 1e-09
+    },
+    {
+      "expr": "-5 + 2",
+      "expect": -3.0,
+      "tolerance": 1e-09
+    },
+    {
+      "expr": "10 / 4",
+      "expect": 2.5,
+      "tolerance": 1e-09
+    },
+    {
+      "expr": "2 * (3 + 4) - 5",
+      "expect": 9.0,
+      "tolerance": 1e-09
+    },
+    {
+      "expr": "1.5e3 / 3",
+      "expect": 500.0,
+      "tolerance": 1e-09
+    },
+    {
+      "expr": "-(-4)",
+      "expect": 4.0,
+      "tolerance": 1e-09
+    },
+    {
+      "expr": "3 - 2 - 1",
+      "expect": 0.0,
+      "tolerance": 1e-09
+    },
+    {
+      "expr": "2 ^ 2 ^ 3",
+      "expect": 256.0,
+      "tolerance": 1e-09
+    },
+    {
+      "expr": "if(1 < 2, 10, 20)",
+      "expect": 10.0,
+      "tolerance": 1e-09
+    },
+    {
+      "expr": "if(2 > 3, 10, 20)",
+      "expect": 20.0,
+      "tolerance": 1e-09
+    },
+    {
+      "expr": "if(2 == 2, 1, 0)",
+      "expect": 1.0,
+      "tolerance": 1e-09
+    },
+    {
+      "expr": "if(p > 1000000, 1, 0)",
+      "expect": 1.0,
+      "tolerance": 1e-09
+    },
+    {
+      "expr": "min(3, 1, 2)",
+      "expect": 1.0,
+      "tolerance": 1e-09
+    },
+    {
+      "expr": "max(3, 1, 2)",
+      "expect": 3.0,
+      "tolerance": 1e-09
+    },
+    {
+      "expr": "abs(-7)",
+      "expect": 7.0,
+      "tolerance": 1e-09
+    },
+    {
+      "expr": "abs(p - 5000000)",
+      "expect": 1000000.0,
+      "tolerance": 1e-09
+    },
+    {
+      "expr": "round(2.5)",
+      "expect": 3,
+      "tolerance": 1e-09
+    },
+    {
+      "expr": "round(-2.5)",
+      "expect": -3,
+      "tolerance": 1e-09
+    },
+    {
+      "expr": "round(3.14159, 2)",
+      "expect": 3.14,
+      "tolerance": 1e-09
+    },
+    {
+      "expr": "round(1234.5678, 0)",
+      "expect": 1235.0,
+      "tolerance": 1e-09
+    },
+    {
+      "expr": "pct(part, whole)",
+      "expect": 33.33333333333333,
+      "tolerance": 1e-09
+    },
+    {
+      "expr": "pct(1, 0)",
+      "expect": 0.0,
+      "tolerance": 1e-09
+    },
+    {
+      "expr": "emi(p, r, n)",
+      "expect": 34712.92933462137,
+      "tolerance": 0.01
+    },
+    {
+      "expr": "emi(100000, 10, 1)",
+      "expect": 8791.58872300099,
+      "tolerance": 0.01
+    },
+    {
+      "expr": "emi(0, 8, 20)",
+      "expect": 0.0,
+      "tolerance": 0.01
+    },
+    {
+      "expr": "sip(monthly, 12, 10)",
+      "expect": 2323390.7635194054,
+      "tolerance": 0.01
+    },
+    {
+      "expr": "sip_value(monthly, 12, 10)",
+      "expect": 2323390.7635194054,
+      "tolerance": 0.01
+    },
+    {
+      "expr": "sip(monthly, 0, 2)",
+      "expect": 240000.0,
+      "tolerance": 0.01
+    },
+    {
+      "expr": "balance(p, r, n, after)",
+      "expect": 3525087.3243831093,
+      "tolerance": 0.01
+    },
+    {
+      "expr": "balance(p, r, n, n)",
+      "expect": 0.0,
+      "tolerance": 0.01
+    },
+    {
+      "expr": "principal_paid(p, r, n, after)",
+      "expect": 474912.67561689066,
+      "tolerance": 0.01
+    },
+    {
+      "expr": "interest_paid(p, r, n, after)",
+      "expect": 1607863.0844603914,
+      "tolerance": 0.01
+    },
+    {
+      "expr": "prepay_years(p, r, n, extra)",
+      "expect": 7.0,
+      "tolerance": 0.01
+    },
+    {
+      "expr": "prepay_interest(p, r, n, extra)",
+      "expect": 1695073.4249318363,
+      "tolerance": 0.01
+    },
+    {
+      "expr": "prepay_years(p, r, n, 0)",
+      "expect": 0.0,
+      "tolerance": 0.01
+    },
+    {
+      "expr": "emi(p, r, n) * 240 - p",
+      "expect": 4331103.040309128,
+      "tolerance": 0.01
+    },
+    {
+      "expr": "balance(p, r, n, y)",
+      "expect": 2799752.9109795187,
+      "tolerance": 0.01
+    },
+    {
+      "expr": "p * (1 + r / 100 * y)",
+      "expect": 7400000.0,
+      "tolerance": 0.01
+    },
+    {
+      "expr": "sip(monthly, 12, n)",
+      "expect": 9991479.19041236,
+      "tolerance": 0.01
+    },
+    {
+      "expr": "pct(emi(p, r, n), p)",
+      "expect": 0.8678232333655342,
+      "tolerance": 0.01
+    },
+    {
+      "expr": "npv(1)",
+      "error": "unknown function: npv"
+    },
+    {
+      "expr": "1 / 0",
+      "error": "division by zero"
+    },
+    {
+      "expr": "p +",
+      "error": "short"
+    },
+    {
+      "expr": "2 + (3",
+      "error": "unclosed paren"
+    },
+    {
+      "expr": "= 1",
+      "error": "single ="
+    },
+    {
+      "expr": "unknown_name + 1",
+      "error": "no value for unknown_name"
+    }
+  ]
+}

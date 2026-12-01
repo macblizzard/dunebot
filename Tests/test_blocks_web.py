@@ -103,7 +103,11 @@ class OneListOfTypes(unittest.TestCase):
         )
 
     def test_every_type_has_a_fixture(self) -> None:
-        on_disk = {path.stem for path in FIXTURES.glob("*.json")}
+        # `all-blocks.json`, `formulas.json` and `unknown-block.json` are the shared specimen
+        # documents the two renderers and the formula corpus are checked against; only a file named
+        # after a type is a per-type fixture.
+        specimens = {"all-blocks", "formulas", "unknown-block"}
+        on_disk = {path.stem for path in FIXTURES.glob("*.json")} - specimens
         self.assertEqual(
             on_disk,
             set(documented_types()),
