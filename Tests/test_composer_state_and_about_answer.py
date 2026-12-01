@@ -97,9 +97,9 @@ class ThePillAlwaysNamesAModel(unittest.TestCase):
 
     def test_the_chain_is_pin_then_default_then_driver(self) -> None:
         # The roster's `model` is the bot's own answer, so it is read first and returns.
-        pinned = LABEL.index("modelLabel = selectedBot?.model")
+        pinned = LABEL.index("answer = (selectedBot?.model, nil)")
         catalogue = LABEL.index("let catalogue = try? await modelCatalog(for: botID)")
-        driver = LABEL.index("modelLabel = driver.isEmpty ? nil : driver")
+        driver = LABEL.index("answer = (driver.isEmpty ? nil : driver, nil)")
         self.assertLess(pinned, catalogue, "a bot's own pin must win over the catalogue's default")
         self.assertLess(catalogue, driver, "the driver's name is the last resort, not the first")
         self.assertIn("if !pinned.isEmpty {", LABEL)
@@ -124,8 +124,10 @@ class ThePillAlwaysNamesAModel(unittest.TestCase):
         self.assertIn("try? await modelCatalog(for: botID)", LABEL)
         # A host-side bot's driver comes from the harness roster; the engine roster's `Bot` has no
         # harness field, which is what the first build of this fallback got wrong.
-        self.assertIn("harnessRoster.first { $0.id == selectedBotID }?.harness", LABEL)
-        self.assertIn("modelLabel = driver.isEmpty ? nil : driver", LABEL)
+        # The read is scoped to the bot it captured (`botID`), not to whatever `selectedBotID` is by the
+        # time the catalogue answers.
+        self.assertIn("harnessRoster.first { $0.id == botID }?.harness", LABEL)
+        self.assertIn("answer = (driver.isEmpty ? nil : driver, nil)", LABEL)
 
     def test_the_pill_is_drawn_and_is_a_button_in_every_state(self) -> None:
         body = between(PILL, "public var body: some View {", "private func modelName")
