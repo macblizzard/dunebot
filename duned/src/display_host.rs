@@ -368,11 +368,31 @@ fn spawn(mut command: Command, home: &Path, profile: &str, which: &str) -> Resul
     command.spawn().map_err(|e| format!("cannot start {which}: {e}"))
 }
 
-/// The X display socket is the only reliable "this number is taken" signal: Xvfb refuses to start on
-/// a display whose lock file exists, and a stale one from a killed server would be inherited.
-fn display_taken(number: u16) -> bool {
-    Path::new(&format!("/tmp/.X11-unix/X{number}")).exists()
-        || Path::new(&format!("/tmp/.X{number}-lock")).exists()
+/// Whether this display number is free — and, when it is not free because nothing is behind it,
+/// clear the leftovers.
+///
+/// File existence alone is wrong in the direction that bites: a container restarted under a killed
+/// Xvfb leaves `/tmp/.X11-unix/X90` and `/tmp/.X90-lock` behind, and a check for the file then skips
+/// :90 forever — every restart moving the screen one number along. A *live* server accepts a
+/// connection on its socket; a file left by a dead one refuses, and that refusal is the permission to
+/// reclaim the number. `base` is `/tmp` in production and a scratch directory in tests, so the rule
+/// can be exercised without touching a real display.
+fn display_free(base: &Path, number: u16) -> bool {
+    let socket = base.join(".X11-unix").join(format!("X{number}"));
+    let lock = base.join(format!(".X{number}-lock"));
+    if socket.exists() {
+        if std::os::unix::net::UnixStream::connect(&socket).is_ok() {
+            return false; // a server is there: this number is taken
+        }
+        // Stale: a socket file nobody listens on, and the lock a dead server left beside it.
+        let _ = std::fs::remove_file(&socket);
+        let _ = std::fs::remove_file(&lock);
+        return true;
+    }
+    if lock.exists() {
+        let _ = std::fs::remove_file(&lock);
+    }
+    true
 }
 
 fn free_rfb_port() -> Option<u16> {
@@ -404,7 +424,7 @@ pub fn start(home: &Path, profile: &str) -> Result<Value, String> {
     let mut started: Option<(u16, Child)> = None;
     for offset in 0..DISPLAY_SPAN {
         let number = DISPLAY_BASE + offset;
-        if display_taken(number) {
+        if !display_free(Path::new("/tmp"), number) {
             continue;
         }
         let mut command = Command::new(&xvfb);
@@ -887,6 +907,42 @@ pub(crate) mod tests {
     fn a_complete_host_asks_for_no_installation() {
         assert!(missing_from(|_| true).is_empty());
         assert_eq!(missing_from(|name| name == "Xvfb"), vec!["x11vnc".to_string()]);
+    }
+
+    /// A display number left behind by a killed server is reclaimed; a live one is not stolen.
+    ///
+    /// The failure this closes is the one a container restart produces every time: `/tmp` survives
+    /// the process, so `X90` and `.X90-lock` stayed on disk and every later start moved one number
+    /// along, leaking 90 displays over a long life.
+    #[test]
+    fn a_display_number_is_free_only_when_nothing_answers_on_it() {
+        let base = crate::test_support::scratch("display-free");
+        std::fs::create_dir_all(base.join(".X11-unix")).unwrap();
+
+        // Nothing at all: free.
+        assert!(super::display_free(&base, 90));
+
+        // A stale socket file and the lock a dead server left: free, and both are cleared.
+        let socket = base.join(".X11-unix").join("X90");
+        std::fs::write(&socket, b"").unwrap();
+        std::fs::write(base.join(".X90-lock"), b"1234\n").unwrap();
+        assert!(super::display_free(&base, 90));
+        assert!(!socket.exists(), "the stale socket is removed so Xvfb can bind it");
+        assert!(!base.join(".X90-lock").exists(), "and so is the lock");
+
+        // A live server: taken, and nothing is removed.
+        let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        assert!(!super::display_free(&base, 90));
+        assert!(socket.exists(), "a live screen keeps its socket");
+        drop(listener);
+
+        // A lock with no socket at all (a crash between the two) is stale too.
+        let _ = std::fs::remove_file(&socket);
+        std::fs::write(base.join(".X91-lock"), b"1234\n").unwrap();
+        assert!(super::display_free(&base, 91));
+        assert!(!base.join(".X91-lock").exists());
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
