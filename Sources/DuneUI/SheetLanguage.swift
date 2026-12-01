@@ -49,16 +49,26 @@ public extension View {
         modifier(DuneSheetChrome())
     }
 
-    /// Swipe down on the sheet's header to close it.
+    /// Swipe down on the sheet to close it.
     ///
     /// The system's own sheet drag competes with a scrollable body: with a `List` under the finger, a
     /// downward drag scrolls (and bounces back) instead of dismissing, so a sheet that is dismissible and
     /// looks dismissible still refuses to go — reported 2026-11-16 and again 2026-11-17 for exactly the
-    /// three sheets whose bodies are long lists (Skills, Library, MCP). This puts a 44 pt strip along the
-    /// top, above the first row, that owns the gesture, so a drag there always closes the sheet.
+    /// three sheets whose bodies are long lists (Skills, Library, MCP).
     ///
-    /// Applied *inside* the sheet, on its root: a strip thin enough that every row stays reachable, and
-    /// transparent so it changes nothing visually.
+    /// ## Why it is a gesture on the content, and not a strip over it
+    ///
+    /// The first version put a transparent 44 pt band at the top of the sheet with
+    /// `.contentShape(Rectangle())` and a `highPriorityGesture`. It worked — and it made **Done dead**
+    /// on all three sheets (reported 2026-12-01, on the shipped 0.1.715). A sheet's top 44 pt *is* its
+    /// navigation bar: the band sat over the toolbar, took the hit test for the whole strip, and a
+    /// button underneath never received a tap. A gesture that fails on a tap does not hand the touch
+    /// back to a view that was never hit-tested. So the band is gone: the same downward drag is
+    /// attached with `simultaneousGesture` to the content itself, which **competes with nothing** and
+    /// covers nothing — taps still reach every button, rows still scroll, and a drag of more than 90 pt
+    /// (or a flick the predictor says ends past 160) closes the sheet from anywhere on it.
+    ///
+    /// Applied *inside* the sheet, on its root.
     func duneSwipeToDismiss() -> some View {
         modifier(DuneSwipeToDismiss())
     }
@@ -67,32 +77,23 @@ public extension View {
 /// See `duneSwipeToDismiss()`. iOS only: on macOS a sheet is a window with its own close control.
 public struct DuneSwipeToDismiss: ViewModifier {
     @Environment(\.dismiss) private var dismiss
-    @State private var offset: CGFloat = 0
 
     public init() {}
 
     public func body(content: Content) -> some View {
         #if os(iOS)
-        content.overlay(alignment: .top) {
-            Color.clear
-                .frame(height: 44)
-                .contentShape(Rectangle())
-                .offset(y: offset)
-                .highPriorityGesture(
-                    DragGesture(minimumDistance: 12)
-                        .onChanged { value in
-                            // Only downwards, and only from rest: a drag that starts upward is the body's.
-                            offset = max(0, value.translation.height)
-                        }
-                        .onEnded { value in
-                            let shouldClose = value.translation.height > 90
-                                || value.predictedEndTranslation.height > 160
-                            offset = 0
-                            if shouldClose { dismiss() }
-                        }
-                )
-                .allowsHitTesting(true)
-        }
+        content.simultaneousGesture(
+            DragGesture(minimumDistance: 12)
+                .onEnded { value in
+                    // Downwards only: `translation` is what the finger did, `predictedEndTranslation`
+                    // is where the fling behind it would land. A drag that goes up — even one that
+                    // ends with a big downward fling — is the list's own scroll, not a dismissal.
+                    let travelled = value.translation.height
+                    let fling = value.predictedEndTranslation.height
+                    let shouldClose = travelled > 90 || (travelled > 0 && fling > 160)
+                    if shouldClose { dismiss() }
+                }
+        )
         #else
         content
         #endif

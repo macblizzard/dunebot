@@ -221,7 +221,7 @@ class TheSheetHasASeparateSkillsSection(unittest.TestCase):
         self.assertIn('"/v1/bots/{profile}/skills"', DUNED_CODE)
 
     def test_the_host_reads_the_bots_own_skills_folder(self) -> None:
-        for anchor in ('join(".claude")', 'join("skills")', 'join("SKILL.md")'):
+        for anchor in ('join(".claude")', 'join("skills")', 'SKILL_FILE: &str = "SKILL.md"'):
             self.assertIn(anchor, DUNED_CODE, f"the skills route no longer looks at {anchor}")
         # A description is read from the file, never invented.
         self.assertIn("pub fn describe(text: &str) -> String {", DUNED_CODE)

@@ -9,6 +9,29 @@ from the repository's history and the published release pages.
 
 ## [Unreleased]
 
+- **Skills, MCP and Library: Done works again, and each row has a switch.** On 0.1.715 the Done
+  button did nothing on exactly those three sheets. The cause was `duneSwipeToDismiss()`: its swipe
+  affordance was a transparent 44 pt band laid over the top of the sheet with a
+  `.contentShape(Rectangle())`, and a sheet's top 44 pt *is* its navigation bar — the band took the
+  hit test for the whole strip, so the button underneath never received a tap (and a gesture that
+  fails on a tap never hands the touch back). The band is gone: the same downward drag is a
+  `simultaneousGesture` on the content, which competes with nothing and covers nothing.
+- **A skill can be switched off without being deleted, and a new one can be added.** A host-served
+  bot's skill is off when its `SKILL.md` is renamed to `SKILL.md.disabled` — the harness's own rule
+  for what it loads — so the text and its description survive and it can be switched back on
+  (`PATCH /v1/bots/<bot>/skills/<name>`); **Add skill** writes a new `SKILL.md` with frontmatter
+  (`POST /v1/bots/<bot>/skills`, directory 0700, file 0600) and refuses a bad or duplicate name in a
+  sentence. Both switches are drawn from the host's answer, so a row never shows a state the file
+  does not have.
+- **MCP servers have a switch, and it reaches the session.** The host keeps a bot's servers in
+  `harness/mcp-servers.json` and passes only the enabled ones on ACP `session/new`, which is the one
+  place a session is given its tools (`GET|PATCH /v1/bots/<bot>/mcp-servers[/<name>]`).
+- **Routines says what it needs instead of printing a raw error.** Routines are the engine's
+  `cron.manage`, and a Dunebot host has no scheduler: it answered `502 engine unreachable: IO error:
+  Connection refused…` and the sheet showed that verbatim. The routes now answer `503 engine_only`
+  with one sentence naming `cron.manage`, and the sheet draws that sentence as its content — no
+  banner, no retry, no ＋. The feature-matrix row stays `engineOnly`.
+
 - **Settings → Bots: the default-instructions box is an editor, not a page.** The pane drew
   `TextEditor` with a minimum height inside a `List` row, so it grew to fill whatever the row was
   given and took the rest of the panel, pushing **Save** and its status line off the bottom. A fixed

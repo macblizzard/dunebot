@@ -453,3 +453,24 @@ public struct HostRouteRefusal: Error, Equatable, LocalizedError, Sendable {
 
     public var errorDescription: String? { message }
 }
+
+// MARK: - A capability only an engine can serve
+
+/// `503 engine_only` — the route exists, and it is the engine's (`cron.manage` for routines), so a host
+/// with no engine answering cannot serve it.
+///
+/// It is an **explanation**, not a failure: nothing the person did was wrong, the host simply is not
+/// the kind of host that has a scheduler. So the sentence is the host's own, and a sheet prints it
+/// where a list would be — under no error banner, with no retry, and with the create button gone —
+/// instead of showing `502` or a serialised JSON detail.
+public struct EngineOnlyRefusal: Error, Equatable, LocalizedError, Sendable {
+    /// The host's sentence, verbatim: it names the engine method the capability needs.
+    public let sentence: String
+
+    public init(sentence: String) {
+        self.sentence = sentence
+    }
+
+    public var message: String { sentence }
+    public var errorDescription: String? { sentence }
+}

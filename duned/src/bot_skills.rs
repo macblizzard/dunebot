@@ -1,8 +1,28 @@
 //! A bot's real skills: the directories its harness loads, and the one line each says about itself.
 //!
 //! ```text
-//! GET /v1/bots/{bot}/skills -> 200 {bot, skills: [{name, description}], count}
+//! GET   /v1/bots/{bot}/skills        -> 200 {bot, skills: [{name, description, enabled}], count}
+//! PATCH /v1/bots/{bot}/skills/{name}  {"enabled": bool}
+//!                                    -> 200 {bot, skill: {name, description, enabled}}
+//! POST  /v1/bots/{bot}/skills         {"name", "description", "body"?}
+//!                                    -> 201 {bot, skill: {…}, path, bytes}
 //! ```
+//!
+//! ## Off without deleting: the marker file
+//!
+//! A skill is on when its directory holds `SKILL.md` and off when it holds `SKILL.md.disabled`.
+//! That is not a private convention: it is the harness's **own** rule, already relied on by the list
+//! below — a directory with no `SKILL.md` is not a skill the harness loads. So switching one off
+//! renames one file inside its own folder, which is reversible, keeps the text (and the
+//! description) intact, and needs no index the harness would have to read and no flag it might
+//! ignore: an unknown frontmatter key would have been loaded anyway.
+//!
+//! ## Creating one
+//!
+//! `POST` writes `<skills>/{name}/SKILL.md` (directory 0700, file 0600) with the frontmatter the
+//! harness reads (`name:`, `description:`) and the owner's body under a heading. The answer names
+//! the file it wrote, relative to the bot's home, so the sheet can say what happened without the
+//! host's own paths.
 //!
 //! Where they live: `bots/{bot}/harness/.claude/skills/{name}/SKILL.md`. The harness child runs with
 //! the bot's own `HOME`, so that directory **is** the bot's `~/.claude/skills` — the bundled skills
@@ -24,6 +44,7 @@ use crate::routes::{require_device, AppState};
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::Arc;
@@ -33,6 +54,77 @@ type Fail = (StatusCode, Json<Value>);
 /// The longest description a row prints. A `SKILL.md` is documentation; its first paragraph can be a
 /// page, and a row that wraps to six lines is not a one-line description.
 pub const MAX_DESCRIPTION_CHARS: usize = 160;
+
+/// The file whose presence in a skill's directory is what makes the harness load it.
+pub const SKILL_FILE: &str = "SKILL.md";
+/// The same file under a name the harness does not look for. Renaming to it is "off"; renaming back
+/// is "on" — see the module note.
+pub const SKILL_OFF_FILE: &str = "SKILL.md.disabled";
+/// A skill is instructions, not a repository. This is the ceiling on one `SKILL.md` the owner writes
+/// through the route, so a mis-paste cannot fill the bot's home.
+pub const MAX_SKILL_BYTES: usize = 256 * 1024;
+/// The name rule for a **new** skill: a directory segment the harness will show as a name, lowercase
+/// so two names cannot differ only by case on a file system that folds it.
+pub const MAX_SKILL_NAME_CHARS: usize = 64;
+
+/// One skill directory as it sits on disk.
+struct OnDisk {
+    name: String,
+    /// The marker file that is actually there — `SKILL.md` or `SKILL.md.disabled`.
+    file: PathBuf,
+    /// Whether the harness loads it, i.e. whether the marker is the one it looks for.
+    enabled: bool,
+}
+
+/// Read one directory as a skill. `None` when it is not one: no marker file at all is a folder the
+/// harness never loads and this route never lists (the same rule, in both directions).
+fn on_disk(path: &FsPath) -> Option<OnDisk> {
+    let name = path.file_name()?.to_str()?.to_string();
+    let on = path.join(SKILL_FILE);
+    if on.is_file() {
+        return Some(OnDisk { name, file: on, enabled: true });
+    }
+    let off = path.join(SKILL_OFF_FILE);
+    if off.is_file() {
+        return Some(OnDisk { name, file: off, enabled: false });
+    }
+    None
+}
+
+/// The row the app decodes: a name, the line the file says about itself, and whether it is on.
+fn row(skill: &OnDisk) -> Value {
+    let name = skill.name.clone();
+    let enabled = skill.enabled;
+    let text = std::fs::read_to_string(&skill.file).unwrap_or_default();
+    json!({ "name": name, "description": describe(&text), "enabled": enabled })
+}
+
+/// A new skill's name is a directory and a word the harness prints, so it is validated as both:
+/// lowercase letters, digits and single hyphens, starting and ending with a letter or digit.
+pub fn valid_skill_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.chars().count() <= MAX_SKILL_NAME_CHARS
+        && !name.starts_with('-')
+        && !name.ends_with('-')
+        && !name.contains("--")
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
+/// Why a name was refused, in the sentence the picker shows.
+fn name_refusal(name: &str) -> String {
+    if name.is_empty() {
+        return "a skill needs a name".to_string();
+    }
+    if name.chars().count() > MAX_SKILL_NAME_CHARS {
+        return format!("a skill's name is at most {MAX_SKILL_NAME_CHARS} characters");
+    }
+    format!(
+        "`{name}` is not a skill name: use lowercase letters, digits and hyphens, starting and \
+         ending with a letter or digit (for example `release-notes`)"
+    )
+}
 
 fn bad(status: StatusCode, msg: impl Into<String>) -> Fail {
     (status, Json(json!({ "detail": msg.into() })))
@@ -123,7 +215,7 @@ fn clamp(line: &str) -> String {
     format!("{head}…")
 }
 
-/// `GET /v1/bots/{bot}/skills` — every skill this bot's harness loads, by name.
+/// `GET /v1/bots/{bot}/skills` — every skill this bot's harness loads, by name, and whether it is on.
 ///
 /// An empty directory is `200` with an empty list, not an error: "this bot has no skills of its own"
 /// is an answer, and the pane has an empty state for it.
@@ -142,17 +234,13 @@ pub async fn list(
             if !path.is_dir() || path.is_symlink() {
                 continue;
             }
-            let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
-                continue;
-            };
-            let file = path.join("SKILL.md");
-            if !file.is_file() {
-                continue;
+            // A folder with neither marker is not a skill, in either state — the harness would not
+            // load it, so listing it would be a row for something that is not there. A skill that
+            // cannot be read *is* still a skill the harness will try to load: it is listed with no
+            // description rather than hidden (`row` reads the text and `describe` yields "").
+            if let Some(skill) = on_disk(&path) {
+                skills.push(row(&skill));
             }
-            // A skill that cannot be read is still a skill the harness will try to load: it is
-            // listed with no description rather than hidden.
-            let text = std::fs::read_to_string(&file).unwrap_or_default();
-            skills.push(json!({ "name": name, "description": describe(&text) }));
         }
     }
     skills.sort_by(|left, right| {
@@ -163,6 +251,184 @@ pub async fn list(
     });
     let count = skills.len();
     Ok(Json(json!({ "bot": bot, "skills": skills, "count": count })))
+}
+
+#[derive(Deserialize)]
+pub struct SkillEnabled {
+    pub enabled: bool,
+}
+
+/// `PATCH /v1/bots/{bot}/skills/{name}` — switch one skill off, or back on, without deleting it.
+///
+/// The write is one `rename` inside the skill's own directory (`SKILL.md` ⇄ `SKILL.md.disabled`), so
+/// it is atomic, reversible, and leaves the text untouched. Idempotent: asking for the state a skill
+/// is already in answers `200` with the row rather than an error, because a phone that reopened the
+/// sheet must be able to say "off" again without the host inventing a failure.
+pub async fn set_enabled(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path((bot, name)): Path<(String, String)>,
+    Json(body): Json<SkillEnabled>,
+) -> Result<Json<Value>, Fail> {
+    require_device(&st, &headers)?;
+    require_binding(&st.home, &bot)?;
+    if !valid_skill_name(&name) {
+        return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, name_refusal(&name)));
+    }
+    let dir = skills_dir(&st.home, &bot).join(&name);
+    let Some(skill) = on_disk(&dir) else {
+        return Err(bad(
+            StatusCode::NOT_FOUND,
+            format!("there is no skill called `{name}` for {bot}"),
+        ));
+    };
+    if skill.enabled != body.enabled {
+        let target = dir.join(if body.enabled { SKILL_FILE } else { SKILL_OFF_FILE });
+        std::fs::rename(&skill.file, &target).map_err(|e| {
+            bad(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!(
+                    "could not switch `{name}` {}: {e}",
+                    if body.enabled { "on" } else { "off" }
+                ),
+            )
+        })?;
+    }
+    // Re-read rather than reporting what was asked for: the row must say what is on disk, and the
+    // description comes from whichever file is now the marker.
+    let after = on_disk(&dir).ok_or_else(|| {
+        bad(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("`{name}` disappeared while it was being switched"),
+        )
+    })?;
+    Ok(Json(json!({ "bot": bot, "skill": row(&after) })))
+}
+
+#[derive(Deserialize)]
+pub struct SkillCreate {
+    pub name: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub body: Option<String>,
+}
+
+/// `POST /v1/bots/{bot}/skills` — write a new skill into this bot's own folder.
+///
+/// The file is `SKILL.md` with the frontmatter the harness reads, so what the route creates is what
+/// the next turn loads: no index to refresh, no second store. Directory `0700`, file `0600` — the
+/// same rule as every other document in the bot's home, and the reason a skill's body (often the
+/// bot's own private instructions) is not readable by another account on the host.
+pub async fn create(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(bot): Path<String>,
+    Json(body): Json<SkillCreate>,
+) -> Result<(StatusCode, Json<Value>), Fail> {
+    require_device(&st, &headers)?;
+    require_binding(&st.home, &bot)?;
+
+    let name = body.name.trim().to_string();
+    if !valid_skill_name(&name) {
+        return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, name_refusal(&name)));
+    }
+    let description = body
+        .description
+        .unwrap_or_default()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let prose = body.body.unwrap_or_default();
+    let text = skill_file_text(&name, &description, &prose);
+    if text.len() > MAX_SKILL_BYTES {
+        return Err(bad(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!(
+                "that skill is {} bytes; one `SKILL.md` is at most {MAX_SKILL_BYTES}",
+                text.len()
+            ),
+        ));
+    }
+
+    let dir = skills_dir(&st.home, &bot).join(&name);
+    // A directory that is already a skill is a duplicate; a leftover empty folder is not, and is
+    // written into (an interrupted create must not leave a name unusable for ever).
+    if on_disk(&dir).is_some() {
+        return Err(bad(
+            StatusCode::CONFLICT,
+            format!("a skill called `{name}` already exists for {bot}"),
+        ));
+    }
+    write_private_file(&dir, &text).map_err(|e| {
+        bad(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("could not write `{name}` into {bot}'s skills: {e}"),
+        )
+    })?;
+
+    let after = on_disk(&dir).ok_or_else(|| {
+        bad(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("`{name}` was written but is not readable back"),
+        )
+    })?;
+    Ok((
+        StatusCode::CREATED,
+        Json(json!({
+            "bot": bot,
+            "skill": row(&after),
+            // Relative to the bot's harness home: what was written, named without the host's paths.
+            "path": format!(".claude/skills/{name}/{SKILL_FILE}"),
+            "bytes": text.len(),
+        })),
+    ))
+}
+
+/// The `SKILL.md` a create writes: frontmatter first, then a heading, then the owner's prose.
+///
+/// `description:` is written only when there is one — an empty key would make `describe` return "" by
+/// contract and put a line in the file that says nothing.
+fn skill_file_text(name: &str, description: &str, body: &str) -> String {
+    let mut text = String::from("---\n");
+    text.push_str(&format!("name: {name}\n"));
+    if !description.is_empty() {
+        text.push_str(&format!("description: {description}\n"));
+    }
+    text.push_str("---\n\n");
+    text.push_str(&format!("# {name}\n"));
+    let prose = body.trim();
+    if !prose.is_empty() {
+        text.push('\n');
+        text.push_str(prose);
+        text.push('\n');
+    }
+    text
+}
+
+/// Create `<dir>` (0700) and write `SKILL.md` inside it with 0600.
+///
+/// `OpenOptions::mode` applies only when the file is **created**, which is what makes this the whole
+/// permission rule: a create cannot widen an existing file's mode, and a skill is never more readable
+/// than the bot's home already is.
+fn write_private_file(dir: &FsPath, text: &str) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+
+    std::fs::create_dir_all(dir)?;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(dir.join(SKILL_FILE))?;
+    file.write_all(text.as_bytes())?;
+    file.sync_all()?;
+    // `create(true)` on an existing file keeps its old mode; the writer is the owner either way, so
+    // the mode is set after the write instead of trusted to the open.
+    std::fs::set_permissions(dir.join(SKILL_FILE), std::fs::Permissions::from_mode(0o600))?;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -260,6 +526,255 @@ mod tests {
         let st = state_on(&dir);
         let refused = list(State(Arc::clone(&st)), auth(), Path("ghost".to_string())).await;
         assert_eq!(refused.map(|_| ()).unwrap_err().0, StatusCode::NOT_FOUND);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // MARK: On and off, without deleting
+
+    #[tokio::test]
+    async fn a_skill_is_switched_off_and_back_on_round_trip() {
+        let dir = scratch("bot-skills-toggle");
+        let st = state_on(&dir);
+        binding_for(&st.home, "aria", r#"{"harness":"claude-code"}"#);
+        skill_for(&st.home, "aria", "arxiv", "---\ndescription: Search arXiv.\n---\n");
+
+        // Off.
+        let answer = set_enabled(
+            State(Arc::clone(&st)),
+            auth(),
+            Path(("aria".to_string(), "arxiv".to_string())),
+            Json(SkillEnabled { enabled: false }),
+        )
+        .await
+        .expect("the switch answers");
+        assert_eq!(answer.0["skill"]["enabled"], false);
+        // The description survives the rename: it is read from whichever file is the marker.
+        assert_eq!(answer.0["skill"]["description"], "Search arXiv.");
+        let folder = skills_dir(&st.home, "aria").join("arxiv");
+        assert!(!folder.join(SKILL_FILE).is_file(), "SKILL.md is still loadable");
+        assert!(folder.join(SKILL_OFF_FILE).is_file(), "the off marker was not written");
+
+        // The list reports it, so a reopened sheet cannot draw it as on.
+        let listed = list(State(Arc::clone(&st)), auth(), Path("aria".to_string()))
+            .await
+            .expect("the list answers");
+        let rows = listed.0["skills"].as_array().expect("skills");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["enabled"], false);
+        assert_eq!(rows[0]["description"], "Search arXiv.");
+
+        // Asking again is not a failure: the state asked for is the state on disk.
+        let again = set_enabled(
+            State(Arc::clone(&st)),
+            auth(),
+            Path(("aria".to_string(), "arxiv".to_string())),
+            Json(SkillEnabled { enabled: false }),
+        )
+        .await
+        .expect("an idempotent switch answers");
+        assert_eq!(again.0["skill"]["enabled"], false);
+
+        // And back on.
+        let back = set_enabled(
+            State(Arc::clone(&st)),
+            auth(),
+            Path(("aria".to_string(), "arxiv".to_string())),
+            Json(SkillEnabled { enabled: true }),
+        )
+        .await
+        .expect("the switch answers");
+        assert_eq!(back.0["skill"]["enabled"], true);
+        assert!(folder.join(SKILL_FILE).is_file());
+        assert!(!folder.join(SKILL_OFF_FILE).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn switching_a_skill_that_is_not_there_says_so() {
+        let dir = scratch("bot-skills-toggle-missing");
+        let st = state_on(&dir);
+        binding_for(&st.home, "aria", r#"{"harness":"claude-code"}"#);
+        let refused = set_enabled(
+            State(Arc::clone(&st)),
+            auth(),
+            Path(("aria".to_string(), "ghost".to_string())),
+            Json(SkillEnabled { enabled: false }),
+        )
+        .await;
+        let (status, body) = refused.expect_err("no such skill is not a switch");
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(body.0["detail"], "there is no skill called `ghost` for aria");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_folder_that_is_not_a_skill_is_not_listed_in_either_state() {
+        let dir = scratch("bot-skills-not-a-skill");
+        let st = state_on(&dir);
+        binding_for(&st.home, "aria", r#"{"harness":"claude-code"}"#);
+        std::fs::create_dir_all(skills_dir(&st.home, "aria").join("stray")).unwrap();
+        let listed = list(State(Arc::clone(&st)), auth(), Path("aria".to_string()))
+            .await
+            .expect("the list answers");
+        assert_eq!(listed.0["count"], 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // MARK: Creating one
+
+    #[tokio::test]
+    async fn a_created_skill_is_the_file_the_harness_loads() {
+        let dir = scratch("bot-skills-create");
+        let st = state_on(&dir);
+        binding_for(&st.home, "aria", r#"{"harness":"claude-code"}"#);
+
+        let (status, answer) = create(
+            State(Arc::clone(&st)),
+            auth(),
+            Path("aria".to_string()),
+            Json(SkillCreate {
+                name: "release-notes".to_string(),
+                description: Some("Write the notes for a release.".to_string()),
+                body: Some("Read the commits, then write one paragraph per feature.".to_string()),
+            }),
+        )
+        .await
+        .expect("the create answers");
+        assert_eq!(status, StatusCode::CREATED);
+        assert_eq!(answer.0["skill"]["name"], "release-notes");
+        assert_eq!(answer.0["skill"]["enabled"], true);
+        assert_eq!(answer.0["skill"]["description"], "Write the notes for a release.");
+        assert_eq!(answer.0["path"], ".claude/skills/release-notes/SKILL.md");
+        assert!(answer.0["bytes"].as_u64().unwrap() > 0);
+
+        // What it says it wrote is what is on disk, and the list agrees because it is the same file.
+        let folder = skills_dir(&st.home, "aria").join("release-notes");
+        let text = std::fs::read_to_string(folder.join(SKILL_FILE)).unwrap();
+        assert!(text.starts_with("---\nname: release-notes\n"), "{text}");
+        assert!(text.contains("description: Write the notes for a release."), "{text}");
+        assert!(text.contains("one paragraph per feature"), "{text}");
+        let listed = list(State(Arc::clone(&st)), auth(), Path("aria".to_string()))
+            .await
+            .expect("the list answers");
+        assert_eq!(listed.0["skills"][0]["name"], "release-notes");
+        assert_eq!(listed.0["skills"][0]["description"], "Write the notes for a release.");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_created_skill_is_private_to_its_owner() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch("bot-skills-create-perms");
+        let st = state_on(&dir);
+        binding_for(&st.home, "aria", r#"{"harness":"claude-code"}"#);
+        create(
+            State(Arc::clone(&st)),
+            auth(),
+            Path("aria".to_string()),
+            Json(SkillCreate {
+                name: "private".to_string(),
+                description: None,
+                body: None,
+            }),
+        )
+        .await
+        .expect("the create answers");
+
+        let folder = skills_dir(&st.home, "aria").join("private");
+        let file = folder.join(SKILL_FILE);
+        let dir_mode = std::fs::metadata(&folder).unwrap().permissions().mode() & 0o777;
+        let file_mode = std::fs::metadata(&file).unwrap().permissions().mode() & 0o777;
+        assert_eq!(dir_mode, 0o700, "the skill's directory is {dir_mode:o}");
+        assert_eq!(file_mode, 0o600, "the skill's file is {file_mode:o}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_name_the_host_will_not_take_is_refused_in_a_sentence() {
+        let dir = scratch("bot-skills-create-name");
+        let st = state_on(&dir);
+        binding_for(&st.home, "aria", r#"{"harness":"claude-code"}"#);
+        for (name, because) in [
+            ("Release Notes", "an uppercase name with a space"),
+            ("arxiv_2", "an underscore"),
+            ("-leading", "a leading hyphen"),
+            ("two--hyphens", "a doubled hyphen"),
+            ("", "no name at all"),
+        ] {
+            let refused = create(
+                State(Arc::clone(&st)),
+                auth(),
+                Path("aria".to_string()),
+                Json(SkillCreate {
+                    name: name.to_string(),
+                    description: None,
+                    body: None,
+                }),
+            )
+            .await;
+            let (status, body) = refused.unwrap_err();
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{because}");
+            let detail = body.0["detail"].as_str().unwrap();
+            assert!(detail.len() > 12, "{because}: {detail}");
+            assert!(
+                detail.contains("lowercase") || detail.contains("needs a name"),
+                "{because}: {detail}"
+            );
+        }
+        // Nothing was written for a refused name.
+        assert!(!skills_dir(&st.home, "aria").join("Release Notes").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_second_skill_of_the_same_name_is_refused() {
+        let dir = scratch("bot-skills-create-dup");
+        let st = state_on(&dir);
+        binding_for(&st.home, "aria", r#"{"harness":"claude-code"}"#);
+        skill_for(&st.home, "aria", "arxiv", "---\ndescription: Search arXiv.\n---\n");
+        let refused = create(
+            State(Arc::clone(&st)),
+            auth(),
+            Path("aria".to_string()),
+            Json(SkillCreate {
+                name: "arxiv".to_string(),
+                description: Some("A second one.".to_string()),
+                body: None,
+            }),
+        )
+        .await;
+        let (status, body) = refused.expect_err("a duplicate is not a create");
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body.0["detail"], "a skill called `arxiv` already exists for aria");
+        // The skill that was there is untouched.
+        assert_eq!(
+            std::fs::read_to_string(skills_dir(&st.home, "aria").join("arxiv").join(SKILL_FILE))
+                .unwrap(),
+            "---\ndescription: Search arXiv.\n---\n"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_skill_that_is_too_big_is_refused_by_its_size() {
+        let dir = scratch("bot-skills-create-big");
+        let st = state_on(&dir);
+        binding_for(&st.home, "aria", r#"{"harness":"claude-code"}"#);
+        let refused = create(
+            State(Arc::clone(&st)),
+            auth(),
+            Path("aria".to_string()),
+            Json(SkillCreate {
+                name: "huge".to_string(),
+                description: None,
+                body: Some("x".repeat(MAX_SKILL_BYTES + 1)),
+            }),
+        )
+        .await;
+        let (status, body) = refused.expect_err("too big is not a create");
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(body.0["detail"].as_str().unwrap().contains("at most"));
+        assert!(!skills_dir(&st.home, "aria").join("huge").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

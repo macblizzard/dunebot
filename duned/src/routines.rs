@@ -15,6 +15,54 @@ use std::sync::Arc;
 
 type Fail = (StatusCode, Json<Value>);
 
+/// What this host says when the app asks for routines and there is no engine to ask.
+///
+/// Routines are the engine's `cron.manage` — a scheduler `duned` does not have and does not pretend to
+/// have (the feature matrix's row stays `engineOnly`). Before this sentence, a host with no engine
+/// answered `502` with `engine unreachable: IO error: Connection refused…`, and the sheet printed that
+/// verbatim as the routines list: an error where the truth is "this host does not do that". One
+/// sentence, naming the engine's own method, is the honest answer to a question this host cannot
+/// serve — and it is the same sentence for the list, a create, a pause and a delete.
+pub const NO_ENGINE_SENTENCE: &str = "Routines are the engine's `cron.manage`: the scheduler lives in \
+     a Dunebot engine, and this host has no engine answering — so there are no routines to show here.";
+
+/// Whether the failure was "no engine", rather than "the engine said no".
+///
+/// The message is the only thing `engine_client` carries out of a transport failure, and it prefixes
+/// every one of them with `engine ` (`unreachable`, `closed`, `ws error on`, `timeout on`). An engine
+/// that answered is a different case: its refusal is reported as the engine's own refusal, minus any
+/// raw JSON.
+fn reached_no_engine(message: &str) -> bool {
+    message.starts_with("engine unreachable")
+        || message.starts_with("engine closed")
+        || message.contains("engine ws error on")
+        || message.starts_with("engine timeout on")
+        || message.starts_with("engine send failed")
+}
+
+/// Trim a message to one sentence: an `EngineError` can carry a serialised JSON error document, and a
+/// sheet printing that is how "raw JSON detail" reaches the owner's screen.
+fn one_sentence(message: &str) -> String {
+    let head = message.split('{').next().unwrap_or(message);
+    let trimmed = head.trim().trim_end_matches(':').trim();
+    if trimmed.is_empty() {
+        "the engine refused the request".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+/// One engine failure, one status, one sentence.
+fn engine_failure(message: String) -> Fail {
+    if reached_no_engine(&message) {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "detail": NO_ENGINE_SENTENCE, "code": "engine_only" })),
+        );
+    }
+    bad(StatusCode::BAD_GATEWAY, one_sentence(&message))
+}
+
 fn bad(status: StatusCode, msg: impl Into<String>) -> Fail {
     (status, Json(json!({"detail": msg.into()})))
 }
@@ -63,7 +111,7 @@ pub async fn list_routines(
         json!({"action": "list", "profile": profile, "include_disabled": true}),
     )
     .await
-    .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))?;
+    .map_err(engine_failure)?;
 
     let empty = vec![];
     let mut rows: Vec<Value> = result
@@ -165,7 +213,7 @@ pub async fn create_routine(
 
     let result = rpc(&st.engine_ws, st.engine_token(), "cron.manage", params)
         .await
-        .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))?;
+        .map_err(engine_failure)?;
 
     if result.get("success").and_then(|s| s.as_bool()) == Some(false) {
         let reason = result
@@ -233,7 +281,7 @@ pub async fn set_routine_state(
         json!({"action": action, "name": job_id, "profile": profile}),
     )
     .await
-    .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))?;
+    .map_err(engine_failure)?;
     if result.get("success").and_then(|s| s.as_bool()) == Some(false) {
         let reason = result.get("error").and_then(|e| e.as_str()).unwrap_or("the engine refused");
         return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, reason));
@@ -263,7 +311,7 @@ pub async fn delete_routine(
         json!({"action": "remove", "name": job_id, "profile": profile}),
     )
     .await
-    .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))?;
+    .map_err(engine_failure)?;
     // An engine that refused (unknown id, unreadable store) still answers 200 over the socket with
     // `success: false`; a truthful status matters here because a 200 would let the app drop the row
     // while the job kept firing.
@@ -276,4 +324,57 @@ pub async fn delete_routine(
     }
     // The app ignores the body on a delete; the id is returned so a caller can confirm which row went.
     Ok(Json(json!({"profile": profile, "id": job_id, "deleted": true})))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_no_engine_sentence_names_the_engine_method_and_says_what_it_needs() {
+        assert!(NO_ENGINE_SENTENCE.contains("cron.manage"), "{NO_ENGINE_SENTENCE}");
+        assert!(NO_ENGINE_SENTENCE.contains("engine"), "{NO_ENGINE_SENTENCE}");
+        // One sentence: no second sentence after a full stop followed by a capital.
+        assert_eq!(NO_ENGINE_SENTENCE.matches(". ").count(), 0, "{NO_ENGINE_SENTENCE}");
+        assert!(!NO_ENGINE_SENTENCE.contains("502"));
+        assert!(!NO_ENGINE_SENTENCE.contains("404"));
+        assert!(!NO_ENGINE_SENTENCE.contains('{'));
+    }
+
+    #[test]
+    fn a_host_with_no_engine_answers_the_sentence_not_the_socket_error() {
+        for raw in [
+            "engine unreachable: IO error: Connection refused (os error 111)",
+            "engine closed (Some(CloseFrame { code: Normal, reason: \"\" })) during cron.manage",
+            "engine ws error on cron.manage: Connection reset by peer",
+            "engine timeout on cron.manage",
+            "engine send failed: Broken pipe",
+        ] {
+            let (status, body) = engine_failure(raw.to_string());
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{raw}");
+            assert_eq!(body.0["detail"], NO_ENGINE_SENTENCE, "{raw}");
+            // The app branches on this: it is what makes the sheet say the sentence instead of
+            // drawing an error banner.
+            assert_eq!(body.0["code"], "engine_only", "{raw}");
+        }
+    }
+
+    #[test]
+    fn an_engine_that_answered_is_reported_without_its_json() {
+        let (status, body) = engine_failure(
+            "engine refused cron.manage: {\"code\": 4064, \"message\": \"no such profile\"}"
+                .to_string(),
+        );
+        assert_eq!(status, StatusCode::BAD_GATEWAY);
+        let detail = body.0["detail"].as_str().expect("a sentence");
+        assert_eq!(detail, "engine refused cron.manage");
+        assert!(!detail.contains('{'), "{detail}");
+        assert!(!detail.contains("4064"), "{detail}");
+    }
+
+    #[test]
+    fn a_message_that_is_only_json_still_says_something() {
+        assert_eq!(one_sentence("{\"code\": 1}"), "the engine refused the request");
+        assert_eq!(one_sentence("engine refused cron.manage:"), "engine refused cron.manage");
+    }
 }

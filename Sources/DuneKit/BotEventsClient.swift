@@ -1469,15 +1469,55 @@ public struct HostInstructions: Sendable, Equatable {
 /// The route reads the bot's own `.claude/skills/<name>/SKILL.md`; `description` is that file's
 /// frontmatter `description:` or its first prose line. It is **empty** when the file says nothing
 /// about itself — a client prints the name alone rather than inventing a sentence.
+///
+/// `enabled` is the host's answer, not a guess: a skill that is off still has its directory and its
+/// text, and its marker file is renamed to the name the harness does not load (`SKILL.md.disabled`),
+/// so it is listed and can be switched back on. An older host's row has no `enabled` field and
+/// decodes as `true` — every skill it lists is one it loads.
 public struct HostSkill: Sendable, Equatable, Identifiable {
     public let name: String
     public let description: String
+    public let enabled: Bool
 
     public var id: String { name }
 
-    public init(name: String, description: String = "") {
+    public init(name: String, description: String = "", enabled: Bool = true) {
         self.name = name
         self.description = description
+        self.enabled = enabled
+    }
+}
+
+/// One MCP server a bot's next session is given, as `GET /v1/bots/{bot}/mcp-servers` reports it.
+///
+/// No headers and no environment: those carry credentials, and a list never needs them — the host
+/// keeps them and puts them in the session, not in an answer to a phone.
+public struct HostMCPServer: Sendable, Equatable, Identifiable {
+    public let name: String
+    /// `http` (or `sse`) or `stdio`, as the host records it.
+    public let transport: String
+    /// Where an `http` server lives, when it has one.
+    public let url: String?
+    /// The program a `stdio` server runs, when it has one.
+    public let command: String?
+    public let enabled: Bool
+
+    public var id: String { name }
+
+    public init(name: String, transport: String = "stdio", url: String? = nil,
+                command: String? = nil, enabled: Bool = true) {
+        self.name = name
+        self.transport = transport
+        self.url = url
+        self.command = command
+        self.enabled = enabled
+    }
+
+    /// What the row prints under the name: the address, or the program, or just the transport.
+    public var detail: String {
+        if let url, !url.isEmpty { return url }
+        if let command, !command.isEmpty { return command }
+        return transport
     }
 }
 
@@ -1828,6 +1868,21 @@ extension BotEventsClient {
         try url(bot: bot, base: base, tail: ["skills"])
     }
 
+    /// `PATCH /v1/bots/{bot}/skills/{name}` — one skill, switched on or off.
+    public static func skillURL(bot: String, name: String, base: URL) throws -> URL {
+        try url(bot: bot, base: base, tail: ["skills", name])
+    }
+
+    /// `GET /v1/bots/{bot}/mcp-servers` — what this bot's next session is given.
+    public static func mcpServersURL(bot: String, base: URL) throws -> URL {
+        try url(bot: bot, base: base, tail: ["mcp-servers"])
+    }
+
+    /// `PATCH /v1/bots/{bot}/mcp-servers/{name}` — one server, switched on or off.
+    public static func mcpServerURL(bot: String, name: String, base: URL) throws -> URL {
+        try url(bot: bot, base: base, tail: ["mcp-servers", name])
+    }
+
     /// `POST /v1/bots/{bot}/conversation/reset` — start a fresh conversation.
     ///
     /// The old conversation is *archived*, not deleted: its rows stay on the host under its own id,
@@ -1971,6 +2026,84 @@ extension BotEventsClient {
             if let name = row as? String { return Self.skillRow(name) }
             return nil
         }
+    }
+
+    /// `PATCH /v1/bots/{bot}/skills/{name}` — switch one off, or back on, without deleting it.
+    ///
+    /// The host renames the skill's marker file (`SKILL.md` ⇄ `SKILL.md.disabled`), which is the
+    /// harness's own rule for what it loads — so "off" is off for the next turn, not a greyed row.
+    /// The answer is the row read back from disk, which is what the switch should show: the state the
+    /// host accepted, not the one the finger asked for.
+    @discardableResult
+    public func setSkillEnabled(bot: String, name: String, enabled: Bool) async throws -> HostSkill {
+        let botName = try Self.botName(bot)
+        let endpoint = try await endpoint()
+        let object = try await answer(.patch,
+                                      url: try Self.skillURL(bot: botName, name: name,
+                                                             base: endpoint.baseURL),
+                                      body: ["enabled": enabled],
+                                      via: endpoint)
+        guard let skill = (object["skill"] as? [String: Any]).flatMap(Self.skillRow) else {
+            throw BotEventsError.malformedResponse
+        }
+        return skill
+    }
+
+    /// `POST /v1/bots/{bot}/skills` — write a new `SKILL.md` into this bot's own folder.
+    ///
+    /// The name is validated by the route (lowercase, hyphens, unique) and a refusal is the host's own
+    /// sentence, so the form prints it verbatim rather than paraphrasing a rule it also enforces.
+    @discardableResult
+    public func createSkill(bot: String, name: String, description: String,
+                            body: String) async throws -> HostSkill {
+        let botName = try Self.botName(bot)
+        let endpoint = try await endpoint()
+        var payload: [String: Any] = ["name": name.trimmingCharacters(in: .whitespacesAndNewlines)]
+        let line = description.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !line.isEmpty { payload["description"] = line }
+        let prose = body.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !prose.isEmpty { payload["body"] = prose }
+        let object = try await answer(.post,
+                                      url: try Self.skillsURL(bot: botName, base: endpoint.baseURL),
+                                      body: payload,
+                                      via: endpoint)
+        guard let skill = (object["skill"] as? [String: Any]).flatMap(Self.skillRow) else {
+            throw BotEventsError.malformedResponse
+        }
+        return skill
+    }
+
+    /// `GET /v1/bots/{bot}/mcp-servers` — the servers this bot's next session is given.
+    public func getMCPServers(bot: String) async throws -> [HostMCPServer] {
+        let name = try Self.botName(bot)
+        let endpoint = try await endpoint()
+        let object = try await answer(.get,
+                                      url: try Self.mcpServersURL(bot: name, base: endpoint.baseURL),
+                                      via: endpoint)
+        let rows = object["servers"] as? [Any] ?? []
+        return rows.compactMap { row in
+            (row as? [String: Any]).flatMap(Self.mcpServerRow)
+        }
+    }
+
+    /// `PATCH /v1/bots/{bot}/mcp-servers/{name}` — take one server out of this bot's sessions.
+    ///
+    /// ACP gives a session its servers once, on `session/new`, so this reaches the bot's **next**
+    /// session: immediately when nothing is warm, and on the next fresh one otherwise.
+    @discardableResult
+    public func setMCPServerEnabled(bot: String, name: String,
+                                    enabled: Bool) async throws -> HostMCPServer {
+        let botName = try Self.botName(bot)
+        let endpoint = try await endpoint()
+        let object = try await answer(.patch,
+                                      url: try Self.mcpServerURL(bot: botName, name: name,
+                                                                 base: endpoint.baseURL),
+                                      body: ["enabled": enabled],
+                                      via: endpoint)
+        guard let server = (object["server"] as? [String: Any]).flatMap(Self.mcpServerRow) else {
+            throw BotEventsError.malformedResponse
+        }
+        return server
     }
 
     /// `GET /v1/bots/{bot}/instructions/{name}` — one document, or the persona (`name: "persona"`).
@@ -2120,13 +2253,30 @@ extension BotEventsClient {
     /// true, and the pane prints it alone.
     static func skillRow(_ row: [String: Any]) -> HostSkill? {
         guard let name = row["name"] as? String, !name.isEmpty else { return nil }
-        return HostSkill(name: name, description: ((row["description"] as? String) ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines))
+        return HostSkill(name: name,
+                         description: ((row["description"] as? String) ?? "")
+                            .trimmingCharacters(in: .whitespacesAndNewlines),
+                         // Absent means an older host, whose list was only ever the loaded ones.
+                         enabled: (row["enabled"] as? NSNumber)?.boolValue ?? true)
     }
 
     static func skillRow(_ name: String) -> HostSkill? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : HostSkill(name: trimmed)
+    }
+
+    /// One row of `GET /v1/bots/{bot}/mcp-servers`. A name is the only field a caller cannot do
+    /// without; the transport falls back to `stdio`, which is what the host assumes of an entry that
+    /// does not say, and `url`/`command` stay nil rather than being invented as empty strings.
+    static func mcpServerRow(_ row: [String: Any]) -> HostMCPServer? {
+        guard let name = row["name"] as? String, !name.isEmpty else { return nil }
+        let url = (row["url"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        let command = (row["command"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        return HostMCPServer(name: name,
+                             transport: (row["transport"] as? String) ?? "stdio",
+                             url: url,
+                             command: command,
+                             enabled: (row["enabled"] as? NSNumber)?.boolValue ?? true)
     }
 
     // MARK: The host's harness logins
