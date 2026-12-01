@@ -90,7 +90,11 @@ jobs:
     # compile at all. The cost is a thin queue; the answer to that is retrying, not downgrading.
     runs-on: macos-26
     needs: changes
-    if: needs.changes.outputs.mac == 'true'
+    # macOS runners are billed at a 10x multiplier and the account has 175 of its 2,000
+    # monthly minutes left, so the two macOS jobs are manual until the allowance resets:
+    # every build that must be proven is proven on the owner's Mac (0.1.7xx releases), and
+    # these two exist as a fallback to be run on purpose from the Actions tab.
+    if: needs.changes.outputs.mac == 'true' && github.event_name == 'workflow_dispatch'
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -116,7 +120,11 @@ jobs:
     # Same SDK requirement as the Swift-packages job.
     runs-on: macos-26
     needs: changes
-    if: needs.changes.outputs.mac == 'true'
+    # macOS runners are billed at a 10x multiplier and the account has 175 of its 2,000
+    # monthly minutes left, so the two macOS jobs are manual until the allowance resets:
+    # every build that must be proven is proven on the owner's Mac (0.1.7xx releases), and
+    # these two exist as a fallback to be run on purpose from the Actions tab.
+    if: needs.changes.outputs.mac == 'true' && github.event_name == 'workflow_dispatch'
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
