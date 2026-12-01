@@ -168,7 +168,11 @@ class TheEmptyAndUnreachableStatesAreSentences(unittest.TestCase):
     def test_both_sheets_read_the_same_catalogue(self) -> None:
         self.assertIn("model.modelCatalog(for: bot.id)", MAC)
         self.assertIn("model.modelCatalog(for: bot.id)", PHONE)
-        self.assertIn("return try await client.hostModelCatalogue(bot: botID)", PREVIEW)
+        # The preview fixtures refuse rather than invent: this assertion used to expect the fixture
+        # to forward to a client, and the branch ended by making it throw `notConnected` instead —
+        # the sheet's designed states are reading, the host's list, and the unreachable sentence.
+        self.assertIn("throw GatewayError.notConnected", PREVIEW)
+        self.assertNotIn("ModelOption(id:", PREVIEW)
 
 
 class TheDocsSayTheListIsTheHosts(unittest.TestCase):
