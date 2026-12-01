@@ -187,6 +187,20 @@ public protocol BotSessionPointerStore: Sendable {
     /// `POST /v1/bots/{profile}/routines/{jobID}/state` — pause one routine, or resume it.
     func setRoutinePaused(_ profile: String, jobID: String, paused: Bool) async throws
 
+    /// `GET /v1/routines?bot=` — the host's own scheduler, which is the truth on a Dunebot host.
+    ///
+    /// Separate from `routines(_:)` because `duned` answers these itself while the per-bot route
+    /// above may be the engine's proxy; the caller asks here first and only falls back on
+    /// `engine_only`/404 (see `AppModel`, `isHostFirstFallback`). Defaulted to the engine route so
+    /// a store written before the host scheduler still compiles and behaves as it did.
+    func routinesOnHost(_ profile: String) async throws -> [BotRoutine]
+
+    /// `POST /v1/routines` — create one on the host's scheduler.
+    func createRoutineOnHost(_ profile: String, draft: RoutineDraft) async throws -> BotRoutine
+
+    /// `PATCH /v1/routines/{id}` — pause or resume one routine on the host's scheduler.
+    func setRoutinePausedOnHost(_ profile: String, jobID: String, paused: Bool) async throws
+
     /// `DELETE /v1/routines/{id}` — remove the routine from the host's store, so the scheduler
     /// never fires it again.
     func deleteRoutine(_ profile: String, id: String) async throws
@@ -382,6 +396,13 @@ public extension BotSessionPointerStore {
     func setBotEnabled(_ profile: String, enabled: Bool) async throws { throw BotAdminUnavailable() }
     func disabledBots() async throws -> Set<String> { [] }
     func routines(_ profile: String) async throws -> [BotRoutine] { throw BotAdminUnavailable() }
+    func routinesOnHost(_ profile: String) async throws -> [BotRoutine] { throw BotAdminUnavailable() }
+    func createRoutineOnHost(_ profile: String, draft: RoutineDraft) async throws -> BotRoutine {
+        throw BotAdminUnavailable()
+    }
+    func setRoutinePausedOnHost(_ profile: String, jobID: String, paused: Bool) async throws {
+        throw BotAdminUnavailable()
+    }
     func deleteRoutine(_ profile: String, id: String) async throws { throw BotAdminUnavailable() }
     func runRoutine(_ profile: String, id: String) async throws { throw BotAdminUnavailable() }
     func modelSettings(_ profile: String) async throws -> BotModelSettings { throw BotAdminUnavailable() }
