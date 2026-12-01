@@ -62,29 +62,29 @@ public struct ComposerSessionRow: View, Equatable {
                               isEnabled: isEnabled,
                               onOpen: onOpen)
             Spacer(minLength: 8)
-            // The host's own sum when it has one — the session total, with the turn that just
-            // landed beside it — else the window pair it reported (`540k/1M Tokens`). One line
-            // either way, and the width is fixed by `fixedSize`, so a number landing cannot move
-            // the pill: the row reserves the count's space by never wrapping and never growing.
-            if let tokens = SessionLine.tokens(session: session, turn: turn) {
-                Text(tokens)
-                    .font(TypeScale.font(TypeScale.caption))
-                    .foregroundStyle(Tokens.textMuted)
-                    .monospacedDigit()
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .accessibilityLabel(Self.accessibility(for: tokens, turn: turn))
-            } else if let tokens = SessionLine.context(used: used, limit: limit) {
-                // The fallback: a host that reports a window and not a sum. The count keeps its
-                // width — it is the number the reader came for, and the half with no truncation.
-                Text(tokens)
-                    .font(TypeScale.font(TypeScale.caption))
-                    .foregroundStyle(Tokens.textMuted)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .accessibilityLabel("Context used, \(tokens)")
-            }
+            // The count is *always* drawn, and always the same element. The host's own sum when it
+            // has one — the session total, with the turn that just landed beside it — else the
+            // window pair it reported (`540k/1M Tokens`), else `0 Tokens`: a fresh host answers
+            // `GET /v1/bots/{bot}/usage` with zeros, and a zero is an answer. One line either way,
+            // and `fixedSize` plus tabular digits mean a number landing changes the digits, not the
+            // row: the text is the right-hand end of the HStack, so it grows leftwards and its
+            // right edge — the edge the eye tracks — never moves.
+            Text(count)
+                .font(TypeScale.font(TypeScale.caption))
+                .foregroundStyle(Tokens.textMuted)
+                .monospacedDigit()
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .accessibilityLabel(Self.accessibility(for: count, turn: turn))
         }
+    }
+
+    /// The one number the row prints. Three sources, most measured first, and never nil — the
+    /// element exists from the first paint, which is what stops it from appearing and jumping.
+    private var count: String {
+        if let sum = SessionLine.tokens(session: session, turn: turn) { return sum }
+        if let window = SessionLine.context(used: used, limit: limit) { return window }
+        return SessionLine.noCountYet
     }
 
     /// VoiceOver hears the same two numbers the eye does, named: "1.2k tokens, plus 150 this turn".

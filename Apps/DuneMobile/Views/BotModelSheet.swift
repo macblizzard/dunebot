@@ -80,17 +80,34 @@ struct BotModelSheet: View {
 
     @ViewBuilder
     private var currentSection: some View {
-        Section("Current") {
-            if let current = catalog?.current {
-                row(title: current.label, detail: "\(current.provider) · \(current.id)")
-            } else if error == nil {
+        Section {
+            if let catalog, let settled = catalog.settled {
+                // The same chain the desktop's sheet and the composer's pill print
+                // (`ModelCatalog.settled`): the bot's pin, else the driver's default, else the
+                // driver's name. A fresh host has no pin, and this row used to draw nothing for it.
+                row(title: settled.label,
+                    detail: settled.provider.isEmpty ? settled.id : "\(settled.provider) · \(settled.id)")
+                // …and a catalogue the host cannot vouch for says so, in the host's own words,
+                // above the list it still offers. Silence here would read as a complete answer.
+                if let caveat = catalog.caveat {
+                    Text(caveat)
+                        .font(TypeScale.font(TypeScale.caption))
+                        .foregroundStyle(Tokens.textMuted)
+                        .accessibilityIdentifier("modelCatalogueNote")
+                }
+            } else if catalog == nil, error == nil {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
                     Text("Reading the model catalogue…")
                         .font(TypeScale.font(TypeScale.sm))
                         .foregroundStyle(Tokens.textMuted)
                 }
+            } else {
+                row(title: "The host named no model.", detail: "")
+                    .foregroundStyle(Tokens.textMuted)
             }
+        } header: {
+            Text("Current")
         }
     }
 
@@ -101,7 +118,7 @@ struct BotModelSheet: View {
             NavigationLink {
                 providerList(catalog)
             } label: {
-                row(title: catalog.current?.provider ?? "Choose a provider",
+                row(title: catalog.settled?.provider ?? "Choose a provider",
                     detail: "\(providers(catalog).count) available")
             }
             .duneFocusQuiet()
@@ -121,7 +138,7 @@ struct BotModelSheet: View {
                             .foregroundStyle(Tokens.textMuted)
                     }
                     Spacer()
-                    if catalog.current?.provider == name {
+                    if catalog.settled?.provider == name {
                         Image(systemName: "checkmark").foregroundStyle(Tokens.accentText)
                     }
                 }
@@ -137,8 +154,8 @@ struct BotModelSheet: View {
             NavigationLink {
                 modelList(catalog)
             } label: {
-                row(title: catalog.current?.label ?? "Choose a model",
-                    detail: catalog.current.map { $0.provider } ?? "—")
+                row(title: catalog.settled?.label ?? "Choose a model",
+                    detail: catalog.settled.map { $0.provider.isEmpty ? $0.id : $0.provider } ?? "—")
             }
             .duneFocusQuiet()
         }
@@ -161,8 +178,8 @@ struct BotModelSheet: View {
                                         .foregroundStyle(Tokens.textMuted)
                                 }
                                 Spacer()
-                                if option.id == catalog.current?.id
-                                    && option.provider == catalog.current?.provider {
+                                if option.id == catalog.settled?.id
+                                    && option.provider == catalog.settled?.provider {
                                     Image(systemName: "checkmark").foregroundStyle(Tokens.accentText)
                                 }
                             }
@@ -232,7 +249,7 @@ struct BotModelSheet: View {
                         ? "Inherit the bot's model"
                         : settings.visionModel,
                         detail: settings.visionInherits
-                            ? (catalog.current?.label ?? "the main model")
+                            ? (catalog.settled?.label ?? "the main model")
                             : settings.visionProvider)
                 }
                 .duneFocusQuiet()

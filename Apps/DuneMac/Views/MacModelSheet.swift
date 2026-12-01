@@ -109,10 +109,23 @@ struct MacModelSheet: View {
     private func currentSection(_ catalog: ModelCatalog) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             SectionCaption("PROFILE DEFAULT")
-            Text(catalog.current.map { "\($0.label) · \($0.provider)" } ?? "The host named no model.")
+            // The same chain the composer's pill prints (`ModelCatalog.settled`): the bot's pin,
+            // else the driver's default, else the driver's name. A fresh host has no pin at all,
+            // and "The host named no model." was a lie about a host that had just named two.
+            Text(catalog.settled.map { "\($0.label) · \($0.provider)" } ?? "The host named no model.")
                 .font(TypeScale.font(Tokens.textSM, weight: .medium))
                 .foregroundStyle(catalog.current == nil ? Tokens.textMuted : Tokens.textPrimary)
                 .lineLimit(1)
+
+            // A non-authoritative catalogue is still a list to choose from — and the words that say
+            // why it may be short are the host's own, printed here rather than swallowed.
+            if let caveat = catalog.caveat {
+                Text(caveat)
+                    .font(TypeScale.font(TypeScale.caption))
+                    .foregroundStyle(Tokens.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("modelCatalogueNote")
+            }
 
             if let settings {
                 Text("Effort: \(settings.label(for: settings.effort))")
@@ -159,8 +172,10 @@ struct MacModelSheet: View {
             VStack(alignment: .leading, spacing: 2) {
                 ForEach(providers, id: \.self) { name in
                     let count = catalog.options.filter { $0.provider == name }.count
-                    let isCurrentProvider = catalog.current?.provider == name
-                    let isChosen = (provider ?? catalog.current?.provider) == name
+                    // The provider that will answer, by the same chain the pill prints, so a
+                    // fresh host opens on its driver's default instead of on nothing.
+                    let isCurrentProvider = catalog.settled?.provider == name
+                    let isChosen = (provider ?? catalog.settled?.provider) == name
 
                     Button {
                         provider = name
@@ -203,7 +218,7 @@ struct MacModelSheet: View {
     }
 
     private func modelColumn(_ catalog: ModelCatalog) -> some View {
-        let chosen = provider ?? catalog.current?.provider
+        let chosen = provider ?? catalog.settled?.provider
         let options = filteredOptions(catalog, provider: chosen)
 
         return VStack(alignment: .leading, spacing: 4) {
@@ -220,7 +235,7 @@ struct MacModelSheet: View {
                 ScrollView(.vertical, showsIndicators: true) {
                     VStack(alignment: .leading, spacing: 1) {
                         ForEach(options, id: \.self) { option in
-                            optionRow(option, current: catalog.current)
+                            optionRow(option, current: catalog.settled)
                         }
                     }
                 }
@@ -290,7 +305,7 @@ struct MacModelSheet: View {
 
             Text(settings.map { settings in
                 settings.visionInherits
-                    ? "Inheriting the bot's own model — \(catalog.current?.label ?? "the main model")."
+                    ? "Inheriting the bot's own model — \(catalog.settled?.label ?? "the main model")."
                     : "\(settings.visionModel) · \(settings.visionProvider)"
             } ?? "Reading the bot's config…")
                 .font(TypeScale.font(Tokens.textSM, weight: .medium))
@@ -348,7 +363,7 @@ struct MacModelSheet: View {
     }
 
     private var auxDefaultProvider: String {
-        catalog?.current?.provider ?? providers.first ?? ""
+        catalog?.settled?.provider ?? providers.first ?? ""
     }
 
     private func auxChoice(label: String, provider: String, model: String, chosen: Bool) -> some View {

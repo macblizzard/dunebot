@@ -87,8 +87,8 @@ class TheComposerCarriesItsModelInTheRow(unittest.TestCase):
     def count_view(self) -> str:
         """The row's trailing half: the count it draws after the pill."""
         return between(self.ROW_SOURCE,
-                       "if let tokens =",
-                       "\n        }\n    }")
+                       "Text(count)",
+                       ".accessibilityLabel")
 
     def glyph_view(self) -> str:
         return between(self.PILL_SOURCE,
@@ -111,7 +111,8 @@ class TheComposerCarriesItsModelInTheRow(unittest.TestCase):
         # anywhere on the pill (glyph, name, chevron) opens the same picker.
         self.assertNotIn("Button {", self.PILL_SOURCE)
         label = self.pill_label()
-        self.assertIn("\n                    chevron\n", label)
+        self.assertIn("\n                chevron\n", label,
+                      "the chevron closes the pill's label: one button, no second control")
         self.assertIn('Image(systemName: "chevron.down")', self.chevron_view())
         self.assertNotIn("Button", label)
         self.assertNotIn("Button", self.chevron_view())
@@ -154,7 +155,7 @@ class TheComposerCarriesItsModelInTheRow(unittest.TestCase):
         self.assertNotIn("Divider", self.PILL_SOURCE)
         self.assertNotIn('Text("·")', self.PILL_SOURCE)
         # Glyph, name, chevron: three parts, in that order, inside the pill's single HStack.
-        order = ["glyph", "modelName(name)", "\n                    chevron\n"]
+        order = ["glyph", "modelName(name)", "\n                chevron\n"]
         positions = [label.index(token) for token in order]
         self.assertEqual(positions, sorted(positions))
         self.assertIn(".padding(.horizontal, 12)", label)
@@ -168,14 +169,15 @@ class TheComposerCarriesItsModelInTheRow(unittest.TestCase):
         # the row's trailing half: `fixedSize` holds its width, and the model is what gives way.
         self.assertNotIn("ViewThatFits", without_comments(self.pill_struct()),
                          "a fallback that drops the count comes back the moment this returns")
-        self.assertNotIn("Text(tokens)", self.pill_label())
+        self.assertNotIn("Text(count)", self.pill_label())
         # The name truncates where it is drawn, in `modelName(_:)`.
         self.assertIn(".truncationMode(.tail)", read(PILL),
                       "the model truncates rather than widening the pill")
         count = self.count_view()
         self.assertIn("SessionLine.context(used: used, limit: limit)", self.ROW_SOURCE,
                       "the count comes from the one formatter both apps already share")
-        self.assertIn("Text(tokens)", count)
+        self.assertIn("Text(count)", self.ROW_SOURCE,
+                      "one element, always drawn: no branch can leave the row blank")
         self.assertIn(".fixedSize(horizontal: true, vertical: false)", count,
                       "the count must not be squeezed or truncated")
         self.assertNotIn(".truncationMode", count,
@@ -184,7 +186,7 @@ class TheComposerCarriesItsModelInTheRow(unittest.TestCase):
         body = self.row_body()
         self.assertIn("HStack(spacing: 8)", body)
         self.assertLess(body.index("ComposerModelPill("), body.index("Spacer(minLength: 8)"))
-        self.assertLess(body.index("Spacer(minLength: 8)"), body.index("Text(tokens)"))
+        self.assertLess(body.index("Spacer(minLength: 8)"), body.index("Text(count)"))
 
     def test_the_pill_is_not_in_the_field_row(self) -> None:
         # It used to sit between the paperclip and the text, which read as part of the field and put

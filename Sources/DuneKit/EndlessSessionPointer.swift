@@ -879,6 +879,10 @@ enum Failure: Error, Equatable, LocalizedError {
     /// The decode is deliberately forgiving: `options` without `current` is a bot on the driver's
     /// default, and an entry with a missing `label` falls back to its id — the sheet can draw all
     /// three, and refusing the whole catalogue over one short field would hide the rest.
+    ///
+    /// `default`, `driver`, `note` and `authoritative` are read too, because they are the whole
+    /// answer on a fresh host: nothing is pinned, so `current` is null and the host says what the
+    /// *driver* would run instead. Dropping them left the pill with nothing to print.
     public func modelCatalogue(bot: String) async throws -> ModelCatalog {
         let escaped = bot.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? bot
         let data = try await bridgeGET("v1/models?bot=\(escaped)")
@@ -897,7 +901,14 @@ enum Failure: Error, Equatable, LocalizedError {
                                provider: entry["provider"] as? String ?? "",
                                label: entry["label"] as? String ?? id)
         }
-        return ModelCatalog(current: current, options: options)
+        return ModelCatalog(current: current,
+                            options: options,
+                            defaultID: object["default"] as? String,
+                            driver: object["driver"] as? String,
+                            note: object["note"] as? String,
+                            // A bridge that predates the field answered a real list, so silence is
+                            // read as "the driver's own answer" rather than as a caveat.
+                            authoritative: object["authoritative"] as? Bool ?? true)
     }
 
     /// `GET /v1/bots/{bot}/usage` — the conversation's totals, the bot's, and the newest turn.

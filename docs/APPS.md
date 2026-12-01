@@ -334,13 +334,38 @@ for as long as it is news, `· +150` for the turn that just landed.
   `message.done` frame of its stream; the conversation total is that same block's
   `session_total_tokens`, and `GET /v1/bots/<bot>/usage` is the durable copy a launch (or a second
   device) reads before any frame arrives.
-- **It never pushes the box around.** The count is one line, fixed-width, monospaced digits: a number
-  landing cannot re-flow the pill or the field.
+- **It never pushes the box around.** The count is one line, fixed-width, monospaced digits, and it is
+  the right-hand end of the row: a number landing changes the digits and grows the text to the left,
+  so the edge the eye tracks never moves.
 - **No number is invented.** A driver that reports nothing sends `null`, and the row draws the window
-  pair it does have (`540k/1M Tokens`) or nothing at all — never a zero.
+  pair it does have (`540k/1M Tokens`). A host that reports a *measured* zero (a fresh conversation,
+  `total_tokens: 0, turns: 0`) draws `0 Tokens`: zero is an answer, and drawing it from the first
+  paint is what stops the count from appearing out of nowhere when the first turn lands.
 - **The page has the same two.** On `/app` the picker is a `<select>` beside the composer (a form post,
   because the page's CSP allows no inline script) and the count is server-rendered from the same rows;
   the turn's `turn_done` frame moves it before the reload.
+
+### What the pill names, in each state
+
+The pill is drawn **always**, and it is always a button — a pill that vanishes when the host has not
+named a model is a picker nobody can reach, which is exactly what a fresh host used to do. The name it
+wears comes from one chain, resolved in `AppModel.loadModelLabel` and printed through
+`SessionLine.model`, so no surface can disagree:
+
+| State | The pill reads | Why |
+|---|---|---|
+| The bot has a pin (`GET /v1/bots` → `model: "opencode-go/deepseek-v4.1-flash"`) | `opencode-go/deepseek-v4.1-flash` | The binding is the bot's own answer. |
+| No pin, catalogue names a default (`current: null`, `default: "opencode-go/deepseek-v4.1-flash"`) | `opencode-go/deepseek-v4.1-flash` | A fresh host: nothing is pinned, and the driver's default is the model that will actually answer the next message. |
+| No pin and no catalogue answer, but the bot has a driver | `opencode` | The driver is the last thing still true when no model is named. |
+| The host named none of the three | `Model` | The door stays, with a plain word on it; the sheet can still be opened and a model chosen. |
+
+The picker follows the same chain: its "current" line prints the *running* model (pin, else default,
+else driver) and ticks that entry, so it cannot claim "the host named no model" about a host that named
+two. When the catalogue is **non-authoritative** — the host is quoting its built-in stub rather than the
+driver's registry — the sheet prints the host's own `note` as a line above the list and still offers
+every `option`, because a stub list is a list to choose from, and the host refuses nothing picked from
+it (`model_catalogue::check_model`). A pick is the same write in every state:
+`PATCH /v1/bots/<bot> {"model": "provider/model"}`.
 
 ## The bell, and what is waiting
 
