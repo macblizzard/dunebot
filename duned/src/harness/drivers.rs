@@ -249,9 +249,26 @@ const OPENCODE_PICKER: &[Picker] = &[
     Picker { id: "mistral", label: "Mistral" },
 ];
 
-/// The provider ids `omp auth import` accepts (its registry ids, the same words it reads from
-/// `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, … in its environment list).
+/// The provider ids `omp auth import` accepts (its registry ids — the words its own catalogue uses
+/// for a provider, and the ones `omp models --json` reports as `"provider"`).
+///
+/// **`omp auth import` validates nothing.** It stores a credential under whatever provider id it is
+/// given — measured: an unknown id imports with exit 0, `omp auth export` shows it, and the model
+/// list stays empty, so the key is written where nothing reads it. That is why this list is short
+/// and why every id here is one omp actually knows:
+///
+/// * `opencode-go` and `opencode-zen` are **built-in providers** of omp 19.4.0 (not custom ones the
+///   host has to declare). `opencode-go` is the Go subscription endpoint, and omp carries its base
+///   URL itself — `https://opencode.ai/inference/go/v1`, the documented
+///   `https://opencode.ai/inference/go` root plus the OpenAI-compatible `/v1` — so `omp models`
+///   lists `opencode-go/<model>` selectors as soon as a credential exists. There is no `models.yml`
+///   entry to write, and writing one anyway would *shadow* the built-in definition with a hand-made
+///   provider that has no model list, i.e. a row that offers a key nothing can use.
+/// * The bare id `opencode` is **not** one of them. It was offered here once, and a key imported
+///   under it produced no models at all; the Zen provider's id is `opencode-zen`.
 const OMP_PICKER: &[Picker] = &[
+    Picker { id: "opencode-go", label: "OpenCode Go" },
+    Picker { id: "opencode-zen", label: "OpenCode Zen" },
     Picker { id: "anthropic", label: "Anthropic" },
     Picker { id: "openai", label: "OpenAI" },
     Picker { id: "openai-codex", label: "OpenAI (ChatGPT plan)" },
@@ -261,7 +278,6 @@ const OMP_PICKER: &[Picker] = &[
     Picker { id: "openrouter", label: "OpenRouter" },
     Picker { id: "mistral", label: "Mistral" },
     Picker { id: "zai", label: "z.ai" },
-    Picker { id: "opencode", label: "OpenCode Zen" },
 ];
 
 /// Codex is signed in with a ChatGPT account; an API key is the fallback, and it is one provider.
@@ -338,6 +354,16 @@ pub const OPENCODE: Driver = Driver {
 /// documented command and the variable names for the panel. Nothing here writes the database: the
 /// key goes in through `omp auth import`, never by hand.
 ///
+/// ## Which providers can be offered at all
+///
+/// A key is only worth writing for a provider id omp has: `omp auth import` stores whatever id it is
+/// handed (measured: an unknown one imports with exit 0 and then lists no models), so the picker in
+/// [`OMP_PICKER`] is the only thing standing between a pasted key and a file nothing reads. The two
+/// OpenCode endpoints — `opencode-go` (the Go subscription) and `opencode-zen` — are **built-in**
+/// providers of the pinned omp, with their base URLs in the binary: `opencode-go` talks to
+/// `https://opencode.ai/inference/go/v1`, so `omp models` answers `opencode-go/<model>` selectors as
+/// soon as the credential is there and no `models.yml` entry is written or needed.
+///
 /// ## Capabilities
 ///
 /// These are what `omp acp` *said* in `initialize` (19.4.0), not a guess:
@@ -399,6 +425,9 @@ pub const OMP: Driver = Driver {
     // Its provider logins live in `<agent dir>/agent.db`, written by `omp login <provider>` and
     // imported by `omp auth import -` — never by this host writing the database. One host-level
     // store at `harness/omp/agent.db` is linked into every bot's home, so one login serves every bot.
+    // A provider whose endpoint is not built into omp would need a `models.yml` entry with its base
+    // URL; `opencode-go` is not one of those — omp 19.4.0 ships it (see `OMP_PICKER`), so the imported
+    // credential is all it needs.
     auth_file: Some(".omp/agent/agent.db"),
     store: Some(Store {
         dir: ".omp/agent",
@@ -1038,6 +1067,33 @@ mod tests {
         assert!(driver.capabilities.session_updates);
         assert!(driver.capabilities.permission_requests);
         assert!(driver.capabilities.session_mcp_servers);
+    }
+
+    #[test]
+    fn omp_offers_the_opencode_go_provider_by_the_id_omp_knows() {
+        let driver = find("omp").expect("omp entry");
+        let ids: Vec<&str> = driver.picker.iter().map(|p| p.id).collect();
+
+        // The owner's provider, first in the list, under omp's own registry id. `omp auth import`
+        // stores any id without checking it, so a row here that omp does not know is a key written
+        // where nothing reads it — the exact failure this row fixes.
+        assert_eq!(driver.picker[0].id, "opencode-go", "omp must offer opencode-go: {ids:?}");
+        assert_eq!(driver.picker[0].label, "OpenCode Go");
+
+        // `opencode` is not a provider omp has: the Zen endpoint's id is `opencode-zen`, and a key
+        // imported under the bare id listed no models at all (measured against omp 19.4.0).
+        assert!(!ids.contains(&"opencode"), "`opencode` is not an omp provider id: {ids:?}");
+        assert!(ids.contains(&"opencode-zen"), "omp must offer opencode-zen: {ids:?}");
+
+        // Every row is a slug the login route can validate and act on, and no provider is offered
+        // twice (two rows for one id would draw two buttons writing the same entry).
+        let mut seen = Vec::new();
+        for picker in driver.picker {
+            assert!(crate::harness::credentials::valid_provider(picker.id), "not a provider slug: {}", picker.id);
+            assert!(!picker.label.trim().is_empty(), "{} has no label", picker.id);
+            assert!(!seen.contains(&picker.id), "duplicate provider `{}`", picker.id);
+            seen.push(picker.id);
+        }
     }
 
     #[test]

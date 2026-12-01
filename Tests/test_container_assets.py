@@ -157,6 +157,40 @@ class FullImage(unittest.TestCase):
                       "the binary is run during the build, like opencode's")
         self.assertIn("COPY --from=harness /harness/bin/omp /usr/local/bin/omp", self.text)
 
+    def test_the_codex_shims_are_links_into_their_packages_not_copies(self) -> None:
+        """A `COPY` of npm's bin shim is what broke Codex in the runtime image — measured.
+
+        npm installs `/usr/local/bin/codex` as a symlink to
+        `../lib/node_modules/@openai/codex/bin/codex.js`. `COPY` *dereferences* symlinks, so the
+        runtime image got a copy in `/usr/local/bin`, and that copy resolved its optional platform
+        package (`@openai/codex-linux-x64`) from `/usr/local/bin` — where there is no `node_modules`
+        — and died with "Missing optional dependency @openai/codex-linux-x64", with the 429 MB
+        package sitting right there in the image. The shim must be a link into the package it
+        belongs to, and the stage must say so with a probe of its own wiring.
+        """
+        code = instructions(FULLFILE)
+        for shim, target in [
+            ("codex", "../lib/node_modules/@openai/codex/bin/codex.js"),
+            ("codex-acp", "../lib/node_modules/@agentclientprotocol/codex-acp/dist/index.js"),
+        ]:
+            self.assertIn(f"ln -s {target} /usr/local/bin/{shim}", code,
+                          f"the {shim} shim is not linked to its package")
+            self.assertNotRegex(code, rf"(?m)^COPY --from=codex /usr/local/bin/{shim}\b",
+                                f"copying {shim} dereferences npm's symlink and breaks resolution")
+
+        # …and the arrangement is proven at build time: a shim that cannot find its platform package
+        # fails the build, instead of the owner's login printing "no link or code".
+        runtime = code.split("FROM alpine:3.22\n", 1)[1]
+        self.assertIn("codex --version", runtime, "the runtime stage never probes codex")
+        self.assertIn("codex-acp --version", runtime, "the runtime stage never probes codex-acp")
+        self.assertLess(runtime.index("ln -s ../lib/node_modules/@openai/codex"),
+                        runtime.index("codex --version"),
+                        "the probe runs before the shim exists")
+        # The platform package is an npm optional dependency of the wrapper; a wrapper without it
+        # cannot run at all, so the two-stage install has to keep it.
+        self.assertIn('"@openai/codex@${CODEX_VERSION}"', code)
+        self.assertIn('"@agentclientprotocol/codex-acp@${CODEX_ACP_VERSION}"', code)
+
     def test_the_runtime_carries_no_python_and_no_package_manager(self) -> None:
         """Node is in the full image for one reason, and npm still never reaches the runtime.
 

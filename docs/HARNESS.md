@@ -344,6 +344,28 @@ in one sentence pointing at `PUT /v1/providers/omp/providers/{provider}`, which 
 `omp auth import -`. A
 value never appears: the panel reports *presence*, never content.
 
+### Providers the picker may offer
+
+`omp auth import` checks nothing: it stores a credential under whatever provider id it is handed. An
+id `omp` does not know imports with exit 0, appears in `omp auth export`, and then lists no models —
+a key written where nothing reads it. So the provider picker (`OMP_PICKER` in
+`duned/src/harness/drivers.rs`) offers only **ids from `omp`'s own registry**, and the login route
+refuses anything else with `unknown_provider` before running the importer.
+
+Two of those ids are `omp`'s **built-in** OpenCode endpoints, and neither needs a `models.yml` entry:
+
+| id | endpoint `omp` carries | the panel's label |
+|---|---|---|
+| `opencode-go` | `https://opencode.ai/inference/go/v1` (the documented `…/inference/go` root, OpenAI-compatible `/v1`) | OpenCode Go |
+| `opencode-zen` | `https://opencode.ai/zen/v1` | OpenCode Zen |
+
+That is why a Go login is *only* a credential: `omp models --json` answers `opencode-go/<model>`
+selectors as soon as `agent.db` holds the key, and a bot pinned to `opencode-go/kimi-k3` selects it.
+Writing `providers: {opencode-go: {baseUrl: …, apiKey: …}}` into `models.yml` would **shadow** the
+built-in definition with a provider that has no model list — the row would offer a login nothing can
+select — so the host does not write it. The bare id `opencode` is not one of omp's providers at all
+(Zen is `opencode-zen`); it was offered once, and a key imported under it produced no models.
+
 **Why the CLI's importer and not a writer.** The credentials are inside `agent.db`, a SQLite database
 with its own schema and its own machine-encryption key (`omp auth key`). Writing it from Rust would
 mean inventing that schema, so the host never touches the database: it pipes
