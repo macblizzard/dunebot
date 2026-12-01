@@ -313,11 +313,31 @@ class NoRelayWhenTheHostHasNoEngine(unittest.TestCase):
 
 
 class EngineOnlyRoutesAreSkippedOnce(unittest.TestCase):
-    """Rule 3, second half: `rooms.list`, `bots.categories`, `session.list`, `profiles.list`."""
+    """Rule 3, second half: `rooms.list`, `session.list`, `profiles.list`.
+
+    Categories left this list deliberately: they are the **host's** now (`GET /v1/categories`,
+    one `0600` file), so the read is no longer an engine read to gate — it is asked of the host
+    first and reaches `bots.categories` only when the host answers `engine_only`/404. Gating it on
+    `enginePresence != .absent` was the bug that kept a host with no engine from showing the groups
+    it owned. `test_the_categories_read_is_host_first_now` below pins the new shape.
+    """
+
+    def test_the_categories_read_is_host_first_now(self) -> None:
+        body = function(MODEL, "public func loadBotCategories() async {")
+        self.assertTrue(body)
+        # No engine gate: with a host client injected the host is always asked, engine or not.
+        self.assertNotIn("guard enginePresence != .absent else { return }", body)
+        host = body.index("host: { try await $0.categories() }")
+        engine = body.index("client.botCategories()")
+        self.assertLess(host, engine, "the host is asked before the engine route")
+        # The fallback itself is `BotCategoryRoutes.answer`, the one place it lives.
+        routes = (ROOT / "Sources" / "DuneAppKit" / "BotCategoryRoutes.swift").read_text()
+        self.assertLess(routes.index("try await call(host)"),
+                        routes.index("catch let error as HostCategoryError"),
+                        "the engine is only reached through the host's own refusal")
 
     def test_each_engine_read_is_gated(self) -> None:
         for signature, call in (
-            ("public func loadBotCategories() async {", "try await client.botCategories()"),
             ("public func refreshRooms() async {", "try await client.rooms()"),
             ("public func loadSessions() async {", "try await client.listSessions(limit: 50, profile: bot, includeHidden: true)"),
             ("public func loadBots() async {", "engine = try await client.listBots()"),

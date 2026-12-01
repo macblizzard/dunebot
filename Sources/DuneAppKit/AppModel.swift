@@ -969,6 +969,14 @@ public final class AppModel: ObservableObject {
     /// the same reason `hostUpdateClient` is: the model owns no pairing and mints nothing.
     public var attachmentClient: AttachmentFileClient?
 
+    /// The host's own categories (`GET|POST|PATCH|DELETE /v1/categories`, and a bot's `category`
+    /// through `PATCH /v1/bots/{bot}`), over the device's access token.
+    ///
+    /// Injected by each app like `attachmentClient`. `nil` — a preview, a test double, a host too old
+    /// to have the route — means the engine's `bots.categories` is the only source, which is how the
+    /// app behaved before categories were host-owned.
+    public var hostCategories: HostCategoriesClient?
+
     /// Where Settings → View log's "Send log to host" posts. Injected by each app for the same
     /// reason `hostUpdateClient` is, and deliberately *not* routed over the relay socket: a busy
     /// conversation must not be able to delay a log upload, and an upload must not take a slot.
@@ -1857,7 +1865,10 @@ public final class AppModel: ObservableObject {
                                 avatarInitials: existing.avatarInitials,
                                 description: existing.description,
                                 model: row.model ?? existing.model,
-                                persona: row.persona ?? existing.persona)
+                                persona: row.persona ?? existing.persona,
+                                // The roster is the authority for a harness bot's group, including
+                                // clearing it: `nil` here means Uncategorized, not "unchanged".
+                                category: row.category)
         }
         return merged
     }
@@ -6701,9 +6712,35 @@ public final class AppModel: ObservableObject {
     /// shows the same groups; this copy is a cache of the last answer, never a second source.
     @Published public private(set) var botCategoryState: BotCategoryState = .empty
 
+    /// Who answered the last read: `duned`'s own file, or the engine's socket.
+    ///
+    /// It decides **one** thing, and only in one place (`drawnCategoryState`): a host-owned grouping
+    /// keeps each bot's group on the bot (`GET /v1/bots` → `category`), while an engine host keeps
+    /// it in the document's `assignments`. Picking the wrong field would show every bot as
+    /// Uncategorized on the host that just started owning them.
+    @Published public private(set) var botCategorySource: BotCategoryRoutes.Source = .engine
+
+    /// The precedence, built from the injected clients: host first, engine only when the host says
+    /// the engine owns them. See `BotCategoryRoutes` — this is the only construction of it.
+    private var categoryRoutes: BotCategoryRoutes {
+        BotCategoryRoutes(host: hostCategories)
+    }
+
     public var botCategories: [BotCategory] { botCategoryState.categories }
 
-    public func categoryID(for botID: String) -> String? { botCategoryState.categoryID(for: botID) }
+    /// The state the list draws: on a host-owned grouping, a bot's group comes from the bot.
+    private var drawnCategoryState: BotCategoryState {
+        guard botCategorySource == .host else { return botCategoryState }
+        var assignments: [String: String] = [:]
+        for bot in bots {
+            if let category = bot.category, !category.isEmpty { assignments[bot.id] = category }
+        }
+        return BotCategoryState(categories: botCategoryState.categories,
+                                assignments: assignments,
+                                order: botCategoryState.order)
+    }
+
+    public func categoryID(for botID: String) -> String? { drawnCategoryState.categoryID(for: botID) }
 
     private var botCategoriesKey: String { "dunebot.botCategories.\(hostName)" }
 
@@ -6733,23 +6770,30 @@ public final class AppModel: ObservableObject {
     /// refresh, and after every write — that last one is what makes a change made on the phone
     /// appear here without the person going looking for a refresh.
     public func loadBotCategories() async {
-        // `bots.categories` is the engine's route. On a host that has told us it has no engine there
-        // is nothing to read and nothing to say: one quiet skip, and the cached groups stay.
-        guard enginePresence != .absent else { return }
+        // With no host client injected and no engine, there is nothing to ask: one quiet skip, and
+        // the cached groups stay. (A host client, by contrast, is always asked — that is the fix:
+        // a host with no engine used to return here before reading the host's own file.)
+        if hostCategories == nil, enginePresence == .absent { return }
         // A read that started before a newer write must not publish over it: two category taps in
         // a row would otherwise land in the order their answers happened to arrive.
         categoryToken += 1
         let token = categoryToken
         do {
-            let state = try await client.botCategories()
+            // The host first, the engine only when the host says the engine owns them — the rule
+            // is `BotCategoryRoutes.answer`. A host with no engine answers from its own file, which
+            // is what makes the phone show the groups the Mac wrote.
+            let answer = try await categoryRoutes.answer(
+                host: { try await $0.categories() },
+                engine: { [client] in try await client.botCategories() })
             guard token == categoryToken else { return }
-            applyBotCategories(state)
+            botCategorySource = answer.source
+            if let state = answer.state { applyBotCategories(state) }
         } catch {
             if Self.meansNoEngine(error.localizedDescription) {
                 await noteEngineUnavailable(error.localizedDescription)
                 return
             }
-            ClientLog.note("bots.categories failed: \(error.localizedDescription)",
+            ClientLog.note("categories read failed: \(error.localizedDescription)",
                            level: .warning, category: "bots")
         }
     }
@@ -6758,23 +6802,51 @@ public final class AppModel: ObservableObject {
     /// get wrong while the other device writes too. The document is then re-read from the host:
     /// the write's answer is what *this* write did, and the re-read is what the two devices agree
     /// on (the host is the only writer, last write wins).
-    private func writeBotCategories(_ body: () async throws -> BotCategoryState) async throws {
-        let written = try await body()
+    /// One write, wherever the categories live.
+    ///
+    /// `host` is what `duned` does (`categories.json`); `engine` is the old `bots.categories` verb,
+    /// used only when the host answers `engine_only`/404. The precedence is not repeated here — it
+    /// is `BotCategoryRoutes.answer`, and this function only applies its answer.
+    private func writeBotCategories(
+        host: @escaping BotCategoryRoutes.HostCall,
+        engine: @escaping BotCategoryRoutes.EngineCall
+    ) async throws {
+        let answer = try await categoryRoutes.answer(host: host, engine: engine)
         categoryToken += 1
-        applyBotCategories(written)
+        botCategorySource = answer.source
+        if let written = answer.state { applyBotCategories(written) }
+        // The re-read is what the two devices agree on: the write's answer is what *this* write did.
         await loadBotCategories()
+        // A host assignment answers with the bot, not the grouping, so the roster (where a bot's
+        // group lives) is re-read too — that is what redraws the list here, from the same field the
+        // other device reads.
+        if answer.source == .host {
+            let roster = await readHarnessRoster()
+            if !roster.isEmpty {
+                applyHarnessRoster(roster)
+                bots = Self.mergeBots(engine: bots, harness: roster)
+            }
+        }
     }
 
     public func addBotCategory(name: String) async throws {
-        try await writeBotCategories { try await client.createBotCategory(name: name) }
+        try await writeBotCategories(
+            host: { try await $0.create(name: name) },
+            engine: { [client] in try await client.createBotCategory(name: name) })
     }
 
+    /// `id` is the category's id — on a host-owned grouping the name *is* the id, which is why the
+    /// same call means the same thing on both kind of host.
     public func renameBotCategory(id: String, to name: String) async throws {
-        try await writeBotCategories { try await client.renameBotCategory(id: id, name: name) }
+        try await writeBotCategories(
+            host: { try await $0.rename(from: id, to: name) },
+            engine: { [client] in try await client.renameBotCategory(id: id, name: name) })
     }
 
     public func deleteBotCategory(id: String) async throws {
-        try await writeBotCategories { try await client.deleteBotCategory(id: id) }
+        try await writeBotCategories(
+            host: { try await $0.delete(name: id) },
+            engine: { [client] in try await client.deleteBotCategory(id: id) })
     }
 
     /// Move one category up (-1) or down (+1) in the owner's arrangement.
@@ -6791,7 +6863,9 @@ public final class AppModel: ObservableObject {
         let to = from + offset
         guard ids.indices.contains(to) else { return }
         ids.swapAt(from, to)
-        try await writeBotCategories { try await client.reorderBotCategories(ids: ids) }
+        try await writeBotCategories(
+            host: { try await $0.reorder(names: ids) },
+            engine: { [client] in try await client.reorderBotCategories(ids: ids) })
     }
 
     /// The login cards waiting for the owner (docs/CREDENTIALS.md). Polled by the Mac's card centre.
@@ -7189,10 +7263,20 @@ public final class AppModel: ObservableObject {
     }
 
     /// `nil` puts the bot back in Uncategorized.
+    ///
+    /// The host route is `PATCH /v1/bots/{bot}` with `{"category": …}` — a field of the bot — and it
+    /// answers with the bot rather than the grouping, so the roster is re-read (`writeBotCategories`
+    /// does that for a host answer). The engine's `bots.categories` verb remains the fallback.
     public func setBotCategory(_ botID: String, to categoryID: String?) async throws {
-        try await writeBotCategories {
-            try await client.setBotCategory(profile: botID, categoryID: categoryID)
-        }
+        try await writeBotCategories(
+            host: { client in
+                try await client.assign(bot: botID, category: categoryID)
+                // The host answers with the bot, not the grouping: the re-read supplies it.
+                return nil
+            },
+            engine: { [client] in
+                try await client.setBotCategory(profile: botID, categoryID: categoryID)
+            })
     }
 
     // MARK: Roster configuration
@@ -7351,7 +7435,9 @@ public final class AppModel: ObservableObject {
     /// The list, folded into its headings. Pinned above everything, categories by name,
     /// Uncategorized last.
     public var botGroups: [BotGroup] {
-        BotGrouping.groups(bots: orderedBots, state: botCategoryState, pinned: pinnedBots)
+        // `drawnCategoryState`, not `botCategoryState`: on a host-owned grouping a bot's group is
+        // the bot's own field, so the phone draws exactly the headings the Mac wrote.
+        BotGrouping.groups(bots: orderedBots, state: drawnCategoryState, pinned: pinnedBots)
     }
 
     // MARK: Bot pins

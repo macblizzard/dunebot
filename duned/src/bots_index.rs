@@ -83,6 +83,7 @@ pub(crate) fn row(
     store: &crate::store::Store,
     bot: &str,
     marks: &HashMap<String, f64>,
+    categories: &crate::categories::Categories,
 ) -> Value {
     let loaded = binding::load(home, bot);
     let (harness, model, persona, effort, problem) = match &loaded {
@@ -121,6 +122,10 @@ pub(crate) fn row(
         // relaunch and a second device, from the roster the apps already fetch.
         "effort": effort,
         "persona": persona,
+        // The owner's group for this bot, or `null` for Uncategorized. It is a field of the bot on
+        // the host (`categories.json`), so the list and `GET /v1/categories` cannot disagree, and
+        // the phone draws the grouping the Mac wrote without a second request.
+        "category": categories.category_of(bot),
         "bound": true,
         "live": crate::harness_turn::is_running(bot),
         "last": last,
@@ -140,9 +145,12 @@ pub async fn list_bots(
 ) -> Result<Json<Value>, Fail> {
     require_device(&st, &headers)?;
     let marks = parse_marks(query.since.as_deref());
+    // Read once, not once per bot: one file, one answer, and a corrupt one must not turn the
+    // roster into an error — every bot simply reads Uncategorized until the file is fixed.
+    let categories = crate::categories::read(&st.home).unwrap_or_default();
     let bots: Vec<Value> = binding::bound_bots(&st.home)
         .iter()
-        .map(|bot| row(&st.home, &st.store, bot, &marks))
+        .map(|bot| row(&st.home, &st.store, bot, &marks, &categories))
         .collect();
     // The roster's first read is the daemon's first chance to make the *next* message fast, and it
     // knows which bot that will be: the one the owner last spoke to. One bot, one time per process —

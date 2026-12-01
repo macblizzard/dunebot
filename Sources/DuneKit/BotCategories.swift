@@ -66,12 +66,25 @@ public struct BotCategoryState: Hashable, Sendable, Codable {
     }
 
     /// The document as the bridge sends it: `{"categories": [...], "assignments": {...}}`.
+    ///
+    /// Two shapes are accepted, on purpose:
+    ///
+    /// * the engine's / old bridge's `{"categories":[{"id","name"}], "assignments":{…}, "order":[ids]}`;
+    /// * the host's own `{"categories":[{"name","order"}], "order":[names]}` (`duned/src/categories.rs`),
+    ///   where a group's **name is its identity** and a bot's group is the bot's own `category`
+    ///   field (`GET /v1/bots`), not an assignments map.
+    ///
+    /// One decoder reads both so the app has one model of a category and the precedence between the
+    /// two sources is a routing question only (`BotCategoryRoutes`).
     public static func decode(_ data: Data) throws -> BotCategoryState {
         guard let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw DecodingFailure.notADocument
         }
         let categories = (root["categories"] as? [[String: Any]] ?? []).compactMap { entry -> BotCategory? in
-            guard let id = entry["id"] as? String, let name = entry["name"] as? String else { return nil }
+            guard let name = entry["name"] as? String else { return nil }
+            // A name-keyed category has no id of its own; the name is the id, which is what makes
+            // `order` and a bot's `category` field mean the same thing on both sides.
+            let id = (entry["id"] as? String) ?? name
             return BotCategory(id: id, name: name)
         }
         var assignments: [String: String] = [:]

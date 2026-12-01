@@ -118,6 +118,13 @@ final class AppEnvironment: ObservableObject {
             let credential = await credentials.credential(origin: creds.host.baseURL, source: creds.source)
             return (creds.host.baseURL, try await credential.bearer())
         })
+        // The owner's groups of bots: the host keeps them (`categories.json`), so a group made or a
+        // bot filed here is the same on the Mac. Same access token as every other HTTP client.
+        self.model.hostCategories = HostCategoriesClient(endpoint: {
+            guard let creds = await box.credentials() else { throw BridgeError.noHost }
+            let credential = await credentials.credential(origin: creds.host.baseURL, source: creds.source)
+            return (creds.host.baseURL, try await credential.bearer())
+        })
         // Faces before the wire: the icons are the bot list's own look, and waiting for a round
         // trip meant every launch greeted the user with initials for a second or two.
         self.botFaces = Self.cachedBotFaces(host: store.host)

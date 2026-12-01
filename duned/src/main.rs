@@ -26,6 +26,7 @@ mod bot_mcp;
 mod bot_sessions;
 mod bot_skills;
 mod bots_index;
+mod categories;
 mod browser;
 mod bridge_routes;
 mod cards;
@@ -480,6 +481,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         audit: Arc::new(audit::AuditLog::in_dir(&home)),
     });
 
+    // The owner's groups of bots lived in the service's documents before `categories.json`; move
+    // them once, so an upgrade keeps the grouping instead of showing every bot as Uncategorized.
+    categories::migrate_legacy(&state.home, &state.store);
+
     // The instructions that make a capability real: a bot that cannot see how to reach the Mac will
     // try SSH and fail, so every bot needs those files before it can ask. This is the bridge's
     // `agent_skills.install()` at the point the bridge calls it — boot — and, like there, best
@@ -538,20 +543,41 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             delete(routes::delete_revoked_device),
         )
         .route("/v1/ws", get(routes::ws_upgrade))
-        // --- bridge-owned collections the apps read on connect ---
+        // The owner's groups of bots: created, renamed, arranged and deleted here, in one file
+        // beside `bridge.db` (`categories.rs`). A bot's own group is the `category` field of the
+        // bot, written by `PATCH /v1/bots/{bot}` and reported by `GET /v1/bots`.
+        //
+        // A host with an engine keeps its categories on the engine's socket (`bots.categories`)
+        // and every one of these answers `501 engine_only`, which is how the apps know to fall
+        // back — the precedence is `Sources/DuneAppKit/BotCategoryRoutes.swift`.
+        .route(
+            "/v1/categories",
+            get(categories::list)
+                .post(categories::create_route)
+                .patch(categories::patch_route),
+        )
+        .route("/v1/categories/{name}", delete(categories::delete_route))
+        // The pre-file contract, still spoken: an app older than the name-keyed route, and the
+        // route the apps fall back to when a host answers `engine_only`. A view of the same file
+        // (`categories.rs`), keyed by name instead of by a host-local id.
         .route(
             "/v1/bot-categories",
-            get(bridge_routes::get_categories).post(bridge_routes::post_categories),
+            get(categories::legacy_get).post(categories::legacy_post),
         )
         .route(
             "/v1/bot-categories/order",
-            axum::routing::put(bridge_routes::put_category_order),
+            axum::routing::put(categories::legacy_order),
         )
         .route(
-            "/v1/bot-categories/{category}",
-            axum::routing::patch(bridge_routes::patch_category)
-                .delete(bridge_routes::delete_category),
+            "/v1/bot-categories/{id}",
+            axum::routing::patch(categories::legacy_patch)
+                .delete(categories::legacy_delete),
         )
+        .route(
+            "/v1/bots/{profile}/category",
+            axum::routing::put(categories::legacy_put_bot_category),
+        )
+        // --- bridge-owned collections the apps read on connect ---
         .route("/v1/bot-defaults", get(bridge_routes::get_defaults))
         .route(
             "/v1/bot-defaults/soul",
@@ -904,10 +930,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route(
             "/v1/bots/previews",
             get(previews::previews_get).post(previews::previews_post),
-        )
-        .route(
-            "/v1/bots/{profile}/category",
-            axum::routing::put(bridge_routes::put_bot_category),
         )
         .route(
             "/v1/bots/approvals",

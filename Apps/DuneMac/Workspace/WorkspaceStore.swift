@@ -1794,6 +1794,9 @@ final class WorkspaceStore: ObservableObject {
         // The host's own updater: the same access token as the computer and the workspace clients,
         // against whatever host this window is paired to now.
         model.hostUpdateClient = HostUpdateClient(endpoint: api)
+        // The owner's groups of bots: the host's own file, so the Mac and the phone show one
+        // grouping. Same credential as every other HTTP client in this window.
+        model.hostCategories = HostCategoriesClient(endpoint: api)
         // Attachment bytes — the PDF, Word file or spreadsheet a bubble names — over the same
         // credential. Without it a file row is a name and nothing to open.
         model.attachmentClient = AttachmentFileClient(endpoint: api)

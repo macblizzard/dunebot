@@ -664,6 +664,15 @@ On the phone the same two verbs are on a category heading: long-press it, or tap
 right edge — the visible door, since a long press on a heading is not something a person finds. The
 phone has no **Pinned** or **Uncategorized** menu, because those two headings cannot move.
 
+**Where the groups live.** On the host, in one file — `$DUNE_HOME/categories.json`, mode `0600`,
+written atomically — and a bot's group is a field of the bot itself (`GET /v1/bots` carries
+`category`). Creating a group, renaming one, rearranging the list (`PATCH /v1/categories` with the
+whole order), deleting one (its bots fall back to **Uncategorized**; no bot is deleted) and filing a
+bot (`PATCH /v1/bots/{bot}` with `{"category": …}`, `null` to clear) all go to that file, so the Mac
+and the phone draw one grouping and a change on either is what the other reads next. A host that has
+an engine answers `501 engine_only` on those routes and the apps keep using the engine's
+`bots.categories` — the fallback lives in `Sources/DuneAppKit/BotCategoryRoutes.swift`.
+
 The arrangement is the host's, not the window's: it is stored beside the categories and both apps
 read it, so a group moved on the Mac is in the same place on the phone. Until you move something the
 list is alphabetical, which is how it has always been — so nothing has to be rearranged to look

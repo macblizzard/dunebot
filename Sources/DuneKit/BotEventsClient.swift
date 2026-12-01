@@ -1092,13 +1092,17 @@ public struct HarnessBot: Sendable, Equatable {
     public let conversationID: String?
     public let conversationTitle: String?
     public let hidden: Bool
+    /// The owner's group for this bot, as the host keeps it (`categories.json`), or `nil` for
+    /// Uncategorized. A field of the bot — which is why the roster carries it and both apps draw the
+    /// same heading from it.
+    public let category: String?
 
     public init(id: String, name: String? = nil, harness: String, model: String? = nil,
                 persona: String? = nil, bound: Bool = true, live: Bool = false,
                 lastText: String? = nil, lastRole: String? = nil, lastAt: Date? = nil,
                 unread: Int = 0, problem: String? = nil,
                 conversationID: String? = nil, conversationTitle: String? = nil,
-                hidden: Bool = false) {
+                hidden: Bool = false, category: String? = nil) {
         let trimmed = (name ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         self.id = id
         self.name = trimmed.isEmpty ? id : trimmed
@@ -1115,6 +1119,8 @@ public struct HarnessBot: Sendable, Equatable {
         self.conversationID = conversationID
         self.conversationTitle = conversationTitle
         self.hidden = hidden
+        let category = (category ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        self.category = category.isEmpty ? nil : category
     }
 
     /// The roster entry as the app's own `Bot`, so one list type reaches every surface.
@@ -1123,7 +1129,7 @@ public struct HarnessBot: Sendable, Equatable {
     /// route's `persona` is not the same thing — it belongs to the bot's settings, not the switcher.
     public var bot: Bot {
         Bot(id: id, name: name, displayName: name, description: nil,
-            model: model, persona: persona)
+            model: model, persona: persona, category: category)
     }
 
     /// The one line a list row has room for: the first non-blank line, clipped — the same rule
@@ -1651,7 +1657,8 @@ extension BotEventsClient {
                           conversationID: (row["session_id"] as? String).flatMap(Self.nonEmpty),
                           conversationTitle: (row["title"] as? String).flatMap(Self.nonEmpty),
                           hidden: (row["hidden"] as? Bool)
-                              ?? (row["hidden"] as? NSNumber)?.boolValue ?? false)
+                              ?? (row["hidden"] as? NSNumber)?.boolValue ?? false,
+                          category: (row["category"] as? String).flatMap(Self.nonEmpty))
     }
 
     /// The route answered, so the answer is remembered: a bot the roster lists is a harness bot, and

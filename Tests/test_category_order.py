@@ -18,8 +18,10 @@ import unittest
 from _daemon import DAEMON
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-# The host service is the Rust crate in `duned/` now.
-BRIDGE = (DAEMON / "src" / "bridge_routes.rs").read_text()
+# The host service is the Rust crate in `duned/` now, and the categories are its own file
+# (`categories.rs`): the arrangement is a field of that document, not a row in SQLite.
+CATEGORIES = (DAEMON / "src" / "categories.rs").read_text()
+HOST_CLIENT = (ROOT / "Sources" / "DuneKit" / "HostCategories.swift").read_text()
 ROUTES = (DAEMON / "src" / "main.rs").read_text()
 GROUPING = (ROOT / "Sources" / "DuneAppKit" / "BotGrouping.swift").read_text()
 MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text()
@@ -32,10 +34,13 @@ PROTOCOL = (ROOT / "Sources" / "DuneKit" / "GatewayClient.swift").read_text()
 
 class TheHostKeepsTheArrangement(unittest.TestCase):
     def test_there_is_a_route_for_it(self) -> None:
-        # Retargeted from `dune_bridge/bot_categories.py` (deleted with the Python bridge).
-        self.assertIn('"/v1/bot-categories/order"', ROUTES)
-        self.assertIn("put_category_order", ROUTES)
-        self.assertIn("pub async fn put_category_order(", BRIDGE)
+        # The arrangement is one `PATCH` of the whole list on the host's own categories route.
+        self.assertIn('"/v1/categories"', ROUTES)
+        self.assertIn("categories::patch_route", ROUTES)
+        self.assertIn("pub async fn patch_route(", CATEGORIES)
+        # …and the write is a reorder of the whole list, never a swap of two ids.
+        self.assertIn("pub fn reorder(", CATEGORIES)
+        self.assertIn('body: ["order": names]', HOST_CLIENT)
 
     # Removed with the Python bridge: `test_it_rejects_ids_it_does_not_know` and
     # `test_the_document_comes_back_already_arranged` guarded `bot_categories.py` filtering the
@@ -44,7 +49,11 @@ class TheHostKeepsTheArrangement(unittest.TestCase):
     # have no subject here — the drift is reported rather than papered over.
 
     def test_deleting_a_category_drops_it_from_the_arrangement(self) -> None:
-        self.assertIn('order.retain(|v| v.as_str() != Some(category.as_str()))', BRIDGE)
+        body = CATEGORIES.split("pub fn delete(", 1)[1].split("/// Put a bot in a group", 1)[0]
+        # The groups are renumbered by `reorder` on the next read, so what a delete must do is
+        # remove the row — and the bots that were in it, not the bots themselves.
+        self.assertIn("retain(|c| !c.name.eq_ignore_ascii_case(name))", body)
+        self.assertIn("categories.bots.remove(&bot)", body)
 
 
 class TheListFollowsTheArrangement(unittest.TestCase):
@@ -79,9 +88,10 @@ class TheMenuMovesOneStep(unittest.TestCase):
         self.assertIn("ids.swapAt(from, to)", MODEL)
 
     def test_it_sends_the_arrangement_rather_than_a_swap(self) -> None:
-        self.assertIn("client.reorderBotCategories(ids: ids)", MODEL)
+        # The host write, and the engine's old verb kept as the fallback behind it.
+        self.assertIn("host: { try await $0.reorder(names: ids) }", MODEL)
+        self.assertIn("engine: { [client] in try await client.reorderBotCategories(ids: ids) }", MODEL)
         self.assertIn('bridgePUT("v1/bot-categories/order"', CLIENT)
-        self.assertIn("body: [\"ids\": ids]", CLIENT)
 
     def test_every_layer_declares_the_call(self) -> None:
         """AppModel holds `GatewayClientProtocol`, not the actor: the actor alone is not enough.

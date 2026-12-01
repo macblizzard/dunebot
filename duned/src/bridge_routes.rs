@@ -1,11 +1,14 @@
-//! Bridge-owned collections: categories, bot icons, defaults, disabled bots, approvals, push.
+//! Bridge-owned collections: bot icons, defaults, disabled bots, approvals, push.
+//!
+//! Categories used to live in this file as a SQLite document. They are the host's own file now
+//! (`categories.rs`), because a category is a fact both devices read and the engine may also own.
 //!
 //! These are exactly the things the *host service* owns and the engine does not: they are UI state,
 //! not agent state, so they live in our SQLite documents and survive an engine swap. Shapes match the
 //! Swift decoders field-for-field (checked against `BotCategories.swift`, `BotDefaults.swift`,
 //! `ApprovalSettings.swift`, `BotIconPicker.swift`).
 
-use crate::auth::random_token;
+
 use crate::routes::{require_device, AppState};
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
@@ -15,16 +18,12 @@ use std::sync::Arc;
 
 type AuthFail = (StatusCode, Json<Value>);
 
-const DOC_CATEGORIES: &str = "bot_categories";
 const DOC_DEFAULTS: &str = "bot_defaults";
 const DOC_ICONS: &str = "bot_icons";
 const DOC_DISABLED: &str = "bots_disabled";
 const DOC_APPROVALS: &str = "approvals";
 
-fn categories_doc(st: &AppState) -> Value {
-    st.store
-        .doc_or(DOC_CATEGORIES, json!({"categories": [], "assignments": {}, "order": []}))
-}
+// ---- bot defaults -----------------------------------------------------------------
 
 fn defaults_doc(st: &AppState) -> Value {
     st.store.doc_or(
@@ -32,141 +31,6 @@ fn defaults_doc(st: &AppState) -> Value {
         json!({"soul": {"text": "", "chars": 0, "present": false}, "built_in": null}),
     )
 }
-
-// ---- categories -------------------------------------------------------------------
-
-pub async fn get_categories(
-    State(st): State<Arc<AppState>>,
-    headers: HeaderMap,
-) -> Result<Json<Value>, AuthFail> {
-    require_device(&st, &headers)?;
-    Ok(Json(categories_doc(&st)))
-}
-
-/// Create a category (`{"name": "Work"}`) or replace the whole document when `categories` is sent.
-pub async fn post_categories(
-    State(st): State<Arc<AppState>>,
-    headers: HeaderMap,
-    Json(body): Json<Value>,
-) -> Result<Json<Value>, AuthFail> {
-    require_device(&st, &headers)?;
-    let mut doc = categories_doc(&st);
-    if let Some(cats) = body.get("categories") {
-        doc["categories"] = cats.clone();
-    } else if let Some(name) = body.get("name").and_then(|v| v.as_str()) {
-        let id = random_token(6);
-        if let Some(arr) = doc["categories"].as_array_mut() {
-            arr.push(json!({"id": id, "name": name}));
-        }
-        if let Some(order) = doc["order"].as_array_mut() {
-            order.push(json!(id));
-        }
-    }
-    for key in ["assignments", "order"] {
-        if let Some(v) = body.get(key) {
-            doc[key] = v.clone();
-        }
-    }
-    st.store.set_doc(DOC_CATEGORIES, &doc);
-    Ok(Json(doc))
-}
-
-/// Rename (`{"name": …}`) or reassign (`{"profile": …, "category": …|null}`) one category.
-pub async fn patch_category(
-    State(st): State<Arc<AppState>>,
-    headers: HeaderMap,
-    Path(category): Path<String>,
-    Json(body): Json<Value>,
-) -> Result<Json<Value>, AuthFail> {
-    require_device(&st, &headers)?;
-    let mut doc = categories_doc(&st);
-    if let Some(name) = body.get("name").and_then(|v| v.as_str()) {
-        if let Some(arr) = doc["categories"].as_array_mut() {
-            for c in arr.iter_mut() {
-                if c.get("id").and_then(|v| v.as_str()) == Some(category.as_str()) {
-                    c["name"] = json!(name);
-                }
-            }
-        }
-    }
-    if let Some(profile) = body.get("profile").and_then(|v| v.as_str()) {
-        let target = body.get("category").and_then(|v| v.as_str()).unwrap_or("");
-        let map = doc["assignments"].as_object_mut();
-        if let Some(map) = map {
-            if target.is_empty() {
-                map.remove(profile);
-            } else {
-                map.insert(profile.to_string(), json!(target));
-            }
-        }
-    }
-    st.store.set_doc(DOC_CATEGORIES, &doc);
-    Ok(Json(doc))
-}
-
-pub async fn delete_category(
-    State(st): State<Arc<AppState>>,
-    headers: HeaderMap,
-    Path(category): Path<String>,
-) -> Result<Json<Value>, AuthFail> {
-    require_device(&st, &headers)?;
-    let mut doc = categories_doc(&st);
-    if let Some(arr) = doc["categories"].as_array_mut() {
-        arr.retain(|c| c.get("id").and_then(|v| v.as_str()) != Some(category.as_str()));
-    }
-    if let Some(order) = doc["order"].as_array_mut() {
-        order.retain(|v| v.as_str() != Some(category.as_str()));
-    }
-    if let Some(map) = doc["assignments"].as_object_mut() {
-        map.retain(|_, v| v.as_str() != Some(category.as_str()));
-    }
-    st.store.set_doc(DOC_CATEGORIES, &doc);
-    Ok(Json(doc))
-}
-
-pub async fn put_category_order(
-    State(st): State<Arc<AppState>>,
-    headers: HeaderMap,
-    Json(body): Json<Value>,
-) -> Result<Json<Value>, AuthFail> {
-    require_device(&st, &headers)?;
-    let mut doc = categories_doc(&st);
-    // The client sends `{"ids":[…]}`; older variants used `{"order":…}`. Accept both rather than
-    // making the arrangement silently not stick.
-    if let Some(order) = body.get("ids").or_else(|| body.get("order")) {
-        doc["order"] = order.clone();
-    }
-    st.store.set_doc(DOC_CATEGORIES, &doc);
-    Ok(Json(doc))
-}
-
-/// `PUT /v1/bots/{profile}/category` — `{"category_id": "…"|null}`; null means Uncategorized.
-/// Answers with the whole document so one call redraws the list.
-pub async fn put_bot_category(
-    State(st): State<Arc<AppState>>,
-    headers: HeaderMap,
-    Path(profile): Path<String>,
-    Json(body): Json<Value>,
-) -> Result<Json<Value>, AuthFail> {
-    require_device(&st, &headers)?;
-    let mut doc = categories_doc(&st);
-    let category = body
-        .get("category_id")
-        .and_then(|v| v.as_str())
-        .unwrap_or("")
-        .to_string();
-    if let Some(map) = doc["assignments"].as_object_mut() {
-        if category.is_empty() {
-            map.remove(&profile);
-        } else {
-            map.insert(profile, json!(category));
-        }
-    }
-    st.store.set_doc(DOC_CATEGORIES, &doc);
-    Ok(Json(doc))
-}
-
-// ---- bot defaults -----------------------------------------------------------------
 
 pub async fn get_defaults(
     State(st): State<Arc<AppState>>,
