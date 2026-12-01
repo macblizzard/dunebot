@@ -121,7 +121,9 @@ class ThePillAlwaysNamesAModel(unittest.TestCase):
         # A failed catalogue read is `try?` + optional binding: falling out of that `if` lands on
         # the driver rather than on `nil`, which is why the pill cannot vanish with the host up.
         self.assertIn("try? await modelCatalog(for: botID)", LABEL)
-        self.assertIn("let driver = (selectedBot?.harness ?? \"\")", LABEL)
+        # A host-side bot's driver comes from the harness roster; the engine roster's `Bot` has no
+        # harness field, which is what the first build of this fallback got wrong.
+        self.assertIn("harnessRoster.first { $0.id == selectedBotID }?.harness", LABEL)
         self.assertIn("modelLabel = driver.isEmpty ? nil : driver", LABEL)
 
     def test_the_pill_is_drawn_and_is_a_button_in_every_state(self) -> None:
