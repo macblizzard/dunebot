@@ -488,6 +488,18 @@ pub fn create(
             eprintln!("skills: {} could not be written for bot {name}: {reason}", result.name);
         }
     }
+    // A new bot starts from the soul the owner saved for new bots (`PUT /v1/bot-defaults/soul`),
+    // written as this bot's own `soul.md` through the instruction path — the same file and the same
+    // ceiling `PUT /v1/bots/{bot}/instructions/soul` writes, so the Soul pane lists it and the next
+    // turn replays it. Nothing is written when no default was saved: the pane then says "Not written
+    // yet" rather than showing a document that reads as saved. Best effort, like the skills above:
+    // a default that cannot be written must not undo a bot that was created, and an existing bot's
+    // soul is never touched — the default is read at create time only.
+    if let Some(soul) = crate::bridge_routes::default_soul(home) {
+        if let Err(why) = crate::instructions::seed_soul(home, &name, &soul) {
+            eprintln!("soul: could not seed the default soul for bot {name}: {why}");
+        }
+    }
     view(home, &name)
 }
 

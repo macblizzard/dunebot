@@ -41,6 +41,11 @@ type Fail = (StatusCode, Json<Value>);
 /// addresses a document.
 pub const PERSONA: &str = "persona";
 
+/// The document a bot is told *who it is* by, beside its persona: `PUT /v1/bots/{bot}/instructions/soul`,
+/// and `SOUL.md` on disk. A new bot may be seeded with it from the host's saved default
+/// ([`seed_soul`]), which is the same file and the same route a later save writes.
+pub const SOUL: &str = "soul";
+
 /// One document's ceiling. Generous for instructions, small enough that a mis-pasted manual is refused
 /// rather than replayed into every turn.
 pub const MAX_DOCUMENT_BYTES: usize = 64 * 1024;
@@ -197,19 +202,21 @@ fn document_names(home: &FsPath, bot: &str) -> Vec<String> {
 /// Write `text` to `path` through a temp file, then rename it into place, mode 0600.
 ///
 /// Same two properties `bot_docs` keeps for a memory: the target only ever holds a complete document, and
-/// a rewrite never widens the mode of a file that is the bot's private instruction.
-fn write_atomic(path: &FsPath, text: &str) -> Result<(), Fail> {
+/// a rewrite never widens the mode of a file that is the bot's private instruction. The error is a
+/// plain sentence rather than an HTTP refusal because a create seeds a soul before any request is
+/// answered; the route turns it into its own `500` at the call site.
+fn write_atomic(path: &FsPath, text: &str) -> Result<(), String> {
     if std::fs::symlink_metadata(path)
         .map(|meta| meta.file_type().is_symlink())
         .unwrap_or(false)
     {
-        return Err(bad(StatusCode::CONFLICT, "refusing to write through a symlink"));
+        return Err("refusing to write through a symlink".to_string());
     }
     let parent = path
         .parent()
-        .ok_or_else(|| bad(StatusCode::INTERNAL_SERVER_ERROR, "no instructions directory"))?;
+        .ok_or_else(|| "no instructions directory".to_string())?;
     std::fs::create_dir_all(parent)
-        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, format!("could not prepare: {e}")))?;
+        .map_err(|e| format!("could not prepare: {e}"))?;
     let name = path
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
@@ -221,12 +228,12 @@ fn write_atomic(path: &FsPath, text: &str) -> Result<(), Fail> {
     ));
     if let Err(e) = std::fs::write(&tmp, text.as_bytes()) {
         let _ = std::fs::remove_file(&tmp);
-        return Err(bad(StatusCode::INTERNAL_SERVER_ERROR, format!("could not write: {e}")));
+        return Err(format!("could not write: {e}"));
     }
     set_private(&tmp);
     if let Err(e) = std::fs::rename(&tmp, path) {
         let _ = std::fs::remove_file(&tmp);
-        return Err(bad(StatusCode::INTERNAL_SERVER_ERROR, format!("could not save: {e}")));
+        return Err(format!("could not save: {e}"));
     }
     Ok(())
 }
@@ -241,6 +248,30 @@ fn set_private(path: &FsPath) {
     {
         let _ = path;
     }
+}
+
+/// Seed a new bot's soul with the host's saved default for new bots (`bot_defaults.soul`).
+///
+/// The write goes through [`document_path`] and [`write_atomic`] — the same two the route uses — so a
+/// seeded soul is indistinguishable from one the owner typed into the Soul pane: `document_names`
+/// lists it, the next turn replays it, and [`MAX_DOCUMENT_BYTES`] is the one ceiling rather than a
+/// second one for this path. Nothing is written when there is nothing to seed: a bot created while
+/// the default is empty has **no** `soul.md`, which the pane reads as "Not written yet", whereas an
+/// empty file would read as a soul that was written and then blanked.
+///
+/// Best-effort at the call site: a bot that exists without a soul can be given one, and a create must
+/// not be undone by a default it could not write.
+pub(crate) fn seed_soul(home: &FsPath, bot: &str, text: &str) -> Result<(), String> {
+    if text.trim().is_empty() {
+        return Ok(());
+    }
+    if text.len() > MAX_DOCUMENT_BYTES {
+        return Err(format!(
+            "the saved default soul is larger than {MAX_DOCUMENT_BYTES} bytes (it is {})",
+            text.len()
+        ));
+    }
+    write_atomic(&document_path(home, bot, SOUL), text)
 }
 
 /// The documents block a turn is injected with, or `""` when the bot has none.
@@ -411,7 +442,8 @@ pub async fn put_one(
             ),
         ));
     }
-    write_atomic(&document_path(&st.home, &bot, &name), &body.text)?;
+    write_atomic(&document_path(&st.home, &bot, &name), &body.text)
+        .map_err(|why| bad(StatusCode::INTERNAL_SERVER_ERROR, why))?;
     Ok(Json(json!({ "bot": bot, "document": document_value(&st.home, &bot, &name) })))
 }
 

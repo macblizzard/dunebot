@@ -504,6 +504,12 @@ def main() -> int:
                  "-c", "user.email=dunebot@users.noreply.github.com",
                  "commit", "-m", f"publish {version} ({build})"])
             run(["git", "-C", str(work), "push", "origin", "HEAD:main"])
+    except SystemExit as failure:
+        # The store push is the *last* mirror of a manifest that is already on the release and the
+        # landing page; a clone that cannot push (a token without write access, a repo that was
+        # renamed) must not turn a published release into exit 1 — every feed the apps read was
+        # written before this point.
+        print(f"  store push skipped — {failure}")
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
