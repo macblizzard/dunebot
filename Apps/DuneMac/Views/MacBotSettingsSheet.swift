@@ -106,8 +106,7 @@ struct MacBotSettingsSheet: View {
         .sheet(isPresented: $showingSoul) {
             SoulEditorSheet(
                 botName: bot.displayName,
-                load: { try await model.soul(for: bot.id) },
-                save: { try await model.saveSoul($0, for: bot.id) })
+                fields: { await model.soulFields(for: bot.id) })
             .duneSheetChrome()
         }
     }
@@ -263,20 +262,23 @@ struct MacBotSettingsSheet: View {
         }
     }
 
-    /// The bot's own text — the file that makes it this bot, and the two documents it carries into
-    /// every turn. Buttons, because the editors are real text surfaces and not fields that fit in a
-    /// settings column.
+    /// The bot's own text — the persona it is told to be and its `SOUL.md`, and the two documents its
+    /// memory lives in. Buttons, because the editors are real text surfaces and not fields that fit in
+    /// a settings column.
     private var soulSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             SectionCaption("IDENTITY AND MEMORY")
-            DuneButton("Edit SOUL.md…", kind: .secondary, size: .small) {
+            // One pane, two fields: the persona and the soul are separate documents on a host
+            // (`binding.json` and `instructions/soul.md`), so the pane names both rather than
+            // calling the persona by the soul's file name.
+            DuneButton("Soul and persona…", kind: .secondary, size: .small) {
                 showingSoul = true
             }
             // Read-only, and read fresh: the agent rewrites these two whenever it learns something.
             DuneButton("Memory…", kind: .secondary, size: .small) {
                 showingMemory = true
             }
-            Text("The prompt this bot is built on. Saved to the host; a conversation already open keeps the soul it started with until it is reset.")
+            Text("Who this bot is: the persona and the SOUL.md it reads on every turn. Saved to the host; a conversation already open keeps what it started with until it is reset.")
                 .font(TypeScale.font(TypeScale.caption))
                 .foregroundStyle(Tokens.textDim)
                 .fixedSize(horizontal: false, vertical: true)

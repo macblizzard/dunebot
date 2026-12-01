@@ -7911,6 +7911,103 @@ public final class AppModel: ObservableObject {
         }
     }
 
+    /// The Soul pane's fields for one bot: the persona and — on a host that keeps one — the `soul`
+    /// document, each on the route that actually holds it.
+    ///
+    /// The two are **different stores** on a Dunebot host, which is why the pane draws two fields:
+    ///
+    /// * **Persona** is `binding.json`'s own field, written by `PUT /v1/bots/{bot}/instructions`
+    ///   with no name — `saveSoul` below, which is also what the roster's persona comes from.
+    /// * **Soul** is `bots/{bot}/harness/instructions/soul.md`, written by
+    ///   `PUT /v1/bots/{bot}/instructions/soul` — `saveInstruction(name: "soul")`.
+    ///
+    /// An engine-held bot has neither store: its one document is its profile's prompt, on
+    /// `profiles.configure`, so it gets the single "Soul" field the pane has always drawn.
+    ///
+    /// The titles, the sentences and the closures are decided here and nowhere else: a shell that
+    /// had to wire them itself could wire the persona's text to the soul's route, and the pane would
+    /// then say it saved one document while writing another.
+    public func soulFields(for bot: BotID) async -> [SoulField] {
+        guard case .host = path(for: .botSoul, bot: bot) else {
+            return [SoulField(
+                id: "soul",
+                title: "Soul",
+                caption: "The prompt this bot's profile is built on, saved on the engine. A turn "
+                    + "already running keeps the soul it started with.",
+                empty: "Not written yet — this bot's profile has no instructions of its own.",
+                load: { try await self.soul(for: bot) },
+                save: { try await self.saveSoul($0, for: bot) })]
+        }
+        var fields = [
+            SoulField(
+                id: "persona",
+                title: "Persona",
+                caption: "What this bot is told to be, read at the top of every turn. Stored in the "
+                    + "bot's own binding on the host — `PUT /v1/bots/{bot}/instructions`.",
+                empty: "Not written yet — this bot has no persona, so nothing says who it is beyond "
+                    + "its harness's own instructions.",
+                load: { try await self.soul(for: bot) },
+                save: { try await self.saveSoul($0, for: bot) }),
+            SoulField(
+                id: "soul",
+                title: "Soul",
+                caption: "The SOUL.md this bot reads on every turn, beside its persona — "
+                    + "`PUT /v1/bots/{bot}/instructions/soul`.",
+                empty: "Not written yet — no SOUL.md, so this bot's persona is the only thing that "
+                    + "says who it is.",
+                load: { try await self.instructionDocument(named: "soul", for: bot) },
+                save: { text in
+                    let document = try await self.saveInstruction(text, name: "soul", for: bot)
+                    return document.text
+                }),
+        ]
+        fields.append(contentsOf: await otherDocumentFields(for: bot))
+        return fields
+    }
+
+    /// Every **other** document the bot reads, as a field of the same pane.
+    ///
+    /// The four documents the apps write have panes of their own — persona and `soul` above,
+    /// `memory` and `user` in the Memory pane — and this returns the rest: a document somebody wrote
+    /// into `bots/{bot}/harness/instructions/` by hand, which the old Skills sheet listed and which
+    /// would otherwise have nowhere to be opened. It is not an error to have none, and a host that
+    /// cannot be read here simply adds nothing: the two fixed fields still load, and each says its
+    /// own failure.
+    private func otherDocumentFields(for bot: BotID) async -> [SoulField] {
+        guard let instructions = try? await instructions(for: bot) else { return [] }
+        let claimed = Set([HostInstructions.requiredNames, [Self.memoryName, Self.userMemoryName]]
+            .flatMap { $0 })
+        return instructions.documents
+            .filter { !claimed.contains($0.name) && !$0.isPersona }
+            .map { document in
+                SoulField(
+                    id: document.name,
+                    title: document.name,
+                    caption: "A document this bot reads on every turn — "
+                        + "`PUT /v1/bots/{bot}/instructions/\(document.name)`.",
+                    empty: "Not written yet — this document is empty.",
+                    load: { try await self.instructionDocument(named: document.name, for: bot) },
+                    save: { text in
+                        let saved = try await self.saveInstruction(text, name: document.name,
+                                                                   for: bot)
+                        return saved.text
+                    })
+            }
+    }
+
+    /// One named instruction document's text, with "no file yet" answered as the empty string
+    /// rather than as a throw: a document nobody has written is the ordinary state of a new bot,
+    /// and the pane's own `empty` sentence is the useful answer.
+    private func instructionDocument(named name: String, for bot: BotID) async throws -> String {
+        guard let events = botEvents else { throw BotEventsError.notHarnessBacked }
+        do {
+            return try await events.getInstructions(bot: bot, name: name).text
+        } catch let refusal as BotEventsError {
+            guard case .hostRefused(let status, _) = refusal, status == 404 else { throw refusal }
+            return ""
+        }
+    }
+
     /// Delete a bot on the host.
     ///
     /// A harness bot goes to the daemon's own `DELETE /v1/bots/{bot}` (which removes its home and its

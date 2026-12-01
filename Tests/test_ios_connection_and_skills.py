@@ -12,9 +12,11 @@ Retry is the reconnect.
 **2. The Skills sheet listed documents and called them skills.** Title *Skills*, description
 "cody's persona and the documents behind it", two rows — `Persona` (208 characters) and `soul`
 (1,587 characters) — and no `memory` at all, because the host only lists a document that has a file
-and the pane drew exactly that list. Two things were wrong in one heading: the documents are what the
-bot **reads** (`/v1/bots/{bot}/instructions`), the skills are what its harness **loads**
-(`/v1/bots/{bot}/skills`), and a bot with an unwritten `memory` was shown as a bot with no memory.
+and the pane drew exactly that list. The documents are what the bot **reads**
+(`/v1/bots/{bot}/instructions`); the skills are what its harness **loads**
+(`/v1/bots/{bot}/skills`). The sheet lists the second and only the second now: the persona and `soul`
+are the **Soul** pane's, `memory` and `user` the **Memory** pane's, and the schema facts below (the
+three required document names, the route they come from) stay guarded because those panes read them.
 
 Swift and Rust do not build on this host, so these read the sources: they fail the moment a pane
 grows the defect again rather than after a ten-minute build and a manual look. Comments are stripped
@@ -63,7 +65,7 @@ DUNED_CODE = code(DUNED_MAIN) + "\n" + code(DUNED_SKILLS)
 
 CONNECTION = block(SETTINGS, "private var connectionSection: some View", "private func hostRow")
 SAVED_HOSTS = block(SETTINGS, "private var savedHostsSection: some View", "// MARK: How to set up a host")
-SETUP_PANE = block(TOOLS, "private var setupPane: some View", "private func instructionRow")
+SKILLS_PANE = block(TOOLS, "private var skillsPane: some View", "private func skillRow")
 LISTING = block(KIT_CODE, "public var listing: [HostInstructionDocument] {", "\n    /// A document the host")
 _required = re.search(r"public static let requiredNames: \[String\] = \[(.*?)\]", KIT_CODE, re.S)
 assert _required is not None, "HostInstructions.requiredNames is gone"
@@ -171,21 +173,26 @@ class NoPhoneSettingsButtonPromisesASheetItDoesNotOpen(unittest.TestCase):
         self.assertIn('return "Checking…"', SETTINGS)
 
 
-class TheSheetHasAnInstructionsSection(unittest.TestCase):
-    """Complaint 3, first half: the documents the bot reads, under their own heading."""
+class TheSheetHoldsNoInstructionDocuments(unittest.TestCase):
+    """The defect, from the other side: a document is not on this sheet at all any more.
 
-    def test_the_section_is_named_instructions(self) -> None:
-        self.assertIn('Text("Instructions")', SETUP_PANE)
-        self.assertIn("ForEach(instructionRows)", SETUP_PANE)
+    Its panes are elsewhere — persona and `soul` in the Soul pane, `memory` and `user` in the Memory
+    pane — so the sheet reads one route and draws one kind of row. What stays guarded here is the
+    schema the documents live on, because those panes read the same route the section used to list:
+    the three names a bot always reads, the listing that cannot drop one of them, and the `memory`
+    name the memory editor asks for.
+    """
 
-    def test_the_rows_come_from_the_hosts_instructions_route(self) -> None:
-        self.assertIn("instructions = try await model.instructions(for: bot.id)", TOOLS)
-        self.assertIn("instructions?.listing", TOOLS)
-
-    def test_each_row_carries_its_character_count(self) -> None:
-        self.assertIn('"\\(document.chars) characters"', TOOLS)
-        # An unwritten document says so instead of a zero that reads like a size.
-        self.assertIn("not written yet", TOOLS)
+    def test_the_sheet_does_not_read_the_instructions_route(self) -> None:
+        self.assertNotIn("model.instructions(for: bot.id)", TOOLS)
+        self.assertNotIn("instructions?.listing", TOOLS)
+        self.assertNotIn("ForEach(instructionRows)", TOOLS)
+        self.assertNotIn("instructionRow", TOOLS)
+        self.assertNotIn("document.chars", TOOLS)
+        # And the shared editor that listed them is gone with its last door: a list of documents
+        # beside a list of skills is the defect, and a view with no door is a trap for the next one.
+        admin = code((ROOT / "Sources" / "DuneUI" / "ConversationAdmin.swift").read_text(encoding="utf-8"))
+        self.assertNotIn("InstructionsEditor", admin)
 
     def test_the_three_names_are_persona_soul_and_memory(self) -> None:
         names = re.findall(r'"([a-z]+)"', REQUIRED)
@@ -199,11 +206,11 @@ class TheSheetHasAnInstructionsSection(unittest.TestCase):
         self.assertIn("where !Self.requiredNames.contains(document.name)", LISTING)
 
     def test_memory_is_the_same_document_the_memory_editor_reads(self) -> None:
-        # One name, two panes: the memory editor's `memoryName` must be one the sheet lists.
+        # One name, two panes: the memory editor's `memoryName` must be one the listing carries, and
+        # the editor reads it from the route the listing comes from.
         name = re.search(r'public static let memoryName = "([^"]+)"', MODEL_CODE)
         assert name is not None, "AppModel lost its memory document name"
         self.assertIn(f'"{name.group(1)}"', REQUIRED)
-        # And the editor reads it from the same route the section lists it from.
         self.assertIn("return try await events.getInstructions(bot: bot)", MODEL_CODE)
 
 
@@ -211,8 +218,8 @@ class TheSheetHasASeparateSkillsSection(unittest.TestCase):
     """Complaint 3, second half: what the harness loads, from the route that lists it."""
 
     def test_the_section_is_named_skills(self) -> None:
-        self.assertIn('Text("Skills")', SETUP_PANE)
-        self.assertIn("ForEach(hostSkills)", SETUP_PANE)
+        self.assertIn('Text("Skills")', SKILLS_PANE)
+        self.assertIn("ForEach(hostSkills)", SKILLS_PANE)
 
     def test_the_rows_come_from_the_hosts_skills_route(self) -> None:
         self.assertIn("hostSkills = try await model.skills(for: bot.id)", TOOLS)
@@ -244,12 +251,13 @@ class TheSheetHasASeparateSkillsSection(unittest.TestCase):
         # A refusal is not an empty shelf: the host's own sentence is printed instead.
         self.assertIn("Couldn't read this bot's skills", empty)
         self.assertIn("if let skillsFailure", empty)
-        self.assertNotIn('"Nothing installed"', block(TOOLS, "private var setupPane", "private var skillsEmptySentence"))
+        self.assertNotIn('"Nothing installed"', block(TOOLS, "private var skillsPane", "private var skillsEmptySentence"))
 
-    def test_the_title_stops_implying_the_documents_are_skills(self) -> None:
+    def test_the_title_is_the_list_and_the_bot(self) -> None:
         title = block(TOOLS, "private var title: String {", "\n    private var skills")
-        self.assertIn('return servesInstructions ? "Instructions and Skills" : Kind.skills.title', TOOLS)
         self.assertTrue(title, "the sheet has no title of its own")
+        self.assertIn(r'"\(kind.title) · \(bot.displayName)"', title)
+        self.assertNotIn("Instructions and Skills", TOOLS)
         self.assertIn(".navigationTitle(title)", TOOLS)
         self.assertNotIn(".navigationTitle(kind.title)", TOOLS)
 
@@ -287,24 +295,29 @@ class TheSharedViewsStillServeTheMac(unittest.TestCase):
         self.assertIn('"Sign out" : "Sign out this device"', actions)
         self.assertNotIn("Disconnect", pane)
 
-    def test_the_phone_did_not_reach_into_duneui(self) -> None:
-        # The editor is shared; the phone gets the two sections by composing it, not by editing it.
-        admin = code((ROOT / "Sources" / "DuneUI" / "ConversationAdmin.swift").read_text(encoding="utf-8"))
-        self.assertIn("public struct InstructionsEditor: View {", admin)
-        self.assertIn("InstructionsEditor(persona: instructions.persona", TOOLS)
+    def test_the_documents_moved_to_the_soul_pane(self) -> None:
+        # The persona is not on the skills sheet any more, and it is not nowhere either: the Soul
+        # pane draws it, from `AppModel.soulFields`, which is the one place either shell asks.
+        door = code((ROOT / "Apps" / "DuneMobile" / "Views" / "BotSettingsDoor.swift").read_text(encoding="utf-8"))
+        self.assertIn("SoulEditorSheet(", door)
+        self.assertIn("model.soulFields(for: bot.id)", door)
+        model = code(MODEL)
+        self.assertIn('id: "persona"', model)
+        self.assertIn('title: "Persona"', model)
 
     def test_the_mac_sheet_keeps_its_own_shape(self) -> None:
-        mac = (ROOT / "Apps" / "DuneMac" / "Workspace" / "MacBotToolsSheet.swift").read_text(encoding="utf-8")
-        self.assertIn("private var instructionsPane: some View", mac)
-        self.assertIn("InstructionsEditor(persona: instructions.persona", mac)
+        mac = code((ROOT / "Apps" / "DuneMac" / "Workspace" / "MacBotToolsSheet.swift").read_text(encoding="utf-8"))
+        self.assertIn("private var skillsPane: some View", mac)
+        self.assertNotIn("private var instructionsPane: some View", mac)
+        self.assertIn('sectionHeading("Skills"', mac)
 
 
 class TheDocsSayBothSectionsAndThreeActions(unittest.TestCase):
     def test_the_phone_line_is_written_down(self) -> None:
         self.assertIn("**The phone carries the same three**", APPS_DOC)
-        self.assertIn("**Instructions**", APPS_DOC)
-        self.assertIn("**Skills**", APPS_DOC)
-        self.assertIn("`memory` listed even before it has been written", APPS_DOC)
+        flat = " ".join(APPS_DOC.split())
+        self.assertIn("*Skills* holds the folders the bot's harness loads", flat)
+        self.assertNotIn("`memory` listed even before it has been written", APPS_DOC)
 
     def test_the_skills_route_is_in_the_table(self) -> None:
         self.assertIn("| Skills | `GET`+`POST` `/v1/bots/{bot}/skills`", APPS_DOC)

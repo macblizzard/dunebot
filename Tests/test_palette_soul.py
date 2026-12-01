@@ -33,10 +33,15 @@ class TheSheetIsTheRealEditor(unittest.TestCase):
     def test_it_loads_and_saves_through_the_host(self) -> None:
         # A palette door that opened a local-only editor would look identical until the bot restarted.
         self.assertIn("SoulEditorSheet(", ROOT_VIEW)
-        # Through the routing table, not the roster copy: `soul(for:)` reads the persona on a host
-        # with no engine and the profile on one with an engine, and `path(for:)` decides which.
-        self.assertIn("soul(for: bot.id)", ROOT_VIEW)
-        self.assertIn("saveSoul($0, for: bot.id)", ROOT_VIEW)
+        # Through the routing table, not the roster copy: `soulFields(for:)` builds the persona and
+        # the `soul` document from the routes that hold them — `soul(for:)` reads the persona on a
+        # host with no engine and the profile on one with an engine, and `path(for:)` decides which —
+        # so the palette cannot open a second, differently-wired editor.
+        self.assertIn("soulFields(for: bot.id)", ROOT_VIEW)
+        model = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
+        self.assertIn("public func soulFields(for bot: BotID) async -> [SoulField]", model)
+        self.assertIn("load: { try await self.soul(for: bot) }", model)
+        self.assertIn("save: { try await self.saveSoul($0, for: bot) }", model)
 
 
 class ThePaletteVerb(unittest.TestCase):

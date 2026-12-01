@@ -3,15 +3,15 @@ import DuneKit
 import DuneAppKit
 import DuneUI
 
-/// What a bot has: the instructions it reads, the skills it can reach for, and its MCP servers.
+/// What a bot can reach for: the skills it can call on, and the MCP servers its sessions are given.
 ///
-/// The Skills sheet answered three questions under one heading. On an engine host it was a list of
-/// skills with a switch each; on a host-served bot it was the persona and its documents — under a
-/// title that said *Skills*, with `memory` missing whenever the bot had not written one yet, and with
-/// nothing at all about the skills its harness was loading (reported with a screenshot, 2026-12-01).
-/// **Instructions** is the text the bot reads on its next turn, **Skills** is the directories its
-/// harness loads, and **MCP** is the servers its sessions are given. The title names what is inside,
-/// so a list of documents cannot read as a list of skills again.
+/// The Skills sheet answered more than one question under one heading. On an engine host it was a
+/// list of skills with a switch each; on a host-served bot it was the persona and its documents —
+/// under a title that said *Skills*, with `memory` missing whenever the bot had not written one yet
+/// (reported with a screenshot, 2026-12-01). **Skills** is now the directories its harness loads and
+/// nothing else, and **MCP** is the servers its sessions are given. The documents the bot *reads* are
+/// not here: the persona and `soul` are edited in its Soul pane, `memory` and `user` in its Memory
+/// pane, each with its own editor. So a list of documents cannot read as a list of skills again.
 ///
 /// A switch is not cosmetic, and it means the same thing on both kinds of host: off is off for the
 /// next turn, not hidden-and-still-callable.
@@ -48,7 +48,7 @@ struct BotToolsSheet: View {
         var explanation: String {
             switch self {
             case .skills:
-                return "Skills are the instructions this bot can follow. Turning one off removes it from the bot's own index, so it cannot be reached by name either. Other bots keep theirs."
+                return "Skills are what this bot can do: each one is a folder its harness loads, with a SKILL.md saying when to use it. Turning one off removes it from the bot's own index, so it cannot be reached by name either. Other bots keep theirs."
             case .mcp:
                 return "MCP servers give this bot tools from outside Dunebot. Turning one off stops it being started for this bot; the tools it provided disappear on the next turn."
             }
@@ -65,16 +65,11 @@ struct BotToolsSheet: View {
     @State private var busy: Set<String> = []
     @State private var isLoading = true
 
-    /// The persona and the documents, when this bot's instructions are the host's
-    /// (`GET|PUT /v1/bots/{bot}/instructions`) rather than a profile the engine reads.
-    @State private var instructions: HostInstructions?
-    @State private var instructionFailure: String?
-    @State private var isSavingInstruction = false
-    /// The skills the bot's own harness home holds (`GET /v1/bots/{bot}/skills`), and why the section
-    /// could not read them when that is the answer.
+    /// The skills the bot's own harness home holds (`GET /v1/bots/{bot}/skills`), and why the list
+    /// could not be read when that is the answer. A folder the harness loads is not text the bot
+    /// reads, and the two are never drawn as one list.
     @State private var hostSkills: [HostSkill] = []
     @State private var skillsFailure: String?
-    @State private var showInstructions = false
 
     /// The MCP servers this bot's sessions are given (`GET /v1/bots/{bot}/mcp-servers`), and the
     /// sentence for a host that could not answer.
@@ -89,8 +84,10 @@ struct BotToolsSheet: View {
     @State private var showNewSkill = false
     @State private var showNewServer = false
 
-    /// Whether the Skills pane is the host's instructions editor — the table's answer
-    /// (`HostRoute.skillsManage`), not a second guess about the host.
+    /// Whether this bot's skills are the host's own list — the table's answer
+    /// (`HostRoute.skillsManage`), not a second guess about the host. The name kept its old
+    /// spelling: the question is still "does this host serve the bot's instructions", and the
+    /// answer decides which route lists its skills.
     private var servesInstructions: Bool {
         kind == .skills && model.usesHostInstructions(bot.id)
     }
@@ -101,11 +98,11 @@ struct BotToolsSheet: View {
         kind == .mcp && model.usesHostInstructions(bot.id)
     }
 
-    /// The sheet's own name. A host-served bot's sheet holds instructions **and** skills, so the title
-    /// stops claiming the documents are skills; an engine bot's sheet is still just its skills.
+    /// The sheet's own name and the bot it is for: `Skills · Nova`. A host-served bot's sheet used to
+    /// be titled *Instructions and Skills* because it carried both; it carries one list now, and the
+    /// title is what is inside.
     private var title: String {
-        if kind == .mcp { return Kind.mcp.title }
-        return servesInstructions ? "Instructions and Skills" : Kind.skills.title
+        "\(kind.title) · \(bot.displayName)"
     }
 
     private var skills: [ProfileSkill] { description?.skills ?? [] }
@@ -125,13 +122,6 @@ struct BotToolsSheet: View {
         kind == .skills ? skills.isEmpty : servers.isEmpty
     }
 
-    /// The rows the Instructions section draws: the persona, `soul` and `memory`, then anything else
-    /// the host reported. The three fixed names are listed even when the host has no file for one yet
-    /// — `memory` above all, since a pane that omits it reads as a bot that remembers nothing.
-    private var instructionRows: [HostInstructionDocument] {
-        instructions?.listing ?? []
-    }
-
     var body: some View {
         NavigationStack {
             Group {
@@ -139,7 +129,7 @@ struct BotToolsSheet: View {
                     ProgressView().controlSize(.large)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if servesInstructions {
-                    setupPane
+                    skillsPane
                 } else if servesHostMCP {
                     serversPane
                 } else if let failure, description == nil {
@@ -205,18 +195,12 @@ struct BotToolsSheet: View {
                     } label: {
                         Image(systemName: "arrow.clockwise")
                     }
-                    .accessibilityLabel("Refresh \(title)")
+                    .accessibilityLabel("Refresh \(kind.title)")
                     .duneFocusQuiet()
                 }
             }
         }
         .task { await load() }
-        // The editor is the shared one, unchanged: the phone lists the documents, and editing one is
-        // still the pane behind this sheet's tap.
-        .sheet(isPresented: $showInstructions) {
-            instructionsEditor
-                .duneSheetChrome()
-        }
         // Creating a skill is a write the host performs: the form collects three fields, and the route
         // answers the row it wrote or the sentence that refused it.
         .sheet(isPresented: $showNewSkill) {
@@ -264,35 +248,18 @@ struct BotToolsSheet: View {
     /// And a new MCP server, for the same reason: its servers are this host's record.
     private var canAddServer: Bool { servesHostMCP }
 
-    // MARK: A host-served bot: instructions, then skills
+    // MARK: A host-served bot: the skills its harness loads
 
-    /// Two sections, two routes. **Instructions** is what the bot reads (`/instructions`), **Skills**
-    /// is what its harness loads (`/skills`). The first is text the bot follows and is edited in the
-    /// shared editor; the second is a directory in the bot's own folder, and a switch renames one file
-    /// in it.
-    private var setupPane: some View {
+    /// One section, one route: **Skills** is what this bot's harness loads (`GET
+    /// /v1/bots/{bot}/skills`). It is a directory in the bot's own folder, and a switch renames one
+    /// file in it — the harness's own rule for what it reads, so nothing has to be taught to respect
+    /// a flag.
+    ///
+    /// The documents the bot reads are **not here**: the persona and `soul` are edited in its Soul
+    /// pane, `memory` and `user` in its Memory pane. A list of documents under a heading that says
+    /// *Skills* is what made this sheet read as the wrong answer.
+    private var skillsPane: some View {
         List {
-            Section {
-                if instructions == nil {
-                    // The two sections read two routes, and one failing must not blank the other:
-                    // this one says why it is empty, and the Skills section below is still read.
-                    Text("Couldn't read these instructions. \(instructionFailure ?? "The host did not answer.")")
-                        .font(TypeScale.font(TypeScale.sm))
-                        .foregroundStyle(Tokens.danger)
-                        .fixedSize(horizontal: false, vertical: true)
-                } else {
-                    ForEach(instructionRows) { document in
-                        instructionRow(document)
-                    }
-                }
-            } header: {
-                Text("Instructions")
-            } footer: {
-                Text("What \(bot.displayName) reads on its next turn: the persona, then the documents "
-                     + "behind it. Tap one to edit it — a save is read on the next message, not this one.")
-                    .font(TypeScale.font(TypeScale.sm))
-            }
-
             Section {
                 if hostSkills.isEmpty {
                     Text(skillsEmptySentence)
@@ -317,46 +284,6 @@ struct BotToolsSheet: View {
         }
         .listStyle(.insetGrouped)
         .refreshable { await load() }
-    }
-
-    /// One document: its name and its size. `present` is what separates "208 characters" from "not
-    /// written yet" — the same distinction the host's answer makes, so an empty document is never
-    /// printed as a document with no content worth reading.
-    private func instructionRow(_ document: HostInstructionDocument) -> some View {
-        Button {
-            showInstructions = true
-        } label: {
-            HStack(spacing: 10) {
-                Image(systemName: document.isPersona ? "person.text.rectangle" : "doc.text")
-                    .font(.system(size: 13))
-                    .foregroundStyle(Tokens.textMuted)
-                    .frame(width: 22)
-
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(document.isPersona ? "Persona" : document.label)
-                        .font(TypeScale.font(TypeScale.md))
-                        .foregroundStyle(Tokens.textPrimary)
-                        .lineLimit(1)
-                    Text(document.present
-                         ? "\(document.chars) characters"
-                         : "not written yet — this document is empty")
-                        .font(TypeScale.font(TypeScale.caption))
-                        .foregroundStyle(Tokens.textMuted)
-                        .monospacedDigit()
-                        .lineLimit(1)
-                }
-
-                Spacer(minLength: 8)
-
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(Tokens.textDim)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .duneFocusQuiet()
-        .accessibilityIdentifier("instructionRow-\(document.name)")
     }
 
     /// One skill: its name, the one line its `SKILL.md` says about itself when it says anything, and
@@ -561,46 +488,6 @@ struct BotToolsSheet: View {
             .accessibilityIdentifier("tools.writeFailure")
     }
 
-    /// The shared editor, in a sheet of its own: the phone's list is a table of contents, and editing
-    /// happens where it always has.
-    private var instructionsEditor: some View {
-        NavigationStack {
-            Group {
-                if let instructions {
-                    InstructionsEditor(persona: instructions.persona,
-                                       documents: instructions.documents,
-                                       isSaving: isSavingInstruction,
-                                       failure: instructionFailure) { name, text in
-                        Task { await saveInstruction(name: name, text: text) }
-                    }
-                } else {
-                    ProgressView().controlSize(.large)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-            }
-            .navigationTitle("Instructions")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Done") { showInstructions = false }
-                    .duneFocusQuiet()
-                }
-            }
-        }
-    }
-
-    private func saveInstruction(name: String?, text: String) async {
-        isSavingInstruction = true
-        instructionFailure = nil
-        do {
-            _ = try await model.saveInstruction(text, name: name, for: bot.id)
-            instructions = try await model.instructions(for: bot.id)
-        } catch {
-            instructionFailure = Self.sentence(error)
-        }
-        isSavingInstruction = false
-    }
-
     /// The host's own sentence for a refusal, or the transport's when there was no route answer.
     private static func sentence(_ error: Error) -> String {
         if let localized = error as? LocalizedError, let description = localized.errorDescription {
@@ -715,7 +602,7 @@ struct BotToolsSheet: View {
 
     private func load() async {
         if servesInstructions {
-            await loadSetup()
+            await loadHostSkills()
             return
         }
         if servesHostMCP {
@@ -749,19 +636,11 @@ struct BotToolsSheet: View {
         isLoading = false
     }
 
-    /// The two sections read two routes, and one failing must not blank the other: a host that cannot
-    /// answer `/skills` still has instructions worth reading, and a host with no instructions still
-    /// loads skills. Each section carries its own sentence.
-    private func loadSetup() async {
-        isLoading = instructions == nil
-        instructionFailure = nil
+    /// One route, one attempt. A host that cannot answer `/skills` says so under the heading; it does
+    /// not blank the sheet, whose toolbar and MCP pane still work.
+    private func loadHostSkills() async {
+        isLoading = hostSkills.isEmpty
         skillsFailure = nil
-        do {
-            instructions = try await model.instructions(for: bot.id)
-        } catch {
-            instructionFailure = Self.sentence(error)
-            instructions = nil
-        }
         do {
             hostSkills = try await model.skills(for: bot.id)
         } catch {

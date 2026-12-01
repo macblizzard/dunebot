@@ -46,8 +46,7 @@ struct BotSettingsDoor: View {
         .sheet(item: $soulBot) { bot in
             SoulEditorSheet(
                 botName: bot.displayName,
-                load: { try await model.soul(for: bot.id) },
-                save: { try await model.saveSoul($0, for: bot.id) })
+                fields: { await model.soulFields(for: bot.id) })
             .duneSheetChrome()
         }
     }

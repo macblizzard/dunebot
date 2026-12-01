@@ -171,17 +171,16 @@ buttons — a press opens (or signs in to) that host, and the one quiet **Forget
 the row.
 
 **The phone carries the same three** (Settings → Connection: *Connect a server*, *Manage Devices*,
-*Sign out*), and its Skills sheet is two sections instead of one: **Instructions** — the persona,
-`soul` and `memory` from `/v1/bots/{bot}/instructions`, one row each with its character count, with
-`memory` listed even before it has been written — and **Skills** — the folders the bot's harness
-loads, from `/v1/bots/{bot}/skills`, name and one line each.
+*Sign out*).
 
-**The Mac's sheet has the same two sections.** Bots → *Skills* is titled *Instructions and Skills*
-for a bot the host serves: **Instructions** first (persona, `soul`, `memory`, a filter cannot drop
-one of the three), then **Skills** from `/v1/bots/{bot}/skills`, with *"has no skills in its harness
-folder yet"* when the host lists none. A row in the first section opens the shared editor; a row in
-the second wears the switch that sets it aside, and **Add skill** beside the heading writes a new
-one — the same write the phone's ＋ performs.
+**One panel per kind of thing, in both apps.** *Skills* holds the folders the bot's harness loads
+(`GET /v1/bots/{bot}/skills`) and nothing else: name, the one line its `SKILL.md` says about itself,
+a switch that sets it aside, **Add skill**, the filter, the refresh and Done — titled `Skills · <bot>`.
+*Soul and persona* holds the bot's persona (`binding.json`, `PUT /v1/bots/{bot}/instructions`) and its
+`soul` document (`PUT /v1/bots/{bot}/instructions/soul`), one labelled field each, with a "not written
+yet" sentence where one is empty. *Memory* holds the `memory` and `user` documents
+(`/v1/bots/{bot}/instructions/memory` and `/user`). *MCP* holds the servers a session is given. No
+panel lists another panel's documents, and none calls a document a skill.
 
 ### Several hosts
 
@@ -304,17 +303,18 @@ any bot the host serves, and keep the engine's RPCs for a bot the engine holds:
 | Previous conversations | `GET /v1/bots/{bot}/conversation/archived` | A read-only list: name, message count, first/last said, when it was archived. There is no route that pages an archived conversation, so the row opens its **record** and says where the words are rather than drawing an empty chat. |
 | Compact | `POST /v1/bots/{bot}/conversation/compress` | `/compact`, the panel row, the drawer row, the palette command. Every row stays; the summary replaces the *context* the next turn is injected with, so the transcript does not change and the context gauge is cleared. |
 | Steer | `POST /v1/bots/{bot}/messages/{turn}/steer` | A second send while a turn is running offers **Send as correction**. `202` means the turn queued it and wrote the row — the app re-reads and the correction appears at the point it was sent. `501 steer_unsupported` is the host's sentence, shown as-is, with the text back in the composer. |
-| Instructions | `GET`+`PUT` `/v1/bots/{bot}/instructions` | The Skills sheet's **Instructions** section, for a bot the host serves: the persona (`binding.json`'s own field, so a save is read on the next turn) and each named document. No toggles — there is no index to turn an entry off in; a document is text the bot follows. |
-| Skills | `GET`+`POST` `/v1/bots/{bot}/skills`, `PATCH` `/v1/bots/{bot}/skills/{name}` | The same sheet's **Skills** section: one row per folder in the bot's own `harness/.claude/skills`, with the line its `SKILL.md` says about itself. A switch sets one aside without deleting it (`SKILL.md` → `SKILL.md.disabled`, the harness's own rule), and **Add skill** writes a new one. |
+| Instructions | `GET`+`PUT` `/v1/bots/{bot}/instructions` | The **Soul and persona** pane, for a bot the host serves: the persona (`binding.json`'s own field, so a save is read on the next turn) as one field and the `soul` document as the other. No toggles — there is no index to turn an entry off in; a document is text the bot follows. The `memory` and `user` documents of the same route are the **Memory** pane's. |
+| Skills | `GET`+`POST` `/v1/bots/{bot}/skills`, `PATCH` `/v1/bots/{bot}/skills/{name}` | The **Skills** sheet, and the only thing on it: one row per folder in the bot's own `harness/.claude/skills`, with the line its `SKILL.md` says about itself. A switch sets one aside without deleting it (`SKILL.md` → `SKILL.md.disabled`, the harness's own rule), and **Add skill** writes a new one. |
 | MCP servers | `GET`+`POST` `/v1/bots/{bot}/mcp-servers`, `PATCH`+`DELETE` `/v1/bots/{bot}/mcp-servers/{name}` | The **MCP** sheet: the servers the bot's next session is given, a switch for each, **Add server**, and a delete. `env`/`header` values go in and never come back — see *Adding a skill and an MCP server* below. |
 
-**Soul = persona, memory = the `memory` document.** The two editors a bot's settings opens use
-exactly the routes above, for a bot the host serves — the same two the Skills/Instructions panel
-reads: **soul** is the bot's persona (`GET`/`PUT` `/v1/bots/{bot}/instructions`, `binding.json`'s own
-field, so a save is what the next turn reads) and **memory** is the `memory` instruction document
-(`GET`/`PUT` `/v1/bots/{bot}/instructions/memory`, with `user` beside it), which the route replays into
-every turn's context. Both are `HostRoute` capabilities (`botSoul`, `botMemory`), so a host with no
-engine never reaches `profiles.configure`, and a refusal reaches the sheet verbatim.
+**Persona is the binding, soul is a document, memory is two documents.** The Soul and persona pane
+writes two stores, and says which route each field uses: the **persona** is
+`GET`/`PUT` `/v1/bots/{bot}/instructions` with no name (`binding.json`'s own field, so a save is what
+the next turn reads), and the **soul** is `GET`/`PUT` `/v1/bots/{bot}/instructions/soul`
+(`bots/{bot}/harness/instructions/soul.md`). **Memory** is the `memory` instruction document
+(`/v1/bots/{bot}/instructions/memory`, with `user` beside it), which the route replays into every
+turn's context. Both are `HostRoute` capabilities (`botSoul`, `botMemory`), so a host with no engine
+never reaches `profiles.configure`, and a refusal reaches the sheet verbatim.
 
 **Steering is the one verb the app does not decide for the host.** ACP has no steering notification,
 so whether a driver queues a second `session/prompt` is a property of the CLI rather than of the
@@ -409,10 +409,10 @@ The drawer's **Skills**, **MCP** and **Library** rows each open a sheet, and on 
 is answered by that host rather than by an engine. They are three different resources, so they read as
 three different sheets:
 
-- **Skills** — two sections, two routes. *Instructions* is what the bot reads on its next turn
-  (`GET|PUT /v1/bots/<bot>/instructions`: the persona, then the named documents). *Skills* is what its
-  harness loads (`GET /v1/bots/<bot>/skills`): one directory per skill under
-  `bots/<bot>/harness/.claude/skills`, with the line its `SKILL.md` says about itself.
+- **Skills** — one list, one route: what the bot's harness loads (`GET /v1/bots/<bot>/skills`), one
+  directory per skill under `bots/<bot>/harness/.claude/skills`, with the line its `SKILL.md` says
+  about itself. The documents the bot reads (`GET|PUT /v1/bots/<bot>/instructions`) are **not** on
+  this sheet: the persona and `soul` are the Soul pane's, `memory` and `user` the Memory pane's.
   - **A switch per skill.** Off does not delete anything: the host renames the marker inside the
     skill's own folder — `SKILL.md` → `SKILL.md.disabled` — which is the harness's own rule for what it
     loads, so a skill that is off is not loaded on the next turn and its text is still there to switch

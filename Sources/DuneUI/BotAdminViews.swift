@@ -361,40 +361,57 @@ public struct ManageBotsSheet: View {
     }
 }
 
-// MARK: - SOUL.md
+// MARK: - Soul and persona
 
-/// The bot's soul — its `SOUL.md`, which on a Dunebot host *is* the persona — loaded from the host
-/// and written back to it.
+/// The bot's soul and its persona — the two documents a host keeps about *who this bot is* — read
+/// from the host as the pane opens and written back to it, one field each.
 ///
-/// `save` answers with the text the host now holds, not with nothing: the sheet draws the host's
-/// copy of what was just written (it may have been trimmed or capped) and stays open, so "saved"
-/// is something the reader can see rather than something they have to reopen the sheet to check. A
-/// refusal is the host's own sentence, shown unchanged — a `422` on a name, a `409` on a symlink.
+/// It used to be one box titled `SOUL.md`, wired to `model.soul`, and on a Dunebot host that box was
+/// the **persona** (`binding.json`'s own field) while the host's actual `soul` document
+/// (`bots/{bot}/harness/instructions/soul.md`) had no editor anywhere in either app. So the pane now
+/// takes `SoulField`s — one per document, built by `AppModel.soulFields(for:)`, each carrying its own
+/// title, its own sentence about what it is, the route its save goes to, and the sentence it shows
+/// while it holds nothing. The persona is one of them, as its own labelled section, because this is
+/// where it lives now: the Skills sheet lists skills and nothing else. Any *other* document the bot
+/// reads — one written into its `instructions/` folder by hand — is a field here too, so nothing the
+/// old Skills sheet could open has lost its door.
 ///
-/// A turn that is already running keeps the soul it started with; the next one reads this text.
-/// The footnote says that instead of letting the owner wonder.
+/// `save` answers with the text the host now holds, not with nothing: the pane draws the host's copy
+/// of what was just written (it may have been trimmed or capped), so "saved" is something the reader
+/// can see rather than something to reopen the pane to check. A refusal is the host's own sentence,
+/// shown unchanged — a `422` on a name, a `409` on a symlink.
+///
+/// A turn that is already running keeps the text it started with; the next one reads this.
 public struct SoulEditorSheet: View {
     private let botName: String
-    private let load: () async throws -> String
-    private let save: (String) async throws -> String
+    /// The pane's documents, read when it opens: the persona and the soul, then any other document
+    /// the bot reads. A closure, not an array, because the list is the host's answer and one of its
+    /// reads — the named documents — can only be made once the sheet is on screen.
+    private let fields: () async throws -> [SoulField]
 
     @Environment(\.dismiss) private var dismiss
-    @State private var text = ""
-    @State private var original = ""
+    /// What the host listed, drawn once it has arrived.
+    @State private var listing: [SoulField] = []
+    @State private var drafts: [String: String] = [:]
+    @State private var originals: [String: String] = [:]
     @State private var loading = true
     @State private var saving = false
     @State private var failure: String?
     @State private var saved = false
 
-    public init(botName: String,
-                load: @escaping () async throws -> String,
-                save: @escaping (String) async throws -> String) {
+    /// The editor's height: six to eight lines at the body size. **Fixed**, not a minimum, for the
+    /// reason `DefaultSoulPane` records: a `TextEditor` given a minimum grows to fill whatever it is
+    /// handed, and two of those in one sheet would leave Save off the bottom of the pane.
+    private static let editorHeight: CGFloat = 132
+
+    public init(botName: String, fields: @escaping () async throws -> [SoulField]) {
         self.botName = botName
-        self.load = load
-        self.save = save
+        self.fields = fields
     }
 
-    private var dirty: Bool { text != original }
+    private var dirty: Bool {
+        listing.contains { drafts[$0.id] != originals[$0.id] }
+    }
 
     public var body: some View {
         NavigationStack {
@@ -402,14 +419,17 @@ public struct SoulEditorSheet: View {
                 if loading {
                     ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    TextEditor(text: $text)
-                        .font(.system(size: TypeScale.sm, design: .monospaced))
-                        .scrollContentBackground(.hidden)
-                        .padding(12)
-                        .background(Tokens.canvas)
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 20) {
+                            ForEach(listing) { field in
+                                section(field)
+                            }
+                        }
+                        .padding(16)
+                    }
                     Text(saved
                          ? "Saved — this is the text \(botName) reads on its next turn."
-                         : "A turn already running keeps the soul it started with; the next turn reads this.")
+                         : "A turn already running keeps the text it started with; the next turn reads this.")
                         .font(TypeScale.font(TypeScale.micro))
                         .foregroundStyle(Tokens.textDim)
                         .padding(.horizontal, 14)
@@ -421,11 +441,12 @@ public struct SoulEditorSheet: View {
                     Text(failure)
                         .font(TypeScale.font(TypeScale.caption))
                         .foregroundStyle(Tokens.danger)
+                        .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 14)
                         .padding(.bottom, 8)
                 }
             }
-            .navigationTitle("SOUL.md · \(botName)")
+            .navigationTitle("Soul · \(botName)")
             .sheetSizing(minWidth: 560, minHeight: 520)
             .inlineSheetTitle()
             .toolbar {
@@ -449,34 +470,96 @@ public struct SoulEditorSheet: View {
         }
     }
 
+    /// One document: its name, what it is, its text — and, while it holds nothing, the sentence that
+    /// names the document instead of leaving a blank box that reads as "nothing to see".
+    private func section(_ field: SoulField) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(field.title)
+                .font(TypeScale.font(TypeScale.md, weight: .semibold))
+                .foregroundStyle(Tokens.textPrimary)
+                .accessibilityIdentifier("soul.title.\(field.id)")
+
+            Text(field.caption)
+                .font(TypeScale.font(TypeScale.caption))
+                .foregroundStyle(Tokens.textMuted)
+                .fixedSize(horizontal: false, vertical: true)
+
+            TextEditor(text: draft(for: field))
+                .font(.system(size: TypeScale.sm, design: .monospaced))
+                .scrollContentBackground(.hidden)
+                .frame(height: Self.editorHeight)
+                .padding(8)
+                .background(RoundedRectangle(cornerRadius: Tokens.radiusCard, style: .continuous)
+                    .fill(Tokens.surface))
+                .overlay(RoundedRectangle(cornerRadius: Tokens.radiusCard, style: .continuous)
+                    .stroke(Tokens.border, lineWidth: 1))
+                .overlay(alignment: .topLeading) {
+                    if (drafts[field.id] ?? "").isEmpty {
+                        Text(field.empty)
+                            .font(TypeScale.font(TypeScale.caption))
+                            .foregroundStyle(Tokens.textDim)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 14)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .accessibilityIdentifier("soul.editor.\(field.id)")
+        }
+    }
+
+    private func draft(for field: SoulField) -> Binding<String> {
+        Binding(get: { drafts[field.id] ?? "" }, set: { drafts[field.id] = $0 })
+    }
+
     /// The host's text, read as the sheet opens: not a copy the settings list was already holding,
-    /// which can be a roster read old.
+    /// which can be a roster read old. One field failing does not blank the other — each carries its
+    /// own attempt, and the one that failed says so under the editors.
     private func readFresh() async {
         do {
-            let loaded = try await load()
-            text = loaded
-            original = loaded
-            failure = nil
+            listing = try await fields()
         } catch {
-            // The host's sentence, not a paraphrase: an engine-free host refusing this names the
-            // route it would not take, and that is the thing worth reading.
+            // The host's own sentence: a pane that cannot list the documents says so rather than
+            // drawing two empty boxes that would read as empty documents.
             failure = error.localizedDescription
+            loading = false
+            return
+        }
+        for field in listing {
+            do {
+                let loaded = try await field.load()
+                drafts[field.id] = loaded
+                originals[field.id] = loaded
+            } catch {
+                // The host's sentence, not a paraphrase: a host refusing this names the route it
+                // would not take, and that is the thing worth reading.
+                originals[field.id] = drafts[field.id]
+                failure = error.localizedDescription
+            }
         }
         loading = false
     }
 
+    /// Save every field whose text differs from the host's, persona first. The first refusal stops
+    /// the rest — a host that would not take the persona has not taken the soul either — and leaves
+    /// each field's own text in the editor, so nothing typed is thrown away.
     private func commit() async {
         saving = true
         failure = nil
-        do {
-            // What the host stored, which is what the next turn reads — the editor draws that, not
-            // the local string that produced it.
-            let stored = try await save(text)
-            text = stored
-            original = stored
-            saved = true
-        } catch {
-            failure = error.localizedDescription
+        for field in listing where drafts[field.id] != originals[field.id] {
+            do {
+                // What the host stored, which is what the next turn reads — the editor draws that,
+                // not the local string that produced it.
+                let stored = try await field.save(drafts[field.id] ?? "")
+                drafts[field.id] = stored
+                originals[field.id] = stored
+                saved = true
+            } catch {
+                failure = error.localizedDescription
+                saving = false
+                return
+            }
         }
         saving = false
     }
