@@ -1421,6 +1421,64 @@ public struct HostInstructions: Sendable, Equatable {
 
     /// Every document the panel lists, persona first: one row per editable thing.
     public var all: [HostInstructionDocument] { [persona] + documents }
+
+    /// The names a bot's pane always lists, in the order it lists them.
+    ///
+    /// `persona` is `binding.json`'s own field; `soul` and `memory` are the two named documents a
+    /// host-served bot reads before anything else. `memory` in particular is **the bot's memory** —
+    /// `AppModel.memory(for:)` reads this same route for it (`AppModel.memoryName`) — so a pane that
+    /// drops it, because the host has no file for it *yet*, says a bot remembers nothing. It is
+    /// listed, empty, and the row says so.
+    public static let requiredNames: [String] = ["persona", "soul", "memory"]
+
+    /// The rows a pane draws: the three above, then anything else the host reported, by name.
+    ///
+    /// A required name the host did not mention becomes an `unwritten` row rather than nothing: the
+    /// host only lists documents that have a file, and "no file yet" is a fact about the document,
+    /// not a reason to leave it out of the list of what the bot reads.
+    public var listing: [HostInstructionDocument] {
+        var remaining: [String: HostInstructionDocument] = [:]
+        for document in documents where !Self.requiredNames.contains(document.name) {
+            remaining[document.name] = document
+        }
+        var rows: [HostInstructionDocument] = []
+        for name in Self.requiredNames {
+            if name == persona.name {
+                rows.append(persona)
+            } else if let document = documents.first(where: { $0.name == name }) {
+                rows.append(document)
+            } else {
+                rows.append(Self.unwritten(name))
+            }
+        }
+        rows.append(contentsOf: remaining.values.sorted { $0.name < $1.name })
+        return rows
+    }
+
+    /// A document the host has not written yet: present in the list, absent on disk. `chars` is the
+    /// zero that is true of it, and `present` is what the row prints instead of a count.
+    static func unwritten(_ name: String) -> HostInstructionDocument {
+        HostInstructionDocument(name: name, label: name, text: "",
+                                chars: 0, bytes: 0, limit: 0,
+                                present: false, modifiedAt: nil, error: nil)
+    }
+}
+
+/// One skill a bot's harness loads, as `GET /v1/bots/{bot}/skills` reports it.
+///
+/// The route reads the bot's own `.claude/skills/<name>/SKILL.md`; `description` is that file's
+/// frontmatter `description:` or its first prose line. It is **empty** when the file says nothing
+/// about itself — a client prints the name alone rather than inventing a sentence.
+public struct HostSkill: Sendable, Equatable, Identifiable {
+    public let name: String
+    public let description: String
+
+    public var id: String { name }
+
+    public init(name: String, description: String = "") {
+        self.name = name
+        self.description = description
+    }
 }
 
 extension BotEventsClient {
@@ -1765,6 +1823,11 @@ extension BotEventsClient {
         try url(bot: bot, base: base, tail: ["instructions", name])
     }
 
+    /// `GET /v1/bots/{bot}/skills` — the skills this bot's own harness home holds.
+    public static func skillsURL(bot: String, base: URL) throws -> URL {
+        try url(bot: bot, base: base, tail: ["skills"])
+    }
+
     /// `POST /v1/bots/{bot}/conversation/reset` — start a fresh conversation.
     ///
     /// The old conversation is *archived*, not deleted: its rows stay on the host under its own id,
@@ -1889,6 +1952,25 @@ extension BotEventsClient {
         }
         let documents = (object["documents"] as? [[String: Any]] ?? []).compactMap(Self.instructionRow)
         return HostInstructions(persona: persona, documents: documents)
+    }
+
+    /// `GET /v1/bots/{bot}/skills` — the skills this bot's harness loads, each with the one line its
+    /// `SKILL.md` says about itself.
+    ///
+    /// A projection, not an index: nothing here is toggled, and a skill that is absent is simply not
+    /// in the answer. `description` is empty when the file says nothing, and the pane prints the name
+    /// alone rather than a sentence this client made up.
+    public func getSkills(bot: String) async throws -> [HostSkill] {
+        let name = try Self.botName(bot)
+        let endpoint = try await endpoint()
+        let object = try await answer(.get, url: try Self.skillsURL(bot: name, base: endpoint.baseURL),
+                                      via: endpoint)
+        let rows = object["skills"] as? [Any] ?? []
+        return rows.compactMap { row -> HostSkill? in
+            if let fields = row as? [String: Any] { return Self.skillRow(fields) }
+            if let name = row as? String { return Self.skillRow(name) }
+            return nil
+        }
     }
 
     /// `GET /v1/bots/{bot}/instructions/{name}` — one document, or the persona (`name: "persona"`).
@@ -2029,6 +2111,22 @@ extension BotEventsClient {
 
     static func integer(_ value: Any?) -> Int {
         (value as? NSNumber)?.intValue ?? 0
+    }
+
+    /// One row of `GET /v1/bots/{bot}/skills`: a name, and the line its file says about itself.
+    ///
+    /// Names-only is a shape an older host could answer with (`["arxiv", "spotify"]`), so a bare
+    /// string decodes to a row with no description rather than being dropped: the name is still
+    /// true, and the pane prints it alone.
+    static func skillRow(_ row: [String: Any]) -> HostSkill? {
+        guard let name = row["name"] as? String, !name.isEmpty else { return nil }
+        return HostSkill(name: name, description: ((row["description"] as? String) ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    static func skillRow(_ name: String) -> HostSkill? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : HostSkill(name: trimmed)
     }
 
     // MARK: The host's harness logins

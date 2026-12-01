@@ -42,6 +42,21 @@ from the repository's history and the published release pages.
   list's `Export…` / `Import…` / `Prompt for another platform…`. Labels only: every button still
   opens what it opened. Menu items keep theirs, because that ellipsis is the platform's and those
   really do open a panel.
+- **The phone's Connection pane: the same three actions as the Mac's.** It still listed five —
+  Disconnect, Sign in again…, Sign out, Sign out this phone and Connect a new server — with a footer
+  about disconnecting the socket, because it was left behind when the Mac's pane was cut down. It is
+  now **Connect a server**, **Manage Devices** (the device list, one push down) and **Sign out** (the
+  pairing ends, as on the Mac); the host card, its state and its latency stay, and the footer
+  describes only those three. The per-host sign-out that keeps a row is in **Saved hosts**, signing in
+  is the connect page, and the banner's Retry is the reconnect.
+- **The phone's Skills sheet: two honest sections.** One heading called a bot's instruction documents
+  "skills", listed `Persona` and `soul`, and omitted `memory` entirely — the host names a document
+  only once it has a file. The sheet is now **Instructions** (persona, `soul` and `memory` from
+  `GET /v1/bots/{bot}/instructions`, one row each with its character count, `memory` listed even
+  before it is written) and **Skills** (the folders in the bot's own `harness/.claude/skills`, from
+  the new `GET /v1/bots/{bot}/skills`, name and the line its `SKILL.md` says about itself, with an
+  empty state when there are none). Its title is *Instructions and Skills*, and tapping a document
+  still opens the shared editor.
 
 ## [0.1.712] — 2026-11-30
 

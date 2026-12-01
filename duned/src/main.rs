@@ -23,6 +23,7 @@ mod bot_avatar;
 mod bot_docs;
 mod bot_message;
 mod bot_sessions;
+mod bot_skills;
 mod bots_index;
 mod browser;
 mod bridge_routes;
@@ -689,6 +690,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/v1/bots/{profile}/instructions/{name}",
             get(instructions::get_one).put(instructions::put_one),
         )
+        // The skills this bot's harness actually loads — `bots/{bot}/harness/.claude/skills/*`.
+        // A read-only projection: skills are files, and the pane that lists them is not an editor.
+        // See bot_skills.rs.
+        .route("/v1/bots/{profile}/skills", get(bot_skills::list))
         .route(
             "/v1/bots/{profile}/session",
             // The shared pointer two paired devices agree on. An unknown bot answers 200/null,

@@ -674,8 +674,12 @@ final class AppEnvironment: ObservableObject {
     }
 
     /// Drop the socket but keep the pairing: the refresh token stays on this phone, so
-    /// `reconnect()` can bring the same host back without another QR code. Settings offers
-    /// this next to *Sign in again*, which is the action that replaces the credentials.
+    /// `reconnect()` can bring the same host back without another QR code.
+    ///
+    /// No settings row calls this any more (2026-12-01): the phone's Connection pane carries the same
+    /// three actions as the Mac's, and Disconnect is none of them — the wire redials by itself and the
+    /// banner's Retry is the reconnect. It is kept because "stop trying, keep the credential" is still
+    /// a state the app can be asked to be in, and `reconnect()` is its way back.
     func disconnect() async {
         isDisconnectedByUser = true
         iconGeneration += 1

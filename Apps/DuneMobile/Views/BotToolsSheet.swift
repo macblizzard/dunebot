@@ -3,12 +3,20 @@ import DuneKit
 import DuneAppKit
 import DuneUI
 
-/// What a bot may reach for: its skills, and its MCP servers.
+/// What a bot has: the instructions it reads, the skills it can reach for, and its MCP servers.
 ///
-/// One sheet for both because the question is the same — *what does this bot have* — and the answer
-/// differs only in what a row is called. A toggle is not cosmetic: it rewrites the bot's own config on
-/// the host, so a switch here survives a relaunch, applies to the next turn, and applies to this bot
-/// alone. The sheet says that much rather than leaving it to be discovered.
+/// The Skills sheet answered three questions under one heading. On an engine host it was a list of
+/// skills with a switch each; on a host-served bot it was the persona and its documents — under a
+/// title that said *Skills*, with `memory` missing whenever the bot had not written one yet, and with
+/// nothing at all about the skills its harness was loading (reported with a screenshot, 2026-12-01).
+/// Two headings now, because they are two different things: **Instructions** is the text the bot
+/// reads on its next turn, **Skills** is the directories its harness loads. The title names both, so
+/// a list of documents cannot read as a list of skills again.
+///
+/// A toggle is not cosmetic: on an engine host it rewrites the bot's own config, so a switch here
+/// survives a relaunch, applies to the next turn, and applies to this bot alone. A host-served bot's
+/// skills have no switch — they are files in its own folder, listed by the host's skills route, and
+/// turning one off is not a thing that route can do.
 struct BotToolsSheet: View {
     enum Kind {
         case skills
@@ -54,11 +62,23 @@ struct BotToolsSheet: View {
     @State private var instructions: HostInstructions?
     @State private var instructionFailure: String?
     @State private var isSavingInstruction = false
+    /// The skills the bot's own harness home holds (`GET /v1/bots/{bot}/skills`), and why the section
+    /// could not read them when that is the answer.
+    @State private var hostSkills: [HostSkill] = []
+    @State private var skillsFailure: String?
+    @State private var showInstructions = false
 
     /// Whether the Skills pane is the host's instructions editor — the table's answer
     /// (`HostRoute.skillsManage`), not a second guess about the host.
     private var servesInstructions: Bool {
         kind == .skills && model.usesHostInstructions(bot.id)
+    }
+
+    /// The sheet's own name. A host-served bot's sheet holds instructions **and** skills, so the title
+    /// stops claiming the documents are skills; an engine bot's sheet is still just its skills.
+    private var title: String {
+        if kind == .mcp { return Kind.mcp.title }
+        return servesInstructions ? "Instructions and Skills" : Kind.skills.title
     }
 
     private var skills: [ProfileSkill] { description?.skills ?? [] }
@@ -78,12 +98,21 @@ struct BotToolsSheet: View {
         kind == .skills ? skills.isEmpty : servers.isEmpty
     }
 
+    /// The rows the Instructions section draws: the persona, `soul` and `memory`, then anything else
+    /// the host reported. The three fixed names are listed even when the host has no file for one yet
+    /// — `memory` above all, since a pane that omits it reads as a bot that remembers nothing.
+    private var instructionRows: [HostInstructionDocument] {
+        instructions?.listing ?? []
+    }
+
     var body: some View {
         NavigationStack {
             Group {
                 if isLoading {
                     ProgressView().controlSize(.large)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if servesInstructions {
+                    setupPane
                 } else if let failure, description == nil {
                     ContentUnavailableView {
                         Label("Couldn't read this bot's \(kind.title.lowercased())", systemImage: kind.symbol)
@@ -93,8 +122,6 @@ struct BotToolsSheet: View {
                         Button("Try again") { Task { await load() } }
                         .duneFocusQuiet()
                     }
-                } else if servesInstructions {
-                    instructionsPane
                 } else if isEmpty {
                     ContentUnavailableView {
                         Label("Nothing installed", systemImage: kind.symbol)
@@ -105,7 +132,7 @@ struct BotToolsSheet: View {
                     list
                 }
             }
-            .navigationTitle(kind.title)
+            .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -118,63 +145,176 @@ struct BotToolsSheet: View {
                     } label: {
                         Image(systemName: "arrow.clockwise")
                     }
-                    .accessibilityLabel("Refresh \(kind.title)")
+                    .accessibilityLabel("Refresh \(title)")
                     .duneFocusQuiet()
                 }
             }
         }
         .task { await load() }
+        // The editor is the shared one, unchanged: the phone lists the documents, and editing one is
+        // still the pane behind this sheet's tap.
+        .sheet(isPresented: $showInstructions) {
+            instructionsEditor
+                .duneSheetChrome()
+        }
         // A long list owns the sheet's own drag gesture; this strip does not (see `duneSwipeToDismiss`).
         .duneSwipeToDismiss()
     }
 
-    /// The host's instructions: the persona and the named documents, read and written through
-    /// `/v1/bots/{bot}/instructions`. No toggles — there is no index to turn an entry off in here;
-    /// a document is text the bot follows, and the way to change that is to edit it.
-    @ViewBuilder
-    private var instructionsPane: some View {
-        if let instructions {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("\(bot.displayName)'s persona and the documents behind it. What you save is "
-                         + "what the bot reads on its next turn.")
-                        .font(TypeScale.font(TypeScale.sm))
-                        .foregroundStyle(Tokens.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
+    // MARK: A host-served bot: instructions, then skills
 
+    /// Two sections, two routes. **Instructions** is what the bot reads (`/instructions`), **Skills**
+    /// is what its harness loads (`/skills`). Neither is a toggle: a document is text the bot follows,
+    /// a skill is a directory in its own folder, and this sheet edits the first and lists the second.
+    private var setupPane: some View {
+        List {
+            Section {
+                if instructions == nil {
+                    // The two sections read two routes, and one failing must not blank the other:
+                    // this one says why it is empty, and the Skills section below is still read.
+                    Text("Couldn't read these instructions. \(instructionFailure ?? "The host did not answer.")")
+                        .font(TypeScale.font(TypeScale.sm))
+                        .foregroundStyle(Tokens.danger)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    ForEach(instructionRows) { document in
+                        instructionRow(document)
+                    }
+                }
+            } header: {
+                Text("Instructions")
+            } footer: {
+                Text("What \(bot.displayName) reads on its next turn: the persona, then the documents "
+                     + "behind it. Tap one to edit it — a save is read on the next message, not this one.")
+                    .font(TypeScale.font(TypeScale.sm))
+            }
+
+            Section {
+                if hostSkills.isEmpty {
+                    Text(skillsEmptySentence)
+                        .font(TypeScale.font(TypeScale.sm))
+                        .foregroundStyle(skillsFailure == nil ? Tokens.textSecondary : Tokens.danger)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    ForEach(hostSkills) { skill in
+                        skillRow(skill)
+                    }
+                }
+            } header: {
+                Text("Skills")
+            } footer: {
+                Text(skillsFooter)
+                    .font(TypeScale.font(TypeScale.sm))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .listStyle(.insetGrouped)
+        .refreshable { await load() }
+    }
+
+    /// One document: its name and its size. `present` is what separates "208 characters" from "not
+    /// written yet" — the same distinction the host's answer makes, so an empty document is never
+    /// printed as a document with no content worth reading.
+    private func instructionRow(_ document: HostInstructionDocument) -> some View {
+        Button {
+            showInstructions = true
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: document.isPersona ? "person.text.rectangle" : "doc.text")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Tokens.textMuted)
+                    .frame(width: 22)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(document.isPersona ? "Persona" : document.label)
+                        .font(TypeScale.font(TypeScale.md))
+                        .foregroundStyle(Tokens.textPrimary)
+                        .lineLimit(1)
+                    Text(document.present
+                         ? "\(document.chars) characters"
+                         : "not written yet — this document is empty")
+                        .font(TypeScale.font(TypeScale.caption))
+                        .foregroundStyle(Tokens.textMuted)
+                        .monospacedDigit()
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 8)
+
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Tokens.textDim)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .duneFocusQuiet()
+        .accessibilityIdentifier("instructionRow-\(document.name)")
+    }
+
+    /// One skill: its name, and the one line its `SKILL.md` says about itself when it says anything.
+    /// A skill with no description is printed as its name alone — a sentence this sheet made up would
+    /// be indistinguishable from the file's own.
+    private func skillRow(_ skill: HostSkill) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(skill.name)
+                .font(TypeScale.font(TypeScale.md, weight: .medium))
+                .foregroundStyle(Tokens.textPrimary)
+            if !skill.description.isEmpty {
+                Text(skill.description)
+                    .font(TypeScale.font(TypeScale.sm))
+                    .foregroundStyle(Tokens.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.vertical, 1)
+        .accessibilityIdentifier("skillRow-\(skill.name)")
+    }
+
+    /// What the Skills section says with no rows. Two different nothings, said differently: the host
+    /// listed none, or the host could not answer at all.
+    private var skillsEmptySentence: String {
+        if let skillsFailure {
+            return "Couldn't read this bot's skills. \(skillsFailure)"
+        }
+        return "\(bot.displayName) has no skills in its harness folder yet."
+    }
+
+    private var skillsFooter: String {
+        guard !hostSkills.isEmpty else {
+            return "Skills are the folders this bot's harness loads from its own home on the host."
+        }
+        return hostSkills.count == 1
+            ? "1 skill this bot's harness loads."
+            : "\(hostSkills.count) skills this bot's harness loads."
+    }
+
+    /// The shared editor, in a sheet of its own: the phone's list is a table of contents, and editing
+    /// happens where it always has.
+    private var instructionsEditor: some View {
+        NavigationStack {
+            Group {
+                if let instructions {
                     InstructionsEditor(persona: instructions.persona,
                                        documents: instructions.documents,
                                        isSaving: isSavingInstruction,
                                        failure: instructionFailure) { name, text in
                         Task { await saveInstruction(name: name, text: text) }
                     }
+                } else {
+                    ProgressView().controlSize(.large)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .padding(16)
             }
-        } else if isLoading {
-            ProgressView().controlSize(.large)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            ContentUnavailableView {
-                Label("Couldn't read these instructions", systemImage: kind.symbol)
-            } description: {
-                Text(instructionFailure ?? "The host did not answer.")
-            } actions: {
-                Button("Try again") { Task { await loadInstructions() } }
+            .navigationTitle("Instructions")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") { showInstructions = false }
                     .duneFocusQuiet()
+                }
             }
         }
-    }
-
-    private func loadInstructions() async {
-        isLoading = instructions == nil
-        instructionFailure = nil
-        do {
-            instructions = try await model.instructions(for: bot.id)
-        } catch {
-            instructionFailure = Self.sentence(error)
-        }
-        isLoading = false
     }
 
     private func saveInstruction(name: String?, text: String) async {
@@ -196,6 +336,8 @@ struct BotToolsSheet: View {
         }
         return error.localizedDescription
     }
+
+    // MARK: An engine bot: one list, one switch per row
 
     private var list: some View {
         List {
@@ -301,7 +443,7 @@ struct BotToolsSheet: View {
 
     private func load() async {
         if servesInstructions {
-            await loadInstructions()
+            await loadSetup()
             return
         }
         isLoading = description == nil
@@ -327,6 +469,28 @@ struct BotToolsSheet: View {
             description = described
         } catch {
             failure = error.localizedDescription
+        }
+        isLoading = false
+    }
+
+    /// The two sections read two routes, and one failing must not blank the other: a host that cannot
+    /// answer `/skills` still has instructions worth reading, and a host with no instructions still
+    /// loads skills. Each section carries its own sentence.
+    private func loadSetup() async {
+        isLoading = instructions == nil
+        instructionFailure = nil
+        skillsFailure = nil
+        do {
+            instructions = try await model.instructions(for: bot.id)
+        } catch {
+            instructionFailure = Self.sentence(error)
+            instructions = nil
+        }
+        do {
+            hostSkills = try await model.skills(for: bot.id)
+        } catch {
+            hostSkills = []
+            skillsFailure = Self.sentence(error)
         }
         isLoading = false
     }

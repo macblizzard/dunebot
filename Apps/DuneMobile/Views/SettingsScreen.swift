@@ -319,7 +319,7 @@ struct SettingsScreen: View {
                  ? "The session is revoked on the host (best effort) and forgotten on this phone. Sign in again with your username and password to come back."
                  : "The saved device credential is deleted from this phone. The device stays in the host's list until you revoke it there.")
         }
-        // **Connect a new server**, and the SIGN IN on a signed-out row: the same connect page,
+        // **Connect a server**, and the SIGN IN on a saved-host row: the same connect page,
         // presented from here so it is never a sheet behind this one.
         .sheet(isPresented: $showAddHost) {
             OnboardingScreen(flow: .anotherHost)
@@ -423,8 +423,17 @@ struct SettingsScreen: View {
 
     // MARK: Connection
 
-    /// Host, state, latency — the three facts that explain whether a message will get
-    /// through — then the two ways to change that: drop the socket, or pair this phone again.
+    /// Host, state, latency — the three facts that explain whether a message will get through — then
+    /// the same **three** actions the Mac's Connection pane carries: connect a server, manage the
+    /// host's devices, sign out.
+    ///
+    /// It used to be five: Disconnect, Sign in again…, Sign out, Sign out this phone and Connect a new
+    /// server, because this pane was left behind when the Mac's was cut down (reported with a
+    /// screenshot, 2026-12-01). Disconnect went because the wire redials by itself; Sign in again went
+    /// because signing in **is** what Connect a server does for a host that is saved and signed out;
+    /// and the second Sign out was the same verb twice — the one left is the one that ends this
+    /// phone's pairing, which is what the Mac's Sign out does. Signing a saved host out while keeping
+    /// its row is still in **Saved hosts**, one row down, and the banner's Retry is the reconnect.
     @ViewBuilder
     private var connectionSection: some View {
         Section {
@@ -446,75 +455,47 @@ struct SettingsScreen: View {
                 } label: {
                     Text("Latency").font(TypeScale.font(TypeScale.md))
                 }
-
-                Button {
-                    Haptics.impact()
-                    Task { await app.disconnect() }
-                } label: {
-                    Label("Disconnect", systemImage: "bolt.horizontal.circle")
-                        .font(TypeScale.font(TypeScale.md))
-                        .foregroundStyle(model.connection.isLive ? Tokens.accentText : Tokens.textDim)
-                }
-                .disabled(!model.connection.isLive)
-                .duneFocusQuiet()
-
-                Button {
-                    app.isSignInPresented = true
-                } label: {
-                    Label("Sign in again…", systemImage: "person.crop.circle")
-                        .font(TypeScale.font(TypeScale.md))
-                        .foregroundStyle(Tokens.accentText)
-                }
-                .duneFocusQuiet()
-
-                // Keeps the host in the saved list, forgets its credential: coming back is a
-                // password rather than an address typed from memory.
-                Button {
-                    if let row = app.savedRows.first(where: { $0.origin == host.baseURL.absoluteString }) {
-                        Task { await app.signOutSavedHost(row) }
-                    }
-                } label: {
-                    Label("Sign out", systemImage: "rectangle.portrait.and.arrow.right")
-                        .font(TypeScale.font(TypeScale.md))
-                        .foregroundStyle(Tokens.accentText)
-                }
-                .duneFocusQuiet()
-
-                Button(role: .destructive) {
-                    showUnpairConfirm = true
-                } label: {
-                    Label("Sign out this phone", systemImage: "iphone.slash")
-                        .font(TypeScale.font(TypeScale.md))
-                }
-                .duneFocusQuiet()
-            } else {
-                Button {
-                    app.isSignInPresented = true
-                } label: {
-                    Label("Sign in to a host", systemImage: "person.crop.circle")
-                        .font(TypeScale.font(TypeScale.md))
-                        .foregroundStyle(Tokens.accentText)
-                }
-                .duneFocusQuiet()
             }
 
-            // The connect page on its own, adding a host beside the first. The host is installed
-            // already, so step one is not repeated.
+            // The connect page on its own, adding a host beside the first — or signing one back in:
+            // the host is installed already, so step one is not repeated.
             Button {
                 app.connectPrefill = nil
                 showAddHost = true
             } label: {
-                Label("Connect a new server", systemImage: "plus.rectangle.on.rectangle")
+                Label("Connect a server", systemImage: "plus.rectangle.on.rectangle")
                     .font(TypeScale.font(TypeScale.md))
                     .foregroundStyle(Tokens.accentText)
             }
             .duneFocusQuiet()
+
+            // `DevicesScreen` one push down, which is this platform's version of the Mac's
+            // paired-devices window.
+            NavigationLink {
+                DevicesScreen()
+            } label: {
+                Label("Manage Devices", systemImage: "laptopcomputer.and.iphone")
+                    .font(TypeScale.font(TypeScale.md))
+                    .foregroundStyle(app.isPaired ? Tokens.accentText : Tokens.textDim)
+            }
+            .disabled(!app.isPaired)
+            .duneFocusQuiet()
+
+            if app.isPaired {
+                Button(role: .destructive) {
+                    showUnpairConfirm = true
+                } label: {
+                    Label("Sign out", systemImage: "iphone.slash")
+                        .font(TypeScale.font(TypeScale.md))
+                }
+                .duneFocusQuiet()
+            }
         } header: {
             sectionHeader("Connection")
         } footer: {
             Text(app.isPaired
-                 ? "Disconnecting closes the socket but keeps you signed in — Retry in the banner reconnects. Sign in again only when the host revoked this phone or moved."
-                 : "Not signed in. Use the host's address, a username and a password — the account `duned user add` created.")
+                 ? "Connect a server takes an address and an account, or the password for a host already in the list that is signed out. Manage Devices lists the devices the host still trusts, so one can be revoked. Signing out ends this phone's pairing and forgets the credential here."
+                 : "Connect a server takes the host's address, an account and a password — the account `duned user add` created. Manage Devices and Sign out appear once this phone is signed in.")
                 .font(TypeScale.font(TypeScale.label))
         }
     }
