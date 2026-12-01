@@ -662,12 +662,54 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_create_answer_is_the_row_the_list_shows_and_the_size_it_wrote() {
+        let dir = scratch("bot-skills-create-answer");
+        let st = state_on(&dir);
+        binding_for(&st.home, "aria", r#"{"harness":"claude-code"}"#);
+        let (status, answer) = create(
+            State(Arc::clone(&st)),
+            auth(),
+            Path("aria".to_string()),
+            Json(SkillCreate {
+                name: "release-notes".to_string(),
+                description: Some("Write the notes for a release.".to_string()),
+                body: Some("Read the commits.".to_string()),
+            }),
+        )
+        .await
+        .expect("the create answers");
+        assert_eq!(status, StatusCode::CREATED);
+        // The four things an app reads: the bot, the row, the path (relative to the bot's home) and
+        // the size — the same row `GET /skills` answers, so a sheet can insert it without a re-read.
+        assert_eq!(answer.0["bot"], "aria");
+        let row = &answer.0["skill"];
+        assert_eq!(row["name"], "release-notes");
+        assert_eq!(row["description"], "Write the notes for a release.");
+        assert_eq!(row["enabled"], true);
+        let path = answer.0["path"].as_str().unwrap();
+        assert_eq!(path, ".claude/skills/release-notes/SKILL.md");
+        assert!(!path.starts_with('/'), "the answer named an absolute host path: {path}");
+        let on_disk = std::fs::read_to_string(
+            skills_dir(&st.home, "aria").join("release-notes").join(SKILL_FILE),
+        )
+        .unwrap();
+        assert_eq!(answer.0["bytes"].as_u64(), Some(on_disk.len() as u64));
+
+        // And the list's first row is the same row, character for character.
+        let listed = list(State(Arc::clone(&st)), auth(), Path("aria".to_string()))
+            .await
+            .expect("the list answers");
+        assert_eq!(listed.0["skills"][0], *row);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
     async fn a_created_skill_is_private_to_its_owner() {
         use std::os::unix::fs::PermissionsExt;
         let dir = scratch("bot-skills-create-perms");
         let st = state_on(&dir);
         binding_for(&st.home, "aria", r#"{"harness":"claude-code"}"#);
-        create(
+        let _ = create(
             State(Arc::clone(&st)),
             auth(),
             Path("aria".to_string()),

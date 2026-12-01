@@ -307,7 +307,7 @@ class TheDocsSayBothSectionsAndThreeActions(unittest.TestCase):
         self.assertIn("`memory` listed even before it has been written", APPS_DOC)
 
     def test_the_skills_route_is_in_the_table(self) -> None:
-        self.assertIn("| Skills | `GET` /v1/bots/{bot}/skills |", APPS_DOC)
+        self.assertIn("| Skills | `GET`+`POST` `/v1/bots/{bot}/skills`", APPS_DOC)
 
 
 if __name__ == "__main__":

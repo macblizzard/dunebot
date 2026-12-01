@@ -1618,12 +1618,16 @@ pub(crate) fn test_hub() -> &'static TurnHub {
     hub()
 }
 
-/// Test seam: clear every running turn. A test that cancelled or timed out a turn must leave the
-/// hub clean for the next one.
+/// Test seam: release **one** bot's slot — the one this test took.
+///
+/// There is deliberately no "clear every slot" seam any more: the hub is **process-global** and the
+/// tests run in parallel, so a global clear frees a turn another test is holding. That is how a
+/// reset test came to see `409 turn_running` from a slot none of its own tests had taken, and how a
+/// steer test could lose its claim halfway through.
 #[cfg(test)]
-pub(crate) fn reset_for_tests() {
+pub(crate) fn release_for_tests(bot: &str) {
     if let Ok(mut running) = hub().running.lock() {
-        running.clear();
+        running.remove(bot);
     }
 }
 

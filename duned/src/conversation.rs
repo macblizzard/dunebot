@@ -715,19 +715,23 @@ mod tests {
     async fn a_reset_under_a_running_turn_is_refused() {
         let dir = scratch("conversation-running");
         let st = state_on(&dir);
-        binding_for(&st.home, "aria");
-        seed(&st, "aria", 1);
-        let held = crate::harness_turn::claim_steerable_for_tests("aria", "turn-held");
+        // A bot of this test's own. The turn hub is process-global and the suite runs in parallel,
+        // so holding the slot for `aria` refused the *other* reset test's conversation instead of
+        // this test's — a flake with a 409 nobody could reproduce on its own.
+        let bot = "held-aria";
+        binding_for(&st.home, bot);
+        seed(&st, bot, 1);
+        let held = crate::harness_turn::claim_steerable_for_tests(bot, "turn-held");
         assert!(held.is_some(), "the slot was free");
 
-        let refused_reset = reset(State(Arc::clone(&st)), auth(), Path("aria".to_string()))
+        let refused_reset = reset(State(Arc::clone(&st)), auth(), Path(bot.to_string()))
             .await
             .unwrap_err();
         assert_eq!(refused_reset.0, StatusCode::CONFLICT);
         assert_eq!(refused_reset.1 .0["error"], "turn_running");
         // Nothing moved while the turn owns the conversation.
-        assert_eq!(st.store.harness_total("aria"), 2);
-        crate::harness_turn::reset_for_tests();
+        assert_eq!(st.store.harness_total(bot), 2);
+        crate::harness_turn::release_for_tests(bot);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

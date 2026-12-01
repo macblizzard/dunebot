@@ -340,6 +340,25 @@ new verbs add is *authority over other bots*, not reach outside the host.
   (`deploy/duned.service`). A write into a profile — a restored SOUL.md, a bot's skill — lands in
   the engine's profiles as that same UID, which is why the two must share one.
 
+## A bot's MCP servers: `env` and `header` values are write-only
+
+MCP servers a bot is given can carry credentials: `env` for a `stdio` entry, `headers` for an
+`http` one. They go in with the request and are **written where they are needed and answered
+never** — `POST /v1/bots/{bot}/mcp-servers` (`duned/src/bot_mcp.rs`) accepts them, the bot's own
+`mcp-servers.json` holds them, and every response carries the key **names** (`env_keys`,
+`header_keys`) and no value: the create, the list, the switch, the delete, and every refusal, which
+names the key and the rule instead of what was typed into it. There is no field on either app a value
+could be decoded into, so a sheet can say *"1 key set: TOKEN"* and cannot print the token.
+
+The values live in `bots/{bot}/harness/mcp-servers.json` (`0600`, atomic write, beside the binding)
+and are reproduced in exactly one place: the ACP `session/new` entry handed to the bot's own child
+process, which is the process that has to hold them. That is deliberate — a credential an MCP server
+is never given is not a credential — and it is the reason the file is 0600 and the answer is not.
+A value is refused rather than truncated when it is too long (> 8 KiB), when its key is not a name
+this host can hand a child (`TOKEN`, not `not a key`), and when a header value spans more than one
+line. Secrets in a bot's store are not this document's only boundary, but they are the one this route
+touches, so the rule is stated here: **in, never out.**
+
 ## Bot computer (shared desktop)
 
 One headless desktop serves every bot on the host, on purpose: one Xvnc, one Chromium user-data-dir,

@@ -87,6 +87,7 @@ struct BotToolsSheet: View {
     /// not about a list.
     @State private var writeFailure: String?
     @State private var showNewSkill = false
+    @State private var showNewServer = false
 
     /// Whether the Skills pane is the host's instructions editor — the table's answer
     /// (`HostRoute.skillsManage`), not a second guess about the host.
@@ -170,12 +171,27 @@ struct BotToolsSheet: View {
                     HStack(spacing: 14) {
                         if canAddSkill {
                             Button {
+                                writeFailure = nil
                                 showNewSkill = true
                             } label: {
                                 Image(systemName: "plus")
                             }
                             .accessibilityLabel("Add skill")
                             .accessibilityIdentifier("skills.add")
+                            .duneFocusQuiet()
+                        }
+                        // The same ＋ for the MCP pane: a host-served bot's servers are this host's
+                        // record, and adding one is a write it performs. Two different resources,
+                        // two different forms — the sheet the ＋ opens is chosen by `kind`.
+                        if canAddServer {
+                            Button {
+                                writeFailure = nil
+                                showNewServer = true
+                            } label: {
+                                Image(systemName: "plus")
+                            }
+                            .accessibilityLabel("Add MCP server")
+                            .accessibilityIdentifier("mcp.add")
                             .duneFocusQuiet()
                         }
                         Button("Done") { dismiss() }
@@ -205,12 +221,35 @@ struct BotToolsSheet: View {
         // answers the row it wrote or the sentence that refused it.
         .sheet(isPresented: $showNewSkill) {
             NewSkillSheet(botName: bot.displayName) { name, summary, prose in
-                let made = try await model.addSkill(name: name, description: summary,
-                                                    body: prose, for: bot.id)
-                // Re-read rather than insert the row returned: the list is the host's, and a
-                // locally-built row could show a description the file does not have.
-                await load()
-                return made
+                do {
+                    let made = try await model.addSkill(name: name, description: summary,
+                                                       body: prose, for: bot.id)
+                    // Re-read rather than insert the row returned: the list is the host's, and a
+                    // locally-built row could show a description the file does not have.
+                    await load()
+                    return made
+                } catch {
+                    // The host's sentence, under the list it belongs to as well as in the form: a
+                    // refusal must survive the sheet being dismissed.
+                    writeFailure = Self.sentence(error)
+                    throw error
+                }
+            }
+            .duneSheetChrome()
+        }
+        // Adding an MCP server is the same kind of write, from the same shared client call. The form
+        // sends `env`/header values once; the host never answers them, so the row that lands holds
+        // their key names and no value to redraw.
+        .sheet(isPresented: $showNewServer) {
+            NewMCPServerSheet(botName: bot.displayName) { draft in
+                do {
+                    let made = try await model.addMCPServer(draft, for: bot.id)
+                    await loadServers()
+                    return made
+                } catch {
+                    writeFailure = Self.sentence(error)
+                    throw error
+                }
             }
             .duneSheetChrome()
         }
@@ -221,6 +260,9 @@ struct BotToolsSheet: View {
     /// A host-served bot can be given a new skill: its skills are files this host writes, and the
     /// route is the one that decides whether a name is one it will take.
     private var canAddSkill: Bool { servesInstructions }
+
+    /// And a new MCP server, for the same reason: its servers are this host's record.
+    private var canAddServer: Bool { servesHostMCP }
 
     // MARK: A host-served bot: instructions, then skills
 
@@ -406,6 +448,17 @@ struct BotToolsSheet: View {
                 } else {
                     ForEach(hostServers) { server in
                         serverRow(server)
+                            // Deleting is not switching off: it removes the entry from the bot's
+                            // record, so it is a swipe with a word on it, not a switch beside one.
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                Button(role: .destructive) {
+                                    Task { await removeServer(server) }
+                                } label: {
+                                    Label("Delete", systemImage: "trash")
+                                }
+                                .accessibilityIdentifier("mcpDelete-\(server.name)")
+                                .duneFocusQuiet()
+                            }
                     }
                 }
                 if let writeFailure {
@@ -436,6 +489,14 @@ struct BotToolsSheet: View {
                     .font(TypeScale.font(TypeScale.sm))
                     .foregroundStyle(Tokens.textSecondary)
                     .lineLimit(2)
+                // The keys, never the values: the host holds them, and a row that printed one would
+                // be a second copy of a credential on a phone.
+                if let secrets = server.secretSummary {
+                    Text(secrets)
+                        .font(TypeScale.font(TypeScale.caption))
+                        .foregroundStyle(Tokens.textMuted)
+                        .lineLimit(1)
+                }
             }
         }
         .disabled(busyServer != nil)
@@ -469,6 +530,20 @@ struct BotToolsSheet: View {
             if let index = hostServers.firstIndex(where: { $0.name == server.name }) {
                 hostServers[index] = updated
             }
+        } catch {
+            writeFailure = Self.sentence(error)
+        }
+        busyServer = nil
+    }
+
+    /// `DELETE` — the entry leaves the bot's record, so the row leaves the list. The list is re-read
+    /// rather than filtered locally: the host's answer is the count that is true.
+    private func removeServer(_ server: HostMCPServer) async {
+        busyServer = server.name
+        writeFailure = nil
+        do {
+            try await model.deleteMCPServer(server.name, for: bot.id)
+            await loadServers()
         } catch {
             writeFailure = Self.sentence(error)
         }
@@ -806,6 +881,189 @@ private struct NewSkillSheet: View {
         do {
             _ = try await create(name.trimmingCharacters(in: .whitespacesAndNewlines), summary, prose)
             // The list is re-read by the caller; closing is all this sheet has left to do.
+            dismiss()
+        } catch {
+            if let localized = error as? LocalizedError, let description = localized.errorDescription {
+                failure = description
+            } else {
+                failure = error.localizedDescription
+            }
+        }
+        isSaving = false
+    }
+}
+
+/// The Add MCP server form: a transport, the fields that transport needs, and optional key/value
+/// rows for its credentials.
+///
+/// The body is not assembled here. It is `MCPServerDraft.payload` (DuneKit), the same value the Mac's
+/// form sends, so the two apps cannot add two slightly different entries. The picker decides which
+/// fields exist: `stdio` takes a command and its arguments, `http` takes a URL, and only the chosen
+/// one is drawn — a field that is not on screen cannot be sent by accident.
+///
+/// `env` and `headers` are **write-only**. Their values travel in the request and are never answered:
+/// the host keeps them in a 0600 file and reports their key names, so after a save this form has
+/// nothing to redraw them from, and nothing here tries. The row that lands says "1 key set: TOKEN".
+private struct NewMCPServerSheet: View {
+    let botName: String
+    let create: (MCPServerDraft) async throws -> HostMCPServer
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft = MCPServerDraft()
+    @State private var failure: String?
+    @State private var isSaving = false
+
+    private var canSave: Bool { draft.isReady && !isSaving }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("github", text: $draft.name)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .accessibilityIdentifier("newServer.name")
+                } header: {
+                    Text("Name")
+                } footer: {
+                    Text("Lowercase letters, digits and single hyphens, starting and ending with a "
+                         + "letter or digit. It is the name \(botName) calls this server by.")
+                        .font(TypeScale.font(TypeScale.sm))
+                }
+
+                Section {
+                    // A segmented picker: two transports, and the form under it follows the choice.
+                    Picker("Transport", selection: $draft.transport) {
+                        ForEach(MCPServerDraft.Transport.allCases, id: \.self) { transport in
+                            Text(transport.rawValue).tag(transport)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .accessibilityIdentifier("newServer.transport")
+                    .duneFocusQuiet()
+                } header: {
+                    Text("Transport")
+                } footer: {
+                    Text(draft.transport.label)
+                        .font(TypeScale.font(TypeScale.sm))
+                }
+
+                if draft.transport == .stdio {
+                    Section {
+                        TextField("npx", text: $draft.command)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .accessibilityIdentifier("newServer.command")
+                        TextField("The command's arguments, one per line",
+                                  text: $draft.args, axis: .vertical)
+                            .lineLimit(2...6)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .accessibilityIdentifier("newServer.args")
+                    } header: {
+                        Text("Command")
+                    } footer: {
+                        Text("The program this host runs to start the server, and what it is given — "
+                             + "for example `npx` with `-y` and `server-github`.")
+                            .font(TypeScale.font(TypeScale.sm))
+                    }
+                    variables("Environment", rows: $draft.env, keyHint: "TOKEN",
+                              footer: "Passed to the command as its environment. The value is sent "
+                                  + "once and never read back — the host keeps it and shows the key only.")
+                } else {
+                    Section {
+                        TextField("https://mcp.example.com/mcp", text: $draft.url)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .keyboardType(.URL)
+                            .accessibilityIdentifier("newServer.url")
+                    } header: {
+                        Text("URL")
+                    } footer: {
+                        Text("The address this host calls. It starts with `http://` or `https://`.")
+                            .font(TypeScale.font(TypeScale.sm))
+                    }
+                    variables("Headers", rows: $draft.headers, keyHint: "Authorization",
+                              footer: "Sent with every request. The value is sent once and never "
+                                  + "read back — the host keeps it and shows the key only.")
+                }
+
+                if let failure {
+                    Section {
+                        Label(failure, systemImage: "exclamationmark.triangle")
+                            .font(TypeScale.font(TypeScale.sm))
+                            .foregroundStyle(Tokens.danger)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("newServer.failure")
+                    }
+                }
+            }
+            .navigationTitle("Add MCP server")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                        .duneFocusQuiet()
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    HStack(spacing: 14) {
+                        if isSaving {
+                            ProgressView().controlSize(.small)
+                        }
+                        Button("Add") { Task { await save() } }
+                            .disabled(!canSave)
+                            .accessibilityIdentifier("newServer.add")
+                            .duneFocusQuiet()
+                    }
+                }
+            }
+        }
+        .duneSwipeToDismiss()
+    }
+
+    /// One block of key/value rows, with a delete per row and a button to add one. The rows are
+    /// `MCPServerDraft.Variable`, so what the form edits is exactly what the payload is built from.
+    @ViewBuilder
+    private func variables(_ title: String, rows: Binding<[MCPServerDraft.Variable]>,
+                           keyHint: String, footer: String) -> some View {
+        Section {
+            ForEach(rows) { $row in
+                HStack(spacing: 8) {
+                    TextField(keyHint, text: $row.key)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .font(TypeScale.mono(TypeScale.sm))
+                    Divider().frame(height: 18)
+                    // A `SecureField`: a credential typed into a phone should not be readable over a
+                    // shoulder. It is never filled back in — the host does not send values.
+                    SecureField("value", text: $row.value)
+                        .font(TypeScale.mono(TypeScale.sm))
+                }
+            }
+            .onDelete { offsets in
+                rows.wrappedValue.remove(atOffsets: offsets)
+            }
+            Button {
+                rows.wrappedValue.append(MCPServerDraft.Variable())
+            } label: {
+                Label("Add key", systemImage: "plus.circle")
+            }
+            .duneFocusQuiet()
+        } header: {
+            Text("\(title) (optional)")
+        } footer: {
+            Text(footer)
+                .font(TypeScale.font(TypeScale.sm))
+        }
+    }
+
+    private func save() async {
+        isSaving = true
+        failure = nil
+        do {
+            _ = try await create(draft)
+            // The caller re-reads the list; closing is all this sheet has left to do. Nothing is
+            // kept: the values are not in the answer, so there is nothing to restore.
             dismiss()
         } catch {
             if let localized = error as? LocalizedError, let description = localized.errorDescription {

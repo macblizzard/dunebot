@@ -1490,8 +1490,9 @@ public struct HostSkill: Sendable, Equatable, Identifiable {
 
 /// One MCP server a bot's next session is given, as `GET /v1/bots/{bot}/mcp-servers` reports it.
 ///
-/// No headers and no environment: those carry credentials, and a list never needs them — the host
-/// keeps them and puts them in the session, not in an answer to a phone.
+/// No headers and no environment **values**: those carry credentials, and a list never needs them —
+/// the host keeps them, puts them in the session, and answers only the **key names** (`envKeys`,
+/// `headerKeys`) so a row can say "TOKEN is set" without the sheet holding the token.
 public struct HostMCPServer: Sendable, Equatable, Identifiable {
     public let name: String
     /// `http` (or `sse`) or `stdio`, as the host records it.
@@ -1501,16 +1502,23 @@ public struct HostMCPServer: Sendable, Equatable, Identifiable {
     /// The program a `stdio` server runs, when it has one.
     public let command: String?
     public let enabled: Bool
+    /// The `env`/`headers` keys the host is holding for this server — never their values. Empty when
+    /// the entry has none, and empty for an older host that did not report keys at all.
+    public let envKeys: [String]
+    public let headerKeys: [String]
 
     public var id: String { name }
 
     public init(name: String, transport: String = "stdio", url: String? = nil,
-                command: String? = nil, enabled: Bool = true) {
+                command: String? = nil, enabled: Bool = true,
+                envKeys: [String] = [], headerKeys: [String] = []) {
         self.name = name
         self.transport = transport
         self.url = url
         self.command = command
         self.enabled = enabled
+        self.envKeys = envKeys
+        self.headerKeys = headerKeys
     }
 
     /// What the row prints under the name: the address, or the program, or just the transport.
@@ -1518,6 +1526,162 @@ public struct HostMCPServer: Sendable, Equatable, Identifiable {
         if let url, !url.isEmpty { return url }
         if let command, !command.isEmpty { return command }
         return transport
+    }
+
+    /// The keys this server is given credentials under, said as a count. A row that held a value
+    /// would be a second copy of a secret; a row that says "1 key set" is the whole truth a sheet
+    /// needs and can print.
+    public var secretSummary: String? {
+        let keys = envKeys + headerKeys
+        guard !keys.isEmpty else { return nil }
+        let names = keys.joined(separator: ", ")
+        return keys.count == 1 ? "1 key set: \(names)" : "\(keys.count) keys set: \(names)"
+    }
+}
+
+/// One MCP server being added, as a sheet fills it in.
+///
+/// The body of `POST /v1/bots/{bot}/mcp-servers` is built **here**, once, so the Mac's form and the
+/// phone's form cannot send two slightly different entries: the transport picks the fields, a blank
+/// key/value row is not an entry, and the one field the transport needs is required.
+///
+/// The values typed into `env`/`headers` go into the request and are never read back — the host does
+/// not answer them, so there is nothing for a draft to restore after a save.
+public struct MCPServerDraft: Sendable, Equatable {
+    public enum Transport: String, CaseIterable, Sendable {
+        case stdio
+        case http
+
+        /// The picker's own words: what this transport *is*, not its identifier twice.
+        public var label: String {
+            switch self {
+            case .stdio: return "stdio — a command this host runs"
+            case .http: return "http — a URL this host calls"
+            }
+        }
+    }
+
+    /// One `env`/`headers` row. Blank rows are dropped from the payload rather than sent as an empty
+    /// key, which the host would refuse with a sentence about a row nobody meant to write.
+    public struct Variable: Identifiable, Sendable, Equatable {
+        public let id: UUID
+        public var key: String
+        public var value: String
+
+        public init(id: UUID = UUID(), key: String = "", value: String = "") {
+            self.id = id
+            self.key = key
+            self.value = value
+        }
+    }
+
+    public var name: String
+    public var transport: Transport
+    /// `stdio`: the program to run.
+    public var command: String
+    /// `stdio`: the arguments, one per line (spaces work too, for a short list).
+    public var args: String
+    /// `http`: the address.
+    public var url: String
+    public var env: [Variable]
+    public var headers: [Variable]
+
+    public init(name: String = "", transport: Transport = .stdio, command: String = "",
+                args: String = "", url: String = "",
+                env: [Variable] = [Variable()], headers: [Variable] = [Variable()]) {
+        self.name = name
+        self.transport = transport
+        self.command = command
+        self.args = args
+        self.url = url
+        self.env = env
+        self.headers = headers
+    }
+
+    /// The arguments as the array the route takes. Newlines and spaces both separate: a form has one
+    /// text field, and an argument with a space in it is not one this sheet can express.
+    public var argumentList: [String] {
+        args.split(whereSeparator: { $0 == "\n" || $0 == "\r" || $0 == "\t" || $0 == " " })
+            .map(String.init)
+    }
+
+    /// Whether the Add button may be pressed: a name, and the one field the transport needs. Every
+    /// other rule — the name's shape, uniqueness, the URL's scheme — is the host's, and it answers
+    /// with a sentence the form prints verbatim.
+    public var isReady: Bool {
+        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+        switch transport {
+        case .stdio:
+            return !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .http:
+            return !url.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+    }
+
+    /// The request body. Only the keys the chosen transport has, so a stdio entry cannot arrive
+    /// carrying a url and an http entry cannot arrive carrying a command.
+    public var payload: [String: Any] {
+        var body: [String: Any] = [
+            "name": name.trimmingCharacters(in: .whitespacesAndNewlines),
+            "transport": transport.rawValue,
+        ]
+        switch transport {
+        case .stdio:
+            body["command"] = command.trimmingCharacters(in: .whitespacesAndNewlines)
+            let list = argumentList
+            if !list.isEmpty { body["args"] = list }
+            let filled = Self.filled(env)
+            if !filled.isEmpty { body["env"] = filled }
+        case .http:
+            body["url"] = url.trimmingCharacters(in: .whitespacesAndNewlines)
+            let filled = Self.filled(headers)
+            if !filled.isEmpty { body["headers"] = filled }
+        }
+        return body
+    }
+
+    /// Rows that name a key. A row with a value but no key is not an entry — the host refuses an
+    /// empty key, and an empty row is what an untouched form has.
+    private static func filled(_ rows: [Variable]) -> [String: String] {
+        var map: [String: String] = [:]
+        for row in rows {
+            let key = row.key.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !key.isEmpty else { continue }
+            map[key] = row.value
+        }
+        return map
+    }
+}
+
+/// What a skill's name may be, in the words the host uses when it refuses one.
+///
+/// The route is the authority (`duned/src/bot_skills.rs`, `valid_skill_name`); this is the same rule
+/// stated once for a form that checks **as you type**, so a sheet can grey out its Add button and say
+/// why before a round trip. A disagreement is still impossible to act on: whatever the host answers
+/// is printed verbatim, so the file on disk is always the one that decides.
+public struct SkillNameRule {
+    private init() {}
+
+    public static let maxChars = 64
+
+    public static func isValid(_ name: String) -> Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= maxChars else { return false }
+        guard !trimmed.hasPrefix("-"), !trimmed.hasSuffix("-"), !trimmed.contains("--") else {
+            return false
+        }
+        return trimmed.allSatisfy { $0.isASCII && ($0.isLowercase || $0.isNumber || $0 == "-") }
+    }
+
+    /// The sentence a form prints while the name is still wrong — the host's own words, so the hint
+    /// and the refusal cannot read as two different rules.
+    public static func refusal(_ name: String) -> String? {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return "a skill needs a name" }
+        if trimmed.count > maxChars { return "a skill's name is at most \(maxChars) characters" }
+        if isValid(trimmed) { return nil }
+        return "`\(trimmed)` is not a skill name: use lowercase letters, digits and hyphens, "
+            + "starting and ending with a letter or digit (for example `release-notes`)"
     }
 }
 
@@ -2106,6 +2270,40 @@ extension BotEventsClient {
         return server
     }
 
+    /// `POST /v1/bots/{bot}/mcp-servers` — add a server to what this bot's next session is given.
+    ///
+    /// The body is `draft.payload`, built once in the shared layer so both apps send the same entry.
+    /// `env`/`headers` values go in and never come back: the answer is the row the list draws, which
+    /// carries the key names only. A refusal — a duplicate, a name the host will not take, a shape
+    /// that is not one transport — is the host's own sentence, printed verbatim by the form.
+    @discardableResult
+    public func createMCPServer(bot: String, draft: MCPServerDraft) async throws -> HostMCPServer {
+        let name = try Self.botName(bot)
+        let endpoint = try await endpoint()
+        let object = try await answer(.post,
+                                      url: try Self.mcpServersURL(bot: name, base: endpoint.baseURL),
+                                      body: draft.payload,
+                                      via: endpoint)
+        guard let server = (object["server"] as? [String: Any]).flatMap(Self.mcpServerRow) else {
+            throw BotEventsError.malformedResponse
+        }
+        return server
+    }
+
+    /// `DELETE /v1/bots/{bot}/mcp-servers/{name}` — remove a server from this bot's record.
+    ///
+    /// The switch is what "off" means; this is for an entry that should not be there at all. There is
+    /// nothing to decode: the host answers `{bot, deleted, count}`, and a `404` for a name it does not
+    /// hold arrives as the route's sentence.
+    public func deleteMCPServer(bot: String, name: String) async throws {
+        let botName = try Self.botName(bot)
+        let endpoint = try await endpoint()
+        _ = try await answer(.delete,
+                             url: try Self.mcpServerURL(bot: botName, name: name,
+                                                        base: endpoint.baseURL),
+                             via: endpoint)
+    }
+
     /// `GET /v1/bots/{bot}/instructions/{name}` — one document, or the persona (`name: "persona"`).
     public func getInstructions(bot: String, name: String) async throws -> HostInstructionDocument {
         let botName = try Self.botName(bot)
@@ -2268,6 +2466,9 @@ extension BotEventsClient {
     /// One row of `GET /v1/bots/{bot}/mcp-servers`. A name is the only field a caller cannot do
     /// without; the transport falls back to `stdio`, which is what the host assumes of an entry that
     /// does not say, and `url`/`command` stay nil rather than being invented as empty strings.
+    ///
+    /// `env_keys`/`header_keys` are key **names** — there is no field here a value could arrive in,
+    /// which is the client-side half of the host's write-only rule.
     static func mcpServerRow(_ row: [String: Any]) -> HostMCPServer? {
         guard let name = row["name"] as? String, !name.isEmpty else { return nil }
         let url = (row["url"] as? String).flatMap { $0.isEmpty ? nil : $0 }
@@ -2276,7 +2477,9 @@ extension BotEventsClient {
                              transport: (row["transport"] as? String) ?? "stdio",
                              url: url,
                              command: command,
-                             enabled: (row["enabled"] as? NSNumber)?.boolValue ?? true)
+                             enabled: (row["enabled"] as? NSNumber)?.boolValue ?? true,
+                             envKeys: (row["env_keys"] as? [String]) ?? [],
+                             headerKeys: (row["header_keys"] as? [String]) ?? [])
     }
 
     // MARK: The host's harness logins
