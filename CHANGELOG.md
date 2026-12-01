@@ -30,7 +30,8 @@ from the repository's history and the published release pages.
   `cron.manage`, and a Dunebot host has no scheduler: it answered `502 engine unreachable: IO error:
   Connection refused…` and the sheet showed that verbatim. The routes now answer `503 engine_only`
   with one sentence naming `cron.manage`, and the sheet draws that sentence as its content — no
-  banner, no retry, no ＋. The feature-matrix row stays `engineOnly`.
+  banner, no retry, no ＋. The feature-matrix row stayed `engineOnly` at the time; the host now runs
+  routines itself, which the entry above records.
 - **The bot's computer runs on the host, and a host with no engine has one.** Opening **Shared
   computer** on a harness-only host answered `the host refused the screen (502): engine unreachable:
   IO error: Connection refused (os error 111)` and the pane sat on *asking the host about the screen…*:
