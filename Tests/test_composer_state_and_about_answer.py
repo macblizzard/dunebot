@@ -126,7 +126,7 @@ class ThePillAlwaysNamesAModel(unittest.TestCase):
 
     def test_the_pill_is_drawn_and_is_a_button_in_every_state(self) -> None:
         body = between(PILL, "public var body: some View {", "private func modelName")
-        self.assertIn("?? SessionLine.unnamedPill", code(body),
+        self.assertIn("?? Self.unnamedPill", code(body),
                       "a host that names nothing still gets the door, with a plain word on it")
         self.assertIn("Button(action: onOpen)", body)
         # The old shape: `if let name { Button … }` — the pill disappeared with the name.
