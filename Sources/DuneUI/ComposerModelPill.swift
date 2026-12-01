@@ -134,7 +134,7 @@ public struct ComposerModelPill: View, Equatable {
         // Never absent: `provider`/`model` resolve to the roster's pin, the catalogue's default or
         // the driver's name on the app side (`AppModel.loadModelLabel`), and a host that answered
         // none of the three still gets the door with a plain word on it.
-        let name = SessionLine.model(provider: provider, model: model) ?? SessionLine.unnamedPill
+        let name = SessionLine.model(provider: provider, model: model) ?? Self.unnamedPill
 
         Button(action: onOpen) {
             HStack(spacing: 5) {
