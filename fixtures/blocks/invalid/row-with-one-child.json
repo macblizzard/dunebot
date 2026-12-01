@@ -1,0 +1,15 @@
+{
+  "kind": "blocks",
+  "blocks": [
+    {
+      "type": "row",
+      "children": [
+        {
+          "type": "stat",
+          "label": "Spent",
+          "value": 1
+        }
+      ]
+    }
+  ]
+}

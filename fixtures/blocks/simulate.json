@@ -1,0 +1,47 @@
+{
+  "kind": "blocks",
+  "blocks": [
+    {
+      "type": "simulate",
+      "title": "SIP vs lump sum",
+      "t": {
+        "name": "y",
+        "to": 30,
+        "step": 1,
+        "unit": "years",
+        "speed": 1
+      },
+      "inputs": [
+        {
+          "name": "r",
+          "label": "Rate %",
+          "min": 6,
+          "max": 14,
+          "step": 0.5,
+          "value": 10
+        }
+      ],
+      "values": {
+        "P": 100000
+      },
+      "view": {
+        "kind": "dots",
+        "per": 10000,
+        "start": 0,
+        "piles": [
+          {
+            "name": "Simple",
+            "formula": "P*(1+r/100*y)"
+          },
+          {
+            "name": "Compound",
+            "formula": "P*(1+r/100)^y",
+            "adds": "compounding"
+          }
+        ]
+      },
+      "unit": "₹",
+      "source": "calculation"
+    }
+  ]
+}

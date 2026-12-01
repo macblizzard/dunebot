@@ -1335,9 +1335,14 @@ mod providers_page {
         // A password field, and no script: the CSP allows neither inline script nor an attribute.
         assert!(body.contains(r#"type="password" name="key""#), "{body}");
         assert!(body.contains(r#"action="/app/providers""#), "{body}");
-        // The page's one script is the shell's own external asset (the CSP is `script-src 'self'`);
+        // The page's scripts are the shell's own external assets (the CSP is `script-src 'self'`);
         // nothing is inline and nothing is an attribute handler.
-        assert_eq!(body.matches("<script").count(), body.matches(r#"<script src="/app/assets/app.js"#).count(), "{body}");
+        assert!(body.contains(r#"<script src="/app/assets/"#), "{body}");
+        assert_eq!(
+            body.matches("<script").count(),
+            body.matches(r#"<script src="/app/assets/"#).count(),
+            "every script on this page is an external asset: {body}"
+        );
         for banned in ["onclick=", "onsubmit=", "javascript:"] {
             assert!(!body.contains(banned), "{banned} is not allowed on this page: {body}");
         }
@@ -1401,4 +1406,135 @@ mod providers_page {
         assert!(!path.exists(), "the file is gone");
         std::fs::remove_dir_all(&dir).ok();
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Block cards (`docs/BLOCKS.md`)
+// ---------------------------------------------------------------------------------------------
+
+fn blocks_card(blocks: &str) -> String {
+    format!("{{\"kind\":\"blocks\",\"blocks\":[{blocks}]}}")
+}
+
+/// A reply's marker line leaves the prose and becomes a slot the page hydrates.
+#[test]
+fn a_blocks_marker_becomes_a_slot_and_leaves_the_prose() {
+    let reply = "November, at a glance.\n\n::card{id=\"nov-spend\" kind=\"blocks\" file=\"cards/nov-spend.json\"}\n";
+    let scan = scan_blocks(reply);
+    assert_eq!(scan.cards, vec!["nov-spend".to_string()]);
+    assert_eq!(scan.prose, "November, at a glance.");
+    assert!(!scan.prose.contains("::card"), "the marker is not prose");
+}
+
+/// Everything the marker grammar does not accept stays exactly as it was typed: another kind, a
+/// sentence containing a marker, a fenced example, an id the route would refuse.
+#[test]
+fn only_a_standalone_blocks_marker_is_taken_out_of_a_reply() {
+    for reply in [
+        "Here: ::card{id=\"a\" kind=\"blocks\" file=\"cards/a.json\"}",
+        "::card{id=\"a\" kind=\"approval\" file=\"cards/a.json\"}",
+        "::card{id=\"a b\" kind=\"blocks\" file=\"cards/a.json\"}",
+        "```\n::card{id=\"a\" kind=\"blocks\" file=\"cards/a.json\"}\n```",
+        "::card{id=\"a\" kind=\"blocks\" file=\"cards/{nested}.json\"}",
+    ] {
+        let scan = scan_blocks(reply);
+        assert!(scan.cards.is_empty(), "{reply} is not a card");
+        assert_eq!(scan.prose, reply.trim_end(), "{reply} is left alone");
+    }
+}
+
+/// The page the owner already has: a signed-in browser, a bot with a binding, a card file.
+async fn page_with_card(tag: &str, id: &str, body: &str) -> (Browser, Arc<Web>, Arc<AppState>, PathBuf) {
+    let (mut browser, web, app, dir) = boot(tag).await;
+    seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
+    let cards = dir.join("bots").join("aria").join("harness").join("cards");
+    std::fs::create_dir_all(&cards).expect("cards dir");
+    std::fs::write(cards.join(format!("{id}.json")), body).expect("card file");
+    browser.sign_in(&app).await;
+    (browser, web, app, dir)
+}
+
+/// The card a bot wrote is served to the page as the same document the apps receive.
+#[tokio::test]
+async fn a_written_block_card_comes_back_to_the_page() {
+    let body = blocks_card(
+        r#"{"type":"kpis","items":[{"label":"Spent","value":18400,"unit":"₹"},{"label":"Budget","value":22000,"unit":"₹"}]}"#,
+    );
+    let (browser, _web, _app, _dir) = page_with_card("blocks-ok", "nov-spend", &body).await;
+    let response = browser
+        .get("/app/bots/aria/cards/nov-spend")
+        .header("accept", "application/json")
+        .send()
+        .await
+        .expect("card");
+    assert_eq!(response.status(), 200, "a card the host validated is served");
+    let body: Value = response.json().await.expect("json");
+    assert_eq!(body["card"]["kind"], "blocks");
+    assert_eq!(body["card"]["blocks"][0]["type"], "kpis");
+    assert_eq!(body["final"], true, "a block list is a still picture");
+    assert!(body["mtime"].as_str().unwrap_or_default().ends_with('Z'));
+}
+
+/// A broken card is refused where it is read, with the one sentence a bot can act on.
+#[tokio::test]
+async fn a_broken_block_card_is_a_sentence_on_the_page() {
+    let body = blocks_card(r#"{"type":"chartt"}"#);
+    let (browser, _web, _app, _dir) = page_with_card("blocks-bad", "broken", &body).await;
+    let response = browser
+        .get("/app/bots/aria/cards/broken")
+        .header("accept", "application/json")
+        .send()
+        .await
+        .expect("card");
+    assert_eq!(response.status(), 422);
+    let body: Value = response.json().await.expect("json");
+    assert_eq!(body["error"], "bad_card");
+    let detail = body["detail"].as_str().expect("a sentence");
+    assert!(detail.starts_with("block 0 has no type this host draws ("), "{detail}");
+}
+
+/// No cookie, no card: the page route is behind the same gate as the page itself.
+#[tokio::test]
+async fn a_card_is_not_readable_without_a_session() {
+    let (browser, _web, app, dir) = boot("blocks-anon").await;
+    seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
+    seed_user(&app);
+    let response = browser
+        .get("/app/bots/aria/cards/anything")
+        .header("accept", "application/json")
+        .send()
+        .await
+        .expect("card");
+    assert_eq!(response.status(), 401);
+    let body: Value = response.json().await.expect("json");
+    assert_eq!(body["error"], "sign_in");
+}
+
+/// The conversation page carries the renderer, and a reply with a marker leaves a slot for it.
+#[tokio::test]
+async fn the_conversation_page_carries_the_renderer_and_a_slot() {
+    let (mut browser, web, app, dir) = boot("blocks-page").await;
+    seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
+    browser.sign_in(&app).await;
+    web.transcript
+        .append(
+            "aria",
+            "assistant",
+            "November, at a glance.\n\n::card{id=\"nov-spend\" kind=\"blocks\" file=\"cards/nov-spend.json\"}",
+            None,
+            Vec::new(),
+        )
+        .expect("transcript");
+    let page = browser
+        .get("/app/bots/aria")
+        .send()
+        .await
+        .expect("page")
+        .text()
+        .await
+        .expect("body");
+    assert!(page.contains("/app/assets/blocks.js"), "the page loads the renderer");
+    assert!(page.contains("data-card=\"nov-spend\""), "the marker became a slot");
+    assert!(!page.contains("::card{"), "the marker is not left in the bubble");
+    assert!(page.contains("November, at a glance."), "the prose around it survives");
 }

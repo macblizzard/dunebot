@@ -1,0 +1,17 @@
+{
+  "kind": "blocks",
+  "blocks": [
+    {
+      "type": "checklist",
+      "title": "Packing",
+      "numbered": true,
+      "items": [
+        "Jacket",
+        {
+          "text": "ID card",
+          "group": "Papers"
+        }
+      ]
+    }
+  ]
+}

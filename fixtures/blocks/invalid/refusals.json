@@ -1,0 +1,15 @@
+{
+  "unknown-type.json": "block 0 has no type this host draws (section, row, grid, columns, tabs, include, chart, kpis, table, list, heatmap, progress, streak, timeline, flow, steps, layers, flip, checklist, form, calculator, simulate, callout, actions, tiles, images, source, heading, text, stat, divider, badge, link, button, image, bar)",
+  "unknown-type-is-named-by-index.json": "block 3 has no type this host draws (section, row, grid, columns, tabs, include, chart, kpis, table, list, heatmap, progress, streak, timeline, flow, steps, layers, flip, checklist, form, calculator, simulate, callout, actions, tiles, images, source, heading, text, stat, divider, badge, link, button, image, bar)",
+  "html-in-text.json": "block 0 text carries HTML; a block's text is drawn as text",
+  "title-too-long.json": "block 0 title is 240 characters; the most it may be is 200",
+  "label-too-long.json": "block 0 text is 61 characters; the most it may be is 60",
+  "number-as-string.json": "block 0 value is a string where a number belongs",
+  "unknown-chart-kind.json": "block 0 kind is `pie3d`; it must be one of line, bar, hbar, donut, pie, stacked, area, combo",
+  "too-many-blocks.json": "blocks holds 61 entries; a card holds 1-60 blocks",
+  "no-blocks.json": "blocks must be a list of 1-60 block objects",
+  "tabs-inside-a-row.json": "block 0 children[0] is a `tabs`, which is top level only",
+  "formula-calls-an-unknown-function.json": "block 0 outputs[0].formula calls `foo`, which this host does not evaluate (min, max, round, abs, if, emi, sip, pct, prepay_years, prepay_interest, balance, principal_paid, interest_paid, sip_value)",
+  "table-row-shorter-than-columns.json": "block 0 rows[0] holds 2 cells for 3 columns",
+  "row-with-one-child.json": "block 0 children holds 1 entries; it must hold 2-3"
+}

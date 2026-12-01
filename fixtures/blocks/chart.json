@@ -1,0 +1,35 @@
+{
+  "kind": "blocks",
+  "blocks": [
+    {
+      "type": "chart",
+      "kind": "bar",
+      "title": "Revenue vs profit",
+      "x": [
+        "Dec 2025",
+        "Mar 2026",
+        "Jun 2026"
+      ],
+      "unit": "₹Cr",
+      "series": [
+        {
+          "name": "Revenue",
+          "data": [
+            67087,
+            70698,
+            72275
+          ]
+        },
+        {
+          "name": "Net profit",
+          "data": [
+            10720,
+            13784,
+            13420
+          ]
+        }
+      ],
+      "source": "screener.in"
+    }
+  ]
+}

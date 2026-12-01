@@ -1,0 +1,13 @@
+{
+  "kind": "blocks",
+  "blocks": [
+    {
+      "type": "stat",
+      "label": "Spent",
+      "value": 18400,
+      "unit": "₹",
+      "change": 8.2,
+      "change_unit": "%"
+    }
+  ]
+}

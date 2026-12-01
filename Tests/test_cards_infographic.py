@@ -65,9 +65,15 @@ class HostValidationTests(unittest.TestCase):
 
     def test_the_validation_runs_before_the_read_counts_as_good(self) -> None:
         # `read_card` is what the route snapshots. A card validated after that would keep drawing
-        # from its snapshot after the bot fixed the file.
+        # from its snapshot after the bot fixed the file. The refusal is the *read's own* — whichever
+        # schema answered, the route never sees a card that failed one.
         read = slice_between(RUST, "fn read_card(", "#[cfg(unix)]")
-        self.assertIn("validate_kind(&card).map_err(CardError::BadField)?", read)
+        self.assertRegex(
+            read,
+            r"validate_kind\(&card\)\.map_err\(",
+            "a kind this route validates is refused inside the read that snapshots it",
+        )
+        self.assertIn("CardError::BadField(message)", read)
         self.assertLess(
             read.index("validate_kind(&card)"),
             read.index("Ok((card, mtime))"),
@@ -76,11 +82,16 @@ class HostValidationTests(unittest.TestCase):
 
     def test_a_bad_field_is_422_bad_card_with_the_field_in_the_detail(self) -> None:
         self.assertIn("BadField(String)", RUST)
-        self.assertIn("CardError::BadCard | CardError::BadField(_) => \"bad_card\"", RUST)
-        self.assertIn(
-            "CardError::BadCard | CardError::BadField(_) => StatusCode::UNPROCESSABLE_ENTITY",
-            RUST,
-        )
+        # Two decisions, read from the functions that make them — a broken field is `bad_card` and
+        # `422`, beside the broken-document answer and not a code of its own. Asserting on the whole
+        # match arm instead pinned the *spelling*, and a sibling that shares the answer (`BadBlock`,
+        # for a card whose refusal is already a sentence) broke the guard while the rule held.
+        code = slice_between(RUST, "fn code(&self)", "/// The status")
+        self.assertIn('"bad_card"', code)
+        self.assertIn("CardError::BadField(_)", code)
+        status = slice_between(RUST, "fn status(&self)", "/// The error name")
+        self.assertIn("CardError::BadField(_)", status)
+        self.assertIn("StatusCode::UNPROCESSABLE_ENTITY", status)
         # The refusal a bot reads: the field it has to change, under the kind's own name.
         self.assertIn('CardError::BadField(field) => format!("infographic card: {field}")', RUST)
 

@@ -100,6 +100,66 @@ how to write the card. The short form:
 2. Put `::card{id="<id>" kind="blocks" file="cards/<id>.json"}` on its own line in the reply.
 3. A tick list or a form is interactive; everything else is a drawing of facts the bot already has.
 
+## Decisions the implementation forced
+
+This document was written first and three renderers and one validator were built against it. Where
+it was silent, the implementation had to decide; those decisions are here, and each says why, so the
+next surface can follow them rather than invent a fourth reading.
+
+- **The block index is zero-based.** `block 3 has no type …` is the *fourth* block. The document says
+  "by index", and the validator already spoke that way for the other kinds (`facts[2].value`), so the
+  same number means the same position everywhere a bot reads a refusal.
+- **The sentence form is `<block> <field> <rule>`.** `block 2 children[0] title is 240 characters; the
+  most it may be is 200` — path first, rule second, no backticks, no JSON dump. A nested refusal
+  carries the path that reached it (`children[0]`, `tabs[1].children[0]`) because "a title is too long"
+  does not tell a bot which of eleven titles to shorten.
+- **A `blocks` refusal is its own kind of refusal.** `CardError::BadBlock` rather than the infographic's
+  `BadField`, whose `detail` is prefixed `infographic card:` for a reason that does not apply to a
+  sentence that already names its block.
+- **`https:` is the only scheme, for every URL a block names.** The page's CSP is
+  `img-src 'self' https:` — a picture a block names is fetched by the reader's browser, so a block
+  may not name `http:`, `data:`, `javascript:` or a blob, and a surface needs no second gate.
+- **Text may not look like markup.** A field is refused when it carries `<script`, `<style`,
+  `javascript:`, or a `<` that opens a tag (`<b`, `</`, `<!`, `<?`). `5 < 6` and `a < b` stay legal:
+  an angle bracket that opens no tag is arithmetic, and refusing it would fail ordinary prose.
+- **The caps the tables omit are stated here now.** A chart holds at most 8 series and 60 points each
+  (the document caps neither, and an unbounded list is an unbounded page); containers nest at most 6
+  deep (a page, not a card — and the recursion has to be bounded somewhere); `section.children` may be
+  empty but a `row`/`grid`/`columns`/`tabs` may not (it needs 2, 2, 2, 1 children respectively);
+  `calculator` needs 1–6 outputs, `simulate` 1–3 piles.
+- **Required fields are the ones a block is meaningless without.** `heading.text`, `text.text`,
+  `callout.text`, `source.text`, `badge.text`, `link.{text,url}`, `image.url`, `stat.{label,value}`,
+  `bar.{label,value}`, `chart.{kind,series}`, `table.{columns,rows}`, `kpis.items`, `progress.{value,goal}`,
+  `streak.count`, `form.{fields}`, `calculator.outputs`, `simulate.{t,view}`, `tabs.tabs`,
+  `include.id`, `actions.items`, `tiles.items`, `images.images`, `flip.cards`, `layers.layers`,
+  `flow.nodes`, `steps.items`, `timeline.groups`, `checklist.items`, `heatmap.{rows,cols,values}`.
+  Everything else is optional, and a `button` must carry `run` or `url` because one that carries
+  neither does nothing when pressed.
+- **`holds` has two shapes.** On a `flow` node it is a list of chips (`"Tokens"`, `{"text": "cat",
+  "tone": "accent"}`). On a `steps` item it is `{"<node id>": [chips]}` — the step says which node it
+  lights — because that is the shape the worked examples in this family use and both read as "what is
+  in this node". The validator accepts either on either block.
+- **The formula conventions, spelled out.** A rate is a percent **per year**; `emi`, `balance`,
+  `principal_paid`, `interest_paid` and `sip_value` compound **monthly** (`rate / 1200`, `years * 12`);
+  `emi(p, rate%, years)` is the standard annuity payment; `sip(monthly, rate%, years)` is a monthly
+  contribution's future value, paid at the start of each month; `prepay_years` and `prepay_interest`
+  pay the EMI plus `extra` every month and report the time saved and the interest saved; `pct` is
+  `part / whole * 100`. Division by zero is `0`, not `Infinity`. The host validates the grammar and the
+  arity; the surface evaluates. A name that is not a function is a bare input id, so an unknown
+  *function* is refused by name and an unknown *id* draws a sentence in place of the output.
+- **The page fetches the card by bot, not by session.** The apps call
+  `GET /v1/cards/{id}?session=…` because a device holds the session id; a browser holds a cookie and a
+  bot name, so the page calls `GET /app/bots/{bot}/cards/{id}`, which runs the *same* `read_card`
+  guards and answers the same `{card, mtime, final}` body. Two routes, one validator and one
+  sentence per refusal — never a second schema. That route is a row in `docs/FEATURE_MATRIX.md`.
+- **`include` on the web is a sentence, not an embed.** The apps draw a tool board natively; the page
+  has no board host (`/app` is server-rendered HTML), so the block draws the board's id and says the
+  page does not draw boards. A block that drew nothing would be worse.
+- **`pie` and `donut` draw the first series; `combo` draws the first as bars and the rest as lines.**
+  A pie of six series is not a pie. The legend names every series either way.
+- **`chart.x` labels are optional and a `null` point is a gap.** A missing point breaks the line rather
+  than dropping it to zero — a zero the tool never reported is an invented number.
+
 ## What each surface must do
 
 - **Mac and iPhone** (`Sources/DuneUI`, one implementation, both apps): every block type above,

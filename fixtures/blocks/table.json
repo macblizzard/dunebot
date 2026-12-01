@@ -1,0 +1,29 @@
+{
+  "kind": "blocks",
+  "blocks": [
+    {
+      "type": "table",
+      "caption": "Phones under ₹50k",
+      "columns": [
+        "Phone",
+        "Price",
+        "Camera"
+      ],
+      "highlight": {
+        "row": 0
+      },
+      "rows": [
+        [
+          "Pixel 10a",
+          "₹44,999",
+          "Best in class"
+        ],
+        [
+          "Nothing 4",
+          "₹39,999",
+          "OK"
+        ]
+      ]
+    }
+  ]
+}

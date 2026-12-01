@@ -1,0 +1,10 @@
+{
+  "kind": "blocks",
+  "blocks": [
+    {
+      "type": "badge",
+      "text": "On track",
+      "tone": "good"
+    }
+  ]
+}

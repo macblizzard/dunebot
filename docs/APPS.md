@@ -776,6 +776,33 @@ opens on the one you tapped and pages to its neighbours.
 Each picture still pinches to zoom, and the page turns only on a sideways drag — the pull-down that
 closes the viewer is deliberately not also a page turn.
 
+## Blocks: an answer, drawn
+
+A reply can be a list of **blocks** instead of a paragraph — four numbers at the top, a chart of the
+same numbers, a table underneath — and every surface draws them itself rather than showing you the
+bot's arrangement of text. The card is `card.v1` of kind `blocks`: the bot writes
+`cards/<id>.json`, the reply carries `::card{id="…" kind="blocks" file="cards/….json"}` on a line of
+its own, and the surface resolves it through `GET /v1/cards/{id}`. The host validates the document on
+arrival (`docs/BLOCKS.md` is the contract), so a type nobody draws, a number that is a string, HTML in
+a text field or a title over 200 characters is refused with **one sentence naming the block and the
+rule** — `block 3 has no type this host draws (…)` — and the reply keeps its prose.
+
+- **Mac and iPhone** draw every type with their own widgets, one implementation shared by both apps,
+  and fall back to readable text for a type a build does not know: never a blank space, never a crash.
+- **The web page** (`/app`) draws the same list with SVG and CSS in `blocks.js`, no build step. It
+  fetches the card from `GET /app/bots/{bot}/cards/{id}` — the same validated document behind the
+  page's own session — because a browser has a cookie, not a device ticket. No bot-supplied string is
+  ever parsed as markup: text goes through `textContent` and the CSP admits nothing but this origin
+  (and an `https` picture, which is the only kind a block may name).
+- **Blocks that act** — `actions`, `tiles` and `form` send: a press posts the message the block names,
+  through the same path the composer uses. `checklist` ticks in place (the tick is the reader's, not
+  the bot's). On a read-only surface they draw as text.
+- **The numbers are the bot's evidence, not its arithmetic.** A block says what a tool returned or
+  what you said; `calculator` and `simulate` are the exception, and they evaluate a closed formula
+  grammar on the device so you can move a slider and read the answer.
+- The bundled `agent-blocks` skill teaches a bot when to reach for a block list, and ships with the
+  host like every other capability — see **Skills** above for where it appears.
+
 ## Excel, Word and PDF files
 
 Attach a document in either app and the bot reads it. The composer takes a `.xlsx`, `.docx` or `.pdf`

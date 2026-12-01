@@ -1,0 +1,10 @@
+{
+  "kind": "blocks",
+  "blocks": [
+    {
+      "type": "button",
+      "label": "Show the last quarter",
+      "run": "Show the last quarter of spend"
+    }
+  ]
+}

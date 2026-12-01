@@ -1,0 +1,29 @@
+{
+  "kind": "blocks",
+  "blocks": [
+    {
+      "type": "heatmap",
+      "title": "Banks, % change",
+      "rows": [
+        "JPM",
+        "GS"
+      ],
+      "cols": [
+        "Q1",
+        "Q2"
+      ],
+      "values": [
+        [
+          4.1,
+          -1.2
+        ],
+        [
+          7.5,
+          2.2
+        ]
+      ],
+      "unit": "%",
+      "scale": "diverging"
+    }
+  ]
+}

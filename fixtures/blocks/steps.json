@@ -1,0 +1,31 @@
+{
+  "kind": "blocks",
+  "blocks": [
+    {
+      "type": "steps",
+      "title": "How it works",
+      "for": "tf",
+      "items": [
+        {
+          "title": "Split",
+          "text": "Into **tokens**.",
+          "node": "tok"
+        },
+        {
+          "title": "Mix",
+          "node": "attn",
+          "send": true,
+          "holds": {
+            "attn": [
+              "mixed"
+            ]
+          }
+        },
+        {
+          "title": "Predict",
+          "node": "out"
+        }
+      ]
+    }
+  ]
+}

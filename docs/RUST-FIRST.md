@@ -233,6 +233,7 @@ Verdicts:
 | `duned/assets/genui/jsx.mjs` | the JSX runtime the shell imports | the app's `WKWebView` | KEEP_RUNTIME | Same client-side bundle; nothing executes it on the host |
 | `duned/assets/genui/sdk.mjs` | the plugin SDK slice the shell re-exports | the app's `WKWebView` | KEEP_RUNTIME | Same. It re-exports the engine plugin SDK's surface, which the plugin bundle imports by specifier |
 | `duned/assets/genui/host.html` | the board host page, with the import map | the app's `WKWebView` | KEEP_RUNTIME | It is a page. Serving Rust instead of HTML is not a thing |
+| `duned/assets/web/blocks.js` | the block-card renderer: every type in `docs/BLOCKS.md`, the formula grammar, and the interactions — served from the binary at `GET /app/assets/blocks.js` | the reader's browser, from the `/app` page | KEEP_RUNTIME | A page is drawn by the browser that has one; nothing on the host executes it, exactly as with the genui shell. It lives in `duned/assets/` rather than in a Rust string because it is the file a new block type is added to, and `include_str!` still embeds it in the binary |
 | `setup/plugins/dune-genui/desktop/plugin.js` | the card plugin, installed into the engine home and read live | the app's `WKWebView` | KEEP_RUNTIME | Deliberately live so a plugin update needs no app rebuild; it is imported by the shell, never run by `duned` |
 | `browser-extension/background.js` | the sign-in extension that dials `/v1/browser/ws` | the bot's Chromium | KEEP_RUNTIME | Its other end is a browser; the JS is the client of a Rust route, and the browser is the thing being driven |
 | `browser-extension/popup.js` | the extension's popup UI | the bot's Chromium | KEEP_RUNTIME | Same |
@@ -251,7 +252,7 @@ Verdicts:
 | `Tools/local_computer.py` | a second copy of the bundled computer CLI | operator's machine | DELETE | Byte-identical to the bundled copy and pinned that way by a test; after the port there is one implementation and no copy to keep in sync |
 | `Tests/test_bundled_cli_matches_repo_copy.py` | the test whose only subject is that duplication | build/test host | DELETE | It exists to stop two copies drifting. Delete it in the same commit as the copy |
 
-Counts: **7 PORT_TO_RUST · 13 KEEP_RUNTIME · 6 KEEP_BUILD_ONLY · 2 DELETE** (28 rows).
+Counts: **7 PORT_TO_RUST · 14 KEEP_RUNTIME · 6 KEEP_BUILD_ONLY · 2 DELETE** (29 rows).
 
 ## Migration backlog
 

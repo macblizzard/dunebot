@@ -97,6 +97,13 @@ pub const BUNDLED_SKILLS: &[Skill] = &[
         name: "agent-cards",
         template: include_str!("../assets/agent-skills/agent-cards/SKILL.md"),
     },
+    // A block list is an answer drawn instead of written — four numbers, a chart, a table — and the
+    // host refuses one that breaks `docs/BLOCKS.md`. A bot that does not know the card exists writes
+    // the paragraph the owner has to re-read, so it ships with the host like every other capability.
+    Skill {
+        name: "agent-blocks",
+        template: include_str!("../assets/agent-skills/agent-blocks/SKILL.md"),
+    },
     // Documents are the one thing a bot cannot read for itself on every host (no PDF library, no
     // spreadsheet parser), so the host reads them and this skill teaches the two halves: how the text
     // arrives, and how a file the bot writes gets back to the owner's app.

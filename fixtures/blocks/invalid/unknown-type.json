@@ -1,0 +1,9 @@
+{
+  "kind": "blocks",
+  "blocks": [
+    {
+      "type": "chartt",
+      "kind": "bar"
+    }
+  ]
+}

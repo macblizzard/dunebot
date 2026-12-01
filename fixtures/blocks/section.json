@@ -1,0 +1,23 @@
+{
+  "kind": "blocks",
+  "blocks": [
+    {
+      "type": "section",
+      "title": "Where it went",
+      "collapsed": false,
+      "children": [
+        {
+          "type": "stat",
+          "label": "Groceries",
+          "value": 6120,
+          "unit": "₹"
+        },
+        {
+          "type": "badge",
+          "text": "Over the average",
+          "tone": "warn"
+        }
+      ]
+    }
+  ]
+}

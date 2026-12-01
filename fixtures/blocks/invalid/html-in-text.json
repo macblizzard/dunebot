@@ -1,0 +1,9 @@
+{
+  "kind": "blocks",
+  "blocks": [
+    {
+      "type": "text",
+      "text": "<b>bold</b>"
+    }
+  ]
+}

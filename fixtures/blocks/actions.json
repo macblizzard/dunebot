@@ -1,0 +1,18 @@
+{
+  "kind": "blocks",
+  "blocks": [
+    {
+      "type": "actions",
+      "items": [
+        {
+          "label": "Analyze",
+          "run": "Analyze TCS: last 4 quarters"
+        },
+        {
+          "label": "Compare",
+          "run": "Compare TCS with Infosys"
+        }
+      ]
+    }
+  ]
+}

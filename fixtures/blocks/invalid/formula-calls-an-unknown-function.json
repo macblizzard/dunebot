@@ -1,0 +1,21 @@
+{
+  "kind": "blocks",
+  "blocks": [
+    {
+      "type": "calculator",
+      "inputs": [
+        {
+          "id": "p",
+          "label": "Loan",
+          "value": 4000000
+        }
+      ],
+      "outputs": [
+        {
+          "label": "Monthly",
+          "formula": "foo(p, 2)"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,31 @@
+{
+  "kind": "blocks",
+  "blocks": [
+    {
+      "type": "columns",
+      "children": [
+        {
+          "type": "table",
+          "columns": [
+            "Category",
+            "Spend"
+          ],
+          "rows": [
+            [
+              "Food",
+              "₹7 200"
+            ],
+            [
+              "Travel",
+              "₹2 100"
+            ]
+          ]
+        },
+        {
+          "type": "text",
+          "text": "Food is **the only** category over its share."
+        }
+      ]
+    }
+  ]
+}
