@@ -365,13 +365,15 @@ fn refusals_are_422s_that_name_the_slots_and_never_read_the_body_back() {
     let server = serve("refusals", &shim_dir);
 
     // An unknown driver names the drivers that exist — and is a 422, not a 404: the path is a valid
-    // shape, the driver is simply not one this host has.
+    // shape, the driver is simply not one this host has. `aider-acp` is deliberately not in the
+    // table; `codex` used to be the example and is a real driver now.
     let body = json!({"provider": "anthropic", "key": KEY}).to_string();
-    let (status, text) = send(&server, "POST", "/v1/harness/codex/credentials", Some(&body), true);
+    let (status, text) =
+        send(&server, "POST", "/v1/harness/aider-acp/credentials", Some(&body), true);
     assert_eq!(status, 422, "{text}");
     assert_eq!(json_of(&text)["code"], "unknown_driver");
     assert!(text.contains("opencode"), "the refusal lists what exists: {text}");
-    assert!(!text.contains("codex"), "the refusal does not echo the name: {text}");
+    assert!(!text.contains("aider-acp"), "the refusal does not echo the name: {text}");
 
     // A provider that is not a slug, with the key in the same request: refused by name, and the
     // answer holds neither the key nor the provider value.

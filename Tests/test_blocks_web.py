@@ -121,7 +121,13 @@ class OneListOfTypes(unittest.TestCase):
 
 class FixturesAreTheContract(unittest.TestCase):
     def test_every_fixture_is_one_block_of_its_own_type(self) -> None:
+        # The same three shared specimens `test_every_type_has_a_fixture` excludes: they are the
+        # documents the two renderers and the formula corpus are checked against, not per-type
+        # fixtures, so "one block, named after the file" is not their contract.
+        specimens = {"all-blocks", "formulas", "unknown-block"}
         for path in sorted(FIXTURES.glob("*.json")):
+            if path.stem in specimens:
+                continue
             with self.subTest(fixture=path.name):
                 document = json.loads(read(path))
                 self.assertEqual(document["kind"], "blocks")

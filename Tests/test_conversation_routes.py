@@ -202,14 +202,15 @@ class TheStoreCarriesTheConversation(unittest.TestCase):
 class SteerIsHonestAboutWhatAcpCanDo(unittest.TestCase):
     def test_the_capability_exists_and_a_driver_claims_it_only_with_evidence(self):
         self.assertIn("pub session_steer: bool", DRIVERS)
-        # `opencode` has never been observed queueing a second prompt, so it says `false` and the
-        # route answers 501 rather than dropping a correction. `omp` says `true` because its ACP
-        # `initialize` advertises `_meta.steering.supported` — evidence, not optimism. The table
-        # test's sample entry stays `false`, which is what a new entry should start as.
+        # `opencode` has never been observed queueing a second prompt, and neither has Codex's
+        # adapter, so both say `false` and the route answers 501 rather than dropping a correction.
+        # `omp` says `true` because its ACP `initialize` advertises `_meta.steering.supported` —
+        # evidence, not optimism. The table test's sample entry stays `false`, which is what a new
+        # entry should start as: two drivers, plus that sample entry.
         self.assertEqual(
             DRIVERS.count("session_steer: false"),
-            2,
-            "opencode (unobserved) and the table test's sample entry",
+            3,
+            "opencode, codex (both unobserved) and the table test's sample entry",
         )
         omp = DRIVERS[DRIVERS.index("pub const OMP: Driver = Driver {"):]
         omp = omp[: omp.index("\n};")]

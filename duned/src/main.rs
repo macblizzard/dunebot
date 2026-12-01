@@ -84,7 +84,7 @@ mod voice;
 mod web;
 mod workspace;
 
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 use axum::Router;
 use std::net::SocketAddr;
 use std::path::PathBuf;
@@ -782,7 +782,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         // Provider+model, as distinct from model-settings (effort/vision). The catalogue is the
         // engine's `model.options`; the pin is written through `profiles.configure`.
-        .route("/v1/providers", get(providers::list_providers))
+        // The Providers panel: the three harnesses this host can run, each with its own login.
+        // `GET /v1/providers` answers exactly three drivers (opencode, omp, codex); the login verbs
+        // start a flow, poll it and write or clear one provider key, and the models route answers that
+        // driver's own catalogue. See harness/login.rs and docs/HARNESS.md.
+        .route("/v1/providers", get(providers::list_drivers))
+        .route("/v1/providers/{id}/login", post(providers::login_start))
+        .route("/v1/providers/{id}/login/cancel", post(providers::login_cancel))
+        .route("/v1/providers/{id}/login/{login_id}", get(providers::login_status))
+        .route(
+            "/v1/providers/{id}/providers/{provider}",
+            put(providers::put_provider_key).delete(providers::delete_provider_key),
+        )
+        .route("/v1/providers/{id}/models", get(providers::driver_models))
+        // The engine's own provider catalogue, unchanged — moved off `/v1/providers` when that path
+        // became the harness panel. A bot on the engine path still needs it.
+        .route("/v1/engine/providers", get(providers::list_providers))
         .route(
             "/v1/bots/{profile}/model",
             get(providers::get_bot_model)

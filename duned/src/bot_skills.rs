@@ -142,7 +142,8 @@ fn bad(status: StatusCode, msg: impl Into<String>) -> Fail {
 /// This used to be hard-coded to `.claude/skills` — right for `opencode`, wrong for `omp`, whose
 /// Claude-compatible provider reads `.claude/skills` only at a *project* root while its own
 /// highest-precedence provider scans `<agent dir>/skills`. Installing a skill where the harness
-/// never looks would leave the Agents pane listing skills the bot does not have.
+/// never looks would leave the Agents pane listing skills the bot does not have. Codex reads
+/// `~/.agents/skills`, and a driver with no skills folder keeps the historical default.
 fn skills_dir(home: &FsPath, bot: &str) -> PathBuf {
     let harness_home = binding::harness_home(home, bot);
     binding::load(home, bot)
@@ -154,8 +155,10 @@ fn skills_dir(home: &FsPath, bot: &str) -> PathBuf {
 /// a path without the host's own layout.
 fn skills_relative_dir(home: &FsPath, bot: &str) -> String {
     binding::load(home, bot)
-        .map(|bound| bound.driver.skills_dir.to_string())
-        .unwrap_or_else(|_| ".claude/skills".to_string())
+        .ok()
+        .and_then(|bound| bound.driver.skills_dir)
+        .unwrap_or(".claude/skills")
+        .to_string()
 }
 
 /// A bot with no binding is not this route's to serve: its skills live in the engine's profile, and

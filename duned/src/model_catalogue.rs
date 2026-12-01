@@ -597,8 +597,13 @@ fn configured_model(document: &Value) -> Option<Model> {
 pub fn cli_argv(driver: &str) -> Option<(String, &'static [&'static str])> {
     match driver {
         "opencode" => Some(("opencode".to_string(), &["models", "--standalone"])),
-        // The table's `bin_env` (`OMP_BIN`) moves discovery with the ACP child, so a host whose
-        // install is not on `PATH` needs one setting rather than two.
+        // Codex's own catalogue, printed as JSON. `--bundled` skips the refresh from the remote models
+        // endpoint, so the answer is the binary's own list and costs no network round trip.
+        "codex" => Some(("codex".to_string(), &["debug", "models", "--bundled"])),
+        // omp's own registry: `{"models":[…]}` for the providers it is signed in to (an empty list
+        // before the first login, which is a truthful "nothing to offer yet"). The table's `bin_env`
+        // (`OMP_BIN`) moves discovery with the ACP child, so a host whose install is not on `PATH`
+        // needs one setting rather than two.
         "omp" => {
             let program = drivers::find("omp")
                 .map(|d| d.program_name())
@@ -612,18 +617,14 @@ pub fn cli_argv(driver: &str) -> Option<(String, &'static [&'static str])> {
 /// The environment that makes the CLI read the host-level driver home.
 ///
 /// `opencode`'s login is `<data>/opencode/auth.json`, so its `XDG_DATA_HOME` is the *parent* of
-/// `harness/<driver>` — that is where `credentials` writes and what it links into every bot. `omp`
-/// takes its agent directory from `PI_CODING_AGENT_DIR`, so the table's own `home_env` is exactly
-/// right and is used unchanged: one place defines where a driver's home is, for the turn and for
-/// the catalogue.
+/// `harness/<driver>` — that is where `credentials` writes and what it links into every bot.
+/// `omp` and Codex keep everything under one agent home, and on this host `harness/<driver>` **is**
+/// that home: `PI_CODING_AGENT_DIR` / `CODEX_HOME` name it, which is where `harness/omp/agent.db`
+/// and `harness/codex/auth.json` are. The table's own env is not reused here because the table's
+/// `{home}` is a *bot's* harness directory, while this is the one host-level directory.
 fn cli_env(driver: &str, driver_dir: &FsPath) -> Vec<(String, String)> {
-    if driver != "opencode" {
-        if let Some(entry) = drivers::find(driver) {
-            return entry.home_env(driver_dir);
-        }
-    }
     let parent = driver_dir.parent().unwrap_or(driver_dir);
-    [
+    let mut env: Vec<(String, String)> = [
         ("HOME", driver_dir.to_path_buf()),
         ("XDG_CONFIG_HOME", driver_dir.join(".config")),
         ("XDG_DATA_HOME", parent.to_path_buf()),
@@ -632,7 +633,18 @@ fn cli_env(driver: &str, driver_dir: &FsPath) -> Vec<(String, String)> {
     ]
     .into_iter()
     .map(|(key, value)| (key.to_string(), value.to_string_lossy().to_string()))
-    .collect()
+    .collect();
+    if driver == "codex" {
+        // Codex keeps everything under `$CODEX_HOME`; the driver directory *is* that home on this
+        // host, so `auth.json` and `config.toml` sit at the top of it.
+        env.push(("CODEX_HOME".to_string(), driver_dir.to_string_lossy().to_string()));
+    }
+    if driver == "omp" {
+        // omp's credential store, config and caches live in `$PI_CODING_AGENT_DIR`; on this host that
+        // is the driver directory, which is where `harness/omp/agent.db` is.
+        env.push(("PI_CODING_AGENT_DIR".to_string(), driver_dir.to_string_lossy().to_string()));
+    }
+    env
 }
 
 fn now_secs() -> u64 {
@@ -707,6 +719,11 @@ pub fn parse_omp_models_json(text: &str) -> (Vec<Model>, std::collections::HashM
 
 /// The parser for one driver's answer, and the context windows that came with it.
 fn parse_answer(driver: &str, text: &str) -> (Vec<Model>, std::collections::HashMap<String, u64>) {
+    if driver == "codex" {
+        // `codex debug models --bundled` prints Codex's raw catalogue as JSON; it states no context
+        // window in a field this parser reads, so the map stays empty rather than guessed at.
+        return (parse_codex_catalog(text), std::collections::HashMap::new());
+    }
     if driver == "omp" {
         let (models, contexts) = parse_omp_models_json(text);
         if !models.is_empty() {
@@ -744,6 +761,73 @@ pub fn parse_cli_models(text: &str) -> Vec<Model> {
         }
     }
     out
+}
+
+/// `codex debug models --bundled` → one entry per model, `provider/model`.
+///
+/// Codex prints its raw catalogue as JSON rather than one id per line. The shape is Codex's own and
+/// may grow, so this reads it structurally: any object that names a model with a string `slug`,
+/// `model` or `id` is one entry, and its `provider` (or `openai`, the only provider Codex ships) is
+/// the other half of the id. A document that does not parse — a banner, an error, a future format —
+/// is an empty list, which is the same fall-through every other source has.
+pub fn parse_codex_catalog(text: &str) -> Vec<Model> {
+    parse_json_catalog(text, "openai")
+}
+
+/// A JSON catalogue — Codex's `debug models` document or omp's `models --json` — read structurally:
+/// any object that names a model with a string `slug`, `model` or `id` is one entry, and its
+/// `provider` (or `default_provider`) is the other half of the id. A document that does not parse is
+/// an empty list, which is the same fall-through every other source has.
+pub fn parse_json_catalog(text: &str, default_provider: &str) -> Vec<Model> {
+    let Ok(value) = serde_json::from_str::<Value>(text.trim()) else {
+        return Vec::new();
+    };
+    let mut out: Vec<Model> = Vec::new();
+    collect_json_models(&value, default_provider, &mut out);
+    out
+}
+
+fn collect_json_models(value: &Value, default_provider: &str, out: &mut Vec<Model>) {
+    match value {
+        Value::Object(map) => {
+            let id = ["slug", "model", "id"]
+                .iter()
+                .find_map(|key| map.get(*key).and_then(Value::as_str))
+                .map(str::trim)
+                .filter(|id| {
+                    !id.is_empty()
+                        && id.len() <= 128
+                        && id.chars().all(|c| {
+                            c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ':' | '@' | '+' | '/')
+                        })
+                });
+            if let Some(id) = id {
+                let (provider, model) = match id.split_once('/') {
+                    Some((provider, model)) => (provider.to_string(), model.to_string()),
+                    None => (
+                        map.get("provider")
+                            .and_then(Value::as_str)
+                            .unwrap_or(default_provider)
+                            .to_string(),
+                        id.to_string(),
+                    ),
+                };
+                let entry = Model { provider, model };
+                if !out.contains(&entry) {
+                    out.push(entry);
+                }
+            }
+            for child in map.values() {
+                collect_json_models(child, default_provider, out);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                collect_json_models(item, default_provider, out);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Spawn `program args…`, drain stdout, and give up at `timeout`. `None` for a missing binary, a
@@ -1374,6 +1458,29 @@ mod tests {
     use super::*;
     use std::ffi::OsStr;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn a_json_catalogue_carries_its_provider_and_ignores_what_it_cannot_read() {
+        // Codex's own document: `slug`, provider defaulting to openai.
+        let codex = parse_codex_catalog(
+            r#"{"models":[{"slug":"gpt-6.2-sol"},{"slug":"gpt-5.4-codex","provider":"openai"}]}"#,
+        );
+        assert_eq!(codex.len(), 2);
+        assert_eq!(codex[0].id(), "openai/gpt-6.2-sol");
+
+        // omp's `models --json`: an entry that names its provider keeps it; one that does not gets
+        // the driver's own word.
+        let omp = parse_json_catalog(
+            r#"{"models":[{"id":"claude-sonnet-4-5","provider":"anthropic"},{"model":"glm-5"}]}"#,
+            "omp",
+        );
+        assert_eq!(omp[0].id(), "anthropic/claude-sonnet-4-5");
+        assert_eq!(omp[1].id(), "omp/glm-5");
+
+        // A banner, an error or a future format is an empty list, never a panic.
+        assert!(parse_json_catalog("no models here", "omp").is_empty());
+        assert!(parse_json_catalog("", "openai").is_empty());
+    }
 
     fn scratch(tag: &str) -> PathBuf {
         let nanos = SystemTime::now()

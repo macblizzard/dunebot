@@ -243,8 +243,16 @@ pub fn driver_dir(dune_home: &Path, driver_id: &str) -> PathBuf {
 
 /// `$DUNE_HOME/harness/<driver>/auth.json` — **the** credential file for that driver, in the shape
 /// the CLI reads. The one and only copy on the host.
+///
+/// A driver whose login is a CLI-owned store names its store file instead (`omp` keeps
+/// `agent.db` there and reads it through `PI_CODING_AGENT_DIR`), so the one file per driver is still
+/// one path, and [`link`] can point every bot at it.
 pub fn credentials_path(dune_home: &Path, driver_id: &str) -> PathBuf {
-    driver_dir(dune_home, driver_id).join(AUTH_FILE)
+    let name = match drivers::find(driver_id).map(|d| d.key_sink) {
+        Some(drivers::KeySink::CliImport) => "agent.db",
+        _ => AUTH_FILE,
+    };
+    driver_dir(dune_home, driver_id).join(name)
 }
 
 fn meta_path(dune_home: &Path, driver_id: &str) -> PathBuf {
@@ -268,6 +276,11 @@ pub fn driver(id: &str) -> Result<&'static Driver, CredentialError> {
 }
 
 /// A driver with a credential file the daemon knows how to write, or a 422 saying it has none.
+///
+/// A driver whose login is a CLI-owned store (`omp`'s encrypted `agent.db`, Codex's `auth.json`
+/// shape) is refused here: this writer produces opencode's `{provider:{type,key}}` document, and
+/// writing that into another CLI's store would either be ignored or corrupt it. Those write through
+/// `harness::login`, which uses the CLI's own importer.
 fn writable_driver(id: &str) -> Result<&'static Driver, CredentialError> {
     let driver = driver(id)?;
     if driver.auth_file.is_none() {
@@ -287,6 +300,16 @@ fn writable_driver(id: &str) -> Result<&'static Driver, CredentialError> {
             ),
         };
         return Err(CredentialError::unprocessable("no_credential_file", message));
+    }
+    if driver.key_sink != drivers::KeySink::AuthJson {
+        return Err(CredentialError::unprocessable(
+            "use_provider_route",
+            format!(
+                "`{}` keeps its login in its own store, so a key for it is written through \
+                 `PUT /v1/providers/{}/providers/{{provider}}` rather than here",
+                driver.id, driver.id
+            ),
+        ));
     }
     Ok(driver)
 }
@@ -473,7 +496,7 @@ fn read_meta(dune_home: &Path, driver_id: &str) -> Map<String, Value> {
 pub fn list(dune_home: &Path, path_env: Option<&std::ffi::OsStr>) -> Result<Vec<DriverView>, CredentialError> {
     let mut out = Vec::new();
     for driver in drivers::DRIVERS {
-        let supported = driver.auth_file.is_some();
+        let supported = driver.key_sink == drivers::KeySink::AuthJson;
         let providers = if supported { read(dune_home, driver.id)? } else { Vec::new() };
         let home = driver_dir(dune_home, driver.id);
         let auth = auth_facts(driver, &home);
@@ -500,9 +523,55 @@ pub fn list(dune_home: &Path, path_env: Option<&std::ffi::OsStr>) -> Result<Vec<
 /// host-level directory `$DUNE_HOME/harness/<driver>`, which is where the host-level login lives.
 ///
 /// Both shapes are reported the same way: real paths, presence, and the command a person runs. No
-/// path is manufactured: a driver with no JSON file gets no `auth.json` row, and a driver with one
-/// does not get an invented agent directory.
+/// path is manufactured: a driver with no store and no JSON file gets no row, and a driver with one
+/// does not get an invented other.
+///
+/// A store is checked **before** the credential file, because a store-backed driver names both: the
+/// file is the store's own database (that is what `link` points every bot at), so calling it a
+/// `json-file` would print `omp auth login`, a command this CLI does not have.
 pub fn auth_facts(driver: &Driver, home: &Path) -> AuthFacts {
+    if let Some(store) = driver.store {
+        // The host-level copy of the store is `harness/<driver>/<store file>` — exactly the file
+        // `credentials_path` writes and `link` points a bot at — so the agent directory this panel
+        // names is the driver directory itself, with the CLI's config files beside the store.
+        let dir = home.to_path_buf();
+        let mut files: Vec<PathFact> = store
+            .config_files
+            .iter()
+            .map(|name| {
+                let path = dir.join(name);
+                PathFact {
+                    label: "config".to_string(),
+                    path: path.to_string_lossy().to_string(),
+                    present: path.is_file(),
+                }
+            })
+            .collect();
+        files.push(PathFact {
+            label: "credentials".to_string(),
+            path: dir.join(store.store_file).to_string_lossy().to_string(),
+            // The store the CLI's own `login` writes. Its presence is a login having happened; it is
+            // not a file this host may write.
+            present: dir.join(store.store_file).is_file(),
+        });
+        return AuthFacts {
+            kind: "agent-store".to_string(),
+            login: Some(format!(
+                "PI_CODING_AGENT_DIR={} {}",
+                dir.display(),
+                store.login.replace("{provider}", "<provider>")
+            )),
+            files,
+            env: store
+                .env
+                .iter()
+                .map(|name| EnvFact {
+                    name: (*name).to_string(),
+                    present: std::env::var_os(name).is_some_and(|value| !value.is_empty()),
+                })
+                .collect(),
+        };
+    }
     if let Some(relative) = driver.auth_file {
         let path = home.join(relative);
         return AuthFacts {
@@ -516,43 +585,11 @@ pub fn auth_facts(driver: &Driver, home: &Path) -> AuthFacts {
             env: Vec::new(),
         };
     }
-    let Some(store) = driver.store else {
-        return AuthFacts {
-            kind: "none".to_string(),
-            login: None,
-            files: Vec::new(),
-            env: Vec::new(),
-        };
-    };
-    let dir = driver.store_dir(home).unwrap_or_else(|| home.to_path_buf());
-    let mut files: Vec<PathFact> = driver
-        .store_config_files(home)
-        .into_iter()
-        .map(|(path, present)| PathFact {
-            label: "config".to_string(),
-            path: path.to_string_lossy().to_string(),
-            present,
-        })
-        .collect();
-    files.push(PathFact {
-        label: "credentials".to_string(),
-        path: dir.join(store.store_file).to_string_lossy().to_string(),
-        // The store the CLI's own `login` writes. Its presence is a login having happened; it is
-        // not a file this host may write.
-        present: dir.join(store.store_file).is_file(),
-    });
     AuthFacts {
-        kind: "agent-store".to_string(),
-        login: driver.login_command(home, "<provider>"),
-        files,
-        env: store
-            .env
-            .iter()
-            .map(|name| EnvFact {
-                name: (*name).to_string(),
-                present: std::env::var_os(name).is_some_and(|value| !value.is_empty()),
-            })
-            .collect(),
+        kind: "none".to_string(),
+        login: None,
+        files: Vec::new(),
+        env: Vec::new(),
     }
 }
 
@@ -1197,12 +1234,12 @@ mod tests {
     #[test]
     fn an_unknown_driver_is_a_422_that_lists_the_ones_that_exist() {
         let home = scratch("driver");
-        let error = set(&home, "codex", "anthropic", "sk-ant-0123456789ab", None, false)
+        let error = set(&home, "ghost", "anthropic", "sk-ant-0123456789ab", None, false)
             .expect_err("no such driver");
         assert_eq!(error.status, 422);
         assert_eq!(error.code, "unknown_driver");
         assert!(error.message.contains("opencode"));
-        assert!(!credentials_path(&home, "codex").exists());
+        assert!(!credentials_path(&home, "ghost").exists());
         std::fs::remove_dir_all(&home).ok();
     }
 
@@ -1328,12 +1365,15 @@ mod tests {
     }
 
     #[test]
-    fn a_driver_with_no_credential_file_is_refused_by_name() {
+    fn a_driver_with_no_credential_file_points_at_the_provider_route() {
+        // `omp` keeps its key in its own encrypted store, so this route must point at the provider
+        // route instead of pretending there is an auth file to write.
         let home = scratch("omp");
         let error = set(&home, "omp", "anthropic", "sk-ant-0123456789ab", None, false)
-            .expect_err("omp has no file");
+            .expect_err("omp has no auth.json");
         assert_eq!(error.status, 422);
-        assert_eq!(error.code, "no_credential_file");
+        assert_eq!(error.code, "use_provider_route");
+        assert!(!error.message.is_empty());
         std::fs::remove_dir_all(&home).ok();
     }
 

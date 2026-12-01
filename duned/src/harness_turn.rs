@@ -1024,9 +1024,18 @@ pub async fn post_message(
     // The driver decides whether a correction can reach this turn, and the conversation the turn
     // writes into is fixed here: both are facts the binding already holds, so they are read once
     // rather than guessed again by the steer route.
-    let steerable = binding::load(&st.home, &bot)
-        .map(|bound| bound.driver.capabilities.session_steer)
-        .unwrap_or(false);
+    let bound = binding::load(&st.home, &bot)
+        .map_err(|e| refused(StatusCode::SERVICE_UNAVAILABLE, e.code, e.message))?;
+    // A bot may be bound to a harness that is installed but not signed in (the owner created it
+    // before adding the login). Its first turn says so in one sentence, naming the login, instead of
+    // spawning a CLI that fails with its own stderr.
+    let path_env = std::env::var_os("PATH");
+    if let Some(sentence) =
+        crate::harness::login::turn_refusal(&st.home, &bot, bound.driver, path_env.as_deref())
+    {
+        return Err(refused(StatusCode::CONFLICT, "harness_not_signed_in", sentence));
+    }
+    let steerable = bound.driver.capabilities.session_steer;
     let conversation = st.store.conversation_ensure(&bot);
 
     let turn_id = format!("turn-{}", crate::auth::random_token(12));

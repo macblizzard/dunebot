@@ -196,21 +196,54 @@ itself.
 ## The driver table
 
 `duned/src/harness/drivers.rs` holds `DRIVERS: &[Driver]`. Each entry is a `const` struct: id, display
-name, program, args, env, default model, capability flags, home strategy, model-config location, notes.
+name, program, ACP transport (`acp` for a CLI that speaks ACP itself, `acp-adapter` for one reached
+through an adapter), args, env, default model, capability flags, home strategy, model-config
+location, config directory, the folder its per-bot skills live in, how its login works, and notes.
 
-| id | argv | per-bot home | permission requests | loadSession | systemPrompt | model config |
+**Three harnesses, in this order**: OpenCode, `omp`, Codex.
+
+| id | transport | a bot's own | config dir | skills | login | model |
 |---|---|---|---|---|---|---|
-| `opencode` | `opencode acp` | isolated (`HOME` + `XDG_*` → bot) | yes | no | no | `.config/opencode/opencode.json` → `model` |
-| `omp` | `omp acp` | isolated (`PI_CODING_AGENT_DIR` + `HOME` → bot) | no (unobserved) | **yes** | no | `--model <provider/model>` on the argv |
+| `opencode` | `opencode acp` | isolated (`HOME` + `XDG_*` → bot) | `.config/opencode` | `.claude/skills` | provider picker + key | `.config/opencode/opencode.json` → `model` |
+| `omp` | `omp acp` | isolated (`HOME` + `XDG_*`, `PI_CODING_AGENT_DIR` → bot) | `.omp` | `.omp/agent/skills` | provider picker + key (`omp auth import`) | `--model <provider/model>` on the argv |
+| `codex` | `codex-acp` (adapter) | isolated (`HOME` + `CODEX_HOME` → bot) | `.codex` | `.agents/skills` | ChatGPT login (`codex login`) or an API key | none (the model comes from Codex's catalogue) |
 
-`omp` also takes the binary from `OMP_BIN` when it is set, and `omp` is the only driver with a
-**credential store** rather than a credential file — see *Oh My Pi* below.
+`omp` also takes the binary from `OMP_BIN` when it is set. Every driver names one host-level login
+that every bot's home links to — see *Where each CLI keeps its own state* below.
 
 **Install state is the binary's own answer.** `drivers::install_state` locates the program (`bin_env`,
 else `PATH`) and runs `<program> --version` with a five-second deadline; a path that cannot say what
 it is (a half-downloaded file, a shim that exits 1, a binary for another libc) is *not* installed —
 it fails a turn later with a worse error. Answers are memoised for 30 s because the Providers page
 asks per render.
+
+**Codex has no ACP of its own.** `codex-acp` is the adapter OpenAI's ACP client and this host use: it
+starts the Codex App Server and translates ACP to it over stdio. The entry's `program` is still
+`codex` — `codex --version` is the install question, because an adapter with no CLI behind it is
+useless — and `spawn_argv()` answers `codex-acp` with no arguments. Both are installed together from
+the pinned npm packages in `deploy/docker/Dockerfile.full`; on a host where the adapter is missing, a
+turn is refused in one sentence naming the install rather than spawning nothing.
+
+**Where each CLI keeps its own state**, inside a bot's harness directory (which is its `HOME`):
+
+| id | environment | a bot's own | the one host-level login |
+|---|---|---|---|
+| `opencode` | `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME` | `.config/opencode/`, `.local/share/opencode/` | `harness/opencode/auth.json` → `bots/BOT/harness/.local/share/opencode/auth.json` |
+| `omp` | `XDG_*`, `PI_CODING_AGENT_DIR` | `.omp/agent/` | `harness/omp/agent.db` → `bots/BOT/harness/.omp/agent/agent.db` |
+| `codex` | `CODEX_HOME` | `.codex/config.toml`, sessions | `harness/codex/auth.json` → `bots/BOT/harness/.codex/auth.json` |
+
+`CODEX_HOME` is the driver directory itself on the host, which is what puts `auth.json` at
+`harness/codex/auth.json`; inside a bot it is the bot's `~/.codex`. Codex's login is written with
+`cli_auth_credentials_store = "file"` in that directory's `config.toml` (duned appends the line when
+the file does not choose a store), because a container has no OS keyring and the file is the only copy
+every bot's symlink can reach.
+
+**Skills.** A bot's skills are written into the folder *its* driver reads: `opencode` reads
+`~/.claude/skills` (where the host has always written them, so existing bots keep working), `omp`
+reads its agent directory's `skills/` (`.omp/agent/skills` — its own highest-precedence provider;
+it reads `.claude/skills` only at a *project* root, which is not where a bot's skills live) and Codex
+reads `~/.agents/skills`. `bot_skills` reads `Driver::skills_dir`, so the panel's list and the
+harness's own load are the same directory.
 
 **What the flags mean.** ACP v1 makes text prompts, `session/update` streaming and accepting
 `mcpServers` on `session/new` mandatory; everything else is optional. The table records what we have
@@ -288,29 +321,36 @@ resolves a provider credential in its own order, and only these are files or var
 
 | Source | Path (host-level) | Written by |
 |---|---|---|
-| `apiKey:` pinned on a custom provider | `$DUNE_HOME/harness/omp/.omp/agent/models.yml` (then `.yaml`) | a person, by hand — this host never writes it |
-| Stored login (API key or OAuth) | `$DUNE_HOME/harness/omp/.omp/agent/agent.db` | `omp login <provider>`, its own command |
+| `apiKey:` pinned on a custom provider | `$DUNE_HOME/harness/omp/models.yml` (then `.yaml`) | a person, by hand — this host never writes it |
+| Stored login (API key or OAuth) | `$DUNE_HOME/harness/omp/agent.db` | `omp login <provider>` or `omp auth import -` |
 | Provider environment variable | `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, … | whoever runs the daemon |
 
-So `Driver::auth_file` is `None` and `Driver::store` carries those facts. The Providers row shows, for
-this host: the `models.yml` path and whether it exists, the `agent.db` path and whether it exists, the
-provider variables and whether each is set, and the exact command to sign in — with the agent
-directory made explicit, because `omp login` with a different one would write a login this daemon
-never reads:
+The host-level directory `harness/omp` **is** `omp`'s agent directory on this host: both the login
+command and the import run with `PI_CODING_AGENT_DIR` set to it, so `agent.db` and `models.yml` sit at
+its top. `Driver::auth_file` names that store file (`.omp/agent/agent.db`, relative to a bot's home),
+which is how one host-level login is linked into every bot's own agent directory — the same one-login
+shape as `opencode` and Codex — and `Driver::store` carries the paths, the command and the variable
+names. The Providers row shows, for this host: the `models.yml` path and whether it exists, the
+`agent.db` path and whether it exists, the provider variables and whether each is set, and the exact
+command to sign in — with the agent directory made explicit, because `omp login` with a different one
+would write a login this daemon never reads:
 
 ```text
-PI_CODING_AGENT_DIR=/data/harness/omp/.omp/agent omp login anthropic
+PI_CODING_AGENT_DIR=/data/harness/omp omp login anthropic
 ```
 
-`POST /v1/harness/omp/credentials` is refused with `no_credential_file` and that same sentence. A
+`POST /v1/harness/omp/credentials` (the opencode-shaped writer) is refused with `use_provider_route`
+in one sentence pointing at `PUT /v1/providers/omp/providers/{provider}`, which hands the key to
+`omp auth import -`. A
 value never appears: the panel reports *presence*, never content.
 
-**Why a command and not a form.** The credentials are inside `agent.db`, a SQLite database with its
-own schema and its own machine-encryption key (`omp auth key`). Writing it from Rust would mean
-inventing that schema, and the only documented alternative — `omp auth import <file>` — takes the
-output of `omp auth export`, a shape this build has not observed and would therefore have to guess.
-The documented login command is real, it writes exactly where the harness reads, and it is what the
-panel prints.
+**Why the CLI's importer and not a writer.** The credentials are inside `agent.db`, a SQLite database
+with its own schema and its own machine-encryption key (`omp auth key`). Writing it from Rust would
+mean inventing that schema, so the host never touches the database: it pipes
+`{"version":1,"credentials":[{"provider":…,"credential":{"type":"api_key","key":…}}]}` into
+`omp auth import -` with the agent directory set — the CLI's own documented importer, the shape
+`omp auth export` round-trips. The login command is still what the panel prints for a person at a
+terminal; both write exactly where the harness reads.
 
 ### Models
 
@@ -347,7 +387,7 @@ which scans **`<agent dir>/skills`**; the `claude` provider only reads `.claude/
 root, so a bot's `~/.claude/skills` is invisible to it. The table therefore carries
 
 ```rust
-skills_dir: ".omp/agent/skills"   // opencode: ".claude/skills"
+skills_dir: Some(".omp/agent/skills")  // opencode: Some(".claude/skills"), codex: Some(".agents/skills")
 ```
 
 and `bot_skills.rs`, the bundled-skill install and the Computer tab all ask the driver
@@ -557,7 +597,96 @@ one of those for the whole host.
 
 A harness cannot answer until its CLI has a provider credential, and the only way to give it one used
 to be `opencode auth login` in a shell **on the host** — a container the owner may never shell into.
-So the daemon owns the file, and the apps can write it:
+So the daemon owns the login, and the apps can write it.
+
+### `/v1/providers`: one shape for the three harnesses
+
+The Providers panel is drawn from a single route. It answers **exactly three drivers**, in table
+order, each with its install state and its login:
+
+```
+GET /v1/providers
+{
+  "drivers": [
+    {"id": "opencode", "label": "OpenCode", "installed": true, "version": "2.4.3",
+     "transport": "acp", "acp_installed": true,
+     "login": {"state": "ready", "account": "opencode-go",
+               "setup": {"kind": "provider-picker", "url": null, "code": null,
+                         "instructions": "…", "providers": [{"id": "anthropic",
+                                                              "label": "Anthropic",
+                                                              "has_key": true}]}}},
+    {"id": "omp", …},
+    {"id": "codex", "label": "Codex", "version": "codex-cli 0.172.0",
+     "transport": "acp-adapter",
+     "login": {"state": "none", "account": null,
+               "setup": {"kind": "chatgpt", "url": null, "code": null,
+                         "instructions": "…"}}}
+  ],
+  "count": 3
+}
+```
+
+`state` is one of `none`, `pending`, `ready`. `transport` is `acp` for a CLI that speaks ACP itself and
+`acp-adapter` for Codex, which is reached through `codex-acp`. `setup.kind` is `chatgpt`,
+`provider-picker` or `config-file`; a picker carries its `providers` array, everything else does not.
+`version` is the first line of `<program> --version`, cached per process.
+
+```
+POST   /v1/providers/{id}/login               → 202 {login_id, url, code, instructions}
+GET    /v1/providers/{id}/login/{login_id}    → 200 {state, account, detail}
+POST   /v1/providers/{id}/login/cancel        → 200 {state, account, detail}
+PUT    /v1/providers/{id}/providers/{provider}   {key} → 200 {driver, provider, mask, stored, path}
+DELETE /v1/providers/{id}/providers/{provider}   → 200 {driver, provider, deleted, cleared}
+GET    /v1/providers/{id}/models              → that driver's own catalogue (`model_catalogue`)
+```
+
+Every refusal is one sentence with a stable `error` code. A key is written where its CLI actually
+reads it, is never answered back as a value (only `mask`), and the file is `0600` from creation.
+
+| driver | `POST …/login` starts | secret lands in | written by |
+|---|---|---|---|
+| `codex` | `codex login --device-auth` | `harness/codex/auth.json` | that child, or `POST`/`PUT` with an API key (`OPENAI_API_KEY` in the same file) |
+| `opencode` | nothing — the picker is the flow | `harness/opencode/auth.json` (`{provider:{type:"api",key}}`) | `credentials::set`, 0600 |
+| `omp` | nothing — the picker is the flow | `harness/omp/agent.db` (the CLI's encrypted store) | `omp auth import -` with the key on stdin |
+
+**Codex's flow, step by step.** `POST /v1/providers/codex/login` spawns `codex login --device-auth`
+with `HOME`/`CODEX_HOME` at `harness/codex`, reads its stdout and stderr **as they appear**, and
+answers `202` with the link and the one-time code it printed:
+
+```json
+{"login_id": "lgn_…", "url": "https://chatgpt.com/auth/device", "code": "WDJB-MJHT",
+ "instructions": "Open the link and enter the code — this sheet flips on its own."}
+```
+
+The poll reads `harness/codex/auth.json` on every request and answers `ready` with the account that
+file names as soon as it lands (the `email` claim of the ChatGPT id token, else its account id, else
+"API key"). `cancel` kills the child.
+
+**A link with no code is a complete answer**, not a failure. Some Codex builds only offer the
+localhost-callback flow; then `url` is returned alone, `code` is `null`, and `instructions` says
+plainly that no code is needed — the answer never invents a code. That flow needs the browser to come
+back to port 1455 on this host, which is why the sentence names it: forward the port (`ssh -L
+1455:localhost:1455`) or use the API key instead.
+
+**A flow that cannot finish says so.** If `codex login` prints neither a link nor a code (device login
+disabled for the account, for instance), the start route answers `409 login_unavailable` with one
+sentence that offers the API-key path. If a flow prints a link and nobody approves it, the poll stops
+reporting `pending` after fifteen minutes and answers `none` with the same sentence. Nothing is left
+spinning.
+
+**`omp` has no plain credential file.** Its logins live in `~/.omp/agent/agent.db`, encrypted with its
+own master key, so the host never writes that file: it hands the key to `omp auth import -`, which is
+documented by the CLI and is what `/app/providers` does with a typed key. The host keeps a
+`providers.json` index beside it (provider ids, masks, times — never a key) so the picker can say
+`has_key` without decrypting anything. `omp` has no per-provider delete: `DELETE` clears a
+single-provider store, and refuses in one sentence when it holds more than one.
+
+### The older credential routes
+
+`/v1/harness/providers` and `/v1/harness/{driver}/credentials` still exist for `opencode`, whose
+`auth.json` this host has written since the first slice. They refuse `omp` and `codex` in one sentence
+pointing at the `/v1/providers/...` route, because their writer produces opencode's document shape and
+would either be ignored or corrupt another CLI's store.
 
 ```
 $DUNE_HOME/harness/opencode/auth.json        the login, 0600, in the shape `opencode` itself reads

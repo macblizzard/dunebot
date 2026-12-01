@@ -103,6 +103,12 @@ fn serve(tag: &str, mode: &str) -> (Server, PathBuf) {
 /// knobs a test sets so it does not have to wait ten seconds for a comment or a minute for a sweep.
 fn serve_with(tag: &str, mode: &str, extra: &[(&str, &str)]) -> (Server, PathBuf) {
     let home = scratch(tag);
+    // The host is signed in: a turn on an installed-but-unsigned harness is refused by design, and
+    // this suite is about the turn, not the gate. One `auth.json` is the login a real
+    // `opencode auth login` writes.
+    let auth = home.join("harness/opencode/auth.json");
+    std::fs::create_dir_all(auth.parent().expect("harness dir")).expect("harness dir");
+    std::fs::write(&auth, r#"{"opencode-go":{"type":"api","key":"sk-test-login"}}"#).expect("auth");
     let shim = home.join("shim");
     if !fake_opencode(&shim) {
         panic!("python3 (or the fixture) is not available for the fake ACP child");

@@ -45,6 +45,7 @@ pub mod binding;
 pub mod credentials;
 pub mod drivers;
 pub mod images;
+pub mod login;
 pub mod mcp_host;
 pub mod owner;
 pub mod prewarm;

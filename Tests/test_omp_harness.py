@@ -7,8 +7,9 @@ that it stays fixed, and it checks the four things that were wrong:
 
 * **The driver is real.** `omp acp`, `OMP_BIN`, `PI_CODING_AGENT_DIR`, its own skills root and a
   `--model` argv — read out of `duned/src/harness/drivers.rs`.
-* **No credential path is invented.** The `omp` entry has `auth_file: None`, and no surface (web
-  page, both apps, docs) names `harness/omp/auth.json` or any other `auth.json` for it.
+* **No credential path is invented.** The `omp` entry names its own store file
+  (`harness/omp/agent.db`, linked into every bot's agent directory), and no surface (web page,
+  both apps, docs) names `harness/omp/auth.json` or any other `auth.json` for it.
 * **The panel says what `omp` reads.** Its row is drawn from the facts (`models.yml`, `agent.db`,
   the provider variables, the login command), and the placeholder sentence is gone from all three
   renderers.
@@ -81,11 +82,11 @@ class TheDriverIsReal(unittest.TestCase):
         self.assertIn('model_config: ModelConfig::Argv("--model")', omp_entry())
 
     def test_it_reads_its_own_skills_root(self) -> None:
-        self.assertIn('skills_dir: ".omp/agent/skills"', omp_entry())
+        self.assertIn('skills_dir: Some(".omp/agent/skills")', omp_entry())
         # `omp` reads `.claude/skills` only at a *project* root, so a bot's own folder there would be
         # invisible to it. `.claude/skills` belongs to the opencode entry and to the fallback.
         self.assertNotIn(
-            'skills_dir: ".claude/skills"',
+            'skills_dir: Some(".claude/skills")',
             omp_entry(),
             "the omp entry must not claim the Claude root; its native provider scans its agent dir",
         )
@@ -113,10 +114,14 @@ class TheDriverIsReal(unittest.TestCase):
 
 
 class NoCredentialPathIsInvented(unittest.TestCase):
-    def test_the_driver_names_no_credential_file(self) -> None:
+    def test_the_driver_names_its_own_store_file(self) -> None:
+        # The merge made one login shape for all three drivers: `auth_file` names the file the host
+        # keeps one copy of and links into every bot. For `omp` that file is its store, not a JSON
+        # document this host writes — the key still goes in through `omp auth import`.
         entry = omp_entry()
-        self.assertIn("auth_file: None", entry)
-        self.assertNotIn("auth_file: Some", entry)
+        self.assertIn('auth_file: Some(".omp/agent/agent.db")', entry)
+        self.assertIn("key_sink: KeySink::CliImport", entry)
+        self.assertNotIn("auth.json", entry)
 
     def test_no_surface_names_an_omp_auth_json(self) -> None:
         for path in (WEB_PANEL, MAC_PANEL, IOS_PANEL, HARNESS_DOC, CREDENTIALS):
@@ -272,7 +277,9 @@ class TheImageAndTheDocs(unittest.TestCase):
 
     def test_the_feature_matrix_separates_the_two_logins(self) -> None:
         text = read(FEATURE_MATRIX)
-        self.assertIn("no_credential_file", text)
+        # The harness credential writer is opencode's `auth.json` shape; `omp` (and Codex) are
+        # refused with `use_provider_route`, pointing at `/v1/providers/…`.
+        self.assertIn("use_provider_route", text)
         self.assertIn("harness/.omp/agent/skills", text)
 
 
