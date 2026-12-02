@@ -55,4 +55,22 @@ done
 anon=$(curl -s -m 30 "https://api.github.com/repos/$TARGET_REPO/releases?per_page=40" | grep -c "\"tag_name\": *\"$TAG\"")
 [ "$anon" -ge 1 ] || { echo "error: the anonymous feed does not list $TAG" >&2; exit 1; }
 
+# `releases/latest/download/mac.json` is how every installed app asks "is there a newer build", and
+# GitHub's "latest" is the newest release of any kind — so uploading a host release here makes it the
+# latest and takes the app's feed down with a 404. Put the newest app release back on top, then read
+# the app's own URL until it answers.
+latest_app=$(gh release list --repo "$TARGET_REPO" --limit 40 --json tagName,publishedAt,isPrerelease \
+    --jq '[.[] | select(.tagName | startswith("v0.1.")) | select(.isPrerelease | not)] | sort_by(.publishedAt) | last | .tagName')
+if [ -n "$latest_app" ] && [ "$latest_app" != "null" ]; then
+    gh release edit "$latest_app" --repo "$TARGET_REPO" --latest=true >/dev/null
+    echo "kept the app feed on $latest_app"
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+        code_add=$(curl -s -o /dev/null -w '%{http_code}' -L -m 30 \
+            "https://github.com/$TARGET_REPO/releases/latest/download/mac.json?cb=$(date +%s)")
+        [ "$code_add" = "200" ] && break
+        sleep 10
+    done
+    [ "$code_add" = "200" ] || echo "warning: the app feed still answers $code_add — the CDN may hold its 404 for a few minutes" >&2
+fi
+
 echo "ok: $TAG is public at https://github.com/$TARGET_REPO/releases/tag/$TAG"
