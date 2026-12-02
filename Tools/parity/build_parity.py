@@ -1092,9 +1092,9 @@ FEATURES: list[dict] = [
         area="Web app",
         feature="Routines: see, pause, resume and edit a bot's scheduled prompts",
         owner="daemon",
-        status="NEEDS_DAEMON_WORK",
-        work="no routine store of duned's own exists yet (rows `work-routines`); the web app has no routines surface at all, so a browser user cannot see or edit a schedule",
-        evidence="duned/src/routines.rs (cron.manage passthrough); duned/src/web/mod.rs (no routines page); Sources/DuneUI/BotRoutinesSheet.swift",
+        status="WORKS_AS_IS",
+        work="none",
+        evidence="duned/src/routines_host.rs (the host's own routines.json and scheduler; create/patch/delete); duned/src/web/routines.rs (GET /app/routines and /app/bots/{bot}/routines — add, edit, pause, delete, with the prompt drawn from the record and the \"only fires while the host is up\" sentence); Sources/DuneUI/BotRoutinesSheet.swift",
         seam="",
     ),
     dict(

@@ -244,7 +244,19 @@ fn no_external_host(path: &str, body: &str) {
 async fn anonymous_page_requests_are_sent_to_the_login_and_nothing_else_is_served() {
     let (browser, _web, app, dir) = boot("anon").await;
     seed_user(&app);
-    for path in ["/app/bots", "/app/bots/aria", "/app/cards", "/app/bots/aria/attachments"] {
+    for path in [
+        "/app/bots",
+        "/app/bots/aria",
+        "/app/cards",
+        "/app/bots/aria/attachments",
+        // The five BOTS settings pages: every one of them is behind the same gate as the rest.
+        "/app/defaults",
+        "/app/categories",
+        "/app/routines",
+        "/app/bots/aria/skills",
+        "/app/bots/aria/mcp",
+        "/app/bots/aria/routines",
+    ] {
         let response = browser.get(path).send().await.expect("get");
         assert_eq!(response.status(), reqwest::StatusCode::SEE_OTHER, "{path}");
         assert!(
@@ -1837,7 +1849,8 @@ async fn the_settings_page_lists_every_pane_the_mac_has_and_no_dead_link() {
         &rest[..rest.find('"').unwrap()]
     }) {
         // The shell's own `<link>`/`<script>` are assets this process serves, not destinations.
-        assert!(["/app/bots", "/app/providers", "/app/cards", "/app/settings", "/app/search"]
+        assert!(["/app/bots", "/app/providers", "/app/cards", "/app/settings", "/app/search",
+                 "/app/defaults", "/app/categories", "/app/routines"]
                     .contains(&href)
                 || href.starts_with("/app/bots/")
                 || href.starts_with("/app/assets/"),
@@ -1845,9 +1858,13 @@ async fn the_settings_page_lists_every_pane_the_mac_has_and_no_dead_link() {
     }
     // A disabled row carries its reason, so it is never a control that silently does nothing.
     let disabled = body.matches("class=\"settings-disabled\"").count();
-    assert!(disabled >= 8, "the app's unported panes are drawn, not omitted: {body}");
+    assert!(disabled >= 4, "the app's unported panes are drawn, not omitted: {body}");
     assert_eq!(body.matches("class=\"settings-disabled\" title=\"").count(), disabled,
                "every disabled row says why in its title");
+    // The BOTS rows are pages now: each one is a link, and none of them is a badge any more.
+    for href in ["/app/defaults", "/app/categories", "/app/routines"] {
+        assert!(body.contains(&format!("href=\"{href}\"")), "the BOTS row for {href} is not a link: {body}");
+    }
     no_duplicate_attributes("/app/settings", &body);
     std::fs::remove_dir_all(&dir).ok();
 }
@@ -2615,12 +2632,18 @@ async fn settings_links_the_computer_and_the_library_instead_of_disabling_them()
     browser.cookie = Some(session_cookie(&response));
     let body = browser.get("/app/settings").send().await.expect("settings").text().await.expect("body");
 
-    for page in ["computer", "library"] {
+    for page in ["computer", "library", "skills", "mcp"] {
         assert!(
             body.contains(&format!("href=\"/app/bots/aria/{page}\"")),
             "Settings does not link `{page}`: {body}"
         );
     }
+    // Four bot-scoped rows, and each says which bot it opens: computer, library, skills, MCP.
+    assert_eq!(
+        body.matches("This row opens `aria`").count(),
+        4,
+        "a bot-scoped row does not name the bot it opens: {body}"
+    );
     // The rows that used to be dashed badges: the words are gone, and so is the badge.
     assert!(!body.contains("Computer control needs the native shell"), "{body}");
     assert!(!body.contains("the browser cannot open a bot's desktop"), "{body}");
@@ -2645,5 +2668,460 @@ async fn settings_links_the_computer_and_the_library_instead_of_disabling_them()
             "the panel's `{page}` row is not a link: {panel}"
         );
     }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+// ---------------------------------------------------------------------------------------------
+// The five BOTS settings: defaults, categories, routines, skills, MCP
+// ---------------------------------------------------------------------------------------------
+
+/// `GET /app/defaults` edits the one default the host really keeps — the soul a new bot is seeded
+/// with — and the save is the same document `PUT /v1/bot-defaults/soul` writes. Persona and memory
+/// are per bot, so the page names where they live instead of drawing a form that writes nowhere.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_defaults_page_saves_the_soul_a_new_bot_starts_from() {
+    let (mut browser, _web, app, dir) = boot("web-defaults").await;
+    let csrf = browser.sign_in(&app).await;
+
+    let page = browser.get("/app/defaults").send().await.expect("defaults");
+    assert_eq!(page.status(), reqwest::StatusCode::OK);
+    let body = page.text().await.expect("body");
+    assert!(body.contains("Default soul"), "the row names the default: {body}");
+    assert!(body.contains("Nothing saved yet"), "an empty default says so: {body}");
+    assert!(body.contains("action=\"/app/defaults/soul\""), "{body}");
+    assert!(body.contains("Persona") && body.contains("Memory"), "the per-bot rows are named: {body}");
+    assert!(
+        body.contains("per bot") || body.contains("one bot's"),
+        "the page says persona and memory are per bot: {body}"
+    );
+    no_external_host("/app/defaults", &body);
+    no_duplicate_attributes("/app/defaults", &body);
+
+    let saved = browser
+        .post("/app/defaults/soul")
+        .form(&[("_csrf", csrf.as_str()), ("text", "You are Nova. Be brief.")])
+        .send()
+        .await
+        .expect("save");
+    assert_eq!(saved.status(), reqwest::StatusCode::SEE_OTHER, "a save redirects back");
+
+    // The document the Mac's pane reads now holds it, and a new bot would be seeded from it.
+    assert_eq!(
+        crate::bridge_routes::default_soul(&dir).as_deref(),
+        Some("You are Nova. Be brief."),
+        "the saved default is the one a create seeds"
+    );
+    let after = browser.get("/app/defaults").send().await.expect("after").text().await.expect("body");
+    assert!(after.contains("You are Nova. Be brief."), "the field shows what was saved: {after}");
+    assert!(after.contains("Saved"), "the redirect carries the sentence: {after}");
+
+    // A blank save clears it — "no default" is a real state, not an empty document.
+    let cleared = browser
+        .post("/app/defaults/soul")
+        .form(&[("_csrf", csrf.as_str()), ("text", "   ")])
+        .send()
+        .await
+        .expect("clear");
+    assert_eq!(cleared.status(), reqwest::StatusCode::SEE_OTHER);
+    assert_eq!(crate::bridge_routes::default_soul(&dir), None, "a blank soul is no soul");
+
+    // The ceiling `seed_soul` applies is refused here, where the owner can still see the text.
+    let huge = "x".repeat(crate::instructions::MAX_DOCUMENT_BYTES + 1);
+    let refused = browser
+        .post("/app/defaults/soul")
+        .form(&[("_csrf", csrf.as_str()), ("text", huge.as_str())])
+        .send()
+        .await
+        .expect("too big");
+    assert_eq!(refused.status(), reqwest::StatusCode::SEE_OTHER);
+    let location = refused.headers()["location"].to_str().unwrap().to_string();
+    assert!(location.contains("error="), "an oversized soul is a sentence: {location}");
+    assert_eq!(
+        crate::bridge_routes::default_soul(&dir),
+        None,
+        "an oversized soul was stored, and a new bot would have started without one"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The categories page is the file's four verbs in a browser: create, rename, reorder one slot at a
+/// time, delete — and a deleted group's bots fall back to Uncategorized rather than disappearing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_categories_page_creates_renames_moves_and_deletes() {
+    let (mut browser, _web, app, dir) = boot("web-categories").await;
+    seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
+    let csrf = browser.sign_in(&app).await;
+
+    let page = browser.get("/app/categories").send().await.expect("categories");
+    assert_eq!(page.status(), reqwest::StatusCode::OK);
+    let body = page.text().await.expect("body");
+    assert!(body.contains("No groups yet"), "an empty host says so: {body}");
+    assert!(body.contains("action=\"/app/categories\""), "{body}");
+    no_external_host("/app/categories", &body);
+    no_duplicate_attributes("/app/categories", &body);
+
+    for name in ["work", "lab"] {
+        let made = browser
+            .post("/app/categories")
+            .form(&[("_csrf", csrf.as_str()), ("name", name)])
+            .send()
+            .await
+            .expect("create");
+        assert_eq!(made.status(), reqwest::StatusCode::SEE_OTHER, "{name} was not created");
+    }
+    let document = browser.get("/app/categories").send().await.expect("after").text().await.expect("body");
+    assert!(document.contains("work") && document.contains("lab"), "{document}");
+    assert!(document.contains("action=\"/app/categories/move\""), "the move control is there: {document}");
+
+    // Move `lab` up: the arrangement is the file's, whole.
+    browser
+        .post("/app/categories/move")
+        .form(&[("_csrf", csrf.as_str()), ("name", "lab"), ("direction", "up")])
+        .send()
+        .await
+        .expect("move");
+    let arranged: Vec<String> = crate::categories::read(&dir)
+        .expect("read")
+        .arranged()
+        .iter()
+        .map(|category| category.name.clone())
+        .collect();
+    assert_eq!(arranged, vec!["lab", "work"], "the move rewrote the order");
+
+    // Rename, and put the bot in it through the bot's own field (the panel's route).
+    browser
+        .post("/app/categories/rename")
+        .form(&[("_csrf", csrf.as_str()), ("from", "lab"), ("to", "Lab")])
+        .send()
+        .await
+        .expect("rename");
+    crate::categories::assign(&dir, "aria", Some("Lab")).expect("assign");
+    let page = browser.get("/app/categories").send().await.expect("page").text().await.expect("body");
+    assert!(page.contains("Lab") && page.contains("aria"), "the group names its bot: {page}");
+
+    browser
+        .post("/app/categories/delete")
+        .form(&[("_csrf", csrf.as_str()), ("name", "Lab")])
+        .send()
+        .await
+        .expect("delete");
+    let after = crate::categories::read(&dir).expect("read");
+    assert!(after.categories.iter().all(|category| category.name != "Lab"));
+    assert_eq!(after.category_of("aria"), None, "its bot is Uncategorized, not deleted");
+    assert!(crate::harness::binding::has_binding_file(&dir, "aria"), "the bot still exists");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// On a host whose engine owns the groups the page is one sentence, and a form post is refused with
+/// the same sentence — nothing is written for a host that answers `501 engine_only`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_engine_owned_host_draws_one_sentence_and_refuses_the_write() {
+    let (mut browser, _web, app, dir) = boot("web-categories-engine").await;
+    std::fs::create_dir_all(app.engine_home.join("profiles").join("aria")).expect("a profile");
+    seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
+    let csrf = browser.sign_in(&app).await;
+
+    let body = browser.get("/app/categories").send().await.expect("page").text().await.expect("body");
+    assert!(body.contains("belong to this host's engine"), "{body}");
+    for action in ["/app/categories", "/app/categories/rename", "/app/categories/delete", "/app/categories/move"] {
+        assert!(
+            !body.contains(&format!("action=\"{action}\"")),
+            "an engine-owned host must draw no control that could only be refused: {action} in {body}"
+        );
+    }
+    no_duplicate_attributes("/app/categories", &body);
+
+    let refused = browser
+        .post("/app/categories")
+        .form(&[("_csrf", csrf.as_str()), ("name", "work")])
+        .send()
+        .await
+        .expect("create");
+    assert_eq!(refused.status(), reqwest::StatusCode::SEE_OTHER);
+    let location = refused.headers()["location"].to_str().unwrap().to_string();
+    assert!(location.contains("error="), "the refusal is a sentence: {location}");
+    assert!(!crate::categories::path(&dir).exists(), "an engine-owned host wrote categories.json");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The routines page adds, edits, pauses and deletes through `routines_host`'s own handlers, and says
+/// plainly that a routine fires only while the host is up.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_routines_page_adds_edits_pauses_and_deletes() {
+    let (mut browser, _web, app, dir) = boot("web-routines").await;
+    seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
+    let csrf = browser.sign_in(&app).await;
+
+    let body = browser.get("/app/routines").send().await.expect("routines").text().await.expect("body");
+    assert_eq!(
+        body.contains("No routines on this host yet"), true,
+        "an empty host says so: {body}"
+    );
+    assert!(body.contains("only fires while this host is up"), "the warning is on the page: {body}");
+    assert!(body.contains("action=\"/app/routines\""), "{body}");
+    no_external_host("/app/routines", &body);
+    no_duplicate_attributes("/app/routines", &body);
+
+    let made = browser
+        .post("/app/routines")
+        .form(&[
+            ("_csrf", csrf.as_str()),
+            ("bot", "aria"),
+            ("prompt", "summarise the morning"),
+            ("schedule", "daily at 09:00"),
+            ("timezone", "UTC"),
+            ("name", "Morning"),
+        ])
+        .send()
+        .await
+        .expect("create");
+    assert_eq!(made.status(), reqwest::StatusCode::SEE_OTHER);
+    let rows = app.routines_host.snapshot();
+    assert_eq!(rows.len(), 1, "the routine reached the host's store");
+    assert_eq!(rows[0].bot, "aria");
+    assert_eq!(rows[0].prompt, "summarise the morning");
+    assert!(rows[0].enabled, "a routine added without `start paused` is on");
+    let id = rows[0].id.clone();
+
+    let page = browser.get("/app/routines").send().await.expect("page").text().await.expect("body");
+    assert!(page.contains("Morning"), "{page}");
+    assert!(page.contains("daily at 09:00"), "{page}");
+    assert!(page.contains("summarise the morning"), "the prompt is drawn: {page}");
+    assert!(page.contains("action=\"/app/routines/update\""), "{page}");
+    assert!(page.contains("action=\"/app/routines/toggle\""), "{page}");
+
+    // The per-bot page draws the same routine and fixes the bot.
+    let per_bot = browser
+        .get("/app/bots/aria/routines")
+        .send()
+        .await
+        .expect("bot routines")
+        .text()
+        .await
+        .expect("body");
+    assert!(per_bot.contains("Morning"), "{per_bot}");
+    assert!(per_bot.contains("action=\"/app/bots/aria/routines\""), "{per_bot}");
+    assert!(!per_bot.contains("<select name=\"bot\""), "the bot is fixed by the address: {per_bot}");
+
+    // Edit: a new prompt and a new schedule, saved through `patch_routine`.
+    browser
+        .post("/app/routines/update")
+        .form(&[
+            ("_csrf", csrf.as_str()),
+            ("id", id.as_str()),
+            ("name", "Morning"),
+            ("prompt", "summarise the whole day"),
+            ("schedule", "every 15 minutes"),
+            ("timezone", ""),
+            ("next", "/app/bots/aria/routines"),
+        ])
+        .send()
+        .await
+        .expect("update");
+    let edited = app.routines_host.snapshot()[0].clone();
+    assert_eq!(edited.prompt, "summarise the whole day");
+    assert_eq!(edited.schedule, "every 15 minutes");
+    assert_eq!(edited.timezone, None, "an empty zone is this host's clock");
+
+    // Pause, then read it back as paused — the host's own word for "off".
+    browser
+        .post("/app/routines/toggle")
+        .form(&[("_csrf", csrf.as_str()), ("id", id.as_str()), ("enabled", "false")])
+        .send()
+        .await
+        .expect("pause");
+    assert!(!app.routines_host.snapshot()[0].enabled, "pausing reached the store");
+
+    // A refused prompt is the host's sentence, drawn on the page the form came from.
+    let refused = browser
+        .post("/app/routines/update")
+        .form(&[
+            ("_csrf", csrf.as_str()),
+            ("id", id.as_str()),
+            ("name", "Morning"),
+            ("prompt", "   "),
+            ("schedule", "daily at 09:00"),
+            ("timezone", ""),
+        ])
+        .send()
+        .await
+        .expect("refuse");
+    assert_eq!(refused.status(), reqwest::StatusCode::SEE_OTHER);
+    let location = refused.headers()["location"].to_str().unwrap().to_string();
+    assert!(location.contains("error="), "an empty prompt is refused with a sentence: {location}");
+    assert!(
+        location.contains("prompt%20is%20required") || location.contains("a+prompt+is+required"),
+        "the refusal is the host's own sentence: {location}"
+    );
+    // …and the routine it was about is untouched.
+    assert_eq!(app.routines_host.snapshot()[0].prompt, "summarise the whole day");
+
+    browser
+        .post("/app/routines/delete")
+        .form(&[("_csrf", csrf.as_str()), ("id", id.as_str())])
+        .send()
+        .await
+        .expect("delete");
+    assert!(app.routines_host.snapshot().is_empty(), "the routine is gone");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The skills page installs a bundled skill into the bot's own folder, calls it read-only once it is
+/// there, and removes a skill the owner added — never a bundled one.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_skills_page_installs_a_bundled_skill_and_removes_only_an_owners() {
+    let (mut browser, _web, app, dir) = boot("web-skills").await;
+    seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
+    let csrf = browser.sign_in(&app).await;
+
+    let body = browser.get("/app/bots/aria/skills").send().await.expect("skills").text().await.expect("body");
+    assert!(body.contains("no skills of its own yet"), "an empty bot says so: {body}");
+    assert!(body.contains("read-only"), "the rule about bundled skills is stated: {body}");
+    assert!(body.contains("action=\"/app/bots/aria/skills/install\""), "{body}");
+    no_external_host("/app/bots/aria/skills", &body);
+    no_duplicate_attributes("/app/bots/aria/skills", &body);
+
+    // Install one of the bundled ones: the write lands in the directory this driver reads. A
+    // template that runs the local-computer CLI would be refused on this host (it has no
+    // `bin/local_computer.py`), so the test takes one that only names its siblings.
+    let name = crate::skills::BUNDLED_SKILLS
+        .iter()
+        .find(|skill| !crate::skills::needs_cli(skill))
+        .map(|skill| skill.name)
+        .expect("a bundled skill that needs no CLI");
+    let installed = browser
+        .post("/app/bots/aria/skills/install")
+        .form(&[("_csrf", csrf.as_str()), ("name", name)])
+        .send()
+        .await
+        .expect("install");
+    assert_eq!(installed.status(), reqwest::StatusCode::SEE_OTHER);
+    let root = crate::skills::harness_skills_root(&dir, "aria");
+    assert!(root.join(name).join("SKILL.md").is_file(), "the bundled skill was not written");
+
+    let after = browser.get("/app/bots/aria/skills").send().await.expect("page").text().await.expect("body");
+    assert!(after.contains(name), "{after}");
+    assert!(after.contains("Bundled · read-only"), "a bundled skill says it is read-only: {after}");
+    assert!(
+        !after.contains(&format!("action=\"/app/bots/aria/skills/remove\"")),
+        "a bundled skill must not offer a Remove: {after}"
+    );
+
+    // Removing it is refused with the reason, and the file stays.
+    let refused = browser
+        .post("/app/bots/aria/skills/remove")
+        .form(&[("_csrf", csrf.as_str()), ("name", name)])
+        .send()
+        .await
+        .expect("remove bundled");
+    assert_eq!(refused.status(), reqwest::StatusCode::SEE_OTHER);
+    assert!(
+        refused.headers()["location"].to_str().unwrap().contains("error="),
+        "a bundled removal is a sentence, not a silent success"
+    );
+    assert!(root.join(name).join("SKILL.md").is_file(), "a bundled skill was deleted");
+
+    // A skill the owner added is theirs: it appears, and Remove really removes it.
+    let mine = root.join("mine");
+    std::fs::create_dir_all(&mine).expect("skill dir");
+    std::fs::write(mine.join("SKILL.md"), "---\nname: mine\ndescription: a private one\n---\n").expect("skill");
+    let with_mine = browser.get("/app/bots/aria/skills").send().await.expect("page").text().await.expect("body");
+    assert!(with_mine.contains("mine") && with_mine.contains("a private one"), "{with_mine}");
+    assert!(with_mine.contains("action=\"/app/bots/aria/skills/remove\""), "{with_mine}");
+
+    let removed = browser
+        .post("/app/bots/aria/skills/remove")
+        .form(&[("_csrf", csrf.as_str()), ("name", "mine")])
+        .send()
+        .await
+        .expect("remove");
+    assert_eq!(removed.status(), reqwest::StatusCode::SEE_OTHER);
+    assert!(!mine.exists(), "the owner's skill was not removed");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The MCP page lists, adds and removes one server through `bot_mcp`'s handlers, and never draws a
+/// credential value it was given.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_mcp_page_adds_a_server_and_removes_it_without_echoing_a_secret() {
+    let (mut browser, _web, app, dir) = boot("web-mcp").await;
+    seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
+    let csrf = browser.sign_in(&app).await;
+
+    let body = browser.get("/app/bots/aria/mcp").send().await.expect("mcp").text().await.expect("body");
+    assert!(body.contains("No MCP servers are configured"), "an empty bot says so: {body}");
+    assert!(body.contains("action=\"/app/bots/aria/mcp/add\""), "{body}");
+    assert!(body.contains("never shown again"), "the write-only rule is stated: {body}");
+    no_external_host("/app/bots/aria/mcp", &body);
+    no_duplicate_attributes("/app/bots/aria/mcp", &body);
+
+    let added = browser
+        .post("/app/bots/aria/mcp/add")
+        .form(&[
+            ("_csrf", csrf.as_str()),
+            ("name", "files"),
+            ("transport", "stdio"),
+            ("command", "npx"),
+            ("args", "-y server-filesystem"),
+            ("env", "TOKEN=sk-marker\nROOT_DIR=/srv"),
+            ("headers", ""),
+        ])
+        .send()
+        .await
+        .expect("add");
+    assert_eq!(added.status(), reqwest::StatusCode::SEE_OTHER);
+
+    let file = crate::harness::binding::harness_home(&dir, "aria").join(crate::bot_mcp::SERVERS_FILE);
+    let stored = std::fs::read_to_string(&file).expect("the file");
+    assert!(stored.contains("sk-marker"), "the value reached the file: {stored}");
+
+    let page = browser.get("/app/bots/aria/mcp").send().await.expect("page").text().await.expect("body");
+    assert!(page.contains("files") && page.contains("npx"), "{page}");
+    assert!(page.contains("holds ROOT_DIR, TOKEN"), "the keys are named: {page}");
+    assert!(!page.contains("sk-marker"), "a listing carried a credential: {page}");
+    assert!(!page.contains("/srv"), "a listing carried a value: {page}");
+    assert!(page.contains("action=\"/app/bots/aria/mcp/remove\""), "{page}");
+
+    let removed = browser
+        .post("/app/bots/aria/mcp/remove")
+        .form(&[("_csrf", csrf.as_str()), ("name", "files")])
+        .send()
+        .await
+        .expect("remove");
+    assert_eq!(removed.status(), reqwest::StatusCode::SEE_OTHER);
+    let after = std::fs::read_to_string(&file).expect("the file");
+    assert_eq!(after, serde_json::json!({ "servers": [] }).to_string(), "the entry is gone: {after}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The five pages refuse a form without the session's token, and write nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_bots_settings_pages_refuse_a_form_without_the_token() {
+    let (mut browser, _web, app, dir) = boot("web-bots-csrf").await;
+    seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
+    browser.sign_in(&app).await;
+
+    let cases: [(&str, Vec<(&str, &str)>); 6] = [
+        ("/app/defaults/soul", vec![("text", "You are Nova.")]),
+        ("/app/categories", vec![("name", "work")]),
+        ("/app/categories/delete", vec![("name", "work")]),
+        ("/app/routines", vec![("bot", "aria"), ("prompt", "x"), ("schedule", "daily at 09:00")]),
+        ("/app/bots/aria/skills/install", vec![("name", crate::skills::SKILL_NAME)]),
+        ("/app/bots/aria/mcp/add", vec![("name", "files"), ("command", "npx")]),
+    ];
+    for (path, fields) in cases {
+        let response = browser.post(path).form(&fields).send().await.expect(path);
+        assert_eq!(response.status(), reqwest::StatusCode::FORBIDDEN, "{path} without _csrf");
+        let mut wrong = fields.clone();
+        wrong.push(("_csrf", "not-the-token"));
+        let response = browser.post(path).form(&wrong).send().await.expect(path);
+        assert_eq!(response.status(), reqwest::StatusCode::FORBIDDEN, "{path} with a wrong _csrf");
+    }
+    // Nothing was written by any of them.
+    assert_eq!(crate::bridge_routes::default_soul(&dir), None);
+    assert!(!crate::categories::path(&dir).exists());
+    assert!(app.routines_host.snapshot().is_empty());
+    assert!(!crate::skills::harness_skills_root(&dir, "aria").join(crate::skills::SKILL_NAME).exists());
+    assert!(!crate::harness::binding::harness_home(&dir, "aria").join(crate::bot_mcp::SERVERS_FILE).exists());
     std::fs::remove_dir_all(&dir).ok();
 }

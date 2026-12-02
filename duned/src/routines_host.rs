@@ -172,7 +172,12 @@ pub(crate) fn default_enabled() -> bool {
     true
 }
 
-fn routine_row(routine: &Routine) -> Value {
+/// One routine as the wire sees it: everything but the prompt.
+///
+/// `pub(crate)` because the browser's routines page draws the **same** row and adds the prompt from
+/// the record itself (`Routine.prompt`) — one computation of `next_run_at`, `paused` and `completed`,
+/// so the page and `GET /v1/routines` cannot disagree about when a routine fires next.
+pub(crate) fn routine_row(routine: &Routine) -> Value {
     let schedule = Schedule::parse(&routine.schedule).ok();
     let zone = Zone::parse(routine.timezone.as_deref()).unwrap_or(Zone::Local);
     let base = routine
@@ -701,6 +706,11 @@ pub struct RoutinePatch {
     pub schedule: Option<String>,
     #[serde(default)]
     pub timezone: Option<String>,
+    /// Write-only, like a create's prompt: a row never carries it back (see the module note), but an
+    /// owner correcting what the bot is asked to do must be able to. An empty one is refused — a
+    /// routine that fires with no words would run a turn that says nothing.
+    #[serde(default)]
+    pub prompt: Option<String>,
 }
 
 /// `PATCH /v1/routines/{id}` — retitle, reschedule, move zones, or switch it on and off. A
@@ -730,6 +740,14 @@ pub async fn patch_routine(
             return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "a routine needs a name"));
         }
     }
+    if let Some(prompt) = body.prompt.as_deref() {
+        if prompt.trim().is_empty() {
+            return Err(bad(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "a prompt is required: write what the bot should do when the schedule fires",
+            ));
+        }
+    }
     let enabled = body
         .enabled
         .or_else(|| body.paused.map(|p| !p));
@@ -751,6 +769,9 @@ pub async fn patch_routine(
             }
             if let Some(zone) = body.timezone.as_deref() {
                 row.timezone = Some(zone.trim().to_string()).filter(|z| !z.is_empty());
+            }
+            if let Some(prompt) = body.prompt.as_deref() {
+                row.prompt = prompt.trim().to_string();
             }
             Some(routine_row(row))
         })

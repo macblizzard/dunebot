@@ -28,13 +28,13 @@ Where the owner is `engine`, the **Seam** column names the JSON-RPC method or ro
 
 ## Totals
 
-**104 features.** `WORKS_AS_IS` 55 · `NEEDS_APP_WORK` 12 · `NEEDS_DAEMON_WORK` 20 · `NEEDS_HARNESS_ADAPTER` 3 · `NEEDS_HOST_CAPABILITY` 5 · `AT_RISK` 7 · `DROP` 2
+**104 features.** `WORKS_AS_IS` 56 · `NEEDS_APP_WORK` 12 · `NEEDS_DAEMON_WORK` 19 · `NEEDS_HARNESS_ADAPTER` 3 · `NEEDS_HOST_CAPABILITY` 5 · `AT_RISK` 7 · `DROP` 2
 
 | Status | Count |
 |---|---|
-| `WORKS_AS_IS` | 55 |
+| `WORKS_AS_IS` | 56 |
 | `NEEDS_APP_WORK` | 12 |
-| `NEEDS_DAEMON_WORK` | 20 |
+| `NEEDS_DAEMON_WORK` | 19 |
 | `NEEDS_HARNESS_ADAPTER` | 3 |
 | `NEEDS_HOST_CAPABILITY` | 5 |
 | `AT_RISK` | 7 |
@@ -228,7 +228,7 @@ The browser client duned serves at `/app`: the surfaces it has, and the ones it 
 | `web-paging` | Older pages of a long conversation in the browser | `app` | `WORKS_AS_IS` | none | duned/src/web/mod.rs (conversation, `?before=`); duned/src/web/store.rs (page, Page — dense seq, backwards walk) |
 | `web-pets` | The desktop pet on the browser's own wallpaper | `app` | `NEEDS_APP_WORK` | a pet is a macOS panel and an iOS widget; the page has no pet, no balloon and no badge — the bot list's live marker is the only activity a browser sees | Apps/DuneMac/Pets/DesktopPetController.swift; duned/src/web/mod.rs (bot_list `live` only); docs/PETS.md |
 | `web-push` | A notification while the tab is closed, and an unread marker | `daemon` | `NEEDS_DAEMON_WORK` | the watcher pushes to Bark and still polls each profile's engine state.db; a closed tab learns nothing — the browser needs a Web Push subscription the daemon can send to, and a store the watcher can read | duned/src/push.rs (spawn_watcher, state.db); duned/src/web/mod.rs (no service worker, no unread state); duned/src/store.rs (harness_unread exists, unused by push) |
-| `web-routines` | Routines: see, pause, resume and edit a bot's scheduled prompts | `daemon` | `NEEDS_DAEMON_WORK` | no routine store of duned's own exists yet (rows `work-routines`); the web app has no routines surface at all, so a browser user cannot see or edit a schedule | duned/src/routines.rs (cron.manage passthrough); duned/src/web/mod.rs (no routines page); Sources/DuneUI/BotRoutinesSheet.swift |
+| `web-routines` | Routines: see, pause, resume and edit a bot's scheduled prompts | `daemon` | `WORKS_AS_IS` | none | duned/src/routines_host.rs (the host's own routines.json and scheduler; create/patch/delete); duned/src/web/routines.rs (GET /app/routines and /app/bots/{bot}/routines — add, edit, pause, delete, with the prompt drawn from the record and the "only fires while the host is up" sentence); Sources/DuneUI/BotRoutinesSheet.swift |
 | `web-shortcuts` | Keyboard shortcuts beyond Enter-to-send | `app` | `NEEDS_APP_WORK` | the page listens for one key: Enter sends, Shift+Enter is a newline (and IME composing is respected); there is no command palette, no reply jump and no re-recordable table | duned/src/web/assets.rs (the single keydown listener); Sources/DuneKit/ShortcutRegistry.swift; Apps/DuneMac/Palette/CommandPaletteView.swift |
 | `web-signin` | Sign in from a browser: a username and password, or the host token | `app` | `WORKS_AS_IS` | none | duned/src/web/mod.rs (login_page, login); duned/src/local_token.rs; docs/APPS.md |
 | `web-thumbnails` | Pictures drawn inline in the browser, with a cached thumbnail | `app` | `NEEDS_APP_WORK` | the shelf lists name, MIME, size, date and a download link; a picture is never drawn and there is no device cache, so every look is a full download | duned/src/web/mod.rs (attachments_page markup — a table, no img); duned/src/web/store.rs (Shelf); Sources/DuneUI/AttachmentPictureThumbnail.swift |

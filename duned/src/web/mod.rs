@@ -28,6 +28,16 @@
 mod assets;
 /// The bot's computer in the browser. See `computer.rs`.
 mod computer;
+/// What a new bot starts from — the host's one default. See `defaults.rs`.
+mod defaults;
+/// The owner's categories, created and rearranged in the browser. See `categories.rs`.
+mod categories;
+/// The host's own scheduled prompts, per bot and host-wide. See `routines.rs`.
+mod routines;
+/// One bot's skills: list, install a bundled one, remove an installed one. See `skills.rs`.
+mod skills;
+/// One bot's MCP servers. See `mcp.rs`.
+mod mcp;
 /// The bot's library in the browser. See `library.rs`.
 mod library;
 mod markdown;
@@ -322,6 +332,32 @@ pub(crate) fn router_with(web: Arc<Web>) -> Router {
         // A palette is a browser's preference, not a host setting: this writes a cookie and nothing
         // else, so two browsers on one host can wear two themes.
         .route("/app/settings/theme", post(setup::save_theme))
+        // The five BOTS rows Settings used to draw disabled. Each page writes through the host's own
+        // implementation: the defaults document the Mac's "What a new bot starts from" pane edits,
+        // `categories.rs`'s four verbs, `routines_host`'s three handlers, `bot_skills`'s folder and
+        // `bot_mcp`'s record. See `web/defaults.rs`, `web/categories.rs`, `web/routines.rs`,
+        // `web/skills.rs` and `web/mcp.rs`.
+        .route("/app/defaults", get(defaults::page))
+        .route("/app/defaults/soul", post(defaults::save_soul))
+        .route("/app/categories", get(categories::page).post(categories::create))
+        .route("/app/categories/rename", post(categories::rename))
+        .route("/app/categories/delete", post(categories::delete))
+        // One slot at a time, rewritten whole by `categories::reorder` — the same verb a move in the
+        // apps writes, so the two arrangements cannot fork.
+        .route("/app/categories/move", post(categories::move_group))
+        .route("/app/routines", get(routines::page).post(routines::create))
+        .route("/app/routines/update", post(routines::update))
+        .route("/app/routines/toggle", post(routines::toggle))
+        .route("/app/routines/delete", post(routines::delete))
+        .route("/app/bots/{bot}/routines", get(routines::bot_page))
+        .route("/app/bots/{bot}/skills", get(skills::page))
+        .route("/app/bots/{bot}/skills/install", post(skills::install))
+        .route("/app/bots/{bot}/skills/remove", post(skills::remove))
+        .route("/app/bots/{bot}/skills/toggle", post(skills::toggle))
+        .route("/app/bots/{bot}/mcp", get(mcp::page))
+        .route("/app/bots/{bot}/mcp/add", post(mcp::add))
+        .route("/app/bots/{bot}/mcp/toggle", post(mcp::toggle))
+        .route("/app/bots/{bot}/mcp/remove", post(mcp::remove))
         // The bot's own desktop and its files, in the browser. Both call what the apps already
         // call (`crate::display::*` for the screen, `harness::binding::harness_home` for the files)
         // rather than a second implementation of either. See `web/computer.rs` and
@@ -3092,10 +3128,20 @@ enum Section {
     Search,
     /// The host itself: its name, and the connection mode first boot recorded.
     Settings,
+    /// What a new bot starts from. Host-level, reached from Settings ▸ Bots.
+    Defaults,
+    /// The owner's groups. Host-level, reached from Settings ▸ Bots.
+    Categories,
+    /// The host's scheduled prompts. Reached from Settings ▸ Bots and from a bot's panel.
+    Routines,
     /// One bot's own desktop, in the browser.
     Computer,
     /// One bot's files in its harness home, in the browser.
     Library,
+    /// One bot's skills, in the browser.
+    Skills,
+    /// One bot's MCP servers, in the browser.
+    Mcp,
 }
 
 /// A roster row's stamp: the clock reading, localised by the page's own script.
@@ -3138,19 +3184,29 @@ fn nav(
     // Where a pin or a fold comes back to: this page, said in the rail's own terms. The two forms
     // live on every page, and a redirect must land where the press happened rather than at the top.
     let here = match (active, section) {
-        // A bot-scoped page comes back to itself: a pin or a fold pressed on the computer or the
-        // library must land where the press happened, not on the conversation.
+        // A bot-scoped page comes back to itself: a pin or a fold pressed on the computer, the
+        // library, the skills page or the MCP page must land where the press happened, not on the
+        // conversation.
         (Some(bot), Section::Computer) => format!("/app/bots/{bot}/computer"),
         (Some(bot), Section::Library) => format!("/app/bots/{bot}/library"),
+        (Some(bot), Section::Skills) => format!("/app/bots/{bot}/skills"),
+        (Some(bot), Section::Mcp) => format!("/app/bots/{bot}/mcp"),
+        (Some(bot), Section::Routines) => format!("/app/bots/{bot}/routines"),
         (Some(bot), _) => format!("/app/bots/{bot}"),
         (None, Section::Requests) => "/app/cards".to_string(),
         (None, Section::Providers) => "/app/providers".to_string(),
         (None, Section::Settings) => "/app/settings".to_string(),
         (None, Section::Search) => "/app/search".to_string(),
+        (None, Section::Defaults) => "/app/defaults".to_string(),
+        (None, Section::Categories) => "/app/categories".to_string(),
+        (None, Section::Routines) => "/app/routines".to_string(),
         (None, Section::Bots) => "/app/bots".to_string(),
         // Both are bot-scoped pages and always arrive with `active`; the host's own pages come back
         // to the bot list.
-        (None, Section::Computer) | (None, Section::Library) => "/app/bots".to_string(),
+        (None, Section::Computer)
+        | (None, Section::Library)
+        | (None, Section::Skills)
+        | (None, Section::Mcp) => "/app/bots".to_string(),
     };
     html! {
         aside class=(if folded { "rail is-folded" } else { "rail" }) aria-label="Bots" {

@@ -97,6 +97,11 @@ constant-time.
 | clarify | `GET /app/cards` | a `clarify` card with options, answered with the option clicked |
 | first boot | `GET`/`POST /setup` | the one-time wizard: account, connection mode, host name. `404` once a user exists |
 | settings | `GET /app/settings` | this host's name, and the connection mode first boot recorded, with a Change control that records only what the host is running |
+| bot defaults | `GET /app/defaults`, `POST /app/defaults/soul` | the one default the host keeps — the soul every new bot is seeded with (`bot_defaults.soul`, the document the Mac's "What a new bot starts from" pane writes). Persona and memory are per bot; the page says so and links the bot panel rather than drawing a field that writes nowhere |
+| categories | `GET /app/categories`, `POST /app/categories`, `POST /app/categories/rename`, `POST /app/categories/delete`, `POST /app/categories/move` | the owner's groups, created, renamed, moved one slot at a time and deleted through `categories.rs`'s own verbs on `categories.json`. A host whose engine owns the groups is one sentence and no forms (`501 engine_only` there) |
+| routines | `GET /app/routines`, `GET /app/bots/{bot}/routines`, `POST /app/routines`, `POST /app/routines/update`, `POST /app/routines/toggle`, `POST /app/routines/delete` | the host's own `routines.json`: add a routine (prompt, schedule, optional zone), edit it, pause it, delete it — through `routines_host`'s handlers. The page says a routine fires only while `duned` is up, and that a missed window runs once, late |
+| skills | `GET /app/bots/{bot}/skills`, `POST /app/bots/{bot}/skills/install`, `POST /app/bots/{bot}/skills/remove`, `POST /app/bots/{bot}/skills/toggle` | the skills this bot's harness loads (`GET /v1/bots/{bot}/skills`'s document); install a bundled one with the bytes the boot install writes, remove one the owner added. A bundled skill is read-only on the page and says so, because the host rewrites it at every boot |
+| MCP servers | `GET /app/bots/{bot}/mcp`, `POST /app/bots/{bot}/mcp/add`, `POST /app/bots/{bot}/mcp/toggle`, `POST /app/bots/{bot}/mcp/remove` | the servers this bot's sessions are given, through `bot_mcp`'s handlers: add a stdio command or an http address, switch one off, remove one. `env`/`headers` values go in and only their key names come back |
 | assets | `GET /app/assets/{file}` | CSS, JS, brand mark — embedded in the binary |
 
 A turn is `harness::run_turn_with` — the same code `duned harness run` uses — with the shared owner
@@ -197,16 +202,15 @@ difference from the Mac and iOS apps, not a styling gap.
 ### Against the feature map
 
 `docs/PARITY.md` carries one row per surface under **Web app** (`web-*`), each with a status, so the
-gap list above and the map cannot drift apart. The seven surfaces the browser has are `WORKS_AS_IS`
+gap list above and the map cannot drift apart. The eight surfaces the browser has are `WORKS_AS_IS`
 — `web-signin`, `web-bots`, `web-chat`, `web-approvals`, `web-cards`, `web-attachments`,
-`web-paging` — and these are the ones it does not:
+`web-paging`, `web-routines` — and these are the ones it does not:
 
 | row | status | the difference from the native apps |
 |---|---|---|
 | `web-voice` | `NEEDS_APP_WORK` | `/v1/voice/transcribe` and `/v1/voice/synthesize` are ready; the page has no recorder, no VAD loop, no barge-in and no read-aloud. |
 | `web-computer` | `NEEDS_APP_WORK` | `/app/bots/{bot}/computer` draws the status, Start and Stop, and the newest frame every two seconds through the same `/v1/display/*` handlers the pane calls; a live RFB viewer, input and the take-over switch are still the apps'. |
 | `web-push` | `NEEDS_DAEMON_WORK` | The watcher pushes to Bark and still polls `state.db`; a closed tab learns nothing, and there is no Web Push subscription to send to. |
-| `web-routines` | `NEEDS_DAEMON_WORK` | duned has no routine store of its own yet (row `work-routines`), and there is no routines page. |
 | `web-vault` | `NEEDS_APP_WORK` | `/v1/vault` lists, edits and deletes without ever returning a value; the page has no vault surface. |
 | `web-pets` | `NEEDS_APP_WORK` | A pet is a macOS panel and an iOS widget; the bot list's live marker is all the activity a browser sees. |
 | `web-live-activity` | `NEEDS_APP_WORK` | A tab has no Live Activity and no Dynamic Island, and it does not even set a title-bar count. |
