@@ -38,7 +38,10 @@ pub const JS: &str = r#"// The phone's drawer: the rail is off-canvas there, so 
     if (button) button.setAttribute("aria-expanded", open ? "true" : "false");
   }
   if (button) {
-    button.addEventListener("click", function () {
+    button.addEventListener("click", function (event) {
+      // Its own press must not reach the listener below, which closes the drawer on a press outside
+      // it: without this the button opened it and the same event closed it again.
+      event.stopPropagation();
       setDrawer(shell.getAttribute("data-drawer") !== "open");
     });
   }

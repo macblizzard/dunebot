@@ -52,6 +52,8 @@ class TheRailIsADrawerOnAPhone(unittest.TestCase):
         js = ASSETS.read_text()
         self.assertIn('shell.setAttribute("data-drawer"', js)
         self.assertIn('event.key === "Escape"', js, "a phone keyboard is not the only way out")
+        self.assertIn("event.stopPropagation();", js,
+                      "the button's own press reaches the outside-click listener and closes what it opened")
 
 
 class TheComposerIsAColumnOnAPhone(unittest.TestCase):
