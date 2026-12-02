@@ -1,0 +1,92 @@
+# The pair: `duned` and the desktop sidecar, one bridge network, one token.
+#
+#   export DESKTOPD_TOKEN="$(openssl rand -hex 24)"
+#   docker compose -f deploy/docker/docker-compose.desktop.yml up -d --build
+#
+# Why two containers and not one image: `agent-desktop` and Chromium are glibc binaries, and the
+# `duned` image is Alpine/musl by design (one binary, no interpreter, no distro). Merging them would
+# mean either a musl build of a tool nobody publishes for musl, or moving the daemon — and every
+# harness, every skill path and the published image — to a 1.2 GB Debian base. A second image on the
+# same bridge network costs one HTTP hop and keeps both halves honest.
+#
+# What is **not** published: the desktop's port. `dunebot-desktop` has no `ports:` at all — it is
+# reachable by service name from `dunebot` and from nothing else. `duned` is the only caller, with
+# `DESKTOPD_TOKEN` as the bearer, and it is the only service with a volume.
+#
+# The token is required, not defaulted: `:?` makes compose refuse to start with the sentence below
+# rather than starting two containers that cannot talk to each other.
+
+name: dunebot-desktop
+
+services:
+  dunebot:
+    # The same image the standalone install uses; `build:` lets a checkout run it without a registry.
+    image: ghcr.io/macblizzard/dunebot:full
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.full
+      args:
+        DUNED_VERSION: "0.11.2"
+    container_name: dunebot
+    restart: unless-stopped
+    ports:
+      # `duned` stays on the host's loopback, exactly as in `compose.yaml`.
+      - "${DUNED_PUBLISH_IP:-127.0.0.1}:8788:8788"
+    volumes:
+      # Everything `duned` owns, and the **only** volume in this file: the desktop keeps no state a
+      # bot needs to survive a restart (its Chromium profile is a cache, not a document).
+      - duned-data:/data
+    environment:
+      DUNED_PUBLIC_HOST: ${DUNED_PUBLIC_HOST:-localhost}
+      DUNED_ENGINE_WS: ${DUNED_ENGINE_WS:-ws://host.docker.internal:9121/api/ws}
+      # The desktop sidecar's address, by service name on the shared network. With this set, the
+      # `/v1/bots/{bot}/desktop/*` routes proxy; without it they answer `503 desktop_unavailable`.
+      DUNED_DESKTOP_URL: http://dunebot-desktop:8791
+      # The same bearer the sidecar enforces. One variable configures both ends.
+      DESKTOPD_TOKEN: ${DESKTOPD_TOKEN:?set DESKTOPD_TOKEN (e.g. openssl rand -hex 24) — the desktop sidecar refuses every request without it}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    depends_on:
+      - dunebot-desktop
+    networks:
+      - dunebot-desktop
+
+  dunebot-desktop:
+    image: ghcr.io/macblizzard/dunebot-desktop:1.4.0
+    build:
+      context: ../..
+      dockerfile: deploy/docker/Dockerfile.desktop
+      args:
+        # Pinned in the Dockerfile too, and pinned to the same value by `Tests/test_desktop_sidecar.py`:
+        # the tag names the agent-desktop release, so an upgrade is one line in both places.
+        AGENT_DESKTOP_VERSION: "1.4.0"
+    container_name: dunebot-desktop
+    restart: unless-stopped
+    environment:
+      DESKTOPD_TOKEN: ${DESKTOPD_TOKEN:?set DESKTOPD_TOKEN (e.g. openssl rand -hex 24) — the desktop sidecar refuses every request without it}
+      # A 1440×900 screen; `DESKTOPD_START_URL` is what the bot's browser opens at start.
+      DESKTOPD_DISPLAY: ":99"
+      DESKTOPD_GEOMETRY: 1440x900x24
+      DESKTOPD_START_URL: about:blank
+    # Chromium's renderer crashes on Docker's default 64 MB /dev/shm the first time a page paints.
+    shm_size: "1gb"
+    # No `ports:` on purpose — see the note at the top.
+    healthcheck:
+      # `/health` is 503 until X, openbox and the accessibility bus are all up, so this is the
+      # container's readiness, not just its liveness.
+      test:
+        - CMD-SHELL
+        - curl -fsS -H "Authorization: Bearer $${DESKTOPD_TOKEN}" http://127.0.0.1:8791/health || exit 1
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+    networks:
+      - dunebot-desktop
+
+volumes:
+  duned-data:
+
+networks:
+  dunebot-desktop:
+    driver: bridge

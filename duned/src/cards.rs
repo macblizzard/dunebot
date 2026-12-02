@@ -2091,6 +2091,9 @@ mod tests {
             browsers: Default::default(),
             display: crate::display::DisplayHub::spawn(engine_ws, Some(token_file)),
             display_backend: crate::display_host::default_backend("ws://127.0.0.1:9121/api/ws"),
+            // No desktop sidecar in this test's host: the routes answer 503 naming the
+            // variable, which is exactly the standalone container's behaviour.
+            desktop: None,
             relay_sockets: Default::default(),
             reactions: crate::reactions::Registry::in_dir(dir),
             routines_host: crate::routines_host::RoutineStore::in_dir(dir),
