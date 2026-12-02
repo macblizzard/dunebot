@@ -91,6 +91,13 @@ pub const BUNDLED_SKILLS: &[Skill] = &[
         name: "integrations",
         template: include_str!("../assets/agent-skills/integrations/SKILL.md"),
     },
+    // The optional desktop sidecar is invisible without this: a bot asked to use it searched the
+    // filesystem and the engine for the word "sidecar", found nothing, and spent a turn on guesses.
+    // The skill is the contract — six routes, what works on a native window, and what does not.
+    Skill {
+        name: "desktop-sidecar",
+        template: include_str!("../assets/agent-skills/desktop-sidecar/SKILL.md"),
+    },
     // Cards are the only way a question renders in the native apps: `clarify` draws on Dune Desktop
     // and nowhere else, so a bot that asks in prose is a bot the owner cannot answer.
     Skill {
