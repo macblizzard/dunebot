@@ -2245,7 +2245,7 @@ async fn a_broken_block_card_is_a_sentence_on_the_page() {
     let body: Value = response.json().await.expect("json");
     assert_eq!(body["error"], "bad_card");
     let detail = body["detail"].as_str().expect("a sentence");
-    assert!(detail.starts_with("block 0 has no type this host draws ("), "{detail}");
+    assert!(detail.starts_with("block 0 has type `chartt`, which this host does not draw ("), "{detail}");
 }
 
 /// No cookie, no card: the page route is behind the same gate as the page itself.

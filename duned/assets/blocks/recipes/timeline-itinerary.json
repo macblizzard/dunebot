@@ -1,0 +1,37 @@
+{
+  "name": "timeline-itinerary",
+  "for": "A trip or any timed plan: a day-by-day timeline, the budget as a calculator the owner can move, and a packing list.",
+  "blocks": [
+    {"type": "heading", "text": "Kyoto · 3 days · 9-11 Oct"},
+    {"type": "timeline", "title": "The plan", "groups": [
+      {"label": "Day 1 · Fri 9 Oct", "items": [
+        {"time": "07:00", "title": "Fushimi Inari", "icon": "walk", "note": "Gates at sunrise, before the crowd."},
+        {"time": "12:30", "title": "Nishiki market", "icon": "food"},
+        {"time": "16:00", "title": "Gion walk", "icon": "moon"}
+      ]},
+      {"label": "Day 2 · Sat 10 Oct", "items": [
+        {"time": "08:30", "title": "Arashiyama", "icon": "leaf"},
+        {"time": "14:00", "title": "Kinkaku-ji", "icon": "sunset"}
+      ]}
+    ]},
+    {"type": "calculator", "inputs": [
+      {"id": "travel", "label": "Travel per person", "min": 0, "max": 60000, "step": 500, "value": 12000, "unit": "₹"},
+      {"id": "stay", "label": "Stay per night", "min": 0, "max": 40000, "step": 500, "value": 9000, "unit": "₹"},
+      {"id": "food", "label": "Food per day, per person", "min": 0, "max": 8000, "step": 100, "value": 2500, "unit": "₹"},
+      {"id": "nights", "label": "Nights", "min": 1, "max": 21, "step": 1, "value": 2},
+      {"id": "people", "label": "Travellers", "min": 1, "max": 10, "step": 1, "value": 2}
+    ], "outputs": [
+      {"label": "Total", "formula": "(travel + stay*nights + food*(nights+1)) * people", "unit": "₹"},
+      {"label": "Per person", "formula": "travel + stay*nights + food*(nights+1)", "unit": "₹"}
+    ]},
+    {"type": "checklist", "title": "Packing", "items": [
+      {"text": "Passport", "group": "Papers"},
+      {"text": "Train tickets", "group": "Papers"},
+      {"text": "Rain jacket", "group": "Clothes"},
+      {"text": "Walking shoes", "group": "Clothes"},
+      {"text": "Power adapter", "group": "Gear"}
+    ]},
+    {"type": "callout", "tone": "tip", "text": "Book the Arashiyama train two days ahead; the morning slots fill first."},
+    {"type": "source", "text": "the pages the browser read and the owner's budget"}
+  ]
+}

@@ -31,6 +31,7 @@ mod categories;
 mod browser;
 mod bridge_routes;
 mod cards;
+mod blocks_check;
 mod backup;
 mod client_logs;
 mod cdp;
@@ -898,6 +899,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         // Agent cards (`card.v1`): a third renderer, preferred only when its own marker is present.
         // The bot writes the file; the app sends the id from the marker and gets the JSON back.
         .route("/v1/cards/{card_id}", get(cards::get_card))
+        // What a `blocks` card may say, as data: the catalogue every kind with the fields it takes
+        // and an example the host accepts, the pre-flight route an app or a bot can ask before
+        // writing (the same validator the save path runs), and the layout recipes that ship with
+        // this host. See blocks_check.rs and docs/BLOCKS.md.
+        .route("/v1/blocks/catalog", get(blocks_check::catalog_route))
+        .route("/v1/blocks/validate", post(blocks_check::validate_route))
+        .route("/v1/blocks/recipes", get(blocks_check::recipes_route))
+        .route(
+            "/v1/blocks/recipes/{name}",
+            get(blocks_check::recipe_route),
+        )
         // Reactions: the host owns them so a Mac and a phone agree. One emoji per message, scoped
         // by bot and session; a change is published on `/v1/ws` as `reaction.updated`.
         .route(

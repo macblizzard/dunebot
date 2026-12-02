@@ -1,0 +1,20 @@
+{
+  "name": "checklist-plan",
+  "for": "A plan the owner works through: how far along it is, the steps grouped and tickable, and the one next action.",
+  "blocks": [
+    {"type": "heading", "text": "Flat move · this week"},
+    {"type": "progress", "title": "Packed", "value": 7, "goal": 12, "unit": "boxes",
+     "steps": [{"label": "Kitchen", "at": 4}, {"label": "Bedroom", "at": 8}, {"label": "All", "at": 12}]},
+    {"type": "checklist", "title": "The list", "numbered": true, "items": [
+      {"text": "Book the van", "group": "Bookings"},
+      {"text": "Tell the building", "group": "Bookings"},
+      {"text": "Boxes from the kitchen", "group": "Packing"},
+      {"text": "Boxes from the bedroom", "group": "Packing"},
+      {"text": "Meter readings", "group": "Last day"}
+    ]},
+    {"type": "actions", "items": [
+      {"label": "Tick off the van", "run": "Mark 'Book the van' done"},
+      {"label": "What is left?", "run": "List what is still unticked in the move plan"}
+    ]}
+  ]
+}

@@ -226,7 +226,7 @@ async fn a_written_blocks_card_comes_back_and_a_broken_one_is_refused() {
     assert_eq!(body["error"], "bad_card");
     let detail = body["detail"].as_str().expect("a detail");
     assert!(
-        detail.starts_with("block 0 has no type this host draws ("),
+        detail.starts_with("block 0 has type `chartt`, which this host does not draw ("),
         "the sentence names the block and every type the host draws: {detail}"
     );
     assert!(!detail.contains("{\""), "one sentence, no JSON dump: {detail}");
@@ -306,5 +306,147 @@ async fn the_agent_blocks_skill_is_listed_for_a_bot_this_host_created() {
     assert!(
         description.to_ascii_lowercase().contains("block"),
         "the description says what the skill is for: {description}"
+    );
+}
+
+#[tokio::test]
+async fn the_catalogue_the_pre_check_and_the_recipes_are_served() {
+    // The three routes an app (or a bot) reads before it writes a card. Each one is behind the
+    // device gate, and the pre-check answers with the *same* validator the card route runs.
+    let home = scratch("catalogue");
+    set_up(&home);
+    let server = boot(&home);
+    let token = local_token(&home);
+    let http = client();
+
+    // 1. No credential, no catalogue: the routes are not open to every process on the host.
+    let open = http
+        .get(format!("{}/v1/blocks/catalog", server.base))
+        .send()
+        .await
+        .expect("catalogue");
+    assert_eq!(open.status(), 401, "the catalogue is behind the device gate");
+
+    // 2. The catalogue: one entry per kind, and every entry the shape it promises.
+    let listed = http
+        .get(format!("{}/v1/blocks/catalog", server.base))
+        .header("authorization", format!("Bearer {token}"))
+        .send()
+        .await
+        .expect("catalogue");
+    assert_eq!(listed.status(), 200);
+    let body: Value = listed.json().await.expect("json");
+    let entries = body["blocks"].as_array().expect("blocks");
+    assert_eq!(entries.len(), 36, "every kind this host draws, and no more");
+    for entry in entries {
+        for field in ["kind", "for", "use_when", "fields", "example"] {
+            assert!(
+                entry.get(field).is_some_and(|value| !value.is_null()),
+                "an entry has no `{field}`: {entry}"
+            );
+        }
+        assert_eq!(
+            entry["example"]["type"], entry["kind"],
+            "the example is not a block of the kind it teaches"
+        );
+    }
+    assert!(body["icons"].as_array().is_some_and(|icons| icons.len() == 31));
+
+    // 3. The pre-check: the same sentences the card route refuses with, and the field each is about.
+    let bad = http
+        .post(format!("{}/v1/blocks/validate", server.base))
+        .header("authorization", format!("Bearer {token}"))
+        .json(&serde_json::json!({"blocks": [{"type": "chartt"}]}))
+        .send()
+        .await
+        .expect("validate");
+    assert_eq!(bad.status(), 200, "a pre-check answers, it does not refuse the request");
+    let body: Value = bad.json().await.expect("json");
+    assert_eq!(body["ok"], false);
+    let problem = &body["problems"][0];
+    assert_eq!(problem["kind"], "chartt");
+    assert_eq!(problem["field"], "type");
+    assert!(
+        problem["message"]
+            .as_str()
+            .unwrap_or_default()
+            .starts_with("block 0 has type `chartt`, which this host does not draw ("),
+        "{problem}"
+    );
+
+    let good = http
+        .post(format!("{}/v1/blocks/validate", server.base))
+        .header("authorization", format!("Bearer {token}"))
+        .json(&serde_json::json!({"kind": "blocks", "blocks": [{"type": "text", "text": "hi"}]}))
+        .send()
+        .await
+        .expect("validate");
+    let body: Value = good.json().await.expect("json");
+    assert_eq!(body["ok"], true, "{body}");
+    assert_eq!(body["problems"].as_array().expect("problems").len(), 0);
+
+    // 4. The recipes: listed with what they are for, served in full, and the unknown one named back.
+    let listed = http
+        .get(format!("{}/v1/blocks/recipes", server.base))
+        .header("authorization", format!("Bearer {token}"))
+        .send()
+        .await
+        .expect("recipes");
+    assert_eq!(listed.status(), 200);
+    let body: Value = listed.json().await.expect("json");
+    let names: Vec<String> = body["recipes"]
+        .as_array()
+        .expect("recipes")
+        .iter()
+        .map(|recipe| recipe["name"].as_str().unwrap_or_default().to_string())
+        .collect();
+    for expected in [
+        "monthly-report",
+        "dashboard",
+        "tracker",
+        "checklist-plan",
+        "comparison-table",
+        "timeline-itinerary",
+    ] {
+        assert!(names.iter().any(|name| name == expected), "no `{expected}` in {names:?}");
+    }
+
+    let one = http
+        .get(format!("{}/v1/blocks/recipes/tracker", server.base))
+        .header("authorization", format!("Bearer {token}"))
+        .send()
+        .await
+        .expect("recipe");
+    assert_eq!(one.status(), 200);
+    let body: Value = one.json().await.expect("json");
+    assert_eq!(body["name"], "tracker");
+    assert!(body["for"].as_str().is_some_and(|line| !line.is_empty()));
+    let blocks = body["blocks"].as_array().expect("blocks");
+    assert!(blocks.len() >= 2, "a recipe is a layout, not one block");
+    // The recipe is a card the host would draw: the pre-check agrees.
+    let check = http
+        .post(format!("{}/v1/blocks/validate", server.base))
+        .header("authorization", format!("Bearer {token}"))
+        .json(&serde_json::json!({"blocks": blocks}))
+        .send()
+        .await
+        .expect("validate");
+    let body: Value = check.json().await.expect("json");
+    assert_eq!(body["ok"], true, "a shipped recipe is refused: {body}");
+
+    let unknown = http
+        .get(format!("{}/v1/blocks/recipes/nope", server.base))
+        .header("authorization", format!("Bearer {token}"))
+        .send()
+        .await
+        .expect("recipe");
+    assert_eq!(unknown.status(), 404);
+    let body: Value = unknown.json().await.expect("json");
+    assert!(
+        body["detail"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("there is no recipe called `nope`"),
+        "{body}"
     );
 }
