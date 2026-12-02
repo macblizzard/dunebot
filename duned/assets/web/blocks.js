@@ -22,7 +22,27 @@
 "use strict";
 
 (function () {
-  var PALETTE = ["#E3B77F", "#F0904A", "#B87A44", "#F5EFE6", "#8C7A63", "#C4551F", "#E07A3F", "#F8E3C0"];
+  // The chart palette is the page's own, not this file's: the eight roles below are read out of the
+  // stylesheet's custom properties, so a chart is drawn in whatever theme the page wears — the same
+  // roles the apps' block cards use (`Tokens.accent`, `.success`, `.warning`, `.danger`, …). A hex
+  // typed here would be a ninth palette, and one that only looked right under Midnight.
+  var PALETTE_ROLES = ["accent", "warning", "success", "accent-text", "text-secondary", "danger",
+                       "accent-hover", "text-dim"];
+  var PALETTE_CACHE = null;
+
+  // One theme role, resolved from the document. The fallback is only reached with the stylesheet
+  // missing entirely, where no colour is right.
+  function role(name, fallback) {
+    var value = getComputedStyle(document.documentElement).getPropertyValue("--db-" + name);
+    return (value || "").trim() || fallback;
+  }
+
+  function palette() {
+    if (!PALETTE_CACHE) {
+      PALETTE_CACHE = PALETTE_ROLES.map(function (name) { return role(name, "currentColor"); });
+    }
+    return PALETTE_CACHE;
+  }
 
   // ---------------------------------------------------------------------------------------------
   // A tiny DOM kit. `el("div", "cls")` and `add(parent, "text")` are the whole of it.
@@ -512,7 +532,7 @@
               y: yTop,
               width: slot * 0.6,
               height: Math.max(0.5, yBottom - yTop),
-              fill: PALETTE[seriesIndex % PALETTE.length],
+              fill: palette()[seriesIndex % palette().length],
               class: "blk-bar"
             });
             svg.appendChild(rect);
@@ -525,7 +545,7 @@
               y: barTop,
               width: Math.max(1, barWidth - 1.5),
               height: Math.max(0.5, zero - barTop),
-              fill: PALETTE[seriesIndex % PALETTE.length],
+              fill: palette()[seriesIndex % palette().length],
               class: "blk-bar",
               rx: 2
             });
@@ -546,7 +566,7 @@
             y: yAt(Math.max(0, comboPoint)),
             width: comboWidth,
             height: Math.max(0.5, yAt(0) - yAt(Math.max(0, comboPoint))),
-            fill: PALETTE[0],
+            fill: palette()[0],
             class: "blk-bar",
             rx: 2
           }));
@@ -574,7 +594,7 @@
           var lastX = left + plotWidth;
           svg.appendChild(svgEl("path", {
             d: area + "L" + lastX.toFixed(1) + " " + yAt(0).toFixed(1) + " Z",
-            fill: PALETTE[line % PALETTE.length],
+            fill: palette()[line % palette().length],
             "fill-opacity": 0.22,
             stroke: "none"
           }));
@@ -583,7 +603,7 @@
           svg.appendChild(svgEl("path", {
             d: path,
             fill: "none",
-            stroke: PALETTE[line % PALETTE.length],
+            stroke: palette()[line % palette().length],
             "stroke-width": 2,
             "stroke-linejoin": "round",
             "stroke-linecap": "round"
@@ -597,7 +617,7 @@
               cx: xAt(dot),
               cy: yAt(dotValue),
               r: 2.4,
-              fill: PALETTE[line % PALETTE.length]
+              fill: palette()[line % palette().length]
             }));
           }
         }
@@ -626,7 +646,7 @@
     for (var i = 0; i < series.length; i++) {
       var item = el("span", "blk-legend-item");
       var swatch = el("span", "blk-swatch");
-      swatch.style.background = PALETTE[i % PALETTE.length];
+      swatch.style.background = palette()[i % palette().length];
       item.appendChild(swatch);
       add(item, text(series[i].name));
       row.appendChild(item);
@@ -651,11 +671,11 @@
       var large = sweep > Math.PI ? 1 : 0;
       var path = "M130 130 L" + (130 + 100 * Math.cos(start)).toFixed(2) + " " + (130 + 100 * Math.sin(start)).toFixed(2) +
         " A100 100 0 " + large + " 1 " + (130 + 100 * Math.cos(end)).toFixed(2) + " " + (130 + 100 * Math.sin(end)).toFixed(2) + " Z";
-      svg.appendChild(svgEl("path", { d: path, fill: PALETTE[i % PALETTE.length], stroke: "#0B1020", "stroke-width": 1 }));
+      svg.appendChild(svgEl("path", { d: path, fill: palette()[i % palette().length], stroke: role("canvas", "none"), "stroke-width": 1 }));
       start = end;
     }
     if (donut) {
-      svg.appendChild(svgEl("circle", { cx: 130, cy: 130, r: 58, fill: "#0B1020" }));
+      svg.appendChild(svgEl("circle", { cx: 130, cy: 130, r: 58, fill: role("canvas", "none") }));
       var centre = svgEl("text", { x: 130, y: 136, class: "blk-axis-label", "text-anchor": "middle" });
       add(centre, group(total));
       svg.appendChild(centre);
@@ -684,7 +704,7 @@
         y: y + 4,
         width: barWidth,
         height: rowHeight - 10,
-        fill: PALETTE[i % PALETTE.length],
+        fill: palette()[i % palette().length],
         rx: 3,
         class: "blk-bar"
       }));
@@ -855,7 +875,7 @@
       var y = height - 1 - ((numbers[i] - low) / span) * (height - 2);
       path += (i === 0 ? "M" : "L") + x.toFixed(1) + " " + y.toFixed(1) + " ";
     }
-    svg.appendChild(svgEl("path", { d: path, fill: "none", stroke: "#E3B77F", "stroke-width": 1.6, "stroke-linecap": "round" }));
+    svg.appendChild(svgEl("path", { d: path, fill: "none", stroke: role("accent", "currentColor"), "stroke-width": 1.6, "stroke-linecap": "round" }));
     return svg;
   }
 
@@ -1497,7 +1517,7 @@
         var count = Math.min(240, Math.max(0, Math.round(result.value / per)));
         for (var dot = 0; dot < count; dot++) {
           var one = el("span", "blk-dot");
-          one.style.background = PALETTE[index % PALETTE.length];
+          one.style.background = palette()[index % palette().length];
           dots.appendChild(one);
         }
         row.appendChild(dots);

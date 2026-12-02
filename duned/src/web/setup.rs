@@ -28,7 +28,7 @@ use super::{
     Session, Web,
 };
 use crate::setup::{self, Exposure, Tailnet};
-use axum::extract::{Form, State};
+use axum::extract::{Form, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use maud::{html, Markup};
@@ -355,7 +355,11 @@ pub(super) async fn submit(
 // /app/settings — the record, and the one control that may change it
 // ---------------------------------------------------------------------------------------------
 
-pub(super) async fn settings_page(State(web): State<Arc<Web>>, headers: HeaderMap) -> Response {
+pub(super) async fn settings_page(
+    State(web): State<Arc<Web>>,
+    headers: HeaderMap,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
     let session = match super::gate(&web, &headers) {
         super::Gate::Ok(_, session) => session,
         super::Gate::Unset => return Redirect::to("/setup").into_response(),
@@ -364,7 +368,36 @@ pub(super) async fn settings_page(State(web): State<Arc<Web>>, headers: HeaderMa
                 .into_response()
         }
     };
-    settings_body(&web, &session, None).await
+    // The palette form answers with a redirect, so the page it lands on is a plain GET: `saved` is
+    // the one bit it carries, and the sentence is built here from the palette this browser now wears.
+    let notice = query.get("saved").map(|_| {
+        (
+            StatusCode::OK,
+            format!("Saved. This browser now wears {}.", super::theme::current().name),
+        )
+    });
+    settings_body(&web, &session, notice).await
+}
+
+/// The Appearance row: the apps' eight palettes, as a list of radios.
+///
+/// A radio list rather than a set of swatches: the page repaints when the form is posted, and the
+/// names are the whole choice — the same names, in the same order, `ThemeCatalog.all` gives the apps.
+fn appearance_control(session: &Session) -> Markup {
+    let picked = super::theme::current();
+    html! {
+        form method="post" action="/app/settings/theme" class="theme-form" {
+            input type="hidden" name="_csrf" value=(session.csrf);
+            @for option in super::theme::ALL {
+                label class="theme-option" data-theme=(option.id) {
+                    input type="radio" name="theme" value=(option.id)
+                          checked[option.id == picked.id];
+                    span { (option.name) }
+                }
+            }
+            button type="submit" class="button small" { "Use this palette" }
+        }
+    }
 }
 
 /// One settings row: what it is, what it does, and the one control that does it.
@@ -603,10 +636,10 @@ async fn settings_body(web: &Web, session: &Session, notice: Option<(StatusCode,
                     section class="settings-group" aria-labelledby="settings-account" {
                         h2 id="settings-account" { "Account" }
                         div class="settings-card" {
-                            (settings_disabled(
+                            (settings_row(
                                 "Appearance",
-                                "The themes and type size the apps wear. The web page carries the brand palette and the Mac's own type ramp.",
-                                "Themes are chosen per device in the apps; the web page draws one palette and has no theme picker yet.",
+                                "The eight palettes the apps ship, in the same order. Midnight is the house one; the choice follows this browser.",
+                                appearance_control(session),
                             ))
                             (settings_disabled(
                                 "Notifications",
@@ -669,6 +702,47 @@ async fn settings_body(web: &Web, session: &Session, notice: Option<(StatusCode,
         },
     ));
     (status, body).into_response()
+}
+
+/// `POST /app/settings/theme` — the palette this browser wears.
+///
+/// A cookie and nothing else. A theme is device-local on the apps too (`ThemeRuntime.defaultsKey` is
+/// a `UserDefaults` key), so this writes no record, touches no account, and cannot change what
+/// another browser on this host sees. An id this build does not publish is refused with a sentence
+/// rather than silently written, and the page keeps the palette it was wearing.
+pub(super) async fn save_theme(
+    State(web): State<Arc<Web>>,
+    headers: HeaderMap,
+    Form(form): Form<HashMap<String, String>>,
+) -> Response {
+    let session = match super::gate(&web, &headers) {
+        super::Gate::Ok(_, session) => session,
+        super::Gate::Unset => return Redirect::to("/setup").into_response(),
+        super::Gate::Anonymous => return Redirect::to("/app/login").into_response(),
+    };
+    if !super::csrf_ok(&session, &form) {
+        return super::csrf_failure();
+    }
+    let wanted = form.get("theme").map(|id| id.trim()).unwrap_or("");
+    let Some(theme) = super::theme::find(wanted) else {
+        return settings_body(
+            &web,
+            &session,
+            Some((
+                StatusCode::BAD_REQUEST,
+                format!(
+                    "Nothing was changed: `{}` is not one of the eight palettes this build ships.",
+                    if wanted.is_empty() { "(no palette chosen)" } else { wanted }
+                ),
+            )),
+        )
+        .await;
+    };
+    let mut response = Redirect::to("/app/settings?saved=1").into_response();
+    if let Ok(value) = header::HeaderValue::from_str(&super::theme::cookie_header(theme.id)) {
+        response.headers_mut().append(header::SET_COOKIE, value);
+    }
+    response
 }
 
 pub(super) async fn save_exposure(

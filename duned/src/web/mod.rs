@@ -30,6 +30,7 @@ mod migrate;
 mod face;
 mod roster;
 mod setup;
+mod theme;
 mod store;
 mod turn;
 
@@ -308,6 +309,9 @@ pub(crate) fn router_with(web: Arc<Web>) -> Router {
         .route("/app/settings", get(setup::settings_page))
         .route("/app/settings/exposure", post(setup::save_exposure))
         .route("/app/settings/name", post(setup::save_name))
+        // A palette is a browser's preference, not a host setting: this writes a cookie and nothing
+        // else, so two browsers on one host can wear two themes.
+        .route("/app/settings/theme", post(setup::save_theme))
         .route("/app/assets/{file}", get(asset))
         .layer(axum::middleware::from_fn(headers_layer))
         .with_state(web)
@@ -320,7 +324,11 @@ mod tests;
 /// CDN": nothing may load, fetch or post anywhere but this origin. `frame-ancestors 'none'` plus
 /// `X-Frame-Options` keeps the conversation out of somebody else's frame.
 async fn headers_layer(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
-    let mut response = next.run(req).await;
+    // The palette this request is answered in, resolved once from the cookie before the handler runs
+    // and scoped around it: every page — including the refusals that re-render one — then asks
+    // `theme::current()` instead of threading a parameter through twenty builders.
+    let theme = theme::chosen(req.headers());
+    let mut response = theme::CURRENT.scope(theme, next.run(req)).await;
     let headers = response.headers_mut();
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
@@ -3022,11 +3030,11 @@ fn shell(
 ) -> String {
     let markup = html! {
         (DOCTYPE)
-        html lang="en" {
+        html lang="en" data-theme=(theme::current().id) {
             head {
                 meta charset="utf-8";
                 meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover";
-                meta name="color-scheme" content="dark";
+                meta name="color-scheme" content=(if theme::current().is_light { "light" } else { "dark" });
                 title { (title) " · Dunebot" }
                 link rel="icon" type="image/svg+xml" href="/app/assets/mark.svg";
                 link rel="stylesheet" href={ "/app/assets/app.css?v=" (env!("CARGO_PKG_VERSION")) };
@@ -3053,11 +3061,11 @@ fn shell_plain(title: &str, body: Markup) -> String {
 fn shell_plain_with(title: &str, _active: Option<&str>, body: Markup) -> String {
     html! {
         (DOCTYPE)
-        html lang="en" {
+        html lang="en" data-theme=(theme::current().id) {
             head {
                 meta charset="utf-8";
                 meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover";
-                meta name="color-scheme" content="dark";
+                meta name="color-scheme" content=(if theme::current().is_light { "light" } else { "dark" });
                 title { (title) " · Dunebot" }
                 link rel="icon" type="image/svg+xml" href="/app/assets/mark.svg";
                 link rel="stylesheet" href={ "/app/assets/app.css?v=" (env!("CARGO_PKG_VERSION")) };

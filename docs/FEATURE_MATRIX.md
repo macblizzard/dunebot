@@ -294,6 +294,7 @@ screen…". What the host needs, and what it says when it has nobody: [`APPS.md`
 | Set the host up the first time | `duned/src/web/setup.rs` (`setup_page`, `setup_submit`) | web (server-rendered) | `GET /setup`, `POST /setup` | host |
 | See and change how the host is reached | `duned/src/web/setup.rs` (`settings_page`) | web (server-rendered) | `GET /app/settings`, `POST /app/settings/exposure` | host |
 | Name the host | same settings page (`host name` form) | web (server-rendered) | `POST /app/settings/name` | host |
+| Wear one of the app's eight palettes in the browser | `duned/src/web/theme.rs` (`chosen`, `save_theme`) | web (server-rendered) | `POST /app/settings/theme` | host — the palette is a device-local cookie (`dunebot.theme`), the web's mirror of the app's `UserDefaults` key; the colours are `app.css`'s `[data-theme="…"]` blocks, printed from `Sources/DuneUI/Theme.swift` by `Tools/release/web_tokens.py` |
 | Create a bot, and delete one (with a confirm page) | `duned/src/web/mod.rs` (`create_bot`, `delete_bot`) | web (server-rendered) | `POST /app/bots`, `GET /app/bots/{bot}/delete`, `POST /app/bots/{bot}/delete` | host |
 | A bot's conversation, and older pages of it | `duned/src/web/mod.rs` (`conversation`, `?before=`) | web (server-rendered) | `GET /app/bots/{bot}` | host |
 | Send from the page | `duned/src/web/mod.rs` (`send`), `duned/src/web/assets.rs` | web (server-rendered) | `POST /app/bots/{bot}/send` | host |

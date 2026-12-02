@@ -72,6 +72,20 @@ catalog, and nowhere else.
 - **No second face.** Do not put the bot avatars' expressions, blinks or materials on the brand mark.
   The mark has exactly the four states above; a bot's face is a different, user-owned thing.
 
+## The chrome is a theme; the mark is not
+
+The product ships **eight palettes** — Midnight (the default), Graphite, Parchment, Gruvbox, Tokyo
+Night, Catppuccin, Dracula and Nord — declared once, in `Sources/DuneUI/Theme.swift`
+(`ThemeCatalog.all`), and worn by every window, page, bubble, card and control. They are the
+well-known editor palettes people already read code in, mapped onto this app's own roles; a theme is
+colour and nothing else, so radius, type and motion stay fixed.
+
+The palette on this page — night, sand, ember, cream — is the **mark's**, not the chrome's. It is what
+the artwork is painted with (the field the launch art is baked in, the body, the eyes) and it must not
+move when a theme changes: no theme recolours the mark, and no brand colour reaches a button. The web
+app wears the same eight, printed into `duned/assets/web/app.css` from the same Swift catalogue by
+`Tools/release/web_tokens.py`, so the browser and the desktop cannot drift apart by a palette.
+
 ## Voice, in one paragraph
 
 Short declaratives, one idea per sentence, no exclamation marks. A bot says what it did and what it

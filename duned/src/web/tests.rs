@@ -1982,3 +1982,138 @@ async fn the_conversation_page_carries_the_renderer_and_a_slot() {
     assert!(!page.contains("::card{"), "the marker is not left in the bubble");
     assert!(page.contains("November, at a glance."), "the prose around it survives");
 }
+// The palettes: the page wears the app's eight, and Settings is where the choice is made
+// ---------------------------------------------------------------------------------------------
+
+/// Every page carries the palette on `<html>` — that is what `app.css`'s blocks key off — and a
+/// browser that never chose wears Midnight, which is also the `html` block's own default.
+#[tokio::test]
+async fn a_page_wears_midnight_until_the_browser_chose_another() {
+    let (mut browser, _web, app, _dir) = boot("theme-default").await;
+    browser.sign_in(&app).await;
+
+    let page = browser.get("/app/bots").send().await.expect("bots").text().await.expect("body");
+    assert!(
+        page.contains(r#"<html lang="en" data-theme="midnight">"#),
+        "a browser with no theme cookie wears Midnight: {}",
+        &page[..page.len().min(400)]
+    );
+    assert!(page.contains(r#"content="dark""#), "Midnight is a dark palette");
+
+    // The sign-in frame is a page too: it reads the same cookie, so a Parchment reader is not
+    // dropped back onto a black field by signing out.
+    let mut parchment = reqwest::Client::new();
+    let login = parchment
+        .get(format!("{}/app/login", browser.base))
+        .header("cookie", "dunebot.theme=parchment")
+        .send()
+        .await
+        .expect("login")
+        .text()
+        .await
+        .expect("body");
+    assert!(login.contains(r#"data-theme="parchment""#), "the sign-in page wears the choice");
+    assert!(login.contains(r#"content="light""#), "Parchment tells the browser it is a light page");
+
+    // A palette this build does not publish resolves to Midnight, exactly as
+    // `ThemeCatalog.theme(id:)` resolves an id that is no longer in the catalogue.
+    let stale = parchment
+        .get(format!("{}/app/login", browser.base))
+        .header("cookie", "dunebot.theme=solarized")
+        .send()
+        .await
+        .expect("login")
+        .text()
+        .await
+        .expect("body");
+    assert!(stale.contains(r#"data-theme="midnight""#), "an unknown palette wears the default");
+}
+
+/// Settings → Appearance is the app's picker: the same eight names, in the same order, and a choice
+/// that is written to this browser and nowhere else.
+#[tokio::test]
+async fn the_appearance_card_lists_the_apps_eight_and_records_the_choice_on_this_browser() {
+    let (mut browser, _web, app, _dir) = boot("theme-settings").await;
+    let csrf = browser.sign_in(&app).await;
+
+    let page = browser.get("/app/settings").send().await.expect("settings").text().await.expect("body");
+    assert!(page.contains("Appearance"), "the card is on the settings page");
+    let ids: Vec<&str> = theme::ALL.iter().map(|theme| theme.id).collect();
+    let mut at = 0;
+    for theme in &theme::ALL {
+        let marker = format!(r#"name="theme" value="{}""#, theme.id);
+        let found = page[at..].find(&marker).unwrap_or_else(|| {
+            panic!("the picker does not offer {} ({marker})", theme.id)
+        });
+        at += found + marker.len();
+        assert!(page.contains(theme.name), "the picker prints {}", theme.name);
+    }
+    assert_eq!(ids.first(), Some(&"midnight"), "Midnight is the first chip, as in the apps");
+    // The chip this browser is wearing is the one that arrives checked.
+    let midnight = page.find(r#"name="theme" value="midnight""#).expect("Midnight's radio");
+    let tail = &page[midnight..page.len().min(midnight + 240)];
+    assert!(tail.contains("checked"), "Midnight arrives checked: {tail}");
+
+    let saved = browser
+        .post("/app/settings/theme")
+        .form(&[("_csrf", csrf.as_str()), ("theme", "nord")])
+        .send()
+        .await
+        .expect("post");
+    assert_eq!(saved.status(), reqwest::StatusCode::SEE_OTHER);
+    let cookie = saved
+        .headers()
+        .get("set-cookie")
+        .expect("a theme cookie")
+        .to_str()
+        .expect("cookie text")
+        .to_string();
+    assert!(cookie.starts_with("dunebot.theme=nord;"), "{cookie}");
+    assert!(cookie.contains("HttpOnly"), "no script needs to read the choice: {cookie}");
+
+    // Land on the page the redirect names with the cookie the browser was given, and the whole
+    // document is drawn in the palette that was chosen. One `Cookie` header, as a browser sends it:
+    // the session's own cookie and the palette's side by side.
+    browser.cookie = Some(format!(
+        "{}; dunebot.theme=nord",
+        browser.cookie.clone().unwrap_or_default()
+    ));
+    let themed = browser
+        .get("/app/settings?saved=1")
+        .send()
+        .await
+        .expect("settings")
+        .text()
+        .await
+        .expect("body");
+    assert!(themed.contains(r#"data-theme="nord""#));
+    assert!(themed.contains("This browser now wears Nord."), "the page says what it did");
+}
+
+/// An id this build does not ship is refused with a sentence, and the palette it was already wearing
+/// is still the one it wears: nothing is written on a refusal.
+#[tokio::test]
+async fn a_palette_this_build_does_not_ship_changes_nothing() {
+    let (mut browser, _web, app, _dir) = boot("theme-refused").await;
+    let csrf = browser.sign_in(&app).await;
+
+    let refused = browser
+        .post("/app/settings/theme")
+        .form(&[("_csrf", csrf.as_str()), ("theme", "solarized")])
+        .send()
+        .await
+        .expect("post");
+    assert_eq!(refused.status(), reqwest::StatusCode::BAD_REQUEST);
+    assert!(refused.headers().get("set-cookie").is_none(), "a refusal writes no cookie");
+    let body = refused.text().await.expect("body");
+    assert!(body.contains("Nothing was changed"), "{body}");
+
+    // The same form without the page's token is refused before the palette is even looked at.
+    let stale = browser
+        .post("/app/settings/theme")
+        .form(&[("theme", "nord")])
+        .send()
+        .await
+        .expect("post");
+    assert_eq!(stale.status(), reqwest::StatusCode::FORBIDDEN);
+}

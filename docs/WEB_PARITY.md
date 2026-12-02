@@ -77,7 +77,8 @@ What shipped, and what a reader can check:
 3. **The palette is the brand's**, not the previous orange-on-black: `sky #101528 / #0B1020 /
    #080B14` for the field and its raised rail, sand `#F2D9AE / #E3B77F / #C98B52`, ember `#E07A3F`,
    sun `#FFE3B8 / #F0B06A`. A filled control is a sand pill with night ink, which is the mark's own
-   skin — the send button is no longer ember.
+   skin — the send button is no longer ember. *(Superseded by **The eight themes** below: the page's
+   chrome is a palette's, and the brand's colours are the artwork's.)*
 4. **`--db-quiet` is the ramp's deep sand (`#C98B52`), not the guide's `sandDeep` (`#B87A44`)**: 6.6:1
    on night against 5.3:1, for a 12 px label. Both are palette values; the deeper one is legible.
 
@@ -160,16 +161,67 @@ What shipped, and what a reader can check:
 Approvals, Providers, Integrations, Computer, Connection, Vault, Appearance, Notifications, Caching,
 Shortcuts, About — under the Mac's own groups, plus the bot-level settings the apps keep in the bot
 panel (bot defaults/persona/soul/memory, categories, routines, skills, MCP). A row either opens the
-page that performs it (`/app/bots`, `/app/providers`, `/app/cards`) or is drawn disabled with the
-reason in its title. `Tests/test_web_settings.py` reads the pane list out of
+page that performs it (`/app/bots`, `/app/providers`, `/app/cards`), performs it in place (Host name,
+Connection, **Appearance**), or is drawn disabled with the reason in its title. `Tests/test_web_settings.py` reads the pane list out of
 `Apps/DuneMac/Views/MacSettingsView.swift`, so a new pane in the app fails the web test until it is
 named here.
+
+## The eight themes — **done**
+
+The apps ship eight palettes and Midnight is the default. The web page used to wear one — the brand's
+sand-on-navy — which the owner called out: *"the webapp is still far from looking like the desktop
+app… I would need all the exact same themes on the webapp as well, just like the desktop and iOS
+apps."* It now ships the same eight, from the same source.
+
+1. **One catalogue, read from the app.** `Tools/release/web_tokens.py` reads
+   `Sources/DuneUI/Theme.swift`: the list and its order from `ThemeCatalog.all`, the default from
+   `ThemeCatalog.defaultID`, each palette's dozen numbers from its `ThemePalette.make(...)` call. Every
+   other role a palette exposes is **derived here by the same arithmetic `make` performs** —
+   `controlActive` as the raised surface mixed 6 % toward the text, `textSecondary` 22 % toward the
+   canvas, the placeholder 35 % toward the canvas on a light page and toward the text on a dark one, a
+   dark palette's hairline a white veil at `borderAlpha × 0.75` — so neither a hex nor a derived hex is
+   typed in either file. The soft washes are `Tokens.swift`'s own `accentSoft` / `successSoft` /
+   `warningSoft` / `dangerSoft` alphas over the palette's accent, success, warning and danger.
+2. **Eight blocks, one selector each.** `app.css` carries `:root` (radius, type, geometry, motion — no
+   colour) and one block per palette: `html, [data-theme="midnight"]` for the default, then
+   `[data-theme="graphite"]`, `[data-theme="parchment"]`, `[data-theme="gruvbox"]`,
+   `[data-theme="tokyo-night"]`, `[data-theme="catppuccin"]`, `[data-theme="dracula"]`,
+   `[data-theme="nord"]`. The default block is written on **`html`**, so a page with no attribute is
+   Midnight before a line of script runs.
+3. **The choice is device-local, like the apps'.** The apps write `dunebot.theme` to `UserDefaults`
+   (`ThemeRuntime.defaultsKey`); the web's equivalent is a cookie of the same name, read on every
+   request by `duned/src/web/theme.rs` and written onto `<html data-theme="…">`. Settings →
+   **Appearance** lists the same eight names in the same order, and `POST /app/settings/theme` writes
+   the cookie and nothing else — no host record, no account — so two browsers on one host can differ,
+   exactly as two devices can. A cookie naming a palette this build does not publish wears Midnight,
+   which is what `ThemeCatalog.theme(id:)` does with an unknown id.
+4. **The chrome is a theme; the brand is artwork.** Every rule in `app.css` reads a role
+   (`--db-canvas`, `--db-surface`, `--db-accent`, `--db-border`, …) and no literal colour survives
+   anywhere in the file. The brand's `night`, sand and ember stay where the apps keep them: the mark,
+   the boot artwork, the eyes. Block cards follow too — `blocks.js` reads the same custom properties
+   at draw time instead of a hardcoded sand list, so a chart is legible on Parchment as on Midnight.
+5. **Acceptance.** `Tests/test_web_themes.py` pins the list, the order, the names and the light flag
+   against `Theme.swift` **and** against `duned/src/web/theme.rs`, and re-derives every value of every
+   palette from `ThemePalette.make`'s arithmetic — a second implementation, not a call into the
+   emitter. `Tests/test_web_tokens.py` checks all eight blocks, the default on `html`, that no colour
+   in `app.css` is outside the palettes, that every surface reads a role, that no `var()` is read
+   without a declaration, and that `--check` passes *and* fails on a drifted token, a drifted palette,
+   a missing palette and an undeclared read. `web/theme.rs`'s unit tests pin the eight ids and the
+   fallback; `a_page_wears_midnight_until_the_browser_chose_another`,
+   `the_appearance_card_lists_the_apps_eight_and_records_the_choice_on_this_browser` and
+   `a_palette_this_build_does_not_ship_changes_nothing` in `duned/src/web/tests.rs` drive it through
+   the router.
+
+**What this deliberately changes.** Phase 1's claim that the web page's palette *is* the brand's is
+retired: the page is the app's chrome, and the app's chrome is a theme. `Tests/test_boot_surface.py`
+was narrowed to the part that is still true — the mark keeps `night` as its field — and says why in
+its docstring.
 
 ## Metrics, not just the palette
 
 The web page draws with the Mac's measurements, not only its colours: `Tools/release/web_tokens.py`
-now emits `radiusComposer`, `radiusPicker`, `composerHeight`, `composerButton`,
-`composerTextMaxHeight` and `chatBodyMacOS` alongside the shell's tokens, and `app.css` uses them
+emits `radiusComposer`, `radiusPicker`, `composerHeight`, `composerButton`, `composerTextMaxHeight`
+and `chatBodyMacOS` alongside the shell's tokens and the eight palettes, and `app.css` uses them
 for the composer card, the control circles, the field's ceiling and the transcript's type. Where a
 SwiftUI modifier cannot be copied — the glass, the hover lift, the press scale — the measured result
 (height, padding, radius, weight, colour role) is what is matched.
