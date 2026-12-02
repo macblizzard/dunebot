@@ -417,7 +417,7 @@ mod tests {
         .expect("the stub answers");
         assert_eq!(status, StatusCode::OK);
         let body: Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(body["seen"], "bearer s3cret-token");
+        assert_eq!(body["seen"], "Bearer s3cret-token");
     }
 
     /// A sidecar that is down is a 503 that names the address and the variable — not a 500, and
