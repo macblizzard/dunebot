@@ -30,6 +30,14 @@ pub struct AppState {
     /// Xvfb (`display_host`). Decided once at boot — a host with no engine serves the screen itself
     /// — and read by every `/v1/display/*` route instead of guessing per request.
     pub display_backend: crate::display_host::Backend,
+    /// The bot's **desktop sidecar** (`desktop_sidecar.rs`): a `desktopd` container on this Docker
+    /// network that owns a real X session, a Chromium and the AT-SPI tree.
+    ///
+    /// `None` on a host that does not run one — which is every host today, including the standalone
+    /// container — and every `/v1/bots/{bot}/desktop/*` route then answers `503 desktop_unavailable`
+    /// naming `DUNED_DESKTOP_URL`. It is deliberately *additive*: the display backend above still
+    /// owns `/v1/display/*` and `desktop.rs` still owns the owner's own screen.
+    pub desktop: Option<crate::desktop_sidecar::Sidecar>,
     /// Open app-facing relays, grouped by device, so `DELETE /v1/devices/{id}` can close the
     /// conversations a revoked device already has open, and so the upgrade path can enforce
     /// `relay::MAX_SOCKETS_PER_DEVICE` / `relay::MAX_SOCKETS_TOTAL` by evicting (see
@@ -689,6 +697,9 @@ mod tests {
             local_computers: Default::default(),
             browsers: Default::default(),
             display_backend: crate::display_host::default_backend(&engine_ws),
+            // No desktop sidecar in this test's host: the routes answer 503 naming the
+            // variable, which is exactly the standalone container's behaviour.
+            desktop: None,
             display: crate::display::DisplayHub::spawn(engine_ws, Some(token_file)),
             relay_sockets: Default::default(),
             reactions: crate::reactions::Registry::in_dir(dir),

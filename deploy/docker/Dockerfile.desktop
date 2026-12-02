@@ -1,0 +1,184 @@
+# syntax=docker/dockerfile:1.7
+#
+# `desktopd` — a **glibc** desktop sidecar: a real X desktop (Xvfb + openbox + Chromium) that a bot
+# drives through the accessibility tree, using Vercel's `agent-desktop`.
+#
+#   docker build -f deploy/docker/Dockerfile.desktop -t dunebot-desktop:1.4.0 .
+#   docker run -d -e DESKTOPD_TOKEN=… -p 127.0.0.1:8791:8791 dunebot-desktop:1.4.0
+#
+# Pair it with `duned` through `deploy/docker/docker-compose.desktop.yml`, which is the supported
+# shape: one bridge network, one token, one desktop per bot.
+#
+# ## Why this is a separate image and why it is Debian
+#
+# The main image is Alpine/musl and carries one binary. `agent-desktop`'s Linux release is built for
+# `x86_64-unknown-linux-gnu` — **glibc** — so it cannot run there, and `chromium`'s own packages are
+# built against the distro's libc and its fonts. Making the bot's desktop a second image keeps the
+# musl daemon image small and keeps this one's 40-odd shared libraries out of it.
+#
+# The two images talk over HTTP on a Docker network, not over a shared filesystem or a socket bind:
+# `duned` already has an HTTP client (`reqwest`) and this daemon is six routes.
+#
+# ## What is in here, and what is deliberately not
+#
+# * **No Node, no Python, no interpreter of any kind.** `desktopd` is a Rust binary and
+#   `agent-desktop` is a self-contained release binary. `Tests/test_desktop_sidecar.py` refuses a
+#   `node`, `npm`, `python` or `pip` install line in this file — the Rust-first rule in
+#   `docs/RUST-FIRST.md` is about the runtime path, and this image is on it.
+# * **Xvfb and openbox**, not a desktop environment: `agent-desktop` needs a window manager to prove
+#   a native window (`native_window_unproven` without one, measured) and nothing else.
+# * **`at-spi2-core` + `dbus-x11`**: the accessibility bus and the session bus it hangs off.
+# * **`chromium`**: the browser a bot actually uses. Bookworm's package, so its version is pinned by
+#   the base image rather than by a download nobody verifies.
+# * **`imagemagick`**, for `import -window root` — the screenshot route. One binary, `import`; the
+#   rest of ImageMagick comes along because Debian does not split it further.
+# * **`fonts-dejavu-core`, `fonts-liberation`**: a Chromium with no font renders boxes, and a bot
+#   reading a screenshot of boxes learns nothing.
+#
+# Absent on purpose: a session manager, a lock screen, `xdg-desktop-portal`, and any package that
+# would let this container keep a secret. The desktop is a place to drive a browser, not a place to
+# store credentials — those stay in `duned`'s vault and reach a page through a fill route, never
+# through this image.
+
+ARG RUST_IMAGE=rust:1-bookworm
+
+# --------------------------------------------------------------------------------------------------
+# desktopd — the sidecar binary, built from the same crate against glibc, in a stage that keeps a
+# toolchain out of the runtime.
+#
+# It is a second `[[bin]]` of `duned/`, not a second crate: the repository has exactly one daemon
+# crate (`Tests/_daemon.py` enforces it), and the sidecar is a daemon. `cargo build --bin desktopd`
+# compiles that target and its dependency graph; `src/main.rs` is never built here.
+# --------------------------------------------------------------------------------------------------
+FROM ${RUST_IMAGE} AS build
+
+# Same knob as `Dockerfile.full`: a release LTO build links at close to a gigabyte per job, and the
+# hosts this is built on are small. `--build-arg CARGO_BUILD_JOBS=1` makes it fit.
+ARG CARGO_BUILD_JOBS=default
+ENV CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS}
+
+WORKDIR /src
+ENV CARGO_TERM_COLOR=never \
+    RUSTFLAGS="-C strip=symbols"
+
+COPY duned/Cargo.toml duned/Cargo.lock ./
+# Dependencies first, in their own layer: stub sources compile the whole tree once, and the next
+# layer only rebuilds this target. Both stubs are needed because cargo reads the manifest's targets.
+RUN --mount=type=cache,target=/cargo/registry,sharing=locked \
+    --mount=type=cache,target=/cargo/git,sharing=locked \
+    mkdir -p src/bin/desktopd \
+ && echo 'fn main() {}' > src/main.rs \
+ && echo 'fn main() {}' > src/bin/desktopd/main.rs \
+ && cargo build --release --locked --bin desktopd --target-dir /build \
+ && rm -rf src
+
+COPY duned/src ./src
+
+# Cargo decides freshness by mtime, and a Docker copy preserves the context's mtime — which can be
+# *older* than the stub the dependency layer compiled moments ago. Without this, the build below is
+# a no-op that installs the stub binary (found by the `! /out/desktopd` guard, which is why that
+# guard exists). Touching the tree makes the real sources unambiguously newer.
+RUN find src -type f -exec touch {} +
+
+RUN --mount=type=cache,target=/cargo/registry,sharing=locked \
+    --mount=type=cache,target=/cargo/git,sharing=locked \
+    cargo build --release --locked --bin desktopd --target-dir /build \
+ && install -D -m 0755 /build/release/desktopd /out/desktopd
+
+# A stub `fn main() {}` exits 0 and would make an image whose sidecar answers nothing — and a cargo
+# fingerprint that considers the copied sources unchanged installs exactly that stub. The real binary
+# refuses to start without its token (exit 1), so this line proves the binary in the image is the
+# daemon and not the placeholder the dependency layer compiled.
+RUN ! /out/desktopd
+
+# --------------------------------------------------------------------------------------------------
+# agent-desktop — the pinned release, checksum-verified, unpacked where curl stays out of the image.
+# --------------------------------------------------------------------------------------------------
+FROM debian:bookworm-slim AS agentdesk
+
+ARG TARGETARCH
+ARG AGENT_DESKTOP_VERSION=1.4.0
+# sha256 of the upstream release assets, from the GitHub release's own digest:
+#   agent-desktop-v1.4.0-x86_64-unknown-linux-gnu.tar.gz   (glibc — see the note at the top)
+#   agent-desktop-v1.4.0-aarch64-unknown-linux-gnu.tar.gz
+ARG AGENT_DESKTOP_SHA256_X64=f602cc8c33374a99bdb03d9af3ebe1abc36b0216d18c6914cb780960139cf6f3
+ARG AGENT_DESKTOP_SHA256_ARM64=40132c7eb6d9e4393137ba6a6700848c3114966cd75fea45618bbd72e0be898d
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends curl ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /ad
+# `TARGETARCH` is set by buildx; a plain `docker build` sets nothing and the machine's own
+# architecture is then the only sensible default (the same rule as `Dockerfile.full`).
+RUN set -eu; \
+    arch="${TARGETARCH:-amd64}"; \
+    case "${arch}" in \
+      amd64) triple="x86_64-unknown-linux-gnu";   sha="${AGENT_DESKTOP_SHA256_X64}" ;; \
+      arm64) triple="aarch64-unknown-linux-gnu";  sha="${AGENT_DESKTOP_SHA256_ARM64}" ;; \
+      *) echo "unsupported architecture: ${arch}" >&2; exit 1 ;; \
+    esac; \
+    file="agent-desktop-v${AGENT_DESKTOP_VERSION}-${triple}.tar.gz"; \
+    curl -fsSL -o "${file}" \
+      "https://github.com/vercel-labs/agent-desktop/releases/download/v${AGENT_DESKTOP_VERSION}/${file}"; \
+    echo "${sha}  ${file}" | sha256sum -c -; \
+    tar xzf "${file}"; \
+    rm -f "${file}"; \
+    ./agent-desktop --version
+
+# --------------------------------------------------------------------------------------------------
+# The runtime: X, a window manager, buses, a browser, and the two binaries above.
+# --------------------------------------------------------------------------------------------------
+FROM debian:bookworm-slim AS runtime
+
+ARG AGENT_DESKTOP_VERSION=1.4.0
+
+# One layer, one package list — and the list is the reason this image is ~1.2 GB: Chromium is most of
+# it. Measured sizes are in `deploy/docker/README.md`.
+RUN apt-get update \
+ && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+      xvfb \
+      openbox \
+      dbus-x11 \
+      at-spi2-core \
+      libgtk-3-0 \
+      libatk-adaptor \
+      chromium \
+      imagemagick \
+      fonts-dejavu-core \
+      fonts-liberation \
+      curl \
+      ca-certificates \
+      procps \
+ && rm -rf /var/lib/apt/lists/*
+
+COPY --from=agentdesk /ad/agent-desktop /usr/local/bin/agent-desktop
+# The clipboard owner is the second binary in the tarball. Chromium asks for a clipboard manager on
+# X; without one, `paste` is the only route that silently does nothing.
+COPY --from=agentdesk /ad/agent-desktop-linux-clipboard-owner /usr/local/bin/agent-desktop-linux-clipboard-owner
+COPY --from=build /out/desktopd /usr/local/bin/desktopd
+
+# The session's own settings. `DESKTOPD_TOKEN` is deliberately **not** defaulted: `desktopd` refuses
+# to start without it, because this daemon is reachable from a Docker network.
+ENV DESKTOPD_DISPLAY=:99 \
+    DESKTOPD_GEOMETRY=1440x900x24 \
+    DESKTOPD_STATE_DIR=/var/lib/desktopd \
+    DESKTOPD_AGENT=/usr/local/bin/agent-desktop \
+    DESKTOPD_CDP_PORT=9222 \
+    DESKTOPD_START_URL=about:blank \
+    LANG=C.UTF-8
+
+# The X socket and the state dir are the only things Chromium writes at start; make them root-owned
+# (this image runs as root, like the `full` image) rather than world-writable.
+RUN mkdir -p /var/lib/desktopd /tmp/.X11-unix && chmod 1777 /tmp/.X11-unix
+
+EXPOSE 8791
+
+# A subcommand would need no shell; `curl` is the one every operator already understands, and this
+# image has it. 503 from `/health` means "the desktop is not all up" — see the body.
+HEALTHCHECK --interval=30s --timeout=10s --start-period=20s --retries=3 \
+  CMD curl -fsS -H "Authorization: Bearer ${DESKTOPD_TOKEN}" http://127.0.0.1:8791/health || exit 1
+
+# `desktopd` starts X, the buses, the window manager and Chromium itself — the entrypoint is one
+# process, and `docker stop` reaches it (children are killed in its shutdown path).
+ENTRYPOINT ["/usr/local/bin/desktopd"]

@@ -9,6 +9,16 @@ license = "MIT"
 name = "duned"
 path = "src/main.rs"
 
+# The desktop sidecar (`desktopd`): a second binary in this same crate, because the repo has one
+# daemon crate and the sidecar is a daemon. It lives in `src/bin/desktopd/` with its own module tree
+# (`auth.rs`, `exec.rs`, `session.rs`) and shares nothing with `main.rs` but the dependency list —
+# `axum`, `tokio`, `serde_json`, and `reqwest` for the tests. It shells out to `agent-desktop`, a
+# pinned release binary of another project (see `deploy/docker/Dockerfile.desktop`), and never links
+# it. What it adds to the image is a second program, not a second stack to audit.
+[[bin]]
+name = "desktopd"
+path = "src/bin/desktopd/main.rs"
+
 [dependencies]
 axum = { version = "0.8", features = ["ws", "multipart"] }
 # `process` supervises the harness child (spawn, pipes, SIGTERM/SIGKILL); `io-util` is the
