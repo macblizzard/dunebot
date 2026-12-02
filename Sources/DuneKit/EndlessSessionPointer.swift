@@ -987,7 +987,29 @@ enum Failure: Error, Equatable, LocalizedError {
     /// field reads as `nil` so the caller's chain falls through to the catalogue deliberately.
     public func botBinding(bot: String) async throws -> HostBotBinding {
         let escaped = bot.addingPercentEncoding(withAllowedCharacters: URLPath.componentAllowed) ?? bot
-        let data = try await bridgeGET("v1/bots/\(escaped)")
+        let data: Data
+        do {
+            data = try await bridgeGET("v1/bots/\(escaped)")
+        } catch {
+            // The host's own route, built component by component, as the rest of this file builds
+            // its paths: if the joined string was refused, this is the same request spelled the
+            // other way rather than a second guess at what the answer would be.
+            let endpoint = try await endpoint()
+            let url = endpoint.baseURL
+                .appendingPathComponent("v1")
+                .appendingPathComponent("bots")
+                .appendingPathComponent(bot)
+            var request = URLRequest(url: url)
+            request.httpMethod = "GET"
+            request.timeoutInterval = 20
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            request.setValue("Bearer \(endpoint.bearer)", forHTTPHeaderField: "Authorization")
+            let (body, response) = try await session.data(for: request)
+            guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                throw error
+            }
+            data = body
+        }
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             throw Failure.malformedResponse
         }
@@ -1977,7 +1999,13 @@ enum Failure: Error, Equatable, LocalizedError {
     /// `/v1/rooms/<id>/log?since_seq=12` appended to whatever base the endpoint gives.
     static func bridgeURL(_ base: URL, _ path: String) -> URL {
         let trimmed = path.hasPrefix("/") ? String(path.dropFirst()) : path
-        guard let url = URL(string: base.absoluteString + "/" + trimmed) else { return base }
+        // **One slash between the base and the path, always.** A base that already ends in `/`
+        // produced `https://host//v1/bots/{bot}`, and the host's router answers that with 404 —
+        // which the pill read as "this bot has no model" and the composer drew as `Model`. Nothing
+        // about a doubled slash is legal or useful, so it is removed rather than passed on.
+        var root = base.absoluteString
+        while root.hasSuffix("/") { root.removeLast() }
+        guard let url = URL(string: root + "/" + trimmed) else { return base }
         return url
     }
 
