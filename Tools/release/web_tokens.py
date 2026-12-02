@@ -321,6 +321,7 @@ def tokens() -> list[Token]:
 
         # ---- geometry -----------------------------------------------------------------
         swift("sidebarDefault", "--sidebar-w", "the bot panel's default width"),
+        swift("sidebarCompact", "--sidebar-compact", "the rail folded to a strip of faces"),
         swift("sidebarMax", "--sidebar-max", "its widest, and a pill's ceiling"),
         swift("sidebarInset", "--sidebar-inset", "the panel's own inset"),
         swift("rosterRow", "--roster-row", "a chat row's height"),

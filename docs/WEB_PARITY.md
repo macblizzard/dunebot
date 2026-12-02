@@ -217,6 +217,42 @@ retired: the page is the app's chrome, and the app's chrome is a theme. `Tests/t
 was narrowed to the part that is still true — the mark keeps `night` as its field — and says why in
 its docstring.
 
+## The four navigation controls — **done**
+
+Four things the Mac's shell could do that the web's could not. Each is a contract with the app, and
+each has a guard rather than a claim.
+
+1. **The bot panel.** The Mac's pill opens `MacBotPanel`; the web pill is now a link to
+   `/app/bots/{bot}/panel` (`duned/src/web/panel.rs`). The page draws the Mac's bot rows — Computer,
+   Library, Model, Notes, Soul/persona, Memory, Skills, MCP, Routines, Category and Delete — in the
+   Mac's order. A row that writes calls the **same handler** the JSON route calls (a one-use ticket
+   minted for that call: `PUT …/instructions`, `PUT …/memory/{name}`, `PUT …/notes`,
+   `PATCH …/skills/{name}`, `PATCH|DELETE …/mcp-servers/{name}`, `PUT …/category`), so the page cannot
+   accept what the apps would refuse. Computer and Library have no browser path and are drawn
+   read-only with the reason; routines are listed read-only; delete keeps its two-step confirm page.
+2. **Search.** The floor's search is a link to `GET /app/search?q=`, not a disabled button. The page
+   reads the host's own message store through `Store::search_harness` (current conversations only,
+   `LIKE` over `harness_messages`), groups hits by bot, draws the matched line with `<mark>` and links
+   into that conversation. Empty, short and no-results states each say which they are.
+3. **Rail folding.** The toggle posts to `/app/rail` and writes `dunebot.rail` — a cookie, the
+   device-local equivalent of the Mac's sidebar preference. The folded rail draws faces and drops
+   the text nodes (`row-name`, previews, headings, pin controls); the toggle's `aria-expanded` and
+   title say which state it is in, and `--sidebar-compact` (from `Tokens.swift`) is the width.
+4. **Pinned chats.** A pin posts to `/app/pins` and writes `dunebot.pins`, the cookie twin of the
+   Mac's `dunebot.pinnedBots.<host>`. Every row carries a pin press (`aria-pressed`), the roster
+   grows a **Pinned** heading above the categories (`BotGrouping.pinnedName`), and the order inside
+   every group is the **one** `roster::order_rows` — pinned first, then newest, then name.
+
+**Acceptance.** `Tests/test_web_nav.py` pins the pill→route link, the Mac's row list read out of
+`MacBotPanel.swift`, the six writing forms and the read-only rows, the search link/route/reader and
+its three states, the fold cookie and the text-free collapsed markup, and the single pinned-first
+ordering function. `duned/src/web/tests.rs` drives all four through the router:
+`the_bot_pill_opens_a_panel_with_the_macs_rows`,
+`each_panel_row_writes_through_the_hosts_own_route`,
+`search_reads_every_bots_conversation_and_says_what_it_found`,
+`the_rail_folds_to_faces_and_the_cookie_remembers_it`, and
+`pinned_bots_come_first_and_the_pin_is_this_browsers`.
+
 ## Metrics, not just the palette
 
 The web page draws with the Mac's measurements, not only its colours: `Tools/release/web_tokens.py`

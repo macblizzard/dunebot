@@ -15,8 +15,8 @@ What it pins, and why each one is worth a test:
 * **a host with no categories says so** — one group, and a sentence in the markup, so "one group"
   cannot be mistaken for "one category";
 * **the row carries face + name + preview + time**, under the classes `app.css` draws;
-* **the floor is three controls** — settings reaches `/app/settings`, and the two with no web
-  destination are drawn `disabled` with a title that says why. Signing out moved to Settings, and
+* **the floor is three controls** — settings reaches `/app/settings`, search reaches
+  `/app/search`, and the toggle folds the rail. Signing out moved to Settings, and
   Requests/Providers stay reachable, so nothing the page could do before became unreachable;
 * **the header is the bot pill** — face and name in a capsule, not a bare title plus a harness chip;
 * **the face is the Mac's face** — the same eleven-entry palette in the same order, and the same
@@ -73,7 +73,7 @@ class TheCategoriesAreTheHostsOwn(unittest.TestCase):
         found = [path.name for path in sorted(WEB.glob("*.rs"))
                  if re.search(r"^pub fn group\(", code(read(path)), re.M)]
         self.assertEqual(found, ["roster.rs"], "the grouping must exist once, in web/roster.rs")
-        self.assertIn("pub fn group(mut rows: Vec<BotRow>, document: &Categories)", ROSTER_CODE)
+        self.assertIn("pub fn group(mut rows: Vec<BotRow>, document: &Categories, pinned: &super::pins::Pinned)", ROSTER_CODE)
         # …and the rail draws what it is given instead of folding rows itself.
         self.assertNotIn("Vec<BotRow>", NAV)
         self.assertNotIn(".category_of(", NAV)
@@ -226,19 +226,18 @@ class TheFloorIsTheMacsThreeControls(unittest.TestCase):
     def test_it_is_settings_search_and_the_toggle(self) -> None:
         foot = self.foot()
         self.assertEqual(foot.count('class="foot-btn'), 3, foot)
-        self.assertIn('href="/app/settings"', foot, "settings is the one control with a destination")
-        self.assertEqual(foot.count("disabled"), 2, "the other two have no web destination yet")
+        self.assertIn('href="/app/settings"', foot, "settings reaches its page")
+        self.assertIn('href="/app/search"', foot, "search reaches the host's message store")
+        self.assertIn('action="/app/rail"', foot, "the toggle folds this browser's rail")
+        self.assertEqual(foot.count("disabled"), 0, "nothing on the floor is drawn dead now")
 
-    def test_a_control_with_no_destination_says_so_and_is_not_a_link(self) -> None:
+    def test_the_toggle_and_the_search_say_what_they_do(self) -> None:
         foot = self.foot()
-        for sentence in ("search is not built in the web app yet",
-                         "the web app keeps it open for now"):
-            self.assertIn(sentence, foot, f"no title explains {sentence!r}")
-        # The two are `button`s, not `a href`: a link that goes nowhere is the thing forbidden here.
-        buttons = [chunk for chunk in foot.split("button class=\"foot-btn")[1:]]
-        self.assertEqual(len(buttons), 2, foot)
-        for chunk in buttons:
-            self.assertIn("disabled", chunk.split("}")[0], chunk)
+        self.assertIn('title="Search bots and messages"', foot)
+        self.assertIn('aria-expanded=', foot, "the fold's state is announced")
+        self.assertIn('"Collapse the bot list"', foot)
+        self.assertIn('"Expand the bot list"', foot)
+        self.assertIn('name="fold"', foot, "the toggle posts which way it is going")
 
     def test_the_old_tabs_row_is_gone_but_nothing_it_reached_is(self) -> None:
         self.assertNotIn('class="tabs"', NAV)
@@ -261,8 +260,8 @@ class TheFloorIsTheMacsThreeControls(unittest.TestCase):
 class TheHeaderIsTheBotPill(unittest.TestCase):
     def test_the_conversation_header_is_a_pill_with_a_face_and_a_name(self) -> None:
         self.assertIn('header class="chat-head"', MODULE)
-        self.assertIn('div class="bot-pill"', MODULE)
-        pill = MODULE[MODULE.index('div class="bot-pill"'):]
+        self.assertIn('a class="bot-pill"', MODULE)
+        pill = MODULE[MODULE.index('a class="bot-pill"'):]
         pill = pill[:pill.index("header")] if "header" in pill else pill
         self.assertIn("face::markup(", pill, "the pill has no face")
         self.assertIn('span class="name"', pill)
@@ -293,7 +292,7 @@ class EveryShellElementTheMacHasIsNamedHere(unittest.TestCase):
     MAC_SIDEBAR_PANEL = "Apps/DuneMac/Sidebar/BotSidebarView.swift"
 
     ROWS = {
-        "the rail": ('aside class="rail"', MAC_SIDEBAR, "SidebarBotList"),
+        "the rail": ('"rail is-folded"', MAC_SIDEBAR, "SidebarBotList"),
         "a group heading": ('class="group-head"', MAC_SIDEBAR, "func groupCaption"),
         "the group's count": ('class="group-count"', MAC_SIDEBAR, "group.bots.count"),
         "a bot's face": ("face::markup(", "Sources/DuneUI/BotAvatarView.swift", "struct BotAvatarView"),
@@ -303,11 +302,11 @@ class EveryShellElementTheMacHasIsNamedHere(unittest.TestCase):
         "the selected row": ('"row is-selected"', MAC_SIDEBAR, "isSelected"),
         "the floor": ('class="railfoot"', MAC_SIDEBAR_PANEL, "private var bottomBar"),
         "settings on the floor": ('href="/app/settings"', MAC_SIDEBAR_PANEL, "SettingsLink"),
-        "search on the floor": ('aria-label="Search (not built in the web app yet)"',
+        "search on the floor": ('aria-label="Search"',
                                 MAC_SIDEBAR_PANEL, '"magnifyingglass"'),
-        "the panel toggle": ('aria-label="Collapse the bot list (not built in the web app yet)"',
+        "the panel toggle": ('"Collapse the bot list"',
                              MAC_SIDEBAR_PANEL, '"sidebar.left"'),
-        "the header pill": ('div class="bot-pill"', "Apps/DuneMac/Conversation/ConversationHeader.swift",
+        "the header pill": ('a class="bot-pill"', "Apps/DuneMac/Conversation/ConversationHeader.swift",
                             "Geometry.chatHeaderPill"),
     }
 

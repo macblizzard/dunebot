@@ -56,14 +56,19 @@ pub enum Source {
     None,
 }
 
-/// One heading: a category the owner made, or one of the two the app draws itself.
+/// One heading: a category the owner made, or one of the three the app draws itself.
 pub struct Group {
     /// The category's name, or `""` for a group this app invented.
     pub name: String,
     pub bots: Vec<BotRow>,
     /// Uncategorized, and the no-categories fallback: drawn last, and never renamable.
     pub uncategorised: bool,
+    /// The Mac's **Pinned** heading: the device-local pins, above the owner's categories.
+    pub pinned: bool,
 }
+
+/// The heading the apps draw for the pinned bots, spelled as `BotGrouping.pinnedName`.
+pub const PINNED: &str = "Pinned";
 
 /// A page render's whole sidebar: the groups in drawing order, and where they came from.
 pub struct Roster {
@@ -90,45 +95,77 @@ pub async fn read(web: &super::Web) -> Roster {
         if let Ok(Ok(answer)) = tokio::time::timeout(ENGINE_PATIENCE, call).await {
             let document = engine_document(&answer);
             let source = if document.categories.is_empty() { Source::None } else { Source::Engine };
-            return Roster { groups: group(super::bots(web), &document), source };
+            return Roster {
+                groups: group(super::bots(web), &document, &super::pins::current()),
+                source,
+            };
         }
         eprintln!("web: the engine did not answer bots.categories; using this host's own file");
     }
     match crate::categories::read(&web.home) {
         Ok(document) => {
             let source = if document.categories.is_empty() { Source::None } else { Source::Host };
-            Roster { groups: group(super::bots(web), &document), source }
+            Roster { groups: group(super::bots(web), &document, &super::pins::current()), source }
         }
         // A hand-edited or half-written file must not take the sidebar down with it: the roster
         // still draws, every bot unhidden, and the fallback sentence says why.
         Err(error) => {
             eprintln!("web: could not read this host's categories: {error}");
-            Roster { groups: group(super::bots(web), &Categories::default()), source: Source::None }
+            Roster {
+                groups: group(super::bots(web), &Categories::default(), &super::pins::current()),
+                source: Source::None,
+            }
         }
     }
 }
 
 /// Fold the bots into the owner's categories — the whole grouping, in one function.
 ///
+/// * the **Pinned** group first, when this browser has pinned anything — the Mac's
+///   `BotGrouping.pinnedName` heading, drawn above every category, and those bots are not repeated
+///   under their own group;
 /// * the categories in the owner's arrangement (`Categories::arranged`), **including** one with no
 ///   bots, because a heading that appears only once it has a member is a heading nobody can fill;
 /// * a bot whose `category` names no group is unfiled rather than invisible;
 /// * **Uncategorized** last, always, as the apps draw it;
-/// * inside a group, newest first, then by name — the host gives this page no pin list, and
-///   "pinned, then last message" reduces to "last message" without one.
+/// * inside every group the order is [`order_rows`] — pinned first, then newest, then name.
 ///
 /// A host with no categories at all is one heading over everything ([`ALL_BOTS`]), which the page
 /// marks as the fallback.
-pub fn group(mut rows: Vec<BotRow>, document: &Categories) -> Vec<Group> {
+pub fn group(mut rows: Vec<BotRow>, document: &Categories, pinned: &super::pins::Pinned) -> Vec<Group> {
     let arranged = document.arranged();
+    let mut groups: Vec<Group> = Vec::new();
+
+    // The Mac's Pinned section: the device-local list, above everything. It is not a category and is
+    // never editable, which is why it is drawn from the pins rather than from `categories.json`.
+    let (mut pinned_rows, mut rest): (Vec<BotRow>, Vec<BotRow>) =
+        rows.drain(..).partition(|row| pinned.contains(&row.id));
+    order_rows(&mut pinned_rows, pinned);
+    if !pinned_rows.is_empty() {
+        groups.push(Group {
+            name: PINNED.to_string(),
+            bots: pinned_rows,
+            uncategorised: false,
+            pinned: true,
+        });
+    }
+
     if arranged.is_empty() {
-        sort_newest_first(&mut rows);
-        return vec![Group { name: ALL_BOTS.to_string(), bots: rows, uncategorised: true }];
+        order_rows(&mut rest, pinned);
+        if !rest.is_empty() || groups.is_empty() {
+            groups.push(Group {
+                name: ALL_BOTS.to_string(),
+                bots: rest,
+                uncategorised: true,
+                pinned: false,
+            });
+        }
+        return groups;
     }
 
     let mut buckets: Vec<Vec<BotRow>> = arranged.iter().map(|_| Vec::new()).collect();
     let mut unfiled: Vec<BotRow> = Vec::new();
-    for mut row in rows.drain(..) {
+    for mut row in rest.drain(..) {
         // The document's own name is written back onto the row, so the markup can carry
         // `data-category` without a second lookup.
         match document.category_of(&row.id).and_then(|name| {
@@ -145,28 +182,48 @@ pub fn group(mut rows: Vec<BotRow>, document: &Categories) -> Vec<Group> {
         }
     }
 
-    let mut groups: Vec<Group> = arranged
-        .iter()
-        .zip(buckets.into_iter())
-        .map(|(category, mut bots)| {
-            sort_newest_first(&mut bots);
-            Group { name: category.name.clone(), bots, uncategorised: false }
-        })
-        .collect();
-    sort_newest_first(&mut unfiled);
-    groups.push(Group { name: UNCATEGORISED.to_string(), bots: unfiled, uncategorised: true });
+    groups.extend(
+        arranged
+            .iter()
+            .zip(buckets.into_iter())
+            .map(|(category, mut bots)| {
+                order_rows(&mut bots, pinned);
+                Group {
+                    name: category.name.clone(),
+                    bots,
+                    uncategorised: false,
+                    pinned: false,
+                }
+            }),
+    );
+    order_rows(&mut unfiled, pinned);
+    groups.push(Group {
+        name: UNCATEGORISED.to_string(),
+        bots: unfiled,
+        uncategorised: true,
+        pinned: false,
+    });
     groups
 }
 
-/// Newest last message first; bots that have never spoken keep the host's alphabetical order at the
-/// end of their group.
-fn sort_newest_first(rows: &mut [BotRow]) {
+/// The web app's **one** ordering function: pinned first, then newest last message, then name.
+///
+/// It is the same answer `BotOrdering.order` gives the Mac, and it is deliberately the only place in
+/// this crate that sorts roster rows — `Tests/test_web_nav.py` pins both facts, so a second ordering
+/// cannot appear beside it and disagree about where a pinned bot goes.
+pub fn order_rows(rows: &mut [BotRow], pinned: &super::pins::Pinned) {
     rows.sort_by(|left, right| {
-        let left_at = left.at.unwrap_or(0.0);
-        let right_at = right.at.unwrap_or(0.0);
-        right_at
-            .partial_cmp(&left_at)
-            .unwrap_or(std::cmp::Ordering::Equal)
+        let left_pinned = if pinned.contains(&left.id) { 0 } else { 1 };
+        let right_pinned = if pinned.contains(&right.id) { 0 } else { 1 };
+        left_pinned
+            .cmp(&right_pinned)
+            .then_with(|| {
+                let left_at = left.at.unwrap_or(0.0);
+                let right_at = right.at.unwrap_or(0.0);
+                right_at
+                    .partial_cmp(&left_at)
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            })
             .then_with(|| left.id.cmp(&right.id))
     });
 }
@@ -248,6 +305,10 @@ mod tests {
         }
     }
 
+    fn none() -> super::super::pins::Pinned {
+        super::super::pins::Pinned::default()
+    }
+
     fn document(categories: &[(&str, i64)], bots: &[(&str, &str)]) -> Categories {
         Categories {
             categories: categories
@@ -264,7 +325,7 @@ mod tests {
     #[test]
     fn the_hosts_order_wins_and_uncategorised_is_last() {
         let doc = document(&[("lab", 1), ("work", 0)], &[("cody", "lab"), ("aria", "work")]);
-        let groups = group(vec![row("aria", Some(2.0)), row("cody", Some(1.0)), row("sol", None)], &doc);
+        let groups = group(vec![row("aria", Some(2.0)), row("cody", Some(1.0)), row("sol", None)], &doc, &none());
         let names: Vec<&str> = groups.iter().map(|group| group.name.as_str()).collect();
         assert_eq!(names, ["work", "lab", UNCATEGORISED]);
         assert_eq!(groups[0].bots.len(), 1);
@@ -277,7 +338,7 @@ mod tests {
     #[test]
     fn an_empty_category_is_still_a_heading() {
         let doc = document(&[("work", 0), ("empty", 1)], &[]);
-        let groups = group(vec![row("aria", None)], &doc);
+        let groups = group(vec![row("aria", None)], &doc, &none());
         assert_eq!(groups.len(), 3);
         assert_eq!(groups[1].name, "empty");
         assert!(groups[1].bots.is_empty());
@@ -286,21 +347,45 @@ mod tests {
     #[test]
     fn a_group_inside_is_newest_first() {
         let doc = document(&[("work", 0)], &[("a", "work"), ("b", "work")]);
-        let groups = group(vec![row("a", Some(1.0)), row("b", Some(9.0))], &doc);
+        let groups = group(vec![row("a", Some(1.0)), row("b", Some(9.0))], &doc, &none());
         assert_eq!(groups[0].bots.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(), ["b", "a"]);
+    }
+
+    #[test]
+    fn the_pinned_bots_are_a_heading_above_the_categories_and_not_repeated_in_them() {
+        let doc = document(&[("work", 0)], &[("a", "work"), ("b", "work")]);
+        let pins = super::super::pins::Pinned::from_ids(["b".to_string(), "z".to_string()]);
+        let groups = group(
+            vec![row("a", Some(9.0)), row("b", Some(1.0)), row("z", None)],
+            &doc,
+            &pins,
+        );
+        let names: Vec<&str> = groups.iter().map(|group| group.name.as_str()).collect();
+        assert_eq!(names, [PINNED, "work", UNCATEGORISED]);
+        assert!(groups[0].pinned);
+        assert_eq!(
+            groups[0].bots.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            ["b", "z"],
+            "pinned first, then newest, then name"
+        );
+        assert_eq!(
+            groups[1].bots.iter().map(|row| row.id.as_str()).collect::<Vec<_>>(),
+            ["a"],
+            "a pinned bot is not drawn twice"
+        );
     }
 
     #[test]
     fn a_bot_filed_under_a_group_that_no_longer_exists_is_unfiled_not_invisible() {
         let doc = document(&[("work", 0)], &[("aria", "deleted-group")]);
-        let groups = group(vec![row("aria", None)], &doc);
+        let groups = group(vec![row("aria", None)], &doc, &none());
         assert_eq!(groups.last().unwrap().name, UNCATEGORISED);
         assert_eq!(groups.last().unwrap().bots.len(), 1);
     }
 
     #[test]
     fn a_host_with_no_categories_is_one_group_and_says_so() {
-        let groups = group(vec![row("aria", None)], &Categories::default());
+        let groups = group(vec![row("aria", None)], &Categories::default(), &none());
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0].name, ALL_BOTS);
         assert!(groups[0].uncategorised);

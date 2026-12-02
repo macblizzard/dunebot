@@ -494,27 +494,27 @@ async fn settings_body(web: &Web, session: &Session, notice: Option<(StatusCode,
                             (settings_disabled(
                                 "Bot defaults — persona, soul, memory",
                                 "What a new bot starts from, the soul each bot carries, and its memory. The Mac edits these in the bot panel and its sheet.",
-                                "The bot panel is not in the web app yet: these write files under the bot's own directory, which the browser has no editor for.",
+                                "Per bot now: a bot's pill opens its panel, which edits the persona, the soul and the memory. A host-wide default for new bots is still the apps'.",
                             ))
                             (settings_disabled(
                                 "Categories",
                                 "The owner's groups. The roster here already reads them per request, so a move made in an app shows up on the next page load.",
-                                "The web app reads categories but has no editor for them; grouping is written by the apps.",
+                                "The web app reads categories but does not create or rename them; a bot's own group is moved in its panel, new groups are made in the apps.",
                             ))
                             (settings_disabled(
                                 "Routines",
                                 "Scheduled prompts for a bot, kept in the host's routine document.",
-                                "Routine editing is not in the web app yet; the host's routine routes have no browser form.",
+                                "A bot's panel lists its routines; editing a schedule is still the apps' sheet.",
                             ))
                             (settings_disabled(
                                 "Skills",
                                 "The skills a bot can load, from the engine's home.",
-                                "Skills are installed and enabled in the apps; the web app has no skill browser yet.",
+                                "A bot's panel switches its skills on and off; installing or writing one is still the apps'.",
                             ))
                             (settings_disabled(
                                 "MCP servers",
                                 "The MCP servers a bot's harness can call.",
-                                "MCP server setup is not in the web app yet; it lives in the bot's tool settings in the apps.",
+                                "A bot's panel switches its MCP servers and removes one; adding a server's definition is still the apps' tool settings.",
                             ))
                         }
                     }

@@ -1006,8 +1006,8 @@ async fn a_sidebar_row_carries_the_face_the_name_the_preview_and_the_time() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
-/// The floor is the Mac's three controls: settings (which reaches a page), search and the panel's
-/// toggle (which have no web destination yet, and are drawn disabled saying so).
+/// The floor is the Mac's three controls, and all three are real: settings reaches its page, search
+/// reaches the host's message store, and the sidebar toggle folds this browser's rail.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_floor_is_the_macs_three_controls() {
     let (mut browser, _web, app, dir) = boot("rail-foot").await;
@@ -1019,8 +1019,10 @@ async fn the_floor_is_the_macs_three_controls() {
     let foot = &foot[..foot.find("</aside>").expect("the rail ends")];
     assert_eq!(foot.matches("class=\"foot-btn").count(), 3, "three controls: {foot}");
     assert!(foot.contains(r#"href="/app/settings""#), "settings is a real destination");
-    assert_eq!(foot.matches("disabled").count(), 2, "the other two are drawn, not wired: {foot}");
-    assert!(foot.contains("not built in the web app yet"), "each says why: {foot}");
+    assert!(foot.contains(r#"href="/app/search""#), "search is a real destination: {foot}");
+    assert!(foot.contains(r#"action="/app/rail""#), "the fold is a real form: {foot}");
+    assert!(foot.contains(r#"aria-expanded="true""#), "an open rail says so: {foot}");
+    assert_eq!(foot.matches("disabled").count(), 0, "nothing on the floor is drawn dead: {foot}");
 
     // The old row of links is gone; nothing it reached is.
     assert!(!body.contains("class=\"tabs\""), "the tabs row is not the floor any more");
@@ -1052,6 +1054,243 @@ async fn the_chat_header_is_the_bot_pill() {
     assert!(head.contains("class=\"name\""), "and its name");
     assert!(head.contains("data-harness=\"opencode\""), "the harness is a fact on the pill, not a chip");
     assert!(!head.contains("class=\"pill\""), "the separate harness chip is gone: {head}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A signed-in browser carrying one extra preference cookie, the way a second request from the same
+/// device would.
+fn with_preference(browser: &mut Browser, cookie: &str) {
+    let base = browser.cookie.clone().expect("signed in first");
+    browser.cookie = Some(format!("{base}; {cookie}"));
+}
+
+/// The bot pill is the Mac's panel door: a link to a page that draws the Mac panel's rows.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_bot_pill_opens_a_panel_with_the_macs_rows() {
+    let (mut browser, _web, app, dir) = boot("bot-panel").await;
+    seed_bot(&dir, "aria", r#"{"harness":"opencode","model":"gpt-5"}"#);
+    browser.sign_in(&app).await;
+
+    let chat = browser.get("/app/bots/aria").send().await.expect("chat").text().await.expect("body");
+    let head = from(&chat, "class=\"chat-head\"");
+    let head = &head[..head.find("</header>").expect("the header ends")];
+    assert!(head.contains(r#"href="/app/bots/aria/panel""#), "the pill is the panel door: {head}");
+
+    let body = browser
+        .get("/app/bots/aria/panel")
+        .send()
+        .await
+        .expect("panel")
+        .text()
+        .await
+        .expect("body");
+    for label in panel::ROWS {
+        assert!(body.contains(&format!(">{label}<")), "the panel has no `{label}` row: {body}");
+    }
+    // The rows that write do so through a form aimed at the host's own handler.
+    for action in [
+        "/app/bots/aria/panel/persona",
+        "/app/bots/aria/panel/notes",
+        "/app/bots/aria/panel/category",
+    ] {
+        assert!(body.contains(&format!("action=\"{action}\"")), "no form for {action}");
+    }
+    assert!(body.contains(r#"href="/app/bots/aria/delete""#), "delete keeps its confirm page");
+    assert!(body.contains("Native only"), "a native-only row is drawn, not omitted: {body}");
+    assert!(body.contains(r#"name="_csrf""#), "every write carries the session's token");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Each panel row writes through the host's own route: the file the apps read is the file that changes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn each_panel_row_writes_through_the_hosts_own_route() {
+    let (mut browser, _web, app, dir) = boot("panel-writes").await;
+    seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
+    // A memory document, a skill and an MCP server, in the places the host's handlers read.
+    let profile = app.engine_home.join("profiles").join("aria");
+    let memories = profile.join("memories");
+    std::fs::create_dir_all(&memories).expect("profile");
+    std::fs::write(memories.join("MEMORY.md"), "old memory").expect("memory");
+    std::fs::write(memories.join("USER.md"), "the owner").expect("user memory");
+    let harness = dir.join("bots").join("aria").join("harness");
+    let skill = harness.join(".claude").join("skills").join("polite");
+    std::fs::create_dir_all(&skill).expect("skill dir");
+    std::fs::write(skill.join("SKILL.md"), "---\ndescription: Be polite\n---\n").expect("skill");
+    std::fs::write(
+        harness.join("mcp-servers.json"),
+        r#"{"servers":[{"name":"github","transport":"stdio","enabled":true}]}"#,
+    )
+    .expect("mcp");
+    std::fs::write(dir.join("categories.json"), "{}").expect("categories");
+
+    browser.sign_in(&app).await;
+    let csrf = browser.csrf_from("/app/bots/aria/panel").await;
+
+    let response = browser
+        .post("/app/bots/aria/panel/persona")
+        .form(&[("_csrf", csrf.as_str()), ("text", "You are Nova. Be brief.")])
+        .send()
+        .await
+        .expect("persona");
+    assert_eq!(response.status(), reqwest::StatusCode::SEE_OTHER);
+    let binding = std::fs::read_to_string(harness.join("binding.json")).expect("binding");
+    assert!(binding.contains("Nova"), "the persona reached the binding: {binding}");
+
+    let response = browser
+        .post("/app/bots/aria/panel/notes")
+        .form(&[("_csrf", csrf.as_str()), ("text", "Ship the panel")])
+        .send()
+        .await
+        .expect("notes");
+    assert_eq!(response.status(), reqwest::StatusCode::SEE_OTHER);
+    let notes = std::fs::read_to_string(profile.join("NOTES.md")).expect("notes file");
+    assert_eq!(notes, "Ship the panel");
+
+    let response = browser
+        .post("/app/bots/aria/panel/memory/MEMORY.md")
+        .form(&[("_csrf", csrf.as_str()), ("text", "new memory")])
+        .send()
+        .await
+        .expect("memory");
+    assert_eq!(response.status(), reqwest::StatusCode::SEE_OTHER);
+    assert_eq!(std::fs::read_to_string(memories.join("MEMORY.md")).unwrap(), "new memory");
+
+    let response = browser
+        .post("/app/bots/aria/panel/skills/polite")
+        .form(&[("_csrf", csrf.as_str()), ("enabled", "false")])
+        .send()
+        .await
+        .expect("skill");
+    assert_eq!(response.status(), reqwest::StatusCode::SEE_OTHER);
+    assert!(skill.join("SKILL.md.disabled").is_file(), "the skill was switched off by rename");
+
+    let response = browser
+        .post("/app/bots/aria/panel/mcp/github")
+        .form(&[("_csrf", csrf.as_str()), ("enabled", "false")])
+        .send()
+        .await
+        .expect("mcp");
+    assert_eq!(response.status(), reqwest::StatusCode::SEE_OTHER);
+    let servers = std::fs::read_to_string(harness.join("mcp-servers.json")).expect("mcp file");
+    assert!(servers.contains("\"enabled\":false"), "the server is off on disk: {servers}");
+
+    let response = browser
+        .post("/app/bots/aria/panel/category")
+        .form(&[("_csrf", csrf.as_str()), ("category", "work")])
+        .send()
+        .await
+        .expect("category");
+    assert_eq!(response.status(), reqwest::StatusCode::SEE_OTHER);
+
+    // A write without the session's token changes nothing.
+    let before = std::fs::read_to_string(memories.join("MEMORY.md")).unwrap();
+    let response = browser
+        .post("/app/bots/aria/panel/memory/MEMORY.md")
+        .form(&[("_csrf", "wrong"), ("text", "forged")])
+        .send()
+        .await
+        .expect("forged");
+    assert_eq!(response.status(), reqwest::StatusCode::FORBIDDEN);
+    assert_eq!(std::fs::read_to_string(memories.join("MEMORY.md")).unwrap(), before);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Search reads the host's own message store, groups by bot, and starts from the matched line.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn search_reads_every_bots_conversation_and_says_what_it_found() {
+    let (mut browser, _web, app, dir) = boot("web-search").await;
+    seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
+    seed_bot(&dir, "cody", r#"{"harness":"opencode"}"#);
+    seed_row(&app, "aria", "assistant", "the vault key is rotated every quarter");
+    seed_row(&app, "cody", "user", "where is the vault key written down");
+    seed_row(&app, "cody", "assistant", "nothing about that here");
+    browser.sign_in(&app).await;
+
+    let body = browser.get("/app/search?q=vault").send().await.expect("search").text().await.expect("body");
+    assert!(body.contains("<mark>vault</mark>"), "the matched word is drawn: {body}");
+    assert!(body.contains("data-bot=\"aria\"") && body.contains("data-bot=\"cody\""), "grouped by bot: {body}");
+    assert!(body.contains(r#"href="/app/bots/aria""#), "a hit links into the conversation: {body}");
+    assert!(body.contains("2 messages in 2 bots"), "the count is the page's own: {body}");
+
+    let empty = browser.get("/app/search").send().await.expect("empty").text().await.expect("body");
+    assert!(empty.contains(r#"data-state="empty""#), "an empty query explains itself: {empty}");
+    let short = browser.get("/app/search?q=v").send().await.expect("short").text().await.expect("body");
+    assert!(short.contains(r#"data-state="short""#), "one character is not a search: {short}");
+    let none = browser
+        .get("/app/search?q=zzzz-not-there")
+        .send()
+        .await
+        .expect("none")
+        .text()
+        .await
+        .expect("body");
+    assert!(none.contains(r#"data-state="no-results""#), "no matches says so: {none}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Folding is device-local, persisted in a cookie, and the folded markup is faces only.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_rail_folds_to_faces_and_the_cookie_remembers_it() {
+    let (mut browser, _web, app, dir) = boot("rail-fold").await;
+    seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
+    browser.sign_in(&app).await;
+    with_preference(&mut browser, "dunebot.rail=collapsed");
+
+    let body = browser.get("/app/bots/aria").send().await.expect("folded").text().await.expect("body");
+    assert!(body.contains(r#"data-rail="folded""#), "the shell gives the room back: {body}");
+    assert!(body.contains(r#"class="rail is-folded""#), "the rail is folded: {body}");
+    assert!(body.contains(r#"aria-expanded="false""#), "the toggle says it is folded: {body}");
+    assert!(body.contains("Expand the bot list"), "and its title is honest: {body}");
+    assert!(body.contains(r#"class="face""#), "faces are drawn");
+    assert!(!body.contains("class=\"row-name\""), "no name text in the folded rail: {body}");
+    assert!(!body.contains("class=\"group-head\""), "no headings in the folded rail: {body}");
+
+    // The toggle writes the cookie, so the next request (a different browser state) is folded.
+    let csrf = browser.csrf_from("/app/bots/aria").await;
+    let response = browser
+        .post("/app/rail")
+        .form(&[("_csrf", csrf.as_str()), ("next", "/app/bots/aria"), ("fold", "collapsed")])
+        .send()
+        .await
+        .expect("fold");
+    assert_eq!(response.status(), reqwest::StatusCode::SEE_OTHER);
+    let cookie = response.headers().get("set-cookie").expect("a cookie").to_str().unwrap();
+    assert!(cookie.contains("dunebot.rail=collapsed"), "{cookie}");
+    assert!(cookie.contains("HttpOnly"), "the fold is not a script's to read: {cookie}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Pinned bots are a heading above the categories, and the pin is a cookie the rail's control writes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pinned_bots_come_first_and_the_pin_is_this_browsers() {
+    let (mut browser, _web, app, dir) = boot("rail-pins").await;
+    seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
+    seed_bot(&dir, "cody", r#"{"harness":"opencode"}"#);
+    browser.sign_in(&app).await;
+    with_preference(&mut browser, "dunebot.pins=cody");
+
+    let body = browser.get("/app/bots").send().await.expect("bots").text().await.expect("body");
+    let pinned = body.find(r#"data-category="Pinned""#).expect("a Pinned heading");
+    let other = body.find(r#"data-category="Host""#).expect("the host heading");
+    assert!(pinned < other, "Pinned is above every category: {body}");
+    assert!(body.contains(r#"data-pinned="true""#), "the row says it is pinned: {body}");
+    let cody = from(&body, "data-bot=\"cody\"");
+    assert!(cody.contains("Unpin cody"), "the affordance is the unpin press: {cody}");
+    let aria = from(&body, "data-bot=\"aria\"");
+    assert!(aria.contains("Pin aria to top"), "an unpinned row offers the pin: {aria}");
+
+    let csrf = browser.csrf_from("/app/bots").await;
+    let response = browser
+        .post("/app/pins")
+        .form(&[("_csrf", csrf.as_str()), ("bot", "aria"), ("pin", "on"), ("next", "/app/bots")])
+        .send()
+        .await
+        .expect("pin");
+    assert_eq!(response.status(), reqwest::StatusCode::SEE_OTHER);
+    let cookie = response.headers().get("set-cookie").expect("a cookie").to_str().unwrap();
+    assert!(cookie.contains("dunebot.pins="), "{cookie}");
+    assert!(cookie.contains("aria"), "the pressed bot joined the pins: {cookie}");
+    assert!(cookie.contains("cody"), "and the old pin was kept: {cookie}");
     std::fs::remove_dir_all(&dir).ok();
 }
 
@@ -1486,7 +1725,8 @@ async fn the_settings_page_lists_every_pane_the_mac_has_and_no_dead_link() {
         &rest[..rest.find('"').unwrap()]
     }) {
         // The shell's own `<link>`/`<script>` are assets this process serves, not destinations.
-        assert!(["/app/bots", "/app/providers", "/app/cards", "/app/settings"].contains(&href)
+        assert!(["/app/bots", "/app/providers", "/app/cards", "/app/settings", "/app/search"]
+                    .contains(&href)
                 || href.starts_with("/app/bots/")
                 || href.starts_with("/app/assets/"),
                 "Settings links to {href}, which is not a page this app answers");
