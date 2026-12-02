@@ -304,6 +304,16 @@ public final class AppModel: ObservableObject {
     /// model is not a model name, and the line shows nothing rather than half of one.
     @Published public private(set) var modelProvider: String?
 
+    /// What the pill last learned about each bot, so a switch never has to show nothing.
+    ///
+    /// The read is async and the switch is not: `modelLabel` is cleared the instant the pane resets,
+    /// and the answer for the newly selected bot only arrives a round trip later — with the pill
+    /// printing its fallback word in between, and, if the read is refused at that moment, for good.
+    /// Remembering the answer per bot makes the switch synchronous: the pill shows what this bot's
+    /// model was the last time anyone asked, and the fresh read only corrects it. Keyed by bot id, so
+    /// two bots never share an answer — the bug that started this.
+    private var cachedModelNames: [String: (label: String?, provider: String?)] = [:]
+
     /// Tokens the context held after the last completed turn, and the window it is filling.
     ///
     /// The only place the host reports this is `message.complete`'s `usage` — no call the app makes
@@ -2520,9 +2530,12 @@ public final class AppModel: ObservableObject {
         resetForBotSwitch()
         // [B2 navigation] the bot list / restore picked this bot: a move the owner asked for.
         selectedBotID = resolved
-        // The pill is part of the pane, and the pane was just reset with it: re-read the model for
-        // the bot now selected. This used to be missing on this door alone, so switching bots left
-        // the previous bot's model printed until something else happened to refresh it.
+        // The pill is part of the pane, and the pane was just reset with it. Two steps, in this
+        // order: put back what is remembered for this bot (synchronous, so the switch never shows
+        // the fallback word when an answer is already known), then re-read from the host.
+        applyCachedModelName(for: resolved)
+        // This used to be missing on this door alone, so switching bots left the previous bot's
+        // model printed until something else happened to refresh it.
         await loadModelLabel()
         // Picking a bot is picking a different conversation: the room it is replacing must not come
         // back when the next launch restores the pane.
@@ -2976,6 +2989,21 @@ public final class AppModel: ObservableObject {
             contextUsageSession = snapshot.sessionID
         }
         return true
+    }
+
+    /// Put the pill's memory of this bot on screen now, before the async read answers.
+    ///
+    /// Called on every switch: with a remembered answer the pill is right immediately; with none it
+    /// stays on the fallback word the view draws, which is what it did before — no worse, and never
+    /// another bot's model.
+    private func applyCachedModelName(for botID: String?) {
+        guard let botID, let remembered = cachedModelNames[botID] else {
+            modelLabel = nil
+            modelProvider = nil
+            return
+        }
+        modelLabel = remembered.label
+        modelProvider = remembered.provider
     }
 
     private func resetForBotSwitch() {
@@ -6486,10 +6514,23 @@ public final class AppModel: ObservableObject {
         // while a catalogue call is in flight.
         let botID = selectedBotID
         var answer: (label: String?, provider: String?)
-        // `HostRoute.botEdit` is the capability either way: the engine's `model.options` and the
-        // host's `GET /v1/models?bot=` answer the same question, and the table picks. A host bot
-        // never reaches the socket.
-        if botID == nil || isEnginePath(.botEdit) {
+        // **The binding is asked first, before any route table has an opinion.** It is the only
+        // source that is a *stored fact about this bot* rather than an answer about a driver: the
+        // apps' own Model sheet writes it, and a host that holds it can never make the pill guess.
+        // The route table used to decide this, and when it said "engine" for `botEdit` the binding
+        // was never read at all — every bot fell through to a catalogue that answers `current: null`
+        // and the pill printed its fallback word. Asking the binding first costs one request that a
+        // bot without a binding answers with an error, which is the same answer the old chain had.
+        var boundModel: String?
+        if let botID, let binding = try? await client.botBinding(bot: botID) {
+            let name = (binding.model ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !name.isEmpty { boundModel = name }
+        }
+        if let boundModel {
+            // Printed exactly as the binding stores it: a name that already carries its own
+            // provider (`opencode-go/deepseek-v4.1-flash`) is left whole by `SessionLine.model`.
+            answer = (boundModel, nil)
+        } else if botID == nil || isEnginePath(.botEdit) {
             // The engine's answer names the running model at the top level (`model` + `provider`),
             // scoped to the bot so an unscoped catalogue cannot answer for the gateway's default
             // profile instead. Silent on failure: no chip is honest, a wrong name is the bug this
@@ -6503,24 +6544,10 @@ public final class AppModel: ObservableObject {
                 answer = (nil, nil)
             }
         } else {
-            // 1. The bot's own binding on the host. `GET /v1/bots/{bot}` is the route the Model
-            //    sheet's save is a `PATCH` of, so it names the model the owner actually chose —
-            //    including when the engine roster's row carries nothing (every host bot) and the
-            //    harness roster has not been read yet (it is empty on this path).
-            var boundModel: String?
-            if let botID, let binding = try? await client.botBinding(bot: botID) {
-                let name = (binding.model ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-                if !name.isEmpty { boundModel = name }
-            }
+            // 1. The binding was asked above, before the route table: `boundModel` is that answer.
             // 2. The roster's mirror of the same pin, kept current by `configureModel`.
             let pinned = (selectedBot?.model ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            if let boundModel {
-                // Printed exactly as the binding stores it: a name that already carries its
-                // provider (`opencode-go/deepseek-v4.1-flash`) is left whole by
-                // `SessionLine.model`, and a bare name is printed on its own rather than given a
-                // provider this end invented.
-                answer = (boundModel, nil)
-            } else if !pinned.isEmpty {
+            if !pinned.isEmpty {
                 answer = (selectedBot?.model, nil)
             } else if let botID, let catalogue = try? await modelCatalog(for: botID),
                       let settled = catalogue.settled {
@@ -6535,6 +6562,12 @@ public final class AppModel: ObservableObject {
                 let driver = boundDriver.trimmingCharacters(in: .whitespacesAndNewlines)
                 answer = (driver.isEmpty ? nil : driver, nil)
             }
+        }
+        // Remember it for the bot it is about even when it is too late to show: a stale answer is
+        // still a true answer about *that* bot, and it is exactly what the pill will need the next
+        // time the owner switches back.
+        if let botID {
+            cachedModelNames[botID] = answer
         }
         // A newer read owns the pill now, or the owner has moved on to another bot: either way this
         // answer is about a selection that is no longer on screen.
