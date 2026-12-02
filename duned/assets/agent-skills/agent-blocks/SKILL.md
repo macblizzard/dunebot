@@ -63,7 +63,7 @@ claim a period the data does not cover.
 ```
 
 The host validates it before any surface sees it and refuses with **one sentence naming the block
-by its index and the rule** — `block 3 has no type this host draws (…)`,
+by its index and the rule** — `block 3 has type "chartt", which this host does not draw (…)`,
 `block 1 title is 240 characters; the most it may be is 200`. Fix what the sentence names and post
 the same marker again; the card is re-read from the file each time.
 
@@ -122,6 +122,27 @@ schema. The parts worth remembering:
 - **text is text**: no HTML, no markdown beyond `**bold**`, and an `https` URL or nothing.
 - **icons** are named (`mail`, `cal`, `check`, `chart`, `pin`, `star`, `leaf`, … — the list is in the
   document). An unknown name draws a dot; it is never a reason the card fails.
+
+## Recipes
+
+A recipe is a **starting point**, not a straitjacket: a named layout with a full `blocks` array the
+host already accepts. Copy the shape, drop the blocks that do not apply, and fill every number from
+a tool or from the owner — the figures in a recipe are placeholders, never facts to keep.
+
+`GET @@API@@/v1/blocks/recipes` lists them; `GET @@API@@/v1/blocks/recipes/<name>` returns one.
+
+| recipe | reach for it when |
+|---|---|
+| `monthly-report` | the owner asked for a report, a brief or a weekly/monthly summary: headline numbers, one open theme, the rest folded, the bottom line, the sources. |
+| `dashboard` | one topic at a glance — a budget, a project, a place: the numbers, a chart beside its table, the verdict. |
+| `tracker` | a habit or a goal to log: the streak, the weeks as a heatmap, progress to the goal, buttons to log today. |
+| `checklist-plan` | a plan to work through: how far along it is, the steps grouped and tickable, the next action. |
+| `comparison-table` | two to four options on the same metrics: one table with the winner marked, the deciding numbers, a verdict. |
+| `timeline-itinerary` | a trip or any timed plan: a day-by-day timeline, the budget as a calculator the owner can move, a packing list. |
+
+Before you post the marker, pre-check the document: `POST @@API@@/v1/blocks/validate` with
+`{"blocks": [...]}` answers `{"ok": false, "problems": [{"path", "kind", "field", "message"}]}` and
+is the *same* validator the card is read with — fixing what it names saves the round trip.
 
 ## After it draws
 

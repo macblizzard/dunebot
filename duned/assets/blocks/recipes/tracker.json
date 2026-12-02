@@ -1,0 +1,27 @@
+{
+  "name": "tracker",
+  "for": "A habit or goal the owner logs: the streak, the weeks as a grid, progress to the goal, and buttons to log today.",
+  "blocks": [
+    {"type": "heading", "text": "Morning runs"},
+    {"type": "streak", "count": 4, "label": "Current streak", "unit": "days", "days": [
+      {"label": "Mon", "done": true},
+      {"label": "Tue", "done": true},
+      {"label": "Wed", "done": true},
+      {"label": "Thu", "done": true},
+      {"label": "Fri", "today": true},
+      {"label": "Sat"},
+      {"label": "Sun"}
+    ]},
+    {"type": "heatmap", "title": "Kilometres per day", "unit": "km", "scale": "sequential",
+     "rows": ["Week 1", "Week 2", "Week 3", "Week 4"],
+     "cols": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+     "values": [[5, 6, 0, 5, 7, 0, 0], [6, 6, 4, 0, 5, 8, 0], [7, 5, 6, 6, 0, 0, 0], [5, 6, 5, 4, 0, 0, 0]]},
+    {"type": "progress", "title": "November goal", "value": 68, "goal": 80, "unit": "km",
+     "steps": [{"label": "20 km", "at": 20}, {"label": "40 km", "at": 40}, {"label": "80 km", "at": 80}]},
+    {"type": "actions", "items": [
+      {"label": "Done today", "run": "Log today's run: done"},
+      {"label": "Missed today", "run": "Log today's run: missed"}
+    ]},
+    {"type": "source", "text": "days the owner reported in this conversation"}
+  ]
+}

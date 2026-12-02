@@ -850,7 +850,8 @@ bot's arrangement of text. The card is `card.v1` of kind `blocks`: the bot write
 its own, and the surface resolves it through `GET /v1/cards/{id}`. The host validates the document on
 arrival (`docs/BLOCKS.md` is the contract), so a type nobody draws, a number that is a string, HTML in
 a text field or a title over 200 characters is refused with **one sentence naming the block and the
-rule** — `block 3 has no type this host draws (…)` — and the reply keeps its prose.
+rule** — `block 3 has type "chartt", which this host does not draw (…)` — and the reply keeps its
+prose.
 
 - **Mac and iPhone** draw every type with their own widgets, one implementation shared by both apps,
   and fall back to readable text for a type a build does not know: never a blank space, never a crash.

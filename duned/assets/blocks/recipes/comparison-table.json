@@ -1,0 +1,20 @@
+{
+  "name": "comparison-table",
+  "for": "Two to four options judged on the same metrics: one table with the winner marked, the deciding numbers above it, and a verdict.",
+  "blocks": [
+    {"type": "heading", "text": "Pixel 10a vs Nothing Phone 4"},
+    {"type": "kpis", "items": [
+      {"label": "Pixel 10a", "value": 44999, "unit": "₹"},
+      {"label": "Nothing Phone 4", "value": 39999, "unit": "₹"},
+      {"label": "Price gap", "value": 5000, "unit": "₹"}
+    ]},
+    {"type": "table", "caption": "On the metrics that decide it", "highlight": {"row": 0},
+     "columns": ["Phone", "Price", "Battery", "Updates", "Camera"],
+     "rows": [
+       ["Pixel 10a", "₹44 999", "5 100 mAh", "7 years", "Best in class"],
+       ["Nothing Phone 4", "₹39 999", "5 000 mAh", "5 years", "OK"]
+     ]},
+    {"type": "callout", "tone": "info", "title": "Verdict", "text": "Pixel for the camera and the years of updates; Nothing for the price."},
+    {"type": "source", "text": "the pages the browser read", "url": "https://example.com/phones"}
+  ]
+}

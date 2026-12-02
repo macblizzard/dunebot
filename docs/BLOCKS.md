@@ -21,7 +21,8 @@ and nothing is rendered from a string a page could inject — a card is JSON, va
 Rules the host enforces (`validate_blocks`), each refusal a sentence:
 
 - `blocks` is an array of 1–60 objects, each with a `type` from the table below.
-- Unknown `type` → `block 3 has no type this host draws (…list…)`.
+- Unknown `type` → `block 3 has type "chartt", which this host does not draw (…list…)` — the kind
+  the bot wrote is named first, then the kinds it may use.
 - Numbers must be finite JSON numbers; a value that is a string where a number belongs is refused.
 - Any text field is capped (titles 200, labels 60, body text 2 000 characters); a longer one is
   refused by name, never silently truncated.
@@ -90,6 +91,34 @@ an unknown function is refused by name.
 `mail` `rupee` `bell` `cal` `check` `clock` `chart` `photo` `spark` `chat` `brain` `sun` `moon`
 `sunset` `note` `globe` `search` `heart` `plane` `bed` `food` `walk` `pin` `trophy` `lock` `star`
 `leaf` `flame` `ticket` `info` `alert`. An unknown name draws a dot; it is never a refusal.
+
+## The catalogue, the pre-check and the recipes
+
+The document above is prose for a person. The same list ships as **data**, so a bot can read what
+this build actually draws instead of inferring it:
+
+| route | what it answers |
+|---|---|
+| `GET /v1/blocks/catalog` | one entry per kind: `kind`, `for`, `use_when`, `fields`, `requires`, `example` |
+| `POST /v1/blocks/validate` | `{"ok": true, "problems": []}` or the problems, each `{path, kind, field, message}` |
+| `GET /v1/blocks/recipes` | the layouts that ship, each `{name, for}` |
+| `GET /v1/blocks/recipes/{name}` | one recipe: `{name, for, blocks}` |
+
+The catalogue lives in `duned/assets/blocks/catalog.json` and is embedded in the binary. It is
+**held to the renderers**: its kinds must be exactly the ones `BlocksModel.swift` decodes and the
+host's `BLOCK_TYPES` lists, and every `example` must pass the validator a bot's card passes
+(`duned/src/blocks_check.rs` runs that in `cargo test`). A catalogue that teaches a block the host
+refuses is worse than no catalogue.
+
+The pre-check is the **same function** the save path runs — `cards::validate_blocks` delegates to
+`blocks_check::validate_card` — so a document that answers `ok: true` is one the card route will
+read. `path` walks the document (`1.children[0].title`), `kind` is the block type, `field` is the
+field, and `message` is the sentence the save path would refuse with.
+
+The recipes (`duned/assets/blocks/recipes/*.json`) are **starting points**: a full `blocks` array
+for a monthly report, a dashboard, a tracker, a checklist-and-progress plan, a comparison table and
+a timeline itinerary, each one validating clean. The `agent-blocks` skill says which to reach for
+and that the figures in them are placeholders.
 
 ## How a bot emits one
 

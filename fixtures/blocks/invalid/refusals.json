@@ -1,6 +1,6 @@
 {
-  "unknown-type.json": "block 0 has no type this host draws (section, row, grid, columns, tabs, include, chart, kpis, table, list, heatmap, progress, streak, timeline, flow, steps, layers, flip, checklist, form, calculator, simulate, callout, actions, tiles, images, source, heading, text, stat, divider, badge, link, button, image, bar)",
-  "unknown-type-is-named-by-index.json": "block 3 has no type this host draws (section, row, grid, columns, tabs, include, chart, kpis, table, list, heatmap, progress, streak, timeline, flow, steps, layers, flip, checklist, form, calculator, simulate, callout, actions, tiles, images, source, heading, text, stat, divider, badge, link, button, image, bar)",
+  "unknown-type.json": "block 0 has type `chartt`, which this host does not draw (section, row, grid, columns, tabs, include, chart, kpis, table, list, heatmap, progress, streak, timeline, flow, steps, layers, flip, checklist, form, calculator, simulate, callout, actions, tiles, images, source, heading, text, stat, divider, badge, link, button, image, bar)",
+  "unknown-type-is-named-by-index.json": "block 3 has type `chartt`, which this host does not draw (section, row, grid, columns, tabs, include, chart, kpis, table, list, heatmap, progress, streak, timeline, flow, steps, layers, flip, checklist, form, calculator, simulate, callout, actions, tiles, images, source, heading, text, stat, divider, badge, link, button, image, bar)",
   "html-in-text.json": "block 0 text carries HTML; a block's text is drawn as text",
   "title-too-long.json": "block 0 title is 240 characters; the most it may be is 200",
   "label-too-long.json": "block 0 text is 61 characters; the most it may be is 60",

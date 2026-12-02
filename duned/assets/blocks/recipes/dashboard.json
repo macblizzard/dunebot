@@ -1,0 +1,22 @@
+{
+  "name": "dashboard",
+  "for": "One topic at a glance: the numbers that matter, a chart beside its table, and the verdict underneath.",
+  "blocks": [
+    {"type": "heading", "text": "October budget"},
+    {"type": "kpis", "items": [
+      {"label": "Income", "value": 120000, "unit": "₹"},
+      {"label": "Spent", "value": 108000, "unit": "₹"},
+      {"label": "Saved", "value": 12000, "unit": "₹", "change": 10, "change_unit": "%", "trend": [9000, 10500, 10900, 12000]}
+    ]},
+    {"type": "columns", "children": [
+      {"type": "chart", "kind": "donut", "title": "Where it went", "unit": "₹",
+       "x": ["Rent", "SIP", "Groceries", "Travel", "Fun"],
+       "series": [{"name": "Spend", "data": [30000, 25000, 15000, 8000, 10000]}]},
+      {"type": "table", "caption": "Against plan", "columns": ["Category", "Plan", "Actual"],
+       "highlight": {"row": 1},
+       "rows": [["Rent", "₹30 000", "₹30 000"], ["Groceries", "₹12 000", "₹15 000"], ["Travel", "₹10 000", "₹8 000"]]}
+    ]},
+    {"type": "callout", "tone": "tip", "text": "Groceries ran ₹3 000 over plan; travel came in under."},
+    {"type": "source", "text": "the ledger the tool read"}
+  ]
+}

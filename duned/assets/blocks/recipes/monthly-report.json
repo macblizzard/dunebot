@@ -1,0 +1,25 @@
+{
+  "name": "monthly-report",
+  "for": "A report the owner reads top to bottom: headline numbers, one open section per theme, the rest folded, the bottom line and the sources.",
+  "blocks": [
+    {"type": "heading", "text": "November · the month in numbers"},
+    {"type": "kpis", "items": [
+      {"label": "Spent", "value": 18400, "unit": "₹", "change": 8.2},
+      {"label": "Saved", "value": 6600, "unit": "₹", "change": -3.1},
+      {"label": "Bills open", "value": 2}
+    ]},
+    {"type": "section", "title": "Where it went", "collapsed": false, "children": [
+      {"type": "text", "text": "**Food** is the only category over its share; travel came in under plan."},
+      {"type": "table", "caption": "Against plan", "columns": ["Category", "Plan", "Actual"],
+       "rows": [["Rent", "₹30 000", "₹30 000"], ["Food", "₹12 000", "₹15 000"], ["Travel", "₹10 000", "₹8 000"]]}
+    ]},
+    {"type": "section", "title": "What to watch", "collapsed": true, "children": [
+      {"type": "list", "items": [
+        {"title": "Electricity", "subtitle": "Due before the 5th", "value": "₹2 100", "icon": "alert"},
+        {"title": "Card statement", "subtitle": "Closes on the 12th", "value": "₹4 800", "icon": "cal"}
+      ]}
+    ]},
+    {"type": "callout", "tone": "info", "title": "Bottom line", "text": "Two bills are still open; everything else is inside plan."},
+    {"type": "source", "text": "Firefly III · November", "url": "https://firefly.example.com"}
+  ]
+}
