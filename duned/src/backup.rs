@@ -37,8 +37,16 @@ fn valid_profile(name: &str) -> bool {
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
+/// Where the bots of *this* host live. It used to be `<engine home>/profiles` unconditionally, which on
+/// a direct host (every install from `dunebot.app/install`) meant an export came back with no bots and an
+/// import "created" bots into a directory the roster never reads — the owner saw seventeen successes and
+/// an unchanged bot list. The same two-layout rule the rest of the host follows applies here.
 fn profiles_root(st: &AppState) -> PathBuf {
-    st.engine_home.join("profiles")
+    if crate::rooms_host::engine_host(st) {
+        st.engine_home.join("profiles")
+    } else {
+        st.home.join("bots")
+    }
 }
 
 fn read_text(dir: &Path, name: &str) -> String {
@@ -195,14 +203,27 @@ fn write_if_missing(dir: &Path, relative: &str, text: &str, overwrite: bool) -> 
     std::fs::write(&path, text).is_ok()
 }
 
+/// The backup kinds this host will read. Dunebot and Hermey exported the same document — Dunebot is a
+/// fork of it — so an owner moving bots over should not have to edit the file first. Anything else is
+/// refused by name rather than guessed at: an unreadable shape would import as empty bots.
+const ACCEPTED_KINDS: [&str; 2] = ["dune-bot-backup", "hermey-bot-backup"];
+
+fn accepted_kind(document: &Value) -> Option<&str> {
+    let kind = document.get("kind").and_then(|k| k.as_str())?;
+    ACCEPTED_KINDS.contains(&kind).then_some(kind)
+}
+
 pub async fn restore(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
     Json(document): Json<Value>,
 ) -> Result<Json<Value>, Fail> {
     require_device(&st, &headers)?;
-    if document.get("kind").and_then(|k| k.as_str()) != Some("dune-bot-backup") {
-        return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "that is not a Dunebot bot backup"));
+    if accepted_kind(&document).is_none() {
+        return Err(bad(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "that is not a Dunebot or Hermey bot backup",
+        ));
     }
     let Some(bots) = document.get("bots").and_then(|b| b.as_array()) else {
         return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "the document has no bots"));
@@ -344,11 +365,12 @@ fn check_envelope(document: Value) -> Result<Value, Fail> {
     if !document.is_object() {
         return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "a backup is a JSON object"));
     }
-    if document.get("kind").and_then(|k| k.as_str()) != Some("dune-bot-backup") {
+    if accepted_kind(&document).is_none() {
         return Err(bad(
             StatusCode::UNPROCESSABLE_ENTITY,
-            "this is not a Dunebot bot backup (kind must be 'dune-bot-backup'); import from another \
-             product is not supported yet, and a guess would give you empty bots",
+            "this is not a Dunebot or Hermey bot backup (kind must be 'dune-bot-backup' or \
+             'hermey-bot-backup'); any other product's export is refused rather than guessed at, \
+             because a guess would leave you with empty bots",
         ));
     }
     is_backup_version_ok(&document)?;
