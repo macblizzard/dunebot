@@ -26,6 +26,11 @@
 #   DUNE_NAME=dunebot         the container name
 #   DUNE_VOLUME=dunebot-data  the volume that holds every bot, session and credential
 #   DUNE_NO_INSTALL=1         never touch the package manager; fail if Docker is missing
+#
+# `--with-agent-desktop` adds a second container: the accessibility sidecar (`desktopd`) that lets a
+# bot drive **native** applications by element instead of by pixel. The bot computer itself — an X
+# screen, x11vnc, Chromium on CDP — is already in the main image; this is only for AT-SPI, and it is
+# why it is a flag and not the default: 1.3 GB, musl vs glibc, one more container.
 set -eu
 
 IMAGE=${DUNE_IMAGE:-ghcr.io/macblizzard/dunebot}
@@ -35,6 +40,12 @@ VOLUME=${DUNE_VOLUME:-dunebot-data}
 PORT=${DUNE_PORT:-8788}
 BIND=${DUNE_BIND:-0.0.0.0}
 HEALTH_TIMEOUT=${DUNE_HEALTH_TIMEOUT:-120}
+# The optional accessibility sidecar. `AGENT_DESKTOP=1` is set by `--with-agent-desktop`.
+AGENT_DESKTOP=${DUNE_AGENT_DESKTOP:-0}
+DESKTOP_IMAGE=${DUNE_DESKTOP_IMAGE:-ghcr.io/macblizzard/dunebot-desktop}
+DESKTOP_TAG=${DUNE_DESKTOP_TAG:-1.4.0}
+DESKTOP_NAME=${DUNE_DESKTOP_NAME:-$NAME-desktop}
+NETWORK=${DUNE_NETWORK:-$NAME-net}
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
@@ -84,6 +95,10 @@ uninstall() {
     else
         say "No container named $NAME."
     fi
+    if docker ps -a --format '{{.Names}}' | grep -qx "$DESKTOP_NAME"; then
+        say "Removing the sidecar container $DESKTOP_NAME."
+        docker rm -f "$DESKTOP_NAME" >/dev/null
+    fi
     if [ "$purge" = "--purge" ]; then
         say "Deleting the volume $VOLUME — every bot, session and stored credential in it."
         docker volume rm "$VOLUME" >/dev/null 2>&1 || say "The volume was already gone."
@@ -95,7 +110,9 @@ uninstall() {
 need_root
 case "${1:-}" in
     --uninstall) uninstall "${2:-}" ;;
-    -h|--help) sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,35p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --with-agent-desktop) AGENT_DESKTOP=1 ;;
+    --without-agent-desktop) AGENT_DESKTOP=0 ;;
     "") ;;
     *) die "unknown option: $1 (try --help)" ;;
 esac
@@ -111,12 +128,58 @@ if docker ps -a --format '{{.Names}}' | grep -qx "$NAME"; then
     docker rm -f "$NAME" >/dev/null
 fi
 
+# The sidecar, when asked for: one network, one token, no published port. The token is reused across
+# upgrades — it is read back from the running container — so a re-run never invalidates a host that
+# is already talking to it.
+DESKTOP_ENV=""
+NETARG=""
+# Turning it off has to actually take it away: an old sidecar left running would keep a stale token
+# and a second Chromium on the host.
+if [ "$AGENT_DESKTOP" != "1" ] && docker ps -a --format '{{.Names}}' | grep -qx "$DESKTOP_NAME"; then
+    say "Removing the sidecar $DESKTOP_NAME (this run did not ask for it)"
+    docker rm -f "$DESKTOP_NAME" >/dev/null
+fi
+if [ "$AGENT_DESKTOP" = "1" ]; then
+    if docker image inspect "$DESKTOP_IMAGE:$DESKTOP_TAG" >/dev/null 2>&1; then
+        say "Using the sidecar image already on this host: $DESKTOP_IMAGE:$DESKTOP_TAG"
+    else
+        say "Pulling $DESKTOP_IMAGE:$DESKTOP_TAG (the accessibility sidecar)"
+        docker pull "$DESKTOP_IMAGE:$DESKTOP_TAG" >/dev/null \
+            || die "could not pull $DESKTOP_IMAGE:$DESKTOP_TAG"
+    fi
+    docker network inspect "$NETWORK" >/dev/null 2>&1 || docker network create "$NETWORK" >/dev/null
+
+    TOKEN=${DUNE_DESKTOP_TOKEN:-}
+    if [ -z "$TOKEN" ] && docker ps -a --format '{{.Names}}' | grep -qx "$DESKTOP_NAME"; then
+        TOKEN=$(docker inspect "$DESKTOP_NAME" --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null \
+            | sed -n 's/^DESKTOPD_TOKEN=//p' | head -1)
+    fi
+    [ -n "$TOKEN" ] || TOKEN=$(openssl rand -hex 24 2>/dev/null || head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+    [ -n "$TOKEN" ] || die "could not generate a token for the sidecar (set DUNE_DESKTOP_TOKEN)"
+
+    if docker ps -a --format '{{.Names}}' | grep -qx "$DESKTOP_NAME"; then
+        say "Replacing the existing sidecar $DESKTOP_NAME"
+        docker rm -f "$DESKTOP_NAME" >/dev/null
+    fi
+    say "Starting $DESKTOP_NAME on the network $NETWORK (no published port)"
+    docker run -d --name "$DESKTOP_NAME" --restart unless-stopped --network "$NETWORK" \
+        --shm-size 1g \
+        -e DESKTOPD_TOKEN="$TOKEN" \
+        -e DESKTOPD_DISPLAY=:99 -e DESKTOPD_GEOMETRY=1440x900x24 -e DESKTOPD_START_URL=about:blank \
+        "$DESKTOP_IMAGE:$DESKTOP_TAG" >/dev/null || die "docker run failed for the sidecar"
+    DESKTOP_ENV="-e DUNED_DESKTOP_URL=http://$DESKTOP_NAME:8791 -e DESKTOPD_TOKEN=$TOKEN"
+    NETARG="--network $NETWORK"
+fi
+
 say "Starting $NAME on $BIND:$PORT"
+# shellcheck disable=SC2086
 docker run -d --name "$NAME" --restart unless-stopped \
     -p "$BIND:$PORT:8788" \
     -e DUNE_HOME=/data -e DUNED_HOME=/data -e HOME=/data \
     -e DUNED_PORT=8788 -e DUNED_BIND=0.0.0.0 -e DUNED_ALLOW_NON_LOOPBACK=1 \
     -e OPENCODE_DISABLE_AUTOUPDATE=1 \
+    $NETARG \
+    $DESKTOP_ENV \
     -v "$VOLUME:/data" \
     "$IMAGE:$TAG" >/dev/null || die "docker run failed"
 
@@ -150,6 +213,13 @@ printf '  Tailscale instead of an open port? Run: tailscale serve --bg %s — th
 printf '  tailnet, prints the name to use, and keeps the port closed to the rest of the network.\n'
 printf '  Reverse proxy instead? Re-run with DUNE_BIND=127.0.0.1 so only the proxy can reach it.\n\n'
 printf '  Logs     docker logs -f %s\n' "$NAME"
+if [ "$AGENT_DESKTOP" = "1" ]; then
+    printf '\n  Bot desktop accessibility is on: %s runs beside this host with no published port.\n' "$DESKTOP_NAME"
+    printf '  Each bot can then address native apps by element: GET /v1/bots/<bot>/desktop/health\n'
+    printf '  Remove it on the next run: curl -fsSL https://dunebot.app/install | sh -s -- --without-agent-desktop\n'
+else
+    printf '\n  Native-app accessibility is off. To add it: curl -fsSL https://dunebot.app/install | sh -s -- --with-agent-desktop\n'
+fi
 printf '  Stop     docker stop %s\n' "$NAME"
 printf '  Upgrade  curl -fsSL https://dunebot.app/install | sh\n'
 printf '  Remove   ... | sh -s -- --uninstall      (add --purge to delete the bots with it)\n'
