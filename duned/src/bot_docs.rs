@@ -80,7 +80,17 @@ fn profile_dir(st: &AppState, profile: &str) -> Result<PathBuf, Fail> {
     if !ok {
         return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "invalid bot name"));
     }
-    Ok(st.engine_home.join("profiles").join(profile))
+    // Two layouts, and the bot's documents live in whichever one this host has.
+    //
+    // An engine-configured host keeps a bot at `<engine home>/profiles/<bot>`. A host running on its own
+    // (`direct`, the default install) keeps it at `<state>/bots/<bot>` — so looking only in the first
+    // place made every note write answer 404 "no such bot" on a direct host, which is every install
+    // made from `dunebot.app/install`. Reads hid it: GET tolerates a missing file.
+    let engine = st.engine_home.join("profiles").join(profile);
+    if engine.is_dir() {
+        return Ok(engine);
+    }
+    Ok(st.home.join("bots").join(profile))
 }
 
 /// The allow-list's only door: a document name resolves to its runtime target and label, or to nothing.
