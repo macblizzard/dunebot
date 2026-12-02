@@ -441,9 +441,11 @@ fn desktop_rows() -> Markup {
         ))
         div class="settings-row" {
             div class="settings-text" {
-                span class="settings-label" { "Change it" }
+                // Titled with the pane's own name so the row for the Mac's `Desktop` pane is
+                // findable by the same word in both apps (`web::tests` holds the lists together).
+                span class="settings-label" { "Desktop" }
                 span class="settings-note" {
-                    "Run this on the host, not here: it is the installer, and it upgrades in place."
+                    "Change it on the host, not here: this is the installer's own command, and it upgrades in place."
                 }
             }
             div class="settings-control" {
@@ -495,6 +497,9 @@ async fn settings_body(web: &Web, session: &Session, notice: Option<(StatusCode,
         .as_ref()
         .map(|r| r.host_name.clone())
         .unwrap_or_else(setup::default_host_name);
+    // The machine-derived id, which the rail no longer shows: it is how two hosts on one tailnet are
+    // told apart, so it belongs here, next to the name the owner chose.
+    let generated_id = setup::default_host_name();
     let body = Html(shell(
         web,
         session,
@@ -587,7 +592,14 @@ async fn settings_body(web: &Web, session: &Session, notice: Option<(StatusCode,
                                 "/app/providers",
                                 "Integrations",
                             ))
-                            (desktop_rows())
+                            // The Mac's Desktop pane, as a group of its own: the state and the
+                            // command, from the same `desktop_report` payload the apps read.
+                            section class="settings-group" aria-labelledby="settings-desktop" {
+                                h2 id="settings-desktop" { "Desktop" }
+                                div class="settings-card" {
+                                    (desktop_rows())
+                                }
+                            }
                             (settings_disabled(
                                 "Computer",
                                 "The bot's own desktop: what it can see and drive on this machine.",
@@ -655,20 +667,18 @@ async fn settings_body(web: &Web, session: &Session, notice: Option<(StatusCode,
                                     }
                                 }
                             }
-                            // The host's own desktop, in the app's sidebar order: Connection, then
-                            // Desktop. Drawn disabled because the browser cannot run a shell on the
-                            // host — the report and the command are the apps' Settings ▸ Desktop.
-                            (settings_disabled(
-                                "Desktop",
-                                "What the host's image carries for a screen, and whether the accessibility sidecar is wired.",
-                                "The browser cannot run a command on the host; the apps' Settings ▸ Desktop reads the report and copies the command.",
-                            ))
+                            // No second Desktop row here: the state and the command are drawn once,
+                            // by `desktop_rows()` above, from the same `desktop_report` payload the
+                            // apps read. A disabled copy would contradict it.
                             // The host's own name: the one setup recorded, editable here.
                             div class="settings-row" {
                                 div class="settings-text" {
                                     span class="settings-label" { "Host name" }
                                     span class="settings-note" {
                                         "Called " strong { (host_name.clone()) }
+                                        @if !generated_id.is_empty() {
+                                            " · this host's id is " code { (generated_id.clone()) }
+                                        }
                                         @if let Some(username) = &username {
                                             " · you sign in as " code { (username) }
                                         }

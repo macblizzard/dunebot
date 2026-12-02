@@ -765,8 +765,16 @@ async fn the_composer_is_one_row_and_the_shelf_control_lives_inside_it() {
     let form = &body[form_open..form_close];
     assert!(form.contains("action=\"/app/bots/aria/send\""), "the composer posts the message: {form}");
     assert!(form.contains("name=\"text\""), "the composer owns the field: {form}");
-    assert!(form.contains("Attachments"), "the shelf control is inside the composer form");
-    assert!(form.contains("class=\"attach\""), "the shelf control is a quiet control, not a header button");
+    // The control is a **label over a hidden file input**, so pressing it opens the system picker
+    // instead of navigating to the attachments page; the input itself lives in its own form beside
+    // the composer, because HTML forbids one form inside another.
+    assert!(form.contains("Attach a file"), "the picker's control is inside the composer row: {form}");
+    assert!(form.contains("class=\"attach\""), "the picker's control is a quiet control, not a header button");
+    assert!(form.contains("for=\"attach-input\""), "the control points at the picker: {form}");
+    assert!(!form.contains("href=\"/app/bots/aria/attachments\""), "the + must not navigate: {form}");
+    assert!(body.contains("id=\"attach-input\""), "the page carries the file input");
+    assert!(body.contains("id=\"attach-form\""), "and the form it belongs to");
+    assert!(body.contains("enctype=\"multipart/form-data\""), "the upload posts a file, not a field");
 
     let row_start = form.find("class=\"composer-row\"").expect("one row");
     let row = &form[row_start..];

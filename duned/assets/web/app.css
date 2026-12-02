@@ -829,7 +829,14 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
 .composer-row textarea:focus, input:focus { outline: none; }
 
 /* Attachments belong to the composer, not the header: the Mac's ringed circle, on the row. */
+/* The picker's own input is not drawn: the round `+` beside it is the control, and a label pointing
+   at a visually-hidden file input still opens the system dialog. The form itself must take no room in
+   the composer row. */
+.attach-form {
+  position: absolute; width: 0; height: 0; overflow: hidden; opacity: 0; pointer-events: none;
+}
 .attach {
+  cursor: pointer;
   flex: none; align-self: flex-end;
   display: inline-flex; align-items: center; justify-content: center;
   width: var(--composer-button); height: var(--composer-button);

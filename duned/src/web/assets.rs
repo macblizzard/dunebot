@@ -27,7 +27,15 @@ pub const MARK_BLINK: &str = include_str!("../../assets/web/mark-blink.svg");
 /// approval card that arrives mid-turn, timestamps in the reader's own zone, and a textarea that
 /// submits on Enter. Served from this origin, because the CSP is `script-src 'self'`: an inline
 /// `<script>` would be refused by the page's own headers.
-pub const JS: &str = r#""use strict";
+pub const JS: &str = r#"// The composer's `+` is a label over a hidden file input. Choosing a file is the whole intent, so the
+// upload form is submitted at once; the server answers with the page the form came from.
+document.addEventListener("change", function (event) {
+  var input = event.target;
+  if (!input || input.id !== "attach-input" || !input.files || !input.files.length) return;
+  var form = document.getElementById("attach-form");
+  if (form) form.submit();
+});
+"use strict";
 (function () {
   // The server writes every stamp in UTC, so the page is correct before a byte of script runs. The
   // reader is not in UTC, so each one is rewritten in the browser's own zone. The stored value stays

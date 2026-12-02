@@ -1466,12 +1466,23 @@ fn composer_markup(
             form id="model-form" method="post" action={ "/app/bots/" (bot) "/model" } class="model-form" {
                 input type="hidden" name="_csrf" value=(session.csrf);
             }
+            // The picker, beside the composer rather than behind a link: `+` used to be an `<a>` to the
+            // attachments page, so choosing a file meant leaving the conversation. The file input lives
+            // in this form (a form cannot nest inside the composer's), the label below points at it, and
+            // `app.js` submits this form the moment a file is chosen.
+            form id="attach-form" method="post" action={ "/app/bots/" (bot) "/attachments" }
+                 enctype="multipart/form-data" class="attach-form" {
+                input type="hidden" name="_csrf" value=(session.csrf);
+                input type="hidden" name="next" value={ "/app/bots/" (bot) };
+                input type="file" name="file" id="attach-input" required;
+            }
             form id="composer" method="post" action={ "/app/bots/" (bot) "/send" } class="composer-form" {
                 input type="hidden" name="_csrf" value=(session.csrf);
                 div class="composer-row" {
-                    a class="attach" href={ "/app/bots/" (bot) "/attachments" }
-                      aria-label=(if shelf.is_empty() { "Attachments".to_string() } else { format!("Attachments, {}", shelf.len()) })
-                      title=(if shelf.is_empty() { "Attachments".to_string() } else { format!("Attachments ({})", shelf.len()) }) {
+                    // A label, not a link: pressing it opens the system picker on this page.
+                    label class="attach" for="attach-input"
+                          aria-label=(if shelf.is_empty() { "Attach a file".to_string() } else { format!("Attach a file, {} already attached", shelf.len()) })
+                          title=(if shelf.is_empty() { "Attach a file".to_string() } else { format!("Attach a file ({} attached)", shelf.len()) }) {
                         (maud::PreEscaped(ATTACH_PLUS))
                     }
                     // Dictation: the browser's own SpeechRecognition, revealed by the script only
@@ -2275,6 +2286,7 @@ fn human_bytes(bytes: u64) -> String {
     }
 }
 
+
 async fn upload_attachment(
     State(web): State<Arc<Web>>,
     Path(bot): Path<String>,
@@ -2291,6 +2303,9 @@ async fn upload_attachment(
     }
 
     let mut csrf: Option<String> = None;
+    // Where to go afterwards. A composer uploads from the conversation it belongs to, so the page
+    // comes back instead of dumping the reader on the attachment list.
+    let mut next: Option<String> = None;
     let mut uploaded: Option<(String, String, Vec<u8>)> = None;
     loop {
         let field = match multipart.next_field().await {
@@ -2301,6 +2316,10 @@ async fn upload_attachment(
         let name = field.name().unwrap_or("").to_string();
         if name == "_csrf" {
             csrf = field.text().await.ok();
+            continue;
+        }
+        if name == "next" {
+            next = field.text().await.ok();
             continue;
         }
         if name != "file" {
@@ -2335,7 +2354,11 @@ async fn upload_attachment(
         return problem("No file was attached.");
     };
     match web.shelf.add(&bot, &filename, &mime, &bytes) {
-        Ok(_record) => Redirect::to(&format!("/app/bots/{bot}/attachments")).into_response(),
+        // Back where the file was chosen from — the composer, usually — and only to a path this app
+        // serves: `next` is a form field, so it is a string a page cannot be trusted to have written.
+        // Back to the page the file was chosen from, through the same guard the sign-in uses: a
+        // `next` from a form is attacker-supplied text, never a redirect to another origin.
+        Ok(_record) => Redirect::to(&safe_next(next.as_deref())).into_response(),
         Err(e) => problem(&format!("The file could not be stored: {e}")),
     }
 }
@@ -3103,10 +3126,12 @@ fn nav(
                 img src="/app/assets/mark.svg" alt="" width="28" height="28";
                 @if !folded {
                     span class="word" { "Dunebot" }
-                    // The host's own name — the one setup recorded, or the one its environment gives
-                    // it — in the place a placeholder used to sit.
-                    span class="host meta"
-                         title=(format!("this host · this browser's session: {}", session.device)) { (host_name(web)) }
+                    // The name setup recorded, when the owner gave one. A generated id is not a name:
+                    // it lives in Settings ▸ Host name, where it is useful.
+                    @if let Some(name) = recorded_host_name(web) {
+                        span class="host meta"
+                             title=(format!("this host · this browser's session: {}", session.device)) { (name) }
+                    }
                 }
                 // The Mac's **+**: where a bot is added. Here it opens the page that has the form,
                 // so the door is never a dead rectangle.
@@ -3285,6 +3310,17 @@ fn host_name(web: &Web) -> String {
     crate::setup::load(&web.app.store)
         .map(|record| record.host_name)
         .unwrap_or_else(crate::setup::default_host_name)
+}
+
+/// The name the owner gave this host, and nothing when they gave none.
+///
+/// `host_name` falls back to a twelve-hex id derived from the machine, which belongs in Settings
+/// (under Host name, where it is needed to tell two hosts apart) and not beside the product name in
+/// the rail — a string of digits there reads as a version or a badge, and it is neither.
+fn recorded_host_name(web: &Web) -> Option<String> {
+    crate::setup::load(&web.app.store)
+        .map(|record| record.host_name.trim().to_string())
+        .filter(|name| !name.is_empty())
 }
 
 /// `YYYY-MM-DD HH:MM` in UTC, from the epoch seconds a record stores. Hand-rolled for the same
