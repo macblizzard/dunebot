@@ -469,7 +469,7 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
 /* Nothing here is a button the page can answer yet. It is drawn, so the shape of the shell is
    honest, and it says why rather than pretending to work. */
 .foot-btn[disabled] { color: var(--db-text-dim); cursor: not-allowed; background: none; }
-.foot-btn.drawer-btn { display: none; }
+.drawer-btn { display: none; }
 .foot-btn.spacer { margin-left: auto; }
 .foot-form { margin: 0; }
 
@@ -1488,7 +1488,7 @@ mark { background: var(--db-accent-soft); color: var(--db-text-primary); border-
   .rail .row-preview, .rail .row-time { display: block; }
   .rail .railfoot { margin-top: auto; }
 
-  .drawer-btn { display: inline-flex; }
+  .foot-btn.drawer-btn { display: inline-flex; }
   .chat-head { gap: 8px; }
 
   .composer-row { flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 10px; }
@@ -1497,11 +1497,16 @@ mark { background: var(--db-accent-soft); color: var(--db-text-primary); border-
     height: auto; min-height: 40px; max-height: 40vh;
     text-align: left;
   }
-  .composer-row .model-pill { flex: 1 1 auto; min-width: 0; order: 2; }
-  .composer-row .model-pill .model-name {
-    display: inline-block; max-width: 44vw;
-    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom;
+  /* The pill becomes its glyph. A provider/model path cannot be read at this width — the owner's own
+     suggestion — and the name still has a home: it is the summary's title and the menu's first line. */
+  .composer-row .model-pill { flex: 0 0 auto; order: 2; }
+  .composer-row .model-pill .model-name,
+  .composer-row .model-pill summary > svg { display: none; }
+  .composer-row .model-pill summary {
+    width: 32px; height: 32px; padding: 0; border-radius: 50%;
+    justify-content: center; gap: 0;
   }
+  .composer-row .model-pill .model-glyph { margin: 0; }
   .composer-row .attach, .composer-row .dictate { order: 1; }
-  .composer-row .send { order: 3; flex: none; }
+  .composer-row .send { order: 3; flex: none; margin-left: auto; }
 }

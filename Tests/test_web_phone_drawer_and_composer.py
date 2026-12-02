@@ -42,9 +42,11 @@ class TheRailIsADrawerOnAPhone(unittest.TestCase):
     def test_the_way_back_to_the_bots_is_outside_the_drawer(self) -> None:
         self.assertIn('class="foot-btn drawer-btn"', MOD.read_text(),
                       "a drawer you cannot open from the page is a hidden bot list")
-        self.assertIn(".foot-btn.drawer-btn { display: none; }", self.css,
+        # Both rules name the button the same way: `.foot-btn.drawer-btn` twice, or the desktop's
+        # `display: none` outranks the phone's rule and the button never appears (it did not).
+        self.assertIn(".drawer-btn { display: none; }", self.css,
                       "the button exists only where the drawer does")
-        self.assertIn(".drawer-btn { display: inline-flex; }", self.block)
+        self.assertIn(".foot-btn.drawer-btn { display: inline-flex; }", self.block)
 
     def test_the_script_opens_and_closes_it(self) -> None:
         js = ASSETS.read_text()
@@ -60,12 +62,13 @@ class TheComposerIsAColumnOnAPhone(unittest.TestCase):
         self.assertIn("flex: 1 1 100%", self.block)
         self.assertIn("text-align: left", self.block, "a centred placeholder over four controls is not a field")
 
-    def test_the_model_name_ellipsises_instead_of_stretching_the_row(self) -> None:
-        self.assertIn("text-overflow: ellipsis", self.block)
-        self.assertIn("max-width: 44vw", self.block)
+    def test_the_model_pill_is_its_glyph_on_a_phone(self) -> None:
+        # A `provider/model` path cannot be read at 390 pt; the name lives in the title and the menu.
+        self.assertIn(".composer-row .model-pill .model-name,", self.block)
+        self.assertIn("border-radius: 50%", self.block)
 
     def test_send_keeps_its_place(self) -> None:
-        self.assertIn(".composer-row .send { order: 3; flex: none; }", self.block)
+        self.assertIn(".composer-row .send { order: 3; flex: none; margin-left: auto; }", self.block)
 
 
 if __name__ == "__main__":
