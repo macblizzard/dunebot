@@ -1131,9 +1131,12 @@ async fn conversation(
                             ))
                         }
                         @if active.is_some() {
+                            // The answer being written is the same shape as an answer already in
+                            // the transcript: no bubble, the body on the reading column, with the
+                            // caret the stylesheet puts after it while the stream is open.
                             div class="msg assistant stream" id="stream" {
-                                div class="who" { "Answering…" }
-                                div class="bubble" id="stream-bubble" {}
+                                div class="msg-head" { span class="who" { "Answering…" } }
+                                div class="body" id="stream-bubble" {}
                             }
                         }
                     }
@@ -1153,9 +1156,20 @@ async fn conversation(
     .into_response()
 }
 
-/// The paperclip beside the composer. Inline because the app ships no icon font and the CSP allows
-/// no second origin; `currentColor` keeps it in the control's own colour.
-const CLIP: &str = r#"<svg class="clip" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.4 11.1l-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5"/></svg>"#;
+/// The composer's controls, inline. The app ships no icon font and the CSP allows no second origin;
+/// `currentColor` keeps each glyph in its control's own ink. They are the Mac's own verbs: a plus on
+/// the attach ring, a chip on the model pill, an up arrow for send, and the two message actions.
+const ATTACH_PLUS: &str = r#"<svg class="glyph" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>"#;
+/// The model pill's small tinted chip: the Mac's `cpu` glyph in its round accent field.
+const CHIP: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/></svg>"#;
+/// The chevron that says the pill opens something. Part of the pill's one control, never a button.
+const CHEVRON: &str = r#"<svg class="chevron" viewBox="0 0 24 24" width="7" height="7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>"#;
+/// Send: the Mac's `arrow.up` in its sand circle.
+const SEND: &str = r#"<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>"#;
+/// Copy, the one action every message has: the clipboard glyph the Mac's menu uses.
+const COPY: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>"#;
+/// Reply: put the message back in the composer, quoted.
+const REPLY: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 6 6v4"/></svg>"#;
 
 /// What the page's counter prints: the gauge (`used` of `window`) and the conversation's totals for
 /// the tooltip. No unit conversion in Rust — `count_short` is the one formatter.
@@ -1230,13 +1244,21 @@ fn count_short(value: i64) -> String {
     format!("{millions:.1}M").replace(".0M", "M")
 }
 
-/// The composer: one row, one baseline. The shelf control is part of the form and the send button
-/// is the height of the row, so nothing sits above or below the line the message is typed on.
+/// The composer, as the Mac draws it: **one row** inside one card.
 ///
-/// Above that row is the session line: the model this bot answers with (a `<select>` and a `Use`
-/// button — no script, because the page's CSP allows none), and the tokens the conversation has
-/// spent. Both are server-rendered, so the line is correct before a byte of the page's own script
-/// runs and after a reload that the turn's end triggers.
+/// Attach, the model pill, the field, the context gauge and the send arrow all sit on one baseline
+/// at `Geometry.composerHeight`; the gauge is inside the composer at its right edge, and it reads
+/// `used/window` — the host's own numbers, `0/1M` before a turn, never a session total and never a
+/// `+N` tail. The field grows by whole lines to `composerTextMaxHeight` and then scrolls inside
+/// itself, and the row keeps its place while the transcript above it scrolls.
+///
+/// Two forms, both plain posts, because the page's CSP allows no inline script:
+///
+/// * `#composer` posts the message (`/send`), and owns the field and the send arrow;
+/// * `#model-form` is the bot's model (`/model`, unchanged). The pill is the visible choice; the
+///   `<select>` inside its disclosure is the control, and `Use` submits that form. A listbox cannot
+///   post on its own without script, so the pill opens the choice rather than pretending a click
+///   on it changes the model.
 fn composer_markup(
     session: &Session,
     bot: &str,
@@ -1269,16 +1291,16 @@ fn composer_markup(
             options.insert(0, (pin.clone(), pin.clone()));
         }
     }
-    let PageUsage { used, window, total, input, output } = *spent;
     // **The pill says which model, not the word "model".** The owner picked a provider and a model
     // and the composer kept reading `Model` — a caption where the answer belongs. The select is the
-    // control; its label is the current choice, and when the host states none the label names the
-    // driver instead of nothing.
+    // control; the pill carries the current choice (`provider/model`), and when the host states none
+    // it names the driver instead of nothing.
     let selected_label = selected
         .as_ref()
         .and_then(|id| options.iter().find(|(option, _)| option == id).map(|(_, label)| label.clone()))
         .or_else(|| selected.clone())
         .unwrap_or_else(|| catalogue.driver.clone());
+    let PageUsage { used, window, total, input, output } = *spent;
     // `0/1M` before any turn, `14k/1M` after one: the gauge, not the conversation's lifetime sum.
     // `window` missing is not a zero — the count is printed alone, with no made-up denominator.
     let gauge = match window {
@@ -1295,46 +1317,56 @@ fn composer_markup(
     };
     html! {
         div class="composer" {
-            div class="session-line" {
-                form method="post" action={ "/app/bots/" (bot) "/model" } class="model-form" {
-                    input type="hidden" name="_csrf" value=(session.csrf);
-                    label class="model-label" for="model-select" data-model=(selected_label.clone()) { (selected_label) }
-                    select id="model-select" name="model" disabled[busy] {
-                        @for (id, label) in &options {
-                            option value=(id) selected[selected.as_deref() == Some(id.as_str())] { (label) }
-                        }
-                    }
-                    button type="submit" disabled[busy] { "Use" }
-                    @if !catalogue.source.authoritative() {
-                        // Honest about a stub: the list is not the driver's own answer, and the
-                        // sentence says why, so nobody reads it as "this host can run only four".
-                        span class="model-source" title=(crate::model_catalogue::BUILTIN_NOTE) { "built-in list" }
-                    }
-                }
-                span class="spacer" {}
-                // The gauge: used of the model's window, fixed width and tabular digits so a
-                // number landing changes the digits and not the row. The pair is the whole counter
-                // — no `+N` for the turn that landed, which is mostly the prompt's cache re-read —
-                // and the session total and the turn's own tokens live in the tooltip.
-                span class="tokens" id="session-tokens"
-                     data-window=(window.unwrap_or(0)) title=(gauge_title) {
-                    (gauge)
-                }
+            // The model form, outside the message form: a `<select>` and a button inside the row
+            // point at it with `form=`, which is how two plain posts share one line without nesting
+            // one form in another (which HTML forbids).
+            form id="model-form" method="post" action={ "/app/bots/" (bot) "/model" } class="model-form" {
+                input type="hidden" name="_csrf" value=(session.csrf);
             }
-            form method="post" action={ "/app/bots/" (bot) "/send" } id="composer" class="composer-form" {
+            form id="composer" method="post" action={ "/app/bots/" (bot) "/send" } class="composer-form" {
                 input type="hidden" name="_csrf" value=(session.csrf);
                 div class="composer-row" {
                     a class="attach" href={ "/app/bots/" (bot) "/attachments" }
                       aria-label=(if shelf.is_empty() { "Attachments".to_string() } else { format!("Attachments, {}", shelf.len()) })
                       title=(if shelf.is_empty() { "Attachments".to_string() } else { format!("Attachments ({})", shelf.len()) }) {
-                        (maud::PreEscaped(CLIP))
+                        (maud::PreEscaped(ATTACH_PLUS))
+                    }
+                    details class="model-pill" data-model=(selected_label.clone()) {
+                        summary title=(format!("Model: {selected_label}")) aria-label=(format!("Model: {selected_label}. Opens this bot's model picker.")) {
+                            span class="model-glyph" aria-hidden="true" { (maud::PreEscaped(CHIP)) }
+                            span class="model-name" { (selected_label) }
+                            (maud::PreEscaped(CHEVRON))
+                        }
+                        div class="model-menu" {
+                            label class="meta" for="model-select" { "Model" }
+                            select id="model-select" name="model" form="model-form" disabled[busy] {
+                                @for (id, label) in &options {
+                                    option value=(id) selected[selected.as_deref() == Some(id.as_str())] { (label) }
+                                }
+                            }
+                            button type="submit" form="model-form" disabled[busy] { "Use" }
+                            @if !catalogue.source.authoritative() {
+                                // Honest about a stub: the list is not the driver's own answer, and the
+                                // sentence says why, so nobody reads it as "this host can run only four".
+                                span class="model-source" title=(crate::model_catalogue::BUILTIN_NOTE) { "built-in list" }
+                            }
+                        }
                     }
                     @if busy {
                         textarea name="text" rows="1" placeholder="Wait for the current answer to finish…" disabled {}
                     } @else {
                         textarea name="text" rows="1" placeholder=(format!("Message {bot}…")) required autofocus {}
                     }
-                    button type="submit" disabled[busy] { "Send" }
+                    // The gauge, inside the card: used of the model's window, fixed width and
+                    // tabular digits so a number landing changes the digits and not the row. The
+                    // session total and the turn's own tokens live in the tooltip, not on the row.
+                    span class="tokens" id="session-tokens"
+                         data-window=(window.unwrap_or(0)) title=(gauge_title) {
+                        (gauge)
+                    }
+                    button type="submit" class="send" disabled[busy] aria-label="Send message" {
+                        (maud::PreEscaped(SEND))
+                    }
                 }
                 @if !shelf.is_empty() {
                     details class="shelf" {
@@ -1354,9 +1386,18 @@ fn composer_markup(
     }
 }
 
-/// One message, as the page draws it. The arguments are the transcript row's own fields plus the
-/// attachment labels this browser recorded for it: `harness_messages` is the words that were said, and
-/// a chip is a browser-side note about a file, never part of what the bot was told.
+/// One message, as the Mac draws it.
+///
+/// The answer is the page's own text — full width on the reading column, no card, no bubble — and
+/// only the owner's message sits in a bubble at the right. Each row carries the same head line
+/// (who, and when) and an action row under the words: **Copy**, which every browser can do, and
+/// **Reply**, which is real here too (the script puts a quoted line back in the composer). React and
+/// Speak have no counterpart in this page and are not drawn rather than drawn dead.
+///
+/// A body past the Mac's own clamp (fifty lines, four thousand characters, or forty inline-code
+/// spans) is drawn as its preview plus `Show full message · N more lines`; the full body is inside
+/// a `<details>`, so the affordance works with the page's script refused. The stored text is never
+/// truncated — the clamp is a drawing decision, exactly `TranscriptClamp`'s.
 fn message_markup(bot: &str, role: &str, text: &str, at: f64, attachments: &[String]) -> Markup {
     // A failed turn is the run failing, not the bot talking. It gets a rule and a fold, never a
     // bubble: a reader must be able to tell "the bot said this" from "the turn stopped".
@@ -1379,13 +1420,31 @@ fn message_markup(bot: &str, role: &str, text: &str, at: f64, attachments: &[Str
     // `blocks.js` fetches the validated card from the host and draws it. An approval or task card is
     // a different surface (`/app/cards`), so its marker stays in the prose exactly as it always was.
     let scan = scan_blocks(text);
+    // The owner's words are a bubble; the answer is text on the page. That is the *only* shape the
+    // two roles differ in — the type, the head line, and the actions are the same.
+    let shape = if role == "user" { "bubble" } else { "body" };
+    let clamped = clamp_body(&scan.prose);
     html! {
-        div class={ "msg " (role) } {
-            div class="who" {
-                span { (who) }
+        div class={ "msg " (role) } data-role=(role) {
+            div class="msg-head" {
+                span class="who" { (who) }
                 (stamp_markup(at))
             }
-            div class="bubble" { (scan.prose) }
+            @match &clamped {
+                Some(clamp) => {
+                    div class={ (shape) " preview" } { (clamp.preview) }
+                    details class="long" {
+                        summary class="long-toggle" {
+                            span class="show" { (clamp.show_label()) }
+                            span class="less" { "Show less" }
+                        }
+                        div class={ (shape) " full" } { (scan.prose) }
+                    }
+                }
+                None => {
+                    div class=(shape) { (scan.prose) }
+                }
+            }
             @for id in &scan.cards {
                 // No bot-supplied string reaches an attribute that is parsed as anything but text:
                 // the id is what the marker's own grammar allows, and the card is JSON.
@@ -1398,8 +1457,112 @@ fn message_markup(bot: &str, role: &str, text: &str, at: f64, attachments: &[Str
                     @for name in attachments { span class="meta" { "📎 " (name) } }
                 }
             }
+            // The action row: quiet, always drawn (a touch screen has no hover), and every verb is
+            // one this page really performs. The data attributes are the script's handles; the
+            // words stay in the markup so the row reads with script off.
+            div class="actions" role="group" aria-label="Message actions" {
+                button type="button" class="action" data-action="copy" title="Copy this message" {
+                    (maud::PreEscaped(COPY)) span { "Copy" }
+                }
+                button type="button" class="action" data-action="reply" title="Reply to this message" {
+                    (maud::PreEscaped(REPLY)) span { "Reply" }
+                }
+            }
         }
     }
+}
+
+/// A body longer than the Mac's clamp, reduced to its preview and the count of what is behind the
+/// button. `hidden` is whole lines left out, exactly `TranscriptClamp`: a line the preview had to
+/// cut in half is not "whole", so it counts as hidden even though its head is drawn.
+struct Clamp {
+    preview: String,
+    hidden: usize,
+}
+
+impl Clamp {
+    /// "Show full message · 312 more lines", and then "Show less" (drawn by the stylesheet when the
+    /// `<details>` is open). The count is the body's own; a body collapsed for span density with
+    /// nothing hidden says only what the button does.
+    fn show_label(&self) -> String {
+        match self.hidden {
+            0 => "Show full message".to_string(),
+            1 => "Show full message · 1 more line".to_string(),
+            n => format!("Show full message · {n} more lines"),
+        }
+    }
+}
+
+/// `TranscriptClamp`'s three numbers, stated once. Fifty lines of body — the newlines the message
+/// was written with, not the lines it wraps to — or four thousand characters, or forty inline-code
+/// spans. A message is long because of what is in it, not because of the window it is read in.
+const CLAMP_LINES: usize = 50;
+const CLAMP_CHARS: usize = 4_000;
+const CLAMP_SPANS: usize = 40;
+
+/// The fast half of `TranscriptClamp.measure`: nothing here parses markdown, and the scan stops at
+/// the first budget it breaks.
+fn clamp_body(text: &str) -> Option<Clamp> {
+    if text.is_empty() {
+        return None;
+    }
+    let lines: Vec<&str> = text.split('\n').collect();
+    let characters = text.chars().count();
+    let spans = inline_code_spans(text);
+    if lines.len() <= CLAMP_LINES && characters <= CLAMP_CHARS && spans < CLAMP_SPANS {
+        return None;
+    }
+    // The first `CLAMP_LINES` whole lines that fit the character budget. One line longer than the
+    // whole budget is cut rather than dropped: drawing nothing would look like an empty message.
+    let mut drawn: Vec<&str> = Vec::new();
+    let mut used = 0usize;
+    let mut whole = 0usize;
+    for line in &lines {
+        if drawn.len() >= CLAMP_LINES {
+            break;
+        }
+        let cost = if drawn.is_empty() { line.chars().count() } else { line.chars().count() + 1 };
+        if used + cost <= CLAMP_CHARS {
+            drawn.push(line);
+            used += cost;
+            whole += 1;
+            continue;
+        }
+        if drawn.is_empty() {
+            drawn.push(truncate_at(line, CLAMP_CHARS));
+        }
+        break;
+    }
+    Some(Clamp {
+        preview: drawn.join("\n"),
+        hidden: lines.len().saturating_sub(whole),
+    })
+}
+
+/// The first `budget` characters of one line, on a character boundary (not a byte one).
+fn truncate_at(line: &str, budget: usize) -> &str {
+    match line.char_indices().nth(budget) {
+        Some((cut, _)) => &line[..cut],
+        None => line,
+    }
+}
+
+/// Paired backtick runs, the same delimiter count `TranscriptClamp.inlineCodeSpanCount` makes:
+/// stray backticks over-count, which is the safe direction for a clamp.
+fn inline_code_spans(text: &str) -> usize {
+    let mut runs = 0usize;
+    let mut previous_was_backtick = false;
+    for character in text.chars() {
+        if character == '`' {
+            if !previous_was_backtick {
+                runs += 1;
+            }
+            previous_was_backtick = true;
+        } else {
+            previous_was_backtick = false;
+        }
+    }
+    runs / 2
 }
 
 /// What a reply's block markers reduce to: the prose without them, and the card ids in order.

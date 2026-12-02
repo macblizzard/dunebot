@@ -767,7 +767,7 @@ async fn the_composer_is_one_row_and_the_shelf_control_lives_inside_it() {
     let row = &form[row_start..];
     let field = row.find("name=\"text\"").expect("the field is in the row");
     let attach = row.find("class=\"attach\"").expect("the shelf control is in the row");
-    let send = row.find("type=\"submit\"").expect("Send is in the row");
+    let send = row.find("class=\"send\"").expect("Send is in the row");
     assert!(attach < field && field < send, "shelf, field and Send are one row: {row}");
 
     // The header no longer carries a filled Attachments button: that was the thing being moved.
@@ -775,6 +775,155 @@ async fn the_composer_is_one_row_and_the_shelf_control_lives_inside_it() {
     let header = &header[..header.find("</header>").expect("header ends")];
     assert!(!header.contains("Attachments"), "Attachments left the chat header: {header}");
     std::fs::remove_dir_all(&dir).ok();
+}
+
+fn stub_catalogue(pin: &str) -> crate::model_catalogue::Catalogue {
+    crate::model_catalogue::Catalogue {
+        driver: "opencode".to_string(),
+        source: crate::model_catalogue::Source::Builtin,
+        models: vec![crate::model_catalogue::Model {
+            provider: "opencode-go".to_string(),
+            model: "deepseek-v4.1-flash".to_string(),
+        }],
+        default: Some(pin.to_string()),
+        note: None,
+        contexts: Default::default(),
+    }
+}
+
+fn composer_row(catalogue: &crate::model_catalogue::Catalogue, current: Option<&str>,
+                spent: &PageUsage) -> String {
+    let session = Session { device: "test".to_string(), csrf: "token".to_string(), created: 0.0 };
+    composer_markup(&session, "aria", false, &[], catalogue, current, spent).into_string()
+}
+
+/// The composer is the Mac's: **one row** carrying the attach control, the model pill, the field,
+/// the gauge inside the composer and the send arrow — in that order, on one baseline — and the old
+/// session line (an uppercase MODEL caption, a select and a `Use` button above the field) is gone.
+#[test]
+fn the_composer_row_is_attach_pill_field_gauge_and_send() {
+    let catalogue = stub_catalogue("opencode-go/deepseek-v4.1-flash");
+    let spent = PageUsage { used: 0, window: Some(1_048_576), total: 0, input: 0, output: 0 };
+    let body = composer_row(&catalogue, Some("opencode-go/deepseek-v4.1-flash"), &spent);
+
+    let row_start = body.find("class=\"composer-row\"").expect("one row");
+    let row_end = row_start + body[row_start..].find("class=\"shelf\"").unwrap_or(body[row_start..].len());
+    let row = &body[row_start..row_end];
+    let attach = row.find("class=\"attach\"").expect("the attach control is on the row");
+    let pill = row.find("class=\"model-pill\"").expect("the model pill is on the row");
+    let field = row.find("name=\"text\"").expect("the field is on the row");
+    let gauge = row.find("id=\"session-tokens\"").expect("the gauge is inside the composer");
+    let send = row.find("class=\"send\"").expect("the send arrow is on the row");
+    assert!(attach < pill && pill < field && field < gauge && gauge < send,
+            "attach, pill, field, gauge, send — in that order: {row}");
+
+    assert!(!body.contains("session-line"), "the old session line is gone: {body}");
+    assert!(!body.contains("class=\"model-label\""), "no MODEL caption is left: {body}");
+    assert!(!body.contains("<script"), "the composer carries no script of its own: {body}");
+    assert!(!body.contains("<style"), "and no inline style: {body}");
+}
+
+/// The pill carries the current model — `provider/model`, the same string the Mac's
+/// `SessionLine.model` prints — and the model form is still a plain post to the unchanged route,
+/// with the `<select>` as the control and `Use` as its one submit.
+#[test]
+fn the_pill_carries_the_current_model_and_the_model_form_still_posts() {
+    let catalogue = stub_catalogue("opencode-go/deepseek-v4.1-flash");
+    let spent = PageUsage { used: 0, window: Some(1_048_576), total: 0, input: 0, output: 0 };
+    let body = composer_row(&catalogue, Some("opencode-go/deepseek-v4.1-flash"), &spent);
+    assert!(body.contains("class=\"model-name\">opencode-go/deepseek-v4.1-flash<"),
+            "the pill names the pinned model: {body}");
+    assert!(body.contains("data-model=\"opencode-go/deepseek-v4.1-flash\""),
+            "and the markup says which model it is: {body}");
+
+    // The route is the one that already existed, and it is a plain form post.
+    assert!(body.contains("action=\"/app/bots/aria/model\""), "{body}");
+    assert!(body.contains("id=\"model-select\" name=\"model\" form=\"model-form\""), "{body}");
+    assert!(body.contains("type=\"submit\" form=\"model-form\""), "Use submits the model form: {body}");
+    assert!(body.contains(">Use<"), "{body}");
+    // Nothing on the page decides a model client-side.
+    assert!(!body.contains("onchange="), "{body}");
+    assert!(!body.contains("onclick="), "{body}");
+
+    // A host that states no pin still carries the driver's name rather than an empty pill.
+    let bare = composer_row(&stub_catalogue("opencode-go/deepseek-v4.1-flash"), None, &spent);
+    assert!(bare.contains("class=\"model-name\">opencode-go/deepseek-v4.1-flash<"),
+            "the driver's default names the pill when nothing is pinned: {bare}");
+}
+
+/// The counter inside the composer is `used/window` — the host's own numbers, `0/1M` before a turn
+/// and `14k/1M` after — never the conversation's lifetime total and never a `+N` turn tail.
+#[test]
+fn the_counter_inside_the_composer_is_used_of_window() {
+    let catalogue = stub_catalogue("opencode-go/deepseek-v4.1-flash");
+    let empty = PageUsage { used: 0, window: Some(1_048_576), total: 0, input: 0, output: 0 };
+    let body = composer_row(&catalogue, None, &empty);
+    assert!(body.contains(">0/1M<"), "a fresh conversation reads 0/1M: {body}");
+
+    let after = PageUsage { used: 14_000, window: Some(1_048_576), total: 2_000_000,
+                            input: 12_000, output: 2_000 };
+    let body = composer_row(&catalogue, None, &after);
+    assert!(body.contains(">14k/1M<"), "the gauge is the newest turn's occupancy: {body}");
+    assert!(!body.contains(" · +"), "no turn tail: {body}");
+    assert!(!body.contains("2.0M Tokens"), "the lifetime total is the tooltip's, not the row's: {body}");
+    assert!(body.contains("2M spent since it started"), "the total is still answered on hover: {body}");
+
+    // No window from the driver is not a made-up `1M`: the count is printed alone.
+    let unwindowed = PageUsage { used: 14_000, window: None, total: 14_000, input: 14_000, output: 0 };
+    let body = composer_row(&catalogue, None, &unwindowed);
+    assert!(body.contains(">14k<"), "no invented denominator: {body}");
+    assert!(!body.contains("14k/1M"));
+}
+
+/// The answer is the page's own text — no bubble — and the owner's message is a bubble. Both carry
+/// the same head line and an action row, and every verb in it is one this page really performs.
+#[test]
+fn an_assistant_row_is_full_width_and_the_owner_speaks_in_a_bubble() {
+    let answer = message_markup("aria", "assistant", "the answer", store::now(), &[]).into_string();
+    assert!(answer.contains("class=\"msg assistant\""), "{answer}");
+    assert!(answer.contains("class=\"body\""), "the answer is drawn as text: {answer}");
+    assert!(!answer.contains("bubble"), "no bubble around the assistant's words: {answer}");
+    assert!(answer.contains("class=\"actions\""), "each message has an action row: {answer}");
+    assert!(answer.contains("data-action=\"copy\""), "copy is the one verb every page can do: {answer}");
+    assert!(answer.contains("data-action=\"reply\""), "{answer}");
+    assert!(!answer.contains("data-action=\"react\""), "react is not drawn dead: {answer}");
+    assert!(!answer.contains("data-action=\"speak\""), "speak is not drawn dead: {answer}");
+
+    let said = message_markup("aria", "user", "hello", store::now(), &[]).into_string();
+    assert!(said.contains("class=\"msg user\""), "{said}");
+    assert!(said.contains("class=\"bubble\""), "the owner's words are a bubble: {said}");
+    assert!(said.contains("class=\"actions\""), "{said}");
+}
+
+/// A body past the Mac's clamp is drawn as its preview plus "Show full message · N more lines", and
+/// the full text stays in the markup behind the `<details>` — a drawing clamp, never a truncation.
+#[test]
+fn a_long_body_is_clamped_behind_the_macs_affordance() {
+    let text: String = (1..=60).map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n");
+    let body = message_markup("aria", "assistant", &text, store::now(), &[]).into_string();
+    assert!(body.contains("class=\"body preview\""), "the first fifty lines are the preview: {body}");
+    assert!(body.contains("<details class=\"long\">"), "{body}");
+    assert!(body.contains("Show full message · 10 more lines"), "{body}");
+    assert!(body.contains("Show less"), "the open row says how to close: {body}");
+    assert!(body.contains("line 60"), "the full body is kept: {body}");
+    let preview = &body[..body.find("<details").expect("the fold")];
+    assert!(preview.contains("line 50"), "{preview}");
+    assert!(!preview.contains("line 51"), "the preview stops at the fiftieth line: {preview}");
+
+    // A short message has no fold at all.
+    let short = message_markup("aria", "assistant", "just one line", store::now(), &[]).into_string();
+    assert!(!short.contains("Show full message"), "nothing to show in full: {short}");
+    assert!(short.contains("class=\"body\">just one line<"), "{short}");
+
+    // …and the Mac's other two triggers: one enormous line, and a body dense with inline code.
+    let wall = "x".repeat(4_001);
+    assert!(message_markup("aria", "assistant", &wall, store::now(), &[])
+        .into_string()
+        .contains("Show full message"));
+    let dense = (1..=41).map(|n| format!("`id_{n}` ")).collect::<String>();
+    let body = message_markup("aria", "assistant", &dense, store::now(), &[]).into_string();
+    assert!(body.contains("Show full message"), "forty spans of inline code is a dump: {body}");
+    assert!(body.contains("class=\"body preview\""), "{body}");
 }
 
 /// The host's own categories, read on every render: the headings are the owner's groups in the
@@ -1304,6 +1453,50 @@ async fn the_wizard_refuses_what_it_cannot_use_and_never_echoes_the_password() {
 
     assert_eq!(app.store.count_users(), 0, "nothing was created by any refused form");
     assert!(crate::setup::load(&app.store).is_none(), "a refused form records nothing");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Settings is the apps' settings, named one for one: every pane the Mac's window has is a row
+/// here, each row either opens a page that really performs it or is drawn disabled with the reason
+/// in its title — never a dead link, never a silent omission.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_settings_page_lists_every_pane_the_mac_has_and_no_dead_link() {
+    let (mut browser, _web, app, dir) = boot_fresh("settings-panes").await;
+    let response = run_wizard(&mut browser, "mo", "studio", "lan").await;
+    browser.cookie = Some(session_cookie(&response));
+    let body = browser.get("/app/settings").send().await.expect("settings").text().await.expect("body");
+
+    // `SettingsSection` in `Apps/DuneMac/Views/MacSettingsView.swift`, title for title.
+    for pane in ["Chat", "Bots", "Approvals", "Providers", "Integrations", "Computer",
+                 "Connection", "Vault", "Appearance", "Notifications", "Caching",
+                 "Shortcuts", "About"] {
+        assert!(body.contains(&format!("class=\"settings-label\">{pane}<")),
+                "Settings has no row for the Mac's `{pane}` pane: {body}");
+    }
+    // …and the bot-level settings the apps keep in the bot panel.
+    for row in ["Bot defaults — persona, soul, memory", "Categories", "Routines", "Skills",
+                "MCP servers", "Sign out", "Host name"] {
+        assert!(body.contains(row), "Settings does not name `{row}`: {body}");
+    }
+
+    // Every link goes to a page this app serves; nothing is `href="#"`.
+    assert!(!body.contains("href=\"#\""), "a dead link is exactly what this page must not have: {body}");
+    for href in body.match_indices("href=\"/app/").map(|(at, _)| {
+        let rest = &body[at + 6..];
+        &rest[..rest.find('"').unwrap()]
+    }) {
+        // The shell's own `<link>`/`<script>` are assets this process serves, not destinations.
+        assert!(["/app/bots", "/app/providers", "/app/cards", "/app/settings"].contains(&href)
+                || href.starts_with("/app/bots/")
+                || href.starts_with("/app/assets/"),
+                "Settings links to {href}, which is not a page this app answers");
+    }
+    // A disabled row carries its reason, so it is never a control that silently does nothing.
+    let disabled = body.matches("class=\"settings-disabled\"").count();
+    assert!(disabled >= 8, "the app's unported panes are drawn, not omitted: {body}");
+    assert_eq!(body.matches("class=\"settings-disabled\" title=\"").count(), disabled,
+               "every disabled row says why in its title");
+    no_duplicate_attributes("/app/settings", &body);
     std::fs::remove_dir_all(&dir).ok();
 }
 
