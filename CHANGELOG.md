@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.1.731
+
+- **Settings -> Desktop, on both apps.** One section says what this host actually has: the **bot
+  computer** (probed — `Xvfb`, `x11vnc` and `chromium` on this host's PATH) and the optional
+  **agent desktop** (the glibc sidecar that lets a bot address native apps by element instead of by
+  pixel), plus the installer's own command to turn the second one on or off, with a Copy button. The
+  commands come from the host (`GET /v1/desktop`), not from a Swift literal, so a flag rename cannot
+  leave the apps quoting a command that no longer exists.
+- **The web page's sidebar toggle works.** Its form sent `folded` while the route compares against
+  `collapsed`, so every press wrote the cookie back to open and nothing moved; the existing test
+  posted the right value itself and could not see it. A browser-level test now reads the value out of
+  the page it serves.
+- **A settings row wraps.** The palette list is eight radios wide and sat in a `flex: none` control,
+  which squeezed the sentence beside it to one word per line. The row wraps, the text keeps a floor,
+  and the palette list takes its own line.
+- **The composer's `+` opens the picker.** It was a link to the attachments page, so choosing a file
+  meant leaving the conversation; it is a label over a hidden file input now, the upload posts from
+  where the file was chosen, and it returns there — through the same guard the sign-in redirect uses.
+- **The header stops printing the machine id.** A twelve-hex string beside the product name reads as
+  a version or a badge; the rail draws the name the owner set, and the id lives in Settings -> Host
+  name, where two hosts can be told apart.
+- **Blocks: a catalogue, a field-level validator and six recipes.** 36 block types with prose, a
+  machine-checked required-field list and a valid example each (`GET /v1/blocks/catalog`), one
+  validator behind both the pre-check and the compose path (`POST /v1/blocks/validate` returns
+  `{ok, problems:[{path, kind, field, message}]}`, and a refusal names what the bot wrote), and six
+  named recipes (`GET /v1/blocks/recipes`).
+- **A desktop sidecar, opt-in.** `--with-agent-desktop` on the installer adds one container
+  (`desktopd`: Xvfb, openbox, Chromium, `agent-desktop`) on its own network with one token and no
+  published port; `/v1/bots/{bot}/desktop/*` proxy to it and answer a named 503 without it. The bot
+  computer itself ships in the image and is unaffected.
+- **The host can update itself again.** The release feed is read anonymously, and this repository is
+  private, so the check was a 404 everywhere; the binaries now live in the public releases repo,
+  mirrored by a tool that reads the feed back before it claims success, and `setup/install.sh` names
+  the same place.
+
+
 ## 0.1.725
 
 - **The web page is the Mac's window.** Phase 3 gives the composer one row in one card — attach, the
