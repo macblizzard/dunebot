@@ -27,7 +27,34 @@ pub const MARK_BLINK: &str = include_str!("../../assets/web/mark-blink.svg");
 /// approval card that arrives mid-turn, timestamps in the reader's own zone, and a textarea that
 /// submits on Enter. Served from this origin, because the CSP is `script-src 'self'`: an inline
 /// `<script>` would be refused by the page's own headers.
-pub const JS: &str = r#"// The composer's `+` is a label over a hidden file input. Choosing a file is the whole intent, so the
+pub const JS: &str = r#"// The phone's drawer: the rail is off-canvas there, so a press opens it and picking a bot closes it.
+// The desktop keeps its own fold — that is a form post and a cookie, and this must not interfere.
+(function () {
+  var shell = document.querySelector(".shell");
+  if (!shell) return;
+  var button = document.querySelector(".drawer-btn");
+  function setDrawer(open) {
+    shell.setAttribute("data-drawer", open ? "open" : "closed");
+    if (button) button.setAttribute("aria-expanded", open ? "true" : "false");
+  }
+  if (button) {
+    button.addEventListener("click", function () {
+      setDrawer(shell.getAttribute("data-drawer") !== "open");
+    });
+  }
+  document.addEventListener("click", function (event) {
+    if (shell.getAttribute("data-drawer") !== "open") return;
+    var rail = document.querySelector(".rail");
+    // A press inside the rail on something that goes somewhere closes it; a press outside closes it.
+    var inside = rail && rail.contains(event.target);
+    var isButton = event.target.closest && event.target.closest("a, button");
+    if (!inside || isButton) setDrawer(false);
+  });
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape") setDrawer(false);
+  });
+})();
+// The composer's `+` is a label over a hidden file input. Choosing a file is the whole intent, so the
 // upload form is submitted at once; the server answers with the page the form came from.
 document.addEventListener("change", function (event) {
   var input = event.target;

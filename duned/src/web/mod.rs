@@ -1208,6 +1208,12 @@ async fn conversation(
             // bot, not a second headline. The pill is the Mac's panel door: on the Mac the whole
             // capsule opens the bot's panel, and here it links to the page with the same rows.
             header class="chat-head" {
+                // On a phone the rail is a drawer, so the way back to the bot list has to live
+                // outside it: this button is drawn only where the drawer exists.
+                button type="button" class="foot-btn drawer-btn" data-action="drawer"
+                       aria-label="Bots" aria-expanded="false" title="Show the bot list" {
+                    (maud::PreEscaped(SIDEBAR))
+                }
                 // The pill is the Mac's panel door: the Mac's whole capsule opens the bot's panel,
                 // and here it is a link to the page that holds the same rows.
                 a class="bot-pill" href={ "/app/bots/" (bot) "/panel" } data-harness=(row.harness)

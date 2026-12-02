@@ -469,6 +469,7 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
 /* Nothing here is a button the page can answer yet. It is drawn, so the shape of the shell is
    honest, and it says why rather than pretending to work. */
 .foot-btn[disabled] { color: var(--db-text-dim); cursor: not-allowed; background: none; }
+.foot-btn.drawer-btn { display: none; }
 .foot-btn.spacer { margin-left: auto; }
 .foot-form { margin: 0; }
 
@@ -1450,4 +1451,57 @@ mark { background: var(--db-accent-soft); color: var(--db-text-primary); border-
   background: var(--db-control); color: var(--db-text-primary);
   font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace;
   font-size: var(--text-roster-meta); line-height: 1.5; white-space: pre-wrap; word-break: break-word;
+}
+
+/* ---- a phone: the rail is a drawer, and the composer is a column -------
+   The narrow-screen block above turned the rail into a horizontal strip along the top, which is not a
+   sidebar — it put the bot list above the conversation and cut the last chip off the edge. A drawer is
+   what the shape needs: out of the way until asked for, full height when asked, and closed again by
+   picking a bot. The composer gets the field on its own line, controls beneath, because a pill, a mic,
+   a model name and Send do not fit beside a text cursor on a 390 pt screen. */
+
+@media (max-width: 720px) {
+  .shell {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .rail {
+    position: fixed; top: 0; bottom: 0; left: 0;
+    width: min(86vw, 330px);
+    z-index: 40;
+    display: flex; flex-direction: column;
+    border-right: 1px solid var(--db-border); border-bottom: 0;
+    background: var(--db-surface);
+    transform: translateX(-102%);
+    transition: transform 180ms var(--ease);
+    overflow-y: auto;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+  .shell[data-drawer="open"] .rail { transform: none; }
+  .shell[data-drawer="open"] .main::before {
+    content: ""; position: fixed; inset: 0; z-index: 39;
+    background: rgb(0 0 0 / 0.45);
+  }
+  .rail .roster { display: block; overflow: visible; }
+  .rail .rows { flex-direction: column; gap: 2px; }
+  .rail .row-main { max-width: none; }
+  .rail .row-preview, .rail .row-time { display: block; }
+  .rail .railfoot { margin-top: auto; }
+
+  .drawer-btn { display: inline-flex; }
+  .chat-head { gap: 8px; }
+
+  .composer-row { flex-wrap: wrap; align-items: center; gap: 6px; padding: 8px 10px; }
+  .composer-row textarea {
+    flex: 1 1 100%; order: -1;
+    height: auto; min-height: 40px; max-height: 40vh;
+    text-align: left;
+  }
+  .composer-row .model-pill { flex: 1 1 auto; min-width: 0; order: 2; }
+  .composer-row .model-pill .model-name {
+    display: inline-block; max-width: 44vw;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom;
+  }
+  .composer-row .attach, .composer-row .dictate { order: 1; }
+  .composer-row .send { order: 3; flex: none; }
 }
