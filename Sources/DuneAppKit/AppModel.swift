@@ -85,7 +85,24 @@ public final class AppModel: ObservableObject {
     @Published public private(set) var rosterAnswered = false
     /// The bot whose sessions and transcript are on screen. `nil` means "not chosen yet", which
     /// is also what an unscoped `session.list` means.
-    @Published public private(set) var selectedBotID: String?
+    @Published public private(set) var selectedBotID: String? {
+        didSet {
+            guard selectedBotID != oldValue else { return }
+            // **Every door that changes the selection settles the pill.** There are several of them —
+            // `selectBot`, a restore, a reconnect, a delete — and the one that forgot is why the pill
+            // printed its fallback word after a switch while the log showed a correct label for the
+            // bot before it. Doing it here makes the refresh a property of the selection itself: the
+            // remembered name goes up synchronously, then the host is asked again.
+            applyCachedModelName(for: selectedBotID)
+            modelLabelEpoch &+= 1
+            let epoch = modelLabelEpoch
+            Task { [weak self] in
+                guard let self else { return }
+                await self.loadModelLabel()
+                _ = epoch
+            }
+        }
+    }
     /// The bot whose rows `transcript` currently holds — the model's answer to "whose messages are
     /// these?", which nothing used to ask.
     ///
