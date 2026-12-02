@@ -11,6 +11,12 @@
   `TranscriptClamp`'s fifty lines / four thousand characters / forty spans folds behind
   "Show full message · N more lines". The page draws from one set of tokens, so its theme is the
   desktop's rather than a second palette.
+- **The web page wears the apps' eight themes.** Midnight, Graphite, Parchment, Gruvbox,
+  Tokyo Night, Catppuccin, Dracula and Nord, in the catalogue's order and defaulting to
+  Midnight. `Theme.swift` stays the source: `Tools/release/web_tokens.py` derives every
+  colour role from each `ThemePalette.make(...)` call, so no hex is typed twice. The choice
+  is device-local in a `dunebot.theme` cookie, Settings → Appearance lists the same eight
+  names, and an unknown id falls back to Midnight.
 - **The composer pill names the real model.** It printed the literal `Model` for a host bot that has
   a model, because three silences in a row (the engine roster's empty bot, a catalogue with no
   settled default, a roster driver not yet fetched) all reached the word. The pill now reads
