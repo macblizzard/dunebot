@@ -1671,6 +1671,21 @@ final class WorkspaceStore: ObservableObject {
         })
     }
 
+    /// The host's desktop report: which parts of the image are there, whether the accessibility
+    /// sidecar is wired, and the command that changes it. The same credential as the computer — an
+    /// access token, resolved against the host paired *now*.
+    var desktop: DesktopReportClient {
+        DesktopReportClient(endpoint: { [weak self] in
+            guard let address = await MainActor.run(body: { self?.pairing }) else {
+                throw MacDeviceService.Failure.devicePairingRequired
+            }
+            guard let credential = await MainActor.run(body: { self?.credential }) else {
+                throw HostCredential.Failure.needsPairing(PairingMigration.legacyMessage)
+            }
+            return (try address.apiOrigin(), try await credential.bearer())
+        })
+    }
+
     /// The workspace client: same credential as the computer — a 300-second access token, not a
     /// one-use ticket.
     var workspace: WorkspaceClient {

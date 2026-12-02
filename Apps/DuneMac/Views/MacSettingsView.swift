@@ -75,7 +75,7 @@ struct MacSettingsView: View {
 /// therefore reachable by construction — no bar can hide a pane and no case can be forgotten.
 enum SettingsSection: String, CaseIterable, Identifiable {
     case chat, bots, approvals
-    case providers, integrations, computer, connection
+    case providers, integrations, computer, connection, desktop
     case vault, appearance, notifications, caching
     case shortcuts, about
 
@@ -90,6 +90,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .integrations: return "Integrations"
         case .computer: return "Computer"
         case .connection: return "Connection"
+        case .desktop: return "Desktop"
         case .vault: return "Vault"
         case .appearance: return "Appearance"
         case .notifications: return "Notifications"
@@ -108,6 +109,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         case .integrations: return "link.badge.plus"
         case .computer: return "desktopcomputer"
         case .connection: return "bolt.horizontal"
+        case .desktop: return "display"
         case .vault: return "lock.shield"
         case .appearance: return "circle.lefthalf.filled"
         case .notifications: return "bell"
@@ -120,7 +122,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
     var group: SettingsGroup {
         switch self {
         case .chat, .bots, .approvals: return .conversations
-        case .providers, .integrations, .computer, .connection: return .host
+        case .providers, .integrations, .computer, .connection, .desktop: return .host
         case .vault, .appearance, .notifications, .caching: return .account
         case .shortcuts, .about: return .thisMac
         }
@@ -231,6 +233,11 @@ extension MacSettingsView {
         case .connection:
             ConnectionSettingsTab(store: store,
                                   openDevices: { openWindow(id: "paired-devices") })
+        case .desktop:
+            // The host's own desktop: what its image carries, whether the accessibility sidecar is
+            // wired, and the command that changes it. A pane of its own rather than a row in
+            // Connection because the command is the content, and it needs the whole width.
+            DesktopSettingsPane(store: store)
         case .vault:
             // The host's vault, by name — secrets that are never shown, only named.
             VaultSettingsTab(store: store)
@@ -673,6 +680,31 @@ private struct ConnectionSettingsTab: View {
     private var latencyText: String {
         guard let ms = store.model.latencyMS else { return "rtt —" }
         return "rtt \(ms) ms"
+    }
+}
+
+// MARK: - Desktop
+
+/// The Mac's wrapper for the shared Desktop section.
+///
+/// The section itself is `DesktopSettingsSection` in `Sources/DuneUI`, because the phone draws the
+/// same rows from the same answer; this pane only supplies the `Form` the Mac's Settings window
+/// groups its panes in, and the client the section reads through.
+private struct DesktopSettingsPane: View {
+    @ObservedObject var store: WorkspaceStore
+
+    var body: some View {
+        // Resolved here, on the main actor, then handed over as a value: the store's client reads
+        // the pairing and the credential, and the section's read may run off the main actor.
+        let desktop = store.desktop
+        Form {
+            // Read on every visit: the section caches nothing, and what it reports changes when
+            // someone runs a command on the host, not when this app does anything.
+            DesktopSettingsSection(load: { try await desktop.get() })
+        }
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+        .background(Tokens.canvas)
     }
 }
 

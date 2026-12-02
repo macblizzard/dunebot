@@ -23,6 +23,10 @@ final class AppEnvironment: ObservableObject {
     /// The shared Bot Computer (one desktop for every bot on the host). A value type whose
     /// endpoint closure mints a ticket per request, so it survives a re-pair and a reconnect.
     let computer: BotComputerClient
+    /// The host's desktop report — the image's components, the accessibility sidecar, and the
+    /// command that changes it. Its own client rather than a second method on the computer: it is a
+    /// settings read, and the pane that draws it must work while no screen is running.
+    let desktop: DesktopReportClient
     /// The bot's workspace: the list of documents and the bytes of one.
     let workspace: WorkspaceClient
     /// The build on this phone against the published one. It is its own `ObservableObject` rather
@@ -131,6 +135,11 @@ final class AppEnvironment: ObservableObject {
         // Same credential as the icon and preview calls: the access token from the one credential
         // this environment keeps per host, resolved against whatever host is paired right now.
         self.computer = BotComputerClient(endpoint: {
+            guard let creds = await box.credentials() else { throw BridgeError.noHost }
+            let credential = await credentials.credential(origin: creds.host.baseURL, source: creds.source)
+            return (creds.host.baseURL, try await credential.bearer())
+        })
+        self.desktop = DesktopReportClient(endpoint: {
             guard let creds = await box.credentials() else { throw BridgeError.noHost }
             let credential = await credentials.credential(origin: creds.host.baseURL, source: creds.source)
             return (creds.host.baseURL, try await credential.bearer())
