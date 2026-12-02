@@ -1331,6 +1331,31 @@ async fn the_rail_folds_to_faces_and_the_cookie_remembers_it() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// The toggle's own form must carry the value the route reads.
+///
+/// `POST /app/rail` compares `fold` against `rail::COLLAPSED` ("collapsed"). The form sent the word
+/// "folded" instead, so every press wrote `open` and the rail never folded — and the test above missed
+/// it because it posted the right value itself. This reads the value out of the page a browser gets.
+#[tokio::test]
+async fn the_toggle_form_sends_the_value_the_route_reads() {
+    let (mut browser, _web, app, dir) = boot("rail-form-value").await;
+    seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
+    browser.sign_in(&app).await;
+
+    let body = browser.get("/app/bots/aria").send().await.expect("open").text().await.expect("body");
+    assert!(body.contains(r#"data-rail="open""#), "the rail starts open: {body}");
+    let marker = r#"name="fold" value=""#;
+    let at = body.find(marker).unwrap_or_else(|| panic!("no fold field on the page: {body}"));
+    let rest = &body[at + marker.len()..];
+    let value = &rest[..rest.find('"').expect("a closing quote")];
+    assert_eq!(
+        value,
+        crate::web::rail::COLLAPSED,
+        "the open rail's toggle must ask for the folded value the route compares against"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// Pinned bots are a heading above the categories, and the pin is a cookie the rail's control writes.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn pinned_bots_come_first_and_the_pin_is_this_browsers() {

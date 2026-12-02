@@ -3252,7 +3252,9 @@ fn nav(
                 form class="foot-form" method="post" action="/app/rail" {
                     input type="hidden" name="_csrf" value=(session.csrf);
                     input type="hidden" name="next" value=(here);
-                    input type="hidden" name="fold" value=(if folded { "open" } else { "folded" });
+                    // The value is the cookie's own (`rail::COLLAPSED`), not a second spelling:
+                    // "folded" here and "collapsed" there meant the press wrote `open` every time.
+                    input type="hidden" name="fold" value=(if folded { "open" } else { rail::COLLAPSED });
                     button type="submit" class="foot-btn"
                             aria-expanded=(if folded { "false" } else { "true" })
                             title=(if folded { "Expand the bot list" } else { "Collapse the bot list" })

@@ -1009,16 +1009,24 @@ td.meta { color: var(--db-text-muted); }
   border-radius: var(--radius-card);
   padding: 4px 16px;
 }
+/* A row is a sentence and its control. The control may be wider than the words (the theme list is
+   eight radios), so the row wraps and the text keeps a floor: with `flex: none` on the control the
+   description collapsed to one word per line beside it. */
 .settings-row {
-  display: flex; align-items: center; gap: 16px;
+  display: flex; flex-wrap: wrap; align-items: flex-start; gap: 10px 16px;
   padding: 12px 0;
   border-top: 1px solid var(--db-border-grouped);
 }
 .settings-row:first-of-type { border-top: 0; }
-.settings-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.settings-text { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .settings-label { font-size: var(--text-lg); font-weight: 500; color: var(--db-text-primary); }
 .settings-note { font-size: var(--text-roster-meta); color: var(--db-text-muted); }
-.settings-control { flex: none; }
+.settings-control { flex: 1 1 auto; min-width: 0; display: flex; justify-content: flex-end; align-items: center; }
+.settings-control > * { max-width: 100%; }
+/* The palette list is the one control that is a paragraph of its own: it takes the whole row under
+   the sentence rather than squeezing it. */
+.settings-row:has(.theme-form) .settings-control { flex-basis: 100%; justify-content: flex-start; }
+.settings-row:has(.theme-form) .theme-form { justify-content: flex-start; }
 .settings-control summary { list-style: none; cursor: pointer; }
 .settings-control summary::-webkit-details-marker { display: none; }
 .settings-control details form { margin-top: 10px; }
