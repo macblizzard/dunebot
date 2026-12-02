@@ -124,6 +124,8 @@ RADIUS = {
     "--radius-control": "radiusControl",
     "--radius-small": "radiusSmall",
     "--radius-bubble": "radiusBubble",
+    "--radius-composer": "radiusComposer",
+    "--radius-picker": "radiusPicker",
 }
 
 TYPE = {
@@ -133,6 +135,7 @@ TYPE = {
     "--text-roster-name": "rosterName",
     "--text-roster-meta": "rosterMeta",
     "--text-header": "chatHeaderTitle",
+    "--text-chat-body": "chatBodyMacOS",
     "--line-body": "chatLineMacOS",
 }
 
@@ -150,6 +153,9 @@ GEOMETRY = {
     "--header-avatar": "chatHeaderAvatar",
     "--reading-inset": "readingInset",
     "--composer-inset": "composerInset",
+    "--composer-h": "composerHeight",
+    "--composer-button": "composerButton",
+    "--composer-text-max": "composerTextMaxHeight",
     "--measure": "conversationMeasure",
 }
 

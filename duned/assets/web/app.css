@@ -47,11 +47,14 @@
   --text-roster-name:      13px;   /* Tokens.swift rosterName · a roster row's name */
   --text-roster-meta:      12px;   /* Tokens.swift rosterMeta · its preview and timestamp */
   --text-header:           15px;   /* Tokens.swift chatHeaderTitle · the chat header's one title line */
+  --text-chat-body:        15px;   /* Tokens.swift chatBodyMacOS · the transcript's and composer's body */
   --line-body:             22px;   /* Tokens.swift chatLineMacOS · the transcript's line height */
   --radius-card:           16px;   /* Tokens.swift radiusCard · a card, a row */
   --radius-control:        10px;   /* Tokens.swift radiusControl · a control */
   --radius-small:          8px;   /* Tokens.swift radiusSmall · a chip */
   --radius-bubble:         20px;   /* Tokens.swift radiusBubble · a message bubble */
+  --radius-composer:       26px;   /* Tokens.swift radiusComposer · the composer bar's own pill */
+  --radius-picker:         14px;   /* Tokens.swift radiusPicker · the model picker above the composer */
   --sidebar-w:             316px;   /* Tokens.swift sidebarDefault · the bot panel's default width */
   --sidebar-max:           480px;   /* Tokens.swift sidebarMax · its widest, and a pill's ceiling */
   --sidebar-inset:         12px;   /* Tokens.swift sidebarInset · the panel's own inset */
@@ -68,12 +71,13 @@
   --bubble-pad-h:          18px;   /* Tokens.swift bubblePaddingH · a bubble's own gutter */
   --bubble-pad-v:          12px;   /* Tokens.swift bubblePaddingV · and its own air */
   --composer-inset:        24px;   /* Tokens.swift composerInset · the composer's gutter */
+  --composer-h:            52px;   /* Tokens.swift composerHeight · the composer card's height */
+  --composer-button:       32px;   /* Tokens.swift composerButton · a composer control's circle */
+  --composer-text-max:     100px;   /* Tokens.swift composerTextMaxHeight · past this the field scrolls inside itself */
   --measure:               960px;   /* Tokens.swift conversationMeasure · the reading column */
   --ease:                  cubic-bezier(0.22, 0.61, 0.36, 1);   /* brand tokens.json motion.ease */
   --motion:                0.18s;   /* brand tokens.json motion.duration */
-  --field-h:               44px;   /* local · the composer row's height; Phase 3 moves it onto Geometry.composerHeight */
   --rail:                  var(--sidebar-w);   /* local · the rail's column, kept as its own name for the media query */
-  --glyph:                 18px;   /* local · an inline icon's box; the app draws its glyphs at 16–18 pt */
 }
 
 * { box-sizing: border-box; }
@@ -323,35 +327,86 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
   scrollbar-gutter: stable both-edges;
 }
 
-.chat-inner { max-width: var(--measure); margin: 0 auto; padding: 8px var(--reading-inset) 8px; }
+.chat-inner { max-width: var(--measure); margin: 0 auto; padding: 10px var(--reading-inset) 20px; }
 
-.thread { display: flex; flex-direction: column; }
+/* One message per row, spaced by the Mac's own gap; the column itself is a plain stack. */
+.thread { display: flex; flex-direction: column; gap: 18px; }
 
-.msg { margin: 0 0 14px; display: flex; flex-direction: column; gap: 4px; }
-.msg .who {
-  display: flex; align-items: baseline; gap: 8px;
-  font-size: var(--text-roster-meta); color: var(--db-soft);
-}
-.msg .stamp { color: var(--db-soft); font-variant-numeric: tabular-nums; }
-.msg .bubble {
+/* A message, as the Mac draws it: a head line of who and when, then the words.
+   The answer is the page's own text — full width on the reading column, no card, no bubble — and
+   only the owner's messages are bubbles, right-aligned. Those two shapes are the whole of the
+   difference between the two speakers; the type is the same 15 / 22. */
+.msg { display: flex; flex-direction: column; gap: 6px; margin: 0; min-width: 0; }
+.msg-head { display: flex; align-items: baseline; gap: 6px; font-size: var(--text-caption); color: var(--db-soft); }
+.msg-head .who { font-weight: 600; color: var(--db-sand); }
+.msg .stamp { font-size: var(--text-caption); color: var(--db-soft); font-variant-numeric: tabular-nums; }
+.msg .body {
+  font-size: var(--text-chat-body); line-height: var(--line-body);
   white-space: pre-wrap; overflow-wrap: anywhere;
-  max-width: 78ch;
-  padding: var(--bubble-pad-v) var(--bubble-pad-h); border-radius: var(--radius-bubble);
-  background: var(--db-surface);
-  border: 1px solid var(--db-dusk);
+  color: var(--db-cream);
 }
 .msg.user { align-items: flex-end; }
+.msg.user .msg-head { justify-content: flex-end; }
+.msg .bubble {
+  font-size: var(--text-chat-body); line-height: var(--line-body);
+  white-space: pre-wrap; overflow-wrap: anywhere;
+  max-width: 78ch;
+  padding: var(--bubble-pad-v) var(--bubble-pad-h);
+  border-radius: var(--radius-bubble);
+  background: var(--db-sky);
+  border: 1px solid var(--db-dusk);
+}
 .msg.user .bubble { background: var(--db-wash-selected); border-color: var(--db-wash-line); }
 .msg .chips { display: flex; gap: 6px; flex-wrap: wrap; }
 
-.stream .bubble::after { content: "▍"; color: var(--db-ember); animation: blink 1.1s steps(2, start) infinite; }
-.stream .bubble:not(:empty)::after { margin-left: 2px; }
+/* A long body is drawn as the Mac's clamp: the first fifty lines (or the first 4 000 characters)
+   in plain text, and the rest behind "Show full message · N more lines". A `<details>` is the
+   whole mechanism — no script, so it still opens when the page's script is refused. */
+.msg .preview { margin: 0; }
+.long { max-width: 100%; }
+.long > summary {
+  list-style: none; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 6px;
+  font-size: var(--text-roster-meta); font-weight: 600; color: var(--db-sand);
+}
+.long > summary::-webkit-details-marker { display: none; }
+.long > summary::before {
+  content: "▾"; font-size: var(--text-caption); color: var(--db-sand-lo);
+}
+.long[open] > summary::before { content: "▴"; }
+.long > summary .less { display: none; }
+.long[open] > summary .show { display: none; }
+.long[open] > summary .less { display: inline; }
+.long > summary:hover, .long > summary:hover::before { color: var(--db-sand-hi); }
+/* The preview steps aside for the full body: :has() is a tint where the browser lacks it, and then
+   the reader sees the preview above the opened body rather than a gap. */
+.msg:has(> .long[open]) > .preview { display: none; }
+.long .full { margin-top: 8px; }
+
+/* The verbs under a message: quiet until the row is read, then the full colour. On a touch screen
+   there is no hover, so they are drawn (dim) rather than hidden — a row of actions nobody can
+   reveal is not an action row. */
+.actions { display: flex; gap: 2px; align-items: center; }
+.action {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 3px 6px; border: 0; border-radius: var(--radius-small);
+  background: none; color: var(--db-quiet);
+  font: inherit; font-size: var(--text-roster-meta); font-weight: 500; cursor: pointer;
+  transition: color var(--motion) var(--ease), background var(--motion) var(--ease);
+}
+.action svg { width: 14px; height: 14px; display: block; }
+.action:hover { color: var(--db-cream); background: var(--db-wash-hover); }
+.action[data-done="1"] { color: var(--db-sand); }
+.msg.user .actions { justify-content: flex-end; }
+
+.stream .body::after { content: "▍"; color: var(--db-ember); animation: blink 1.1s steps(2, start) infinite; }
+.stream .body:not(:empty)::after { margin-left: 2px; }
 @keyframes blink { to { visibility: hidden; } }
 
 /* A turn that failed is not something the bot said. It is a rule down the page, a label, and the
    reason folded away until somebody wants it. */
 .failure {
-  margin: 0 0 14px;
+  margin: 0;
   padding: 9px 12px 9px 14px;
   border-left: 3px solid var(--db-ember-deep);
   background: var(--db-ember-wash);
@@ -372,92 +427,110 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
 
 .older { display: flex; justify-content: center; padding: 0 0 14px; }
 
-/* ---- composer (Phase 3 rebuilds this row; the tokens are already shared) ---- */
+/* ---- composer -------------------------------------------------------------
+   The Mac's composer, measured: one card (26 pt radius, the raised surface) holding one row on one
+   baseline — attach, the model pill, the field, the gauge and the send arrow — at
+   Geometry.composerHeight, with a 32 pt control circle and the field's own 6 pt line inset. The
+   field grows by whole lines to composerTextMaxHeight and then scrolls inside itself. */
 
 .composer {
-  border-top: 1px solid var(--db-dusk);
+  flex: none;
   background: var(--db-night);
   padding: 10px var(--composer-inset) 14px;
-  flex: none;
 }
-.composer form { display: block; max-width: var(--measure); margin: 0 auto; }
-.composer-row { display: flex; align-items: flex-end; gap: 8px; }
-
-/* The session line: the model this bot answers with, and what the conversation has spent. It sits
-   above the field, at the composer's own width, and is deliberately quiet — chrome, not a control
-   the reader has to notice. Both halves keep their space, so a long model name truncates and the
-   count does not move: the same rule as the native apps' row. */
-.session-line {
-  display: flex; align-items: center; gap: 10px;
-  max-width: var(--measure); margin: 0 auto 8px;
-  font-size: var(--text-roster-meta); color: var(--db-quiet);
+.composer-form { position: relative; max-width: var(--measure); margin: 0 auto; }
+.composer-row {
+  position: relative;
+  display: flex; align-items: flex-end; gap: 8px;
+  min-height: var(--composer-h);
+  padding: 6px 8px 8px;
+  background: var(--db-surface);
+  border: 1px solid var(--db-dusk);
+  border-radius: var(--radius-composer);
+  transition: border-color var(--motion) var(--ease);
 }
-.session-line .model-form { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 0 1 auto; }
-/* The pill names the model. It was an uppercase caption reading "MODEL" — a label where the answer
-   belongs — so it is drawn as the choice itself: the app's own model pill, with the select sitting
-   invisibly over it as the control. */
-.session-line .model-label {
-  color: var(--db-sand); font-size: var(--text-caption); font-weight: 600;
-  padding: 3px 9px; border: 1px solid var(--db-line); border-radius: var(--radius-pill);
-  background: var(--db-surface-raised); max-width: 22ch; overflow: hidden;
-  text-overflow: ellipsis; white-space: nowrap;
-}
-.session-line .model-form { position: relative; }
-.session-line .model-form #model-select { max-width: 22ch; }
-.session-line .model-form button[type="submit"] { font-size: var(--text-caption); }
-.session-line select {
-  max-width: 46vw; min-width: 0;
-  background: var(--db-surface); color: var(--db-cream);
-  border: 1px solid var(--db-dusk); border-radius: 999px;
-  padding: 4px 10px; font: inherit; font-size: var(--text-roster-meta);
-}
-.session-line select:disabled { opacity: 0.55; }
-.session-line button[type="submit"] {
-  background: transparent; color: var(--db-quiet);
-  border: 1px solid var(--db-dusk); border-radius: 999px;
-  padding: 4px 10px; font: inherit; font-size: var(--text-roster-meta); cursor: pointer;
-}
-.session-line button[type="submit"]:hover { color: var(--db-cream); border-color: var(--db-sand); }
-.session-line .model-source { font-size: var(--text-caption); color: var(--db-quiet); opacity: 0.75; }
-.session-line .tokens {
-  margin-left: auto; white-space: nowrap;
-  font-variant-numeric: tabular-nums;  /* the counter never shifts when a digit changes */
-  /* `used/window`, right-aligned in a box wide enough for the widest plausible pair: `0/1M` and
-     `999k/1M` occupy the same space, so a number landing moves no layout. The pair is the whole
-     counter: there is no `+N` turn tail on the row. */
-  display: inline-block; min-width: 6.5ch; text-align: right;
-  color: var(--db-quiet);
-}
+.composer-row:focus-within { border-color: var(--db-wash-line); }
 
 .composer-row textarea {
   flex: 1 1 auto; min-width: 0;
-  height: var(--field-h); min-height: var(--field-h); max-height: 40vh;
+  height: calc(var(--line-body) + 12px);
+  min-height: calc(var(--line-body) + 12px);
+  max-height: var(--composer-text-max);
   resize: none; overflow-y: hidden;
-  background: var(--db-surface); color: var(--db-cream);
-  border: 1px solid var(--db-dusk); border-radius: var(--radius-card);
-  /* 10 + 22 + 10 + 2 border = 44: one line of text sits centred in the control, placeholder
-     included, and the box grows by whole lines from there. */
-  padding: 10px 13px; line-height: var(--line-body);
-  font: inherit;
+  background: transparent; color: var(--db-cream);
+  border: 0; border-radius: var(--radius-control);
+  /* 6 + 22 + 6 = the Mac's one-line box, and it grows by whole lines from there. */
+  padding: 6px 4px; line-height: var(--line-body);
+  font: inherit; font-size: var(--text-chat-body);
 }
 .composer-row textarea::placeholder { color: var(--db-quiet); }
-.composer-row textarea:focus, input:focus { outline: 2px solid var(--db-focus); outline-offset: 1px; }
+.composer-row textarea:focus, input:focus { outline: none; }
 
-/* Attachments belong to the composer, not the header: a quiet square control on the same row. */
+/* Attachments belong to the composer, not the header: the Mac's ringed circle, on the row. */
 .attach {
-  flex: none;
+  flex: none; align-self: flex-end;
   display: inline-flex; align-items: center; justify-content: center;
-  width: var(--field-h); height: var(--field-h);
-  border: 1px solid var(--db-dusk); border-radius: var(--radius-card);
-  color: var(--db-quiet);
-  font-size: var(--glyph); line-height: 1;
-  transition: color var(--motion) var(--ease), border-color var(--motion) var(--ease);
+  width: var(--composer-button); height: var(--composer-button);
+  border: 1px solid var(--db-dusk); border-radius: 50%;
+  background: var(--db-sky);
+  color: var(--db-soft);
+  transition: color var(--motion) var(--ease), border-color var(--motion) var(--ease),
+              background var(--motion) var(--ease);
 }
-.attach:hover { color: var(--db-sand); border-color: var(--db-sand); }
-.attach .clip { width: var(--glyph); height: var(--glyph); display: block; pointer-events: none; }
+.attach:hover { color: var(--db-cream); border-color: var(--db-sand-lo); background: var(--db-dusk); }
+.attach .glyph { width: 14px; height: 14px; display: block; pointer-events: none; }
 
-/* The one filled control in the product is a sand pill with night ink: sand is the body of the
-   mark, and a page whose buttons are its own skin reads as Dunebot rather than as a terminal. */
+/* The model, as the Mac's pill: a chip glyph, the current model's name, a chevron. It is the
+   visible choice; the `<select>` behind it is the control, because a browser cannot post a form
+   from a listbox without script and this page has none of its own. */
+.model-pill { position: relative; flex: 0 1 auto; min-width: 0; align-self: flex-end; }
+.model-pill > summary {
+  list-style: none; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 5px;
+  height: var(--composer-button); padding: 0 12px;
+  border-radius: 999px;
+  background: var(--db-sky); color: var(--db-cream);
+  font-size: var(--text-md); font-weight: 600;
+  max-width: 26ch;
+  transition: background var(--motion) var(--ease);
+}
+.model-pill > summary::-webkit-details-marker { display: none; }
+.model-pill > summary:hover, .model-pill[open] > summary { background: var(--db-dusk); }
+.model-pill .model-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-glyph {
+  flex: none; width: 16px; height: 16px; border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--db-wash-selected); color: var(--db-sand);
+}
+.model-glyph svg { width: 9px; height: 9px; display: block; }
+.model-pill .chevron { flex: none; width: 7px; height: 7px; color: var(--db-quiet); display: block; }
+.model-menu {
+  position: absolute; left: 0; bottom: calc(100% + 8px); z-index: 30;
+  display: flex; flex-direction: column; gap: 8px;
+  width: min(320px, 72vw); padding: 10px;
+  background: var(--db-sky); border: 1px solid var(--db-dusk);
+  border-radius: var(--radius-picker);
+}
+.model-menu select {
+  width: 100%;
+  background: var(--db-well); color: var(--db-cream);
+  border: 1px solid var(--db-dusk); border-radius: var(--radius-control);
+  padding: 8px 10px; font: inherit; font-size: var(--text-md);
+}
+.model-menu select:disabled { opacity: 0.55; }
+.model-menu button { width: 100%; }
+.model-source { font-size: var(--text-caption); color: var(--db-quiet); }
+
+/* The gauge: `used/window`, inside the card at its right edge, tabular digits in a box wide
+   enough for the widest plausible pair — a landing number changes the digits, not the row. */
+.composer-row .tokens {
+  flex: none; align-self: center;
+  min-width: 6.5ch; text-align: right; white-space: nowrap;
+  font-size: var(--text-caption); color: var(--db-quiet);
+  font-variant-numeric: tabular-nums;
+}
+
+/* One filled control in the product: the sand pill with night ink. Send is the Mac's circle. */
 button, .button {
   background: var(--db-sand); color: var(--db-night);
   border: 0; border-radius: var(--radius-control); padding: 11px 16px;
@@ -467,18 +540,24 @@ button, .button {
 button:hover, .button:hover { background: var(--db-sand-hi); color: var(--db-night); }
 button:active { transform: translateY(1px); }
 button[disabled] { background: var(--db-dusk); color: var(--db-mute); cursor: not-allowed; }
-button.ghost { background: transparent; color: var(--db-sand); border: 1px solid var(--db-dusk); }
-button.ghost:hover { border-color: var(--db-sand); background: transparent; }
+button.ghost, .button.ghost, summary.button {
+  background: transparent; color: var(--db-sand); border: 1px solid var(--db-dusk);
+}
+button.ghost:hover, .button.ghost:hover, summary.button:hover {
+  border-color: var(--db-sand); background: transparent; color: var(--db-sand-hi);
+}
 button.danger { background: transparent; color: var(--db-blocked); border: 1px solid var(--db-blocked); }
 button.danger:hover { background: var(--db-blocked-wash); }
 
-/* Send is the height of the row, so the single-line composer is one clean line. */
-.composer-row button[type="submit"] {
-  flex: none;
-  height: var(--field-h); padding: 0 20px;
+.composer-row .send {
+  flex: none; align-self: flex-end;
   display: inline-flex; align-items: center; justify-content: center;
-  border-radius: var(--radius-card);
+  width: var(--composer-button); height: var(--composer-button); padding: 0;
+  border-radius: 50%;
+  background: var(--db-sand); color: var(--db-night);
 }
+.composer-row .send svg { width: 16px; height: 16px; display: block; }
+.composer-row .send[disabled] { background: var(--db-dusk); color: var(--db-mute); }
 
 /* The shelf, when a bot has one, unfolds under the row rather than in front of it. */
 .shelf { margin: 8px 0 0; }
@@ -528,6 +607,49 @@ table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid var(--db-dusk); vertical-align: top; }
 th { color: var(--db-quiet); font-weight: 500; font-size: var(--text-roster-meta); text-transform: uppercase; letter-spacing: 0.06em; }
 td.meta { color: var(--db-quiet); }
+
+/* ---- settings ------------------------------------------------------------- */
+
+/* The Mac's Settings window is a list of panes; the web page is the same list, as a reading column
+   of cards. A row is a label, one sentence, and the control that does it — or, where the host has
+   no browser path for it, a disabled control whose title says why. Never a dead link. */
+.settings { display: flex; flex-direction: column; gap: 18px; }
+.settings-group { display: flex; flex-direction: column; gap: 8px; }
+.settings-group > h2 {
+  margin: 0; padding: 0 2px;
+  font-size: var(--text-caption); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase;
+  color: var(--db-quiet);
+}
+.settings-card {
+  background: var(--db-surface);
+  border: 1px solid var(--db-dusk);
+  border-radius: var(--radius-card);
+  padding: 4px 16px;
+}
+.settings-row {
+  display: flex; align-items: center; gap: 16px;
+  padding: 12px 0;
+  border-top: 1px solid var(--db-dusk);
+}
+.settings-row:first-of-type { border-top: 0; }
+.settings-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.settings-label { font-size: var(--text-lg); font-weight: 500; color: var(--db-cream); }
+.settings-note { font-size: var(--text-roster-meta); color: var(--db-quiet); }
+.settings-control { flex: none; }
+.settings-control summary { list-style: none; cursor: pointer; }
+.settings-control summary::-webkit-details-marker { display: none; }
+.settings-control details form { margin-top: 10px; }
+.settings-control details .settings-note { display: block; max-width: 46ch; margin-top: 8px; }
+.settings-control .button.small, .settings-control a.small {
+  display: inline-block; padding: 6px 12px; font-size: var(--text-md); font-weight: 600;
+}
+.settings-disabled {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 6px 10px;
+  border: 1px dashed var(--db-dusk); border-radius: var(--radius-control);
+  color: var(--db-mute); font-size: var(--text-roster-meta);
+  cursor: not-allowed;
+}
 
 /* ---- login ---------------------------------------------------------------- */
 
@@ -778,6 +900,7 @@ td.meta { color: var(--db-quiet); }
 /* words and acts */
 .blk-callout { border-radius: var(--radius-control); padding: 9px 11px; border-left: 3px solid var(--db-sand-deep); background: var(--db-wash-hover); }
 .blk-callout.warn { border-left-color: var(--db-blocked); background: var(--db-blocked-wash); }
+.blk-callout.info { border-left-color: var(--db-sand-lo); background: var(--db-wash-hover); }
 .blk-callout.tip { border-left-color: var(--db-sand); background: var(--db-wash-hover); }
 .blk-callout p { margin: 3px 0 0; }
 .blk-actions { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -807,3 +930,11 @@ td.meta { color: var(--db-quiet); }
 .blk-badge.warn { background: var(--db-blocked-wash); color: var(--db-cream); }
 .blk-link-line { margin: 0; }
 .blk-source { margin: 0; font-size: var(--text-caption); color: var(--db-quiet); }
+
+/* The clipboard's scratch field. It exists for one frame — the platform's own copy command needs a
+   selection — and must never be seen, focused, or take a click. */
+.copy-buffer {
+  position: fixed; top: 0; left: 0;
+  width: 1px; height: 1px; padding: 0; border: 0;
+  opacity: 0; pointer-events: none;
+}

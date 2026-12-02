@@ -78,6 +78,64 @@ pub const JS: &str = r#""use strict";
     }));
   }
 
+  // A message's verbs, delegated because the transcript is replaced by a reload and appended to by
+  // the stream. Both are real here: copy puts the message's own words on the clipboard (the
+  // module's clipboard API where the page is a secure context, the platform's own command where not),
+  // and reply puts them back in the composer as a quote — the Mac's Reply, for a page whose
+  // composer is a plain textarea.
+  function legacyCopy(text) {
+    var area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.className = "copy-buffer";
+    document.body.appendChild(area);
+    area.select();
+    var copied = false;
+    try { copied = document.execCommand("copy"); } catch (error) { copied = false; }
+    document.body.removeChild(area);
+    return copied;
+  }
+
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text).then(function () { return true; })
+        .catch(function () { return legacyCopy(text); });
+    }
+    return Promise.resolve(legacyCopy(text));
+  }
+
+  document.addEventListener("click", function (event) {
+    var button = event.target && event.target.closest ? event.target.closest("[data-action]") : null;
+    if (!button) return;
+    var row = button.closest(".msg");
+    if (!row) return;
+    // The whole message, not the preview: Reply quotes what was said, and Copy copies it. The
+    // full body is in the DOM even while the clamp has it folded away.
+    var body = row.querySelector(".full") || row.querySelector(".body") || row.querySelector(".bubble");
+    var words = body ? body.textContent : "";
+    if (button.getAttribute("data-action") === "copy") {
+      copyText(words).then(function (copied) {
+        if (!copied) return;
+        var label = button.querySelector("span");
+        var was = label ? label.textContent : "";
+        button.setAttribute("data-done", "1");
+        if (label) label.textContent = "Copied";
+        window.setTimeout(function () {
+          button.removeAttribute("data-done");
+          if (label) label.textContent = was;
+        }, 1400);
+      });
+    } else if (button.getAttribute("data-action") === "reply") {
+      var field = document.querySelector('#composer textarea');
+      if (!field || field.disabled) return;
+      var quote = words.split("\n").map(function (line) { return "> " + line; }).join("\n");
+      field.value = quote + "\n\n";
+      field.focus();
+      if (field.setSelectionRange) field.setSelectionRange(field.value.length, field.value.length);
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+  });
+
   var thread = document.getElementById("thread");
 
   function el(tag, cls) {
@@ -212,19 +270,26 @@ pub const JS: &str = r#""use strict";
     if (composer) {
       var box = composer.querySelector("textarea");
       if (box) {
+        // The Mac's ceiling, `Geometry.composerTextMaxHeight`, read from the stylesheet so the two
+        // clients cannot disagree: past it the field scrolls inside itself rather than eating the
+        // conversation.
+        var capped = parseFloat(getComputedStyle(document.documentElement)
+          .getPropertyValue("--composer-text-max")) || 100;
         var grow = function () {
           box.style.height = "auto";
           // scrollHeight excludes the border, and the box is border-box: +2 keeps a grown box from
           // growing a scrollbar for its own border.
-          var wanted = Math.min(box.scrollHeight + 2, window.innerHeight * 0.4);
+          var wanted = Math.min(box.scrollHeight + 2, capped);
           box.style.height = wanted + "px";
-          box.style.overflowY = box.scrollHeight + 2 > window.innerHeight * 0.4 ? "auto" : "hidden";
+          box.style.overflowY = box.scrollHeight + 2 > capped ? "auto" : "hidden";
         };
         box.addEventListener("input", grow);
         box.addEventListener("keydown", function (event) {
+          // Enter sends, Shift+Enter is the browser's own newline, and an IME's composition Enter is
+          // the IME's. An empty field sends nothing, the way the Mac's arrow is disabled then.
           if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
             event.preventDefault();
-            composer.requestSubmit();
+            if (box.value.trim()) composer.requestSubmit();
           }
         });
         grow();
@@ -299,6 +364,25 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The composer's keyboard contract, and its two message verbs: Enter sends, Shift+Enter is a
+    /// newline, and Copy/Reply are really run by the page — the guard `Tests/test_web_composer.py`
+    /// repeats from the outside, kept here so a change to the script fails at the source too.
+    #[test]
+    fn the_script_sends_on_enter_and_copies_and_quotes_a_message() {
+        assert!(JS.contains("event.key === \"Enter\" && !event.shiftKey && !event.isComposing"));
+        assert!(JS.contains("composer.requestSubmit()"), "Enter submits the composer form");
+        assert!(!JS.contains("event.key === \"Enter\" && event.shiftKey"),
+                "Shift+Enter must stay the browser's own newline");
+        assert!(JS.contains("if (box.value.trim()) composer.requestSubmit()"),
+                "an empty field sends nothing");
+        assert!(JS.contains("navigator.clipboard.writeText"), "copy uses the clipboard API");
+        assert!(JS.contains("legacyCopy"), "…with the platform command where the page is not secure");
+        assert!(JS.contains("document.querySelector('#composer textarea')"),
+                "reply puts the quote in the composer");
+        assert!(JS.contains("shortCount(used) + \"/\" + shortCount(limit)"),
+                "the gauge stays used/window");
     }
 
     #[test]

@@ -96,11 +96,20 @@ class ThePickerIsOnAllThreeSurfaces(unittest.TestCase):
         self.assertIn("case .engine:", catalog)
 
     def test_the_web_page_has_the_same_picker(self) -> None:
-        form = between(WEB_MOD, "div class=\"session-line\"", "form method=\"post\" action={ \"/app/bots/\" (bot) \"/send\" }")
-        self.assertIn("action={ \"/app/bots/\" (bot) \"/model\" }", form)
-        self.assertIn("select id=\"model-select\" name=\"model\"", form)
+        # The picker is the composer's pill now: the pill names the model, its disclosure holds the
+        # select, and `Use` posts the same `/model` route the old session line did (Phase 3).
+        model_form = between(WEB_MOD, "form id=\"model-form\" method=\"post\"",
+                             "form id=\"composer\" method=\"post\"")
+        self.assertIn("action={ \"/app/bots/\" (bot) \"/model\" }", model_form)
+        # The select and Use live on the composer row (HTML forbids nesting forms) and are associated
+        # with the model form by `form=`, which posts it exactly as the old session line did.
+        form = between(WEB_MOD, "div class=\"composer-row\"", "@if !shelf.is_empty()")
+        self.assertIn("select id=\"model-select\" name=\"model\" form=\"model-form\"", form)
         self.assertIn("selected[selected.as_deref() == Some(id.as_str())]", form,
                       "the page shows which model is pinned, not just a menu")
+        self.assertIn("button type=\"submit\" form=\"model-form\"", form)
+        self.assertIn("span class=\"model-name\" { (selected_label) }", form,
+                      "the pill carries the current model")
         # A form post, not a script: the page's CSP allows no inline handler.
         self.assertNotIn("onchange", form)
         self.assertNotIn("onchange", WEB_JS)

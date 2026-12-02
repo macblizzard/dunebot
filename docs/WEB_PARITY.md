@@ -19,11 +19,12 @@ so one bot has one conversation. What follows describes what shipped.
 ## Why it looks different
 
 The web page is Rust-rendered HTML (`duned/src/web/mod.rs`), with `app.css` and the same tokens the
-apps draw with (Phase 1). The Mac app is SwiftUI sharing `Sources/DuneUI` components. Nothing forced
-the two to agree, and the shell did not: text-only sidebar rows with no avatars or previews, a
-`MODEL` row with a **Use** button instead of a model pill, an orange send button, no message action
-row, no long message collapse, and a different brand header. Phases 1–2 fixed the tokens and the
-shell; the composer and the transcript below are still the web app's own.
+apps draw with. The Mac app is SwiftUI sharing `Sources/DuneUI` components. Nothing forced the two
+to agree, and for a while they did not: text-only sidebar rows with no avatars or previews, a
+`MODEL` row with a **Use** button instead of a model pill, an orange send button, a bubble around
+every answer, no message action row, no long-message collapse, and a different brand header.
+Phases 1–2 fixed the tokens and the shell; Phases 3–4 (below) made the composer and the transcript
+the Mac's, and `/app/settings` now lists the apps' panes one for one.
 
 ## The plan
 
@@ -107,17 +108,71 @@ What shipped, and what a reader can check:
    `duned/src/web/tests.rs`; `Tests/test_web_shell.py` for the checklist of Mac elements, the
    one-grouping rule and the face palette/hash parity.
 
-### Phase 3 — the composer### Phase 3 — the composer
+### Phase 3 — the composer — **done**
 
-One row, one baseline, exactly like the Mac: attach, placeholder, voice, send; the model as a pill
-with its icon; the context counter inside the composer at the right (`263k/1M`, never a session
-total — the same rule the apps follow). The `MODEL` label and the **Use** button go away.
+What shipped, and what a reader can check:
 
-### Phase 4 — the conversation
+1. **One row, one card.** `composer_markup` (`duned/src/web/mod.rs`) draws attach, the model pill,
+   the field, the gauge and the send arrow inside one `.composer-row`, at `Geometry.composerHeight`
+   (52 px), with the Mac's 26 px `radiusComposer` and its 6/8/8 card padding. The field is set in
+   `chatBodyMacOS` on `chatLineMacOS` (15/22) and stops at `composerTextMaxHeight` (100 px), then
+   scrolls inside itself.
+2. **The model is the pill.** The pill carries the current model — `provider/model` from the
+   catalogue, the driver's name when the host pins nothing — with the chip glyph and a chevron. The
+   pill is the visible choice; the `<select>` inside its disclosure is the control, and `Use`
+   submits the unchanged `/app/bots/{bot}/model` post. Two plain forms share the row because HTML
+   forbids nesting them: the composer form owns the field and the arrow, the model form owns the
+   select and `Use`, and both post normally under the CSP (no inline script).
+3. **The counter is inside the composer, at the right.** `used/window` — the newest turn's
+   occupancy of the model's own window, `0/1M` before a turn, never the session total and never a
+   `+N` tail; the totals stay in the tooltip. The stream moves the numerator with the frame's own
+   numbers.
+4. **Enter sends, Shift+Enter breaks the line.** The page's one script (`assets.rs`) keeps the
+   contract, so a send clears the field and the row stays where it is while the transcript scrolls.
+5. **Acceptance.** `the_composer_row_is_attach_pill_field_gauge_and_send`,
+   `the_pill_carries_the_current_model_and_the_model_form_still_posts`,
+   `the_counter_inside_the_composer_is_used_of_window` in `duned/src/web/tests.rs`, and
+   `Tests/test_web_composer.py` for the row, the pill, the keyboard, the gauge and the card metrics.
 
-Assistant text full-width, the owner's messages right-aligned bubbles, the same timestamp row, the
-action row (react, speak, copy, reply), the "Show full message · N more lines" collapse for long
-replies, and blocks drawn by the same type table (`blocks.js` already exists).
+### Phase 4 — the conversation — **done**
+
+What shipped, and what a reader can check:
+
+1. **No assistant bubble.** The answer is the page's text on the reading column; only the owner's
+   message is a bubble, right-aligned, in `radiusBubble`. Both carry the same head line and the same
+   type ramp.
+2. **An action row that is real.** Every message carries Copy (clipboard API, with the platform's
+   own command as the fallback) and Reply (a quoted line back in the composer). React and Speak have
+   no counterpart in this page, so they are not drawn rather than drawn dead.
+3. **The long-message fold.** Past the Mac's own clamp — fifty lines, four thousand characters or
+   forty inline-code spans, `TranscriptClamp`'s numbers — the row draws its preview and
+   `Show full message · N more lines`, then `Show less`. It is a `<details>`, so it opens with the
+   page's script refused; the stored text is never truncated.
+4. **Tones are palette steps.** Every block tone (`blocks.js`) is a `var(--db-…)` from the palette:
+   the layer slabs, the callouts, the badges and the chips.
+5. **Acceptance.** `an_assistant_row_is_full_width_and_the_owner_speaks_in_a_bubble`,
+   `a_long_body_is_clamped_behind_the_macs_affordance` in `duned/src/web/tests.rs`;
+   `Tests/test_web_composer.py` for the action row, the fold's wording and the block tones.
+
+## Settings — the apps' panes, one for one — **done**
+
+`/app/settings` (`duned/src/web/setup.rs`) lists every pane the Mac's window has — Chat, Bots,
+Approvals, Providers, Integrations, Computer, Connection, Vault, Appearance, Notifications, Caching,
+Shortcuts, About — under the Mac's own groups, plus the bot-level settings the apps keep in the bot
+panel (bot defaults/persona/soul/memory, categories, routines, skills, MCP). A row either opens the
+page that performs it (`/app/bots`, `/app/providers`, `/app/cards`) or is drawn disabled with the
+reason in its title. `Tests/test_web_settings.py` reads the pane list out of
+`Apps/DuneMac/Views/MacSettingsView.swift`, so a new pane in the app fails the web test until it is
+named here.
+
+## Metrics, not just the palette
+
+The web page draws with the Mac's measurements, not only its colours: `Tools/release/web_tokens.py`
+now emits `radiusComposer`, `radiusPicker`, `composerHeight`, `composerButton`,
+`composerTextMaxHeight` and `chatBodyMacOS` alongside the shell's tokens, and `app.css` uses them
+for the composer card, the control circles, the field's ceiling and the transcript's type. Where a
+SwiftUI modifier cannot be copied — the glass, the hover lift, the press scale — the measured result
+(height, padding, radius, weight, colour role) is what is matched.
 
 ### Phase 5 — a guard that stays honest
 

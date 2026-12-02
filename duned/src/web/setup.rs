@@ -367,12 +367,48 @@ pub(super) async fn settings_page(State(web): State<Arc<Web>>, headers: HeaderMa
     settings_body(&web, &session, None).await
 }
 
+/// One settings row: what it is, what it does, and the one control that does it.
+fn settings_row(label: &str, note: &str, control: Markup) -> Markup {
+    html! {
+        div class="settings-row" {
+            div class="settings-text" {
+                span class="settings-label" { (label) }
+                span class="settings-note" { (note) }
+            }
+            div class="settings-control" { (control) }
+        }
+    }
+}
+
+/// A row whose feature has no browser path: drawn, named, and disabled with the reason in its
+/// title — never omitted, so the page cannot claim the app has fewer settings than it has.
+fn settings_disabled(label: &str, note: &str, reason: &str) -> Markup {
+    settings_row(
+        label,
+        note,
+        html! { span class="settings-disabled" title=(reason) aria-disabled="true" { "Not in the browser" } },
+    )
+}
+
+/// A row that opens another page which really performs the setting.
+fn settings_link(label: &str, note: &str, href: &str, verb: &str) -> Markup {
+    settings_row(
+        label,
+        note,
+        html! { a class="button ghost small" href=(href) { (verb) } },
+    )
+}
+
 async fn settings_body(web: &Web, session: &Session, notice: Option<(StatusCode, String)>) -> Response {
     let record = setup::load(&web.app.store);
     let running = web.tailnet.observed();
     let username = web.app.store.list_users().first().map(|u| u.username.clone());
     let status = notice.as_ref().map(|(status, _)| *status).unwrap_or(StatusCode::OK);
     let roster = super::roster::read(web).await;
+    let host_name = record
+        .as_ref()
+        .map(|r| r.host_name.clone())
+        .unwrap_or_else(setup::default_host_name);
     let body = Html(shell(
         web,
         session,
@@ -393,102 +429,240 @@ async fn settings_body(web: &Web, session: &Session, notice: Option<(StatusCode,
                         div class="notice bad" { (message) }
                     }
                 }
-                section class="card" {
-                    h2 { "This host" }
-                    p class="meta" {
-                        "Called "
-                        strong { (record.as_ref().map(|r| r.host_name.clone()).unwrap_or_else(setup::default_host_name)) }
-                        @if let Some(username) = &username {
-                            " · you sign in as " code { (username) }
+                div class="settings" {
+                    // ---- Conversations ------------------------------------------------
+                    section class="settings-group" aria-labelledby="settings-conversations" {
+                        h2 id="settings-conversations" { "Conversations" }
+                        div class="settings-card" {
+                            (settings_disabled(
+                                "Chat",
+                                "Enter sends, Shift+Enter breaks the line. The apps' further chat behaviour — \
+                                 dismissing the keyboard on send, voice, the composer hint — is stored per device.",
+                                "Chat behaviour is a device-local setting in the apps (AppStorage); the browser has no device profile to store it in.",
+                            ))
+                            (settings_link(
+                                "Bots",
+                                "Every bot on this host, with the face, name and last words the Mac's roster draws.",
+                                "/app/bots",
+                                "All bots",
+                            ))
+                            (settings_link(
+                                "Approvals",
+                                "Everything waiting on an answer — approvals, clarify, secret and sudo requests — as forms that answer the turn.",
+                                "/app/cards",
+                                "Requests",
+                            ))
                         }
                     }
-                    @if let Some(record) = &record {
-                        p class="meta" {
-                            "Set up " (stamp(record.completed_at)) " UTC."
-                        }
-                    } @else {
-                        div class="notice" {
-                            "No setup record on this host: it was set up from the command line \
-                             (" code { "duned user add" } "), so nothing recorded how it is reached. \
-                             Choose below and it will be recorded now."
+                    // ---- Bots ----------------------------------------------------------
+                    section class="settings-group" aria-labelledby="settings-bots" {
+                        h2 id="settings-bots" { "Bots" }
+                        div class="settings-card" {
+                            (settings_disabled(
+                                "Bot defaults — persona, soul, memory",
+                                "What a new bot starts from, the soul each bot carries, and its memory. The Mac edits these in the bot panel and its sheet.",
+                                "The bot panel is not in the web app yet: these write files under the bot's own directory, which the browser has no editor for.",
+                            ))
+                            (settings_disabled(
+                                "Categories",
+                                "The owner's groups. The roster here already reads them per request, so a move made in an app shows up on the next page load.",
+                                "The web app reads categories but has no editor for them; grouping is written by the apps.",
+                            ))
+                            (settings_disabled(
+                                "Routines",
+                                "Scheduled prompts for a bot, kept in the host's routine document.",
+                                "Routine editing is not in the web app yet; the host's routine routes have no browser form.",
+                            ))
+                            (settings_disabled(
+                                "Skills",
+                                "The skills a bot can load, from the engine's home.",
+                                "Skills are installed and enabled in the apps; the web app has no skill browser yet.",
+                            ))
+                            (settings_disabled(
+                                "MCP servers",
+                                "The MCP servers a bot's harness can call.",
+                                "MCP server setup is not in the web app yet; it lives in the bot's tool settings in the apps.",
+                            ))
                         }
                     }
-                    form method="post" action="/app/settings/name" autocomplete="off" {
-                        input type="hidden" name="_csrf" value=(session.csrf);
-                        label class="field" {
-                            span { "Display name" }
-                            input type="text" name="host_name" maxlength=(setup::MAX_HOST_NAME_CHARS)
-                                  required value=(record.as_ref().map(|r| r.host_name.clone()).unwrap_or_else(setup::default_host_name));
-                        }
-                        button type="submit" class="ghost" { "Save the name" }
-                    }
-                }
-                section class="card" {
-                    h2 { "Connection" }
-                    @if let Some(record) = &record {
-                        p class="meta" {
-                            "Recorded: " strong { (record.exposure.label()) }
-                            " · what this host is running now: " strong { (running.label()) }
-                        }
-                        @if record.exposure != running {
-                            div class="notice bad" {
-                                "The record and the running host disagree. "
-                                @if record.exposure == Exposure::Tailscale {
-                                    "Tailscale was chosen, but no sidecar is running here, so the \
-                                     host is on its plain port. Start the tailnet profile, then \
-                                     record it below — or record " strong { "This computer or my LAN" }
-                                    " to say plainly what is running."
-                                } @else {
-                                    "The LAN was chosen, but this host is behind the tailscale \
-                                     sidecar. Open the tailnet address, or record Tailscale below."
+                    // ---- Host ----------------------------------------------------------
+                    section class="settings-group" aria-labelledby="settings-host" {
+                        h2 id="settings-host" { "Host" }
+                        div class="settings-card" {
+                            (settings_link(
+                                "Providers",
+                                "Model providers and their keys, which the picker's catalogue is read from.",
+                                "/app/providers",
+                                "Providers",
+                            ))
+                            (settings_link(
+                                "Integrations",
+                                "The keys other services need — the same page as Providers, under its integration cards.",
+                                "/app/providers",
+                                "Integrations",
+                            ))
+                            (settings_disabled(
+                                "Computer",
+                                "The bot's own desktop: what it can see and drive on this machine.",
+                                "Computer control needs the native shell; the browser cannot open a bot's desktop.",
+                            ))
+                            (settings_disabled(
+                                "Vault",
+                                "The secrets a bot asks for from this host's vault.",
+                                "Vault setup is a native flow (1Password or the host's own vault); the browser has no vault client.",
+                            ))
+                            // Connection: the record, the running mode, and the one control that
+                            // may rewrite it. A `<details>` is the Change control — it opens
+                            // without a line of script, and the form inside it is the only thing
+                            // that writes.
+                            div class="settings-row" {
+                                div class="settings-text" {
+                                    span class="settings-label" { "Connection" }
+                                    span class="settings-note" {
+                                        @if let Some(record) = &record {
+                                            "Recorded: " strong { (record.exposure.label()) }
+                                            " · what this host is running now: " strong { (running.label()) }
+                                        } @else {
+                                            "This host is running on " strong { (running.label()) } "."
+                                        }
+                                    }
+                                    @if let Some(record) = &record {
+                                        @if record.exposure != running {
+                                            span class="settings-note" {
+                                                @if record.exposure == Exposure::Tailscale {
+                                                    "The record and the running host disagree: Tailscale was chosen \
+                                                     but no sidecar is running, so the host is on its plain port."
+                                                } @else {
+                                                    "The record and the running host disagree: the LAN was chosen \
+                                                     but this host is behind the tailscale sidecar."
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                div class="settings-control" {
+                                    details {
+                                        summary class="button ghost small" { "Change" }
+                                        p class="settings-note" {
+                                            "Requests arrive "
+                                            @if running == Exposure::Tailscale {
+                                                "through the tailscale sidecar: HTTPS, tailnet-only. The port is \
+                                                 not published on the host."
+                                            } @else {
+                                                "on the host's own port as plain HTTP. The password is the whole \
+                                                 perimeter."
+                                            }
+                                        }
+                                        p class="settings-note" {
+                                            "This page records what the host is running; it cannot switch it. To \
+                                             move to Tailscale, put a key in " code { "TS_AUTHKEY" } " and start \
+                                             the compose profile that runs the sidecar — then come back and record \
+                                             Tailscale, which will then match. To move back, stop that profile and \
+                                             publish the port again, and say so here."
+                                        }
+                                        form method="post" action="/app/settings/exposure" {
+                                            input type="hidden" name="_csrf" value=(session.csrf);
+                                            (choices(record.as_ref().map(|r| r.exposure).unwrap_or(running)))
+                                            button type="submit" { "Record this mode" }
+                                        }
+                                    }
+                                }
+                            }
+                            // The host's own name: the one setup recorded, editable here.
+                            div class="settings-row" {
+                                div class="settings-text" {
+                                    span class="settings-label" { "Host name" }
+                                    span class="settings-note" {
+                                        "Called " strong { (host_name.clone()) }
+                                        @if let Some(username) = &username {
+                                            " · you sign in as " code { (username) }
+                                        }
+                                        @if let Some(record) = &record {
+                                            " · set up " (stamp(record.completed_at)) " UTC."
+                                        }
+                                    }
+                                }
+                                div class="settings-control" {
+                                    details {
+                                        summary class="button ghost small" { "Rename" }
+                                        form method="post" action="/app/settings/name" autocomplete="off" {
+                                            input type="hidden" name="_csrf" value=(session.csrf);
+                                            label class="field" {
+                                                span { "Display name" }
+                                                input type="text" name="host_name" maxlength=(setup::MAX_HOST_NAME_CHARS)
+                                                      required value=(host_name.clone());
+                                            }
+                                            button type="submit" class="ghost" { "Save the name" }
+                                        }
+                                    }
                                 }
                             }
                         }
-                    } @else {
-                        p class="meta" {
-                            "This host is running on " strong { (running.label()) } "."
+                    }
+                    // ---- Account -------------------------------------------------------
+                    section class="settings-group" aria-labelledby="settings-account" {
+                        h2 id="settings-account" { "Account" }
+                        div class="settings-card" {
+                            (settings_disabled(
+                                "Appearance",
+                                "The themes and type size the apps wear. The web page carries the brand palette and the Mac's own type ramp.",
+                                "Themes are chosen per device in the apps; the web page draws one palette and has no theme picker yet.",
+                            ))
+                            (settings_disabled(
+                                "Notifications",
+                                "Push and sounds for this device.",
+                                "Notifications are delivered to the native apps' devices; a browser tab has no push registration on this host.",
+                            ))
+                            (settings_disabled(
+                                "Caching",
+                                "How much of a conversation is kept for the model's cache.",
+                                "Cache settings live in the bot's harness configuration, which the browser does not edit.",
+                            ))
+                            div class="settings-row" {
+                                div class="settings-text" {
+                                    span class="settings-label" { "Sign out" }
+                                    span class="settings-note" {
+                                        "Signed in as " code { (username.clone().unwrap_or_else(|| "—".to_string())) }
+                                        " on this browser's own session. Signing out ends it here; the account and \
+                                         every other device stay signed in."
+                                    }
+                                }
+                                div class="settings-control" {
+                                    form method="post" action="/app/logout" class="inline" {
+                                        input type="hidden" name="_csrf" value=(session.csrf);
+                                        button type="submit" class="ghost signout" { "Sign out of this browser" }
+                                    }
+                                }
+                            }
                         }
                     }
-                    p class="meta" {
-                        @if running == Exposure::Tailscale {
-                            "Requests arrive through the tailscale sidecar: HTTPS, tailnet-only. The \
-                             port is not published on the host."
-                        } @else {
-                            "Requests arrive on the host's own port as plain HTTP. The password is the \
-                             whole perimeter."
+                    // ---- This Mac ------------------------------------------------------
+                    section class="settings-group" aria-labelledby="settings-thismac" {
+                        h2 id="settings-thismac" { "This Mac" }
+                        div class="settings-card" {
+                            @if record.is_none() {
+                                div class="settings-row" {
+                                    div class="settings-text" {
+                                        span class="settings-label" { "No setup record yet" }
+                                        span class="settings-note" {
+                                            "No setup record on this host: it was set up from the command line \
+                                             (" code { "duned user add" } "), so nothing recorded how it is reached. \
+                                             Record it above and it will be written now."
+                                        }
+                                    }
+                                }
+                            }
+                            (settings_disabled(
+                                "Shortcuts",
+                                "The Mac's keyboard shortcuts and the phone's gestures.",
+                                "A browser owns its own keyboard; there is no host shortcut table to edit from here.",
+                            ))
+                            (settings_row(
+                                "About",
+                                concat!("Dunebot ", env!("CARGO_PKG_VERSION"), " · web app served by this host's duned."),
+                                html! { span class="meta" { (host_name.clone()) } },
+                            ))
                         }
-                    }
-                    // A `<details>` is the Change control: it opens without a line of script, and
-                    // the form inside it is the only thing that may rewrite the record.
-                    details {
-                        summary class="tab" { "Change" }
-                        p class="meta" {
-                            "This page records what the host is running; it cannot switch it. To \
-                             move to Tailscale, put a key in " code { "TS_AUTHKEY" } " and start the \
-                             compose profile that runs the sidecar — then come back and record \
-                             Tailscale, which will then match. To move back, stop that profile and \
-                             publish the port again, and say so here."
-                        }
-                        form method="post" action="/app/settings/exposure" {
-                            input type="hidden" name="_csrf" value=(session.csrf);
-                            (choices(record.as_ref().map(|r| r.exposure).unwrap_or(running)))
-                            button type="submit" { "Record this mode" }
-                        }
-                    }
-                }
-                // Signing out is not a destination. It lived in the rail's floor while the rail had
-                // a row of links; the floor is the Mac's three controls now, and this is where a
-                // session's own end belongs — beside the account that holds it.
-                section class="card" {
-                    h2 { "This browser" }
-                    p class="meta" {
-                        "Signed in as " code { (username.clone().unwrap_or_else(|| "—".to_string())) }
-                        " on this browser's own session. Signing out ends it here; the account and \
-                         every other device stay signed in."
-                    }
-                    form method="post" action="/app/logout" class="inline" {
-                        input type="hidden" name="_csrf" value=(session.csrf);
-                        button type="submit" class="ghost signout" { "Sign out of this browser" }
                     }
                 }
             }

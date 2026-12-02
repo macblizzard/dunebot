@@ -179,6 +179,7 @@ def tokens() -> list[Token]:
         swift("rosterName", "--text-roster-name", "a roster row's name"),
         swift("rosterMeta", "--text-roster-meta", "its preview and timestamp"),
         swift("chatHeaderTitle", "--text-header", "the chat header's one title line"),
+        swift("chatBodyMacOS", "--text-chat-body", "the transcript's and composer's body"),
         swift("chatLineMacOS", "--line-body", "the transcript's line height"),
 
         # ---- radius -------------------------------------------------------------------
@@ -186,6 +187,8 @@ def tokens() -> list[Token]:
         swift("radiusControl", "--radius-control", "a control"),
         swift("radiusSmall", "--radius-small", "a chip"),
         swift("radiusBubble", "--radius-bubble", "a message bubble"),
+        swift("radiusComposer", "--radius-composer", "the composer bar's own pill"),
+        swift("radiusPicker", "--radius-picker", "the model picker above the composer"),
 
         # ---- geometry -----------------------------------------------------------------
         swift("sidebarDefault", "--sidebar-w", "the bot panel's default width"),
@@ -204,6 +207,9 @@ def tokens() -> list[Token]:
         swift("bubblePaddingH", "--bubble-pad-h", "a bubble's own gutter"),
         swift("bubblePaddingV", "--bubble-pad-v", "and its own air"),
         swift("composerInset", "--composer-inset", "the composer's gutter"),
+        swift("composerHeight", "--composer-h", "the composer card's height"),
+        swift("composerButton", "--composer-button", "a composer control's circle"),
+        swift("composerTextMaxHeight", "--composer-text-max", "past this the field scrolls inside itself"),
         swift("conversationMeasure", "--measure", "the reading column"),
 
         # ---- motion -------------------------------------------------------------------
@@ -217,9 +223,7 @@ def tokens() -> list[Token]:
 #: Vars the web needs that no Swift token names yet, and the reason each is allowed to be a literal.
 #: An entry here is a debt with a payee: the sentence says what will retire it.
 LOCAL: dict[str, tuple[str, str]] = {
-    "--field-h": ("44px", "the composer row's height; Phase 3 moves it onto Geometry.composerHeight"),
     "--rail": ("var(--sidebar-w)", "the rail's column, kept as its own name for the media query"),
-    "--glyph": ("18px", "an inline icon's box; the app draws its glyphs at 16–18 pt"),
 }
 
 
