@@ -1,7 +1,7 @@
 #!/bin/sh
 # Dunebot host installer — one command, one container.
 #
-#   curl -fsSL https://macblizzard.github.io/dunebot-releases/install.sh | sh
+#   curl -fsSL https://dunebot.app/install | sh
 #
 # What it does, in order:
 #
@@ -151,5 +151,5 @@ printf '  tailnet, prints the name to use, and keeps the port closed to the rest
 printf '  Reverse proxy instead? Re-run with DUNE_BIND=127.0.0.1 so only the proxy can reach it.\n\n'
 printf '  Logs     docker logs -f %s\n' "$NAME"
 printf '  Stop     docker stop %s\n' "$NAME"
-printf '  Upgrade  curl -fsSL https://macblizzard.github.io/dunebot-releases/install.sh | sh\n'
+printf '  Upgrade  curl -fsSL https://dunebot.app/install | sh\n'
 printf '  Remove   ... | sh -s -- --uninstall      (add --purge to delete the bots with it)\n'
