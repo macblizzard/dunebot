@@ -163,9 +163,10 @@ class NoConversationRouteReachesForAnEngine(unittest.TestCase):
 
 class TheStoreCarriesTheConversation(unittest.TestCase):
     def test_the_schema_has_conversations_and_the_two_transcript_columns(self):
-        # The ladder moved to 4 when `turn_usage` landed (the composer's counter); the
-        # conversations tables it is guarding here are still v3's.
-        self.assertIn("pub(crate) const SCHEMA_VERSION: i32 = 4", STORE)
+        # The ladder moved to 5 when this host grew its own rooms (`rooms`, `room_events`); v4 added
+        # `turn_usage` and v3 the conversations tables this guards. The tables below are still v3's,
+        # and they must still be there under whichever version is current.
+        self.assertIn("pub(crate) const SCHEMA_VERSION: i32 = 5", STORE)
         self.assertIn("const SCHEMA_V3", STORE)
         schema = block(STORE, "const SCHEMA_V3", '";')
         for token in (

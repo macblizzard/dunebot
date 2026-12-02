@@ -444,14 +444,24 @@ class AnEngineHostedSubsystemIsNotCalledHost(unittest.TestCase):
 
     The escape is deliberately narrow and mechanical. `display.rs` left this list by growing
     `display_host.rs` — this process starts Xvfb and x11vnc itself on a host with no engine — and the
-    rows say `host` because that branch exists, not because the wording changed. Any module that
-    dials the engine without such a branch still turns its rows red.
+    rows say `host` because that branch exists, not because the wording changed. `rooms.rs` left it
+    the same way: `rooms_host.rs` stores the roster and the log in `bridge.db` and fans a send out to
+    the members' harnesses, chosen by `rooms_host::engine_host`. Any module that dials the engine
+    without such a branch still turns its rows red.
     """
 
     SUBSYSTEMS = (
         ("rooms.rs", "/v1/rooms", "group chat"),
         ("display.rs", "/v1/display/", "the bot's computer"),
     )
+
+    #: The branch each subsystem grew, named as the source spells it. Adding a module here is a
+    #: claim that it can serve its feature with no engine; the route's own test (`test_host_rooms.py`
+    #: for rooms) is what proves the branch runs before the dial.
+    HOST_BRANCHES = {
+        "rooms.rs": ("rooms_host::engine_host(", "rooms_host::"),
+        "display.rs": ("display_host::", "Backend::Host"),
+    }
 
     def test_an_engine_dialling_subsystem_is_never_marked_host(self) -> None:
         for module, prefix, feature in self.SUBSYSTEMS:
@@ -460,9 +470,10 @@ class AnEngineHostedSubsystemIsNotCalledHost(unittest.TestCase):
             if not dials:
                 continue  # the daemon grew its own store for it; the rows may be `host` now
             # A branch that serves the feature with no engine: for the display that is
-            # `display_host`, decided once at boot and dispatched on `st.display_backend`.
-            host_branch = module == "display.rs" and "display_host::" in source and "Backend::Host" in source
-            if host_branch:
+            # `display_host`, decided once at boot and dispatched on `st.display_backend`; for
+            # rooms it is `rooms_host`, chosen per request by the same predicate categories uses.
+            needles = self.HOST_BRANCHES.get(module)
+            if needles and all(needle in source for needle in needles):
                 continue
             offenders = [
                 row["feature"] for row in ROWS
