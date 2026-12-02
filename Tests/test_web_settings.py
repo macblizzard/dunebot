@@ -112,8 +112,28 @@ class EveryRowEitherWorksOrSaysWhy(unittest.TestCase):
         self.assertIn('fn settings_disabled(', PAGE)
         self.assertIn('class="settings-disabled" title=(reason) aria-disabled="true"', PAGE)
         drawn = PAGE.count("(settings_disabled(")
-        self.assertGreaterEqual(drawn, 8, "the unported panes are drawn, not omitted")
+        self.assertGreaterEqual(drawn, 4, "the unported panes are drawn, not omitted")
         self.assertEqual(drawn, len(re.findall(r"\(settings_disabled\(", PAGE)))
+
+    def test_the_five_bots_rows_are_pages_not_badges(self) -> None:
+        """The five rows that carried "Not in the browser" are links to the pages that do the work:
+        defaults, categories and routines here, skills and MCP through the first bot."""
+        for row, href in (
+            ("Bot defaults — persona, soul, memory", '"/app/defaults"'),
+            ("Categories", '"/app/categories"'),
+            ("Routines", '"/app/routines"'),
+        ):
+            self.assertIn(f'settings_link(\n                                "{row}",', PAGE,
+                          f"the `{row}` row is still a dead badge")
+            self.assertIn(href, PAGE, f"the `{row}` row links nowhere")
+        self.assertIn("fn bot_level_rows(", PAGE, "the two bot-scoped rows have no helper")
+        for page in ("skills", "mcp"):
+            self.assertIn(f'"{page}",', PAGE, f"the bot-level row for {page} is missing")
+        # …and none of the five is drawn disabled any more.
+        for label in ("Bot defaults — persona, soul, memory", "Categories", "Routines",
+                      "Skills", "MCP servers"):
+            self.assertNotIn(f'settings_disabled(\n                                "{label}"', PAGE,
+                             f"`{label}` is still drawn as a badge")
 
     def test_the_row_helpers_are_the_only_way_a_row_is_drawn(self) -> None:
         self.assertIn("fn settings_row(", PAGE)

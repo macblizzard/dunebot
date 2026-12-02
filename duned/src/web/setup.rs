@@ -517,6 +517,44 @@ fn bot_pages_rows(first_bot: Option<&str>) -> Markup {
     }
 }
 
+/// The two bot-level settings whose page belongs to a bot: its skills and its MCP servers.
+///
+/// Same rule as [`bot_pages_rows`]: the row opens the first bot by id and says so, because this is
+/// the host's page and the page it opens is one bot's. With no bot on the host each row says why
+/// instead of linking to a 404.
+fn bot_level_rows(first_bot: Option<&str>) -> Markup {
+    let named = match first_bot {
+        Some(bot) => format!(
+            " This row opens `{bot}`, the first bot on this host: the page it opens is one bot's, \
+             and a bot's own panel opens its own."
+        ),
+        None => String::new(),
+    };
+    html! {
+        (bot_page_row(
+            "Skills",
+            &format!(
+                "The skills this bot can load, from the folder its harness reads: what is installed, \
+                 a bundled skill you can add, and the ones you added — removable.{named}"
+            ),
+            first_bot,
+            "skills",
+            "Open",
+        ))
+        (bot_page_row(
+            "MCP servers",
+            &format!(
+                "The MCP servers this bot's sessions are given: add a stdio command or an http \
+                 address, switch one off, or remove it. A credential is written once and never \
+                 shown again.{named}"
+            ),
+            first_bot,
+            "mcp",
+            "Open",
+        ))
+    }
+}
+
 /// One bot-scoped row: a link to `…/{page}` when there is a bot, and a disabled row that says why
 /// when there is not. Never a link to a page that cannot exist.
 fn bot_page_row(label: &str, note: &str, bot: Option<&str>, page: &str, verb: &str) -> Markup {
@@ -608,31 +646,30 @@ async fn settings_body(web: &Web, session: &Session, notice: Option<(StatusCode,
                     section class="settings-group" aria-labelledby="settings-bots" {
                         h2 id="settings-bots" { "Bots" }
                         div class="settings-card" {
-                            (settings_disabled(
+                            // The bot-level settings the apps keep in their bot panel, each with a
+                            // page of its own in the browser now. The three host-level ones link
+                            // straight to the page that performs the setting; the two bot-scoped
+                            // ones open the first bot and say which, exactly as Computer and
+                            // Library do below.
+                            (settings_link(
                                 "Bot defaults — persona, soul, memory",
-                                "What a new bot starts from, the soul each bot carries, and its memory. The Mac edits these in the bot panel and its sheet.",
-                                "Per bot now: a bot's pill opens its panel, which edits the persona, the soul and the memory. A host-wide default for new bots is still the apps'.",
+                                "What a new bot starts from: the default soul the host seeds a new bot with. Persona and memory are per bot, and the page says where each is edited.",
+                                "/app/defaults",
+                                "Open",
                             ))
-                            (settings_disabled(
+                            (settings_link(
                                 "Categories",
-                                "The owner's groups. The roster here already reads them per request, so a move made in an app shows up on the next page load.",
-                                "The web app reads categories but does not create or rename them; a bot's own group is moved in its panel, new groups are made in the apps.",
+                                "The owner's groups, created, renamed and rearranged here. The roster already reads them per request, so a move shows up on the next page load.",
+                                "/app/categories",
+                                "Open",
                             ))
-                            (settings_disabled(
+                            (settings_link(
                                 "Routines",
-                                "Scheduled prompts for a bot, kept in the host's routine document.",
-                                "A bot's panel lists its routines; editing a schedule is still the apps' sheet.",
+                                "Scheduled prompts for a bot, kept in the host's routine document: add one, edit its schedule or prompt, pause it, delete it.",
+                                "/app/routines",
+                                "Open",
                             ))
-                            (settings_disabled(
-                                "Skills",
-                                "The skills a bot can load, from the engine's home.",
-                                "A bot's panel switches its skills on and off; installing or writing one is still the apps'.",
-                            ))
-                            (settings_disabled(
-                                "MCP servers",
-                                "The MCP servers a bot's harness can call.",
-                                "A bot's panel switches its MCP servers and removes one; adding a server's definition is still the apps' tool settings.",
-                            ))
+                            (bot_level_rows(first_bot.as_deref()))
                         }
                     }
                     // ---- Host ----------------------------------------------------------

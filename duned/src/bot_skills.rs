@@ -409,6 +409,100 @@ pub async fn create(
     ))
 }
 
+/// Install one of the host's **bundled** skills into this bot's own folder.
+///
+/// The bytes are `skills::render`'s and the write is `skills::write_skill`'s — the same two calls the
+/// boot-time install makes, for one name — so a skill installed from a page is byte-for-byte the one
+/// the next restart would have written, and the `managed_by:` marker keeps a hand-written skill of
+/// the same name untouched (`Foreign`).
+///
+/// The answer is the row [`list`] draws, so a page can show what it just installed without a second
+/// read. Every refusal is one sentence: a name this host does not bundle, a skill its `platforms:`
+/// list excludes, a template that needs the local-computer CLI on a host that has none, or a write
+/// that failed.
+pub fn install_bundled(home: &FsPath, bot: &str, name: &str) -> Result<Value, String> {
+    let Some(skill) = crate::skills::BUNDLED_SKILLS.iter().find(|skill| skill.name == name) else {
+        return Err(format!("`{name}` is not one of the skills this host bundles"));
+    };
+    if !crate::skills::applies_on(skill.template, crate::skills::host_os()) {
+        return Err(format!(
+            "`{name}` does not apply to {} — its own `platforms:` list excludes it",
+            crate::skills::host_os()
+        ));
+    }
+    // The CLI path the boot install baked in, when the scripts made it to disk. A skill that only
+    // names siblings of it is written either way (`needs_cli` is false for those).
+    let cli = home.join("bin").join(crate::skills::CLI_SCRIPT);
+    let cli = cli.is_file().then_some(cli);
+    if cli.is_none() && crate::skills::needs_cli(skill) {
+        return Err(format!(
+            "`{name}` runs this host's local-computer script, which is not on disk — \
+             `skills::install_scripts` writes it at boot"
+        ));
+    }
+    let root = crate::skills::harness_skills_root(home, bot);
+    let body = crate::skills::render(
+        skill,
+        cli.as_deref(),
+        &crate::skills::Endpoints::from_process_env(home),
+    );
+    match crate::skills::write_skill(&root, skill.name, &body) {
+        crate::skills::Outcome::Written | crate::skills::Outcome::Current => {}
+        crate::skills::Outcome::Foreign => {
+            return Err(format!(
+                "a skill called `{name}` is already in this bot's folder and was not written by \
+                 this host; it is left exactly as it is"
+            ))
+        }
+        crate::skills::Outcome::PlatformSkipped => {
+            return Err(format!("`{name}` does not apply to this host"))
+        }
+        crate::skills::Outcome::NoCli => {
+            return Err(format!("`{name}` needs the local-computer script, which is not on this host"))
+        }
+        crate::skills::Outcome::Failed(reason) => {
+            return Err(format!("`{name}` could not be written: {reason}"))
+        }
+    }
+    let dir = root.join(name);
+    let after = on_disk(&dir).ok_or_else(|| {
+        format!("`{name}` was written but is not readable back as a skill")
+    })?;
+    Ok(row(&after))
+}
+
+/// Remove one skill from this bot's own folder — the directory and the file inside it.
+///
+/// **A bundled name is refused.** `skills::install` writes every bundled skill again at boot, so a
+/// delete here would look like it worked and be back after a restart; `set_enabled` (off) is the
+/// reversible switch for those, and the page says so instead of offering a button that undoes itself.
+///
+/// The directory is checked before it is removed: it must be the one `skills_dir` names, it must not
+/// be a symlink, and it must hold a marker file — the same three facts that made it a row in
+/// [`list`]. A path that is not a skill this route lists is never a path this route deletes.
+pub fn remove(home: &FsPath, bot: &str, name: &str) -> Result<(), String> {
+    if crate::skills::BUNDLED_SKILLS.iter().any(|skill| skill.name == name) {
+        return Err(format!(
+            "`{name}` is bundled with this host, which writes it again at every boot — it cannot be \
+             removed here. Switch it off instead, or leave it; the file is read-only on this page."
+        ));
+    }
+    if !valid_skill_name(name) {
+        return Err(name_refusal(name));
+    }
+    let dir = skills_dir(home, bot).join(name);
+    let meta = std::fs::symlink_metadata(&dir)
+        .map_err(|_| format!("there is no skill called `{name}` for {bot}"))?;
+    if meta.file_type().is_symlink() || !meta.is_dir() {
+        return Err(format!("`{name}` is not a skill directory in {bot}'s folder"));
+    }
+    if on_disk(&dir).is_none() {
+        return Err(format!("there is no skill called `{name}` for {bot}"));
+    }
+    std::fs::remove_dir_all(&dir)
+        .map_err(|e| format!("could not remove `{name}` from {bot}'s skills: {e}"))
+}
+
 /// The `SKILL.md` a create writes: frontmatter first, then a heading, then the owner's prose.
 ///
 /// `description:` is written only when there is one — an empty key would make `describe` return "" by
