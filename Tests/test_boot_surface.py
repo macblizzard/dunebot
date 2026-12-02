@@ -285,15 +285,24 @@ class TheLaunchArtCarriesNoOtherBackground(unittest.TestCase):
         self.assertTrue(glow, "the splash no longer carries its horizon glow")
 
 
-class TheWebFirstPaintIsTheBootSurface(unittest.TestCase):
-    """The web app's first paint is night, and its mark sits on it without a second navy."""
+class TheWebMarkKeepsTheBootField(unittest.TestCase):
+    """The web page's chrome is a theme palette; the mark it draws keeps the brand's field.
 
-    def test_the_body_background_is_the_token(self) -> None:
+    This class used to assert that the whole page painted `night`. It does not any more, and that is
+    the change `docs/WEB_PARITY.md` records under *The eight themes*: the page is the app's chrome, so
+    it wears the theme the app wears (`duned/assets/web/app.css`, one block per palette, checked by
+    `Tests/test_web_themes.py`), while `night` stays where the artwork bakes it — in the mark itself,
+    which is what this file's own field assertion is about. Midnight, the default, paints the same
+    `#0A0A0A` the Mac's canvas does.
+    """
+
+    def test_the_page_wears_a_theme_not_a_brand_colour(self) -> None:
         css = read(WEB_CSS)
-        self.assertEqual(hex_of(css, r"--db-night:\s*#([0-9A-Fa-f]{6})"), TOKEN_HEX.lstrip("#"))
         body = css.split("\nbody {", 1)[1].split("}", 1)[0]
-        self.assertIn("background: var(--db-night);", body,
-                      "the web app's first paint is the boot surface")
+        self.assertIn("background: var(--db-canvas);", body,
+                      "the web page's field is a theme's canvas, as the apps' conversation pane is")
+        self.assertNotIn(TOKEN_HEX, css,
+                         "`night` is the artwork's field; the page's chrome is a palette's")
 
     def test_the_web_mark_bakes_the_token_or_nothing(self) -> None:
         # `mark.svg` is the web app's mark, favicon included; its field may be the boot surface's

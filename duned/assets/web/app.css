@@ -3,43 +3,22 @@
    apps' Inter resolves to when it is not installed, and mono to the platform's mono — a font file
    would be 100+ KB to add nothing a phone cannot already draw.
 
-   ONE SET OF TOKENS. The `:root` block below is printed by `Tools/release/web_tokens.py`, which
-   reads `docs/brand/tokens.css` and `docs/brand/icon.svg` for the palette and
-   `Sources/DuneUI/Tokens.swift` / `Components.swift` for every radius, type size and shell
-   dimension. It is pasted here rather than generated at build time so a change is visible in a
-   diff — and `Tests/test_web_tokens.py` fails when this copy and those sources disagree, so a
-   drifting palette is a red test rather than a screenshot review.
+   THE THEMES ARE THE APPS' THEMES. The blocks below — `:root` and one per palette — are printed by
+   `Tools/release/web_tokens.py`, which reads `Sources/DuneUI/Theme.swift` for the eight palettes
+   (Midnight first, because it is the apps' default) and `Sources/DuneUI/Tokens.swift` /
+   `Components.swift` for every radius, type size and shell dimension. It is pasted here rather than
+   generated at build time so a change is visible in a diff — and `Tests/test_web_tokens.py` fails
+   when this copy and those sources disagree, so a drifting palette is a red test rather than a
+   screenshot review.
+
+   A page with no `data-theme` attribute is Midnight: the `html` selector carries the default, so the
+   first paint is the house palette before a line of script runs. `duned` writes the reader's choice
+   (a cookie, the web's equivalent of the apps' `UserDefaults` key) onto `<html>` as `data-theme`.
 
    Do not add a colour, a radius or a size here. Add the token (`web_tokens.py`), run it, paste the
-   block, and let the guard agree. */
+   blocks, and let the guard agree. */
 
 :root {
-  --db-sky:                #101528;   /* brand icon.svg `sky` stop 0 · the raised surface */
-  --db-night:              #0B1020;   /* brand tokens.css --db-night · the page field and the boot surface */
-  --db-well:               #080B14;   /* brand icon.svg `sky` stop 2 · a well or inset field */
-  --db-dusk:               #1B2440;   /* brand tokens.css --db-dusk · hairlines and rails */
-  --db-surface:            #0E1426;   /* brand tokens.css --db-surface · cards and pills */
-  --db-sand-hi:            #F2D9AE;   /* brand icon.svg `sand` stop 0 · the windward highlight */
-  --db-sand:               #E3B77F;   /* brand tokens.css --db-sand · the body */
-  --db-sand-lo:            #C98B52;   /* brand icon.svg `sand` stop 2 · the shadow side */
-  --db-sand-light:         #F8E3C0;   /* brand tokens.css --db-sandLight · highlight on the slope */
-  --db-sand-deep:          #B87A44;   /* brand tokens.css --db-sandDeep · base and shadow */
-  --db-ember:              #E07A3F;   /* brand tokens.css --db-ember · the eyes, accents and the full stop */
-  --db-ember-hot:          #F0904A;   /* brand tokens.css --db-emberHot · the thinking state */
-  --db-ember-deep:         #C4551F;   /* brand tokens.css --db-emberDeep · ember's shadow */
-  --db-cream:              #F5EFE6;   /* brand tokens.css --db-cream · primary text */
-  --db-mute:               #8C7A63;   /* brand tokens.css --db-mute · the absence of state */
-  --db-blocked:            #C0392B;   /* brand tokens.css --db-blocked · errors, and only errors */
-  --db-sun:                #FFE3B8;   /* brand icon.svg `sun` stop 0 · the crest's light */
-  --db-sun-deep:           #F0B06A;   /* brand icon.svg `sun` stop 1 · the crest's body */
-  --db-quiet:              #C98B52;   /* the sand ramp's deep stop · 6.6:1 on night, 6.3:1 on the rail */
-  --db-soft:               rgba(245, 239, 230, 0.72);   /* cream 72 % · the scan-in-passing tier */
-  --db-wash-hover:         rgba(242, 217, 174, 0.06);   /* sand 6 % · a hovered row */
-  --db-wash-selected:      rgba(242, 217, 174, 0.14);   /* sand 14 % · the selected row */
-  --db-wash-line:          rgba(242, 217, 174, 0.3);   /* sand 30 % · the selected row's hairline */
-  --db-ember-wash:         rgba(224, 122, 63, 0.07);   /* ember 7 % · a failure or notice field */
-  --db-blocked-wash:       rgba(192, 57, 43, 0.1);   /* blocked 10 % · a refusal field */
-  --db-focus:              rgba(224, 122, 63, 0.55);   /* ember 55 % · the focus ring */
   --text-caption:          10px;   /* Components.swift TypeScale.caption · the group heading the Mac draws at 10 pt */
   --text-md:               13px;   /* Tokens.swift textMD · labels */
   --text-lg:               14px;   /* Tokens.swift textLG · body */
@@ -47,14 +26,11 @@
   --text-roster-name:      13px;   /* Tokens.swift rosterName · a roster row's name */
   --text-roster-meta:      12px;   /* Tokens.swift rosterMeta · its preview and timestamp */
   --text-header:           15px;   /* Tokens.swift chatHeaderTitle · the chat header's one title line */
-  --text-chat-body:        15px;   /* Tokens.swift chatBodyMacOS · the transcript's and composer's body */
   --line-body:             22px;   /* Tokens.swift chatLineMacOS · the transcript's line height */
   --radius-card:           16px;   /* Tokens.swift radiusCard · a card, a row */
   --radius-control:        10px;   /* Tokens.swift radiusControl · a control */
   --radius-small:          8px;   /* Tokens.swift radiusSmall · a chip */
   --radius-bubble:         20px;   /* Tokens.swift radiusBubble · a message bubble */
-  --radius-composer:       26px;   /* Tokens.swift radiusComposer · the composer bar's own pill */
-  --radius-picker:         14px;   /* Tokens.swift radiusPicker · the model picker above the composer */
   --sidebar-w:             316px;   /* Tokens.swift sidebarDefault · the bot panel's default width */
   --sidebar-max:           480px;   /* Tokens.swift sidebarMax · its widest, and a pill's ceiling */
   --sidebar-inset:         12px;   /* Tokens.swift sidebarInset · the panel's own inset */
@@ -71,13 +47,248 @@
   --bubble-pad-h:          18px;   /* Tokens.swift bubblePaddingH · a bubble's own gutter */
   --bubble-pad-v:          12px;   /* Tokens.swift bubblePaddingV · and its own air */
   --composer-inset:        24px;   /* Tokens.swift composerInset · the composer's gutter */
-  --composer-h:            52px;   /* Tokens.swift composerHeight · the composer card's height */
-  --composer-button:       32px;   /* Tokens.swift composerButton · a composer control's circle */
-  --composer-text-max:     100px;   /* Tokens.swift composerTextMaxHeight · past this the field scrolls inside itself */
   --measure:               960px;   /* Tokens.swift conversationMeasure · the reading column */
+  --composer-h:            52px;   /* Tokens.swift composerHeight · the composer's resting height */
+  --composer-button:       32px;   /* Tokens.swift composerButton · its attach and send controls */
+  --composer-text-max:     100px;   /* Tokens.swift composerTextMaxHeight · the field's ceiling, then it scrolls */
+  --radius-composer:       26px;   /* Tokens.swift radiusComposer · the composer's own card */
+  --radius-picker:         14px;   /* Tokens.swift radiusPicker · the mention/slash picker above it */
+  --text-chat-body:        15px;   /* Tokens.swift chatBodyMacOS · the Mac's chat body in the field */
   --ease:                  cubic-bezier(0.22, 0.61, 0.36, 1);   /* brand tokens.json motion.ease */
   --motion:                0.18s;   /* brand tokens.json motion.duration */
   --rail:                  var(--sidebar-w);   /* local · the rail's column, kept as its own name for the media query */
+}
+
+html, [data-theme="midnight"] {
+  --db-canvas:             #0A0A0A;   /* Theme.swift midnight · canvas */
+  --db-frame:              #0A0A0A;   /* Theme.swift midnight · frame */
+  --db-sidebar:            #0A0A0A;   /* Theme.swift midnight · sidebar */
+  --db-surface:            #232323;   /* Theme.swift midnight · surface */
+  --db-surface-raised:     #2B2B2B;   /* Theme.swift midnight · surface-raised */
+  --db-control:            #232323;   /* Theme.swift midnight · control */
+  --db-control-hover:      #2B2B2B;   /* Theme.swift midnight · control-hover */
+  --db-control-active:     #373737;   /* Theme.swift midnight · control-active */
+  --db-text-primary:       #F5F5F5;   /* Theme.swift midnight · text-primary */
+  --db-text-secondary:     #C1C1C1;   /* Theme.swift midnight · text-secondary */
+  --db-text-muted:         #A5A5A5;   /* Theme.swift midnight · text-muted */
+  --db-text-dim:           #898989;   /* Theme.swift midnight · text-dim */
+  --db-text-placeholder:   #C1C1C1;   /* Theme.swift midnight · text-placeholder */
+  --db-accent:             #4D9BFF;   /* Theme.swift midnight · accent */
+  --db-accent-hover:       #4D9BFF;   /* Theme.swift midnight · accent-hover */
+  --db-accent-text:        #4D9BFF;   /* Theme.swift midnight · accent-text */
+  --db-success:            #00BA69;   /* Theme.swift midnight · success */
+  --db-warning:            #E28600;   /* Theme.swift midnight · warning */
+  --db-danger:             #FF6463;   /* Theme.swift midnight · danger */
+  --db-border:             rgba(255, 255, 255, 0.075);   /* Theme.swift midnight · border */
+  --db-border-strong:      rgba(255, 255, 255, 0.1);   /* Theme.swift midnight · border-strong */
+  --db-border-grouped:     #494949;   /* Theme.swift midnight · border-grouped */
+  --db-accent-soft:        rgba(77, 155, 255, 0.16);   /* Tokens.swift accentSoft · midnight's accent at 0.16 */
+  --db-success-soft:       rgba(0, 186, 105, 0.12);   /* Tokens.swift successSoft · midnight's success at 0.12 */
+  --db-warning-soft:       rgba(226, 134, 0, 0.12);   /* Tokens.swift warningSoft · midnight's warning at 0.12 */
+  --db-danger-soft:        rgba(255, 100, 99, 0.16);   /* Tokens.swift dangerSoft · midnight's danger at 0.16 */
+}
+
+[data-theme="graphite"] {
+  --db-canvas:             #1A1A1A;   /* Theme.swift graphite · canvas */
+  --db-frame:              #0D0D0D;   /* Theme.swift graphite · frame */
+  --db-sidebar:            #1A1A1A;   /* Theme.swift graphite · sidebar */
+  --db-surface:            #212121;   /* Theme.swift graphite · surface */
+  --db-surface-raised:     #242424;   /* Theme.swift graphite · surface-raised */
+  --db-control:            #212121;   /* Theme.swift graphite · control */
+  --db-control-hover:      #242424;   /* Theme.swift graphite · control-hover */
+  --db-control-active:     #313131;   /* Theme.swift graphite · control-active */
+  --db-text-primary:       #FFFFFF;   /* Theme.swift graphite · text-primary */
+  --db-text-secondary:     #CDCDCD;   /* Theme.swift graphite · text-secondary */
+  --db-text-muted:         #979797;   /* Theme.swift graphite · text-muted */
+  --db-text-dim:           #6A6A6A;   /* Theme.swift graphite · text-dim */
+  --db-text-placeholder:   #BBBBBB;   /* Theme.swift graphite · text-placeholder */
+  --db-accent:             #007CF7;   /* Theme.swift graphite · accent */
+  --db-accent-hover:       #42A0FF;   /* Theme.swift graphite · accent-hover */
+  --db-accent-text:        #42A0FF;   /* Theme.swift graphite · accent-text */
+  --db-success:            #31CF76;   /* Theme.swift graphite · success */
+  --db-warning:            #FF9412;   /* Theme.swift graphite · warning */
+  --db-danger:             #FD2F3B;   /* Theme.swift graphite · danger */
+  --db-border:             rgba(255, 255, 255, 0.03375);   /* Theme.swift graphite · border */
+  --db-border-strong:      rgba(255, 255, 255, 0.045);   /* Theme.swift graphite · border-strong */
+  --db-border-grouped:     #494949;   /* Theme.swift graphite · border-grouped */
+  --db-accent-soft:        rgba(0, 124, 247, 0.16);   /* Tokens.swift accentSoft · graphite's accent at 0.16 */
+  --db-success-soft:       rgba(49, 207, 118, 0.12);   /* Tokens.swift successSoft · graphite's success at 0.12 */
+  --db-warning-soft:       rgba(255, 148, 18, 0.12);   /* Tokens.swift warningSoft · graphite's warning at 0.12 */
+  --db-danger-soft:        rgba(253, 47, 59, 0.16);   /* Tokens.swift dangerSoft · graphite's danger at 0.16 */
+}
+
+[data-theme="parchment"] {
+  --db-canvas:             #FAF9F5;   /* Theme.swift parchment · canvas */
+  --db-frame:              #F5F4ED;   /* Theme.swift parchment · frame */
+  --db-sidebar:            #FAF9F5;   /* Theme.swift parchment · sidebar */
+  --db-surface:            #F0EEE6;   /* Theme.swift parchment · surface */
+  --db-surface-raised:     #FFFDF8;   /* Theme.swift parchment · surface-raised */
+  --db-control:            #F0EEE6;   /* Theme.swift parchment · control */
+  --db-control-hover:      #FFFDF8;   /* Theme.swift parchment · control-hover */
+  --db-control-active:     #F1EFEA;   /* Theme.swift parchment · control-active */
+  --db-text-primary:       #141413;   /* Theme.swift parchment · text-primary */
+  --db-text-secondary:     #474645;   /* Theme.swift parchment · text-secondary */
+  --db-text-muted:         #3D3D3A;   /* Theme.swift parchment · text-muted */
+  --db-text-dim:           #6C6A64;   /* Theme.swift parchment · text-dim */
+  --db-text-placeholder:   #7F7F7B;   /* Theme.swift parchment · text-placeholder */
+  --db-accent:             #CC6543;   /* Theme.swift parchment · accent */
+  --db-accent-hover:       #D87554;   /* Theme.swift parchment · accent-hover */
+  --db-accent-text:        #A84E30;   /* Theme.swift parchment · accent-text */
+  --db-success:            #4E7040;   /* Theme.swift parchment · success */
+  --db-warning:            #8E621A;   /* Theme.swift parchment · warning */
+  --db-danger:             #B3392B;   /* Theme.swift parchment · danger */
+  --db-border:             #E3DACC;   /* Theme.swift parchment · border */
+  --db-border-strong:      #D6CBB8;   /* Theme.swift parchment · border-strong */
+  --db-border-grouped:     #C8C7C0;   /* Theme.swift parchment · border-grouped */
+  --db-accent-soft:        rgba(204, 101, 67, 0.16);   /* Tokens.swift accentSoft · parchment's accent at 0.16 */
+  --db-success-soft:       rgba(78, 112, 64, 0.12);   /* Tokens.swift successSoft · parchment's success at 0.12 */
+  --db-warning-soft:       rgba(142, 98, 26, 0.12);   /* Tokens.swift warningSoft · parchment's warning at 0.12 */
+  --db-danger-soft:        rgba(179, 57, 43, 0.16);   /* Tokens.swift dangerSoft · parchment's danger at 0.16 */
+}
+
+[data-theme="gruvbox"] {
+  --db-canvas:             #282828;   /* Theme.swift gruvbox · canvas */
+  --db-frame:              #1D2021;   /* Theme.swift gruvbox · frame */
+  --db-sidebar:            #282828;   /* Theme.swift gruvbox · sidebar */
+  --db-surface:            #32302F;   /* Theme.swift gruvbox · surface */
+  --db-surface-raised:     #3C3836;   /* Theme.swift gruvbox · surface-raised */
+  --db-control:            #32302F;   /* Theme.swift gruvbox · control */
+  --db-control-hover:      #3C3836;   /* Theme.swift gruvbox · control-hover */
+  --db-control-active:     #47423D;   /* Theme.swift gruvbox · control-active */
+  --db-text-primary:       #EBDBB2;   /* Theme.swift gruvbox · text-primary */
+  --db-text-secondary:     #C0B494;   /* Theme.swift gruvbox · text-secondary */
+  --db-text-muted:         #A89984;   /* Theme.swift gruvbox · text-muted */
+  --db-text-dim:           #928374;   /* Theme.swift gruvbox · text-dim */
+  --db-text-placeholder:   #BFB094;   /* Theme.swift gruvbox · text-placeholder */
+  --db-accent:             #D65D0E;   /* Theme.swift gruvbox · accent */
+  --db-accent-hover:       #FE8019;   /* Theme.swift gruvbox · accent-hover */
+  --db-accent-text:        #FE8019;   /* Theme.swift gruvbox · accent-text */
+  --db-success:            #B8BB26;   /* Theme.swift gruvbox · success */
+  --db-warning:            #D79921;   /* Theme.swift gruvbox · warning */
+  --db-danger:             #FB4934;   /* Theme.swift gruvbox · danger */
+  --db-border:             rgba(255, 255, 255, 0.0525);   /* Theme.swift gruvbox · border */
+  --db-border-strong:      rgba(255, 255, 255, 0.07);   /* Theme.swift gruvbox · border-strong */
+  --db-border-grouped:     #534F47;   /* Theme.swift gruvbox · border-grouped */
+  --db-accent-soft:        rgba(214, 93, 14, 0.16);   /* Tokens.swift accentSoft · gruvbox's accent at 0.16 */
+  --db-success-soft:       rgba(184, 187, 38, 0.12);   /* Tokens.swift successSoft · gruvbox's success at 0.12 */
+  --db-warning-soft:       rgba(215, 153, 33, 0.12);   /* Tokens.swift warningSoft · gruvbox's warning at 0.12 */
+  --db-danger-soft:        rgba(251, 73, 52, 0.16);   /* Tokens.swift dangerSoft · gruvbox's danger at 0.16 */
+}
+
+[data-theme="tokyo-night"] {
+  --db-canvas:             #1A1B26;   /* Theme.swift tokyo-night · canvas */
+  --db-frame:              #16161E;   /* Theme.swift tokyo-night · frame */
+  --db-sidebar:            #1A1B26;   /* Theme.swift tokyo-night · sidebar */
+  --db-surface:            #1F2335;   /* Theme.swift tokyo-night · surface */
+  --db-surface-raised:     #292E42;   /* Theme.swift tokyo-night · surface-raised */
+  --db-control:            #1F2335;   /* Theme.swift tokyo-night · control */
+  --db-control-hover:      #292E42;   /* Theme.swift tokyo-night · control-hover */
+  --db-control-active:     #32374D;   /* Theme.swift tokyo-night · control-active */
+  --db-text-primary:       #C0CAF5;   /* Theme.swift tokyo-night · text-primary */
+  --db-text-secondary:     #9BA4C7;   /* Theme.swift tokyo-night · text-secondary */
+  --db-text-muted:         #7A88C0;   /* Theme.swift tokyo-night · text-muted */
+  --db-text-dim:           #565F89;   /* Theme.swift tokyo-night · text-dim */
+  --db-text-placeholder:   #939FD3;   /* Theme.swift tokyo-night · text-placeholder */
+  --db-accent:             #7AA2F7;   /* Theme.swift tokyo-night · accent */
+  --db-accent-hover:       #7DCFFF;   /* Theme.swift tokyo-night · accent-hover */
+  --db-accent-text:        #7DCFFF;   /* Theme.swift tokyo-night · accent-text */
+  --db-success:            #9ECE6A;   /* Theme.swift tokyo-night · success */
+  --db-warning:            #E0AF68;   /* Theme.swift tokyo-night · warning */
+  --db-danger:             #F7768E;   /* Theme.swift tokyo-night · danger */
+  --db-border:             rgba(255, 255, 255, 0.045);   /* Theme.swift tokyo-night · border */
+  --db-border-strong:      rgba(255, 255, 255, 0.06);   /* Theme.swift tokyo-night · border-strong */
+  --db-border-grouped:     #3C4158;   /* Theme.swift tokyo-night · border-grouped */
+  --db-accent-soft:        rgba(122, 162, 247, 0.16);   /* Tokens.swift accentSoft · tokyo-night's accent at 0.16 */
+  --db-success-soft:       rgba(158, 206, 106, 0.12);   /* Tokens.swift successSoft · tokyo-night's success at 0.12 */
+  --db-warning-soft:       rgba(224, 175, 104, 0.12);   /* Tokens.swift warningSoft · tokyo-night's warning at 0.12 */
+  --db-danger-soft:        rgba(247, 118, 142, 0.16);   /* Tokens.swift dangerSoft · tokyo-night's danger at 0.16 */
+}
+
+[data-theme="catppuccin"] {
+  --db-canvas:             #1E1E2E;   /* Theme.swift catppuccin · canvas */
+  --db-frame:              #181825;   /* Theme.swift catppuccin · frame */
+  --db-sidebar:            #1E1E2E;   /* Theme.swift catppuccin · sidebar */
+  --db-surface:            #313244;   /* Theme.swift catppuccin · surface */
+  --db-surface-raised:     #45475A;   /* Theme.swift catppuccin · surface-raised */
+  --db-control:            #313244;   /* Theme.swift catppuccin · control */
+  --db-control-hover:      #45475A;   /* Theme.swift catppuccin · control-hover */
+  --db-control-active:     #4D5063;   /* Theme.swift catppuccin · control-active */
+  --db-text-primary:       #CDD6F4;   /* Theme.swift catppuccin · text-primary */
+  --db-text-secondary:     #A7AEC8;   /* Theme.swift catppuccin · text-secondary */
+  --db-text-muted:         #A6ADC8;   /* Theme.swift catppuccin · text-muted */
+  --db-text-dim:           #7F849C;   /* Theme.swift catppuccin · text-dim */
+  --db-text-placeholder:   #B4BBD7;   /* Theme.swift catppuccin · text-placeholder */
+  --db-accent:             #89B4FA;   /* Theme.swift catppuccin · accent */
+  --db-accent-hover:       #B4BEFE;   /* Theme.swift catppuccin · accent-hover */
+  --db-accent-text:        #B4BEFE;   /* Theme.swift catppuccin · accent-text */
+  --db-success:            #A6E3A1;   /* Theme.swift catppuccin · success */
+  --db-warning:            #F9E2AF;   /* Theme.swift catppuccin · warning */
+  --db-danger:             #F38BA8;   /* Theme.swift catppuccin · danger */
+  --db-border:             rgba(255, 255, 255, 0.0525);   /* Theme.swift catppuccin · border */
+  --db-border-strong:      rgba(255, 255, 255, 0.07);   /* Theme.swift catppuccin · border-strong */
+  --db-border-grouped:     #4D5064;   /* Theme.swift catppuccin · border-grouped */
+  --db-accent-soft:        rgba(137, 180, 250, 0.16);   /* Tokens.swift accentSoft · catppuccin's accent at 0.16 */
+  --db-success-soft:       rgba(166, 227, 161, 0.12);   /* Tokens.swift successSoft · catppuccin's success at 0.12 */
+  --db-warning-soft:       rgba(249, 226, 175, 0.12);   /* Tokens.swift warningSoft · catppuccin's warning at 0.12 */
+  --db-danger-soft:        rgba(243, 139, 168, 0.16);   /* Tokens.swift dangerSoft · catppuccin's danger at 0.16 */
+}
+
+[data-theme="dracula"] {
+  --db-canvas:             #282A36;   /* Theme.swift dracula · canvas */
+  --db-frame:              #21222C;   /* Theme.swift dracula · frame */
+  --db-sidebar:            #282A36;   /* Theme.swift dracula · sidebar */
+  --db-surface:            #30323F;   /* Theme.swift dracula · surface */
+  --db-surface-raised:     #44475A;   /* Theme.swift dracula · surface-raised */
+  --db-control:            #30323F;   /* Theme.swift dracula · control */
+  --db-control-hover:      #44475A;   /* Theme.swift dracula · control-hover */
+  --db-control-active:     #4F5263;   /* Theme.swift dracula · control-active */
+  --db-text-primary:       #F8F8F2;   /* Theme.swift dracula · text-primary */
+  --db-text-secondary:     #CACBC9;   /* Theme.swift dracula · text-secondary */
+  --db-text-muted:         #B0B4CC;   /* Theme.swift dracula · text-muted */
+  --db-text-dim:           #6272A4;   /* Theme.swift dracula · text-dim */
+  --db-text-placeholder:   #C9CCD9;   /* Theme.swift dracula · text-placeholder */
+  --db-accent:             #BD93F9;   /* Theme.swift dracula · accent */
+  --db-accent-hover:       #FF79C6;   /* Theme.swift dracula · accent-hover */
+  --db-accent-text:        #FF79C6;   /* Theme.swift dracula · accent-text */
+  --db-success:            #50FA7B;   /* Theme.swift dracula · success */
+  --db-warning:            #FFB86C;   /* Theme.swift dracula · warning */
+  --db-danger:             #FF5555;   /* Theme.swift dracula · danger */
+  --db-border:             rgba(255, 255, 255, 0.0525);   /* Theme.swift dracula · border */
+  --db-border-strong:      rgba(255, 255, 255, 0.07);   /* Theme.swift dracula · border-strong */
+  --db-border-grouped:     #54565F;   /* Theme.swift dracula · border-grouped */
+  --db-accent-soft:        rgba(189, 147, 249, 0.16);   /* Tokens.swift accentSoft · dracula's accent at 0.16 */
+  --db-success-soft:       rgba(80, 250, 123, 0.12);   /* Tokens.swift successSoft · dracula's success at 0.12 */
+  --db-warning-soft:       rgba(255, 184, 108, 0.12);   /* Tokens.swift warningSoft · dracula's warning at 0.12 */
+  --db-danger-soft:        rgba(255, 85, 85, 0.16);   /* Tokens.swift dangerSoft · dracula's danger at 0.16 */
+}
+
+[data-theme="nord"] {
+  --db-canvas:             #2E3440;   /* Theme.swift nord · canvas */
+  --db-frame:              #272C36;   /* Theme.swift nord · frame */
+  --db-sidebar:            #2E3440;   /* Theme.swift nord · sidebar */
+  --db-surface:            #3B4252;   /* Theme.swift nord · surface */
+  --db-surface-raised:     #434C5E;   /* Theme.swift nord · surface-raised */
+  --db-control:            #3B4252;   /* Theme.swift nord · control */
+  --db-control-hover:      #434C5E;   /* Theme.swift nord · control-hover */
+  --db-control-active:     #4D5667;   /* Theme.swift nord · control-active */
+  --db-text-primary:       #ECEFF4;   /* Theme.swift nord · text-primary */
+  --db-text-secondary:     #C2C6CC;   /* Theme.swift nord · text-secondary */
+  --db-text-muted:         #AAB3C4;   /* Theme.swift nord · text-muted */
+  --db-text-dim:           #7B8598;   /* Theme.swift nord · text-dim */
+  --db-text-placeholder:   #C1C8D5;   /* Theme.swift nord · text-placeholder */
+  --db-accent:             #88C0D0;   /* Theme.swift nord · accent */
+  --db-accent-hover:       #8FBCBB;   /* Theme.swift nord · accent-hover */
+  --db-accent-text:        #8FBCBB;   /* Theme.swift nord · accent-text */
+  --db-success:            #A3BE8C;   /* Theme.swift nord · success */
+  --db-warning:            #EBCB8B;   /* Theme.swift nord · warning */
+  --db-danger:             #BF616A;   /* Theme.swift nord · danger */
+  --db-border:             rgba(255, 255, 255, 0.0525);   /* Theme.swift nord · border */
+  --db-border-strong:      rgba(255, 255, 255, 0.07);   /* Theme.swift nord · border-strong */
+  --db-border-grouped:     #5B616F;   /* Theme.swift nord · border-grouped */
+  --db-accent-soft:        rgba(136, 192, 208, 0.16);   /* Tokens.swift accentSoft · nord's accent at 0.16 */
+  --db-success-soft:       rgba(163, 190, 140, 0.12);   /* Tokens.swift successSoft · nord's success at 0.12 */
+  --db-warning-soft:       rgba(235, 203, 139, 0.12);   /* Tokens.swift warningSoft · nord's warning at 0.12 */
+  --db-danger-soft:        rgba(191, 97, 106, 0.16);   /* Tokens.swift dangerSoft · nord's danger at 0.16 */
 }
 
 * { box-sizing: border-box; }
@@ -88,25 +299,25 @@ html, body {
 }
 
 body {
-  background: var(--db-night);
-  color: var(--db-cream);
+  background: var(--db-canvas);
+  color: var(--db-text-primary);
   font: var(--text-lg)/1.5 -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   -webkit-text-size-adjust: 100%;
 }
 
-a { color: var(--db-sand); text-decoration: none; }
-a:hover { color: var(--db-sand-hi); }
+a { color: var(--db-accent-text); text-decoration: none; }
+a:hover { color: var(--db-accent-hover); }
 a:focus-visible, button:focus-visible, summary:focus-visible {
-  outline: 2px solid var(--db-focus); outline-offset: 2px;
+  outline: 2px solid var(--db-accent); outline-offset: 2px;
 }
 
 code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace; }
 .meta {
-  color: var(--db-quiet); font-size: var(--text-roster-meta);
+  color: var(--db-text-muted); font-size: var(--text-roster-meta);
   font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace;
 }
 /* A stamp is a `<time>` with the stored epoch on it; the script rewrites the text, UTC to local. */
-.stamp { color: var(--db-soft); font-size: var(--text-roster-meta); font-variant-numeric: tabular-nums; }
+.stamp { color: var(--db-text-secondary); font-size: var(--text-roster-meta); font-variant-numeric: tabular-nums; }
 
 /* ---- shell ---------------------------------------------------------------- */
 
@@ -114,6 +325,7 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
    marked as a scroller moves. Nothing is `sticky`, so no transcript can push the composer off the
    bottom of a phone. */
 .shell {
+  background: var(--db-frame);   /* the window's own frame, behind everything */
   display: grid;
   grid-template-columns: var(--rail) minmax(0, 1fr);
   height: 100dvh;
@@ -122,12 +334,12 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
 
 /* ---- the rail: the bot panel, as the Mac draws it ------------------------- */
 
-/* A raised field rather than a card: `--db-sky` is the icon's own sky stop, one step off the page's
-   `--db-night`, which is what keeps the panel and the conversation from reading as one flat black
-   rectangle. */
+/* The panel is the palette's `sidebar` role — which every theme, like the Mac's own
+   `ThemePalette.make`, sets to its canvas — so the seam between the panel and the conversation is
+   the hairline, not two shades of black. */
 .rail {
-  background: var(--db-sky);
-  border-right: 1px solid var(--db-dusk);
+  background: var(--db-sidebar);
+  border-right: 1px solid var(--db-border);
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -140,7 +352,7 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
   align-items: center;
   gap: 10px;
   padding: var(--sidebar-inset) var(--sidebar-inset) var(--sidebar-inset);
-  border-bottom: 1px solid var(--db-dusk);
+  border-bottom: 1px solid var(--db-border);
   flex: none;
 }
 .brandrow img { width: 28px; height: 28px; border-radius: var(--radius-small); display: block; }
@@ -164,18 +376,18 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
   margin: 0; padding: 10px 8px 2px;
   font-size: var(--text-caption); font-weight: 600; line-height: 1.2;
   letter-spacing: 0.06em; text-transform: uppercase;
-  color: var(--db-quiet);
+  color: var(--db-text-muted);
 }
 .group-head .group-count {
   font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace;
-  font-weight: 500; color: var(--db-mute);
+  font-weight: 500; color: var(--db-text-dim);
 }
 /* The fallback sentence, when this host has no categories to group by yet. It is the markup's own
    admission, not a decoration: a reader must know that one heading means "unfiled", not "one
    group". */
 .group-note {
   margin: 0 8px 4px; padding: 0;
-  font-size: var(--text-roster-meta); line-height: 1.35; color: var(--db-quiet);
+  font-size: var(--text-roster-meta); line-height: 1.35; color: var(--db-text-muted);
 }
 
 .rows { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--roster-spacing); }
@@ -188,41 +400,42 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
   padding: var(--roster-pad);
   border: 1px solid transparent;
   border-radius: var(--radius-card);
-  color: var(--db-cream);
+  color: var(--db-text-primary);
   transition: background var(--motion) var(--ease), border-color var(--motion) var(--ease);
 }
-.row:hover { background: var(--db-wash-hover); color: var(--db-cream); }
+.row:hover { background: var(--db-control-hover); color: var(--db-text-primary); }
 /* Selected: the same wash and hairline the Mac fills a selected row with. */
 .row.is-selected, .row[aria-current="page"] {
-  background: var(--db-wash-selected);
-  border-color: var(--db-wash-line);
+  background: var(--db-accent-soft);
+  border-color: var(--db-border-strong);
 }
 .row .face {
   flex: none; display: block;
   width: var(--roster-avatar); height: var(--roster-avatar);
   border-radius: var(--radius-small); overflow: hidden;
-  background: var(--db-night);
+  background: var(--db-canvas);
 }
 .row .face svg { display: block; width: 100%; height: 100%; }
 .row-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
 .row-top { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
 .row-name {
-  font-size: var(--text-roster-name); font-weight: 500; color: var(--db-cream);
+  font-size: var(--text-roster-name); font-weight: 500; color: var(--db-text-primary);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .row-time {
   margin-left: auto; flex: none;
-  font-size: var(--text-roster-meta); color: var(--db-mute);
+  font-size: var(--text-roster-meta); color: var(--db-text-dim);
   font-variant-numeric: tabular-nums; white-space: nowrap;
 }
 .row-preview {
-  font-size: var(--text-roster-meta); color: var(--db-quiet);
+  font-size: var(--text-roster-meta); color: var(--db-text-muted);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
-/* A bot that is answering right now: the Mac's beacon, in the same ember it uses for thinking. */
+/* A bot that is answering right now: the Mac's beacon. `BotStateBadge` draws every working state in
+   `Tokens.accent`, so a theme's accent is the light. */
 .row-beacon {
   flex: none; width: 7px; height: 7px; border-radius: 50%;
-  background: var(--db-ember-hot);
+  background: var(--db-accent);
   align-self: center;
 }
 
@@ -231,7 +444,7 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
 /* Settings on the left; search and the panel's toggle on the right. A control with no web
    destination yet is drawn disabled with a sentence in its title — never a link that goes nowhere. */
 .railfoot {
-  border-top: 1px solid var(--db-dusk);
+  border-top: 1px solid var(--db-border);
   padding: 6px var(--sidebar-inset);
   display: flex; align-items: center; gap: 4px;
   flex: none;
@@ -241,21 +454,24 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
   display: inline-flex; align-items: center; justify-content: center;
   width: 28px; height: 28px; padding: 0;
   border: 1px solid transparent; border-radius: var(--radius-control);
-  background: none; color: var(--db-quiet);
+  background: none; color: var(--db-text-muted);
   font: inherit; cursor: pointer;
   transition: color var(--motion) var(--ease), background var(--motion) var(--ease);
 }
 .foot-btn svg { width: 16px; height: 16px; display: block; }
-.foot-btn:hover { color: var(--db-sun); background: var(--db-wash-hover); }
-.foot-btn[aria-current="page"] { color: var(--db-sand); background: var(--db-wash-selected); }
+.foot-btn:hover { color: var(--db-text-primary); background: var(--db-control-hover); }
+.foot-btn[aria-current="page"] { color: var(--db-accent); background: var(--db-accent-soft); }
 /* Nothing here is a button the page can answer yet. It is drawn, so the shape of the shell is
    honest, and it says why rather than pretending to work. */
-.foot-btn[disabled] { color: var(--db-mute); cursor: not-allowed; background: none; }
+.foot-btn[disabled] { color: var(--db-text-dim); cursor: not-allowed; background: none; }
 .foot-btn.spacer { margin-left: auto; }
 
 /* ---- pages ---------------------------------------------------------------- */
 
+/* The pane paints its own field: `--db-frame` is the window behind it, as `Tokens.frame` is on the
+   Mac's window backdrop. */
 .main {
+  background: var(--db-canvas);
   display: flex; flex-direction: column;
   min-width: 0; min-height: 0;
   overflow: hidden;
@@ -264,8 +480,8 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
 .topbar {
   display: flex; align-items: center; gap: 10px;
   padding: 12px 20px;
-  border-bottom: 1px solid var(--db-dusk);
-  background: var(--db-night);
+  border-bottom: 1px solid var(--db-border);
+  background: var(--db-canvas);
   flex: none;
 }
 .topbar h1 { font-size: var(--text-xl); margin: 0; font-weight: 600; letter-spacing: -0.01em; }
@@ -275,10 +491,10 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
 .pill {
   display: inline-flex; align-items: center;
   padding: 2px 9px;
-  border: 1px solid var(--db-dusk);
+  border: 1px solid var(--db-border);
   border-radius: 999px;
   background: var(--db-surface);
-  color: var(--db-soft);
+  color: var(--db-text-secondary);
   font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace;
   font-size: var(--text-roster-meta); line-height: 1.6;
 }
@@ -305,17 +521,17 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
   padding: 4px 12px 4px 4px;
   border-radius: 999px;
   background: var(--db-surface);
-  border: 1px solid var(--db-dusk);
+  border: 1px solid var(--db-border);
   max-width: min(100%, var(--sidebar-max));
 }
 .bot-pill .face {
   flex: none; display: block;
   width: var(--header-avatar); height: var(--header-avatar);
-  border-radius: 50%; overflow: hidden; background: var(--db-night);
+  border-radius: 50%; overflow: hidden; background: var(--db-canvas);
 }
 .bot-pill .face svg { display: block; width: 100%; height: 100%; }
 .bot-pill .name {
-  font-size: var(--text-header); font-weight: 600; color: var(--db-cream);
+  font-size: var(--text-header); font-weight: 600; color: var(--db-text-primary);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 
@@ -337,13 +553,13 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
    only the owner's messages are bubbles, right-aligned. Those two shapes are the whole of the
    difference between the two speakers; the type is the same 15 / 22. */
 .msg { display: flex; flex-direction: column; gap: 6px; margin: 0; min-width: 0; }
-.msg-head { display: flex; align-items: baseline; gap: 6px; font-size: var(--text-caption); color: var(--db-soft); }
-.msg-head .who { font-weight: 600; color: var(--db-sand); }
-.msg .stamp { font-size: var(--text-caption); color: var(--db-soft); font-variant-numeric: tabular-nums; }
+.msg-head { display: flex; align-items: baseline; gap: 6px; font-size: var(--text-caption); color: var(--db-text-secondary); }
+.msg-head .who { font-weight: 600; color: var(--db-accent); }
+.msg .stamp { font-size: var(--text-caption); color: var(--db-text-secondary); font-variant-numeric: tabular-nums; }
 .msg .body {
   font-size: var(--text-chat-body); line-height: var(--line-body);
   white-space: pre-wrap; overflow-wrap: anywhere;
-  color: var(--db-cream);
+  color: var(--db-text-primary);
 }
 .msg.user { align-items: flex-end; }
 .msg.user .msg-head { justify-content: flex-end; }
@@ -353,10 +569,10 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
   max-width: 78ch;
   padding: var(--bubble-pad-v) var(--bubble-pad-h);
   border-radius: var(--radius-bubble);
-  background: var(--db-sky);
-  border: 1px solid var(--db-dusk);
+  background: var(--db-surface);
+  border: 1px solid var(--db-border);
 }
-.msg.user .bubble { background: var(--db-wash-selected); border-color: var(--db-wash-line); }
+.msg.user .bubble { background: var(--db-accent-soft); border-color: var(--db-border-strong); }
 .msg .chips { display: flex; gap: 6px; flex-wrap: wrap; }
 
 /* A long body is drawn as the Mac's clamp: the first fifty lines (or the first 4 000 characters)
@@ -367,17 +583,17 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
 .long > summary {
   list-style: none; cursor: pointer;
   display: inline-flex; align-items: center; gap: 6px;
-  font-size: var(--text-roster-meta); font-weight: 600; color: var(--db-sand);
+  font-size: var(--text-roster-meta); font-weight: 600; color: var(--db-accent);
 }
 .long > summary::-webkit-details-marker { display: none; }
 .long > summary::before {
-  content: "▾"; font-size: var(--text-caption); color: var(--db-sand-lo);
+  content: "▾"; font-size: var(--text-caption); color: var(--db-accent-text);
 }
 .long[open] > summary::before { content: "▴"; }
 .long > summary .less { display: none; }
 .long[open] > summary .show { display: none; }
 .long[open] > summary .less { display: inline; }
-.long > summary:hover, .long > summary:hover::before { color: var(--db-sand-hi); }
+.long > summary:hover, .long > summary:hover::before { color: var(--db-accent-hover); }
 /* The preview steps aside for the full body: :has() is a tint where the browser lacks it, and then
    the reader sees the preview above the opened body rather than a gap. */
 .msg:has(> .long[open]) > .preview { display: none; }
@@ -390,16 +606,16 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
 .action {
   display: inline-flex; align-items: center; gap: 5px;
   padding: 3px 6px; border: 0; border-radius: var(--radius-small);
-  background: none; color: var(--db-quiet);
+  background: none; color: var(--db-text-muted);
   font: inherit; font-size: var(--text-roster-meta); font-weight: 500; cursor: pointer;
   transition: color var(--motion) var(--ease), background var(--motion) var(--ease);
 }
 .action svg { width: 14px; height: 14px; display: block; }
-.action:hover { color: var(--db-cream); background: var(--db-wash-hover); }
-.action[data-done="1"] { color: var(--db-sand); }
+.action:hover { color: var(--db-text-primary); background: var(--db-control-hover); }
+.action[data-done="1"] { color: var(--db-accent); }
 .msg.user .actions { justify-content: flex-end; }
 
-.stream .body::after { content: "▍"; color: var(--db-ember); animation: blink 1.1s steps(2, start) infinite; }
+.stream .body::after { content: "▍"; color: var(--db-accent); animation: blink 1.1s steps(2, start) infinite; }
 .stream .body:not(:empty)::after { margin-left: 2px; }
 @keyframes blink { to { visibility: hidden; } }
 
@@ -408,21 +624,21 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
 .failure {
   margin: 0;
   padding: 9px 12px 9px 14px;
-  border-left: 3px solid var(--db-ember-deep);
-  background: var(--db-ember-wash);
+  border-left: 3px solid var(--db-danger);
+  background: var(--db-warning-soft);
   border-radius: 0 var(--radius-control) var(--radius-control) 0;
 }
 .failure-head { display: flex; align-items: baseline; gap: 10px; }
-.failure-label { color: var(--db-ember); font-size: var(--text-md); font-weight: 600; }
-.failure .stamp { color: var(--db-soft); font-size: var(--text-roster-meta); }
+.failure-label { color: var(--db-danger); font-size: var(--text-md); font-weight: 600; }
+.failure .stamp { color: var(--db-text-secondary); font-size: var(--text-roster-meta); }
 .failure details { margin-top: 4px; }
-.failure summary { cursor: pointer; font-size: var(--text-roster-meta); color: var(--db-soft); }
-.failure summary:hover { color: var(--db-cream); }
+.failure summary { cursor: pointer; font-size: var(--text-roster-meta); color: var(--db-text-secondary); }
+.failure summary:hover { color: var(--db-text-primary); }
 .failure pre {
   margin: 8px 0 0;
   white-space: pre-wrap; overflow-wrap: anywhere;
   font-size: var(--text-roster-meta); line-height: 1.55;
-  color: var(--db-cream);
+  color: var(--db-text-primary);
 }
 
 .older { display: flex; justify-content: center; padding: 0 0 14px; }
@@ -435,7 +651,7 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
 
 .composer {
   flex: none;
-  background: var(--db-night);
+  background: var(--db-canvas);
   padding: 10px var(--composer-inset) 14px;
 }
 .composer-form { position: relative; max-width: var(--measure); margin: 0 auto; }
@@ -445,11 +661,11 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
   min-height: var(--composer-h);
   padding: 6px 8px 8px;
   background: var(--db-surface);
-  border: 1px solid var(--db-dusk);
+  border: 1px solid var(--db-border);
   border-radius: var(--radius-composer);
   transition: border-color var(--motion) var(--ease);
 }
-.composer-row:focus-within { border-color: var(--db-wash-line); }
+.composer-row:focus-within { border-color: var(--db-border-strong); }
 
 .composer-row textarea {
   flex: 1 1 auto; min-width: 0;
@@ -457,13 +673,13 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
   min-height: calc(var(--line-body) + 12px);
   max-height: var(--composer-text-max);
   resize: none; overflow-y: hidden;
-  background: transparent; color: var(--db-cream);
+  background: transparent; color: var(--db-text-primary);
   border: 0; border-radius: var(--radius-control);
   /* 6 + 22 + 6 = the Mac's one-line box, and it grows by whole lines from there. */
   padding: 6px 4px; line-height: var(--line-body);
   font: inherit; font-size: var(--text-chat-body);
 }
-.composer-row textarea::placeholder { color: var(--db-quiet); }
+.composer-row textarea::placeholder { color: var(--db-text-placeholder); }
 .composer-row textarea:focus, input:focus { outline: none; }
 
 /* Attachments belong to the composer, not the header: the Mac's ringed circle, on the row. */
@@ -471,13 +687,13 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
   flex: none; align-self: flex-end;
   display: inline-flex; align-items: center; justify-content: center;
   width: var(--composer-button); height: var(--composer-button);
-  border: 1px solid var(--db-dusk); border-radius: 50%;
-  background: var(--db-sky);
-  color: var(--db-soft);
+  border: 1px solid var(--db-border); border-radius: 50%;
+  background: var(--db-surface-raised);
+  color: var(--db-text-secondary);
   transition: color var(--motion) var(--ease), border-color var(--motion) var(--ease),
               background var(--motion) var(--ease);
 }
-.attach:hover { color: var(--db-cream); border-color: var(--db-sand-lo); background: var(--db-dusk); }
+.attach:hover { color: var(--db-text-primary); border-color: var(--db-accent-text); background: var(--db-border); }
 .attach .glyph { width: 14px; height: 14px; display: block; pointer-events: none; }
 
 /* The model, as the Mac's pill: a chip glyph, the current model's name, a chevron. It is the
@@ -489,88 +705,90 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
   display: inline-flex; align-items: center; gap: 5px;
   height: var(--composer-button); padding: 0 12px;
   border-radius: 999px;
-  background: var(--db-sky); color: var(--db-cream);
+  background: var(--db-surface-raised); color: var(--db-text-primary);
   font-size: var(--text-md); font-weight: 600;
   max-width: 26ch;
   transition: background var(--motion) var(--ease);
 }
 .model-pill > summary::-webkit-details-marker { display: none; }
-.model-pill > summary:hover, .model-pill[open] > summary { background: var(--db-dusk); }
+.model-pill > summary:hover, .model-pill[open] > summary { background: var(--db-border); }
 .model-pill .model-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .model-glyph {
   flex: none; width: 16px; height: 16px; border-radius: 50%;
   display: inline-flex; align-items: center; justify-content: center;
-  background: var(--db-wash-selected); color: var(--db-sand);
+  background: var(--db-accent-soft); color: var(--db-accent);
 }
 .model-glyph svg { width: 9px; height: 9px; display: block; }
-.model-pill .chevron { flex: none; width: 7px; height: 7px; color: var(--db-quiet); display: block; }
+.model-pill .chevron { flex: none; width: 7px; height: 7px; color: var(--db-text-muted); display: block; }
 .model-menu {
   position: absolute; left: 0; bottom: calc(100% + 8px); z-index: 30;
   display: flex; flex-direction: column; gap: 8px;
   width: min(320px, 72vw); padding: 10px;
-  background: var(--db-sky); border: 1px solid var(--db-dusk);
+  background: var(--db-surface-raised); border: 1px solid var(--db-border);
   border-radius: var(--radius-picker);
 }
 .model-menu select {
   width: 100%;
-  background: var(--db-well); color: var(--db-cream);
-  border: 1px solid var(--db-dusk); border-radius: var(--radius-control);
+  background: var(--db-surface); color: var(--db-text-primary);
+  border: 1px solid var(--db-border); border-radius: var(--radius-control);
   padding: 8px 10px; font: inherit; font-size: var(--text-md);
 }
 .model-menu select:disabled { opacity: 0.55; }
 .model-menu button { width: 100%; }
-.model-source { font-size: var(--text-caption); color: var(--db-quiet); }
+.model-source { font-size: var(--text-caption); color: var(--db-text-muted); }
 
 /* The gauge: `used/window`, inside the card at its right edge, tabular digits in a box wide
    enough for the widest plausible pair — a landing number changes the digits, not the row. */
 .composer-row .tokens {
   flex: none; align-self: center;
   min-width: 6.5ch; text-align: right; white-space: nowrap;
-  font-size: var(--text-caption); color: var(--db-quiet);
+  font-size: var(--text-caption); color: var(--db-text-muted);
   font-variant-numeric: tabular-nums;
 }
 
-/* One filled control in the product: the sand pill with night ink. Send is the Mac's circle. */
+/* One filled control in the product: the palette's accent with its own ink on it. `Controls.swift`
+   draws `.primary` as `Tokens.accent` behind `Tokens.textPrimary`, and Parchment's comment there says
+   why — white on its clay is 3.1:1, ink on it is 5.9:1. So `text-primary`, not the canvas. */
 button, .button {
-  background: var(--db-sand); color: var(--db-night);
+  background: var(--db-accent); color: var(--db-text-primary);
   border: 0; border-radius: var(--radius-control); padding: 11px 16px;
   font: inherit; font-weight: 600; cursor: pointer;
   transition: background var(--motion) var(--ease), transform var(--motion) var(--ease);
 }
-button:hover, .button:hover { background: var(--db-sand-hi); color: var(--db-night); }
-button:active { transform: translateY(1px); }
-button[disabled] { background: var(--db-dusk); color: var(--db-mute); cursor: not-allowed; }
+button:hover, .button:hover { background: var(--db-accent-hover); color: var(--db-text-primary); }
+button:active:not([disabled]) { background: var(--db-control-active); transform: translateY(1px); }
+button[disabled] { background: var(--db-control); color: var(--db-text-dim); cursor: not-allowed; }
 button.ghost, .button.ghost, summary.button {
-  background: transparent; color: var(--db-sand); border: 1px solid var(--db-dusk);
+  background: transparent; color: var(--db-accent); border: 1px solid var(--db-border);
 }
 button.ghost:hover, .button.ghost:hover, summary.button:hover {
-  border-color: var(--db-sand); background: transparent; color: var(--db-sand-hi);
+  border-color: var(--db-accent); background: transparent; color: var(--db-accent-hover);
 }
-button.danger { background: transparent; color: var(--db-blocked); border: 1px solid var(--db-blocked); }
-button.danger:hover { background: var(--db-blocked-wash); }
+button.danger { background: transparent; color: var(--db-danger); border: 1px solid var(--db-danger); }
+button.danger:hover { background: var(--db-danger-soft); }
 
 .composer-row .send {
   flex: none; align-self: flex-end;
   display: inline-flex; align-items: center; justify-content: center;
   width: var(--composer-button); height: var(--composer-button); padding: 0;
   border-radius: 50%;
-  background: var(--db-sand); color: var(--db-night);
+  background: var(--db-accent); color: var(--db-text-primary);
 }
 .composer-row .send svg { width: 16px; height: 16px; display: block; }
-.composer-row .send[disabled] { background: var(--db-dusk); color: var(--db-mute); }
+.composer-row .send[disabled] { background: var(--db-border); color: var(--db-text-dim); }
 
 /* The shelf, when a bot has one, unfolds under the row rather than in front of it. */
 .shelf { margin: 8px 0 0; }
-.shelf summary { cursor: pointer; color: var(--db-quiet); font-size: var(--text-roster-meta); }
-.shelf summary:hover { color: var(--db-cream); }
+.shelf summary { cursor: pointer; color: var(--db-text-muted); font-size: var(--text-roster-meta); }
+.shelf summary:hover { color: var(--db-text-primary); }
 .shelf .chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 0 0; }
-.shelf .chips label { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-roster-meta); color: var(--db-quiet); }
+.shelf .chips label { display: inline-flex; align-items: center; gap: 6px; font-size: var(--text-roster-meta); color: var(--db-text-muted); }
 
 /* ---- cards, forms, notices ------------------------------------------------ */
 
 .card {
   background: var(--db-surface);
-  border: 1px solid var(--db-dusk);
+  border: 1px solid var(--db-border);
   border-radius: var(--radius-card);
   padding: 16px;
   margin: 0 0 14px;
@@ -580,23 +798,23 @@ button.danger:hover { background: var(--db-blocked-wash); }
 .card .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 
 label.field { display: block; margin: 0 0 10px; }
-label.field span { display: block; font-size: var(--text-md); color: var(--db-quiet); margin-bottom: 4px; }
+label.field span { display: block; font-size: var(--text-md); color: var(--db-text-muted); margin-bottom: 4px; }
 input[type="text"], input[type="password"], input[type="url"] {
   width: 100%; padding: 11px 12px; font: inherit;
-  background: var(--db-well); color: var(--db-cream);
-  border: 1px solid var(--db-dusk); border-radius: var(--radius-control);
+  background: var(--db-surface); color: var(--db-text-primary);
+  border: 1px solid var(--db-border); border-radius: var(--radius-control);
 }
-input[type="text"]::placeholder, input[type="password"]::placeholder { color: var(--db-quiet); }
-input[type="file"] { color: var(--db-cream); }
+input[type="text"]::placeholder, input[type="password"]::placeholder { color: var(--db-text-placeholder); }
+input[type="file"] { color: var(--db-text-primary); }
 
 .notice {
-  border: 1px solid var(--db-dusk); border-left: 3px solid var(--db-ember);
-  background: var(--db-ember-wash);
+  border: 1px solid var(--db-border); border-left: 3px solid var(--db-warning);
+  background: var(--db-warning-soft);
   padding: 12px 14px; border-radius: var(--radius-control); margin: 0 0 16px;
 }
-.notice.bad { border-left-color: var(--db-blocked); background: var(--db-blocked-wash); }
+.notice.bad { border-left-color: var(--db-danger); background: var(--db-danger-soft); }
 
-.empty { color: var(--db-quiet); text-align: center; padding: 32px 16px; }
+.empty { color: var(--db-text-muted); text-align: center; padding: 32px 16px; }
 
 .title { font-size: 20px; margin: 0 0 6px; }
 .pad { padding: 8px 12px; display: block; }
@@ -604,9 +822,9 @@ input[type="file"] { color: var(--db-cream); }
 button.small { padding: 6px 10px; }
 
 table { width: 100%; border-collapse: collapse; }
-th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid var(--db-dusk); vertical-align: top; }
-th { color: var(--db-quiet); font-weight: 500; font-size: var(--text-roster-meta); text-transform: uppercase; letter-spacing: 0.06em; }
-td.meta { color: var(--db-quiet); }
+th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid var(--db-border); vertical-align: top; }
+th { color: var(--db-text-muted); font-weight: 500; font-size: var(--text-roster-meta); text-transform: uppercase; letter-spacing: 0.06em; }
+td.meta { color: var(--db-text-muted); }
 
 /* ---- settings ------------------------------------------------------------- */
 
@@ -618,23 +836,23 @@ td.meta { color: var(--db-quiet); }
 .settings-group > h2 {
   margin: 0; padding: 0 2px;
   font-size: var(--text-caption); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase;
-  color: var(--db-quiet);
+  color: var(--db-text-muted);
 }
 .settings-card {
   background: var(--db-surface);
-  border: 1px solid var(--db-dusk);
+  border: 1px solid var(--db-border);
   border-radius: var(--radius-card);
   padding: 4px 16px;
 }
 .settings-row {
   display: flex; align-items: center; gap: 16px;
   padding: 12px 0;
-  border-top: 1px solid var(--db-dusk);
+  border-top: 1px solid var(--db-border-grouped);
 }
 .settings-row:first-of-type { border-top: 0; }
 .settings-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.settings-label { font-size: var(--text-lg); font-weight: 500; color: var(--db-cream); }
-.settings-note { font-size: var(--text-roster-meta); color: var(--db-quiet); }
+.settings-label { font-size: var(--text-lg); font-weight: 500; color: var(--db-text-primary); }
+.settings-note { font-size: var(--text-roster-meta); color: var(--db-text-muted); }
 .settings-control { flex: none; }
 .settings-control summary { list-style: none; cursor: pointer; }
 .settings-control summary::-webkit-details-marker { display: none; }
@@ -646,15 +864,28 @@ td.meta { color: var(--db-quiet); }
 .settings-disabled {
   display: inline-flex; align-items: center; gap: 6px;
   padding: 6px 10px;
-  border: 1px dashed var(--db-dusk); border-radius: var(--radius-control);
-  color: var(--db-mute); font-size: var(--text-roster-meta);
+  border: 1px dashed var(--db-border); border-radius: var(--radius-control);
+  color: var(--db-text-dim); font-size: var(--text-roster-meta);
   cursor: not-allowed;
 }
+
+/* The Appearance row: the apps' eight palettes as one wrapped list of radios. A list of names rather
+   than a row of swatches, because the page repaints when the form is posted and the name is the whole
+   choice; each option is a real label, so the radio is clickable by its word. */
+.theme-form { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 12px; }
+.theme-option {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: var(--text-md); color: var(--db-text-secondary); cursor: pointer;
+}
+.theme-option input { margin: 0; accent-color: var(--db-accent); }
+.theme-option:has(input:checked) { color: var(--db-text-primary); font-weight: 600; }
+.theme-form button { margin-left: 4px; }
 
 /* ---- login ---------------------------------------------------------------- */
 
 .login {
   min-height: 100dvh; display: grid; place-items: center; padding: 24px;
+  background: var(--db-canvas);
 }
 .login .card { width: min(420px, 100%); }
 .login img.mark { width: 56px; height: 56px; border-radius: var(--radius-card); display: block; margin-bottom: 14px; }
@@ -671,15 +902,15 @@ td.meta { color: var(--db-quiet); }
   display: block;
   margin: 0 0 10px;
   padding: 12px 14px;
-  border: 1px solid var(--db-dusk);
+  border: 1px solid var(--db-border);
   border-radius: var(--radius-card);
-  background: var(--db-night);
+  background: var(--db-canvas);
   cursor: pointer;
   transition: border-color var(--motion) var(--ease);
 }
-.choice:hover { border-color: var(--db-sand-deep); }
-.choice:has(input:checked) { border-color: var(--db-sand); background: var(--db-wash-hover); }
-.choice input { margin: 0 8px 0 0; accent-color: var(--db-ember); }
+.choice:hover { border-color: var(--db-accent-text); }
+.choice:has(input:checked) { border-color: var(--db-accent); background: var(--db-control-hover); }
+.choice input { margin: 0 8px 0 0; accent-color: var(--db-accent); }
 .choice strong { font-size: var(--text-lg); }
 .choice .meta { display: block; margin: 4px 0 0 24px; }
 
@@ -687,12 +918,12 @@ td.meta { color: var(--db-quiet); }
 .card details { margin: 4px 0 0; }
 .card details > summary {
   cursor: pointer;
-  color: var(--db-sand);
+  color: var(--db-accent);
   font-size: var(--text-md);
   display: inline-block;
   padding: 6px 0;
 }
-.card details > summary:hover { color: var(--db-sand-hi); }
+.card details > summary:hover { color: var(--db-accent-hover); }
 .card details form { margin-top: 6px; }
 
 /* ---- phone ---------------------------------------------------------------- */
@@ -701,7 +932,7 @@ td.meta { color: var(--db-quiet); }
    controls in one line under them. Nothing else about the shell changes. */
 @media (max-width: 760px) {
   .shell { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
-  .rail { border-right: 0; border-bottom: 1px solid var(--db-dusk); }
+  .rail { border-right: 0; border-bottom: 1px solid var(--db-border); }
   .brandrow { padding: 9px 12px 8px; min-height: 0; }
   .brandrow img { width: 24px; height: 24px; border-radius: 7px; }
   .roster {
@@ -713,8 +944,8 @@ td.meta { color: var(--db-quiet); }
   .rows { flex-direction: row; gap: 6px; }
   .row {
     min-height: 0; padding: 6px 10px;
-    background: var(--db-night);
-    border-color: var(--db-dusk);
+    background: var(--db-canvas);
+    border-color: var(--db-border);
   }
   .row .face { width: var(--roster-avatar-compact); height: var(--roster-avatar-compact); }
   .row-main { max-width: 44vw; }
@@ -733,113 +964,113 @@ td.meta { color: var(--db-quiet); }
 
 /* ---- block cards -----------------------------------------------------------
    The web page's half of `docs/BLOCKS.md`: `blocks.js` builds the nodes and these rules draw
-   them. Colours are the brand tokens above and nothing else — a block card must look like the
-   transcript it sits in, not like a widget from another product. The layer tones are palette
-   steps of the sand ramp (plus ember and mute), because the brand has no seventh colour: the
-   tone names survive, the hues are the four the mark is painted with. Nothing here is sized in
-   `rem` against a second font: the card inherits the page's face and line height. */
+   them. Colours are the palette roles above and nothing else — a block card must look like the
+   transcript it sits in, not like a widget from another product. The layer tones are the palette's
+   own roles (accent, success, warning, accent-text, text-dim), because a theme has no seventh hue
+   to spend: the tone names survive, the colours are the palette's. Nothing here is sized in `rem`
+   against a second font: the card inherits the page's face and line height. */
 
 .blocks { margin: 10px 0 4px; }
 .blk-card {
   display: flex; flex-direction: column; gap: 10px;
   padding: 12px 14px; border-radius: var(--radius-card);
-  background: var(--db-surface); border: 1px solid var(--db-dusk);
+  background: var(--db-surface); border: 1px solid var(--db-border);
 }
 .blk-card.blk-failed {
-  background: var(--db-blocked-wash); border-color: var(--db-blocked);
-  color: var(--db-cream); font-size: var(--text-md);
+  background: var(--db-danger-soft); border-color: var(--db-danger);
+  color: var(--db-text-primary); font-size: var(--text-md);
 }
-.blk-title, .blk-heading { margin: 0; font-size: var(--text-md); font-weight: 600; color: var(--db-soft); letter-spacing: .01em; }
-.blk-heading { font-size: var(--text-header); color: var(--db-cream); }
+.blk-title, .blk-heading { margin: 0; font-size: var(--text-md); font-weight: 600; color: var(--db-text-secondary); letter-spacing: .01em; }
+.blk-heading { font-size: var(--text-header); color: var(--db-text-primary); }
 .blk-text { margin: 0; }
-.blk-meta { margin: 2px 0 0; font-size: var(--text-roster-meta); color: var(--db-quiet); }
-.blk-error { color: var(--db-ember-hot); font-size: var(--text-roster-meta); font-weight: 500; }
-.blk-divider { border: 0; border-top: 1px solid var(--db-dusk); margin: 4px 0; }
+.blk-meta { margin: 2px 0 0; font-size: var(--text-roster-meta); color: var(--db-text-muted); }
+.blk-error { color: var(--db-danger); font-size: var(--text-roster-meta); font-weight: 500; }
+.blk-divider { border: 0; border-top: 1px solid var(--db-border); margin: 4px 0; }
 
 /* containers */
 .blk-section { display: flex; flex-direction: column; gap: 8px; }
-.blk-section > h4 { margin: 0; font-size: var(--text-md); color: var(--db-sand-light); }
+.blk-section > h4 { margin: 0; font-size: var(--text-md); color: var(--db-accent-text); }
 .blk-children { display: flex; flex-direction: column; gap: 8px; }
 .blk-children.row { flex-direction: row; flex-wrap: wrap; align-items: stretch; }
 .blk-children.row > * { flex: 1 1 140px; min-width: 0; }
 .blk-children.grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .blk-children.columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; }
-.blk-fold > summary { cursor: pointer; color: var(--db-sand-light); font-size: var(--text-md); }
+.blk-fold > summary { cursor: pointer; color: var(--db-accent-text); font-size: var(--text-md); }
 .blk-tabs { display: flex; flex-direction: column; gap: 8px; }
 .blk-tab-strip { display: flex; gap: 6px; flex-wrap: wrap; }
 .blk-tab {
-  background: transparent; color: var(--db-soft); border: 1px solid var(--db-dusk);
+  background: transparent; color: var(--db-text-secondary); border: 1px solid var(--db-border);
   border-radius: 999px; padding: 4px 12px; font: inherit; font-size: var(--text-roster-meta); cursor: pointer;
 }
-.blk-tab.active { background: var(--db-wash-selected); color: var(--db-cream); border-color: var(--db-wash-line); }
+.blk-tab.active { background: var(--db-accent-soft); color: var(--db-text-primary); border-color: var(--db-border-strong); }
 .blk-tab-panel { display: flex; flex-direction: column; gap: 8px; }
-.blk-include { font-size: var(--text-roster-meta); color: var(--db-quiet); border: 1px dashed var(--db-dusk); border-radius: var(--radius-control); padding: 8px 10px; }
+.blk-include { font-size: var(--text-roster-meta); color: var(--db-text-muted); border: 1px dashed var(--db-border); border-radius: var(--radius-control); padding: 8px 10px; }
 
 /* numbers */
 .blk-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
-.blk-kpi, .blk-stat, .blk-output { background: var(--db-wash-hover); border-radius: var(--radius-control); padding: 8px 10px; }
-.blk-kpi-label { margin: 0; font-size: var(--text-caption); text-transform: uppercase; letter-spacing: .06em; color: var(--db-quiet); }
-.blk-kpi-value { margin: 2px 0 0; font-size: 20px; font-variant-numeric: tabular-nums; color: var(--db-cream); }
-.blk-unit { font-size: var(--text-roster-meta); color: var(--db-soft); margin-left: 3px; }
-.blk-change { display: inline-block; margin-top: 2px; font-size: var(--text-roster-meta); color: var(--db-sun); }
-.blk-change.down { color: var(--db-ember-hot); }
+.blk-kpi, .blk-stat, .blk-output { background: var(--db-control-hover); border-radius: var(--radius-control); padding: 8px 10px; }
+.blk-kpi-label { margin: 0; font-size: var(--text-caption); text-transform: uppercase; letter-spacing: .06em; color: var(--db-text-muted); }
+.blk-kpi-value { margin: 2px 0 0; font-size: 20px; font-variant-numeric: tabular-nums; color: var(--db-text-primary); }
+.blk-unit { font-size: var(--text-roster-meta); color: var(--db-text-secondary); margin-left: 3px; }
+.blk-change { display: inline-block; margin-top: 2px; font-size: var(--text-roster-meta); color: var(--db-success); }
+.blk-change.down { color: var(--db-danger); }
 .blk-spark { display: block; margin-top: 4px; width: 90px; height: 22px; }
 .blk-bar-block { display: flex; flex-direction: column; gap: 4px; }
-.blk-track { height: 6px; border-radius: 999px; background: var(--db-wash-hover); overflow: hidden; }
-.blk-fill { height: 100%; background: var(--db-sand); border-radius: 999px; }
+.blk-track { height: 6px; border-radius: 999px; background: var(--db-control-hover); overflow: hidden; }
+.blk-fill { height: 100%; background: var(--db-accent); border-radius: 999px; }
 
 /* charts */
 .blk-chart { margin: 0; display: flex; flex-direction: column; gap: 6px; }
-.blk-chart figcaption, .blk-table figcaption, .blk-heatmap figcaption { font-size: var(--text-roster-meta); color: var(--db-soft); }
+.blk-chart figcaption, .blk-table figcaption, .blk-heatmap figcaption { font-size: var(--text-roster-meta); color: var(--db-text-secondary); }
 .blk-chart-svg { width: 100%; height: auto; max-height: 260px; }
 .blk-chart-svg.blk-pie { max-width: 240px; max-height: 240px; }
-.blk-axis-line { stroke: var(--db-dusk); stroke-width: 1; }
-.blk-axis-label { fill: var(--db-quiet); font-size: var(--text-caption); font-family: inherit; }
+.blk-axis-line { stroke: var(--db-border); stroke-width: 1; }
+.blk-axis-label { fill: var(--db-text-muted); font-size: var(--text-caption); font-family: inherit; }
 .blk-bar { opacity: .92; }
 .blk-legend { display: flex; flex-wrap: wrap; gap: 10px; }
-.blk-legend-item { display: inline-flex; align-items: center; gap: 5px; font-size: var(--text-caption); color: var(--db-soft); }
+.blk-legend-item { display: inline-flex; align-items: center; gap: 5px; font-size: var(--text-caption); color: var(--db-text-secondary); }
 .blk-swatch { width: 9px; height: 9px; border-radius: 3px; display: inline-block; }
 
 /* tables */
 .blk-table { margin: 0; overflow-x: auto; }
 .blk-table table, .blk-heat { border-collapse: collapse; width: 100%; font-size: var(--text-md); }
-.blk-table th, .blk-table td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--db-dusk); }
-.blk-table th { font-size: var(--text-caption); text-transform: uppercase; letter-spacing: .05em; color: var(--db-quiet); font-weight: 500; }
+.blk-table th, .blk-table td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--db-border-grouped); }
+.blk-table th { font-size: var(--text-caption); text-transform: uppercase; letter-spacing: .05em; color: var(--db-text-muted); font-weight: 500; }
 .blk-table td { font-variant-numeric: tabular-nums; }
-.blk-table tr.good td, .blk-table td.good { background: var(--db-wash-selected); }
-.blk-heat th { font-size: var(--text-caption); color: var(--db-quiet); font-weight: 500; padding: 4px 6px; text-align: left; }
-.blk-heat td { padding: 6px; text-align: center; border-radius: 6px; font-variant-numeric: tabular-nums; color: var(--db-cream); }
+.blk-table tr.good td, .blk-table td.good { background: var(--db-success-soft); }
+.blk-heat th { font-size: var(--text-caption); color: var(--db-text-muted); font-weight: 500; padding: 4px 6px; text-align: left; }
+.blk-heat td { padding: 6px; text-align: center; border-radius: 6px; font-variant-numeric: tabular-nums; color: var(--db-text-primary); }
 
 /* lists, rows, steps */
 .blk-list, .blk-steps, .blk-timeline, .blk-layers { display: flex; flex-direction: column; gap: 6px; }
 .blk-row, .blk-step-row, .blk-event { display: flex; align-items: flex-start; gap: 8px; }
 .blk-row-body { min-width: 0; flex: 1 1 auto; }
-.blk-row-title { margin: 0; font-size: var(--text-md); color: var(--db-cream); display: flex; align-items: center; gap: 5px; }
-.blk-row-value { font-variant-numeric: tabular-nums; color: var(--db-sand); font-size: var(--text-md); }
+.blk-row-title { margin: 0; font-size: var(--text-md); color: var(--db-text-primary); display: flex; align-items: center; gap: 5px; }
+.blk-row-value { font-variant-numeric: tabular-nums; color: var(--db-accent); font-size: var(--text-md); }
 .blk-rank {
   flex: none; width: 20px; height: 20px; border-radius: 999px; display: grid; place-items: center;
-  background: var(--db-wash-selected); color: var(--db-sand-light); font-size: var(--text-caption);
+  background: var(--db-accent-soft); color: var(--db-accent-text); font-size: var(--text-caption);
 }
 .blk-thumb { width: 28px; height: 28px; border-radius: var(--radius-small); object-fit: cover; }
-.blk-icon { flex: none; color: var(--db-sand); }
-.blk-time { color: var(--db-quiet); }
-.blk-group { margin: 6px 0 0; font-size: var(--text-caption); text-transform: uppercase; letter-spacing: .06em; color: var(--db-quiet); }
+.blk-icon { flex: none; color: var(--db-accent); }
+.blk-time { color: var(--db-text-muted); }
+.blk-group { margin: 6px 0 0; font-size: var(--text-caption); text-transform: uppercase; letter-spacing: .06em; color: var(--db-text-muted); }
 
 /* progress, streak */
 .blk-progress { display: flex; flex-direction: column; gap: 6px; }
 .blk-step {
   display: inline-block; margin: 4px 6px 0 0; padding: 2px 8px; border-radius: 999px;
-  background: var(--db-wash-hover); color: var(--db-soft); font-size: var(--text-caption);
+  background: var(--db-control-hover); color: var(--db-text-secondary); font-size: var(--text-caption);
 }
-.blk-step.done { background: var(--db-wash-selected); color: var(--db-cream); }
+.blk-step.done { background: var(--db-accent-soft); color: var(--db-text-primary); }
 .blk-streak { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
 .blk-week { display: flex; gap: 4px; flex-basis: 100%; }
 .blk-day {
   width: 26px; height: 26px; display: grid; place-items: center; border-radius: var(--radius-small);
-  background: var(--db-wash-hover); font-size: var(--text-caption); color: var(--db-quiet);
+  background: var(--db-control-hover); font-size: var(--text-caption); color: var(--db-text-muted);
 }
-.blk-day.done { background: var(--db-wash-selected); color: var(--db-cream); }
-.blk-day.today { outline: 1px solid var(--db-sun-deep); }
+.blk-day.done { background: var(--db-accent-soft); color: var(--db-text-primary); }
+.blk-day.today { outline: 1px solid var(--db-accent); }
 
 /* flow, layers */
 .blk-flow { display: flex; flex-direction: column; gap: 6px; }
@@ -847,34 +1078,35 @@ td.meta { color: var(--db-quiet); }
 .blk-flow.down .blk-nodes { flex-direction: column; }
 .blk-node {
   flex: 1 1 110px; min-width: 0; padding: 7px 9px; border-radius: var(--radius-control);
-  background: var(--db-wash-hover); border: 1px solid var(--db-dusk);
+  background: var(--db-control-hover); border: 1px solid var(--db-border);
 }
-.blk-node-label { margin: 0; font-size: var(--text-roster-meta); color: var(--db-cream); display: flex; align-items: center; gap: 4px; }
-.blk-arrow { align-self: center; color: var(--db-sand-lo); }
+.blk-node-label { margin: 0; font-size: var(--text-roster-meta); color: var(--db-text-primary); display: flex; align-items: center; gap: 4px; }
+.blk-arrow { align-self: center; color: var(--db-accent-text); }
 .blk-flow.down .blk-arrow { align-self: flex-start; }
 .blk-chips { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 5px; }
 .blk-chip {
   padding: 1px 6px; border-radius: 999px; font-size: var(--text-caption);
-  background: var(--db-wash-selected); color: var(--db-sand-light);
+  background: var(--db-accent-soft); color: var(--db-accent-text);
 }
-.blk-chip.accent { background: var(--db-ember-wash); color: var(--db-cream); }
-.blk-layer { padding: 8px 10px; border-radius: var(--radius-control); border-left: 3px solid var(--db-sand-deep); background: var(--db-wash-hover); }
-/* The six tones, in palette steps only: the cream end, the sand, the shadow side, ember, and mute. */
-.blk-layer.blue { border-left-color: var(--db-sand-light); }
-.blk-layer.green { border-left-color: var(--db-sand-lo); }
-.blk-layer.violet { border-left-color: var(--db-sand-deep); }
-.blk-layer.amber { border-left-color: var(--db-sand); }
-.blk-layer.accent { border-left-color: var(--db-ember); }
-.blk-layer.grey { border-left-color: var(--db-mute); }
+.blk-chip.accent { background: var(--db-warning-soft); color: var(--db-text-primary); }
+.blk-layer { padding: 8px 10px; border-radius: var(--radius-control); border-left: 3px solid var(--db-accent-text); background: var(--db-control-hover); }
+/* The six tones, in the palette's own roles: accent, success, warning, accent-text and the dim
+   text, so a layer slab reads as a status rather than as a hue invented for this one card. */
+.blk-layer.blue { border-left-color: var(--db-accent); }
+.blk-layer.green { border-left-color: var(--db-success); }
+.blk-layer.violet { border-left-color: var(--db-accent-text); }
+.blk-layer.amber { border-left-color: var(--db-warning); }
+.blk-layer.accent { border-left-color: var(--db-accent-hover); }
+.blk-layer.grey { border-left-color: var(--db-text-dim); }
 
 /* flip */
 .blk-flips { display: flex; flex-wrap: wrap; gap: 8px; }
 .blk-flip {
   font: inherit; min-width: 140px; padding: 10px 12px; border-radius: var(--radius-control);
-  background: var(--db-wash-hover); border: 1px solid var(--db-dusk);
-  color: var(--db-cream); text-align: left; cursor: pointer;
+  background: var(--db-control-hover); border: 1px solid var(--db-border);
+  color: var(--db-text-primary); text-align: left; cursor: pointer;
 }
-.blk-flip.back { border-color: var(--db-wash-line); background: var(--db-wash-selected); }
+.blk-flip.back { border-color: var(--db-border-strong); background: var(--db-accent-soft); }
 
 /* checklist, form, calculator, simulate */
 .blk-checklist ol { margin: 4px 0 0; padding-left: 18px; }
@@ -883,14 +1115,14 @@ td.meta { color: var(--db-quiet); }
 .blk-checklist label { display: flex; align-items: flex-start; gap: 7px; cursor: pointer; }
 .blk-form, .blk-calculator, .blk-simulate { display: flex; flex-direction: column; gap: 8px; }
 .blk-field { display: grid; grid-template-columns: 1fr auto; gap: 4px 10px; align-items: center; }
-.blk-field label { font-size: var(--text-roster-meta); color: var(--db-soft); }
-.blk-field input[type="range"] { grid-column: 1 / -1; width: 100%; accent-color: var(--db-ember); }
+.blk-field label { font-size: var(--text-roster-meta); color: var(--db-text-secondary); }
+.blk-field input[type="range"] { grid-column: 1 / -1; width: 100%; accent-color: var(--db-accent); }
 .blk-field input[type="text"], .blk-field select, .blk-field textarea {
-  grid-column: 1 / -1; font: inherit; font-size: var(--text-md); color: var(--db-cream);
-  background: var(--db-well); border: 1px solid var(--db-dusk);
+  grid-column: 1 / -1; font: inherit; font-size: var(--text-md); color: var(--db-text-primary);
+  background: var(--db-surface); border: 1px solid var(--db-border);
   border-radius: var(--radius-small); padding: 6px 8px;
 }
-.blk-readout { font-size: var(--text-roster-meta); color: var(--db-sand); font-variant-numeric: tabular-nums; }
+.blk-readout { font-size: var(--text-roster-meta); color: var(--db-accent); font-variant-numeric: tabular-nums; }
 .blk-outputs { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
 .blk-dots { display: flex; flex-wrap: wrap; gap: 3px; margin-top: 3px; }
 .blk-dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
@@ -898,38 +1130,38 @@ td.meta { color: var(--db-quiet); }
 .blk-stage { min-height: 24px; }
 
 /* words and acts */
-.blk-callout { border-radius: var(--radius-control); padding: 9px 11px; border-left: 3px solid var(--db-sand-deep); background: var(--db-wash-hover); }
-.blk-callout.warn { border-left-color: var(--db-blocked); background: var(--db-blocked-wash); }
-.blk-callout.info { border-left-color: var(--db-sand-lo); background: var(--db-wash-hover); }
-.blk-callout.tip { border-left-color: var(--db-sand); background: var(--db-wash-hover); }
+.blk-callout { border-radius: var(--radius-control); padding: 9px 11px; border-left: 3px solid var(--db-accent-text); background: var(--db-control-hover); }
+.blk-callout.warn { border-left-color: var(--db-danger); background: var(--db-danger-soft); }
+.blk-callout.info { border-left-color: var(--db-accent); background: var(--db-control-hover); }
+.blk-callout.tip { border-left-color: var(--db-accent); background: var(--db-control-hover); }
 .blk-callout p { margin: 3px 0 0; }
 .blk-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .blk-button {
   font: inherit; font-size: var(--text-md); padding: 6px 14px; border-radius: 999px; cursor: pointer;
-  color: var(--db-night); background: var(--db-sand); border: 1px solid var(--db-sand);
+  color: var(--db-text-primary); background: var(--db-accent); border: 1px solid var(--db-accent);
 }
 .blk-button[disabled] { opacity: .6; cursor: default; }
-.blk-link, .blk-link-button { color: var(--db-sand); font-size: var(--text-md); }
+.blk-link, .blk-link-button { color: var(--db-accent); font-size: var(--text-md); }
 .blk-link-button { background: none; border: 0; padding: 0 4px; cursor: pointer; font: inherit; font-size: var(--text-md); }
 .blk-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
 .blk-tile {
   font: inherit; text-align: left; padding: 10px; border-radius: var(--radius-control); cursor: pointer;
-  background: var(--db-wash-hover); border: 1px solid var(--db-dusk); color: var(--db-cream);
+  background: var(--db-control-hover); border: 1px solid var(--db-border); color: var(--db-text-primary);
   display: flex; flex-direction: column; gap: 4px;
 }
 .blk-tile-image { width: 100%; height: 84px; object-fit: cover; border-radius: var(--radius-small); }
 .blk-images { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 8px; }
 .blk-photo { margin: 0; }
 .blk-photo img { width: 100%; height: auto; border-radius: var(--radius-control); display: block; }
-.blk-photo figcaption { font-size: var(--text-caption); color: var(--db-soft); margin-top: 3px; }
+.blk-photo figcaption { font-size: var(--text-caption); color: var(--db-text-secondary); margin-top: 3px; }
 .blk-badge {
   display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: var(--text-caption);
-  background: var(--db-wash-hover); color: var(--db-soft); align-self: flex-start;
+  background: var(--db-control-hover); color: var(--db-text-secondary); align-self: flex-start;
 }
-.blk-badge.good { background: var(--db-wash-selected); color: var(--db-sand-light); }
-.blk-badge.warn { background: var(--db-blocked-wash); color: var(--db-cream); }
+.blk-badge.good { background: var(--db-success-soft); color: var(--db-success); }
+.blk-badge.warn { background: var(--db-danger-soft); color: var(--db-text-primary); }
 .blk-link-line { margin: 0; }
-.blk-source { margin: 0; font-size: var(--text-caption); color: var(--db-quiet); }
+.blk-source { margin: 0; font-size: var(--text-caption); color: var(--db-text-muted); }
 
 /* The clipboard's scratch field. It exists for one frame — the platform's own copy command needs a
    selection — and must never be seen, focused, or take a click. */

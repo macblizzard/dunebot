@@ -1,23 +1,31 @@
-"""One set of tokens: the web's stylesheet against the Swift tokens and the brand files.
+"""One set of tokens, eight palettes: the web's stylesheet against the Swift sources.
 
-`docs/WEB_PARITY.md` Phase 1 says the two clients must not carry two palettes, and that drift should
-fail a test rather than need a screenshot review. The mechanism is `Tools/release/web_tokens.py`: it
-reads the brand's own colour files and `Sources/DuneUI/Tokens.swift`, prints the `:root` block the web
-page carries, and validates the pasted copy.
+`docs/WEB_PARITY.md` says the two clients must not carry two palettes, and that drift should fail a
+test rather than need a screenshot review. The mechanism is `Tools/release/web_tokens.py`: it reads
+`Sources/DuneUI/Theme.swift` for the eight palettes and `Sources/DuneUI/Tokens.swift` /
+`Components.swift` for every radius, type size and shell dimension, prints the blocks the web page
+carries, and validates the pasted copy.
 
 This file is the guard over that arrangement, and it re-derives the values itself rather than
 importing the emitter's answers where it can:
 
-* **the palette is the brand's** — every colour in `app.css` is a hex from `docs/brand/tokens.css`, a
-  stop of the ramps `docs/brand/icon.svg` paints with, or one of those at an alpha. The exact values
-  the brand page names are asserted one by one, so a "nice" new orange fails here;
+* **no colour outside the eight palettes** — every hex and every `rgba()` in `app.css` is a value one
+  of the eight palettes names, at worst a white veil at a dark palette's own hairline alpha. There is
+  no ninth palette, and no brand colour left in the chrome;
 * **every shell token matches its Swift counterpart by name** — radius, type size and geometry are
   read out of `Tokens.swift`/`Components.swift` here, against an explicit name→symbol table, so a
   token renumbered in Swift fails here even if `web_tokens.py` were changed to agree with it;
-* **the shell uses tokens and not literals** — between the shell section and the block cards there is
-  no colour literal at all, only `var(--…)`;
+* **Midnight is the default** — `ThemeCatalog.defaultID` is Midnight, and the block that carries it
+  is the one `html` matches, so a page with no `data-theme` attribute is Midnight before a line of
+  script runs;
+* **a theme is a different page** — the roles the surfaces read are declared once per palette, and the
+  rules that paint the shell, the transcript, the composer, the cards, the wizard and the sign-in
+  frame read those roles and nothing else;
 * **the emitter runs** — `web_tokens.py --check` is executed as it would be in CI, and its exit code
-  is the contract.
+  is the contract; it is also shown to fail, because a guard that cannot fail is a comment.
+
+`Tests/test_web_themes.py` is the companion guard: it checks every value of every palette against an
+independent re-derivation of `ThemePalette.make`, and pins the list, its order and its names.
 """
 
 from __future__ import annotations
@@ -31,12 +39,9 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 APP_CSS = ROOT / "duned" / "assets" / "web" / "app.css"
-BRAND_CSS = ROOT / "docs" / "brand" / "tokens.css"
 BRAND_JSON = ROOT / "docs" / "brand" / "tokens.json"
-BRAND_ICON = ROOT / "docs" / "brand" / "icon.svg"
-BRAND_MD = ROOT / "docs" / "BRAND.md"
-BRAND_GUIDE = ROOT / "docs" / "brand" / "brand.md"
 TOKENS_SWIFT = ROOT / "Sources" / "DuneUI" / "Tokens.swift"
+THEME_SWIFT = ROOT / "Sources" / "DuneUI" / "Theme.swift"
 COMPONENTS_SWIFT = ROOT / "Sources" / "DuneUI" / "Components.swift"
 WEB_TOKENS = ROOT / "Tools" / "release" / "web_tokens.py"
 
@@ -61,44 +66,59 @@ CSS = read(APP_CSS)
 ROOT_BLOCK = re.search(r":root\s*\{(.*?)\}", CSS, re.S)
 assert ROOT_BLOCK is not None, "app.css has no :root block"
 
+ROOT_TEXT: str = ROOT_BLOCK.group(1)
+
 DECLARED: dict[str, str] = {
     name: value.strip()
-    for name, value in re.findall(r"(--[\w-]+)\s*:\s*([^;]+);", ROOT_BLOCK.group(1))
+    for name, value in re.findall(r"(--[\w-]+)\s*:\s*([^;]+);", ROOT_TEXT)
 }
 
-#: Everything after the tokens: the rules themselves.
-BODY = CSS[ROOT_BLOCK.end():]
+#: The palette blocks, in file order: (theme id, its property table).
+BLOCKS: list[tuple[str, dict[str, str]]] = [
+    (match.group(1),
+     {name: value.strip() for name, value in re.findall(r"(--[\w-]+)\s*:\s*([^;]+);", match.group(2))})
+    for match in re.finditer(r'^(?:html, )?\[data-theme="([\w-]+)"\]\s*\{(.*?)\}', CSS, re.M | re.S)
+]
 
-#: The shell's own stretches of the stylesheet: the rail with its roster and its floor (Phase 2), and
-#: the conversation's header pill. Everything between them — `.page`, `.card`, the composer, the
-#: block cards — is a page's furniture and Phases 3–4's business, so it is not measured here.
-SHELL = "".join((
-    CSS[CSS.index("/* ---- shell"):CSS.index("/* ---- pages")],
-    CSS[CSS.index("/* ---- conversation"):CSS.index(".chat-body {")],
-))
+#: Every palette's property table, by id.
+BY_THEME: dict[str, dict[str, str]] = dict(BLOCKS)
 
-
-def brand_tokens() -> dict[str, str]:
-    return {name: value.upper() for name, value in
-            re.findall(r"--db-([A-Za-z]+):\s*(#[0-9A-Fa-f]{6})", read(BRAND_CSS))}
+#: The stylesheet's rules: everything but the blocks, which is where a literal would hide.
+RULES = re.sub(r'^(?:html, )?\[data-theme="[^"]+"\]\s*\{.*?\}', "", CSS, flags=re.M | re.S)
 
 
-def ramps() -> dict[str, list[str]]:
-    svg = read(BRAND_ICON)
-    found: dict[str, list[str]] = {}
-    for match in re.finditer(r'<(?:linear|radial)Gradient id="([^"]+)"[^>]*>(.*?)</(?:linear|radial)Gradient>',
-                             svg, re.S):
-        stops = re.findall(r'stop-color="(#[0-9A-Fa-f]{6})"', match.group(2))
-        if stops:
-            found[match.group(1)] = [stop.upper() for stop in stops]
-    return found
+def swift_numbers(name: str) -> dict[str, float]:
+    return {key: float(value) for key, value in
+            re.findall(r"public static (?:let|var) (\w+): CGFloat = ([0-9.]+)", read(ROOT / "Sources" / "DuneUI" / name))}
 
 
-def palette() -> set[str]:
-    """Every colour the brand owns: the token table's twelve, plus the icon's three ramps."""
-    values = set(brand_tokens().values())
-    for ramp in ramps().values():
-        values.update(ramp)
+def catalogue() -> list[tuple[str, str]]:
+    """`ThemeCatalog.all` as (symbol, id) pairs, in its order."""
+    source = read(THEME_SWIFT)
+    listed = re.search(r"all: \[ThemePalette\] = \[(.*?)\]", source, re.S)
+    assert listed is not None, "Theme.swift has no ThemeCatalog.all"
+    symbols = [symbol.strip() for symbol in listed.group(1).split(",") if symbol.strip()]
+    ids = []
+    for symbol in symbols:
+        match = re.search(rf'public static let {symbol} = ThemePalette\.make\(\s*id: "([\w-]+)"', source)
+        assert match is not None, f"{symbol} has no palette"
+        ids.append((symbol, match.group(1)))
+    return ids
+
+
+def default_id() -> str:
+    match = re.search(r"defaultID = \"([\w-]+)\"", read(THEME_SWIFT))
+    assert match is not None, "Theme.swift has no ThemeCatalog.defaultID"
+    return match.group(1)
+
+
+def palette_colours() -> set[str]:
+    """Every colour the eight palettes name, upper case: the only colours the page may use."""
+    values: set[str] = set()
+    for _, properties in BLOCKS:
+        for value in properties.values():
+            if value.startswith("#"):
+                values.add(value.upper())
     return values
 
 
@@ -111,11 +131,6 @@ def rgbas_in(text: str) -> list[str]:
             for r, g, b in re.findall(r"rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})", text)]
 
 
-def swift_numbers(name: str) -> dict[str, float]:
-    return {key: float(value) for key, value in
-            re.findall(r"public static (?:let|var) (\w+): CGFloat = ([0-9.]+)", read(ROOT / "Sources" / "DuneUI" / name))}
-
-
 #: CSS custom property → the Swift symbol it must equal. Declared here, not imported from the
 #: emitter: the emitter printing a number and this file checking the same number is the contract, and
 #: a symbol renamed in Swift has to be fixed in both places.
@@ -124,8 +139,6 @@ RADIUS = {
     "--radius-control": "radiusControl",
     "--radius-small": "radiusSmall",
     "--radius-bubble": "radiusBubble",
-    "--radius-composer": "radiusComposer",
-    "--radius-picker": "radiusPicker",
 }
 
 TYPE = {
@@ -135,7 +148,6 @@ TYPE = {
     "--text-roster-name": "rosterName",
     "--text-roster-meta": "rosterMeta",
     "--text-header": "chatHeaderTitle",
-    "--text-chat-body": "chatBodyMacOS",
     "--line-body": "chatLineMacOS",
 }
 
@@ -153,9 +165,6 @@ GEOMETRY = {
     "--header-avatar": "chatHeaderAvatar",
     "--reading-inset": "readingInset",
     "--composer-inset": "composerInset",
-    "--composer-h": "composerHeight",
-    "--composer-button": "composerButton",
-    "--composer-text-max": "composerTextMaxHeight",
     "--measure": "conversationMeasure",
 }
 
@@ -166,45 +175,101 @@ def px(name: str) -> float:
     return float(value[:-2])
 
 
-class ThePaletteIsTheBrands(unittest.TestCase):
-    def test_every_colour_in_the_stylesheet_is_a_brand_colour(self) -> None:
-        allowed = palette()
+class ThePaletteIsTheCatalogue(unittest.TestCase):
+    def test_there_are_eight_palettes_and_they_are_the_apps(self) -> None:
+        self.assertEqual([theme for theme, _ in BLOCKS], [theme for _, theme in catalogue()],
+                         "app.css's blocks are not ThemeCatalog.all, in its order")
+
+    def test_no_colour_in_the_stylesheet_is_outside_the_palettes(self) -> None:
+        """Not just the shell: no literal colour survives anywhere in app.css."""
+        allowed = palette_colours()
         for value in hexes_in(CSS):
-            self.assertIn(value, allowed, f"{value} in app.css is not a brand colour")
+            self.assertIn(value, allowed, f"{value} in app.css is not a palette colour")
         for value in rgbas_in(CSS):
-            self.assertIn(value, allowed, f"rgb({value}) in app.css is not a brand colour at an alpha")
+            self.assertIn(value, allowed, f"rgb({value}) in app.css is not a palette colour")
 
-    def test_the_brand_page_names_these_exact_values(self) -> None:
-        """The palette the owner names, one value at a time — a new orange fails here."""
-        text = read(BRAND_GUIDE)
-        for value in ("#0B1020", "#101528", "#080B14",
-                      "#F2D9AE", "#E3B77F", "#C98B52",
-                      "#E07A3F", "#FFE3B8", "#F0B06A"):
-            self.assertIn(value, CSS, f"{value} is not in the web stylesheet")
-        self.assertIn("#0B1020", text.upper())
-        self.assertIn("#E07A3F", text.upper())
+    def test_the_only_veil_is_a_dark_palettes_hairline(self) -> None:
+        """A white `rgba()` is the hairline a dark palette has to draw; nothing else may be white."""
+        alphas = set()
+        for _, properties in BLOCKS:
+            for name in ("--db-border", "--db-border-strong"):
+                match = re.fullmatch(r"rgba\(255, 255, 255, ([\d.]+)\)", properties[name])
+                if match:
+                    alphas.add(match.group(1))
+        for value in re.findall(r"rgba\(255, 255, 255, ([\d.]+)\)", CSS):
+            self.assertIn(value, alphas, f"a white veil at {value} is not a palette hairline")
 
-    def test_the_two_brand_files_agree_with_the_stylesheet(self) -> None:
-        brand = brand_tokens()
-        for name, value in brand.items():
-            self.assertIn(value, CSS, f"brand --db-{name} ({value}) never reaches the page")
-        stops = ramps()
-        for name in ("sky", "sand", "sun"):
-            for stop in stops[name]:
-                self.assertIn(stop, CSS, f"the icon's `{name}` ramp stop {stop} is not a web colour")
+    def test_every_block_declares_the_same_complete_table(self) -> None:
+        """A theme missing a role would silently keep the previous theme's colour for that surface."""
+        first = dict(BLOCKS[0][1])
+        for theme, properties in BLOCKS[1:]:
+            self.assertEqual(set(properties), set(first), f"{theme}'s block is not the whole table")
 
     def test_no_token_smuggles_in_a_third_palette(self) -> None:
-        """:root itself may hold no colour that is not a palette colour at some alpha."""
-        allowed = palette()
-        for name, value in DECLARED.items():
-            for found in hexes_in(value) + rgbas_in(value):
-                self.assertIn(found, allowed, f"{name}: {value} is outside the palette")
+        """:root may hold no colour either: it is type, radius, geometry and motion."""
+        self.assertFalse(hexes_in(ROOT_TEXT), ":root carries a colour")
+        self.assertFalse(rgbas_in(ROOT_TEXT), ":root carries a colour")
 
-    def test_nothing_in_the_shell_names_a_colour_directly(self) -> None:
-        self.assertFalse(hexes_in(SHELL), "the shell must use var(--db-…), not a hex")
-        self.assertFalse(rgbas_in(SHELL), "the shell must use var(--…), not an rgba literal")
-        for value in re.findall(r"rgba?\([^)]*\)", SHELL):
-            self.fail(f"the shell carries a literal colour: {value}")
+
+class TheDefaultIsMidnight(unittest.TestCase):
+    def test_the_swift_default_is_midnight(self) -> None:
+        self.assertEqual(default_id(), "midnight")
+
+    def test_a_page_with_no_attribute_wears_it(self) -> None:
+        """The `html` selector carries the default, so the first paint needs no script and no cookie."""
+        self.assertIn(f'html, [data-theme="{default_id()}"]', CSS)
+        for theme, _ in BLOCKS[1:]:
+            self.assertNotIn(f'html, [data-theme="{theme}"]', CSS,
+                             f"{theme} is painted on `html`; only the default may be")
+
+    def test_midnight_is_the_house_palette_not_graphite(self) -> None:
+        midnight = BY_THEME["midnight"]
+        graphite = BY_THEME["graphite"]
+        self.assertEqual(midnight["--db-canvas"], "#0A0A0A")
+        self.assertEqual(midnight["--db-accent"], "#4D9BFF")
+        self.assertNotEqual(midnight["--db-canvas"], graphite["--db-canvas"])
+
+
+class EverySurfaceReadsARole(unittest.TestCase):
+    """Switching `data-theme` has to change what the reader is looking at, on every page."""
+
+    SURFACES = {
+        "the shell's frame": r"\.shell \{[^}]*background: var\(--db-frame\)",
+        "the rail": r"\.rail \{[^}]*background: var\(--db-sidebar\)",
+        "the page": r"body \{[^}]*background: var\(--db-canvas\)",
+        "the main pane": r"\.main \{[^}]*background: var\(--db-canvas\)",
+        "the top bar": r"\.topbar \{[^}]*background: var\(--db-canvas\)",
+        "a bot pill": r"\.bot-pill \{[^}]*background: var\(--db-surface\)",
+        "the answer's text": r"\.msg \.body \{[^}]*color: var\(--db-text-primary\)",
+        "the owner's bubble": r"\.msg\.user \.bubble \{[^}]*background: var\(--db-accent-soft\)",
+        "the composer": r"\.composer \{[^}]*background: var\(--db-canvas\)",
+        "the composer card": r"\.composer-row \{[^}]*background: var\(--db-surface\)",
+        "the composer's field": r"\.composer-row textarea \{[^}]*color: var\(--db-text-primary\)",
+        "a card": r"\.card \{[^}]*background: var\(--db-surface\)",
+        "a filled button": r"button, \.button \{[^}]*background: var\(--db-accent\)",
+        "a block card": r"\.blk-card \{[^}]*background: var\(--db-surface\)",
+        "the sign-in frame": r"\.login \{[^}]*background: var\(--db-canvas\)",
+        "a block's field": r"\.blk-field input\[type=\"text\"\][^}]*var\(--db-surface\)",
+    }
+
+    def test_every_surface_is_painted_with_a_theme_role(self) -> None:
+        for surface, rule in self.SURFACES.items():
+            self.assertRegex(CSS, rule, f"{surface} is not painted with a theme role")
+
+    def test_a_role_changes_between_palettes(self) -> None:
+        """The roles the surfaces read are exactly the ones that differ per palette."""
+        for role in ("--db-canvas", "--db-surface", "--db-accent", "--db-text-primary",
+                     "--db-sidebar"):
+            values = {properties[role] for _, properties in BLOCKS}
+            self.assertEqual(len(values), len(BLOCKS), f"{role} repeats across palettes")
+        # A derived role may coincide between two palettes (a mix of near-identical inputs); a
+        # hairline that were the same everywhere would mean the border role was never themed.
+        self.assertGreater(len({properties["--db-border-grouped"] for _, properties in BLOCKS}), 4)
+
+    def test_no_rule_keeps_a_brand_colour(self) -> None:
+        """The brand's sand and ember are the artwork's; the page's chrome is a palette's."""
+        for brand in ("#E07A3F", "#E3B77F", "#F5EFE6", "#0B1020", "#8C7A63", "#C98B52"):
+            self.assertNotIn(brand, CSS, f"{brand} is a brand colour, and the chrome is themed")
 
 
 class EveryTokenMatchesItsSwiftCounterpart(unittest.TestCase):
@@ -240,6 +305,15 @@ class EveryTokenMatchesItsSwiftCounterpart(unittest.TestCase):
         self.assertEqual(DECLARED["--rail"], "var(--sidebar-w)")
         self.assertEqual(px("--sidebar-w"), 316.0, "BOTS_SIDEBAR_DEFAULT_WIDTH")
 
+    def test_every_declared_property_is_read_and_every_read_is_declared(self) -> None:
+        """A `var(--x)` with no declaration is dropped by the browser, silently and surface by surface."""
+        declared = set(DECLARED)
+        for _, properties in BLOCKS:
+            declared.update(properties)
+        read_ = set(re.findall(r"var\((--[\w-]+)", CSS))
+        self.assertEqual(sorted(declared - read_), [], "declared and never read")
+        self.assertEqual(sorted(read_ - declared), [], "read and never declared")
+
 
 class TheEmitterAgrees(unittest.TestCase):
     def test_the_emitters_own_check_passes(self) -> None:
@@ -252,13 +326,46 @@ class TheEmitterAgrees(unittest.TestCase):
         self.assertEqual(finished.returncode, 0, finished.stderr)
         self.assertIn("agree with the Swift tokens", finished.stdout)
 
-    def test_the_cli_fails_on_a_drifted_copy(self) -> None:
+    def test_the_cli_prints_every_block(self) -> None:
+        """`emit` is what a person pastes: all eight palettes and the root, nothing partial."""
+        printed = subprocess.run([sys.executable, str(WEB_TOKENS)],
+                                 capture_output=True, text=True, cwd=ROOT)
+        self.assertEqual(printed.returncode, 0, printed.stderr)
+        for theme, _ in BLOCKS:
+            self.assertIn(f'[data-theme="{theme}"]', printed.stdout)
+        self.assertIn(":root {", printed.stdout)
+
+    def test_the_cli_fails_on_a_drifted_root_token(self) -> None:
         """The check has to be able to fail: a guard that cannot fail is a comment."""
         module = web_tokens_module()
-        broken = re.sub(r"--db-ember:\s+#E07A3F;", "--db-ember:              #F97316;", CSS, count=1)
+        broken = re.sub(r"--radius-bubble:\s+20px;", "--radius-bubble: 22px;", CSS, count=1)
         self.assertNotEqual(broken, CSS, "the fixture did not change a token")
         problems = module.check(broken)
-        self.assertTrue(any("--db-ember" in problem for problem in problems), problems)
+        self.assertTrue(any("--radius-bubble" in problem for problem in problems), problems)
+
+    def test_the_cli_fails_on_a_drifted_palette(self) -> None:
+        """A theme value is as checked as a radius: one changed hex is a red test."""
+        module = web_tokens_module()
+        broken = re.sub(r"--db-accent:\s+#4D9BFF;", "--db-accent:             #5AA6FF;",
+                        CSS, count=1)
+        self.assertNotEqual(broken, CSS, "the fixture did not change a palette")
+        problems = module.check(broken)
+        self.assertTrue(any("--db-accent" in problem for problem in problems), problems)
+
+    def test_the_cli_fails_on_a_missing_palette(self) -> None:
+        module = web_tokens_module()
+        broken = re.sub(r'\[data-theme="nord"\] \{[^}]*\}', "", CSS, flags=re.S)
+        self.assertNotEqual(broken, CSS, "the fixture did not remove a palette")
+        problems = module.check(broken)
+        self.assertTrue(any("nord" in problem for problem in problems), problems)
+
+    def test_the_cli_fails_on_a_read_that_nothing_declares(self) -> None:
+        """The bug this guard was extended for: `var(--db-line)` survived with no declaration."""
+        module = web_tokens_module()
+        broken = CSS.replace("background: var(--db-surface);", "background: var(--db-line);", 1)
+        self.assertNotEqual(broken, CSS, "the fixture did not change a read")
+        problems = module.check(broken)
+        self.assertTrue(any("--db-line" in problem for problem in problems), problems)
 
 
 class TheShellHasNoStrayNumbers(unittest.TestCase):
@@ -271,8 +378,13 @@ class TheShellHasNoStrayNumbers(unittest.TestCase):
         says so) are allowed as they are; a 316, a 44 or a 56 in the shell must be a token, because
         those are the numbers the two clients visibly disagree about when they drift.
         """
+        shell = RULES[RULES.index("/* ---- shell"):RULES.index("/* ---- pages")]
         tokens = {float(value[:-2]) for value in DECLARED.values() if value.endswith("px")}
-        for px_value in re.findall(r"(?<![\w-])(\d+(?:\.\d+)?)px", SHELL):
+        for px_value in re.findall(r"(?<![\w-])(\d+(?:\.\d+)?)px", shell):
             number = float(px_value)
             self.assertTrue(number <= 12 or number in tokens or number == 999,
                             f"{px_value}px in the shell is neither a token nor a small step")
+
+
+if __name__ == "__main__":
+    unittest.main()
