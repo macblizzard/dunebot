@@ -796,7 +796,12 @@ public final class UpdateChecker: ObservableObject {
                 return installable
             }
             #endif
-            return newest
+            // **Only a document that produced an offer may answer.** `AltStoreDocument` decodes
+            // `mac.json` happily — every field is optional, so `apps` is simply nil — and returning
+            // its nil `newest` here is what made the Mac read its own document, find nothing, and
+            // fall back to the phone's `.ipa`. Falling through to the `MacDocument` branch below is
+            // the whole point of trying both shapes on the same bytes.
+            if let newest { return newest }
         }
 
         if let document = try? decoder.decode(MacDocument.self, from: data),
