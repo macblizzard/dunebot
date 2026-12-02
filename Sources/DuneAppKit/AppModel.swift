@@ -314,6 +314,10 @@ public final class AppModel: ObservableObject {
     /// two bots never share an answer — the bug that started this.
     private var cachedModelNames: [String: (label: String?, provider: String?)] = [:]
 
+    /// Why the pill shows what it shows, when the answer was not simply the host's binding — the
+    /// reason the binding could not be read, or which fallback spoke. Drawn as the pill's tooltip.
+    @Published public private(set) var modelLabelNote: String?
+
     /// Tokens the context held after the last completed turn, and the window it is filling.
     ///
     /// The only place the host reports this is `message.complete`'s `usage` — no call the app makes
@@ -6522,9 +6526,17 @@ public final class AppModel: ObservableObject {
         // and the pill printed its fallback word. Asking the binding first costs one request that a
         // bot without a binding answers with an error, which is the same answer the old chain had.
         var boundModel: String?
-        if let botID, let binding = try? await client.botBinding(bot: botID) {
-            let name = (binding.model ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            if !name.isEmpty { boundModel = name }
+        // Why the binding did not answer, when it did not: the pill's tooltip carries it, because a
+        // pill that says `Model` with no reason is the thing that cost three builds to chase.
+        var bindingNote: String?
+        if let botID {
+            do {
+                let binding = try await client.botBinding(bot: botID)
+                let name = (binding.model ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if !name.isEmpty { boundModel = name } else { bindingNote = "binding has no model" }
+            } catch {
+                bindingNote = "binding unreadable: \(error)"
+            }
         }
         if let boundModel {
             // Printed exactly as the binding stores it: a name that already carries its own
@@ -6571,9 +6583,20 @@ public final class AppModel: ObservableObject {
         }
         // A newer read owns the pill now, or the owner has moved on to another bot: either way this
         // answer is about a selection that is no longer on screen.
+        // A last honest word rather than the empty fallback: the driver's default is a real answer
+        // about this bot, and the note says where it came from. `Model` stays only for a bot that
+        // named nothing at all.
+        if answer.label == nil, let botID,
+           let catalogue = try? await modelCatalog(for: botID) {
+            if let fallback = catalogue.default, !fallback.isEmpty {
+                answer = (fallback, nil)
+                bindingNote = bindingNote ?? "the driver's default"
+            }
+        }
         guard epoch == modelLabelEpoch, botID == selectedBotID else { return }
         modelLabel = answer.label
         modelProvider = answer.provider
+        modelLabelNote = bindingNote
     }
 
     // MARK: Unread

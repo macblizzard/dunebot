@@ -120,10 +120,12 @@ public struct ComposerModelPill: View, Equatable {
     public init(provider: String?,
                 model: String?,
                 isEnabled: Bool = true,
+                note: String? = nil,
                 onOpen: @escaping () -> Void) {
         self.provider = provider
         self.model = model
         self.isEnabled = isEnabled
+        self.note = note
         self.onOpen = onOpen
     }
 
@@ -133,6 +135,7 @@ public struct ComposerModelPill: View, Equatable {
         lhs.provider == rhs.provider
             && lhs.model == rhs.model
             && lhs.isEnabled == rhs.isEnabled
+            && lhs.note == rhs.note
     }
 
     /// The tinted round glyph's side. The pill's height is the row's own control height, given by
@@ -175,6 +178,7 @@ public struct ComposerModelPill: View, Equatable {
         .onHoverCompat { isHovered = $0 }
         .disabled(!isEnabled)
         .opacity(isEnabled ? 1 : 0.55)
+        .help(note ?? "")
         .lineLimit(1)
         // One element to VoiceOver. The count is announced by the row that draws it, not here.
         .accessibilityElement(children: .ignore)

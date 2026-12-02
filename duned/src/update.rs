@@ -453,7 +453,17 @@ pub async fn fetch_latest(client: &reqwest::Client, api: &str) -> Result<Release
         .map_err(|e| format!("the release feed is unreachable ({e})"))?;
     let status = response.status();
     if !status.is_success() {
-        return Err(format!("the release feed answered {}", status.as_u16()));
+        // **A private repository is not an outage.** `dunebot` is private, so an anonymous check
+        // gets 404 and used to report "the release feed is unreachable" — an orange error on a
+        // perfectly healthy host, for a feed that will never answer without a token. Say what it
+        // is, so the app can draw it quietly instead of as a failure.
+        return Err(match status.as_u16() {
+            401 | 403 | 404 => format!(
+                "there is no public release feed for this repository (HTTP {})",
+                status.as_u16()
+            ),
+            code => format!("the release feed answered {code}"),
+        });
     }
     let text = response
         .text()
