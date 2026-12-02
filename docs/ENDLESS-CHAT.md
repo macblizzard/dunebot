@@ -130,6 +130,7 @@ Sections, in order:
 | Section | Contents |
 |---|---|
 | Connection | host card (name, `direct`/`reconnecting`, rtt), then *Connect a server*, *Manage Devices*, *Sign out* — three actions, no more |
+| Desktop | what the host's image carries (`Xvfb`, `x11vnc`, `Chromium`), whether the agent desktop is wired, and the host's own command that flips it — drawn by `Sources/DuneUI/DesktopSettingsSection.swift` on both apps |
 | Chat | show reasoning toggle, expand-reasoning toggle, show tool output toggle |
 | Devices | one row per device, `this phone` badge, revoke — its own sub-screen |
 | About | app version + build (from `Bundle`), protocol version |

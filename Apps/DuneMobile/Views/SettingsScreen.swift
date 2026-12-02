@@ -272,6 +272,7 @@ struct SettingsScreen: View {
 
             groupHeader("Host")
             connectionSection
+            desktopSection
             providersSection
             accountsSection
             savedHostsSection
@@ -593,6 +594,22 @@ struct SettingsScreen: View {
                     .font(TypeScale.font(TypeScale.label))
             }
         }
+    }
+
+    // MARK: Desktop
+
+    /// The host's own desktop, drawn by the section both apps share.
+    ///
+    /// It sits directly under Connection because it is the same subject one step on: Connection says
+    /// whether this phone can reach the host at all; Desktop says what that host has when it does.
+    /// Neither the reading nor the words live here — `DesktopSettingsSection` owns both, so the Mac
+    /// cannot end up saying something different about the same host.
+    private var desktopSection: some View {
+        // The client is a value; reading it here keeps the pairing lookup on the main actor, and the
+        // read itself can then run wherever the section's task runs.
+        let desktop = app.desktop
+        return DesktopSettingsSection(load: { try await desktop.get() })
+            .listRowBackground(Tokens.surface)
     }
 
     // MARK: How to set up a host

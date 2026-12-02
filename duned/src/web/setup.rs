@@ -655,6 +655,14 @@ async fn settings_body(web: &Web, session: &Session, notice: Option<(StatusCode,
                                     }
                                 }
                             }
+                            // The host's own desktop, in the app's sidebar order: Connection, then
+                            // Desktop. Drawn disabled because the browser cannot run a shell on the
+                            // host — the report and the command are the apps' Settings ▸ Desktop.
+                            (settings_disabled(
+                                "Desktop",
+                                "What the host's image carries for a screen, and whether the accessibility sidecar is wired.",
+                                "The browser cannot run a command on the host; the apps' Settings ▸ Desktop reads the report and copies the command.",
+                            ))
                             // The host's own name: the one setup recorded, editable here.
                             div class="settings-row" {
                                 div class="settings-text" {

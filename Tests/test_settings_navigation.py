@@ -3,7 +3,8 @@
 Thirteen panes in a horizontal `TabView` pushed the last ones behind an overflow chevron, so a
 settings window's contents depended on its width — and the owner reported tabs they could not reach
 without discovering the chevron. The navigation is now one enumerated list drawn as a sidebar, with
-the window resizable and the sidebar scrollable.
+the window resizable and the sidebar scrollable. (Fourteen now: Desktop was added beside Connection,
+and this list is how a sixteenth would be caught.)
 
 The promise these guards hold is not "it looks like a sidebar". It is **nothing is unreachable**:
 every pane the window had is a case, every case is drawn by the sidebar, and every case has a view
@@ -27,7 +28,7 @@ PHONE_SRC = PHONE.read_text(encoding="utf-8")
 #: Every pane the window had before the sidebar, and still has after it.
 PANES = [
     "Chat", "Bots", "Approvals", "Providers", "Integrations", "Computer", "Connection",
-    "Vault", "Appearance", "Notifications", "Caching", "Shortcuts", "About",
+    "Desktop", "Vault", "Appearance", "Notifications", "Caching", "Shortcuts", "About",
 ]
 
 GROUPS = ["Conversations", "Host", "Account", "This Mac"]
@@ -65,7 +66,7 @@ class TheMacHasASidebarNotATabStrip(unittest.TestCase):
 
 
 class EveryPaneIsReachable(unittest.TestCase):
-    def test_all_thirteen_panes_are_cases_with_a_title(self):
+    def test_every_pane_is_a_case_with_a_title(self):
         body = section_body(MAC_SRC)
         cases = re.findall(r"^\s+case (\w+)", body, flags=re.MULTILINE)
         # The grouped `case a, b, c` lines are part of the enumeration too.
@@ -101,15 +102,15 @@ class EveryPaneIsReachable(unittest.TestCase):
         # Conversations / Host / Account carry the panes the report asked for.
         mapping = section_body(MAC_SRC)
         self.assertIn("case .chat, .bots, .approvals: return .conversations", mapping)
-        self.assertIn("case .providers, .integrations, .computer, .connection: return .host", mapping)
+        self.assertIn("case .providers, .integrations, .computer, .connection, .desktop: return .host", mapping)
         self.assertIn("case .vault, .appearance, .notifications, .caching: return .account", mapping)
 
     def test_every_settings_view_is_still_constructed(self):
         for view in ("ChatSettingsTab", "BotsSettingsTab", "ApprovalSettingsTab",
                      "ProvidersSettingsTab", "IntegrationsTab", "LocalComputerSettingsView",
-                     "ConnectionSettingsTab", "VaultSettingsTab", "AppearanceSettingsTab",
-                     "NotificationsSettingsTab", "CachingSettingsTab", "ShortcutsSettingsTab",
-                     "AboutSettingsTab"):
+                     "ConnectionSettingsTab", "DesktopSettingsPane", "VaultSettingsTab",
+                     "AppearanceSettingsTab", "NotificationsSettingsTab", "CachingSettingsTab",
+                     "ShortcutsSettingsTab", "AboutSettingsTab"):
             self.assertIn(view + "(", MAC_SRC, f"{view} is no longer reachable")
 
 
@@ -131,7 +132,7 @@ class ThePhoneSettingsAreGrouped(unittest.TestCase):
         conversations = order('groupHeader("Conversations")', "chatSection", "rosterSection",
                               "approvalsSection", 'groupHeader("Host")')
         self.assertEqual(conversations, sorted(conversations))
-        host = order('groupHeader("Host")', "connectionSection", "providersSection",
+        host = order('groupHeader("Host")', "connectionSection", "desktopSection", "providersSection",
                      "accountsSection", 'groupHeader("Account")')
         self.assertEqual(host, sorted(host))
         account = order('groupHeader("Account")', "vaultSection", "appearanceSection",
@@ -143,9 +144,9 @@ class ThePhoneSettingsAreGrouped(unittest.TestCase):
         body = PHONE_SRC[PHONE_SRC.index("    var body: some View {"):]
         body = body[:body.index(".listStyle(.insetGrouped)")]
         for section in ("chatSection", "rosterSection", "approvalsSection", "connectionSection",
-                        "providersSection", "accountsSection", "vaultSection", "appearanceSection",
-                        "notificationsSection", "storageSection", "devicesSection",
-                        "diagnosticsSection", "updateSection", "aboutSection"):
+                        "desktopSection", "providersSection", "accountsSection", "vaultSection",
+                        "appearanceSection", "notificationsSection", "storageSection",
+                        "devicesSection", "diagnosticsSection", "updateSection", "aboutSection"):
             self.assertIn(section, body, f"{section} is no longer on the screen")
 
 
