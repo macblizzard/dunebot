@@ -1,7 +1,7 @@
 #!/bin/sh
 # Dunebot host installer — one command, one container.
 #
-#   curl -fsSL https://macblizzard.github.io/dunebot-downloads/install.sh | sh
+#   curl -fsSL https://macblizzard.github.io/dunebot-releases/install.sh | sh
 #
 # What it does, in order:
 #
@@ -154,6 +154,6 @@ Dunebot is running.
 
   Logs     docker logs -f $NAME
   Stop     docker stop $NAME
-  Upgrade  curl -fsSL https://macblizzard.github.io/dunebot-downloads/install.sh | sh
+  Upgrade  curl -fsSL https://macblizzard.github.io/dunebot-releases/install.sh | sh
   Remove   ... | sh -s -- --uninstall      (add --purge to delete the bots with it)
 EOF
