@@ -83,11 +83,11 @@ pub const FAILURE_SECONDS: f64 = 60.0;
 /// The newest releases of the repository. `releases/latest` is the newest release of *anything*
 /// and an app release carries no host binary — `setup/install.sh` asks the same question the same
 /// way for the same reason.
-pub const RELEASES_API: &str = "https://api.github.com/repos/macblizzard/dunebot/releases?per_page=40";
+pub const RELEASES_API: &str = "https://api.github.com/repos/macblizzard/dunebot-releases/releases?per_page=40";
 
 /// Where the assets live. Overridable (`DUNED_UPDATE_BASE`) so a mirror — or a test's own
 /// listener — can serve them; the default is what `setup/install.sh` downloads from.
-pub const DOWNLOAD_BASE: &str = "https://github.com/macblizzard/dunebot/releases/download";
+pub const DOWNLOAD_BASE: &str = "https://github.com/macblizzard/dunebot-releases/releases/download";
 
 /// The release tag series this service publishes under, and the one the installer reads.
 const TAG_PREFIX: &str = "duned-v";

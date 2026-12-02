@@ -25,7 +25,10 @@
 # service restarted. `--uninstall` reverses it and keeps state; `--uninstall --purge` deletes it.
 set -eu
 
-REPO=${DUNE_REPO:-macblizzard/dunebot}
+# The **public** releases repo. This repository is private, so a first install on a fresh host — which
+# has no credentials — can only read the assets from the mirror that `Tools/release/publish_duned_assets.sh`
+# fills. `duned` reads the same feed (`duned/src/update.rs`), so install and upgrade agree.
+REPO=${DUNE_REPO:-macblizzard/dunebot-releases}
 VERSION=${DUNE_VERSION:-latest}
 BASE_URL=${DUNE_BASE_URL:-}
 PREFIX=${DUNE_PREFIX:-/opt/dune}

@@ -400,6 +400,59 @@ fn appearance_control(session: &Session) -> Markup {
     }
 }
 
+/// The Desktop rows: what this host actually has, and the command that changes the half it can.
+///
+/// Two different things are called "the desktop" and mixing them costs the user 1.3 GB for something
+/// the image already carries, so they are two rows with their own sentence. The command is rendered
+/// from the host's own `desktop_report` module, never retyped here.
+fn desktop_rows() -> Markup {
+    let report = crate::desktop_report::from_env_payload();
+    let installed = report["botComputer"]["installed"].as_bool().unwrap_or(false);
+    let agent_on = report["agentDesktop"]["enabled"].as_bool().unwrap_or(false);
+    let command = report["commands"]
+        [if agent_on { "remove" } else { "add" }]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    let bot_note = if installed {
+        "X, VNC and Chromium are in this image: every bot has a screen it can drive."
+    } else {
+        "This image does not carry X, VNC and Chromium; a bot's screen will not start."
+    };
+    let agent_note = if agent_on {
+        "On. A bot can address native applications by element instead of by pixel."
+    } else {
+        "Off. Native applications can only be driven by pixel without it."
+    };
+    html! {
+        (settings_row(
+            "Bot computer",
+            bot_note,
+            html! { span class=(if installed { "settings-state ok" } else { "settings-state warn" }) {
+                (if installed { "Installed" } else { "Not installed" })
+            }},
+        ))
+        (settings_row(
+            "Agent desktop",
+            agent_note,
+            html! { span class=(if agent_on { "settings-state ok" } else { "settings-state" }) {
+                (if agent_on { "On" } else { "Off" })
+            }},
+        ))
+        div class="settings-row" {
+            div class="settings-text" {
+                span class="settings-label" { "Change it" }
+                span class="settings-note" {
+                    "Run this on the host, not here: it is the installer, and it upgrades in place."
+                }
+            }
+            div class="settings-control" {
+                code class="settings-command" { (command) }
+            }
+        }
+    }
+}
+
 /// One settings row: what it is, what it does, and the one control that does it.
 fn settings_row(label: &str, note: &str, control: Markup) -> Markup {
     html! {
@@ -534,6 +587,7 @@ async fn settings_body(web: &Web, session: &Session, notice: Option<(StatusCode,
                                 "/app/providers",
                                 "Integrations",
                             ))
+                            (desktop_rows())
                             (settings_disabled(
                                 "Computer",
                                 "The bot's own desktop: what it can see and drive on this machine.",

@@ -39,6 +39,7 @@ mod cli;
 mod conversation;
 mod credentials;
 mod desktop;
+mod desktop_report;
 mod desktop_sidecar;
 mod secrets;
 mod search;
@@ -692,6 +693,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         // byte-for-byte proxy of the sidecar's own (see desktop_sidecar.rs); on a host with no
         // `DUNED_DESKTOP_URL` they all answer `503 desktop_unavailable` naming that variable, which
         // is what the standalone container does — the existing display path is untouched.
+        // What desktop this host has, and the installer's own flags to change it. Read by
+        // the apps' Settings -> Desktop section; see `desktop_report.rs`.
+        .route("/v1/desktop", get(desktop_report::report))
         .route("/v1/bots/{profile}/desktop/health", get(desktop_sidecar::health))
         .route("/v1/bots/{profile}/desktop/apps", get(desktop_sidecar::apps))
         .route("/v1/bots/{profile}/desktop/snapshot", get(desktop_sidecar::snapshot))
