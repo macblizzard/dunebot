@@ -167,7 +167,10 @@ class TheImageStaysRustFirst(unittest.TestCase):
         # may be the copy out of the harness stage that built it.
         stages = re.split(r"(?m)^FROM ", code)
         runtime = stages[-1]
-        for needle in ["python3", "python-slim", "pip install", "npm ", "npm@", "nodejs"]:
+        # `python3` is installed on purpose — for the bot's own scripts, the same reason Node is here
+        # for the npm harnesses (`Tests/test_runtime_ships_python_for_the_bot.py` pins it). What must
+        # never appear is an *installer* or a build toolchain for the image itself.
+        for needle in ["python-slim", "pip install", "npm ", "npm@", "nodejs", "gcc", "musl-dev"]:
             self.assertNotIn(needle, runtime, f"the runtime image must not involve {needle!r}")
         # `node` may only arrive from a harness stage (the copy) or be *referenced* by a path that
         # already exists there — the Codex shim is a symlink into `/usr/local/lib/node_modules`, and a

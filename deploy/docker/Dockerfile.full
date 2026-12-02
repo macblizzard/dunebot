@@ -178,7 +178,7 @@ ARG CODEX_VERSION=0.172.0
 ARG CODEX_ACP_VERSION=2.12.1
 
 LABEL org.opencontainers.image.title="duned + opencode + omp + codex" \
-      org.opencontainers.image.description="Dunebot host service plus three ACP harnesses (opencode, omp, codex-acp): one container that can run a bot end to end. Rust daemon, single-binary omp, pinned Codex pair, no Python, no package manager." \
+      org.opencontainers.image.description="Dunebot host service plus three ACP harnesses (opencode, omp, codex-acp): one container that can run a bot end to end. Rust daemon, single-binary omp, pinned Codex pair, python3 for the bot's own scripts, no package manager." \
       org.opencontainers.image.source="https://github.com/macblizzard/dunebot" \
       org.opencontainers.image.url="https://github.com/macblizzard/dunebot" \
       org.opencontainers.image.documentation="https://github.com/macblizzard/dunebot/blob/main/deploy/docker/README.md" \
@@ -214,7 +214,14 @@ LABEL org.opencontainers.image.title="duned + opencode + omp + codex" \
 # the large one (~740 MB with its libraries on this Alpine). The image's own sizes are in README.md.
 # Without them the pane still works but says so in one sentence ("this host has no display: Xvfb and
 # x11vnc are not installed — …") instead of pretending.
+# `python3` and `py3-pip` are for the **bot**, not for `duned`. A coding-agent harness is expected to
+# reach for a script — parse a CSV, scrape with a library, automate something — and an image without
+# an interpreter turns that into "install it yourself first" on every turn. The rule was never "no
+# interpreter in the image": Node has been here since Codex and opencode arrived, for the same
+# reason. The rule is that **nothing `duned` needs at runtime is a script**, which `Tests/test_rust_first.py`
+# still enforces over this repository's own files. Measured cost: ~55 MB on a 3.3 GB image.
 RUN apk add --no-cache tini bash git ca-certificates libstdc++ \
+    python3 py3-pip \
     xvfb x11vnc \
     openbox tint2 pcmanfm lxterminal xwallpaper font-dejavu xprop xwininfo xdotool \
     chromium \

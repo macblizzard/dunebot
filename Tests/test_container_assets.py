@@ -191,21 +191,23 @@ class FullImage(unittest.TestCase):
         self.assertIn('"@openai/codex@${CODEX_VERSION}"', code)
         self.assertIn('"@agentclientprotocol/codex-acp@${CODEX_ACP_VERSION}"', code)
 
-    def test_the_runtime_carries_no_python_and_no_package_manager(self) -> None:
-        """Node is in the full image for one reason, and npm still never reaches the runtime.
+    def test_npm_never_reaches_the_runtime(self) -> None:
+        """Node is in the full image for one reason: the two npm *packages* that are harnesses.
 
         `codex` and `codex-acp` are npm packages, so the full image copies the Node binary and the
-        two global packages out of a build stage. Everything that *installs* stays in that stage:
-        the runtime has no npm, no pip and no Python, and the slim image has no Node at all.
+        two global packages out of a build stage. Everything that *installs* stays in that stage —
+        npm never reaches the runtime, and the slim image has no Node at all.
+
+        The interpreter rule is narrower than it looks: `python3` and `pip` **are** installed, for the
+        bot's own scripts, which is the same reason Node is here
+        (`Tests/test_runtime_ships_python_for_the_bot.py` pins that). What must never appear is a
+        second installer for the *image* — npm, a python build toolchain, a package-manager step.
         """
         code = instructions(FULLFILE)
         self.assertIn("FROM node:22-alpine AS codex", code)
         self.assertIn("--from=codex", code)
-        # The runtime stage is everything after the *plain* alpine base (the `harness` and `codex`
-        # stages also start from alpine, and they are where installing is allowed).
         runtime = code.split("FROM alpine:3.22\n", 1)[1]
-        for needle in ["python3", "python-slim", "pip install", "npm install", "npm@", "nodejs",
-                       "apk add --no-cache npm"]:
+        for needle in ["npm install", "npm@", "nodejs", "python-slim", "pip install", "gcc", "musl-dev"]:
             self.assertFalse(needle in runtime,
                              f"the runtime stage must not involve {needle!r}")
 
