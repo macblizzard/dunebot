@@ -1,5 +1,14 @@
-//! Rooms (group chats). The engine hosts them: `groups.create/list/log/send/rename/disband` own the
-//! log and route to members, so this module is a translator — exactly the production bridge's job.
+//! Rooms (group chats). Two hosts, one set of routes.
+//!
+//! An **engine** host keeps its rooms on the engine: `groups.create/list/log/send/rename/disband`
+//! own the log and route to members, so this module is a translator — exactly the production
+//! bridge's job. A **direct** host (installed from `dunebot.app/install`, no engine) owns the room
+//! itself: `rooms_host.rs` stores the roster and the log in `bridge.db` and asks each member's
+//! harness for a turn.
+//!
+//! Which one answers is the question `/v1/categories` already asks — an engine home with profiles
+//! under `profiles/` owns the host — so a host behaves one way or the other, never a mixture. The
+//! engine path is unchanged; the apps' decoders were written against it.
 //!
 //! Shapes mirror `Bridge/dune_bridge/rooms.py` field-for-field, because the app's decoders were
 //! written against that.
@@ -15,12 +24,17 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 
 type Fail = (StatusCode, Json<Value>);
-const MIN_MEMBERS: usize = 2;
-const MAX_MEMBERS: usize = 6;
+pub(crate) const MIN_MEMBERS: usize = 2;
+pub(crate) const MAX_MEMBERS: usize = 6;
 
 #[derive(Deserialize)]
 pub struct LogQuery {
     pub since_seq: Option<i64>,
+    /// Only lines older than this — paging back. A direct host answers it; the engine's `groups.log`
+    /// has no equivalent, so the engine path ignores it (the apps page back with `since_seq` only).
+    pub before: Option<i64>,
+    /// Page size. Defaults to 200, the number the engine path has always asked for.
+    pub limit: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -53,6 +67,36 @@ pub struct RenameBody {
 fn bad(status: StatusCode, msg: impl Into<String>) -> Fail {
     (status, Json(json!({"detail": msg.into()})))
 }
+
+/// The checks both hosts make before anything is created: 2–6 members, no bot twice, a name that
+/// is not empty and not a paragraph. Shared so a local room and an engine room cannot be born under
+/// different rules — and so the sentence the app shows is the same on either host.
+pub(crate) fn validated_members(body: &CreateBody) -> Result<(String, Vec<String>), Fail> {
+    if body.members.len() < MIN_MEMBERS || body.members.len() > MAX_MEMBERS {
+        return Err(bad(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!("a group chat has {MIN_MEMBERS}-{MAX_MEMBERS} bots"),
+        ));
+    }
+    let name = if body.name.trim().is_empty() {
+        "Group chat".to_string()
+    } else {
+        body.name.trim().to_string()
+    };
+    if name.chars().count() > 80 {
+        return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "name is too long"));
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut profiles = Vec::with_capacity(body.members.len());
+    for member in &body.members {
+        if !seen.insert(member.profile.clone()) {
+            return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "a bot is in the list twice"));
+        }
+        profiles.push(member.profile.clone());
+    }
+    Ok((name, profiles))
+}
+
 
 /// `_actor_label` in the bridge: the transcript shows a handle without its leading '@'.
 fn actor_label(actor: &Value) -> Option<String> {
@@ -166,6 +210,9 @@ pub async fn list_rooms(
     headers: HeaderMap,
 ) -> Result<Json<Value>, Fail> {
     require_device(&st, &headers)?;
+    if !crate::rooms_host::engine_host(&st) {
+        return crate::rooms_host::list(&st).await;
+    }
     let result = rpc(&st.engine_ws, st.engine_token(), "groups.list", json!({"limit": 50}))
         .await
         .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))?;
@@ -190,29 +237,19 @@ pub async fn create_room(
     Json(body): Json<CreateBody>,
 ) -> Result<Json<Value>, Fail> {
     require_device(&st, &headers)?;
-    if body.members.len() < MIN_MEMBERS || body.members.len() > MAX_MEMBERS {
-        return Err(bad(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            format!("a group chat has {MIN_MEMBERS}-{MAX_MEMBERS} bots"),
-        ));
+    let (name, profiles) = validated_members(&body)?;
+    if !crate::rooms_host::engine_host(&st) {
+        return crate::rooms_host::create(&st, &name, &profiles).await;
     }
-    let name = if body.name.trim().is_empty() { "Group chat".to_string() } else { body.name.trim().to_string() };
-    if name.chars().count() > 80 {
-        return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "name is too long"));
-    }
-    let mut seen = std::collections::HashSet::new();
-    let mut members = Vec::new();
-    for m in &body.members {
-        if !seen.insert(m.profile.clone()) {
-            return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "a bot is in the list twice"));
-        }
+    let mut members = Vec::with_capacity(profiles.len());
+    for profile in &profiles {
         // `member_id` is required by the engine (code 5111 without it); the bridge uses the profile
         // name as the member id, and the handle without a leading '@'.
         members.push(json!({
-            "member_id": m.profile,
-            "profile": m.profile,
-            "handle": m.profile,
-            "display_name": m.profile,
+            "member_id": profile,
+            "profile": profile,
+            "handle": profile,
+            "display_name": profile,
         }));
     }
 
@@ -249,7 +286,10 @@ pub async fn room_log(
     Query(q): Query<LogQuery>,
 ) -> Result<Json<Value>, Fail> {
     require_device(&st, &headers)?;
-    let mut params = json!({"room_id": room_id, "limit": 200});
+    if !crate::rooms_host::engine_host(&st) {
+        return crate::rooms_host::log(&st, &room_id, q.since_seq, q.before, q.limit).await;
+    }
+    let mut params = json!({"room_id": room_id, "limit": q.limit.unwrap_or(200).clamp(1, 200)});
     if let Some(since) = q.since_seq {
         params["since_seq"] = json!(since);
     }
@@ -314,6 +354,9 @@ pub async fn send_room(
     if text.is_empty() {
         return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "text is required"));
     }
+    if !crate::rooms_host::engine_host(&st) {
+        return crate::rooms_host::send(&st, &room_id, &text, body.event_id).await;
+    }
     let event_id = body
         .event_id
         .filter(|e| !e.trim().is_empty())
@@ -347,6 +390,9 @@ pub async fn rename_room(
     if name.chars().count() > 80 {
         return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "name is too long"));
     }
+    if !crate::rooms_host::engine_host(&st) {
+        return crate::rooms_host::rename(&st, &room_id, &name).await;
+    }
     // `groups.rename` writes an event, and the gateway requires an event_id for it.
     rpc(
         &st.engine_ws,
@@ -365,6 +411,9 @@ pub async fn disband_room(
     Path(room_id): Path<String>,
 ) -> Result<Json<Value>, Fail> {
     require_device(&st, &headers)?;
+    if !crate::rooms_host::engine_host(&st) {
+        return crate::rooms_host::disband(&st, &room_id).await;
+    }
     rpc(
         &st.engine_ws,
         st.engine_token(),
@@ -374,4 +423,142 @@ pub async fn disband_room(
     .await
     .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))?;
     Ok(Json(json!({"room_id": room_id, "disbanded": true})))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn auth() -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            axum::http::header::AUTHORIZATION,
+            "Bearer test-local-token".parse().unwrap(),
+        );
+        headers
+    }
+
+    /// A direct host: no `profiles/` under the engine home, so `engine_host` is false and the
+    /// routes must answer from `bridge.db`. `bots` are written as harness bots so `create` accepts
+    /// them; the file is never read here.
+    fn direct_host(tag: &str, bots: &[&str]) -> std::path::PathBuf {
+        let dir = crate::test_support::scratch(tag);
+        for bot in bots {
+            let harness = crate::harness::binding::harness_home(&dir, bot);
+            std::fs::create_dir_all(&harness).unwrap();
+            std::fs::write(harness.join("binding.json"), "{}").unwrap();
+        }
+        dir
+    }
+
+    fn body(name: &str, bots: &[&str]) -> CreateBody {
+        CreateBody {
+            name: name.to_string(),
+            members: bots.iter().map(|b| MemberIn { profile: (*b).to_string() }).collect(),
+        }
+    }
+
+    /// The whole point: on a host with no engine, creating a room used to answer
+    /// `502 engine unreachable … Connection refused` because every route asked `groups.create`.
+    /// It must now answer from this host's own store.
+    #[tokio::test]
+    async fn a_direct_host_creates_and_lists_rooms_without_an_engine() {
+        let dir = direct_host("rooms-direct", &["aria", "cody"]);
+        let st = std::sync::Arc::new(crate::test_support::state(&dir));
+        assert!(!crate::rooms_host::engine_host(&st));
+
+        let created = create_room(
+            State(std::sync::Arc::clone(&st)),
+            auth(),
+            Json(body("Lab", &["aria", "cody"])),
+        )
+        .await
+        .expect("a direct host creates its own room");
+        let room_id = created.0["room"]["room_id"].as_str().unwrap().to_string();
+        assert_eq!(created.0["room"]["name"], json!("Lab"));
+        assert!(created.0["room"]["created_at"].as_f64().unwrap() > 0.0);
+
+        let listed = list_rooms(State(std::sync::Arc::clone(&st)), auth()).await.unwrap().0;
+        assert_eq!(listed["rooms"].as_array().unwrap().len(), 1);
+        assert_eq!(listed["rooms"][0]["room_id"], json!(room_id));
+
+        // The log of a brand-new room is empty but still names its cursor.
+        let log = room_log(
+            State(std::sync::Arc::clone(&st)),
+            auth(),
+            Path(room_id.clone()),
+            Query(LogQuery { since_seq: None, before: None, limit: None }),
+        )
+        .await
+        .unwrap()
+        .0;
+        assert_eq!(log["events"], json!([]));
+        assert_eq!(log["latest_seq"], json!(0));
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The other half of the branch: an engine host keeps translating. With a profile under the
+    /// engine home and nothing listening on the socket, the route must still try the engine (and
+    /// answer 502) rather than quietly creating a local room the engine will never know about.
+    #[tokio::test]
+    async fn an_engine_host_still_translates_to_the_engine() {
+        let dir = crate::test_support::scratch("rooms-engine");
+        std::fs::create_dir_all(dir.join("engine").join("profiles").join("cody")).unwrap();
+        let st = std::sync::Arc::new(crate::test_support::state(&dir));
+        assert!(crate::rooms_host::engine_host(&st));
+
+        let list = list_rooms(State(std::sync::Arc::clone(&st)), auth()).await.unwrap_err();
+        assert_eq!(list.0, StatusCode::BAD_GATEWAY, "the translator is still the engine path");
+        assert!(list.1.0["detail"].as_str().unwrap().contains("engine unreachable"));
+
+        let created = create_room(
+            State(std::sync::Arc::clone(&st)),
+            auth(),
+            Json(body("Lab", &["aria", "cody"])),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(created.0, StatusCode::BAD_GATEWAY);
+        assert!(st.store.room_list(10).is_empty(), "no local room was written on an engine host");
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_shared_checks_are_the_ones_both_hosts_make() {
+        // 2–6 bots. `create_room` and `rooms_host::create` both begin from this.
+        assert_eq!(validated_members(&body("x", &["a"])).unwrap_err().0, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(
+            validated_members(&body("x", &["a", "b", "c", "d", "e", "f", "g"])).unwrap_err().0,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+        // A duplicate is refused before anything is written.
+        assert_eq!(
+            validated_members(&body("x", &["a", "a"])).unwrap_err().0,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+        // An unnamed room is still a room; a paragraph is not a name.
+        assert_eq!(validated_members(&body("   ", &["a", "b"])).unwrap().0, "Group chat");
+        let long = "x".repeat(81);
+        assert_eq!(validated_members(&body(&long, &["a", "b"])).unwrap_err().0, StatusCode::UNPROCESSABLE_ENTITY);
+        // And a good one comes back trimmed, with the roster in order.
+        let (name, profiles) = validated_members(&body("  Lab  ", &["a", "b"])).unwrap();
+        assert_eq!(name, "Lab");
+        assert_eq!(profiles, vec!["a".to_string(), "b".to_string()]);
+    }
+
+    /// `LocalToken` is named so this module compiles against the same credential the state helper
+    /// mints; without the import the test would silently use a different string.
+    #[tokio::test]
+    async fn the_test_bearer_is_the_state_helpers_local_token() {
+        let dir = crate::test_support::scratch("rooms-token");
+        let st = crate::test_support::state(&dir);
+        assert!(st.local_token.matches("test-local-token"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }

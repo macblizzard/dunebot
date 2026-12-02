@@ -28,16 +28,16 @@ Where the owner is `engine`, the **Seam** column names the JSON-RPC method or ro
 
 ## Totals
 
-**104 features.** `WORKS_AS_IS` 56 · `NEEDS_APP_WORK` 12 · `NEEDS_DAEMON_WORK` 19 · `NEEDS_HARNESS_ADAPTER` 3 · `NEEDS_HOST_CAPABILITY` 5 · `AT_RISK` 7 · `DROP` 2
+**104 features.** `WORKS_AS_IS` 57 · `NEEDS_APP_WORK` 12 · `NEEDS_DAEMON_WORK` 19 · `NEEDS_HARNESS_ADAPTER` 3 · `NEEDS_HOST_CAPABILITY` 5 · `AT_RISK` 6 · `DROP` 2
 
 | Status | Count |
 |---|---|
-| `WORKS_AS_IS` | 56 |
+| `WORKS_AS_IS` | 57 |
 | `NEEDS_APP_WORK` | 12 |
 | `NEEDS_DAEMON_WORK` | 19 |
 | `NEEDS_HARNESS_ADAPTER` | 3 |
 | `NEEDS_HOST_CAPABILITY` | 5 |
-| `AT_RISK` | 7 |
+| `AT_RISK` | 6 |
 | `DROP` | 2 |
 
 ## Onboarding & pairing
@@ -182,7 +182,7 @@ Rooms, and one bot talking to another.
 |---|---|---|---|---|---|
 | `multi-bot-to-bot` | One bot messages another, in the conversation the owner sees | `daemon` | `NEEDS_DAEMON_WORK` | delivery opens the engine socket, resumes the pointer and submits a prompt; it must run a harness turn instead | duned/src/bot_message.rs; duned/src/transfers.rs; Sources/DuneKit/BotAsk.swift |
 | `multi-pet-ask` | The desktop pet's fast ask, in its own bounded session | `daemon` | `NEEDS_DAEMON_WORK` | the route works but answers by submitting an engine prompt; it needs a short-lived harness session per ask | duned/src/bot_message.rs (post_ask, pet session rotation); Sources/DuneKit/PetChat.swift; Apps/DuneMac/Pets/PetBalloonView.swift |
-| `multi-rooms` | Group rooms: roster, log, send, rename, disband | `engine` | `AT_RISK` | the engine hosted rooms and its driver chose which members answered; nothing in ACP orchestrates N agents **Mitigation:** duned becomes the room orchestrator: fan one send out to N harness turns in parallel and interleave the logs — a real build, and the only way to keep rooms | duned/src/rooms.rs; Sources/DuneUI/GroupChatViews.swift; Sources/DuneKit/Rooms.swift; Sources/DuneKit/CanonicalBotChat.swift |
+| `multi-rooms` | Group rooms: roster, log, send, rename, disband | `daemon` | `WORKS_AS_IS` | none | duned/src/rooms_host.rs; duned/src/store.rs; Sources/DuneUI/GroupChatViews.swift; Sources/DuneKit/Rooms.swift |
 | `multi-transfers` | The bot-to-bot transfer log | `daemon` | `WORKS_AS_IS` | none | duned/src/transfers.rs; Sources/DuneKit/BotActivityTracker.swift |
 
 ## Lifecycle & diagnostics
@@ -237,7 +237,7 @@ The browser client duned serves at `/app`: the surfaces it has, and the ones it 
 
 ## Appendix: the engine seam, in one list
 
-17 features are engine-owned today. Each rides a JSON-RPC method (or an engine→app server request) that must be re-implemented in duned, mapped onto ACP, or retired — this is the worklist a harness adapter is measured against.
+16 features are engine-owned today. Each rides a JSON-RPC method (or an engine→app server request) that must be re-implemented in duned, mapped onto ACP, or retired — this is the worklist a harness adapter is measured against.
 
 | Feature | Status | Seam |
 |---|---|---|
@@ -256,12 +256,11 @@ The browser client duned serves at `/app`: the surfaces it has, and the ones it 
 | `work-subagents` | `AT_RISK` | agents.list, subagent.list, the engine's delegate_task tool |
 | `host-desktop` | `NEEDS_HOST_CAPABILITY` | display.status/start/stop/observe/lease.acquire/lease.release, /v1/display/ws (RFB) |
 | `host-screenshot` | `NEEDS_HOST_CAPABILITY` | display.thumbnail, the engine's computer_use tool |
-| `multi-rooms` | `AT_RISK` | groups.create/list/log/send/rename/disband |
 | `work-usage` | `AT_RISK` | session.usage |
 
 ## Appendix: everything at risk, with the only way it survives
 
-7 features cannot be provided by ACP v1 as it stands. Each names the mitigation that would keep it — or the sentence to tell the owner if it goes.
+6 features cannot be provided by ACP v1 as it stands. Each names the mitigation that would keep it — or the sentence to tell the owner if it goes.
 
 ### `chat-session-verbs` — /compress, /branch, /undo, /context as composer commands
 
@@ -297,13 +296,6 @@ The browser client duned serves at `/app`: the surfaces it has, and the ones it 
 - **Seam:** agents.list, subagent.list, the engine's delegate_task tool
 - **Mitigation:** a harness-native task tool if its ACP surface ever exposes one (opencode has one internally); otherwise the feature is a second bot the owner addresses directly
 - **Evidence:** Sources/DuneUI/DuneCommandCatalogue.swift (review, agents); duned/src/relay.rs CLIENT_METHODS (agents.list, subagent.list)
-
-### `multi-rooms` — Group rooms: roster, log, send, rename, disband
-
-- **Why:** the engine hosted rooms and its driver chose which members answered; nothing in ACP orchestrates N agents
-- **Seam:** groups.create/list/log/send/rename/disband
-- **Mitigation:** duned becomes the room orchestrator: fan one send out to N harness turns in parallel and interleave the logs — a real build, and the only way to keep rooms
-- **Evidence:** duned/src/rooms.rs; Sources/DuneUI/GroupChatViews.swift; Sources/DuneKit/Rooms.swift; Sources/DuneKit/CanonicalBotChat.swift
 
 ### `work-usage` — The context gauge: 540k/1M tokens, and /context's breakdown
 

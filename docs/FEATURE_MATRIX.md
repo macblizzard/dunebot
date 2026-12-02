@@ -259,12 +259,12 @@ screen…". What the host needs, and what it says when it has nobody: [`APPS.md`
 
 | Feature | App trigger | Transport | Host route | State |
 | --- | --- | --- | --- | --- |
-| The room list, and opening a room | `Sources/DuneUI/GroupChatViews.swift` (`GroupChatsSheet`), `Apps/DuneMac/Sidebar/BotSidebarView.swift` | bridge HTTP → engine | `GET /v1/rooms` | engineOnly — `rooms.rs` translates the engine's `groups.list`; `duned` hosts no rooms of its own |
-| Start a room with 2–6 bots | `Sources/DuneUI/GroupChatViews.swift` (`StartGroupChatSheet`) | bridge HTTP → engine | `POST /v1/rooms` | engineOnly — `groups.create` |
-| Say something in a room | `Sources/DuneUI/GroupChatViews.swift` (`RoomChatView`) — Send | bridge HTTP → engine | `POST /v1/rooms/{room_id}/send` | engineOnly — `groups.send`; the bots' answers are the engine's turns |
-| A room's log, paging back | same view — the log | bridge HTTP → engine | `GET /v1/rooms/{room_id}/log` | engineOnly — `groups.log` |
-| Rename a room | `Apps/DuneMac/Workspace/WorkspaceRoot.swift`, `Apps/DuneMobile/Views/BotListScreen.swift` — Rename | bridge HTTP → engine | `POST /v1/rooms/{room_id}/rename` | engineOnly — `groups.rename` |
-| Disband a room | same menus — Disband | bridge HTTP → engine | `POST /v1/rooms/{room_id}/disband` | engineOnly — `groups.disband` |
+| The room list, and opening a room | `Sources/DuneUI/GroupChatViews.swift` (`GroupChatsSheet`), `Apps/DuneMac/Sidebar/BotSidebarView.swift` | bridge HTTP | `GET /v1/rooms` | host — `rooms_host.rs` lists this host's own rooms; an engine host keeps translating `groups.list` (`rooms.rs`, chosen by `categories::engine_owns`) |
+| Start a room with 2–6 bots | `Sources/DuneUI/GroupChatViews.swift` (`StartGroupChatSheet`) | bridge HTTP | `POST /v1/rooms` | host — stored in `bridge.db` on a direct host; `groups.create` on an engine host |
+| Say something in a room | `Sources/DuneUI/GroupChatViews.swift` (`RoomChatView`) — Send | bridge HTTP | `POST /v1/rooms/{room_id}/send` | host — each member answers through its own harness turn, in roster order, bounded at 90 s; `groups.send` on an engine host |
+| A room's log, paging back | same view — the log | bridge HTTP | `GET /v1/rooms/{room_id}/log` | host — `since_seq`, `before` and `limit` from `room_events`; `groups.log` on an engine host |
+| Rename a room | `Apps/DuneMac/Workspace/WorkspaceRoot.swift`, `Apps/DuneMobile/Views/BotListScreen.swift` — Rename | bridge HTTP | `POST /v1/rooms/{room_id}/rename` | host — the name lives beside the room; `groups.rename` on an engine host |
+| Disband a room | same menus — Disband | bridge HTTP | `POST /v1/rooms/{room_id}/disband` | host — the room leaves the list and its log is kept; `groups.disband` on an engine host |
 
 ## Backup, import, update, logs
 
@@ -353,15 +353,17 @@ Written down here because the rows alone do not say it:
   matched verb-for-verb against the router, and every literal `/v1` path in either app resolves to
   a route `main.rs` registers. The failures below are not typos; they are routes that answer on a
   host the feature is not running on.
-* **Six subsystems are served by a route that cannot serve them.** They look hosted and are not:
+* **Five subsystems are served by a route that cannot serve them.** They look hosted and are not:
   routines (`cron.manage`), message edit/delete (`session.close`), search (`profiles/*/state.db`),
-  group chats (every `groups.*` verb), the vision/aux picker (a profile's `config.yaml`), and the pet's ask
-  (`session.*` over the socket). Two more have left this list by becoming host features: the
-  **model catalogue** (`GET /v1/models`, read from the driver the host actually runs, with the pin in
-  the binding's `model`) and the **bot's computer**, which now starts its own Xvfb + x11vnc
-  (`display_host.rs`) when no engine answers. Each remaining one is a row above, marked `engineOnly`,
-  because "the route exists" and "the feature works" are different facts, and the owner has been
-  told the first while hitting the second.
+  the vision/aux picker (a profile's `config.yaml`), and the pet's ask (`session.*` over the
+  socket). Three have left this list by becoming host features: the **model catalogue**
+  (`GET /v1/models`, read from the driver the host actually runs, with the pin in the binding's
+  `model`), the **bot's computer**, which now starts its own Xvfb + x11vnc (`display_host.rs`)
+  when no engine answers, and **group chats**, which a direct host now stores and orchestrates
+  itself (`rooms_host.rs`) instead of translating every `groups.*` verb to a socket that is not
+  there. Each remaining one is a row above, marked `engineOnly`, because "the route exists" and
+  "the feature works" are different facts, and the owner has been told the first while hitting the
+  second.
 * **The ninth is `MISSING` in the strict sense**: the install of a bot's instructions never
   reaches a host-owned bot. `skills::targets` enumerates `profiles/*` and the shared root; a harness bot lives
   in `<dune>/bots/<id>/harness`. A harness-only host therefore reports *installed* with nothing

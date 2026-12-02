@@ -1,0 +1,789 @@
+//! Rooms this host owns, in process: the other half of `rooms.rs`.
+//!
+//! `rooms.rs` is a translator. Every route in it asks the engine's `groups.*` verbs, because the
+//! engine used to be the only thing that hosted a room's roster and its log. A host installed from
+//! `dunebot.app/install` has no engine — it runs the bots itself, as harness children — so those
+//! routes answered `502 engine unreachable: … Connection refused` and group chat was dead there.
+//!
+//! This module is the room a **direct** host owns: the roster in `rooms`, the transcript in
+//! `room_events`, both in `bridge.db` (schema 5, `store.rs`), and a send that asks each member's
+//! harness for one turn. An engine host never reaches here: `rooms.rs` keeps translating for it,
+//! chosen by [`crate::categories::engine_owns`] — the same question `/v1/categories` asks before it
+//! answers `501 engine_only`.
+//!
+//! ## What is stored, and why
+//!
+//! * A room is a **frozen roster**: membership is decided at creation (2–6 bots) and never edited.
+//!   That is what the apps draw — faces from the members, no join, no "who is in this one today".
+//! * The log is **append-only and dense**: `seq` runs 1, 2, 3… per room, which is the cursor the
+//!   apps poll with (`GET …/log?since_seq=`).
+//! * A **disband keeps the log and hides the room**. Deleting a chat is not a reason to shred what
+//!   was said, and a `room_id` is never reused, so an old device that still polls it gets its
+//!   transcript rather than a 404 that reads like "this never existed".
+//!
+//! ## The send, and its bound
+//!
+//! `POST …/send` appends the owner's line, then asks each member **in the room's member order** for
+//! one turn and appends the answer as that bot's line. Sequential on purpose: the second bot reads
+//! the first bot's answer in the prompt, which is the only thing that makes a group chat a
+//! conversation rather than N private replies stapled together.
+//!
+//! A turn can hang (a wedged driver, a bot that never finishes), so the fan-out is bounded twice:
+//! each member gets at most [`ROOM_TURN_SLICE`] (45 s) and the whole send at most
+//! [`ROOM_SEND_BUDGET`] (90 s). A member that misses its slice while still answering keeps its turn
+//! running — the harness's own whole-turn timeout ends it — and the room records **one** system
+//! line naming that bot, then moves on. Nothing is swallowed: a failure that is not written into
+//! the log is a failure the owner will meet again with no evidence.
+
+use crate::auth::random_token;
+use crate::categories::engine_owns;
+use crate::harness::binding;
+use crate::routes::AppState;
+use axum::http::StatusCode;
+use axum::Json;
+use serde_json::{json, Value};
+use std::sync::Arc;
+use std::time::Duration;
+
+type Fail = (StatusCode, Json<Value>);
+
+/// At most this long on any one member's turn.
+pub(crate) const ROOM_TURN_SLICE: Duration = Duration::from_secs(45);
+/// At most this long on the whole send, however many members the room has.
+pub(crate) const ROOM_SEND_BUDGET: Duration = Duration::from_secs(90);
+
+/// How many transcript lines a member is shown before it answers. Enough to follow the thread,
+/// small enough that a long room does not turn every send into a context bill.
+const PROMPT_LINES: i64 = 20;
+
+/// A refusal in the shape every other room route answers: `{"detail": one sentence}`.
+fn bad(status: StatusCode, msg: impl Into<String>) -> Fail {
+    (status, Json(json!({ "detail": msg.into() })))
+}
+
+/// Whether the **engine** owns this host's rooms. One predicate, the one `/v1/categories` already
+/// uses: an engine home with at least one profile under `profiles/` is an engine host, and its rooms
+/// stay on the engine. A direct host has no such directory and gets this module's rooms instead.
+///
+/// Stated here rather than inline in six handlers so the six can only disagree with one function,
+/// not with each other.
+pub(crate) fn engine_host(st: &AppState) -> bool {
+    engine_owns(&st.engine_home)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Reads and writes that both the route and the tests use
+// ---------------------------------------------------------------------------------------------
+
+/// The members stored on a room, as the app's `members` array. The JSON is written once at
+/// creation and read whole; a row that somehow cannot be parsed reads as an empty roster rather
+/// than failing the list.
+fn members_of(room: &crate::store::Room) -> Vec<Value> {
+    serde_json::from_str(&room.members).unwrap_or_default()
+}
+
+fn member_profiles(room: &crate::store::Room) -> Vec<String> {
+    members_of(room)
+        .iter()
+        .filter_map(|m| m.get("profile").and_then(Value::as_str).map(str::to_string))
+        .collect()
+}
+
+/// One room reduced to the fields the roster draws, with the last spoken line so a closed room can
+/// still preview itself.
+fn room_row(st: &AppState, room: &crate::store::Room) -> Value {
+    let mut row = json!({
+        "room_id": room.room_id,
+        "name": room.name,
+        "members": members_of(room),
+        "created_at": room.created_at,
+        "updated_at": room.updated_at,
+        "latest_seq": room.latest_seq,
+        "disbanded_at": room.disbanded_at,
+    });
+    if let Some(event) = st.store.room_last_event(&room.room_id) {
+        let owner = event.kind == "message.user";
+        row["last_speaker"] = if owner { Value::Null } else { json!(event.label) };
+        row["last_from_owner"] = json!(owner);
+        row["last_text"] = json!(event.text);
+        row["last_at"] = json!(event.at);
+    }
+    row
+}
+
+/// One transcript line as a chat window draws it. `kind` is the engine's own vocabulary, kept so
+/// the apps' decoders do not have to learn a second one.
+fn event_row(event: &crate::store::RoomEvent) -> Value {
+    let (actor_kind, profile) = match event.kind.as_str() {
+        "message.user" => ("user", Value::Null),
+        "message.member" => ("bot", json!(event.speaker)),
+        _ => ("system", Value::Null),
+    };
+    json!({
+        "seq": event.seq,
+        "event_id": event.event_id,
+        "kind": event.kind,
+        "actor": {
+            "kind": actor_kind,
+            "id": profile.clone(),
+            "profile": profile,
+            "label": event.label,
+        },
+        "text": event.text,
+        "in_reply_to": event.in_reply_to,
+        "at": event.at,
+    })
+}
+
+fn slug(name: &str) -> String {
+    let mut out = String::new();
+    let mut last_dash = false;
+    for ch in name.to_lowercase().chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch);
+            last_dash = false;
+        } else if !last_dash && !out.is_empty() {
+            out.push('-');
+            last_dash = true;
+        }
+        if out.len() >= 40 {
+            break;
+        }
+    }
+    let trimmed = out.trim_matches('-').to_string();
+    if trimmed.is_empty() { "room".to_string() } else { trimmed }
+}
+
+/// A short collision-resistant suffix. The room id is derived from the name so a person reading a
+/// URL can tell rooms apart; the suffix is what makes it unique.
+fn suffix() -> String {
+    let raw: String = random_token(6).chars().filter(|c| c.is_ascii_alphanumeric()).collect();
+    let lowered = raw.to_lowercase();
+    if lowered.is_empty() { "id".to_string() } else { lowered }
+}
+
+/// One bot turn's answer, or the sentence saying why there is none. The sentence is what the room
+/// writes into its log, so it must be safe to show: the harness's own error text, whitespace
+/// collapsed and bounded, never a prompt.
+fn sanitise(reason: &str) -> String {
+    let flattened = reason.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flattened.chars().count() > 240 {
+        let cut: String = flattened.chars().take(240).collect();
+        format!("{cut}…")
+    } else if flattened.is_empty() {
+        "it did not say why".to_string()
+    } else {
+        flattened
+    }
+}
+
+/// Append one system line. Used for every failure a member produces, so the log never loses the
+/// fact that a bot did not answer.
+fn append_system(st: &AppState, room_id: &str, text: &str) {
+    st.store.room_append(
+        room_id,
+        &format!("sys-{}", random_token(8)),
+        "message.system",
+        None,
+        "Room",
+        text,
+        crate::pairing::now(),
+        None,
+    );
+}
+
+// ---------------------------------------------------------------------------------------------
+// The routes' bodies
+// ---------------------------------------------------------------------------------------------
+
+/// `POST /v1/rooms` on a direct host. The count, the name and duplicate members are already
+/// validated by `rooms.rs` (shared with the engine path); the one check only a host that runs bots
+/// can make is that each named bot exists **here**.
+pub async fn create(st: &Arc<AppState>, name: &str, profiles: &[String]) -> Result<Json<Value>, Fail> {
+    // The route has already checked this (`rooms::validated_members`), but a room is the one shape
+    // both hosts must agree on: a caller that reaches this function directly must not be able to
+    // build a roster no route would accept.
+    if profiles.len() < crate::rooms::MIN_MEMBERS || profiles.len() > crate::rooms::MAX_MEMBERS {
+        return Err(bad(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!(
+                "a group chat has {}-{} bots",
+                crate::rooms::MIN_MEMBERS,
+                crate::rooms::MAX_MEMBERS
+            ),
+        ));
+    }
+    let mut seen = std::collections::HashSet::new();
+    for profile in profiles {
+        if !seen.insert(profile.as_str()) {
+            return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "a bot is in the list twice"));
+        }
+        if !binding::has_binding_file(&st.home, profile) {
+            return Err(bad(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                format!("`{profile}` is not a bot on this host"),
+            ));
+        }
+    }
+    let members: Vec<Value> = profiles
+        .iter()
+        .map(|profile| {
+            json!({
+                "profile": profile,
+                "handle": profile,
+                "display_name": profile,
+            })
+        })
+        .collect();
+    let members_json = Value::Array(members.clone()).to_string();
+    let created_at = crate::pairing::now();
+
+    // The id is derived from the name, so two rooms with one name are still distinguishable in a
+    // URL. A collision is retried rather than reopening the older room.
+    let mut room_id = String::new();
+    let mut created = false;
+    for _ in 0..6 {
+        room_id = format!("{}-{}", slug(name), suffix());
+        if st.store.room_create(&room_id, name, &members_json, created_at) {
+            created = true;
+            break;
+        }
+    }
+    if !created {
+        return Err(bad(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "could not mint a room id — try again",
+        ));
+    }
+    Ok(Json(json!({
+        "room": {
+            "room_id": room_id,
+            "name": name,
+            "members": members,
+            "created_at": created_at,
+        }
+    })))
+}
+
+/// `GET /v1/rooms` on a direct host: the owner's rooms, newest first.
+pub async fn list(st: &Arc<AppState>) -> Result<Json<Value>, Fail> {
+    let rooms: Vec<Value> = st.store.room_list(50).iter().map(|room| room_row(st, room)).collect();
+    Ok(Json(json!({ "rooms": rooms })))
+}
+
+/// `GET /v1/rooms/{room_id}/log` on a direct host. `since_seq` polls forward, `before` pages back,
+/// and neither asks for the newest page. A hidden (disbanded) room still answers: its log is kept
+/// on purpose, and an open device must not lose the thread it is reading.
+pub async fn log(
+    st: &Arc<AppState>,
+    room_id: &str,
+    since_seq: Option<i64>,
+    before: Option<i64>,
+    limit: Option<i64>,
+) -> Result<Json<Value>, Fail> {
+    if st.store.room_get(room_id).is_none() {
+        return Err(bad(StatusCode::NOT_FOUND, "no such room"));
+    }
+    let events: Vec<Value> = st
+        .store
+        .room_events(room_id, since_seq, before, limit.unwrap_or(200))
+        .iter()
+        .map(event_row)
+        .collect();
+    Ok(Json(json!({
+        "events": events,
+        "latest_seq": st.store.room_latest_seq(room_id),
+    })))
+}
+
+/// `POST /v1/rooms/{room_id}/send` on a direct host.
+///
+/// The owner's line is written before any turn is asked for, so an app that gave up waiting still
+/// finds it in the log on its next poll — the app already refreshes after a failed send for exactly
+/// that reason. Then the members answer in order, under the bounds in this module's header.
+pub async fn send(
+    st: &Arc<AppState>,
+    room_id: &str,
+    text: &str,
+    event_id: Option<String>,
+) -> Result<Json<Value>, Fail> {
+    let room = match st.store.room_get(room_id) {
+        Some(room) => room,
+        None => return Err(bad(StatusCode::NOT_FOUND, "no such room")),
+    };
+    if room.disbanded_at.is_some() {
+        return Err(bad(StatusCode::CONFLICT, "this room was disbanded"));
+    }
+    send_with(
+        st,
+        &room,
+        text,
+        event_id,
+        |bot, prompt| ask_member(Arc::clone(st), bot, prompt),
+    )
+    .await
+}
+
+/// The fan-out, with the bot turn as a parameter so tests can answer without a harness.
+///
+/// Production passes [`ask_member`]; a test passes a closure that answers (or fails) at once. The
+/// bound below is on the *awaited* work, not a spawned task, which is what makes "the call cannot
+/// hang" a property a test can observe.
+pub(crate) async fn send_with<F, Fut>(
+    st: &Arc<AppState>,
+    room: &crate::store::Room,
+    text: &str,
+    client_event_id: Option<String>,
+    turn: F,
+) -> Result<Json<Value>, Fail>
+where
+    F: Fn(String, String) -> Fut,
+    Fut: std::future::Future<Output = Result<String, String>>,
+{
+    send_with_bounds(st, room, text, client_event_id, turn, ROOM_TURN_SLICE, ROOM_SEND_BUDGET).await
+}
+
+/// The fan-out proper, with the two bounds as parameters so a test can shrink them without waiting
+/// 45 seconds for a wedged bot. Production passes the constants above.
+#[allow(clippy::too_many_arguments)]
+async fn send_with_bounds<F, Fut>(
+    st: &Arc<AppState>,
+    room: &crate::store::Room,
+    text: &str,
+    client_event_id: Option<String>,
+    turn: F,
+    slice_ceiling: Duration,
+    budget: Duration,
+) -> Result<Json<Value>, Fail>
+where
+    F: Fn(String, String) -> Fut,
+    Fut: std::future::Future<Output = Result<String, String>>,
+{
+    let now = crate::pairing::now();
+    let event_id = client_event_id
+        .filter(|id| !id.trim().is_empty())
+        .unwrap_or_else(|| format!("evt-{}", random_token(8)));
+    let Some(owner_seq) = st.store.room_append(
+        &room.room_id,
+        &event_id,
+        "message.user",
+        None,
+        "you",
+        text,
+        now,
+        None,
+    ) else {
+        return Err(bad(StatusCode::NOT_FOUND, "no such room"));
+    };
+
+    let deadline = tokio::time::Instant::now() + budget;
+    for bot in member_profiles(room) {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        let slice = remaining.min(slice_ceiling);
+        if slice.is_zero() {
+            append_system(
+                st,
+                &room.room_id,
+                &format!("{bot} did not answer: the room's {budget_s}s ran out", budget_s = budget.as_secs()),
+            );
+            continue;
+        }
+        let prompt = turn_prompt(st, room);
+        match tokio::time::timeout(slice, turn(bot.clone(), prompt)).await {
+            Ok(Ok(answer)) if !answer.trim().is_empty() => {
+                st.store.room_append(
+                    &room.room_id,
+                    &format!("evt-{}", random_token(8)),
+                    "message.member",
+                    Some(&bot),
+                    &bot,
+                    answer.trim(),
+                    crate::pairing::now(),
+                    None,
+                );
+            }
+            Ok(Ok(_)) => append_system(
+                st,
+                &room.room_id,
+                &format!("{bot} answered with nothing, so its turn was not added"),
+            ),
+            Ok(Err(reason)) => append_system(
+                st,
+                &room.room_id,
+                &format!("{bot} could not answer: {}", sanitise(&reason)),
+            ),
+            Err(_) => append_system(
+                st,
+                &room.room_id,
+                &format!(
+                    "{bot} did not answer within {}s, so the room carried on",
+                    slice.as_secs().max(1)
+                ),
+            ),
+        }
+    }
+
+    let events: Vec<Value> = st
+        .store
+        .room_events(&room.room_id, Some(owner_seq - 1), None, 200)
+        .iter()
+        .map(event_row)
+        .collect();
+    Ok(Json(json!({
+        "event": st.store.room_events(&room.room_id, None, Some(owner_seq + 1), 1)
+            .first()
+            .map(event_row)
+            .unwrap_or(Value::Null),
+        "event_id": event_id,
+        "at": now,
+        "events": events,
+        "latest_seq": st.store.room_latest_seq(&room.room_id),
+    })))
+}
+
+/// What one member is sent: who it is, who else is in the room, and the room so far.
+///
+/// The transcript is included because the members answer in order — each one must be able to see
+/// what the bots before it already said, otherwise the "room" is N monologues. It is the room's
+/// own log, not the bot's private transcript: the two are different conversations and mixing them
+/// would leak a private chat into a group.
+fn turn_prompt(st: &AppState, room: &crate::store::Room) -> String {
+    let profiles = member_profiles(room);
+    let others: Vec<String> = profiles
+        .iter()
+        .map(|p| format!("@{p}"))
+        .collect();
+    let mut prompt = format!(
+        "You are in the group chat \"{}\" with {} and its owner.\n\n",
+        room.name,
+        others.join(", ")
+    );
+    let lines = st.store.room_events(&room.room_id, None, None, PROMPT_LINES);
+    if !lines.is_empty() {
+        prompt.push_str("The room so far:\n");
+        let mut budget = 8_000usize;
+        for line in &lines {
+            let speaker = if line.kind == "message.user" {
+                "you".to_string()
+            } else if line.kind == "message.system" {
+                continue;
+            } else {
+                format!("@{}", line.label)
+            };
+            let text = line.text.trim();
+            if text.is_empty() || budget < text.len() + speaker.len() + 4 {
+                continue;
+            }
+            budget -= text.len() + speaker.len() + 4;
+            prompt.push_str(&format!("{speaker}: {text}\n"));
+        }
+        prompt.push('\n');
+    }
+    prompt.push_str(
+        "Answer once, briefly, as yourself — a normal chat message. Other bots will answer too; do \
+         not repeat what they already said.",
+    );
+    prompt
+}
+
+/// The real turn: one headless harness turn, the same one a routine fires, and the text it said.
+async fn ask_member(st: Arc<AppState>, bot: String, prompt: String) -> Result<String, String> {
+    let fire = crate::harness_turn::fire_routine_turn(st, &bot, &prompt).await?;
+    let (status, detail, said) = fire.outcome_with_text().await;
+    match (status.as_str(), said) {
+        ("ok", Some(text)) if !text.trim().is_empty() => Ok(text),
+        ("ok", _) => Err("it finished without saying anything".to_string()),
+        _ => Err(detail),
+    }
+}
+
+/// `POST /v1/rooms/{room_id}/rename` on a direct host.
+pub async fn rename(st: &Arc<AppState>, room_id: &str, name: &str) -> Result<Json<Value>, Fail> {
+    match st.store.room_get(room_id) {
+        None => return Err(bad(StatusCode::NOT_FOUND, "no such room")),
+        Some(room) if room.disbanded_at.is_some() => {
+            return Err(bad(StatusCode::CONFLICT, "this room was disbanded"))
+        }
+        Some(_) => {}
+    }
+    if !st.store.room_rename(room_id, name, crate::pairing::now()) {
+        return Err(bad(StatusCode::NOT_FOUND, "no such room"));
+    }
+    Ok(Json(json!({ "room_id": room_id, "name": name })))
+}
+
+/// `POST /v1/rooms/{room_id}/disband` on a direct host: hide the room, keep its log.
+pub async fn disband(st: &Arc<AppState>, room_id: &str) -> Result<Json<Value>, Fail> {
+    if st.store.room_get(room_id).is_none() {
+        return Err(bad(StatusCode::NOT_FOUND, "no such room"));
+    }
+    if !st.store.room_disband(room_id, crate::pairing::now()) {
+        return Err(bad(StatusCode::CONFLICT, "this room was already disbanded"));
+    }
+    Ok(Json(json!({ "room_id": room_id, "disbanded": true })))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::Store;
+
+    /// A host with no engine, and `bots` written as harness-backed bots so `create` accepts them.
+    /// The binding's contents are never read on this path — only its existence — so an empty file
+    /// is enough and no driver is spawned.
+    fn host(tag: &str, bots: &[&str]) -> (Arc<AppState>, std::path::PathBuf) {
+        let dir = crate::test_support::scratch(tag);
+        let st = Arc::new(crate::test_support::state(&dir));
+        for bot in bots {
+            let harness = crate::harness::binding::harness_home(&st.home, bot);
+            std::fs::create_dir_all(&harness).unwrap();
+            std::fs::write(harness.join("binding.json"), "{}").unwrap();
+        }
+        (st, dir)
+    }
+
+    async fn make_room(st: &Arc<AppState>, name: &str, bots: &[&str]) -> crate::store::Room {
+        let profiles: Vec<String> = bots.iter().map(|b| (*b).to_string()).collect();
+        let body = create(st, name, &profiles).await.expect("room created");
+        let id = body.0["room"]["room_id"].as_str().unwrap().to_string();
+        st.store.room_get(&id).expect("stored room")
+    }
+
+    /// A stub that answers as `<bot>: <prompt length>` — enough to prove order and per-bot lines.
+    fn stub() -> impl Fn(String, String) -> std::future::Ready<Result<String, String>> + Clone {
+        |bot: String, prompt: String| {
+            std::future::ready(Ok(format!("{bot} heard {} chars", prompt.len())))
+        }
+    }
+
+    #[tokio::test]
+    async fn create_stores_the_roster_and_refuses_a_stranger() {
+        let (st, dir) = host("rooms-create", &["aria", "cody"]);
+        let room = make_room(&st, "Lab", &["aria", "cody"]).await;
+        assert_eq!(room.name, "Lab");
+        assert_eq!(member_profiles(&room), vec!["aria", "cody"]);
+        assert!(room.room_id.starts_with("lab-"), "the id is derived from the name");
+
+        let profiles = vec!["aria".to_string(), "nobody".to_string()];
+        let refused = create(&st, "Other", &profiles).await.unwrap_err();
+        assert_eq!(refused.0, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(refused.1.0["detail"].as_str().unwrap().contains("nobody"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn create_refuses_a_duplicate_member() {
+        // The duplicate check is shared with the engine path (`rooms::validated_members`); this
+        // pins that a local room cannot be born with one bot twice, which would make it answer
+        // its own line twice.
+        let (st, dir) = host("rooms-dupe", &["aria", "cody"]);
+        let body = crate::rooms::CreateBody {
+            name: "Twice".to_string(),
+            members: vec![
+                crate::rooms::MemberIn { profile: "aria".to_string() },
+                crate::rooms::MemberIn { profile: "aria".to_string() },
+            ],
+        };
+        let refused = create(&st, "Twice", &["aria".to_string(), "aria".to_string()])
+            .await
+            .unwrap_err();
+        assert_eq!(refused.0, StatusCode::UNPROCESSABLE_ENTITY);
+        // And the shared validator, which is what `rooms.rs` calls first, says the same:
+        assert!(crate::rooms::validated_members(&body).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn list_is_newest_first_and_previews_the_last_line() {
+        let (st, dir) = host("rooms-list", &["aria", "cody"]);
+        let first = make_room(&st, "First", &["aria", "cody"]).await;
+        // A distinguishable creation time; the store orders on it, not on insertion order.
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let second = make_room(&st, "Second", &["aria", "cody"]).await;
+        st.store.room_append(&first.room_id, "e1", "message.member", Some("aria"), "aria",
+                             "the last thing said", crate::pairing::now(), None);
+
+        let body = list(&st).await.unwrap().0;
+        let rooms = body["rooms"].as_array().unwrap();
+        assert_eq!(rooms.len(), 2);
+        assert_eq!(rooms[0]["room_id"], json!(second.room_id), "newest first");
+        let row = rooms.iter().find(|r| r["room_id"] == json!(first.room_id)).unwrap();
+        assert_eq!(row["last_speaker"], json!("aria"));
+        assert_eq!(row["last_from_owner"], json!(false));
+        assert_eq!(row["last_text"], json!("the last thing said"));
+        assert_eq!(row["members"].as_array().unwrap().len(), 2);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn log_pages_oldest_first_with_before_and_limit() {
+        let (st, dir) = host("rooms-log", &["aria", "cody"]);
+        let room = make_room(&st, "Paged", &["aria", "cody"]).await;
+        for n in 0..5 {
+            st.store.room_append(&room.room_id, &format!("e{n}"), "message.user", None, "you",
+                                 &format!("line {n}"), crate::pairing::now(), None);
+        }
+        let page = log(&st, &room.room_id, None, None, Some(3)).await.unwrap().0;
+        let texts: Vec<&str> = page["events"].as_array().unwrap().iter()
+            .map(|e| e["text"].as_str().unwrap()).collect();
+        assert_eq!(texts, vec!["line 2", "line 3", "line 4"], "the newest page, oldest first");
+        assert_eq!(page["latest_seq"], json!(5));
+
+        let older = log(&st, &room.room_id, None, Some(3), Some(2)).await.unwrap().0;
+        let texts: Vec<&str> = older["events"].as_array().unwrap().iter()
+            .map(|e| e["text"].as_str().unwrap()).collect();
+        assert_eq!(texts, vec!["line 0", "line 1"], "paging back stays oldest-first");
+
+        let delta = log(&st, &room.room_id, Some(3), None, Some(10)).await.unwrap().0;
+        let texts: Vec<&str> = delta["events"].as_array().unwrap().iter()
+            .map(|e| e["text"].as_str().unwrap()).collect();
+        assert_eq!(texts, vec!["line 3", "line 4"]);
+
+        let unknown = log(&st, "nope", None, None, None).await.unwrap_err();
+        assert_eq!(unknown.0, StatusCode::NOT_FOUND);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn send_appends_the_owner_then_each_member_in_roster_order() {
+        let (st, dir) = host("rooms-send", &["aria", "cody"]);
+        let room = make_room(&st, "Talk", &["aria", "cody"]).await;
+        let _ = send_with(&st, &room, "hello room", Some("client-1".into()), stub()).await.unwrap();
+
+        let events = st.store.room_events(&room.room_id, None, None, 50);
+        let spoken: Vec<(&str, &str)> = events.iter()
+            .map(|e| (e.kind.as_str(), e.label.as_str())).collect();
+        assert_eq!(spoken, vec![
+            ("message.user", "you"),
+            ("message.member", "aria"),
+            ("message.member", "cody"),
+        ], "the owner speaks first, then the roster in order");
+        assert_eq!(events[0].event_id, "client-1", "the app's event id is kept");
+        assert_eq!(events[1].speaker.as_deref(), Some("aria"));
+        assert!(events[1].text.starts_with("aria heard"), "the bot's text is its own line");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_failing_member_writes_one_system_line_and_the_rest_still_answer() {
+        let (st, dir) = host("rooms-fail", &["aria", "cody"]);
+        let room = make_room(&st, "Mixed", &["aria", "cody"]).await;
+        let turn = |bot: String, _prompt: String| {
+            let failed = bot == "aria";
+            async move {
+                if failed { Err("the driver exited with status 7".to_string()) }
+                else { Ok("cody is here".to_string()) }
+            }
+        };
+        let _ = send_with(&st, &room, "anyone?", None, turn).await.unwrap();
+
+        let events = st.store.room_events(&room.room_id, None, None, 50);
+        let system: Vec<&crate::store::RoomEvent> =
+            events.iter().filter(|e| e.kind == "message.system").collect();
+        assert_eq!(system.len(), 1, "one line per failure, never a silent skip");
+        assert!(system[0].text.contains("aria"), "the line names the bot");
+        assert!(system[0].text.contains("status 7"), "and says why");
+        assert!(!system[0].text.contains('\n'), "one line means one line");
+        assert_eq!(events.last().unwrap().kind, "message.member");
+        assert_eq!(events.last().unwrap().label, "cody");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_member_that_overruns_its_slice_does_not_hold_the_send() {
+        // Two bots whose turns never finish. With the slice shrunk to 20 ms, the send must still
+        // return, and each bot must leave exactly one system line — the bound is the promise, not
+        // an implementation detail.
+        let (st, dir) = host("rooms-bound", &["aria", "cody"]);
+        let room = make_room(&st, "Slow", &["aria", "cody"]).await;
+        let turn = |_bot: String, _prompt: String| {
+            std::future::pending::<Result<String, String>>()
+        };
+        let started = tokio::time::Instant::now();
+        let body = send_with_bounds(
+            &st,
+            &room,
+            "ping",
+            None,
+            turn,
+            Duration::from_millis(20),
+            Duration::from_secs(5),
+        )
+        .await
+        .unwrap()
+        .0;
+        assert!(started.elapsed() < Duration::from_secs(2), "the call is bounded, not the turn");
+        assert_eq!(body["latest_seq"], json!(3), "owner + one system line per silent bot");
+        let events = st.store.room_events(&room.room_id, None, None, 10);
+        let system: Vec<&str> = events.iter()
+            .filter(|e| e.kind == "message.system")
+            .map(|e| e.text.as_str())
+            .collect();
+        assert_eq!(system.len(), 2, "one line each, naming each bot");
+        assert!(system[0].contains("aria") && system[1].contains("cody"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn rename_and_disband_hide_but_keep_the_log() {
+        let (st, dir) = host("rooms-lifecycle", &["aria", "cody"]);
+        let room = make_room(&st, "Old name", &["aria", "cody"]).await;
+        st.store.room_append(&room.room_id, "e1", "message.user", None, "you", "kept",
+                             crate::pairing::now(), None);
+
+        let _ = rename(&st, &room.room_id, "New name").await.unwrap();
+        assert_eq!(st.store.room_get(&room.room_id).unwrap().name, "New name");
+
+        let _ = disband(&st, &room.room_id).await.unwrap();
+        assert!(list(&st).await.unwrap().0["rooms"].as_array().unwrap().is_empty(),
+                "a disbanded room leaves the list");
+        let kept = log(&st, &room.room_id, None, None, None).await.unwrap().0;
+        assert_eq!(kept["events"].as_array().unwrap().len(), 1, "the log is kept");
+        assert_eq!(kept["events"][0]["text"], json!("kept"));
+
+        // A hidden room cannot be renamed back into sight or spoken in.
+        assert_eq!(rename(&st, &room.room_id, "Again").await.unwrap_err().0, StatusCode::CONFLICT);
+        assert_eq!(send(&st, &room.room_id, "hi", None).await.unwrap_err().0, StatusCode::CONFLICT);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn a_room_survives_a_restart() {
+        let dir = crate::test_support::scratch("rooms-restart");
+        let room_id;
+        {
+            let st = Arc::new(crate::test_support::state(&dir));
+            for bot in ["aria", "cody"] {
+                let harness = crate::harness::binding::harness_home(&st.home, bot);
+                std::fs::create_dir_all(&harness).unwrap();
+                std::fs::write(harness.join("binding.json"), "{}").unwrap();
+            }
+            let room = make_room(&st, "Durable", &["aria", "cody"]).await;
+            st.store.room_append(&room.room_id, "e1", "message.user", None, "you", "before",
+                                 crate::pairing::now(), None);
+            room_id = room.room_id;
+        }
+        // A second `Store` over the same file is the restart: nothing is cached in the first.
+        let store = Store::open(&dir.join("bridge.db")).expect("reopened");
+        let room = store.room_get(&room_id).expect("room survived");
+        assert_eq!(room.name, "Durable");
+        assert_eq!(store.room_events(&room_id, None, None, 10)[0].text, "before");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The engine host: the same directory, a profile under the engine's home, and the predicate
+    /// `rooms.rs` branches on flips. This is the seam the engine test in `rooms.rs` rides.
+    #[tokio::test]
+    async fn an_engine_home_with_a_profile_is_an_engine_host() {
+        let dir = crate::test_support::scratch("rooms-engine-host");
+        let st = crate::test_support::state(&dir);
+        assert!(!engine_host(&st), "a fresh host has no engine");
+        std::fs::create_dir_all(st.engine_home.join("profiles").join("cody")).unwrap();
+        assert!(engine_host(&st), "a profile under profiles/ means an engine owns the host");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

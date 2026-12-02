@@ -79,6 +79,7 @@ mod routines_host;
 mod routines_schedule;
 mod reactions;
 mod rooms;
+mod rooms_host;
 mod routes;
 mod setup;
 mod skills;

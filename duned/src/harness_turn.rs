@@ -1822,7 +1822,16 @@ impl RoutineFire {
     /// turn still answers about this one. The ceiling is the harness's own whole-turn timeout, plus
     /// the init/session steps, plus one minute of slack — the same bound `drive_turn` enforces, so
     /// this cannot outwait a turn that is itself bounded.
-    pub(crate) async fn outcome(mut self) -> (String, String) {
+    pub(crate) async fn outcome(self) -> (String, String) {
+        let (status, detail, _) = self.outcome_with_text().await;
+        (status, detail)
+    }
+
+    /// [`RoutineFire::outcome`], with the text `message.done` carried. A room needs the words, not
+    /// just the fact that the turn ended: the answer becomes the bot's line in the room's log, and
+    /// reading it here means it is exactly what the turn published rather than a second guess from
+    /// the transcript. `None` when the turn failed or said nothing.
+    pub(crate) async fn outcome_with_text(mut self) -> (String, String, Option<String>) {
         let turn_id = self.turn_id.clone();
         let ceiling = harness::turn_timeout() + harness::INIT_TIMEOUT + harness::SESSION_TIMEOUT
             + std::time::Duration::from_secs(60);
@@ -1835,6 +1844,7 @@ impl RoutineFire {
                     return (
                         "error".to_string(),
                         "the turn stream closed without an answer".to_string(),
+                        None,
                     );
                 }
                 Err(_) => {
@@ -1844,6 +1854,7 @@ impl RoutineFire {
                             "the turn did not end within {}s — recorded as a failure",
                             ceiling.as_secs()
                         ),
+                        None,
                     );
                 }
             };
@@ -1862,11 +1873,17 @@ impl RoutineFire {
                         .and_then(Value::as_str)
                         .unwrap_or("the turn failed")
                         .to_string(),
+                    None,
                 ),
-                _ => ("ok".to_string(), String::new()),
+                _ => (
+                    "ok".to_string(),
+                    String::new(),
+                    payload.get("text").and_then(Value::as_str).map(str::to_string),
+                ),
             };
         }
     }
+
 }
 
 /// Forget the daemon-side state a deleted bot leaves behind: the legacy `documents` row a pre-conversation

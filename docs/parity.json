@@ -90,12 +90,12 @@
     }
   ],
   "counts": {
-    "WORKS_AS_IS": 56,
+    "WORKS_AS_IS": 57,
     "NEEDS_APP_WORK": 12,
     "NEEDS_DAEMON_WORK": 19,
     "NEEDS_HARNESS_ADAPTER": 3,
     "NEEDS_HOST_CAPABILITY": 5,
-    "AT_RISK": 7,
+    "AT_RISK": 6,
     "DROP": 2
   },
   "total": 104,
@@ -1240,17 +1240,17 @@
       "id": "multi-rooms",
       "area": "Multi-party",
       "feature": "Group rooms: roster, log, send, rename, disband",
-      "owner": "engine",
-      "status": "AT_RISK",
-      "work": "the engine hosted rooms and its driver chose which members answered; nothing in ACP orchestrates N agents",
+      "owner": "daemon",
+      "status": "WORKS_AS_IS",
+      "work": "none",
       "evidence": [
-        "duned/src/rooms.rs",
+        "duned/src/rooms_host.rs",
+        "duned/src/store.rs",
         "Sources/DuneUI/GroupChatViews.swift",
-        "Sources/DuneKit/Rooms.swift",
-        "Sources/DuneKit/CanonicalBotChat.swift"
+        "Sources/DuneKit/Rooms.swift"
       ],
-      "seam": "groups.create/list/log/send/rename/disband",
-      "mitigation": "duned becomes the room orchestrator: fan one send out to N harness turns in parallel and interleave the logs — a real build, and the only way to keep rooms"
+      "seam": "rooms and room_events in bridge.db; an engine host keeps groups.create/list/log/send/rename/disband",
+      "mitigation": ""
     },
     {
       "id": "multi-transfers",

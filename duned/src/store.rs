@@ -164,7 +164,10 @@ const CARD_SNAPSHOT_RETENTION_SECONDS: f64 = 180.0 * 86_400.0;
 /// 4 — `turn_usage`: what one harness turn cost, per turn, so the composer's counter and
 ///     `GET /v1/bots/{bot}/usage` can answer from a fact rather than a running estimate. One row
 ///     per turn id; a turn whose driver reported no usage has no row and is counted nowhere.
-pub(crate) const SCHEMA_VERSION: i32 = 4;
+/// 5 — `rooms` and `room_events`: group chats this host owns itself. An engine host keeps its
+///     rooms on the engine (`groups.*`); a host with no engine had no group chat at all, because
+///     the translator in `rooms.rs` asked a socket that was not there.
+pub(crate) const SCHEMA_VERSION: i32 = 5;
 
 impl Store {
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
@@ -185,6 +188,9 @@ impl Store {
         }
         if from < 4 {
             conn.execute_batch(SCHEMA_V4)?;
+        }
+        if from < 5 {
+            conn.execute_batch(SCHEMA_V5)?;
         }
         if from < SCHEMA_VERSION {
             // A const integer formatted into a pragma: there is no bound-parameter form for this one.
@@ -404,6 +410,48 @@ const SCHEMA_V4: &str = "
     CREATE INDEX IF NOT EXISTS idx_turn_usage_bot ON turn_usage(bot);
     CREATE INDEX IF NOT EXISTS idx_turn_usage_conversation
         ON turn_usage(conversation_id);
+";
+
+/// Schema 5 — rooms this host owns. Two tables, because a room is a roster plus an append-only
+/// transcript and the two change at different rates.
+///
+/// * `rooms` — one row per group chat. `members` is the frozen roster as JSON (`[{profile, handle,
+///   display_name}]`): membership is decided at creation and never edited, which is what lets the
+///   list draw faces without a join and keeps "who answers this send" a property of the room rather
+///   than of the send. `latest_seq` is the high-water mark the app polls from; `updated_at` moves on
+///   every line. `disbanded_at` hides the room from the list without deleting its log.
+/// * `room_events` — the transcript, one row per line, `seq` dense from 1 per room. `kind` is
+///   `message.user`, `message.member` or `message.system`; `speaker` is the bot's profile for a
+///   member line and NULL for the owner's; `label` is what a reader shows (`you` is derived from
+///   the kind, so a label is always the bot's name). `seq` is the primary key with `room_id`, so a
+///   room cannot have two lines at one position.
+///
+/// The log is kept, not mirrored: an engine host never writes these tables (its rooms live on the
+/// engine), and this host never invents a second copy of an engine's room.
+const SCHEMA_V5: &str = "
+    CREATE TABLE IF NOT EXISTS rooms (
+        room_id      TEXT PRIMARY KEY,
+        name         TEXT NOT NULL,
+        members      TEXT NOT NULL,
+        created_at   REAL NOT NULL,
+        updated_at   REAL NOT NULL,
+        latest_seq   INTEGER NOT NULL DEFAULT 0,
+        disbanded_at REAL
+    );
+    CREATE INDEX IF NOT EXISTS idx_rooms_created ON rooms(created_at DESC);
+    CREATE TABLE IF NOT EXISTS room_events (
+        room_id     TEXT NOT NULL,
+        seq         INTEGER NOT NULL,
+        event_id    TEXT NOT NULL,
+        kind        TEXT NOT NULL,
+        speaker     TEXT,
+        label       TEXT NOT NULL,
+        text        TEXT NOT NULL,
+        at          REAL NOT NULL,
+        in_reply_to TEXT,
+        PRIMARY KEY (room_id, seq)
+    );
+    CREATE INDEX IF NOT EXISTS idx_room_events_room ON room_events(room_id, seq);
 ";
 
 /// Map one `conversations` row, selected in the order every reader above asks for it.
@@ -1852,6 +1900,267 @@ impl Store {
             Ok(iter) => iter.filter_map(|r| r.ok()).collect(),
             Err(_) => Vec::new(),
         }
+    }
+}
+
+/// One row of `rooms` — a group chat this host owns.
+#[derive(Clone, Debug)]
+pub struct Room {
+    pub room_id: String,
+    pub name: String,
+    /// The frozen roster, as the JSON array `[{profile, handle, display_name}]`. Stored verbatim
+    /// because it is written once at creation and read whole; there is no query that joins it.
+    pub members: String,
+    pub created_at: f64,
+    pub updated_at: f64,
+    pub latest_seq: i64,
+    pub disbanded_at: Option<f64>,
+}
+
+/// One line of a room's transcript.
+#[derive(Clone, Debug)]
+pub struct RoomEvent {
+    pub seq: i64,
+    pub event_id: String,
+    /// `message.user`, `message.member` or `message.system`.
+    pub kind: String,
+    /// The bot's profile for a member line, NULL for the owner's or a system line.
+    pub speaker: Option<String>,
+    /// What the transcript shows beside the line: the bot's name, or `Room` for a system line.
+    pub label: String,
+    pub text: String,
+    pub at: f64,
+    pub in_reply_to: Option<String>,
+}
+
+/// The columns `row_to_room` reads, in the order it reads them — one definition, so the list and a
+/// single lookup cannot drift apart.
+const ROOM_SELECT: &str =
+    "SELECT room_id, name, members, created_at, updated_at, latest_seq, disbanded_at FROM rooms";
+
+fn row_to_room(r: &rusqlite::Row<'_>) -> rusqlite::Result<Room> {
+    Ok(Room {
+        room_id: r.get(0)?,
+        name: r.get(1)?,
+        members: r.get(2)?,
+        created_at: r.get(3)?,
+        updated_at: r.get(4)?,
+        latest_seq: r.get(5)?,
+        disbanded_at: r.get(6)?,
+    })
+}
+
+fn row_to_room_event(r: &rusqlite::Row<'_>) -> rusqlite::Result<RoomEvent> {
+    Ok(RoomEvent {
+        seq: r.get(0)?,
+        event_id: r.get(1)?,
+        kind: r.get(2)?,
+        speaker: r.get(3)?,
+        label: r.get(4)?,
+        text: r.get(5)?,
+        at: r.get(6)?,
+        in_reply_to: r.get(7)?,
+    })
+}
+
+impl Store {
+    // ---- rooms this host owns ---------------------------------------------------
+    // The engine keeps its own rooms (`groups.*`); these methods are the other half of that
+    // bargain, used only when no engine owns the host (`rooms_host.rs`). One writer — the daemon —
+    // so the max(seq)+1 insert is safe under the connection mutex.
+
+    /// Create one room. `false` means the id is already taken; the caller mints another rather
+    /// than reopening a room the owner did not ask for.
+    pub fn room_create(&self, room_id: &str, name: &str, members: &str, at: f64) -> bool {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT OR IGNORE INTO rooms
+                 (room_id, name, members, created_at, updated_at, latest_seq, disbanded_at)
+             VALUES (?1, ?2, ?3, ?4, ?4, 0, NULL)",
+            params![room_id, name, members, at],
+        )
+        .map(|n| n > 0)
+        .unwrap_or(false)
+    }
+
+    /// The owner's rooms, newest first, disbanded ones left out. A disbanded room keeps its row (and
+    /// its log) but is no longer part of the list the roster draws.
+    pub fn room_list(&self, limit: i64) -> Vec<Room> {
+        let conn = self.conn.lock().unwrap();
+        let sql = format!(
+            "{ROOM_SELECT} WHERE disbanded_at IS NULL ORDER BY created_at DESC, room_id DESC LIMIT ?1"
+        );
+        conn.prepare(&sql)
+            .and_then(|mut stmt| {
+                let rows = stmt.query_map(params![limit.clamp(1, 200)], row_to_room)?;
+                Ok(rows.filter_map(|r| r.ok()).collect())
+            })
+            .unwrap_or_default()
+    }
+
+    /// One room by id, disbanded or not: the log route still answers for a room the owner hid, so a
+    /// device that had it open is not told it never existed.
+    pub fn room_get(&self, room_id: &str) -> Option<Room> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(&format!("{ROOM_SELECT} WHERE room_id = ?1"), params![room_id], row_to_room)
+            .optional()
+            .ok()
+            .flatten()
+    }
+
+    /// A new name for a room the owner can still see. `false` means no such room, or it is
+    /// disbanded — a hidden room is not renamed back into sight.
+    pub fn room_rename(&self, room_id: &str, name: &str, at: f64) -> bool {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE rooms SET name = ?2, updated_at = ?3
+             WHERE room_id = ?1 AND disbanded_at IS NULL",
+            params![room_id, name, at],
+        )
+        .map(|n| n > 0)
+        .unwrap_or(false)
+    }
+
+    /// Hide a room. The row and every line stay: a disband removes a chat from the list, it does not
+    /// shred what was said, and the log route still answers for the id. `false` means there was
+    /// nothing to disband (unknown, or already gone).
+    pub fn room_disband(&self, room_id: &str, at: f64) -> bool {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "UPDATE rooms SET disbanded_at = ?2, updated_at = ?2
+             WHERE room_id = ?1 AND disbanded_at IS NULL",
+            params![room_id, at],
+        )
+        .map(|n| n > 0)
+        .unwrap_or(false)
+    }
+
+    /// Append one line and move the room's high-water mark with it. `None` means the room does not
+    /// exist. The insert and the update happen under one lock, so `seq` is dense and a reader that
+    /// polls `latest_seq` can never see a number that has no row.
+    pub fn room_append(
+        &self,
+        room_id: &str,
+        event_id: &str,
+        kind: &str,
+        speaker: Option<&str>,
+        label: &str,
+        text: &str,
+        at: f64,
+        in_reply_to: Option<&str>,
+    ) -> Option<i64> {
+        let conn = self.conn.lock().unwrap();
+        let seq: i64 = conn
+            .query_row(
+                "SELECT COALESCE(MAX(seq), 0) + 1 FROM room_events WHERE room_id = ?1",
+                params![room_id],
+                |r| r.get(0),
+            )
+            .ok()?;
+        let inserted = conn
+            .execute(
+                "INSERT INTO room_events
+                     (room_id, seq, event_id, kind, speaker, label, text, at, in_reply_to)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![room_id, seq, event_id, kind, speaker, label, text, at, in_reply_to],
+            )
+            .ok()?;
+        if inserted == 0 {
+            return None;
+        }
+        conn.execute(
+            "UPDATE rooms SET latest_seq = ?2, updated_at = ?3 WHERE room_id = ?1",
+            params![room_id, seq, at],
+        )
+        .ok()?;
+        Some(seq)
+    }
+
+    /// One page of a room's transcript, **oldest first**.
+    ///
+    /// * `since` — only lines after that sequence (what the app polls with);
+    /// * `before` — the newest `limit` lines older than that sequence (paging back);
+    /// * neither — the newest `limit` lines, so reopening a long room draws its tail rather than
+    ///   its first page.
+    ///
+    /// `latest_seq` is answered separately by [`Store::room_latest_seq`] so a page that is empty
+    /// still tells the reader where the room has got to.
+    pub fn room_events(
+        &self,
+        room_id: &str,
+        since: Option<i64>,
+        before: Option<i64>,
+        limit: i64,
+    ) -> Vec<RoomEvent> {
+        let conn = self.conn.lock().unwrap();
+        let limit = limit.clamp(1, 200);
+        let columns = "SELECT seq, event_id, kind, speaker, label, text, at, in_reply_to
+                       FROM room_events";
+        let (sql, ascending) = match (since, before) {
+            (Some(_), _) => (
+                format!("{columns} WHERE room_id = ?1 AND seq > ?2 ORDER BY seq ASC LIMIT ?3"),
+                true,
+            ),
+            (None, Some(_)) => (
+                format!("{columns} WHERE room_id = ?1 AND seq < ?2 ORDER BY seq DESC LIMIT ?3"),
+                false,
+            ),
+            (None, None) => (
+                format!("{columns} WHERE room_id = ?1 ORDER BY seq DESC LIMIT ?2"),
+                false,
+            ),
+        };
+        let mut rows: Vec<RoomEvent> = conn
+            .prepare(&sql)
+            .and_then(|mut stmt| {
+                let collected = match (since, before) {
+                    (Some(since), _) => stmt
+                        .query_map(params![room_id, since, limit], row_to_room_event)?
+                        .filter_map(|r| r.ok())
+                        .collect(),
+                    (None, Some(before)) => stmt
+                        .query_map(params![room_id, before, limit], row_to_room_event)?
+                        .filter_map(|r| r.ok())
+                        .collect(),
+                    (None, None) => stmt
+                        .query_map(params![room_id, limit], row_to_room_event)?
+                        .filter_map(|r| r.ok())
+                        .collect(),
+                };
+                Ok(collected)
+            })
+            .unwrap_or_default();
+        if !ascending {
+            rows.reverse();
+        }
+        rows
+    }
+
+    /// The room's high-water mark: the sequence of its newest line, 0 for an empty (or unknown)
+    /// room. Read on its own so a poll answered with no lines still moves the caller's cursor to
+    /// where the room actually is.
+    pub fn room_latest_seq(&self, room_id: &str) -> i64 {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT COALESCE(MAX(seq), 0) FROM room_events WHERE room_id = ?1",
+            params![room_id],
+            |r| r.get(0),
+        )
+        .unwrap_or(0)
+    }
+
+    /// The newest line in a room, for the roster's one-line preview.
+    pub fn room_last_event(&self, room_id: &str) -> Option<RoomEvent> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT seq, event_id, kind, speaker, label, text, at, in_reply_to
+             FROM room_events WHERE room_id = ?1 ORDER BY seq DESC LIMIT 1",
+            params![room_id],
+            row_to_room_event,
+        )
+        .optional()
+        .ok()
+        .flatten()
     }
 }
 

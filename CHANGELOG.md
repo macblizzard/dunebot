@@ -2,6 +2,14 @@
 
 ## 0.1.731
 
+- **Group chat works on a host with no engine.** A host installed from `dunebot.app/install` runs the
+  bots itself, but every room route in `duned` still asked the engine's `groups.*` verbs — so
+  creating a room answered `502 engine unreachable: … Connection refused` and the whole feature was
+  dead there. A direct host now owns its rooms: the roster and the log live in `bridge.db` (schema 5),
+  a send appends the owner's line and then asks each member's harness for one turn in roster order
+  (bounded at 90 s, with a failure written into the room as a system line naming the bot), and a
+  disband hides the room without shredding its log. An engine host keeps translating exactly as
+  before — the branch is the same question `/v1/categories` asks.
 - **Settings -> Desktop, on both apps.** One section says what this host actually has: the **bot
   computer** (probed — `Xvfb`, `x11vnc` and `chromium` on this host's PATH) and the optional
   **agent desktop** (the glibc sidecar that lets a bot address native apps by element instead of by
