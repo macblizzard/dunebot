@@ -276,8 +276,9 @@ each has a guard rather than a claim.
    Mac's order. A row that writes calls the **same handler** the JSON route calls (a one-use ticket
    minted for that call: `PUT …/instructions`, `PUT …/memory/{name}`, `PUT …/notes`,
    `PATCH …/skills/{name}`, `PATCH|DELETE …/mcp-servers/{name}`, `PUT …/category`), so the page cannot
-   accept what the apps would refuse. Computer and Library have no browser path and are drawn
-   read-only with the reason; routines are listed read-only; delete keeps its two-step confirm page.
+   accept what the apps would refuse. Computer and Library open pages of their own
+   (`/app/bots/{bot}/computer`, `/app/bots/{bot}/library`); routines are listed read-only; delete
+   keeps its two-step confirm page.
 2. **Search.** The floor's search is a link to `GET /app/search?q=`, not a disabled button. The page
    reads the host's own message store through `Store::search_harness` (current conversations only,
    `LIKE` over `harness_messages`), groups hits by bot, draws the matched line with `<mark>` and links

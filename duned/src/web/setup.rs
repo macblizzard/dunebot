@@ -478,8 +478,64 @@ fn settings_disabled(label: &str, note: &str, reason: &str) -> Markup {
     )
 }
 
+/// The two rows that open a bot's own pages: its computer, and its library.
+///
+/// Settings is the host's page and both pages belong to a bot, so each row says which bot it opens —
+/// the first by id, which is the order the bots page lists them in, because there is no bot in
+/// context here. A bot's own panel links its own pages, so this is the host-wide way in rather than
+/// the only one. With no bot on the host there is nothing to open, and the rows say that instead of
+/// linking to a page that would 404.
+fn bot_pages_rows(first_bot: Option<&str>) -> Markup {
+    let named = match first_bot {
+        Some(bot) => format!(
+            " This row opens `{bot}`, the first bot on this host: this page is the host's, and the \
+             page it opens is one bot's. A bot's own panel opens its own."
+        ),
+        None => String::new(),
+    };
+    html! {
+        (bot_page_row(
+            "Computer",
+            &format!(
+                "The bot's own desktop: what it can see and drive on this machine, with its \
+                 status, Start and Stop, and the newest frame.{named}"
+            ),
+            first_bot,
+            "computer",
+            "Open",
+        ))
+        (bot_page_row(
+            "Library",
+            &format!(
+                "This bot's files in its harness home: the listing, the sizes and times, and the \
+                 text of a file that fits. Read-only.{named}"
+            ),
+            first_bot,
+            "library",
+            "Open",
+        ))
+    }
+}
+
+/// One bot-scoped row: a link to `…/{page}` when there is a bot, and a disabled row that says why
+/// when there is not. Never a link to a page that cannot exist.
+fn bot_page_row(label: &str, note: &str, bot: Option<&str>, page: &str, verb: &str) -> Markup {
+    match bot {
+        Some(bot) => settings_link(label, note, &format!("/app/bots/{bot}/{page}"), verb),
+        None => settings_disabled(
+            label,
+            note,
+            "There is no bot on this host yet, so there is nothing of a bot's to open — create one \
+             on the Bots page first.",
+        ),
+    }
+}
+
 /// A row that opens another page which really performs the setting.
-fn settings_link(label: &str, note: &str, href: &str, verb: &str) -> Markup {
+///
+/// `pub(super)` because the bot panel draws the same row for a bot's own pages: one helper, so a
+/// panel link and a settings link cannot be two different shapes.
+pub(super) fn settings_link(label: &str, note: &str, href: &str, verb: &str) -> Markup {
     settings_row(
         label,
         note,
@@ -493,6 +549,9 @@ async fn settings_body(web: &Web, session: &Session, notice: Option<(StatusCode,
     let username = web.app.store.list_users().first().map(|u| u.username.clone());
     let status = notice.as_ref().map(|(status, _)| *status).unwrap_or(StatusCode::OK);
     let roster = super::roster::read(web).await;
+    // The bot a bot-scoped row opens on this host-wide page: the first by id, which is the order
+    // the bots page lists them in, so the row and the list cannot disagree about which bot is first.
+    let first_bot = super::bots(web).first().map(|row| row.id.clone());
     let host_name = record
         .as_ref()
         .map(|r| r.host_name.clone())
@@ -600,11 +659,9 @@ async fn settings_body(web: &Web, session: &Session, notice: Option<(StatusCode,
                                     (desktop_rows())
                                 }
                             }
-                            (settings_disabled(
-                                "Computer",
-                                "The bot's own desktop: what it can see and drive on this machine.",
-                                "Computer control needs the native shell; the browser cannot open a bot's desktop.",
-                            ))
+                            // Computer and Library are real pages in this browser now, so they link
+                            // rather than carrying a "native only" badge.
+                            (bot_pages_rows(first_bot.as_deref()))
                             (settings_disabled(
                                 "Vault",
                                 "The secrets a bot asks for from this host's vault.",

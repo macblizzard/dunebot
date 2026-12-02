@@ -424,6 +424,64 @@ document.addEventListener("change", function (event) {
     }
   }
 
+  // The bot's screen, on `/app/bots/{bot}/computer`. The server draws the frame it had as a plain
+  // `<img>` and this swaps that source every two seconds; a screen that was up but had not drawn yet
+  // arrives as a `[data-screen-wait]` note, and the first frame found replaces the note with the
+  // picture. Nothing is parsed: the source is the route the server wrote onto the element.
+  var frameImg = document.querySelector("img[data-screen]");
+  var waitingBox = document.querySelector("[data-screen-wait]");
+  var screenState = document.getElementById("screen-state");
+  var frameUrl = frameImg
+    ? frameImg.getAttribute("data-screen")
+    : waitingBox
+      ? waitingBox.getAttribute("data-screen-wait")
+      : null;
+
+  if (frameUrl) {
+    var tick = 0;
+    // A picture that cannot be fetched is hidden rather than drawn broken: the line under it says
+    // what happened, and the next tick that answers puts the picture back.
+    var watchFrame = function (picture) {
+      picture.addEventListener("error", function () {
+        picture.hidden = true;
+        if (screenState) {
+          screenState.textContent = "The screen did not answer. The picture is hidden until it does.";
+        }
+      });
+      picture.addEventListener("load", function () {
+        picture.hidden = false;
+        if (screenState) screenState.textContent = "";
+      });
+    };
+    if (frameImg) watchFrame(frameImg);
+    var pollScreen = function () {
+      // A hidden tab has nobody looking at the screen: no frames are asked for while it is hidden.
+      if (document.hidden) return;
+      tick += 1;
+      var next = frameUrl + (frameUrl.indexOf("?") === -1 ? "?" : "&") + "frame=" + tick;
+      if (frameImg) {
+        frameImg.src = next;
+        return;
+      }
+      // Starting: the picture is loaded detached and put on the page only once it exists, so the
+      // note stays "starting…" for exactly as long as that is true.
+      var arriving = new Image();
+      arriving.onload = function () {
+        arriving.className = "screen";
+        arriving.setAttribute("data-screen", frameUrl);
+        arriving.setAttribute("alt", "The bot's screen");
+        if (waitingBox && waitingBox.parentNode) {
+          waitingBox.parentNode.replaceChild(arriving, waitingBox);
+        }
+        watchFrame(arriving);
+        frameImg = arriving;
+        waitingBox = null;
+      };
+      arriving.src = next;
+    };
+    window.setInterval(pollScreen, 2000);
+  }
+
   // Read aloud is only a control where the browser can actually speak: the server renders it
   // `hidden`, and this is the one place that reveals it. A browser without `speechSynthesis` never
   // shows the button, so it is absent rather than dead.

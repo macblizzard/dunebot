@@ -11,11 +11,14 @@
 //! `PUT …/category`), with a ticket minted for this request the way a paired device would mint one.
 //! Nothing here re-implements a write, so the page cannot accept something the apps would refuse.
 //!
-//! A row whose host answer is read-only is drawn read-only, with a sentence saying so: Computer and
-//! Library need the native shell, and routines are listed from the host's own store without an editor
-//! here. Delete keeps its two-step confirm page (`/app/bots/{bot}/delete`), not a one-press form.
+//! Computer and Library are links to their own pages now (`/app/bots/{bot}/computer` and
+//! `/app/bots/{bot}/library`), because both are real in the browser; a row whose host answer is
+//! read-only is still drawn read-only with a sentence saying so — routines are listed from the
+//! host's own store without an editor here. Delete keeps its two-step confirm page
+//! (`/app/bots/{bot}/delete`), not a one-press form.
 
 use super::roster;
+use super::setup::settings_link;
 use super::{gate, Gate};
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
@@ -54,7 +57,7 @@ pub(super) struct PanelQuery {
 /// A bearer header for one internal call: a ticket minted for this request and consumed by the host
 /// handler it is handed to. It names no device — the handlers only need a caller they can trust, and
 /// the web page has already authenticated the person before reaching here.
-fn as_caller(web: &super::Web) -> HeaderMap {
+pub(super) fn as_caller(web: &super::Web) -> HeaderMap {
     let mut headers = HeaderMap::new();
     let token = web
         .app
@@ -248,13 +251,21 @@ pub(super) async fn page(
                 section class="settings-group" aria-labelledby="panel-this-bot" {
                     h2 id="panel-this-bot" { "This bot" }
                     div class="settings-card" {
-                        // ---- Computer / Library: native doors, said so ----------------------
-                        (read_only("Computer",
-                            "The bot's own desktop: what it can see and drive on this machine.",
-                            "Needs the native shell. The browser cannot open a bot's desktop."))
-                        (read_only("Library",
-                            "This bot's files in its harness home.",
-                            "Needs the native shell. Files open in the app, not the browser."))
+                        // ---- Computer / Library: real pages, in the browser ----------------
+                        // Both exist as pages of their own, so the row is a link rather than the
+                        // dead badge it used to be.
+                        (settings_link(
+                            "Computer",
+                            "The bot's own desktop: what it can see and drive on this machine, with its status, Start and Stop, and the newest frame.",
+                            &format!("/app/bots/{bot}/computer"),
+                            "Open",
+                        ))
+                        (settings_link(
+                            "Library",
+                            "This bot's files in its harness home, with their sizes and times.",
+                            &format!("/app/bots/{bot}/library"),
+                            "Open",
+                        ))
                         // ---- Model -----------------------------------------------------------
                         div class="settings-row" {
                             div class="settings-text" {

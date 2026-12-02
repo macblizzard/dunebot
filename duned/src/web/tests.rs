@@ -1175,7 +1175,15 @@ async fn the_bot_pill_opens_a_panel_with_the_macs_rows() {
         assert!(body.contains(&format!("action=\"{action}\"")), "no form for {action}");
     }
     assert!(body.contains(r#"href="/app/bots/aria/delete""#), "delete keeps its confirm page");
-    assert!(body.contains("Native only"), "a native-only row is drawn, not omitted: {body}");
+    // Computer and Library are real pages now, so their rows are links to them rather than the
+    // dead "Native only" badge they used to be. (`read_only` still draws the rows that have no
+    // browser path — a bot with no memory documents gets one.)
+    for page in ["computer", "library"] {
+        assert!(
+            body.contains(&format!("href=\"/app/bots/aria/{page}\"")),
+            "the panel's `{page}` row is not a link to the page: {body}"
+        );
+    }
     assert!(body.contains(r#"name="_csrf""#), "every write carries the session's token");
     std::fs::remove_dir_all(&dir).ok();
 }
@@ -2460,4 +2468,182 @@ async fn a_palette_this_build_does_not_ship_changes_nothing() {
         .await
         .expect("post");
     assert_eq!(stale.status(), reqwest::StatusCode::FORBIDDEN);
+}
+
+/// The bot's computer is a page of its own: reachable for a bot, saying what the host's display
+/// route says, with the switch it offers drawn as a form and the picture behind a route of its own.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_bots_computer_is_a_page_with_a_status_and_a_switch() {
+    let (mut browser, _web, app, dir) = boot("bot-computer").await;
+    seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
+    browser.sign_in(&app).await;
+
+    let page = browser.get("/app/bots/aria/computer").send().await.expect("computer");
+    assert_eq!(page.status(), reqwest::StatusCode::OK);
+    let body = page.text().await.expect("body");
+    assert!(body.contains("This bot's desktop"), "the page names what it is: {body}");
+    // The status line is the display route's own reading, so it is one of the three states the
+    // apps' pane knows — never a fourth spelling invented here.
+    assert!(
+        body.contains("Running") || body.contains("Stopped") || body.contains("Not running"),
+        "no status line on the computer page: {body}"
+    );
+    if body.contains("no display") {
+        // A host whose image cannot run a screen: the refusal sentence, and no control that could
+        // only fail.
+        assert!(!body.contains("/computer/start"), "a Start button on a host with no display: {body}");
+        assert!(!body.contains("<img class=\"screen\""), "a broken picture is drawn: {body}");
+    } else {
+        assert!(body.contains("action=\"/app/bots/aria/computer/start\""), "{body}");
+        assert!(body.contains("name=\"_csrf\""), "the switch carries the session's token: {body}");
+    }
+    no_external_host("/app/bots/aria/computer", &body);
+    no_duplicate_attributes("/app/bots/aria/computer", &body);
+
+    // The picture route answers, and with no screen up it answers "no frame yet" in plain text —
+    // never an HTML page inside an `<img>`.
+    let frame = browser
+        .get("/app/bots/aria/computer/frame")
+        .send()
+        .await
+        .expect("frame");
+    assert_eq!(frame.status(), reqwest::StatusCode::NOT_FOUND);
+    assert_eq!(
+        frame.headers()["content-type"],
+        "text/plain; charset=utf-8",
+        "an image route answers text or an image, nothing else"
+    );
+
+    // A bot that does not exist is the page's 404, not a redirect and not a panic.
+    assert_eq!(
+        browser.get("/app/bots/nobody/computer").send().await.expect("missing").status(),
+        reqwest::StatusCode::NOT_FOUND
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The library lists the bot's harness home, shows a small text file, lists a binary without showing
+/// it, and refuses a path that climbs out — with a sentence, not a quiet normalisation.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_library_lists_the_home_and_refuses_a_path_that_climbs() {
+    let (mut browser, _web, app, dir) = boot("bot-library").await;
+    seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
+    let home = dir.join("bots").join("aria").join("harness");
+    std::fs::write(home.join("workspace").join("notes.md"), b"# notes\n").expect("notes");
+    std::fs::write(home.join("workspace").join("blob.bin"), [0u8, 1, 2]).expect("blob");
+    browser.sign_in(&app).await;
+
+    let body = browser
+        .get("/app/bots/aria/library")
+        .send()
+        .await
+        .expect("library")
+        .text()
+        .await
+        .expect("body");
+    assert!(body.contains("Read-only here"), "the page says it cannot write: {body}");
+    assert!(body.contains("workspace"), "the home's directories are rows: {body}");
+    assert!(body.contains("binding.json"), "the home's files are rows: {body}");
+    assert!(body.contains("directory"), "a row says which it is: {body}");
+    no_external_host("/app/bots/aria/library", &body);
+    no_duplicate_attributes("/app/bots/aria/library", &body);
+
+    // Into a directory, and onto a file.
+    let inner = browser
+        .get("/app/bots/aria/library?path=workspace")
+        .send()
+        .await
+        .expect("directory")
+        .text()
+        .await
+        .expect("body");
+    assert!(inner.contains("notes.md") && inner.contains("blob.bin"), "{inner}");
+    assert!(inner.contains("path=workspace"), "the breadcrumb stays inside the home: {inner}");
+
+    let text = browser
+        .get("/app/bots/aria/library?path=workspace/notes.md")
+        .send()
+        .await
+        .expect("file")
+        .text()
+        .await
+        .expect("body");
+    assert!(text.contains("class=\"file-preview\""), "a small text file is shown: {text}");
+    assert!(text.contains("# notes"), "{text}");
+    assert!(text.contains("8 B"), "the size is named beside it: {text}");
+
+    let binary = browser
+        .get("/app/bots/aria/library?path=workspace/blob.bin")
+        .send()
+        .await
+        .expect("binary")
+        .text()
+        .await
+        .expect("body");
+    assert!(binary.contains("not text"), "a binary is named, not shown: {binary}");
+    assert!(!binary.contains("class=\"file-preview\""), "{binary}");
+
+    // The rule: a `..` is refused with a sentence. Not folded away, not followed.
+    for (path, expected) in [
+        ("..", "refused"),
+        ("../etc/passwd", "refused"),
+        ("workspace/../..", "refused"),
+        // Percent-encoded dots are the same `..` once the query is decoded.
+        ("%2e%2e", "refused"),
+        ("/etc/passwd", "starts at"),
+    ] {
+        let refused = browser
+            .get(&format!("/app/bots/aria/library?path={path}"))
+            .send()
+            .await
+            .expect("refusal");
+        assert_eq!(refused.status(), reqwest::StatusCode::BAD_REQUEST, "{path}");
+        let body = refused.text().await.expect("body");
+        assert!(body.contains(expected), "{path} must say why: {body}");
+    }
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// Settings is the host's page; both rows are bot-scoped, so they open the first bot in the rail and
+/// say which one — and the bot panel links that bot's own pages instead of drawing a dead badge.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn settings_links_the_computer_and_the_library_instead_of_disabling_them() {
+    let (mut browser, _web, _app, dir) = boot_fresh("settings-bot-pages").await;
+    // A bot has to exist for the rows to have somewhere to go.
+    seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
+    let response = run_wizard(&mut browser, "mo", "studio", "lan").await;
+    browser.cookie = Some(session_cookie(&response));
+    let body = browser.get("/app/settings").send().await.expect("settings").text().await.expect("body");
+
+    for page in ["computer", "library"] {
+        assert!(
+            body.contains(&format!("href=\"/app/bots/aria/{page}\"")),
+            "Settings does not link `{page}`: {body}"
+        );
+    }
+    // The rows that used to be dashed badges: the words are gone, and so is the badge.
+    assert!(!body.contains("Computer control needs the native shell"), "{body}");
+    assert!(!body.contains("the browser cannot open a bot's desktop"), "{body}");
+    for label in ["Computer", "Library"] {
+        let row = format!("class=\"settings-label\">{label}<");
+        assert!(body.contains(&row), "the Mac's `{label}` pane lost its row: {body}");
+    }
+    no_duplicate_attributes("/app/settings", &body);
+
+    // The pane reached from a bot links that bot's own pages.
+    let panel = browser
+        .get("/app/bots/aria/panel")
+        .send()
+        .await
+        .expect("panel")
+        .text()
+        .await
+        .expect("body");
+    for page in ["computer", "library"] {
+        assert!(
+            panel.contains(&format!("href=\"/app/bots/aria/{page}\"")),
+            "the panel's `{page}` row is not a link: {panel}"
+        );
+    }
+    std::fs::remove_dir_all(&dir).ok();
 }

@@ -1417,3 +1417,37 @@ mark { background: var(--db-accent-soft); color: var(--db-text-primary); border-
   width: 1px; height: 1px; padding: 0; border: 0;
   opacity: 0; pointer-events: none;
 }
+
+/* ---------------------------------------------------------------------------------------------
+   The bot's computer and library (/app/bots/{bot}/computer, /app/bots/{bot}/library)
+   --------------------------------------------------------------------------------------------- */
+
+/* The screen is the newest frame, drawn at the width of the card: a picture scaled down to fit
+   never overflows the page, and every pixel it has is still there for a closer look. */
+.screen {
+  display: block; width: 100%; height: auto; margin: 10px 0 0;
+  border-radius: var(--radius-card); border: 1px solid var(--db-border);
+  background: var(--db-control);
+}
+/* A state, not an error: the note under the status holds a sentence (starting, stopped, or why this
+   host has no display) and is drawn like the rest of the page's quiet text until there is a
+   picture. */
+.screen-note {
+  margin: 10px 0 0; padding: 12px 14px; border-radius: var(--radius-card);
+  border: 1px dashed var(--db-border); color: var(--db-text-muted);
+  font-size: var(--text-roster-meta);
+}
+/* A path: `home / workspace / reports`, every part a link. It wraps rather than scrolling
+   sideways, because a deep path is a normal path. */
+.crumbs { display: flex; flex-wrap: wrap; gap: 4px 6px; margin: 8px 0 0; font-size: var(--text-roster-meta); }
+.crumbs a { color: var(--db-accent); }
+.crumb-sep { color: var(--db-text-dim); }
+/* A file's text, shown as it is written: monospace, wrapped, and capped so one large log cannot
+   push the listing off the page. */
+.file-preview {
+  margin: 10px 0 0; padding: 12px 14px; max-height: 60vh; overflow: auto;
+  border-radius: var(--radius-card); border: 1px solid var(--db-border);
+  background: var(--db-control); color: var(--db-text-primary);
+  font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace;
+  font-size: var(--text-roster-meta); line-height: 1.5; white-space: pre-wrap; word-break: break-word;
+}
