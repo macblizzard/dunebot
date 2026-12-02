@@ -67,7 +67,7 @@ services:
       # A 1440×900 screen; `DESKTOPD_START_URL` is what the bot's browser opens at start.
       DESKTOPD_DISPLAY: ":99"
       DESKTOPD_GEOMETRY: 1440x900x24
-      DESKTOPD_START_URL: about:blank
+      DESKTOPD_START_URL: https://example.com
     # Chromium's renderer crashes on Docker's default 64 MB /dev/shm the first time a page paints.
     shm_size: "1gb"
     # No `ports:` on purpose — see the note at the top.

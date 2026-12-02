@@ -165,7 +165,9 @@ if [ "$AGENT_DESKTOP" = "1" ]; then
     docker run -d --name "$DESKTOP_NAME" --restart unless-stopped --network "$NETWORK" \
         --shm-size 1g \
         -e DESKTOPD_TOKEN="$TOKEN" \
-        -e DESKTOPD_DISPLAY=:99 -e DESKTOPD_GEOMETRY=1440x900x24 -e DESKTOPD_START_URL=about:blank \
+        # A real page, not `about:blank`: the sidecar's health is `agent-desktop status`, which reports
+        # absent when no browser page is open — so a blank start made a healthy sidecar look broken.
+        -e DESKTOPD_DISPLAY=:99 -e DESKTOPD_GEOMETRY=1440x900x24 -e DESKTOPD_START_URL=https://example.com \
         "$DESKTOP_IMAGE:$DESKTOP_TAG" >/dev/null || die "docker run failed for the sidecar"
     DESKTOP_ENV="-e DUNED_DESKTOP_URL=http://$DESKTOP_NAME:8791 -e DESKTOPD_TOKEN=$TOKEN"
     NETARG="--network $NETWORK"
