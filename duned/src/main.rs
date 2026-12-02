@@ -39,6 +39,7 @@ mod cli;
 mod conversation;
 mod credentials;
 mod desktop;
+mod desktop_sidecar;
 mod secrets;
 mod search;
 mod transfers;
@@ -479,6 +480,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             if engine_auth.send_token() { Some(engine_token_file) } else { None },
         ),
         display_backend,
+        // The bot's desktop sidecar, if this host runs one (`desktop_sidecar.rs`). Resolved once at
+        // boot: a host with no `DUNED_DESKTOP_URL` answers every `/v1/bots/{bot}/desktop/*` route
+        // with a 503 that names the variable — the standalone container, unchanged — and a host that
+        // sets the URL but no token is told which of the two is missing before it serves anything.
+        desktop: match desktop_sidecar::Sidecar::from_env() {
+            Ok(Some(sidecar)) => {
+                eprintln!("desktop: sidecar at {}", sidecar.base);
+                Some(sidecar)
+            }
+            Ok(None) => None,
+            Err(err) => {
+                eprintln!("desktop: {err}");
+                None
+            }
+        },
         attachments_dir: home.join("attachments"),
         home: home.clone(),
         local_token: Arc::clone(&local_token),
@@ -671,6 +687,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         .route("/v1/bots/{profile}/events", get(harness_turn::events))
         .route("/v1/bots/{profile}/turn", get(harness_turn::turn_status))
+        // The bot's **desktop sidecar**: a real X session (Xvfb + openbox + Chromium) in its own
+        // container, read through the accessibility tree rather than through pixels. Every route is a
+        // byte-for-byte proxy of the sidecar's own (see desktop_sidecar.rs); on a host with no
+        // `DUNED_DESKTOP_URL` they all answer `503 desktop_unavailable` naming that variable, which
+        // is what the standalone container does — the existing display path is untouched.
+        .route("/v1/bots/{profile}/desktop/health", get(desktop_sidecar::health))
+        .route("/v1/bots/{profile}/desktop/apps", get(desktop_sidecar::apps))
+        .route("/v1/bots/{profile}/desktop/snapshot", get(desktop_sidecar::snapshot))
+        .route("/v1/bots/{profile}/desktop/screenshot", get(desktop_sidecar::screenshot))
+        .route("/v1/bots/{profile}/desktop/act", post(desktop_sidecar::act))
         // What a bot has spent: this conversation's total and the bot's, from the rows the two turn
         // pipelines write when a turn ends. The frame that ends a turn carries the same numbers, so
         // an open composer needs no read; this is the durable answer for a second device, a relaunch
@@ -1219,6 +1245,9 @@ pub(crate) mod test_support {
             // The engine backend, which is what every test that was here before this field existed
             // was written against. The host backend has its own tests that set it themselves.
             display_backend: crate::display_host::default_backend("ws://127.0.0.1:1/api/ws"),
+            // No sidecar in a test's host: the desktop routes answer 503 naming the variable, which
+            // is exactly the standalone container's behaviour today.
+            desktop: None,
             relay_sockets: Default::default(),
             reactions: crate::reactions::Registry::in_dir(dir),
             home: dir.to_path_buf(),
