@@ -12,8 +12,15 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-VERSION="${1:?usage: build_on_mac.sh <version> <build>   e.g. 0.1.497 497}"
-BUILD="${2:?usage: build_on_mac.sh <version> <build>}"
+VERSION="${1:?usage: build_on_mac.sh <version> [build]   e.g. 0.1.497}"
+# **The build number is the patch plus one, derived, never typed.** `CURRENT_PROJECT_VERSION` has to be
+# strictly greater than every build already shipped, and one release per version means the smallest
+# legal number is the patch + 1 — 0.1.725 → 726, 0.1.726 → 727. Passing it by hand let it drift (the
+# owner got 0.1.725 shown as "build 726" and asked why); deriving it makes the answer to "why?" the
+# rule itself. An explicit second argument still wins, for a rebuild of the same version.
+PATCH="$(printf '%s' "$VERSION" | awk -F. '{print $NF}')"
+case "$PATCH" in ''|*[!0-9]*) echo "version must end in a number: $VERSION" >&2; exit 2 ;; esac
+BUILD="${2:-$((PATCH + 1))}"
 
 # The product name is the project's, not this script's: `project.yml` is the one place a rename is
 # applied, and the artifact names, the DMG's window title and the .app inside both follow it.
