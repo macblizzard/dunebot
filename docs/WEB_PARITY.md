@@ -142,9 +142,10 @@ What shipped, and what a reader can check:
 1. **No assistant bubble.** The answer is the page's text on the reading column; only the owner's
    message is a bubble, right-aligned, in `radiusBubble`. Both carry the same head line and the same
    type ramp.
-2. **An action row that is real.** Every message carries Copy (clipboard API, with the platform's
-   own command as the fallback) and Reply (a quoted line back in the composer). React and Speak have
-   no counterpart in this page, so they are not drawn rather than drawn dead.
+2. **An action row that is real.** Every message carries React (the apps' six, posted to the host's
+   own reaction route), Read aloud (the browser's `speechSynthesis`, drawn only where it exists),
+   Copy (clipboard API, with the platform's own command as the fallback) and Reply (a quoted line
+   back in the composer). Phase 4b below has the details.
 3. **The long-message fold.** Past the Mac's own clamp — fifty lines, four thousand characters or
    forty inline-code spans, `TranscriptClamp`'s numbers — the row draws its preview and
    `Show full message · N more lines`, then `Show less`. It is a `<details>`, so it opens with the
@@ -154,6 +155,53 @@ What shipped, and what a reader can check:
 5. **Acceptance.** `an_assistant_row_is_full_width_and_the_owner_speaks_in_a_bubble`,
    `a_long_body_is_clamped_behind_the_macs_affordance` in `duned/src/web/tests.rs`;
    `Tests/test_web_composer.py` for the action row, the fold's wording and the block tones.
+
+### Phase 4b — markdown, reactions, read-aloud — **done**
+
+The last three honest differences from the Mac — the page drew a reply as pre-wrapped text, offered
+no reaction, and had no voice — are closed:
+
+1. **Markdown, rendered on the host.** `duned/src/web/markdown.rs` parses the apps' subset —
+   paragraphs, `#`-headings, `-`/`*` bullets, `1.` items, `> ` quotes, `---`/`***` rules, fenced code
+   with its language, GitHub pipe tables — and the apps' inline runs: `**bold**`, `*italic*`,
+   `` `code` ``, `~~struck~~`, `[label](url)`, `<https://…>` and a bare URL in prose. It is a
+   hand-written parser, not a new crate; nothing was added to `Cargo.lock`. **Escaping is the
+   structure**: every value goes through `maud`'s text interpolation first, so a `<script>` in a
+   reply is drawn as its characters, and the only `PreEscaped` in the module is the copy glyph. A
+   link is only an `<a href>` for `http`, `https` or `mailto` — `javascript:` and `data:` stay text.
+   Fenced code draws the Mac's inset card — language, `streaming` while the fence is open, a Copy
+   button that reads its own `<code>` node — in palette roles (`--db-surface`,
+   `--db-border-strong`, `--db-text-secondary`), so it is legible in all eight themes. A clamped
+   body folds as before: the preview and the drawer's full body are both rendered markdown.
+2. **Reactions, on the host's own store.** Each message carries the apps' six reactions
+   (`ReactionEmoji.basic`, names included) in a `<details>` picker that opens with the script
+   refused; the buttons are a plain form post to `POST /app/bots/{bot}/react`, which validates with
+   `reactions::plan_put` (the same rule `PUT /v1/reactions` applies), writes through
+   `reactions::Registry`, and publishes the same `reaction.updated` frame the apps apply. The
+   reaction already on a message is the Mac's chip under the words, and pressing it posts the empty
+   emoji that clears it. No reaction is offered that the registry would not accept.
+3. **Read aloud and dictation, on the browser's own APIs.** `speechSynthesis` reads the row's
+   `data-text` — the stored words, which is exactly what the Mac's SpeechReader is given — and the
+   one button becomes Stop while it speaks. `SpeechRecognition` / `webkitSpeechRecognition` dictates
+   into the composer at the caret and dispatches `input` so the field grows; Enter still sends and a
+   heard line is never a submit. Both controls are rendered `hidden` and are revealed only by the
+   script that found the API, so a browser without one shows neither rather than a dead control.
+4. **Acceptance.** `a_message_is_rendered_as_markdown_and_never_as_markup`,
+   `the_clamp_renders_both_halves_and_the_drawer_still_works` and
+   `a_reaction_is_drawn_and_removable_and_the_picker_offers_the_six` in `duned/src/web/tests.rs`;
+   the markdown module's own `escaping_comes_first`, `only_openable_schemes_become_links`,
+   `an_unclosed_fence_is_a_code_block_marked_streaming` and `a_pipe_table_is_a_table` in
+   `markdown.rs`; `the_script_wires_speech_only_when_the_browser_has_it` in `assets.rs`;
+   `Tests/test_web_messages.py` for the reaction set against `QuickReactionRow.swift`, the
+   words-not-markup rule, and the voice controls being gated on the API.
+5. **What a browser must still confirm — and which were not tried.** None of this ran in a real
+   browser here: this host has no graphical browser, so the guards prove the markup, the script's
+   shape and the reaction set, not a painted page. Read aloud's voice list, dictation's microphone
+   prompt, the picker's position on a narrow window, and the code card's contrast are things only a
+   person at a browser can judge. **Not tested at all:** Safari on macOS and iOS, Chrome, Edge and
+   Firefox. Dictation is Chromium-only in practice (`SpeechRecognition` is not in Firefox, and
+   Safari's `webkitSpeechRecognition` sends audio to Apple's service); read aloud exists in all of
+   them but voices differ per OS. A test pass in any of those browsers is the remaining evidence.
 
 ## Settings — the apps' panes, one for one — **done**
 

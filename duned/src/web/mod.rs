@@ -26,6 +26,7 @@
 //! requests never reach it, because it is not on the relay.
 
 mod assets;
+mod markdown;
 mod migrate;
 mod face;
 mod roster;
@@ -274,6 +275,7 @@ pub(crate) fn router_with(web: Arc<Web>) -> Router {
         .route("/app/bots", get(bot_list).post(create_bot))
         .route("/app/bots/{bot}", get(conversation))
         .route("/app/bots/{bot}/send", post(send))
+        .route("/app/bots/{bot}/react", post(react))
         // The composer's model picker. A form post, not a script: the page's CSP allows no inline
         // handler, and a picker that works with the browser's own controls is one fewer thing that
         // can fail. The refusal is the same sentence `PATCH /v1/bots/{bot}` answers with.
@@ -1070,15 +1072,17 @@ async fn conversation(
     let current = binding::load(&web.home, &bot)
         .ok()
         .and_then(|bound| bound.binding.model);
-    let conversation_id = web
-        .app
-        .store
-        .conversation_current(&bot)
-        .map(|c| c.id)
-        // The same fallback `GET /v1/bots/{bot}/messages` reports as `session_id` before the bot has a
-        // conversation row: one name for one conversation, whichever surface asks first.
-        .unwrap_or_else(|| crate::harness_turn::transcript_session(&bot));
+    let conversation_id = current_conversation(&web, &bot);
     let spent = usage_for_page(&web, &bot, &conversation_id);
+    // The reactions the host already holds for this conversation, keyed by the apps' message half
+    // (`row:<id>`). One read per page, so any device's change is drawn on the next load.
+    let reactions: HashMap<String, String> = web
+        .app
+        .reactions
+        .conversation(&bot, &conversation_id)
+        .into_iter()
+        .map(|entry| (entry.message, entry.emoji))
+        .collect();
 
     let roster = roster::read(&web).await;
     // The bot's face, from the one table the rail already read: the pill and the row must not be two
@@ -1133,9 +1137,12 @@ async fn conversation(
                             (message_markup(
                                 &bot,
                                 &row.role,
+                                row.id,
                                 &row.content,
                                 row.timestamp,
                                 labels.get(&row.id).map(Vec::as_slice).unwrap_or(&[]),
+                                reactions.get(&format!("row:{}", row.id)).map(String::as_str),
+                                &session.csrf,
                             ))
                         }
                         @if active.is_some() {
@@ -1175,9 +1182,30 @@ const CHEVRON: &str = r#"<svg class="chevron" viewBox="0 0 24 24" width="7" heig
 /// Send: the Mac's `arrow.up` in its sand circle.
 const SEND: &str = r#"<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>"#;
 /// Copy, the one action every message has: the clipboard glyph the Mac's menu uses.
-const COPY: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>"#;
+pub(crate) const COPY: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>"#;
 /// Reply: put the message back in the composer, quoted.
 const REPLY: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 6 6v4"/></svg>"#;
+/// React: the Mac's `face.smiling` by another name, at the head of the reaction picker.
+const REACT: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5a4 4 0 0 0 7 0"/><path d="M9 9.5h.01M15 9.5h.01"/></svg>"#;
+/// Speak: the Mac's `speaker.wave.2`, swapped for a stop square while this message is being read.
+const SPEAK: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9H4z"/><path d="M16 8.5a4.5 4.5 0 0 1 0 7"/><path d="M18.5 6a8 8 0 0 1 0 12"/></svg>"#;
+/// The dictation control: the composer's one audio verb on the Mac, a microphone here.
+const MIC: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><path d="M12 18v3"/></svg>"#;
+
+/// The six reactions both apps offer, in the same order and with the same names as
+/// `ReactionEmoji.basic` — so a reaction means the same thing on the page as on the Mac, and the
+/// page never offers one the host's own registry would refuse.
+const REACTIONS: [(&str, &str); 6] = [
+    ("👍", "Thumbs Up"),
+    ("❤️", "Heart"),
+    ("😂", "Laughing"),
+    ("😮", "Surprised"),
+    ("😢", "Sad"),
+    ("🎉", "Celebrate"),
+];
+
+/// The device name a reaction made here carries, so the Mac and the phone can say who reacted.
+const REACTION_BY: &str = "Browser";
 
 /// What the page's counter prints: the gauge (`used` of `window`) and the conversation's totals for
 /// the tooltip. No unit conversion in Rust — `count_short` is the one formatter.
@@ -1190,6 +1218,18 @@ struct PageUsage {
     total: i64,
     input: i64,
     output: i64,
+}
+
+/// The conversation this page is drawing: the store's current row for the bot, or the same fallback
+/// `GET /v1/bots/{bot}/messages` reports as `session_id` before the bot has a conversation row — one
+/// name for one conversation, whichever surface asks first. Reactions and the usage gauge both key
+/// on it, so there is one implementation rather than two that could disagree.
+fn current_conversation(web: &Web, bot: &str) -> String {
+    web.app
+        .store
+        .conversation_current(bot)
+        .map(|c| c.id)
+        .unwrap_or_else(|| crate::harness_turn::transcript_session(bot))
 }
 
 /// The gauge and the totals for one page render.
@@ -1339,6 +1379,13 @@ fn composer_markup(
                       title=(if shelf.is_empty() { "Attachments".to_string() } else { format!("Attachments ({})", shelf.len()) }) {
                         (maud::PreEscaped(ATTACH_PLUS))
                     }
+                    // Dictation: the browser's own SpeechRecognition, revealed by the script only
+                    // where the API exists (`hidden` here, so a browser without it never shows a
+                    // dead control). It types into the field above the send arrow; Enter still sends.
+                    button type="button" class="dictate" data-action="dictate" hidden[true]
+                           title="Dictate a message" aria-label="Dictate a message" {
+                        (maud::PreEscaped(MIC))
+                    }
                     details class="model-pill" data-model=(selected_label.clone()) {
                         summary title=(format!("Model: {selected_label}")) aria-label=(format!("Model: {selected_label}. Opens this bot's model picker.")) {
                             span class="model-glyph" aria-hidden="true" { (maud::PreEscaped(CHIP)) }
@@ -1398,15 +1445,30 @@ fn composer_markup(
 ///
 /// The answer is the page's own text — full width on the reading column, no card, no bubble — and
 /// only the owner's message sits in a bubble at the right. Each row carries the same head line
-/// (who, and when) and an action row under the words: **Copy**, which every browser can do, and
-/// **Reply**, which is real here too (the script puts a quoted line back in the composer). React and
-/// Speak have no counterpart in this page and are not drawn rather than drawn dead.
+/// (who, and when) and an action row under the words: **React** (the Mac's six, from a `<details>`
+/// picker that posts a plain form), **Read** (the browser's own `speechSynthesis`, drawn only where
+/// the API exists), **Copy**, and **Reply** (the script puts a quoted line back in the composer).
 ///
-/// A body past the Mac's own clamp (fifty lines, four thousand characters, or forty inline-code
-/// spans) is drawn as its preview plus `Show full message · N more lines`; the full body is inside
-/// a `<details>`, so the affordance works with the page's script refused. The stored text is never
-/// truncated — the clamp is a drawing decision, exactly `TranscriptClamp`'s.
-fn message_markup(bot: &str, role: &str, text: &str, at: f64, attachments: &[String]) -> Markup {
+/// The words are markdown — the same subset the apps draw — rendered on the host by
+/// `web::markdown`, which escapes before it structures anything. A body past the Mac's own clamp
+/// (fifty lines, four thousand characters, or forty inline-code spans) is drawn as its preview plus
+/// `Show full message · N more lines`; the full body is inside a `<details>`, so the affordance
+/// works with the page's script refused. The stored text is never truncated — the clamp is a drawing
+/// decision, exactly `TranscriptClamp`'s.
+///
+/// `text` is also written onto the row as `data-text` (escaped by `maud`): Copy, Reply and Read all
+/// speak the *stored* words — the markdown source, which is exactly what the Mac's Read aloud reads
+/// — rather than the drawn text with its code labels and table pipes mixed in.
+fn message_markup(
+    bot: &str,
+    role: &str,
+    id: i64,
+    text: &str,
+    at: f64,
+    attachments: &[String],
+    reaction: Option<&str>,
+    csrf: &str,
+) -> Markup {
     // A failed turn is the run failing, not the bot talking. It gets a rule and a fold, never a
     // bubble: a reader must be able to tell "the bot said this" from "the turn stopped".
     if role == "error" {
@@ -1432,31 +1494,33 @@ fn message_markup(bot: &str, role: &str, text: &str, at: f64, attachments: &[Str
     // two roles differ in — the type, the head line, and the actions are the same.
     let shape = if role == "user" { "bubble" } else { "body" };
     let clamped = clamp_body(&scan.prose);
+    // The apps' message half of a reaction key: `row:<rowID>` for a row the host persisted.
+    let message_key = format!("row:{id}");
     html! {
-        div class={ "msg " (role) } data-role=(role) {
+        div class={ "msg " (role) } data-role=(role) data-text=(scan.prose.as_str()) {
             div class="msg-head" {
                 span class="who" { (who) }
                 (stamp_markup(at))
             }
             @match &clamped {
                 Some(clamp) => {
-                    div class={ (shape) " preview" } { (clamp.preview) }
+                    div class={ (shape) " preview" } { (markdown::render(&clamp.preview)) }
                     details class="long" {
                         summary class="long-toggle" {
                             span class="show" { (clamp.show_label()) }
                             span class="less" { "Show less" }
                         }
-                        div class={ (shape) " full" } { (scan.prose) }
+                        div class={ (shape) " full" } { (markdown::render(&scan.prose)) }
                     }
                 }
                 None => {
-                    div class=(shape) { (scan.prose) }
+                    div class=(shape) { (markdown::render(&scan.prose)) }
                 }
             }
-            @for id in &scan.cards {
+            @for card in &scan.cards {
                 // No bot-supplied string reaches an attribute that is parsed as anything but text:
                 // the id is what the marker's own grammar allows, and the card is JSON.
-                div class="blocks" data-card=(id) aria-live="polite" {
+                div class="blocks" data-card=(card) aria-live="polite" {
                     p class="meta" { "Drawing the card…" }
                 }
             }
@@ -1465,10 +1529,50 @@ fn message_markup(bot: &str, role: &str, text: &str, at: f64, attachments: &[Str
                     @for name in attachments { span class="meta" { "📎 " (name) } }
                 }
             }
+            // The reaction already on this message, as the Mac draws it: the emoji under the words,
+            // and a press takes it off. Its own tiny form, so removal is a post like everything else.
+            @if let Some(emoji) = reaction {
+                form method="post" action={ "/app/bots/" (bot) "/react" } class="reaction-form" {
+                    input type="hidden" name="_csrf" value=(csrf);
+                    input type="hidden" name="message" value=(message_key);
+                    input type="hidden" name="emoji" value="";
+                    button type="submit" class="reaction"
+                           title=(format!("Remove your {} reaction", reaction_name(emoji)))
+                           aria-label=(format!("Remove your {} reaction", reaction_name(emoji))) {
+                        (emoji)
+                    }
+                }
+            }
             // The action row: quiet, always drawn (a touch screen has no hover), and every verb is
             // one this page really performs. The data attributes are the script's handles; the
             // words stay in the markup so the row reads with script off.
             div class="actions" role="group" aria-label="Message actions" {
+                // React: the six both apps offer, in the same order. A `<details>` opens without
+                // script and the buttons are a plain post, so the picker works with script refused.
+                details class="react" {
+                    summary class="action" title="React to this message" aria-label="React to this message" {
+                        (maud::PreEscaped(REACT)) span { "React" }
+                    }
+                    form method="post" action={ "/app/bots/" (bot) "/react" } class="react-menu" {
+                        input type="hidden" name="_csrf" value=(csrf);
+                        input type="hidden" name="message" value=(message_key);
+                        div class="react-row" {
+                            @for (emoji, name) in REACTIONS {
+                                button type="submit" name="emoji" value=(emoji)
+                                       class="react-pick" title=(name) aria-label=(name)
+                                       data-selected[reaction == Some(emoji)] { (emoji) }
+                            }
+                        }
+                        p class="react-note" { "Shared across your devices" }
+                    }
+                }
+                // Read aloud: `speechSynthesis`, which the script only reveals where the API exists.
+                // Server-rendered `hidden`, so a browser without it shows nothing rather than a dead
+                // control — the Mac's one button, which reads or stops the same stored words.
+                button type="button" class="action" data-action="speak" hidden[true]
+                       title="Read this message aloud" aria-label="Read this message aloud" {
+                    (maud::PreEscaped(SPEAK)) span class="label" { "Read" }
+                }
                 button type="button" class="action" data-action="copy" title="Copy this message" {
                     (maud::PreEscaped(COPY)) span { "Copy" }
                 }
@@ -1478,6 +1582,15 @@ fn message_markup(bot: &str, role: &str, text: &str, at: f64, attachments: &[Str
             }
         }
     }
+}
+
+/// What to call a reaction out loud and in a tooltip — `ReactionEmoji.name`'s names.
+fn reaction_name(emoji: &str) -> &'static str {
+    REACTIONS
+        .iter()
+        .find(|(glyph, _)| *glyph == emoji)
+        .map(|(_, name)| *name)
+        .unwrap_or("React")
 }
 
 /// A body longer than the Mac's clamp, reduced to its preview and the count of what is behind the
@@ -1749,6 +1862,64 @@ async fn send(
         Ok(turn) => Redirect::to(&format!("/app/bots/{bot}?turn={}", turn.id)).into_response(),
         Err(message) => problem(&message),
     }
+}
+
+/// `POST /app/bots/{bot}/react` — set or clear one reaction on one message, from the page.
+///
+/// The write goes through the host's own reaction registry (`reactions.rs`) and the same validation
+/// `PUT /v1/reactions` uses — `plan_put` — so a reaction made in a browser is the one the Mac and the
+/// phone see, and one they refuse is refused here with the same sentence. Only the six the picker
+/// offers are drawn; the registry's own rule still decides what it will store.
+async fn react(
+    State(web): State<Arc<Web>>,
+    Path(bot): Path<String>,
+    headers: HeaderMap,
+    Form(form): Form<HashMap<String, String>>,
+) -> Response {
+    let session = match gate(&web, &headers) {
+        Gate::Ok(_, session) => session,
+        Gate::Unset => return forbidden("Sign in before reacting to a message. Setup this host first."),
+        Gate::Anonymous => return forbidden("Sign in before reacting to a message."),
+    };
+    if !csrf_ok(&session, &form) {
+        return csrf_failure();
+    }
+    if find_bot(&web, &bot).is_none() {
+        return not_found(&format!("There is no bot called `{bot}` on this host."));
+    }
+    // `emoji` absent or empty clears the reaction, exactly the host route's contract; the picker
+    // always names one and the chip's own form sends the empty string.
+    let body = crate::reactions::PutBody {
+        bot: bot.clone(),
+        session: current_conversation(&web, &bot),
+        message: form.get("message").cloned().unwrap_or_default(),
+        emoji: form.get("emoji").cloned().unwrap_or_default(),
+        by: REACTION_BY.to_string(),
+    };
+    let plan = match crate::reactions::plan_put(&body) {
+        Ok(plan) => plan,
+        Err((_, axum::Json(value))) => {
+            let detail = value["detail"].as_str().unwrap_or("That reaction was not accepted.");
+            return problem(detail);
+        }
+    };
+    if web
+        .app
+        .reactions
+        .record(&plan.bot, &plan.session, &plan.message, plan.emoji.as_deref(), &plan.by, crate::pairing::now())
+        .is_err()
+    {
+        return problem("The host could not store the reaction.");
+    }
+    // After the write, so a device that sees the event and reloads finds the same value.
+    let _ = web.app.relay_sockets.publish(crate::reactions::frame(
+        &plan.bot,
+        &plan.session,
+        &plan.message,
+        plan.emoji.as_deref(),
+        &plan.by,
+    ));
+    Redirect::to(&format!("/app/bots/{bot}")).into_response()
 }
 
 /// `POST /app/bots/{bot}/model` — pin the model the next turn uses, from the page's picker.
