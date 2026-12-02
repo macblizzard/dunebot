@@ -237,6 +237,15 @@ final class WorkspaceStore: ObservableObject {
     /// What the glyph's press opens: the feed's own download URL, taken exactly as published.
     @Published private(set) var updateDownloadURL: URL?
 
+    /// The step an in-place install is on, or nil when none is running.
+    @Published private(set) var updateInstallStep: String?
+
+    /// Why an in-place install could not start; the download was opened instead.
+    @Published public private(set) var updateInstallFailure: String?
+
+    /// The installer itself: it owns the download and the swap script.
+    private let installer = SelfInstaller()
+
     /// Adopt one answer from the shared checker. One call, so the glyph's word and the link behind
     /// it can never describe two different builds.
     func adoptUpdate(_ update: AvailableUpdate?) {
@@ -254,8 +263,21 @@ final class WorkspaceStore: ObservableObject {
     func installAvailableUpdate() {
         guard updateAvailable != nil, !isInstallingUpdate else { return }
         if let url = updateDownloadURL {
-            // No latch: opening a URL is instant and idempotent, and a spinner that has nothing to
-            // wait for is a spinner that lies. The glyph stays until a check stops naming a build.
+            // **A disk image is installed, not merely opened.** It used to open in the browser and
+            // stop there, leaving the owner to drag the app across by hand — "it only downloads the
+            // dmg" was that. Anything else (an `.ipa`, a page) still opens where it lives.
+            if url.pathExtension.lowercased() == "dmg" {
+                updateInstallStep = SelfInstaller.Step.downloading.rawValue
+                installer.install(dmg: url, progress: { [weak self] step in
+                    self?.updateInstallStep = step.rawValue
+                }, failure: { [weak self] failure in
+                    // Say what happened, then do the old thing: the download still works.
+                    self?.updateInstallStep = nil
+                    self?.updateInstallFailure = failure.errorDescription
+                    NSWorkspace.shared.open(url)
+                })
+                return
+            }
             NSWorkspace.shared.open(url)
             return
         }

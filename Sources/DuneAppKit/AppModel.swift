@@ -6225,6 +6225,9 @@ public final class AppModel: ObservableObject {
 
     #if canImport(os)
     private static let sessionSyncLog = Logger(subsystem: "dunebot.apps", category: "endless-session")
+    /// The composer's pill, in the system log: the bot, what the binding said, and which attempt
+    /// answered. A pill showing the fallback word with no trace of why is what cost several builds.
+    private static let pillLog = Logger(subsystem: "dunebot.apps", category: "model-pill")
     #endif
 
     // MARK: Compaction
@@ -6536,6 +6539,7 @@ public final class AppModel: ObservableObject {
                 if !name.isEmpty { boundModel = name } else { bindingNote = "binding has no model" }
             } catch {
                 bindingNote = "binding unreadable: \(error)"
+                Self.pillLog.error("pill: binding read failed for \(botID ?? "-", privacy: .public): \(String(describing: error), privacy: .public)")
             }
         }
         if let boundModel {
@@ -6594,6 +6598,7 @@ public final class AppModel: ObservableObject {
             answer = (settled.label, settled.provider.isEmpty ? nil : settled.provider)
             bindingNote = bindingNote ?? "the driver's default"
         }
+        Self.pillLog.info("pill: bot=\(botID ?? "-", privacy: .public) label=\(answer.label ?? "-", privacy: .public) provider=\(answer.provider ?? "-", privacy: .public) note=\(bindingNote ?? "-", privacy: .public)")
         guard epoch == modelLabelEpoch, botID == selectedBotID else { return }
         modelLabel = answer.label
         modelProvider = answer.provider
