@@ -6587,11 +6587,12 @@ public final class AppModel: ObservableObject {
         // about this bot, and the note says where it came from. `Model` stays only for a bot that
         // named nothing at all.
         if answer.label == nil, let botID,
-           let catalogue = try? await modelCatalog(for: botID) {
-            if let fallback = catalogue.default, !fallback.isEmpty {
-                answer = (fallback, nil)
-                bindingNote = bindingNote ?? "the driver's default"
-            }
+           let catalogue = try? await modelCatalog(for: botID),
+           let settled = catalogue.settled, !settled.label.isEmpty {
+            // `settled` is the catalogue's own word for "what this driver runs with no pin": the
+            // entry it calls current, else its default. A real model name, not the word `Model`.
+            answer = (settled.label, settled.provider.isEmpty ? nil : settled.provider)
+            bindingNote = bindingNote ?? "the driver's default"
         }
         guard epoch == modelLabelEpoch, botID == selectedBotID else { return }
         modelLabel = answer.label
