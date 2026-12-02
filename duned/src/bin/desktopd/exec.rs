@@ -232,15 +232,23 @@ mod tests {
 
     #[test]
     fn the_four_verbs_map_onto_the_cli_verbs() {
-        assert_eq!(act_argv("click", "@snap:e3", None).unwrap(), ["click", "@snap:e3"]);
-        assert_eq!(act_argv("focus", "@snap:e3", None).unwrap(), ["focus", "@snap:e3"]);
+        // Every action carries the read budget: re-identifying the ref re-reads the window, and the
+        // CLI wants the same `--timeout-ms` the snapshot was taken with.
+        assert_eq!(
+            act_argv("click", "@snap:e3", None).unwrap(),
+            ["click", "@snap:e3", "--timeout-ms", READ_TIMEOUT_MS]
+        );
+        assert_eq!(
+            act_argv("focus", "@snap:e3", None).unwrap(),
+            ["focus", "@snap:e3", "--timeout-ms", READ_TIMEOUT_MS]
+        );
         assert_eq!(
             act_argv("set-value", "@snap:e7", Some("hello")).unwrap(),
-            ["set-value", "@snap:e7", "hello"]
+            ["set-value", "@snap:e7", "hello", "--timeout-ms", READ_TIMEOUT_MS]
         );
         assert_eq!(
             act_argv("select", "@snap:e9", Some("Europe/Berlin")).unwrap(),
-            ["select", "@snap:e9", "Europe/Berlin"]
+            ["select", "@snap:e9", "Europe/Berlin", "--timeout-ms", READ_TIMEOUT_MS]
         );
     }
 
@@ -259,8 +267,9 @@ mod tests {
     fn a_value_required_verb_without_a_value_is_refused() {
         assert!(act_argv("set-value", "@snap:e7", None).is_err());
         assert!(act_argv("select", "@snap:e9", None).is_err());
-        // …and a verb that takes none is not asked for one.
-        assert_eq!(act_argv("click", "@snap:e3", None).unwrap().len(), 2);
+        // …and a verb that takes none is not asked for one: the argv is the verb, the ref and the
+        // read budget, so a value would show up as a fourth positional.
+        assert_eq!(act_argv("click", "@snap:e3", None).unwrap().len(), 4);
     }
 
     #[test]
@@ -268,15 +277,36 @@ mod tests {
         assert!(act_argv("click", "  ", None).is_err());
     }
 
+    /// The read budget is not the CLI's three-second default: a Chromium window on a loaded host
+    /// comes back `identity_unproven` at 3000 ms, and every ref in that snapshot is then refused
+    /// with `AMBIGUOUS_TARGET`. Measured, and the reason this constant exists.
+    #[test]
+    fn the_read_budget_is_larger_than_the_cli_default() {
+        let budget: u64 = READ_TIMEOUT_MS.parse().expect("a number of milliseconds");
+        assert!(budget > 3000, "the CLI's default is 3000 ms and too short for Chromium");
+    }
+
     #[test]
     fn snapshot_is_always_interactive_only() {
-        assert_eq!(snapshot_argv(None, false, false), ["snapshot", "--interactive-only"]);
+        assert_eq!(
+            snapshot_argv(None, false, false),
+            ["snapshot", "--interactive-only", "--timeout-ms", READ_TIMEOUT_MS]
+        );
         assert_eq!(
             snapshot_argv(Some("chromium"), true, true),
-            ["snapshot", "--interactive-only", "--skeleton", "--compact", "--app", "chromium"]
+            [
+                "snapshot",
+                "--interactive-only",
+                "--timeout-ms",
+                READ_TIMEOUT_MS,
+                "--skeleton",
+                "--compact",
+                "--app",
+                "chromium"
+            ]
         );
         // An empty `?app=` is absence, not a window named "".
-        assert_eq!(snapshot_argv(Some(""), false, false).len(), 2);
+        assert_eq!(snapshot_argv(Some(""), false, false).len(), 4);
     }
 
     #[test]
