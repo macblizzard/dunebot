@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.1.725
+
+- **The web page is the Mac's window.** Phase 3 gives the composer one row in one card — attach, the
+  model pill (`provider/model`, else the driver), the field, the gauge and the send arrow — at
+  `Geometry.composerHeight` with `radiusComposer`, the 32 pt control circles and `chatBodyMacOS` on
+  `chatLineMacOS`; the gauge is `used/window` inside the composer, and Enter sends while Shift+Enter
+  breaks the line. Phase 4 gives the transcript the Mac's shape: the answer is the page's text with
+  no bubble, the owner's message is a bubble, every row has Copy and Reply, and a body past
+  `TranscriptClamp`'s fifty lines / four thousand characters / forty spans folds behind
+  "Show full message · N more lines". The page draws from one set of tokens, so its theme is the
+  desktop's rather than a second palette.
+- **The composer pill names the real model.** It printed the literal `Model` for a host bot that has
+  a model, because three silences in a row (the engine roster's empty bot, a catalogue with no
+  settled default, a roster driver not yet fetched) all reached the word. The pill now reads
+  `GET /v1/bots/{bot}` — the route the Model sheet saves through — first, then the roster mirror,
+  then the catalogue default, then the driver.
+- **Settings lists every pane the Mac's window has**, each row a route that performs it or a disabled
+  control with the reason in its title; `Tests/test_web_settings.py` reads the pane list out of
+  `MacSettingsView.swift`, so a pane added on the Mac fails the web test until the page names it.
+
 ## 0.1.722
 
 - **A new bot starts from your default soul.** The text in Bots → "What a new bot starts from" is
