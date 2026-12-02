@@ -28,7 +28,11 @@
 mod assets;
 mod migrate;
 mod face;
+mod panel;
+mod pins;
+mod rail;
 mod roster;
+mod search;
 mod setup;
 mod theme;
 mod store;
@@ -312,6 +316,25 @@ pub(crate) fn router_with(web: Arc<Web>) -> Router {
         // A palette is a browser's preference, not a host setting: this writes a cookie and nothing
         // else, so two browsers on one host can wear two themes.
         .route("/app/settings/theme", post(setup::save_theme))
+        // The bot pill's panel: the Mac's rows for one bot, each writing through the host's own
+        // implementation. See `web/panel.rs`.
+        .route("/app/bots/{bot}/panel", get(panel::page))
+        .route("/app/bots/{bot}/panel/persona", post(panel::save_persona))
+        .route("/app/bots/{bot}/panel/instructions/{name}", post(panel::save_instruction))
+        .route("/app/bots/{bot}/panel/memory/{name}", post(panel::save_memory))
+        .route("/app/bots/{bot}/panel/notes", post(panel::save_notes))
+        .route("/app/bots/{bot}/panel/skills/{name}", post(panel::toggle_skill))
+        .route("/app/bots/{bot}/panel/mcp/{name}", post(panel::toggle_mcp))
+        .route("/app/bots/{bot}/panel/mcp/{name}/delete", post(panel::delete_mcp))
+        .route("/app/bots/{bot}/panel/category", post(panel::save_category))
+        // Search over the host's own message store, across every bot this host serves. The sidebar's
+        // floor control is a link here; the page is a plain GET so a query is a link that can be
+        // shared and reloaded.
+        .route("/app/search", get(search::page))
+        // A pin and a fold are this browser's preferences, like the palette: each writes one cookie
+        // and nothing else. Both carry the CSRF token, so a cross-site form cannot rewrite them.
+        .route("/app/pins", post(set_pin))
+        .route("/app/rail", post(set_rail))
         .route("/app/assets/{file}", get(asset))
         .layer(axum::middleware::from_fn(headers_layer))
         .with_state(web)
@@ -328,7 +351,11 @@ async fn headers_layer(req: axum::extract::Request, next: axum::middleware::Next
     // and scoped around it: every page — including the refusals that re-render one — then asks
     // `theme::current()` instead of threading a parameter through twenty builders.
     let theme = theme::chosen(req.headers());
-    let mut response = theme::CURRENT.scope(theme, next.run(req)).await;
+    let pins = pins::chosen(req.headers());
+    let folded = rail::chosen(req.headers());
+    let mut response = rail::CURRENT
+        .scope(folded, pins::CURRENT.scope(pins, theme::CURRENT.scope(theme, next.run(req))))
+        .await;
     let headers = response.headers_mut();
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
@@ -986,6 +1013,71 @@ async fn delete_bot(
     }
 }
 
+/// `POST /app/pins` — pin one bot to the top of this browser's rail, or unpin it.
+///
+/// The Mac writes `dunebot.pinnedBots.<host>` to `UserDefaults`; this writes `dunebot.pins` as a
+/// cookie. Nothing about the host changes, so two browsers on one host can pin different bots — the
+/// same rule the palette follows. A bot this host does not serve is refused rather than written into
+/// a cookie that would keep naming something absent.
+async fn set_pin(
+    State(web): State<Arc<Web>>,
+    headers: HeaderMap,
+    Form(form): Form<HashMap<String, String>>,
+) -> Response {
+    let session = match gate(&web, &headers) {
+        Gate::Ok(_, session) => session,
+        Gate::Unset => return Redirect::to("/setup").into_response(),
+        Gate::Anonymous => return forbidden("Sign in before pinning a bot."),
+    };
+    if !csrf_ok(&session, &form) {
+        return csrf_failure();
+    }
+    let bot = form.get("bot").map(|s| s.trim()).unwrap_or("");
+    if find_bot(&web, bot).is_none() {
+        return not_found(&format!("There is no bot called `{bot}` on this host."));
+    }
+    let pin = form.get("pin").map(String::as_str) == Some("on");
+    let pins = pins::chosen(&headers).with(bot, pin);
+    let next = safe_next(form.get("next").map(String::as_str));
+    let mut response = Redirect::to(&next).into_response();
+    if let Ok(value) = header::HeaderValue::from_str(&pins::cookie_header(&pins)) {
+        response.headers_mut().append(header::SET_COOKIE, value);
+    }
+    web.audit(&session, "web.pin", bot, if pin { "pinned" } else { "unpinned" }, "");
+    response
+}
+
+/// `POST /app/rail` — fold the rail to a strip of faces, or open it again. A cookie, like the
+/// palette: this browser's choice, not this account's.
+async fn set_rail(
+    State(web): State<Arc<Web>>,
+    headers: HeaderMap,
+    Form(form): Form<HashMap<String, String>>,
+) -> Response {
+    let session = match gate(&web, &headers) {
+        Gate::Ok(_, session) => session,
+        Gate::Unset => return Redirect::to("/setup").into_response(),
+        Gate::Anonymous => return forbidden("Sign in before folding the bot list."),
+    };
+    if !csrf_ok(&session, &form) {
+        return csrf_failure();
+    }
+    let folded = form.get("fold").map(String::as_str) == Some(rail::COLLAPSED);
+    let next = safe_next(form.get("next").map(String::as_str));
+    let mut response = Redirect::to(&next).into_response();
+    if let Ok(value) = header::HeaderValue::from_str(&rail::cookie_header(folded)) {
+        response.headers_mut().append(header::SET_COOKIE, value);
+    }
+    web.audit(
+        &session,
+        "web.rail",
+        "sidebar",
+        if folded { "folded" } else { "open" },
+        "",
+    );
+    response
+}
+
 // ---------------------------------------------------------------------------------------------
 // Conversation
 // ---------------------------------------------------------------------------------------------
@@ -1094,11 +1186,14 @@ async fn conversation(
         html! {
             // The chat header, as the Mac draws it: a floating pill of face and name, not a bar with
             // a title and a harness chip. The harness stays as the pill's tooltip — a fact about the
-            // bot, not a second headline. The pill opens the bot's panel on the Mac; the web app has
-            // no panel yet, so it is drawn as what it is rather than as a link that goes nowhere.
+            // bot, not a second headline. The pill is the Mac's panel door: on the Mac the whole
+            // capsule opens the bot's panel, and here it links to the page with the same rows.
             header class="chat-head" {
-                div class="bot-pill" data-harness=(row.harness)
-                     title=(format!("{bot} · {}. The bot panel is not in the web app yet.", row.harness)) {
+                // The pill is the Mac's panel door: the Mac's whole capsule opens the bot's panel,
+                // and here it is a link to the page that holds the same rows.
+                a class="bot-pill" href={ "/app/bots/" (bot) "/panel" } data-harness=(row.harness)
+                  title=(format!("{bot} · {}. Bot panel — model, soul, memory, skills, MCP, notes, category.", row.harness))
+                  aria-label=(format!("{bot} · bot panel")) {
                     (face::markup(&bot, &face::for_bot(&faces, &bot), "face"))
                     span class="name" { (bot) }
                 }
@@ -2778,6 +2873,8 @@ enum Section {
     /// The host's harness logins — one per driver, for every bot. Host-level like `Requests`, and
     /// deliberately not inside a bot's page: the credential is not a bot's.
     Providers,
+    /// Search over the host's own message store, reached from the rail's floor.
+    Search,
     /// The host itself: its name, and the connection mode first boot recorded.
     Settings,
 }
@@ -2817,18 +2914,33 @@ fn nav(
     section: Section,
 ) -> Markup {
     let faces = face::table(&web.app.store);
+    let folded = rail::current();
+    let pinned = pins::current();
+    // Where a pin or a fold comes back to: this page, said in the rail's own terms. The two forms
+    // live on every page, and a redirect must land where the press happened rather than at the top.
+    let here = match (active, section) {
+        (Some(bot), _) => format!("/app/bots/{bot}"),
+        (None, Section::Requests) => "/app/cards".to_string(),
+        (None, Section::Providers) => "/app/providers".to_string(),
+        (None, Section::Settings) => "/app/settings".to_string(),
+        (None, Section::Search) => "/app/search".to_string(),
+        (None, Section::Bots) => "/app/bots".to_string(),
+    };
     html! {
-        aside class="rail" aria-label="Bots" {
+        aside class=(if folded { "rail is-folded" } else { "rail" }) aria-label="Bots" {
             div class="brandrow" {
                 img src="/app/assets/mark.svg" alt="" width="28" height="28";
-                span class="word" { "Dunebot" }
-                // The host's own name — the one setup recorded, or the one its environment gives
-                // it — in the place a placeholder used to sit.
-                span class="host meta"
-                     title=(format!("this host · this browser's session: {}", session.device)) { (host_name(web)) }
+                @if !folded {
+                    span class="word" { "Dunebot" }
+                    // The host's own name — the one setup recorded, or the one its environment gives
+                    // it — in the place a placeholder used to sit.
+                    span class="host meta"
+                         title=(format!("this host · this browser's session: {}", session.device)) { (host_name(web)) }
+                }
                 // The Mac's **+**: where a bot is added. Here it opens the page that has the form,
                 // so the door is never a dead rectangle.
                 a class="foot-btn add" href="/app/bots" title="All bots — create one or delete one"
+                  aria-label="All bots"
                   aria-current=(if section == Section::Bots && active.is_none() { "page" } else { "false" }) {
                     (maud::PreEscaped(PLUS))
                 }
@@ -2841,44 +2953,71 @@ fn nav(
                 }) {
                 @for group in &roster.groups {
                     section class="group" data-category=(group.name)
-                            data-uncategorised=(if group.uncategorised { "true" } else { "false" }) {
-                        h2 class="group-head" {
-                            span class="group-name" { (group.name.to_uppercase()) }
-                            span class="group-count" title=(format!("{} bot(s) in {}", group.bots.len(), group.name)) {
-                                (group.bots.len())
+                            data-uncategorised=(if group.uncategorised { "true" } else { "false" })
+                            data-pinned=(if group.pinned { "true" } else { "false" }) {
+                        // Headings and notes are words; the folded rail is faces only, so they are
+                        // not drawn there. The rows below are what the strip is for.
+                        @if !folded {
+                            h2 class="group-head" {
+                                span class="group-name" { (group.name.to_uppercase()) }
+                                span class="group-count" title=(format!("{} bot(s) in {}", group.bots.len(), group.name)) {
+                                    (group.bots.len())
+                                }
                             }
-                        }
-                        @if roster.fallback() {
-                            // The fallback says it is one. A single heading over every bot means
-                            // "this host has no categories yet", and the page must not let that
-                            // read as a group somebody chose.
-                            p class="group-note" data-note="no-categories" { (roster::NO_CATEGORIES) }
-                        } @else if group.bots.is_empty() {
-                            p class="group-note" { "No bots here yet." }
+                            @if roster.fallback() && group.pinned == false {
+                                // The fallback says it is one. A single heading over every bot means
+                                // "this host has no categories yet", and the page must not let that
+                                // read as a group somebody chose.
+                                p class="group-note" data-note="no-categories" { (roster::NO_CATEGORIES) }
+                            } @else if group.bots.is_empty() && !group.pinned {
+                                p class="group-note" { "No bots here yet." }
+                            }
                         }
                         @if !group.bots.is_empty() {
                             ul class="rows" {
                                 @for row in &group.bots {
-                                    li {
+                                    li class="row-item" data-bot=(row.id) {
                                         a class=(if active == Some(row.id.as_str()) { "row is-selected" } else { "row" })
                                           href={ "/app/bots/" (row.id) }
                                           aria-current=(if active == Some(row.id.as_str()) { "page" } else { "false" })
-                                          data-bot=(row.id) data-category=(group.name) {
+                                          data-bot=(row.id) data-category=(group.name)
+                                          data-pinned=(if pinned.contains(&row.id) { "true" } else { "false" })
+                                          title=(if folded { row.id.as_str() } else { "" }) {
                                             (face::markup(&row.id, &face::for_bot(&faces, &row.id), "face"))
-                                            span class="row-main" {
-                                                span class="row-top" {
-                                                    span class="row-name" { (row.id) }
-                                                    (row_stamp(row.at))
-                                                }
-                                                // The second line is what it last said; a bot with
-                                                // nothing said yet falls back to what it runs, so
-                                                // the line is never empty.
-                                                span class="row-preview" {
-                                                    (row.preview.as_deref().unwrap_or(row.harness.as_str()))
+                                            @if !folded {
+                                                span class="row-main" {
+                                                    span class="row-top" {
+                                                        span class="row-name" { (row.id) }
+                                                        (row_stamp(row.at))
+                                                    }
+                                                    // The second line is what it last said; a bot with
+                                                    // nothing said yet falls back to what it runs, so
+                                                    // the line is never empty.
+                                                    span class="row-preview" {
+                                                        (row.preview.as_deref().unwrap_or(row.harness.as_str()))
+                                                    }
                                                 }
                                             }
                                             @if row.live {
                                                 span class="row-beacon" title="answering" {}
+                                            }
+                                        }
+                                        // The one pin affordance: the same press pins and unpins, and
+                                        // the cookie it writes is this browser's alone (the Mac's
+                                        // `dunebot.pinnedBots.<host>`, as a cookie).
+                                        @if !folded {
+                                            form class="row-pin" method="post" action="/app/pins" {
+                                                input type="hidden" name="_csrf" value=(session.csrf);
+                                                input type="hidden" name="bot" value=(row.id);
+                                                input type="hidden" name="next" value=(here);
+                                                input type="hidden" name="pin"
+                                                       value=(if pinned.contains(&row.id) { "off" } else { "on" });
+                                                button type="submit" class="pin-btn"
+                                                        aria-pressed=(if pinned.contains(&row.id) { "true" } else { "false" })
+                                                        title=(if pinned.contains(&row.id) { "Unpin" } else { "Pin to top" })
+                                                        aria-label=(if pinned.contains(&row.id) { format!("Unpin {}", row.id) } else { format!("Pin {} to top", row.id) }) {
+                                                    (maud::PreEscaped(PIN))
+                                                }
                                             }
                                         }
                                     }
@@ -2889,30 +3028,33 @@ fn nav(
                 }
                 // The two host-level destinations. Not categories — a category belongs to a bot —
                 // and not on the Mac either, so they are grouped under the host's own heading rather
-                // than pretending to be one of the owner's groups.
-                section class="group group-host" data-category="Host" {
-                    h2 class="group-head" {
-                        span class="group-name" { "Host" }
-                        span class="group-count" { "2" }
-                    }
-                    ul class="rows" {
-                        li {
-                            a class=(if section == Section::Requests { "row is-selected" } else { "row" })
-                              href="/app/cards"
-                              aria-current=(if section == Section::Requests { "page" } else { "false" }) {
-                                span class="row-main" {
-                                    span class="row-top" { span class="row-name" { "Requests" } }
-                                    span class="row-preview" { "Credential cards waiting on you" }
+                // than pretending to be one of the owner's groups. The folded rail has no room for
+                // words and neither row is a face, so they are left to the expanded rail.
+                @if !folded {
+                    section class="group group-host" data-category="Host" {
+                        h2 class="group-head" {
+                            span class="group-name" { "Host" }
+                            span class="group-count" { "2" }
+                        }
+                        ul class="rows" {
+                            li {
+                                a class=(if section == Section::Requests { "row is-selected" } else { "row" })
+                                  href="/app/cards"
+                                  aria-current=(if section == Section::Requests { "page" } else { "false" }) {
+                                    span class="row-main" {
+                                        span class="row-top" { span class="row-name" { "Requests" } }
+                                        span class="row-preview" { "Credential cards waiting on you" }
+                                    }
                                 }
                             }
-                        }
-                        li {
-                            a class=(if section == Section::Providers { "row is-selected" } else { "row" })
-                              href="/app/providers"
-                              aria-current=(if section == Section::Providers { "page" } else { "false" }) {
-                                span class="row-main" {
-                                    span class="row-top" { span class="row-name" { "Providers" } }
-                                    span class="row-preview" { "The host's harness logins" }
+                            li {
+                                a class=(if section == Section::Providers { "row is-selected" } else { "row" })
+                                  href="/app/providers"
+                                  aria-current=(if section == Section::Providers { "page" } else { "false" }) {
+                                    span class="row-main" {
+                                        span class="row-top" { span class="row-name" { "Providers" } }
+                                        span class="row-preview" { "The host's harness logins" }
+                                    }
                                 }
                             }
                         }
@@ -2927,17 +3069,25 @@ fn nav(
                   aria-current=(if section == Section::Settings { "page" } else { "false" }) {
                     (maud::PreEscaped(GEAR))
                 }
-                // No web destination yet. Drawn, so the shape of the shell is honest, and disabled
-                // with the reason in its title rather than wired to a route that does not exist.
-                button class="foot-btn spacer" type="button" disabled
-                       title="Search bots and messages — search is not built in the web app yet"
-                       aria-label="Search (not built in the web app yet)" {
+                // Search is real: a link to the page that queries the host's own message store.
+                a class="foot-btn spacer" href="/app/search" title="Search bots and messages"
+                  aria-label="Search"
+                  aria-current=(if section == Section::Search { "page" } else { "false" }) {
                     (maud::PreEscaped(LUPA))
                 }
-                button class="foot-btn" type="button" disabled
-                       title="Collapse the bot list — the web app keeps it open for now"
-                       aria-label="Collapse the bot list (not built in the web app yet)" {
-                    (maud::PreEscaped(SIDEBAR))
+                // The Mac's sidebar toggle: one press folds the rail to faces, the next unfolds it.
+                // The form is a normal POST carrying the session's CSRF token and the page to come
+                // back to; the cookie it writes is this browser's (like the theme's).
+                form class="foot-form" method="post" action="/app/rail" {
+                    input type="hidden" name="_csrf" value=(session.csrf);
+                    input type="hidden" name="next" value=(here);
+                    input type="hidden" name="fold" value=(if folded { "open" } else { "folded" });
+                    button type="submit" class="foot-btn"
+                            aria-expanded=(if folded { "false" } else { "true" })
+                            title=(if folded { "Expand the bot list" } else { "Collapse the bot list" })
+                            aria-label=(if folded { "Expand the bot list" } else { "Collapse the bot list" }) {
+                        (maud::PreEscaped(SIDEBAR))
+                    }
                 }
             }
         }
@@ -2951,6 +3101,8 @@ const GEAR: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
 const LUPA: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>"#;
 
 const SIDEBAR: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/></svg>"#;
+
+const PIN: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 17v5"/><path d="M9 3h6l-1 7 3 3H7l3-3z"/></svg>"#;
 
 const PLUS: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>"#;
 
@@ -3044,7 +3196,7 @@ fn shell(
                 script src={ "/app/assets/blocks.js?v=" (env!("CARGO_PKG_VERSION")) } defer {}
             }
             body {
-                div class="shell" {
+                div class="shell" data-rail=(if rail::current() { "folded" } else { "open" }) {
                     (nav(web, session, roster, active, section))
                     main class="main" { (body) }
                 }

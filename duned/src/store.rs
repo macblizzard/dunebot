@@ -45,6 +45,14 @@ pub struct HarnessRow {
     pub timestamp: f64,
 }
 
+/// One search hit: the row and the bot whose conversation it belongs to. The transcript row itself has
+/// no bot column because every existing reader asks for one bot; a cross-bot search needs both facts.
+#[derive(Clone, Debug, Serialize)]
+pub struct HarnessHit {
+    pub bot: String,
+    pub row: HarnessRow,
+}
+
 /// One conversation of one bot — the thing `POST …/conversation/reset` ends and
 /// `POST …/conversation` renames. Dunebot is one endless conversation per bot, so exactly one row per
 /// bot is `archived = 0` at a time (a partial unique index enforces it) and every row older than that
@@ -1141,6 +1149,51 @@ impl Store {
             Ok(rows)
         }();
         rows.unwrap_or_default()
+    }
+
+    /// Every bot's current transcript, searched the way `GET /v1/search` searches an engine's store:
+    /// case-insensitive `LIKE`, current conversations only, newest first.
+    ///
+    /// One reader, one query — the web search page and any later caller ask this instead of opening
+    /// `harness_messages` themselves, so "what a search finds" cannot drift from "what a search
+    /// reads". `needle` is escaped so a literal `%` or `_` matches itself, and the per-bot cap is the
+    /// caller's global limit: the page groups what it is given.
+    pub fn search_harness(&self, needle: &str, limit: i64) -> Vec<HarnessHit> {
+        let conn = self.conn.lock().unwrap();
+        let escaped = needle
+            .replace('\\', "\\\\")
+            .replace('%', "\\%")
+            .replace('_', "\\_");
+        let pattern = format!("%{escaped}%");
+        let sql = "SELECT m.bot, m.id, m.session_id, m.turn_id, m.role, m.content, m.timestamp
+                   FROM harness_messages m
+                   JOIN conversations c
+                     ON c.id = m.conversation_id AND c.bot = m.bot AND c.archived = 0
+                   WHERE m.role IN ('user', 'assistant')
+                     AND m.content IS NOT NULL AND length(trim(m.content)) > 0
+                     AND m.content LIKE ?1 ESCAPE '\\'
+                   ORDER BY m.timestamp DESC, m.id DESC LIMIT ?2";
+        conn.prepare(sql)
+            .and_then(|mut stmt| {
+                let rows = stmt
+                    .query_map(params![pattern, limit.clamp(1, 200)], |r| {
+                        Ok(HarnessHit {
+                            bot: r.get(0)?,
+                            row: HarnessRow {
+                                id: r.get(1)?,
+                                session_id: r.get(2)?,
+                                turn_id: r.get(3)?,
+                                role: r.get(4)?,
+                                content: r.get(5)?,
+                                timestamp: r.get(6)?,
+                            },
+                        })
+                    })?
+                    .filter_map(|r| r.ok())
+                    .collect();
+                Ok(rows)
+            })
+            .unwrap_or_default()
     }
 
     /// How much transcript this bot has, so a client can stop paging before it asks.

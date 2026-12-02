@@ -32,6 +32,7 @@
   --radius-small:          8px;   /* Tokens.swift radiusSmall · a chip */
   --radius-bubble:         20px;   /* Tokens.swift radiusBubble · a message bubble */
   --sidebar-w:             316px;   /* Tokens.swift sidebarDefault · the bot panel's default width */
+  --sidebar-compact:       72px;   /* Tokens.swift sidebarCompact · the rail folded to a strip of faces */
   --sidebar-max:           480px;   /* Tokens.swift sidebarMax · its widest, and a pill's ceiling */
   --sidebar-inset:         12px;   /* Tokens.swift sidebarInset · the panel's own inset */
   --roster-row:            58px;   /* Tokens.swift rosterRow · a chat row's height */
@@ -465,6 +466,39 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
    honest, and it says why rather than pretending to work. */
 .foot-btn[disabled] { color: var(--db-text-dim); cursor: not-allowed; background: none; }
 .foot-btn.spacer { margin-left: auto; }
+.foot-form { margin: 0; }
+
+/* ---- the rail folded to a strip of faces ---------------------------------- */
+
+/* The Mac collapses the sidebar to `Geometry.sidebarCompact`; the shell's first track follows the
+   cookie the toggle writes, so the conversation gets the room back. */
+.shell[data-rail="folded"] { grid-template-columns: var(--sidebar-compact) minmax(0, 1fr); }
+.rail.is-folded .brandrow { justify-content: center; gap: 0; padding: var(--sidebar-inset) 0; }
+/* The mark and the **+** cannot both fit a 72 pt strip; the mark is the brand, so it stays and the
+   add door is one unfold away (the floor's three controls are always drawn). */
+.rail.is-folded .brandrow .add { display: none; }
+.rail.is-folded .roster { padding: 6px 8px; }
+.rail.is-folded .row-item { justify-content: center; }
+.rail.is-folded .row { justify-content: center; padding: var(--roster-pad) 0; }
+
+/* One row and its pin: the pin is a sibling of the link, because a button inside an anchor is not
+   HTML a browser will honour. It stays quiet until the row is read, and a pinned row keeps it lit in
+   the accent the apps use for a chosen thing. */
+.row-item { display: flex; align-items: center; gap: 2px; }
+.row-item .row { flex: 1 1 auto; min-width: 0; }
+.row-pin { margin: 0; flex: none; }
+.pin-btn {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: var(--roster-avatar-compact); height: var(--roster-avatar-compact);
+  padding: 0; border: 0; border-radius: var(--radius-small);
+  background: none; color: var(--db-text-dim); cursor: pointer;
+  opacity: 0.55;
+  transition: opacity var(--motion) var(--ease), color var(--motion) var(--ease);
+}
+.pin-btn svg { width: 14px; height: 14px; display: block; }
+.row-item:hover .pin-btn, .pin-btn:focus-visible { opacity: 1; color: var(--db-text-primary); }
+.pin-btn[aria-pressed="true"] { opacity: 1; color: var(--db-accent); }
+
 
 /* ---- pages ---------------------------------------------------------------- */
 
@@ -523,7 +557,10 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
   background: var(--db-surface);
   border: 1px solid var(--db-border);
   max-width: min(100%, var(--sidebar-max));
+  color: inherit; text-decoration: none;
+  transition: border-color var(--motion) var(--ease);
 }
+.bot-pill:hover { border-color: var(--db-border-strong); }
 .bot-pill .face {
   flex: none; display: block;
   width: var(--header-avatar); height: var(--header-avatar);
@@ -868,6 +905,73 @@ td.meta { color: var(--db-text-muted); }
   color: var(--db-text-dim); font-size: var(--text-roster-meta);
   cursor: not-allowed;
 }
+
+/* ---- the bot panel --------------------------------------------------------- */
+
+/* A row's control may be a little form (a note, a memory, a persona). The row still reads as the
+   Mac's: a label and a sentence on the left, the control that changes it on the right — but the
+   control takes the width it needs and the textarea scrolls inside its own bound. */
+.settings-control.wide { flex: 1 1 auto; min-width: 0; max-width: 60ch; }
+.panel-form { display: flex; flex-direction: column; gap: 8px; }
+.panel-form textarea, .panel-form select {
+  width: 100%;
+  background: var(--db-surface-raised); color: var(--db-text-primary);
+  border: 1px solid var(--db-border); border-radius: var(--radius-control);
+  padding: 8px 10px; font: inherit; font-size: var(--text-md);
+  resize: vertical;
+}
+.panel-form textarea { max-height: calc(var(--composer-text-max) * 2); line-height: 1.4; }
+.panel-form .button.small { align-self: flex-start; }
+.panel-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.panel-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 6px 0; border-top: 1px solid var(--db-border-grouped);
+}
+.panel-item:first-child { border-top: 0; }
+.panel-item-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.panel-item-name { font-size: var(--text-md); color: var(--db-text-primary); }
+.panel-item-note { font-size: var(--text-roster-meta); color: var(--db-text-muted); }
+.panel-actions { display: flex; gap: 6px; flex: none; }
+.panel-bot { display: inline-flex; align-items: center; gap: 8px; color: var(--db-text-primary); }
+.panel-bot .face {
+  display: block; width: var(--header-avatar); height: var(--header-avatar);
+  border-radius: 50%; overflow: hidden; background: var(--db-canvas);
+}
+.panel-bot .face svg { display: block; width: 100%; height: 100%; }
+
+/* ---- search ---------------------------------------------------------------- */
+
+.search-form { display: flex; align-items: center; gap: 8px; }
+.search-form input[type="search"] {
+  width: min(42ch, 56vw);
+  background: var(--db-surface); color: var(--db-text-primary);
+  border: 1px solid var(--db-border); border-radius: var(--radius-control);
+  padding: 7px 10px; font: inherit; font-size: var(--text-md);
+}
+.search-count { margin: 0 0 10px; }
+.search-groups { display: flex; flex-direction: column; gap: 18px; }
+.search-group-head {
+  display: flex; align-items: baseline; gap: 6px;
+  margin: 0 0 6px; padding: 0 2px;
+  font-size: var(--text-caption); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase;
+  color: var(--db-text-muted);
+}
+.search-group-head a { color: var(--db-text-primary); text-decoration: none; }
+.search-group-head a:hover { color: var(--db-accent); }
+.search-hits { list-style: none; margin: 0; padding: 0; }
+.search-hit {
+  display: flex; flex-direction: column; gap: 2px;
+  padding: 10px 12px;
+  border: 1px solid var(--db-border); border-radius: var(--radius-card);
+  margin-bottom: var(--roster-spacing);
+  color: var(--db-text-primary); text-decoration: none;
+  transition: background var(--motion) var(--ease), border-color var(--motion) var(--ease);
+}
+.search-hit:hover { background: var(--db-control-hover); border-color: var(--db-border-strong); }
+.search-role { font-size: var(--text-roster-meta); color: var(--db-text-dim); }
+.search-line { font-size: var(--text-md); line-height: 1.45; overflow-wrap: anywhere; }
+mark { background: var(--db-accent-soft); color: var(--db-text-primary); border-radius: var(--radius-small); padding: 0 2px; }
+
 
 /* The Appearance row: the apps' eight palettes as one wrapped list of radios. A list of names rather
    than a row of swatches, because the page repaints when the form is posted and the name is the whole
