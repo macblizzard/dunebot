@@ -120,8 +120,40 @@ esac
 have_docker || install_docker
 docker_ok || die "the Docker daemon is not running (start it, then run this again)"
 
-say "Pulling $IMAGE:$TAG"
-docker pull "$IMAGE:$TAG" >/dev/null || die "could not pull $IMAGE:$TAG"
+# Images are published per platform. The plain tag is a multi-arch list where both arches exist; where
+# one is missing it falls back to "<tag>-<platform>". Ask the registry which it is, so an arm64 host
+# never pulls an amd64 binary and dies with "exec format error" three steps later.
+host_platform() {
+    case "$(uname -m)" in
+        x86_64|amd64) printf '%s\n' amd64 ;;
+        aarch64|arm64) printf '%s\n' arm64 ;;
+        *) die "no Dunebot image for $(uname -m): only amd64 and arm64 hosts are supported" ;;
+    esac
+}
+
+# Prints the tag this host should run, preferring the multi-arch tag.
+tag_for_host() {
+    repo=$1
+    tag=$2
+    plat=$(host_platform)
+    if docker manifest inspect "$repo:$tag" >/dev/null 2>&1; then
+        if docker manifest inspect "$repo:$tag" 2>/dev/null | grep -q "\"architecture\": *\"$plat\""; then
+            printf '%s\n' "$tag"
+            return 0
+        fi
+    fi
+    if docker manifest inspect "$repo:$tag-$plat" >/dev/null 2>&1; then
+        printf '%s\n' "$tag-$plat"
+        return 0
+    fi
+    printf '%s\n' "$tag"
+}
+
+PLATFORM=$(host_platform)
+TAG=$(tag_for_host "$IMAGE" "$TAG")
+
+say "Pulling $IMAGE:$TAG ($PLATFORM host)"
+docker pull "$IMAGE:$TAG" >/dev/null || die "could not pull $IMAGE:$TAG for $PLATFORM"
 
 if docker ps -a --format '{{.Names}}' | grep -qx "$NAME"; then
     say "Replacing the existing container $NAME — its state is in the volume $VOLUME."
@@ -144,6 +176,7 @@ if [ "$AGENT_DESKTOP" = "1" ]; then
         say "Using the sidecar image already on this host: $DESKTOP_IMAGE:$DESKTOP_TAG"
     else
         say "Pulling $DESKTOP_IMAGE:$DESKTOP_TAG (the accessibility sidecar)"
+        DESKTOP_TAG=$(tag_for_host "$DESKTOP_IMAGE" "$DESKTOP_TAG")
         docker pull "$DESKTOP_IMAGE:$DESKTOP_TAG" >/dev/null \
             || die "could not pull $DESKTOP_IMAGE:$DESKTOP_TAG"
     fi
