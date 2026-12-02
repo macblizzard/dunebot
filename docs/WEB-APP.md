@@ -204,7 +204,7 @@ gap list above and the map cannot drift apart. The seven surfaces the browser ha
 | row | status | the difference from the native apps |
 |---|---|---|
 | `web-voice` | `NEEDS_APP_WORK` | `/v1/voice/transcribe` and `/v1/voice/synthesize` are ready; the page has no recorder, no VAD loop, no barge-in and no read-aloud. |
-| `web-computer` | `NEEDS_APP_WORK` | `/v1/display/*` and the RFB socket exist; the browser draws no viewer and has no observe or take-over. |
+| `web-computer` | `NEEDS_APP_WORK` | `/app/bots/{bot}/computer` draws the status, Start and Stop, and the newest frame every two seconds through the same `/v1/display/*` handlers the pane calls; a live RFB viewer, input and the take-over switch are still the apps'. |
 | `web-push` | `NEEDS_DAEMON_WORK` | The watcher pushes to Bark and still polls `state.db`; a closed tab learns nothing, and there is no Web Push subscription to send to. |
 | `web-routines` | `NEEDS_DAEMON_WORK` | duned has no routine store of its own yet (row `work-routines`), and there is no routines page. |
 | `web-vault` | `NEEDS_APP_WORK` | `/v1/vault` lists, edits and deletes without ever returning a value; the page has no vault surface. |

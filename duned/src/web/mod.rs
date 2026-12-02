@@ -26,6 +26,10 @@
 //! requests never reach it, because it is not on the relay.
 
 mod assets;
+/// The bot's computer in the browser. See `computer.rs`.
+mod computer;
+/// The bot's library in the browser. See `library.rs`.
+mod library;
 mod markdown;
 mod migrate;
 mod face;
@@ -318,6 +322,17 @@ pub(crate) fn router_with(web: Arc<Web>) -> Router {
         // A palette is a browser's preference, not a host setting: this writes a cookie and nothing
         // else, so two browsers on one host can wear two themes.
         .route("/app/settings/theme", post(setup::save_theme))
+        // The bot's own desktop and its files, in the browser. Both call what the apps already
+        // call (`crate::display::*` for the screen, `harness::binding::harness_home` for the files)
+        // rather than a second implementation of either. See `web/computer.rs` and
+        // `web/library.rs`.
+        .route("/app/bots/{bot}/computer", get(computer::page))
+        .route("/app/bots/{bot}/computer/start", post(computer::start))
+        .route("/app/bots/{bot}/computer/stop", post(computer::stop))
+        // The newest frame as an `<img>` source: the page's CSP allows no `data:` URL, so the PNG
+        // `display_host::thumbnail` returns is decoded and answered from this origin.
+        .route("/app/bots/{bot}/computer/frame", get(computer::frame))
+        .route("/app/bots/{bot}/library", get(library::page))
         // The bot pill's panel: the Mac's rows for one bot, each writing through the host's own
         // implementation. See `web/panel.rs`.
         .route("/app/bots/{bot}/panel", get(panel::page))
@@ -3048,6 +3063,10 @@ enum Section {
     Search,
     /// The host itself: its name, and the connection mode first boot recorded.
     Settings,
+    /// One bot's own desktop, in the browser.
+    Computer,
+    /// One bot's files in its harness home, in the browser.
+    Library,
 }
 
 /// A roster row's stamp: the clock reading, localised by the page's own script.
@@ -3090,12 +3109,19 @@ fn nav(
     // Where a pin or a fold comes back to: this page, said in the rail's own terms. The two forms
     // live on every page, and a redirect must land where the press happened rather than at the top.
     let here = match (active, section) {
+        // A bot-scoped page comes back to itself: a pin or a fold pressed on the computer or the
+        // library must land where the press happened, not on the conversation.
+        (Some(bot), Section::Computer) => format!("/app/bots/{bot}/computer"),
+        (Some(bot), Section::Library) => format!("/app/bots/{bot}/library"),
         (Some(bot), _) => format!("/app/bots/{bot}"),
         (None, Section::Requests) => "/app/cards".to_string(),
         (None, Section::Providers) => "/app/providers".to_string(),
         (None, Section::Settings) => "/app/settings".to_string(),
         (None, Section::Search) => "/app/search".to_string(),
         (None, Section::Bots) => "/app/bots".to_string(),
+        // Both are bot-scoped pages and always arrive with `active`; the host's own pages come back
+        // to the bot list.
+        (None, Section::Computer) | (None, Section::Library) => "/app/bots".to_string(),
     };
     html! {
         aside class=(if folded { "rail is-folded" } else { "rail" }) aria-label="Bots" {

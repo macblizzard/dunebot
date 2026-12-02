@@ -1546,11 +1546,11 @@
       "feature": "The bot's computer: live screen, observe and take-over, in the browser",
       "owner": "app",
       "status": "NEEDS_APP_WORK",
-      "work": "the display routes and the RFB socket exist on the daemon (/v1/display/status, /start, /stop, /thumbnail, /v1/display/ws); the web app draws no viewer and has no observe/take-over switch",
+      "work": "`/app/bots/{bot}/computer` draws the status, Start and Stop, and the newest frame every two seconds through the same `/v1/display/*` handlers the pane calls; a live RFB viewer, input and the take-over switch are still the apps'",
       "evidence": [
         "duned/src/display.rs (status, start, stop, thumbnail, /v1/display/ws)",
+        "duned/src/web/computer.rs (the page, its switch and the frame route)",
         "duned/src/main.rs (the routes)",
-        "duned/src/web/mod.rs (no display route)",
         "Sources/DuneUI/BotComputerPane.swift"
       ],
       "seam": "",
