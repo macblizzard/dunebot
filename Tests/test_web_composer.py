@@ -19,8 +19,8 @@ What each guard is worth:
   `0/1M` before a turn, no `+N` tail and no lifetime total on the row;
 * **no bubble around the answer** — the assistant is the page's text; only the owner's message is a
   bubble;
-* **an action row that is real** — Copy and Reply are verbs a browser can perform; react and speak
-  are not drawn rather than drawn dead;
+* **an action row that is real** — Copy and Reply are verbs a browser can perform; React posts the
+  host's own reaction route, and Read is drawn `hidden` until the script finds `speechSynthesis`;
 * **the long-message fold** — the Mac's three thresholds and its exact wording, in a `<details>` so
   it works with the script refused;
 * **block tones** — every layer tone is a palette step, never a new colour.
@@ -183,9 +183,12 @@ class TheTranscriptIsTheMacs(unittest.TestCase):
         self.assertIn('class="actions" role="group" aria-label="Message actions"', MESSAGE)
         self.assertIn('data-action="copy"', MESSAGE)
         self.assertIn('data-action="reply"', MESSAGE)
-        # React and Speak have no browser counterpart, so they are not drawn at all.
-        self.assertNotIn('data-action="react"', MESSAGE)
-        self.assertNotIn('data-action="speak"', MESSAGE)
+        # React posts the host's own reaction route, and the picker opens with the script refused.
+        self.assertIn('details class="react"', MESSAGE)
+        self.assertIn('action={ "/app/bots/" (bot) "/react" }', MESSAGE)
+        # Read aloud is drawn, but `hidden` until the script finds `speechSynthesis`.
+        self.assertIn('data-action="speak"', MESSAGE)
+        self.assertIn("hidden[true]", MESSAGE)
         # Both verbs are really run by the page's script.
         self.assertIn('button.getAttribute("data-action") === "copy"', JS)
         self.assertIn("navigator.clipboard.writeText", JS)

@@ -512,8 +512,10 @@ async fn a_legacy_log_is_imported_once_and_then_shown_on_both_screens() {
         .await
         .expect("body");
     assert_eq!(app.store.harness_page("aria", None, 50).len(), 2, "a re-run duplicated rows");
+    // Once as the drawn paragraph, once in the row's `data-text` (Copy/Read's stored words) — the
+    // drawn one is the `<p>` the renderer emits.
     assert_eq!(
-        second.matches("hello from the browser").count(),
+        second.matches(">hello from the browser<").count(),
         1,
         "the imported message is drawn once"
     );
@@ -879,17 +881,20 @@ fn the_counter_inside_the_composer_is_used_of_window() {
 /// the same head line and an action row, and every verb in it is one this page really performs.
 #[test]
 fn an_assistant_row_is_full_width_and_the_owner_speaks_in_a_bubble() {
-    let answer = message_markup("aria", "assistant", "the answer", store::now(), &[]).into_string();
+    let answer = message_markup("aria", "assistant", 1, "the answer", store::now(), &[], None, "csrf").into_string();
     assert!(answer.contains("class=\"msg assistant\""), "{answer}");
     assert!(answer.contains("class=\"body\""), "the answer is drawn as text: {answer}");
     assert!(!answer.contains("bubble"), "no bubble around the assistant's words: {answer}");
     assert!(answer.contains("class=\"actions\""), "each message has an action row: {answer}");
     assert!(answer.contains("data-action=\"copy\""), "copy is the one verb every page can do: {answer}");
     assert!(answer.contains("data-action=\"reply\""), "{answer}");
-    assert!(!answer.contains("data-action=\"react\""), "react is not drawn dead: {answer}");
-    assert!(!answer.contains("data-action=\"speak\""), "speak is not drawn dead: {answer}");
+    assert!(answer.contains("data-action=\"speak\""), "read aloud is drawn (hidden until the API is there): {answer}");
+    assert!(answer.contains("class=\"react\""), "the reaction picker is drawn: {answer}");
+    for (emoji, _) in REACTIONS {
+        assert!(answer.contains(emoji), "every offered reaction is in the picker: {emoji} {answer}");
+    }
 
-    let said = message_markup("aria", "user", "hello", store::now(), &[]).into_string();
+    let said = message_markup("aria", "user", 2, "hello", store::now(), &[], None, "csrf").into_string();
     assert!(said.contains("class=\"msg user\""), "{said}");
     assert!(said.contains("class=\"bubble\""), "the owner's words are a bubble: {said}");
     assert!(said.contains("class=\"actions\""), "{said}");
@@ -900,30 +905,93 @@ fn an_assistant_row_is_full_width_and_the_owner_speaks_in_a_bubble() {
 #[test]
 fn a_long_body_is_clamped_behind_the_macs_affordance() {
     let text: String = (1..=60).map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n");
-    let body = message_markup("aria", "assistant", &text, store::now(), &[]).into_string();
+    let body = message_markup("aria", "assistant", 3, &text, store::now(), &[], None, "csrf").into_string();
     assert!(body.contains("class=\"body preview\""), "the first fifty lines are the preview: {body}");
     assert!(body.contains("<details class=\"long\">"), "{body}");
     assert!(body.contains("Show full message · 10 more lines"), "{body}");
     assert!(body.contains("Show less"), "the open row says how to close: {body}");
     assert!(body.contains("line 60"), "the full body is kept: {body}");
-    let preview = &body[..body.find("<details").expect("the fold")];
+    // The row's `data-text` carries the whole message for Copy/Read, so the drawn preview is the
+    // region between its own class and the fold — not everything before `<details>`.
+    let preview = &body[body.find("class=\"body preview\"").expect("the preview")
+        ..body.find("<details").expect("the fold")];
     assert!(preview.contains("line 50"), "{preview}");
     assert!(!preview.contains("line 51"), "the preview stops at the fiftieth line: {preview}");
 
     // A short message has no fold at all.
-    let short = message_markup("aria", "assistant", "just one line", store::now(), &[]).into_string();
+    let short = message_markup("aria", "assistant", 4, "just one line", store::now(), &[], None, "csrf").into_string();
     assert!(!short.contains("Show full message"), "nothing to show in full: {short}");
-    assert!(short.contains("class=\"body\">just one line<"), "{short}");
+    assert!(short.contains("class=\"body\"><p class=\"md-p\">just one line</p>"), "{short}");
 
     // …and the Mac's other two triggers: one enormous line, and a body dense with inline code.
     let wall = "x".repeat(4_001);
-    assert!(message_markup("aria", "assistant", &wall, store::now(), &[])
+    assert!(message_markup("aria", "assistant", 5, &wall, store::now(), &[], None, "csrf")
         .into_string()
         .contains("Show full message"));
     let dense = (1..=41).map(|n| format!("`id_{n}` ")).collect::<String>();
-    let body = message_markup("aria", "assistant", &dense, store::now(), &[]).into_string();
+    let body = message_markup("aria", "assistant", 6, &dense, store::now(), &[], None, "csrf").into_string();
     assert!(body.contains("Show full message"), "forty spans of inline code is a dump: {body}");
     assert!(body.contains("class=\"body preview\""), "{body}");
+}
+
+/// The transcript draws markdown, and it escapes before it structures: a `<script>` in a message is
+/// text on the page, never an element.
+#[test]
+fn a_message_is_rendered_as_markdown_and_never_as_markup() {
+    let body = message_markup(
+        "aria",
+        "assistant",
+        9,
+        "# Plan\n\n- `rsync` the vault\n\n<script>alert(1)</script> **bold**",
+        store::now(),
+        &[],
+        None,
+        "csrf",
+    )
+    .into_string();
+    assert!(body.contains("<h1 class=\"md-heading\">Plan</h1>"), "{body}");
+    assert!(
+        body.contains("<ul class=\"md-list\"><li><code>rsync</code> the vault</li></ul>"),
+        "{body}"
+    );
+    assert!(!body.contains("<script>"), "a script tag must stay text: {body}");
+    assert!(body.contains("&lt;script&gt;alert(1)&lt;/script&gt;"), "{body}");
+    assert!(body.contains("<strong>bold</strong>"), "{body}");
+    // The stored words travel with the row for Copy, Reply and Read, escaped as an attribute.
+    assert!(body.contains("data-text=\"# Plan"), "{body}");
+}
+
+/// A clamped markdown body still folds: the preview is rendered markdown, so is the full body
+/// behind the drawer, and the count is the Mac's own.
+#[test]
+fn the_clamp_renders_both_halves_and_the_drawer_still_works() {
+    let text: String = (1..=60).map(|n| format!("- item {n}")).collect::<Vec<_>>().join("\n");
+    let body =
+        message_markup("aria", "assistant", 10, &text, store::now(), &[], None, "csrf").into_string();
+    assert!(body.contains("class=\"body preview\""), "{body}");
+    assert!(body.contains("Show full message · 10 more lines"), "{body}");
+    assert!(body.contains("<details class=\"long\">"), "{body}");
+    assert!(body.contains("<li>item 50</li>"), "the preview is rendered markdown: {body}");
+    assert!(body.contains("<li>item 60</li>"), "the full body is rendered markdown: {body}");
+    let preview = &body[body.find("class=\"body preview\"").expect("the preview")
+        ..body.find("<details").expect("the fold")];
+    assert!(!preview.contains("item 51"), "the preview stops at the fiftieth line: {preview}");
+}
+
+/// A reaction the host holds is drawn under the words, and pressing it posts the empty emoji that
+/// clears it. The picker offers exactly the six both apps offer — nothing the registry refuses.
+#[test]
+fn a_reaction_is_drawn_and_removable_and_the_picker_offers_the_six() {
+    let body = message_markup("aria", "assistant", 11, "hello", store::now(), &[], Some("👍"), "csrf")
+        .into_string();
+    assert!(body.contains("class=\"reaction\""), "{body}");
+    assert!(body.contains("title=\"Remove your Thumbs Up reaction\""), "{body}");
+    assert!(body.contains("name=\"emoji\" value=\"\""), "the chip's form clears it: {body}");
+    assert!(body.contains("action=\"/app/bots/aria/react\""), "{body}");
+    assert!(body.contains("data-selected"), "the chosen emoji is ringed in the picker: {body}");
+    for (emoji, name) in REACTIONS {
+        assert!(emoji.len() <= 8, "{name} is longer than the registry's emoji cap");
+    }
 }
 
 /// The host's own categories, read on every render: the headings are the owner's groups in the
@@ -1343,7 +1411,7 @@ fn write_categories(home: &FsPath, document: &str) {
 /// event, and the transcript holds the words that were said.
 #[test]
 fn a_failed_turn_is_a_failure_row_and_not_a_bubble() {
-    let body = message_markup("aria", "error", "the harness exited with status 3", store::now(), &[])
+    let body = message_markup("aria", "error", 7, "the harness exited with status 3", store::now(), &[], None, "csrf")
         .into_string();
     assert!(body.contains("class=\"failure\""), "an error gets its own class: {body}");
     assert!(body.contains("role=\"alert\""), "a failure announces itself");

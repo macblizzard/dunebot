@@ -104,16 +104,77 @@ pub const JS: &str = r#""use strict";
     return Promise.resolve(legacyCopy(text));
   }
 
+  // A fenced code block's own Copy: the `<code>` node is the only copy of the text, so the button
+  // cannot disagree with what lands on the clipboard. Handled first, because a code block lives
+  // inside a message row and the message verb below would otherwise copy the whole message.
+  document.addEventListener("click", function (event) {
+    var button = event.target && event.target.closest ? event.target.closest("[data-action=\"copy-code\"]") : null;
+    if (!button) return;
+    var block = button.closest(".md-code");
+    var code = block ? block.querySelector("code") : null;
+    if (!code) return;
+    copyText(code.textContent || "").then(function (copied) {
+      if (!copied) return;
+      var label = button.querySelector("span");
+      var was = label ? label.textContent : "";
+      button.setAttribute("data-done", "1");
+      if (label) label.textContent = "Copied";
+      window.setTimeout(function () {
+        button.removeAttribute("data-done");
+        if (label) label.textContent = was;
+      }, 1400);
+    });
+  });
+
+  // Read aloud: the Mac's one button, on the browser's own voice. `speechSynthesis` speaks the
+  // stored words — the row's own `data-text`, the same source the Mac reads — and the button becomes
+  // Stop while it does. Where the API does not exist the server's `hidden` stands and nothing here
+  // runs, so a browser without it never meets a dead control.
+  var speech = window.speechSynthesis;
+  var speakingButton = null;
+  function stopSpeech() {
+    if (speech) speech.cancel();
+    if (!speakingButton) return;
+    speakingButton.removeAttribute("data-done");
+    var label = speakingButton.querySelector(".label");
+    if (label) label.textContent = "Read";
+    speakingButton.setAttribute("title", "Read this message aloud");
+    speakingButton.setAttribute("aria-label", "Read this message aloud");
+    speakingButton = null;
+  }
+  function speakMessage(button, row) {
+    if (!speech) return;
+    var words = (row.getAttribute("data-text") || "").trim();
+    if (!words) return;
+    if (speakingButton === button) { stopSpeech(); return; }
+    stopSpeech();
+    var utterance = new SpeechSynthesisUtterance(words);
+    utterance.onend = function () { if (speakingButton === button) stopSpeech(); };
+    utterance.onerror = utterance.onend;
+    speakingButton = button;
+    var label = button.querySelector(".label");
+    if (label) label.textContent = "Stop";
+    button.setAttribute("data-done", "1");
+    button.setAttribute("title", "Stop reading this message");
+    button.setAttribute("aria-label", "Stop reading this message");
+    speech.speak(utterance);
+  }
+
   document.addEventListener("click", function (event) {
     var button = event.target && event.target.closest ? event.target.closest("[data-action]") : null;
     if (!button) return;
     var row = button.closest(".msg");
     if (!row) return;
-    // The whole message, not the preview: Reply quotes what was said, and Copy copies it. The
-    // full body is in the DOM even while the clamp has it folded away.
+    // The whole message, not the preview: Reply quotes what was said, and Copy copies it — the
+    // stored words on `data-text`, which is what the Mac copies too, not the drawn text with its
+    // code labels and table pipes mixed in. The full body is in the DOM even while the clamp has it
+    // folded away.
     var body = row.querySelector(".full") || row.querySelector(".body") || row.querySelector(".bubble");
-    var words = body ? body.textContent : "";
-    if (button.getAttribute("data-action") === "copy") {
+    var words = row.getAttribute("data-text");
+    if (words === null) words = body ? body.textContent : "";
+    if (button.getAttribute("data-action") === "speak") {
+      speakMessage(button, row);
+    } else if (button.getAttribute("data-action") === "copy") {
       copyText(words).then(function (copied) {
         if (!copied) return;
         var label = button.querySelector("span");
@@ -294,7 +355,77 @@ pub const JS: &str = r#""use strict";
         });
         grow();
       }
+
+      // Dictation: the browser's own recogniser, revealed only where one exists. It types into the
+      // field at the caret — a space between neighbours, the input event dispatched so the field
+      // grows — and Enter stays the send key: the text arrives in the box, never as a submit.
+      var Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+      var dictate = composer.querySelector("[data-action=\"dictate\"]");
+      if (Recognition && dictate && box) {
+        dictate.hidden = false;
+        var listening = false;
+        var recognizer = new Recognition();
+        recognizer.continuous = false;
+        recognizer.interimResults = false;
+        recognizer.lang = document.documentElement.lang || navigator.language || "en-US";
+        var setListening = function (on) {
+          listening = on;
+          if (on) {
+            dictate.setAttribute("data-listening", "1");
+            dictate.setAttribute("aria-label", "Stop dictating");
+            dictate.setAttribute("title", "Stop dictating");
+          } else {
+            dictate.removeAttribute("data-listening");
+            dictate.setAttribute("aria-label", "Dictate a message");
+            dictate.setAttribute("title", "Dictate a message");
+          }
+        };
+        var insertAtCaret = function (words) {
+          var text = words.trim();
+          if (!text) return;
+          var start = typeof box.selectionStart === "number" ? box.selectionStart : box.value.length;
+          var end = typeof box.selectionEnd === "number" ? box.selectionEnd : start;
+          var before = box.value.slice(0, start);
+          var after = box.value.slice(end);
+          var lead = before && !/\s$/.test(before) ? " " : "";
+          var tail = after && !/^\s/.test(after) ? " " : "";
+          box.value = before + lead + text + tail + after;
+          var caret = (before + lead + text).length;
+          box.focus();
+          if (box.setSelectionRange) box.setSelectionRange(caret, caret);
+          box.dispatchEvent(new Event("input", { bubbles: true }));
+        };
+        recognizer.onstart = function () { setListening(true); };
+        recognizer.onend = function () { setListening(false); };
+        recognizer.onerror = function () { setListening(false); };
+        recognizer.onresult = function (event) {
+          var heard = "";
+          for (var r = event.resultIndex; r < event.results.length; r++) {
+            heard += event.results[r][0].transcript;
+          }
+          insertAtCaret(heard);
+        };
+        dictate.addEventListener("click", function () {
+          if (listening) {
+            try { recognizer.stop(); } catch (error) { setListening(false); }
+            return;
+          }
+          try { recognizer.start(); } catch (error) { setListening(false); }
+        });
+      }
     }
+  }
+
+  // Read aloud is only a control where the browser can actually speak: the server renders it
+  // `hidden`, and this is the one place that reveals it. A browser without `speechSynthesis` never
+  // shows the button, so it is absent rather than dead.
+  if (speech && typeof window.SpeechSynthesisUtterance === "function") {
+    var reads = document.querySelectorAll("[data-action=\"speak\"]");
+    for (var i = 0; i < reads.length; i++) reads[i].hidden = false;
+  } else {
+    document.querySelectorAll("[data-action=\"speak\"]").forEach(function (node) {
+      node.parentNode && node.parentNode.removeChild(node);
+    });
   }
 })();
 "#;
@@ -381,8 +512,29 @@ mod tests {
         assert!(JS.contains("legacyCopy"), "…with the platform command where the page is not secure");
         assert!(JS.contains("document.querySelector('#composer textarea')"),
                 "reply puts the quote in the composer");
+        assert!(JS.contains("row.getAttribute(\"data-text\")"),
+                "copy and reply read the stored words, not the drawn labels");
         assert!(JS.contains("shortCount(used) + \"/\" + shortCount(limit)"),
                 "the gauge stays used/window");
+    }
+
+    /// Read aloud and dictation are wired only where the browser has the API: the script tests for
+    /// the constructors, reveals the server's `hidden` control, and never invents a voice.
+    #[test]
+    fn the_script_wires_speech_only_when_the_browser_has_it() {
+        assert!(JS.contains("window.speechSynthesis"), "read aloud uses the browser's own voice");
+        assert!(JS.contains("new SpeechSynthesisUtterance(words)"),
+                "it speaks the message's stored words");
+        assert!(JS.contains("if (speech && typeof window.SpeechSynthesisUtterance === \"function\")"),
+                "the Read control is revealed only where the API exists");
+        assert!(JS.contains("reads[i].hidden = false"), "…by clearing the server's `hidden`");
+        assert!(JS.contains("window.SpeechRecognition || window.webkitSpeechRecognition"),
+                "dictation uses the browser's own recogniser");
+        assert!(JS.contains("recognizer.onresult"), "a heard line types into the composer");
+        assert!(JS.contains("box.dispatchEvent(new Event(\"input\""),
+                "the dictated line grows the field; it never submits it");
+        assert!(JS.contains("code.querySelector") || JS.contains("block.querySelector(\"code\")"),
+                "a code block copies its own code");
     }
 
     #[test]

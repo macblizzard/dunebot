@@ -161,16 +161,22 @@ difference from the Mac and iOS apps, not a styling gap.
    `@image:`/`@file:` line in the prompt into a content block, or a sentence explaining why not — but
    the page offers no way to write that line, so the bytes never reach the turn. The page records the
    label beside the row it sent (`marks.jsonl`) so nothing pretends otherwise.
-3. **No markdown or code rendering.** Messages are drawn as pre-wrapped text. The apps render markdown,
-   cards (`card.v1`), A2UI surfaces and attachments inline; none of that is here.
+3. **Markdown is drawn, and code has its copy control.** A reply is rendered by
+   `duned/src/web/markdown.rs` — the apps' subset of headings, lists, quotes, fenced code (with its
+   language and a Copy button) and pipe tables, plus bold/italic/inline code/links — escaped before
+   it is structured, so a `<script>` in a message is text. Cards (`card.v1`) are drawn by
+   `blocks.js`; A2UI-only surfaces and inline attachments are still not here, and a message that is
+   still streaming is drawn as plain text until the turn's reload renders it.
 4. **No bot administration.** Create/rename/delete a bot, edit its persona or model, memory, notes,
    routines, icons, voice, local computers, display/takeover: all absent. The web app runs the bots
    that exist; it does not manage them. Categories are the exception in one direction only: the
    sidebar **reads** the host's own groups and files every bot under them (`duned/src/web/roster.rs`),
    so a move made in an app shows up here on the next page load — but nothing here creates, renames,
    reorders or assigns a group.
-5. **No reactions, edit/delete, search, rooms, transfers, backup, update.** The routes exist on
-   `/v1`; none is wired to a web surface.
+5. **Reactions are wired; edit/delete, search, rooms, transfers, backup and update are not.** The
+   six reactions post through `POST /app/bots/{bot}/react` into the host's own registry, and Read
+   aloud / dictation use the browser's `speechSynthesis` / `SpeechRecognition`. The remaining verbs
+   exist on `/v1` and have no web surface.
 6. **No push, no notification, no unread state.** A tab that is closed learns nothing until it is
    opened again.
 7. **One harness turn, no session continuity.** This slice calls `harness::run_turn_with` with
