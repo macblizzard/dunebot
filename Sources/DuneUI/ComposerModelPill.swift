@@ -104,6 +104,11 @@ public struct ComposerModelPill: View, Equatable {
     private let provider: String?
     private let model: String?
     private let isEnabled: Bool
+
+    /// Why the pill says what it says, when the answer did not come straight from the host's
+    /// binding: the reason the binding could not be read, or which fallback spoke. Drawn as the
+    /// pill's tooltip — a pill reading `Model` with no reason is what cost builds to chase.
+    private let note: String?
     /// Opening the picker is the caller's business: the Mac opens the same sheet the bot panel's
     /// Model row does, the phone the same sheet its drawer does. This view knows none of that.
     private let onOpen: () -> Void
