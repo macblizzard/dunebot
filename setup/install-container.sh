@@ -134,26 +134,22 @@ done
 LAN=$(hostname -I 2>/dev/null | awk '{print $1}')
 [ -n "${LAN:-}" ] || LAN="<this host's address>"
 
-cat <<EOF
-
-Dunebot is running.
-
-  On this machine      http://127.0.0.1:$PORT/app
-  From your network    http://$LAN:$PORT/app      (the host listens on $BIND)
-
-  First run: open either URL. The setup page asks for a username and password — that account is the
-  only one, and it is what every app signs in with. Then install a built-in harness from
-  Settings -> Providers and pick a model for a bot.
-
-  The apps connect to this host with the same address, on the server screen: http://$LAN:$PORT
-
-  State lives in the Docker volume $VOLUME — an upgrade is this command again, and nothing is lost.
-  Tailscale instead of an open port? `tailscale serve --bg $PORT` puts this behind the tailnet and
-  prints the name to use; that keeps the port closed to the rest of the network.
-  Reverse proxy instead? Re-run with DUNE_BIND=127.0.0.1 so only the proxy can reach it.
-
-  Logs     docker logs -f $NAME
-  Stop     docker stop $NAME
-  Upgrade  curl -fsSL https://macblizzard.github.io/dunebot-releases/install.sh | sh
-  Remove   ... | sh -s -- --uninstall      (add --purge to delete the bots with it)
-EOF
+# Printed with printf, not a heredoc: a heredoc expands backticks and `$(…)` in its body, and an
+# earlier version of this script ran a `tailscale serve` it was only supposed to *print*. Nothing in
+# this output is executed.
+printf '\nDunebot is running.\n\n'
+printf '  On this machine      http://127.0.0.1:%s/app\n' "$PORT"
+printf '  From your network    http://%s:%s/app      (the host listens on %s)\n\n' "$LAN" "$PORT" "$BIND"
+printf '  First run: open either URL. The setup page asks for a username and password — that account\n'
+printf '  is the only one, and it is what every app signs in with. Then install a built-in harness in\n'
+printf '  Settings -> Providers, and pick a model for a bot.\n\n'
+printf '  The apps connect to this host with the same address, on the server screen:\n'
+printf '  http://%s:%s\n\n' "$LAN" "$PORT"
+printf '  State lives in the Docker volume %s — an upgrade is this command again, nothing is lost.\n' "$VOLUME"
+printf '  Tailscale instead of an open port? Run: tailscale serve --bg %s — that puts this behind the\n' "$PORT"
+printf '  tailnet, prints the name to use, and keeps the port closed to the rest of the network.\n'
+printf '  Reverse proxy instead? Re-run with DUNE_BIND=127.0.0.1 so only the proxy can reach it.\n\n'
+printf '  Logs     docker logs -f %s\n' "$NAME"
+printf '  Stop     docker stop %s\n' "$NAME"
+printf '  Upgrade  curl -fsSL https://macblizzard.github.io/dunebot-releases/install.sh | sh\n'
+printf '  Remove   ... | sh -s -- --uninstall      (add --purge to delete the bots with it)\n'
