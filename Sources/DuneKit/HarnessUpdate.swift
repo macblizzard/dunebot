@@ -17,8 +17,12 @@ public struct HostHarness: Sendable, Equatable, Identifiable {
     /// Whether the binary exists **and answered `--version`**. A `PATH` hit that cannot say what it
     /// is does not count, on the host or here.
     public let installed: Bool
-    /// What the binary printed, verbatim.
+    /// What the binary printed, verbatim — the line a person recognises, tool name and all.
     public let version: String?
+    /// The number inside `version`, normalised by the host (`opencode v2.4.3` → `2.4.3`). A pane
+    /// prints a `v` before this and never before the raw line, so a row cannot read
+    /// `vopencode v2.4.3`.
+    public let versionNumber: String?
     /// How the version was asked for. Every driver answers `--version` today; the field stays so a
     /// pane never has to assume it.
     public let versionSource: String
@@ -36,16 +40,22 @@ public struct HostHarness: Sendable, Equatable, Identifiable {
     public let installPath: String?
     /// The npm package names an update would install, empty for a driver the image bakes.
     public let packages: [String]
+    /// The host's own sentence for a row that has no Update button but is behind the image: where
+    /// the driver comes from, and why only a newer image moves it. `nil` when there is nothing to
+    /// explain — in step, unknown, or a row that draws a button.
+    public let note: String?
 
     public init(id: String, displayName: String? = nil, installed: Bool = false,
-                version: String? = nil, versionSource: String = "--version",
+                version: String? = nil, versionNumber: String? = nil,
+                versionSource: String = "--version",
                 builtVersion: String? = nil, relation: String = "unknown",
                 updateAvailable: Bool? = nil, updatable: Bool = false,
-                installPath: String? = nil, packages: [String] = []) {
+                installPath: String? = nil, packages: [String] = [], note: String? = nil) {
         self.id = id
         self.displayName = displayName.flatMap { $0.isEmpty ? nil : $0 } ?? id
         self.installed = installed
         self.version = version.flatMap { $0.isEmpty ? nil : $0 }
+        self.versionNumber = versionNumber.flatMap { $0.isEmpty ? nil : $0 }
         self.versionSource = versionSource
         self.builtVersion = builtVersion.flatMap { $0.isEmpty ? nil : $0 }
         self.relation = relation
@@ -53,11 +63,15 @@ public struct HostHarness: Sendable, Equatable, Identifiable {
         self.updatable = updatable
         self.installPath = installPath.flatMap { $0.isEmpty ? nil : $0 }
         self.packages = packages
+        self.note = note.flatMap { $0.isEmpty ? nil : $0 }
     }
 
-    /// The version the row prints beside the name. A driver that did not answer says so rather than
-    /// leaving a blank where a number belongs.
-    public var installedVersion: String { version ?? "no version" }
+    /// The version the row prints beside the name: the host's normalised number with one `v`, the
+    /// raw line when the host found no number in it, or a plain admission that it said nothing.
+    public var installedVersion: String {
+        if let versionNumber { return "v\(versionNumber)" }
+        return version ?? "no version"
+    }
 
     /// A newer version the image knows about is waiting.
     public var hasUpdate: Bool { updateAvailable == true }
@@ -65,13 +79,15 @@ public struct HostHarness: Sendable, Equatable, Identifiable {
     /// The installed version is the image's own pin. Never drawn from a `nil` answer.
     public var isUpToDate: Bool { updateAvailable == false }
 
-    /// Why this row has no Update button, in one sentence — the same words the host's refusal uses
-    /// (`update::not_updatable`), so the reason a button is missing and the reason a press would be
-    /// refused cannot drift apart.
+    /// Why this row has no Update button, in one sentence. The host sends the sentence (`note`) so
+    /// the Mac, the phone and the web page use the same words — including the image tag, which only
+    /// the host can know. An older host that sends no note gets the same shape locally; an npm
+    /// driver never reaches here with a button to draw.
     public var notUpdatableSentence: String? {
         guard !updatable else { return nil }
-        return "\(displayName) is not installed from npm on this host, so an update has no package to "
-            + "install; a newer image is how it moves forward."
+        if let note { return note }
+        return "\(displayName) comes with this image rather than from npm; a harness update only "
+            + "installs npm packages, so a newer image is how it moves forward."
     }
 
     static func decode(_ row: [String: Any]) -> HostHarness? {
@@ -84,6 +100,7 @@ public struct HostHarness: Sendable, Equatable, Identifiable {
                            displayName: row["display_name"] as? String,
                            installed: (row["installed"] as? Bool) ?? false,
                            version: row["version"] as? String,
+                           versionNumber: row["version_number"] as? String,
                            versionSource: (row["version_source"] as? String) ?? "--version",
                            builtVersion: row["built_version"] as? String,
                            relation: (row["relation"] as? String) ?? "unknown",
@@ -92,7 +109,8 @@ public struct HostHarness: Sendable, Equatable, Identifiable {
                            // reading, because it draws no button rather than one that would fail.
                            updatable: (row["updatable"] as? Bool) ?? false,
                            installPath: row["install_path"] as? String,
-                           packages: (row["package"] as? [String]) ?? [])
+                           packages: (row["package"] as? [String]) ?? [],
+                           note: row["note"] as? String)
     }
 }
 

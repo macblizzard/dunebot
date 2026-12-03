@@ -877,7 +877,13 @@ document.addEventListener("change", function (event) {
       for (var i = 0; i < rows.length; i++) {
         if (rows[i].id !== driver) continue;
         var number = installed(driver);
-        if (number) number.textContent = rows[i].version ? "v" + rows[i].version : "no version";
+        // The normalised number is what takes a `v`; the raw `--version` line already carries a
+        // tool name (`opencode v2.4.3`) and would read `vopencode v2.4.3`.
+        if (number) {
+          number.textContent = rows[i].version_number
+            ? "v" + rows[i].version_number
+            : (rows[i].version || "no version");
+        }
         var state = marker(driver);
         if (!state) return;
         if (rows[i].update_available === true) {

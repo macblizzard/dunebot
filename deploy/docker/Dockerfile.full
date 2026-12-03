@@ -4,7 +4,12 @@
 # installed on the host.
 #
 #   docker build -f deploy/docker/Dockerfile.full -t dunebot:full .
-#   docker run -d -p 127.0.0.1:8788:8788 -v duned-data:/data dunebot:full
+#   docker run -d -p 127.0.0.1:8788:8788 -v duned-data:/data \
+#     -e DUNEBOT_IMAGE_TAG=dunebot:full dunebot:full
+#
+# `DUNEBOT_IMAGE_TAG` is optional: Docker cannot tell a container its own tag, so the run command
+# says it. The harness board names that tag in the sentence explaining that opencode and omp come
+# with the image rather than from npm; without it the sentence says "this image" plainly.
 #
 # The build context is the repository root (the COPY paths are `duned/…`).
 #
@@ -200,6 +205,10 @@ ARG OMP_VERSION=19.4.0
 ARG CODEX_VERSION=0.172.0
 ARG CODEX_ACP_VERSION=2.12.1
 ARG DSH_VERSION=0.2.2-rc.5
+# The tag the deployment names at run time, for the board's "comes with this image (`tag`)" note.
+# Empty by default: a build cannot know the tag it will be pushed under, and a guessed one is worse
+# than none. `docker run -e DUNEBOT_IMAGE_TAG=…` or the compose `environment:` fills it in.
+ARG DUNEBOT_IMAGE_TAG=
 
 LABEL org.opencontainers.image.title="duned + opencode + omp + codex + dsh" \
       org.opencontainers.image.description="Dunebot host service plus four ACP harnesses (opencode, omp, codex-acp, DeepSeek Harness): one container that can run a bot end to end. Rust daemon, single-binary omp, pinned Codex pair, pinned DSH, python3 for the bot's own scripts, no package manager." \
@@ -299,6 +308,7 @@ ENV DUNE_HOME=/data \
     DUNEBOT_HARNESS_OMP_VERSION="${OMP_VERSION}" \
     DUNEBOT_HARNESS_CODEX_VERSION="${CODEX_VERSION}" \
     DUNEBOT_HARNESS_DSH_VERSION="${DSH_VERSION}" \
+    DUNEBOT_IMAGE_TAG="${DUNEBOT_IMAGE_TAG}" \
     PATH="/data/harness/bin:/usr/local/bin:/usr/local/sbin:/usr/bin:/sbin:/bin"
 
 WORKDIR /data
