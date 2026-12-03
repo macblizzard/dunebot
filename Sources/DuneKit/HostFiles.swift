@@ -49,6 +49,56 @@ public struct HostFile: Identifiable, Sendable, Equatable, Decodable {
     }
 }
 
+/// What a shared file can be drawn as, so the row icon and the viewer agree.
+///
+/// Decided by the name's extension first — the host's `content_type` is often absent, and a name is
+/// always present — then by the content type when the extension says nothing. `other` is not a
+/// failure: it is a file this app will name, size and download, but cannot lay out.
+public enum HostFilePreview: String, Sendable, Equatable {
+    case image
+    case pdf
+    case text
+    case other
+}
+
+public extension HostFile {
+    /// The lowercased extension, or an empty string when the name has none.
+    var kind: String { (name as NSString).pathExtension.lowercased() }
+
+    var preview: HostFilePreview {
+        switch kind {
+        case "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "bmp", "tif", "tiff":
+            return .image
+        case "pdf":
+            return .pdf
+        case "txt", "md", "markdown", "json", "csv", "tsv", "log", "yml", "yaml", "xml",
+             "html", "htm", "swift", "py", "js", "ts", "sh", "css", "toml", "ini", "rs", "sql":
+            return .text
+        default:
+            break
+        }
+        // The extension was not one this file model knows; the host's own answer still is.
+        let type = (contentType ?? "").lowercased()
+        if type.hasPrefix("image/") { return .image }
+        if type.contains("pdf") { return .pdf }
+        if type.hasPrefix("text/") || type.contains("json") || type.contains("csv")
+            || type.contains("xml") || type.contains("yaml") {
+            return .text
+        }
+        return .other
+    }
+
+    /// The SF Symbol a row wears: the file's kind, never its name's whimsy.
+    var symbolName: String {
+        switch preview {
+        case .image: return "photo"
+        case .pdf: return "doc.richtext"
+        case .text: return kind == "csv" || kind == "tsv" ? "tablecells" : "doc.text"
+        case .other: return "doc"
+        }
+    }
+}
+
 /// `GET /v1/files` — newest first, each row already carrying its signed link.
 public struct HostFilesPage: Sendable, Equatable, Decodable {
     public let files: [HostFile]

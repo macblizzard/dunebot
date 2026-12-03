@@ -126,12 +126,19 @@ nowhere else. Settings has no second list of the same rows.
 * **Mac** — the bot panel's Library row (`Apps/DuneMac/Workspace/MacBotPanel.swift`) opens
   `MacWorkspaceSheet`; its **Files <bot> shared with you** section draws
   `Sources/DuneUI/FilesPane.swift`, reading `GET /v1/files?bot=` through
-  `AppModel.loadHostFiles(bot:)`. Each row: name, size, date, **Copy link**, **Download**,
-  **Delete**; the delete asks first. A row whose host answer carries no `url` says *the host
-  answered no link* rather than offering a dead button; a failed read is one line and no rows; an
-  empty store is one quiet line.
+  `AppModel.loadHostFiles(bot:)` — read by the Library's own `load()` when it appears, because the
+  section is not drawn at all when the bot has no workspace files. Each row: name, size, date,
+  **Copy link**, **Download**, **Delete**; the delete asks first. A row whose host answer carries no
+  `url` says *the host answered no link* rather than offering a dead button; a failed read is one
+  line and no rows; an empty store is one quiet line.
 * **iPhone** — the drawer's Library row opens `Apps/DuneMobile/Views/WorkspaceSheet.swift`, with the
-  same section and the same verbs.
+  same section, the same verbs and the same loader on appear. Its empty screen is only shown when
+  both halves — the workspace listing and the shared store — answered empty.
+* **Both apps, viewing a file** — tapping a row with a link opens `Sources/DuneUI/HostFileViewer.swift`
+  over the list: an image is drawn, text/Markdown/JSON/CSV is drawn as monospaced text, a PDF is laid
+  out by PDFKit, and any other kind (or one over 24 MB) shows its name, its size, a sentence saying
+  there is no preview, and a **Download** button. Download stays on the row as well; the bytes are
+  fetched from the same signed link the row opens, so the viewer adds no route and no credential.
 * **Web** — `/app/bots/{bot}/library` (`duned/src/web/library.rs`) draws the same rows from
   `GET /v1/files?bot=`, the link minted for that page's own origin, Download/Copy link per row, and
   Delete behind a confirmation page (`/app/files/delete`) that lands back on that Library. The old
@@ -152,5 +159,8 @@ nowhere else. Settings has no second list of the same rows.
   `GET /v1/files?bot=`; Download, Copy link and the confirmed Delete are on the row; Settings has no
   second list; a failed read is one line and no rows; the web Library lists the files and
   `/app/files` only redirects.
+* `Tests/test_library_viewer.py` — the phone reads the store in its own `load()` on appear and only
+  says "nothing" when both halves are empty; a row's tap opens `HostFileViewer`; the viewer draws
+  images, text and PDFs and has the no-preview branch with Download; a failed fetch is one line.
 * `Tests/test_blocks_catalog.py`, `Tests/test_blocks_web.py` — the usual block-catalogue guards,
   now with `file` in the set.
