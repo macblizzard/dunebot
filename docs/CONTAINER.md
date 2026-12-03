@@ -56,10 +56,11 @@ speak to is a bug the owner feels first.
 
 From a running host, `GET /v1/harness` reports the same comparison per driver (the binary's own
 `--version` against the pin the image published), and `POST /v1/harness/{driver}/update` installs the
-newest npm release into `/data/harness/bin` on the volume — which `PATH` puts before the image's copy,
-so it survives the next container. That route needs `npm`; this image deliberately has none, so an
-in-container update refuses in one sentence and a newer image is the way forward. `opencode` and `omp`
-have no npm package at all (musl release binaries), so they also say so.
+newest release into `/data/harness/bin` on the volume — which `PATH` puts before the image's copy,
+so it survives the next container. `codex` and `dsh` are npm packages and update with the `npm` the
+full image carries (the one that came with its Node tree, linked onto `PATH`), so all four update
+in place; `opencode` and `omp` have no npm package at all (musl release binaries), so they take the
+vendor's release download instead. The pins are what a fresh container starts with, not a ceiling.
 
 Three readings matter:
 

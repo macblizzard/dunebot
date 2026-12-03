@@ -8,8 +8,8 @@
 //! This module is the room a **direct** host owns: the roster in `rooms`, the transcript in
 //! `room_events`, both in `bridge.db` (schema 5, `store.rs`), and a send that asks each member's
 //! harness for one turn. An engine host never reaches here: `rooms.rs` keeps translating for it,
-//! chosen by [`crate::categories::engine_owns`] — the same question `/v1/categories` asks before it
-//! answers `501 engine_only`.
+//! chosen by [`engine_host`] — which asks whether an engine is *answering*, not whether an engine
+//! home exists on disk.
 //!
 //! ## What is stored, and why
 //!
@@ -36,7 +36,6 @@
 //! the log is a failure the owner will meet again with no evidence.
 
 use crate::auth::random_token;
-use crate::categories::engine_owns;
 use crate::harness::binding;
 use crate::routes::AppState;
 use axum::http::StatusCode;
@@ -61,14 +60,17 @@ fn bad(status: StatusCode, msg: impl Into<String>) -> Fail {
     (status, Json(json!({ "detail": msg.into() })))
 }
 
-/// Whether the **engine** owns this host's rooms. One predicate, the one `/v1/categories` already
-/// uses: an engine home with at least one profile under `profiles/` is an engine host, and its rooms
-/// stay on the engine. A direct host has no such directory and gets this module's rooms instead.
+/// Whether an **engine is answering** on this host right now. One predicate, used by every room
+/// route (and by `/v1/health`'s `ws`), so the callers can only disagree with one function.
 ///
-/// Stated here rather than inline in six handlers so the six can only disagree with one function,
-/// not with each other.
+/// It is a liveness question, not a layout question: a short TCP connect to the configured engine
+/// address, cached for a few seconds ([`crate::engine_probe`]). It used to be
+/// `categories::engine_owns` — "is there a `profiles/` directory?" — and a direct host that had once
+/// carried an engine home answered true with no engine process anywhere. Every room route then
+/// dialled `host.docker.internal:9121` and answered `502 engine unreachable` over rooms that were
+/// sitting in `bridge.db` all along. A directory is not a socket.
 pub(crate) fn engine_host(st: &AppState) -> bool {
-    engine_owns(&st.engine_home)
+    st.engine_probe.answering(&st.engine_ws)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -793,15 +795,22 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// The engine host: the same directory, a profile under the engine's home, and the predicate
-    /// `rooms.rs` branches on flips. This is the seam the engine test in `rooms.rs` rides.
+    /// The predicate is a socket, not a directory. This is the shape of the owner's host: an engine
+    /// home with a profile under it (bots were installed there), and nothing listening on the
+    /// configured address. It must be a *direct* host — otherwise every room route dials a socket
+    /// that cannot answer and the owner's group chat disappears behind a 502.
     #[tokio::test]
-    async fn an_engine_home_with_a_profile_is_an_engine_host() {
+    async fn engine_host_asks_the_socket_not_the_profile_directory() {
         let dir = crate::test_support::scratch("rooms-engine-host");
-        let st = crate::test_support::state(&dir);
-        assert!(!engine_host(&st), "a fresh host has no engine");
+        let mut st = crate::test_support::state(&dir);
         std::fs::create_dir_all(st.engine_home.join("profiles").join("cody")).unwrap();
-        assert!(engine_host(&st), "a profile under profiles/ means an engine owns the host");
+        assert!(!engine_host(&st), "a profile directory is not a running engine");
+
+        // A loopback listener stands in for the engine: now, and only now, the host is an engine
+        // host — and the answer is the one `/v1/health` sends as `ws`.
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        st.engine_ws = format!("ws://{}/api/ws", listener.local_addr().unwrap());
+        assert!(engine_host(&st), "a socket that accepts is an engine host");
         let _ = std::fs::remove_dir_all(dir);
     }
 

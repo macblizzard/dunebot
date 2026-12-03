@@ -1387,6 +1387,7 @@ mod tests {
             engine_token_file: dir.join("engine.token"),
             // The pre-detection shape: a token file, and an engine that wants it.
             engine_auth: crate::engine_auth::EngineAuth::Required,
+            engine_probe: Default::default(),
             engine_home: dir.join("engine"),
             local_computers: Default::default(),
             browsers: Default::default(),

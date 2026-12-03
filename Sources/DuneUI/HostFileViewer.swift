@@ -15,7 +15,7 @@ import PDFKit
 /// A row's Download leaves the app for the browser, and that is the right verb for keeping a file.
 /// It is not the right verb for *looking* at one: the owner asked for both — "the files in library
 /// should be viewable inside the library as well as download possibility just like it is on
-/// hermey". So a tap on the row opens the bytes here: an image is drawn at its own aspect, text is
+/// A row in the Library opens its bytes here instead of hopping to a browser: an image is drawn
 /// drawn as text, a PDF is laid out page by page by PDFKit, and a kind this app cannot lay out says
 /// so in one line and keeps the Download verb — refusing a preview is not refusing the file.
 ///

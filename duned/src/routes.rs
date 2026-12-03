@@ -85,6 +85,10 @@ pub struct AppState {
     /// What the engine's `/api/health` said about needing a token, probed once at boot.
     /// [`AppState::engine_token`] is the only reader that has to care.
     pub engine_auth: crate::engine_auth::EngineAuth,
+    /// Whether an engine answers on [`AppState::engine_ws`] right now, cached for a few seconds.
+    /// The address is a setting every host has; this is the socket that either exists or does not,
+    /// and it is what `/v1/health` answers `ws` from (`engine_probe.rs`).
+    pub engine_probe: crate::engine_probe::EngineProbe,
     /// The engine's home (HERMES_HOME): profiles, memories, skills live under it.
     pub engine_home: std::path::PathBuf,
     /// Where uploaded bytes live. Metadata in SQLite, bytes on disk.
@@ -388,13 +392,19 @@ pub async fn health(State(st): State<Arc<AppState>>) -> Json<Health> {
     // installed — that was a free fingerprint on the production bridge.
     //
     // `ws` is a promise, not a decoration: the app dials a socket when it reads `true` and retries it
-    // for as long as the dial fails. It used to be hard-coded, so every direct host (the default
-    // install, no engine) told the app a socket existed and the app spent the evening reconnecting to
-    // nothing. Answered from the same question the rest of the host asks: is there an engine here?
+    // for as long as the dial fails. A configured engine address is not that promise — every host
+    // has one, including the direct install with no engine — so this asks the same liveness question
+    // every room route branches on (`rooms_host::engine_host`, a short cached TCP connect). A host
+    // with no engine, an unreachable engine and a refused connection all answer `false`, and the
+    // rooms it owns stay reachable on the host path.
+    let probe = Arc::clone(&st);
+    let ws = tokio::task::spawn_blocking(move || crate::rooms_host::engine_host(&probe))
+        .await
+        .unwrap_or(false);
     Json(Health {
         status: "ok",
         protocol_version: PROTOCOL_VERSION,
-        ws: crate::rooms_host::engine_host(&st),
+        ws,
     })
 }
 
@@ -774,6 +784,7 @@ mod tests {
             // Tests keep the pre-detection shape unless they say otherwise: a token file that is
             // read and appended. `no_token_is_read_when_the_engine_wants_none` flips it.
             engine_auth: crate::engine_auth::EngineAuth::Required,
+            engine_probe: Default::default(),
             engine_home: dir.join("engine"),
             home: dir.to_path_buf(),
             attachments_dir: dir.join("attachments"),
@@ -860,6 +871,66 @@ mod tests {
 
         server.abort();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The app dials a socket when it reads `ws: true` and retries until it gives up. A host whose
+    /// engine address is configured but has nothing behind it — the direct install — must answer
+    /// `false`; otherwise every launch is a reconcile storm against a socket that cannot exist.
+    #[tokio::test]
+    async fn health_promises_no_socket_when_no_engine_answers() {
+        let dir = scratch("health-no-engine");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        drop(listener);
+        let st = state_with_engine(&dir, &format!("ws://{address}/api/ws"));
+
+        let body = health(State(Arc::clone(&st))).await;
+        assert_eq!(body.0.protocol_version, PROTOCOL_VERSION);
+        assert!(!body.0.ws, "a configured address with nothing on it is not a socket");
+        assert_eq!(
+            body.0.ws,
+            crate::rooms_host::engine_host(&st),
+            "health and the room routes must branch on the same boolean"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A loopback listener stands in for the engine: the promise is a TCP connect, so a listener
+    /// that accepts is exactly what the app would dial. Nothing else in the response changes.
+    #[tokio::test]
+    async fn health_promises_a_socket_when_a_loopback_engine_answers() {
+        let dir = scratch("health-engine");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let st = state_with_engine(
+            &dir,
+            &format!("ws://{}/api/ws", listener.local_addr().unwrap()),
+        );
+
+        let body = health(State(Arc::clone(&st))).await;
+        assert!(body.0.ws, "the listener is the socket the app is promised");
+        assert_eq!(body.0.status, "ok");
+        assert_eq!(
+            body.0.ws,
+            crate::rooms_host::engine_host(&st),
+            "health and the room routes must branch on the same boolean"
+        );
+        drop(listener);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// "Set but refusing" is the state of every direct host at boot. The address resolves; the
+    /// connect is refused; the answer is `false`, not `unreachable` with a `true` beside it.
+    #[tokio::test]
+    async fn health_refuses_to_promise_an_address_that_refuses_the_connection() {
+        let dir = scratch("health-refused");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        drop(listener);
+        let st = state_with_engine(&dir, &format!("ws://{address}/api/ws"));
+
+        let body = health(State(Arc::clone(&st))).await;
+        assert!(!body.0.ws, "refused is not a socket");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// Adding a local principal must not change the device path it rides beside: a WS ticket is

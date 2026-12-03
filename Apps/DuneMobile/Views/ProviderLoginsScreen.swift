@@ -288,15 +288,14 @@ struct ProviderLoginsScreen: View {
         model.harnessUpdate(for: driver.driver).isRunning
     }
 
-    /// `v2.4.3 · image 2.4.3 → 2.4.4`, with the image's pin only when it published one and the
-    /// vendor's newest version when it has moved past that pin. One `v`, on the host's normalised
-    /// number — never on a raw line that already carries the tool's name.
+    /// `v2.4.3 · image 2.4.3`, with the image's pin only when it published one. One `v`, on the
+    /// host's normalised number — never on a raw line that already carries the tool's name. No
+    /// vendor number on this line: it is one line at a narrow width and used to truncate there
+    /// (`image 2.4.3 → 2.4…`); the job's line keeps `from → to` when it finishes.
     private func versionLine(_ harness: HostHarness) -> String {
         var parts: [String] = [harness.installedVersion]
         if let built = harness.builtVersion { parts.append("image \(built)") }
-        var line = parts.joined(separator: " · ")
-        if let upstream = harness.newerUpstream { line += " \(upstream)" }
-        return line
+        return parts.joined(separator: " · ")
     }
 
     /// The install, in place of the button that started it: progress while it runs, `from → to`

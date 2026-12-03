@@ -2340,6 +2340,7 @@ mod tests {
             engine_ws: "ws://127.0.0.1:1/api/ws".to_string(),
             engine_token_file: dir.join("engine.token"),
             engine_auth: crate::engine_auth::EngineAuth::Required,
+            engine_probe: Default::default(),
             engine_home: dir.join("engine"),
             local_computers: Default::default(),
             browsers: Default::default(),

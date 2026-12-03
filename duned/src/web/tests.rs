@@ -36,6 +36,7 @@ fn state(dir: &PathBuf) -> Arc<AppState> {
         engine_ws: "ws://127.0.0.1:9121/api/ws".to_string(),
         engine_token_file: dir.join("engine.token"),
         engine_auth: crate::engine_auth::EngineAuth::Required,
+        engine_probe: Default::default(),
         engine_home: dir.join("engine"),
         home: dir.clone(),
         attachments_dir: dir.join("attachments"),

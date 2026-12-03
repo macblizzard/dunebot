@@ -22,8 +22,9 @@
 //! Which path a driver takes is [`drivers::Driver::update_source`], never a driver id in a route:
 //!
 //! * [`drivers::UpdateSource::Npm`] — `codex` and `dsh`. `npm install -g --prefix /data/harness`
-//!   into the volume. The image runs without a package manager, so an absent `npm` is refused in
-//!   one sentence instead of being worked around.
+//!   into the volume. The full image carries the npm that came with its Node tree (linked onto
+//!   `PATH` in `Dockerfile.full`), so this is the ordinary path there; a host that genuinely has no
+//!   npm is refused in one sentence instead of being worked around.
 //! * [`drivers::UpdateSource::Release`] — `opencode` and `omp`. The image bakes their musl release
 //!   binaries, and the runtime has **no compiler** (and no `bun`/`go`/Rust toolchain), so building
 //!   from source in the container is not an option. An update therefore downloads the vendor's
@@ -73,9 +74,10 @@ pub const VOLUME_PREFIX: &str = "/data/harness";
 /// names first.
 pub const VOLUME_BIN: &str = "/data/harness/bin";
 
-/// The package manager an npm update needs. The image ships none on purpose (`Tests/test_rust_first.py`
-/// and `Tests/test_container_assets.py` both pin that a container needs no installer to run), so a
-/// missing `npm` is a sentence rather than an obstacle for the drivers that use it.
+/// The package manager an npm update needs. The full image ships it with the Node tree it already
+/// carries (see `Dockerfile.full`), because a harness package has to be updatable without a new
+/// image. A host that really has none — the slim image, or a container built by hand — gets a
+/// sentence rather than an obstacle.
 pub const PACKAGE_MANAGER: &str = "npm";
 
 /// How long `npm install` may take. A cold install of a deep tree on a small box is minutes, not
@@ -180,8 +182,8 @@ pub fn package_manager_path(path_env: Option<&OsStr>) -> Option<PathBuf> {
         })
 }
 
-/// Whether `npm` can be started from this `PATH`. An empty answer is the common one inside the image
-/// and is not an error: an update is an optional action.
+/// Whether `npm` can be started from this `PATH`. `None` is not an error: an update is an optional
+/// action, and a host without a package manager is a sentence rather than a broken board.
 pub fn package_manager_installed(path_env: Option<&OsStr>) -> bool {
     package_manager_path(path_env).is_some()
 }
@@ -643,11 +645,12 @@ pub fn not_updatable(driver: &Driver) -> String {
     not_updatable_with_tag(driver, image_tag().as_deref())
 }
 
-/// One sentence for a host with no package manager.
+/// One sentence for a host with no package manager. The full image carries npm, so this is for a
+/// host that genuinely lacks it — the slim image, or a container built by hand.
 pub fn no_package_manager(prefix: &Path) -> String {
     format!(
         "this host has no `npm`, so harness packages cannot be installed into {} automatically; \
-         rebuild with a newer image (the image deliberately ships no package manager)",
+         a newer image carries npm, or the package has to be installed by hand",
         prefix.display()
     )
 }

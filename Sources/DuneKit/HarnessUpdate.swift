@@ -80,8 +80,11 @@ public struct HostHarness: Sendable, Equatable, Identifiable {
         return version ?? "no version"
     }
 
-    /// The vendor's newest version as `→ 19.4.2`, only when it differs from the image's pin. An
-    /// upstream that matches the pin is the same number twice; an unknown one prints nothing.
+    /// The vendor's newest version as `→ 19.4.2`, only when it differs from the image's pin. **Not
+    /// drawn on the Settings row**: that line is one line at a narrow width and the arrow truncated
+    /// there (`image 2.4.3 → 2.4…`), so the row carries the installed number and the pin only. The
+    /// web marker names the target, and the job's finished line keeps `from → to`; this stays the
+    /// one expression of "upstream has moved past the pin".
     public var newerUpstream: String? {
         guard let upstreamVersion, upstreamVersion != builtVersion else { return nil }
         return "→ \(upstreamVersion)"

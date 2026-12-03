@@ -884,16 +884,15 @@ private struct HarnessVersionCell: View {
         model.harnessBoard.first { $0.id == driver }
     }
 
-    /// `v2.4.3 · image 2.4.3 → 2.4.4` — the host's normalised number first, the image's pin beside
-    /// it only when the image published one, and the vendor's newest version when it has moved past
-    /// that pin. The number already carries its single `v`; the raw `--version` line never gets one
-    /// bolted on. An upstream that could not be learned adds nothing.
+    /// `v2.4.3 · image 2.4.3` — the host's normalised number first, the image's pin beside it only
+    /// when the image published one. Nothing after that: the row is one line at a narrow width, and
+    /// the vendor's newest number on the same line (`… image 2.4.3 → 2.4.4`) was the part that
+    /// truncated to `2.4…`. The installed number and the pin are what the row is for; the job's own
+    /// line keeps `from → to` once the update lands.
     private func versionLine(_ harness: HostHarness) -> String {
         var parts: [String] = [harness.installedVersion]
         if let built = harness.builtVersion { parts.append("image \(built)") }
-        var line = parts.joined(separator: " · ")
-        if let upstream = harness.newerUpstream { line += " \(upstream)" }
-        return line
+        return parts.joined(separator: " · ")
     }
 
     @ViewBuilder

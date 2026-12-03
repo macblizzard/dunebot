@@ -630,14 +630,32 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// The other half of the branch: an engine host keeps translating. With a profile under the
-    /// engine home and nothing listening on the socket, the route must still try the engine (and
-    /// answer 502) rather than quietly creating a local room the engine will never know about.
+    /// A TCP listener that accepts and immediately closes. Enough for `engine_host` to answer "yes"
+    /// (a socket is there) and for `rpc` to fail fast instead of waiting for a real WebSocket
+    /// handshake that will never come.
+    fn refusing_engine() -> String {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("ws://{}/api/ws", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming().take(8) {
+                drop(stream);
+            }
+        });
+        url
+    }
+
+    /// The other half of the branch: an engine host keeps translating. With a socket answering on
+    /// the engine address, the route must still try the engine (and answer 502 when it does not
+    /// speak the protocol) rather than quietly creating a local room the engine will never know
+    /// about.
     #[tokio::test]
     async fn an_engine_host_still_translates_to_the_engine() {
         let dir = crate::test_support::scratch("rooms-engine");
-        std::fs::create_dir_all(dir.join("engine").join("profiles").join("cody")).unwrap();
-        let st = std::sync::Arc::new(crate::test_support::state(&dir));
+        let st = std::sync::Arc::new({
+            let mut st = crate::test_support::state(&dir);
+            st.engine_ws = refusing_engine();
+            st
+        });
         assert!(crate::rooms_host::engine_host(&st));
 
         let list = list_rooms(State(std::sync::Arc::clone(&st)), auth()).await.unwrap_err();
@@ -654,6 +672,35 @@ mod tests {
         assert_eq!(created.0, StatusCode::BAD_GATEWAY);
         assert!(st.store.room_list(10).is_empty(), "no local room was written on an engine host");
 
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The owner's host: an engine home with profiles under it, and no engine process. The old
+    /// predicate read that directory and answered "engine host", so every room route dialled a
+    /// socket that refused and his stored rooms answered `502 engine unreachable` instead of being
+    /// listed. A profile on disk must not hide `bridge.db`.
+    #[tokio::test]
+    async fn a_host_with_profiles_but_no_engine_lists_its_own_rooms() {
+        let dir = direct_host("rooms-stale-profiles", &["aria", "cody"]);
+        std::fs::create_dir_all(dir.join("engine").join("profiles").join("cody")).unwrap();
+        let st = std::sync::Arc::new(crate::test_support::state(&dir));
+        assert!(
+            !crate::rooms_host::engine_host(&st),
+            "a profile directory is not a running engine"
+        );
+
+        let created = create_room(
+            State(std::sync::Arc::clone(&st)),
+            auth(),
+            Json(body("Lab", &["aria", "cody"])),
+        )
+        .await
+        .expect("the host path, not the engine");
+
+        let listed = list_rooms(State(std::sync::Arc::clone(&st)), auth())
+            .await
+            .expect("the rooms in bridge.db are the answer");
+        assert_eq!(listed["rooms"][0]["room_id"], created.0["room"]["room_id"]);
         let _ = std::fs::remove_dir_all(dir);
     }
 

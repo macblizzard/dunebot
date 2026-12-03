@@ -18,12 +18,12 @@
 # -----------------------------------------------------
 # * **`opencode`, pinned and checksum-verified.** The upstream artifact used is the *musl* build
 #   (`opencode-linux-…-musl.tar.gz`), because a glibc-linked binary cannot run in a musl/alpine
-#   image. It is the official single binary: it embeds its own runtime, and no `node` is installed in
-#   this image — `command -v node` finds nothing.
+#   image. It is the official single binary and embeds its own runtime, so it needs no `node` of its
+#   own — the Node in the image is for the npm harnesses below.
 # * **`omp` (Oh My Pi), pinned and checksum-verified, the same way.** Its *musl* standalone release
 #   binary (`omp-linux-musl-x64`) is a bun-compiled, self-contained executable: its one shared
 #   dependency is `libstdc++`, exactly like opencode's, so it needs no `node`, no `npm` and no `bun`
-#   in the image and the alpine base does not change. The npm package
+#   of its own and the alpine base does not change. The npm package
 #   (`@oh-my-pi/pi-coding-agent`) is deliberately **not** used: its native addon
 #   (`@oh-my-pi/pi-natives-linux-x64`) is glibc-only and has no musl build, so an npm install cannot
 #   run here at all — measured, not assumed (`Bun` says so itself: "glibc-targeted native addons
@@ -31,8 +31,10 @@
 # * **`codex` and `codex-acp`, pinned.** Codex has no ACP of its own; `codex-acp` is the adapter that
 #   starts the Codex App Server and speaks ACP over stdio, and both are published as npm packages.
 #   Node is installed here **only** for the npm harnesses, as a copied-in binary plus the global
-#   packages — no npm, no package manager at runtime. The adapter is pinned to the version whose
-#   `@openai/codex` dependency matches the Codex PIN below, so the pair is upgraded together.
+#   packages, and the npm that comes with that tree is linked onto `PATH` — a harness package has to
+#   be updatable from Settings without a new image, and `npm install` is how a package is fetched
+#   (see *An update target that outlives the container* below). The adapter is pinned to the version
+#   whose `@openai/codex` dependency matches the Codex PIN below, so the pair is upgraded together.
 # * **`dsh` (DeepSeek Harness), pinned.** `dsh --profile acp` is a Node application published as
 #   `@deepseek-ai/dsh`; it is installed in the same kind of stage as Codex and copied in whole. The
 #   Node base is 24 because DSH's package declares `node >= 24.9.0`; the Codex stage uses the same
@@ -53,14 +55,16 @@
 #     digest the vendor publishes, and write it into the volume. This image has no compiler, so a
 #     build from source is not an option; that is why the pins below are checksum-verified musl
 #     artifacts in the first place.
-#   * `codex` and `dsh` are npm packages: an update runs `npm install -g --prefix /data/harness`,
-#     which needs an `npm` this image deliberately does not ship. On this image that press is
-#     refused in one sentence; on a host with a package manager it lands on the same volume. An
-#     update is an optional action, never a requirement for the container to run.
+#   * `codex` and `dsh` are npm packages: an update runs `npm install -g --prefix /data/harness`
+#     into the volume, using the npm that came with the Node tree already in this image (linked onto
+#     `PATH`, not installed from `apk`). That is the only reason npm is here — a harness package has
+#     to be updatable from Settings — and it is never used to build the image. A host that really
+#     has no npm still gets one sentence saying so; an update is an optional action, never a
+#     requirement for the container to run.
 #
-# Still absent, on purpose: Python's build tools, a compiler, and npm itself. Node exists as a
-# runtime for the npm harnesses and for nothing else; `Dockerfile` (the slim image) still has no Node
-# at all.
+# Still absent, on purpose: a compiler, dev headers and build tools. npm cannot compile a native
+# addon here, which is why `omp` is a checksum-pinned release binary and not the npm package.
+# `Dockerfile` (the slim image) still has no Node and no npm at all.
 
 ARG RUST_IMAGE=rust:1-alpine
 
@@ -224,7 +228,7 @@ ARG DSH_VERSION=0.2.2-rc.5
 ARG DUNEBOT_IMAGE_TAG=
 
 LABEL org.opencontainers.image.title="duned + opencode + omp + codex + dsh" \
-      org.opencontainers.image.description="Dunebot host service plus four ACP harnesses (opencode, omp, codex-acp, DeepSeek Harness): one container that can run a bot end to end. Rust daemon, single-binary omp, pinned Codex pair, pinned DSH, python3 for the bot's own scripts, no package manager." \
+      org.opencontainers.image.description="Dunebot host service plus four ACP harnesses (opencode, omp, codex-acp, DeepSeek Harness): one container that can run a bot end to end. Rust daemon, single-binary omp, pinned Codex pair, pinned DSH, python3 for the bot's own scripts, npm for harness updates, no compiler or build tools." \
       org.opencontainers.image.source="https://github.com/macblizzard/dunebot" \
       org.opencontainers.image.url="https://github.com/macblizzard/dunebot" \
       org.opencontainers.image.documentation="https://github.com/macblizzard/dunebot/blob/main/deploy/docker/README.md" \
@@ -280,26 +284,36 @@ COPY --from=build --chown=65532:65532 /out/data /data
 COPY --from=harness /harness/bin/opencode /usr/local/bin/opencode
 # The omp harness, same contract: one file, on PATH, no interpreter to find.
 COPY --from=harness /harness/bin/omp /usr/local/bin/omp
-# Node and its global packages, copied in whole: no npm, no package manager, no build tools. The
-# Node binary comes from the Codex stage (node:24-alpine); DSH's package is added beside it.
+# Node and its global packages, copied in whole: no build tools, and the only installer is the npm
+# that ships inside that Node tree. The Node binary comes from the Codex stage (node:24-alpine);
+# DSH's package is added beside it.
 COPY --from=codex /usr/local/bin/node /usr/local/bin/node
 COPY --from=codex /usr/local/lib/node_modules /usr/local/lib/node_modules
 COPY --from=dsh /usr/local/lib/node_modules/@deepseek-ai /usr/local/lib/node_modules/@deepseek-ai
 
-# The two bin entries are **re-linked, not copied**. `COPY` dereferences a symlink, so copying npm's
+# The bin entries are **re-linked, not copied**. `COPY` dereferences a symlink, so copying npm's
 # `/usr/local/bin/codex` shim put a *copy* of `…/codex/bin/codex.js` in `/usr/local/bin`, and that
 # copy resolves `require("@openai/codex-linux-x64/package.json")` from `/usr/local/bin` — where there
 # is no `node_modules`, so the lookup failed and `codex --version` died with "Missing optional
 # dependency @openai/codex-linux-x64" while the platform package sat right there in the image. Tying
 # the shim to the package it belongs to is what makes the optional dependency found at all.
-# `codex-acp` is in the same position: it resolves `@openai/codex/bin/codex.js` the same way.
+# npm is **linked, not installed**. The Node tree copied above is the official one, and it already
+# carries `lib/node_modules/npm`; `apk add npm` would pull Alpine's own second Node for no reason.
+# The link is what makes the package invocable, and `npm --version` proves the whole arrangement in
+# this stage: an `npm` whose shebang cannot find `node`, or whose own tree was not copied, fails the
+# build instead of the owner's next Settings press.
 #
-# The two version probes are the guard for the whole arrangement: they run against *this* stage's
-# wiring, so a shim that cannot find its package fails the build instead of the owner's login — which
-# is what "409 … codex printed no link or code" was.
-RUN ln -s ../lib/node_modules/@openai/codex/bin/codex.js /usr/local/bin/codex \
+# This is the one installer in the image, and it is here for harness packages only —
+# `npm install -g --prefix /data/harness` in `duned/src/harness/update.rs`. Nothing in the image is
+# built with it, and there is still no compiler, so a package with a native addon cannot be built
+# here — which is why `omp` is a release binary. `codex --version` is the guard for the whole
+# arrangement: it runs against *this* stage's wiring, so a shim that cannot find its package fails
+# the build instead of the owner's login — which is what "409 … codex printed no link or code" was.
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+ && ln -s ../lib/node_modules/@openai/codex/bin/codex.js /usr/local/bin/codex \
  && ln -s ../lib/node_modules/@agentclientprotocol/codex-acp/dist/index.js /usr/local/bin/codex-acp \
  && ln -s ../lib/node_modules/@deepseek-ai/dsh/lib/bin.js /usr/local/bin/dsh \
+ && npm --version \
  && codex --version \
  && codex-acp --version \
  && dsh --version

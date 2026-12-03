@@ -166,17 +166,20 @@ class ThePanesDrawTheVersionAndOneVerb(unittest.TestCase):
         self.assertNotIn("driver.version", detail, "the row printed the version twice")
         self.assertIn("driver.transport", detail)
 
-    def test_the_vendor_version_is_a_field_and_is_drawn_only_when_it_moves_the_pin(self) -> None:
-        # The image's pin can be current while upstream has moved. The client carries the host's
-        # `upstream_version`, and both panes append `→ <upstream>` only when it differs from the
-        # image's pin — the same number twice is noise, and an unknown upstream is nothing.
+    def test_the_row_span_is_the_installed_number_and_the_image_pin_and_no_arrow(self) -> None:
+        # The vendor's newest version used to be appended here as `→ <upstream>` and the line
+        # truncated to `image 2.4.3 → 2.4…` on the row. The row is one line at a narrow width, so it
+        # carries the two numbers it exists for; the client still decodes `upstream_version` (the
+        # board's third fact) and the job's finished line keeps `from → to`.
         self.assertIn("public let upstreamVersion: String?", VALUES)
         self.assertIn('row["upstream_version"] as? String', VALUES)
-        self.assertIn("public var newerUpstream: String? {", VALUES)
         self.assertIn("upstreamVersion != builtVersion", VALUES)
         for name, source in (("ProvidersSettingsTab", MAC_PANE), ("ProviderLoginsScreen", PHONE_PANE)):
-            self.assertIn("harness.newerUpstream", source, name)
+            self.assertNotIn("harness.newerUpstream", source, name)
             self.assertIn('parts.append("image \\(built)")', source, name)
+            line = block(source, "private func versionLine(", "\n    }")
+            self.assertIn('parts.joined(separator: " · ")', line, name)
+            self.assertNotIn("→", line, f"{name} puts the vendor's number back on the row")
 
     def test_a_null_update_answer_is_unknown_and_never_up_to_date(self) -> None:
         self.assertIn("public var isUpToDate: Bool { updateAvailable == false }", VALUES)

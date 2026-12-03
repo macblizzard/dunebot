@@ -168,9 +168,12 @@ class TheImageStaysRustFirst(unittest.TestCase):
         stages = re.split(r"(?m)^FROM ", code)
         runtime = stages[-1]
         # `python3` is installed on purpose — for the bot's own scripts, the same reason Node is here
-        # for the npm harnesses (`Tests/test_runtime_ships_python_for_the_bot.py` pins it). What must
-        # never appear is an *installer* or a build toolchain for the image itself.
-        for needle in ["python-slim", "pip install", "npm ", "npm@", "nodejs", "gcc", "musl-dev"]:
+        # for the npm harnesses (`Tests/test_runtime_ships_python_for_the_bot.py` pins it) — and npm
+        # is here with that Node tree so a harness package can be updated from Settings. What must
+        # never appear is an *installer for the image* (an apk/language package step) or a build
+        # toolchain: npm fetches harness packages, nothing here is built with it.
+        for needle in ["python-slim", "pip install", "apk add --no-cache npm", "nodejs", "gcc",
+                       "musl-dev", "build-base"]:
             self.assertNotIn(needle, runtime, f"the runtime image must not involve {needle!r}")
         # `node` may only arrive from a harness stage (the copy) or be *referenced* by a path that
         # already exists there — the Codex shim is a symlink into `/usr/local/lib/node_modules`, and a

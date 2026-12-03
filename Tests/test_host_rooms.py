@@ -76,13 +76,20 @@ class DirectHostRoomsDoNotDialAnEngine(unittest.TestCase):
         self.assertIn("mod rooms_host;", MAIN.read_text(encoding="utf-8"))
 
     def test_the_direct_host_has_no_engine_client(self) -> None:
-        # A direct host has no engine; if this module can name one, some path in it can dial one.
-        for forbidden in ("engine_client", "engine_ws", "groups.create", "groups.send"):
+        # A direct host has no engine; if this module can call one, some path in it can dial one.
+        # `engine_ws` is allowed: `engine_host` reads the address to *probe* it, which is the
+        # question that decides whether the engine path may be taken at all.
+        for forbidden in ("engine_client", "groups.create", "groups.send"):
             self.assertNotIn(
                 forbidden,
                 self.host,
                 f"rooms_host.rs must not reach `{forbidden}` — it serves a host with no engine",
             )
+        self.assertIn(
+            "engine_probe",
+            self.host,
+            "engine_host must ask whether an engine is answering, not read a directory",
+        )
 
     def test_every_room_route_branches_before_it_dials_the_engine(self) -> None:
         for route, direct in ROUTE_FUNCTIONS.items():

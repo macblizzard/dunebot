@@ -481,6 +481,7 @@ mod tests {
             engine_ws: engine_ws.clone(),
             engine_token_file: token_file.clone(),
             engine_auth: crate::engine_auth::EngineAuth::Required,
+            engine_probe: Default::default(),
             engine_home: dir.join("engine"),
             home: dir.to_path_buf(),
             attachments_dir: dir.join("attachments"),

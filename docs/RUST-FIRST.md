@@ -72,11 +72,13 @@ their runtime is their business. The gateway cannot make them Rust, and pretendi
 mean not supporting harnesses at all.
 
 **What "a harness binary" is allowed to be.** Both are shipped as **one compiled executable** with
-their runtime *embedded*: `opencode`'s musl single binary and `omp`'s bun-compiled standalone.
-Neither image installs an interpreter, a package manager or a `node_modules` tree — `command -v node
-python3` finds nothing in either image, and that is checked (`Tests/test_container_assets.py`). Their
-one shared runtime dependency is a C++ library, `libstdc++`, which is in the inventory below because
-it is a non-Rust runtime dependency even though it is not an interpreter.
+their runtime *embedded*: `opencode`'s musl single binary and `omp`'s bun-compiled standalone. The
+slim image has no interpreter at all. The full image adds Node — and the npm that travels with it —
+because `codex` and `dsh` are npm packages, and a package has to be updatable from Settings without
+a new image; it also adds `python3` for the bot's own scripts. None of that is a compiler, and
+`Tests/test_container_assets.py` checks that the runtime stage installs no build tool. Their one
+shared runtime dependency is a C++ library, `libstdc++`, which is in the inventory below because it
+is a non-Rust runtime dependency even though it is not an interpreter.
 
 This matters because the npm package for `omp` **cannot** be used, and was measured rather than
 assumed: its native addon (`@oh-my-pi/pi-natives-linux-x64`) is glibc-only with no musl build, so on
@@ -90,9 +92,10 @@ The constraints that keep this from becoming a loophole:
 * A harness is **opt-in per bot**: a binding names one, and a container with none installed still
   boots, pairs and serves every route. `duned harness probe <driver>` is how an operator finds out
   what is missing, in one sentence.
-* We do not **vendor, bundle or install** a harness's runtime. No `node_modules` in our image, no
-  npm/bun install step, no Python in a harness's place. If the host has no `opencode`, `probe` says
-  so.
+* We do not **vendor or build** a harness. No Node or Rust toolchain in the image, no `bun`
+  install, no Python in a harness's place, and no `node_modules` tree per bot. The two npm
+  harnesses are installed once at build time as global packages, and npm is in the image only to
+  let Settings update those packages. If the host has no `opencode`, `probe` says so.
 * The ACP client, the driver table, the MCP host and the supervisor are ours and are Rust
   (`duned/src/harness/`). The exception covers the child process, not the glue.
 
@@ -255,7 +258,7 @@ Verdicts:
 | `Apps/DuneMac/Resources/novnc/` | 54 vendored noVNC files (the bot-computer viewer) | the app's `WKWebView` | KEEP_RUNTIME | Third-party vendor code shipped inside the app bundle, not the container. Replacing it would mean rewriting a VNC client for no gain |
 | `Apps/DuneMobile/Resources/novnc/` | the same 54 files for iOS | the app's `WKWebView` | KEEP_RUNTIME | Same |
 | — | the agent engine: bots, sessions, transcripts, 47 tools | host, beside `duned` | KEEP_RUNTIME | Supervised, not owned. It is the hole in this policy and the reason the harness path exists; it is not one this repository can close by porting a file |
-| — | harness binaries (`opencode`, `omp`) | host, spawned per turn | KEEP_RUNTIME | Third-party ACP agents we do not build; opt-in per bot, never required to boot. In the full image each is **one checksum-pinned release binary** with its runtime embedded (opencode: Node; omp: bun) — no `node_modules`, no `npm`, no `bun` on the image, and `command -v node` finds nothing |
+| — | harness binaries (`opencode`, `omp`) | host, spawned per turn | KEEP_RUNTIME | Third-party ACP agents we do not build; opt-in per bot, never required to boot. In the full image each is **one checksum-pinned release binary** with its runtime embedded (opencode: Node; omp: bun) — a harness is never a `node_modules` tree on the image. (The full image carries Node and npm for `codex`/`dsh`, which are npm packages installed globally at build time; npm is also how those two update.) |
 | — | `libstdc++` (both harness binaries link it) | full image only | KEEP_RUNTIME | The one shared object either binary needs, and a C++ runtime rather than an interpreter: it is the reason the full image is not distroless, and it is absent from the slim image |
 | `duned/src/display_host.rs` | spawns `Xvfb`, `x11vnc` and a window manager per bot | host, one process tree per screen | KEEP_RUNTIME | The display *is* those two programs: there is no X server to link against without them, and writing one is not on the table. Frames and input do not shell out — `rfb.rs` reads a framebuffer and writes `PointerEvent`/`KeyEvent` over loopback, so no screenshot binary and no X client are in the image |
 | `duned/src/display_container.rs` | shells out to the `docker` CLI | container display backend only | KEEP_RUNTIME | Docker *is* the runtime being asked for; a Rust daemon API client would still need the daemon. Only reached when `DUNE_DISPLAY_BACKEND=container` |

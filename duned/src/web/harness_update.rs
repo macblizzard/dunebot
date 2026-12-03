@@ -141,18 +141,11 @@ pub(super) fn versions(row: Option<&update::Row>, driver: &str, csrf: &str) -> M
                     } @else {
                         span class="meta" { "no image version" }
                     }
-                    // The vendor's newest version beside the image's pin, only when it says
-                    // something the pin does not. An upstream that matches the pin is the same
-                    // number twice; an upstream that could not be learned prints nothing, never a
-                    // guess.
-                    span class="harness-upstream" data-harness-upstream=(driver) {
-                        @if let Some(upstream) = &row.upstream_version {
-                            @if row.built_version.as_deref() != Some(upstream.as_str()) {
-                                " → "
-                                code { (upstream) }
-                            }
-                        }
-                    }
+                    // The vendor's newest version is **not** on this line. It sat here as
+                    // `→ 2.4.4` and the line truncated to `2.4…` at the card's width; the marker
+                    // below already names the target when an update is available, and the job's
+                    // own line keeps `from → to` when it finishes. The row's job is what is
+                    // installed and what the image pins.
                 }
                 @if row.update_available == Some(true) {
                     p class="harness-marker available" data-harness-marker=(driver) {

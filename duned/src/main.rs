@@ -62,6 +62,7 @@ mod display_host;
 mod rfb;
 mod engine_auth;
 mod engine_client;
+mod engine_probe;
 mod files;
 mod messages;
 mod model_catalogue;
@@ -468,6 +469,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         engine_ws: engine_ws.clone(),
         engine_token_file: engine_token_file.clone(),
         engine_auth: engine_auth.clone(),
+        engine_probe: Default::default(),
         engine_home: engine_home.clone(),
         relay_sockets: relay::Registry::default(),
         // Reactions live beside `bridge.db` in one JSON document; the relay above is what carries
@@ -1283,6 +1285,7 @@ pub(crate) mod test_support {
             engine_ws: "ws://127.0.0.1:1/api/ws".to_string(),
             engine_token_file: dir.join("engine.token"),
             engine_auth: crate::engine_auth::EngineAuth::Required,
+            engine_probe: Default::default(),
             engine_home: dir.join("engine"),
             local_computers: Default::default(),
             browsers: Default::default(),

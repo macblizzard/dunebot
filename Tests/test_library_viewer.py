@@ -2,7 +2,7 @@
 
 The owner, on the shipped 0.1.737: "library shows files on desktop, but still nothing on library of
 bot on iOS. also on both iOS and desktop the files in library should be viewable inside the library
-as well as download possibility just like it is on hermey".
+as well as a download".
 
 Why the phone was empty, and what pins it shut
 ----------------------------------------------

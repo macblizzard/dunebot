@@ -93,12 +93,17 @@ class TheImageInstallsAndPublishesIt(unittest.TestCase):
                          "an update on the volume must shadow the image's copy")
         self.assertLess(entries.index("/data/harness/bin"), entries.index("/usr/local/bin"))
 
-    def test_no_package_manager_is_needed_for_the_image_to_run(self) -> None:
-        # An update is optional: npm never reaches the runtime, so the route's refusal is the normal
-        # answer inside this image and `Tests/test_rust_first.py` stays true.
+    def test_the_runtime_carries_npm_for_harness_updates(self) -> None:
+        # Two of the four harnesses (`codex`, `dsh`) are npm packages, so a Settings update is an
+        # `npm install` into the volume. The runtime gets the npm that came with the Node tree it
+        # already copies — linked onto PATH and probed at build time — not `apk add npm`, which would
+        # pull Alpine's second Node. Nothing is built with it.
         runtime = DOCKERFILE.split("FROM alpine:3.22\n", 1)[1]
-        for needle in ("npm install", "apk add --no-cache npm", "nodejs"):
-            self.assertNotIn(needle, runtime)
+        self.assertIn("ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm", runtime,
+                      "the runtime has no npm, so codex and dsh can never update")
+        self.assertIn("npm --version", runtime,
+                      "the link is never proven in the stage that ships it")
+        self.assertNotIn("apk add --no-cache npm", runtime, "a second Node for no reason")
 
 
 class TheRoutesAreWired(unittest.TestCase):
@@ -123,6 +128,9 @@ class TheRoutesAreWired(unittest.TestCase):
         self.assertIn('"/opt"', guard)
 
     def test_the_update_refuses_plainly_when_npm_is_absent(self) -> None:
+        # The full image ships npm, so this branch is unreachable on a normal install — but a host
+        # that genuinely lacks it (the slim image, a hand-built container) still gets one sentence
+        # naming the tool, not a stack trace.
         self.assertIn('pub const PACKAGE_MANAGER: &str = "npm";', UPDATE)
         self.assertIn('this host has no `npm`', UPDATE)
         # A job, not a stream: an install can outlive a connection.
@@ -229,9 +237,12 @@ class TheBoardComparesTheNumberNotTheToolName(unittest.TestCase):
         # A failed lookup is null downstream, never a made-up version.
         self.assertIn("pub fn parse_npm_latest", UPDATE)
         self.assertIn("never invent a version", UPDATE)
-        # The page prints `→ <upstream>` beside the image pin, and the script keeps it fresh.
-        self.assertIn("data-harness-upstream", WEB_UPDATE)
-        self.assertIn("upstream_version", WEB_ASSETS)
+        # The row's one-line version span is `v<installed> · image <pin>` and nothing else. The
+        # vendor's number sat on it as `→ <upstream>` and truncated to `2.4…`; the marker names the
+        # target instead, and the job's line keeps `from → to`.
+        self.assertNotIn("data-harness-upstream", WEB_UPDATE)
+        self.assertNotIn("harness-upstream", WEB_ASSETS)
+        self.assertIn("data-harness-marker", WEB_UPDATE)
 
 
 class EveryDriverUpdatesFromTheTable(unittest.TestCase):

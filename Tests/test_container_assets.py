@@ -6,9 +6,10 @@ properties whose absence has a specific, known failure — an image nobody can s
 an image that runs as root, a port that is no longer published, an arm64 tag that quietly stops being
 built, a doc that only describes the machine the author had. Those are the lines below.
 
-The one thing that cannot be asserted from text — that the runtime image really carries no Python and
-no Node — is a real check, run against a real image, and skipped when there is none. Set
-`DUNEBOT_DOCKER_IMAGE` (slim) and/or `DUNEBOT_DOCKER_IMAGE_FULL` to run it:
+The one thing that cannot be asserted from text — that the runtime image really carries the four
+harnesses, the npm that updates the two npm ones, and no compiler — is a real check, run against a
+real image, and skipped when there is none. Set `DUNEBOT_DOCKER_IMAGE` (slim) and/or
+`DUNEBOT_DOCKER_IMAGE_FULL` to run it:
 
     docker build -f deploy/docker/Dockerfile      -t dunebot:slim .
     docker build -f deploy/docker/Dockerfile.full -t dunebot:full .
@@ -191,23 +192,30 @@ class FullImage(unittest.TestCase):
         self.assertIn('"@openai/codex@${CODEX_VERSION}"', code)
         self.assertIn('"@agentclientprotocol/codex-acp@${CODEX_ACP_VERSION}"', code)
 
-    def test_npm_never_reaches_the_runtime(self) -> None:
-        """Node is in the full image for one reason: the two npm *packages* that are harnesses.
+    def test_npm_reaches_the_runtime_for_harness_updates_and_nothing_else(self) -> None:
+        """Node is in the full image for the npm *packages* that are harnesses, and npm with it.
 
         `codex` and `codex-acp` are npm packages, so the full image copies the Node binary and the
-        two global packages out of a build stage. Everything that *installs* stays in that stage —
-        npm never reaches the runtime, and the slim image has no Node at all.
+        global packages out of a build stage. Two of the four harnesses update with `npm install`
+        into `/data/harness`, so the runtime also links the npm that travelled with that tree onto
+        `PATH` — the alternative, `apk add npm`, would pull a second Node. What must never appear is
+        a compiler or a build tool: npm fetches harness packages, nothing in the image is built with
+        it, and the slim image has no Node and no npm at all.
 
         The interpreter rule is narrower than it looks: `python3` and `pip` **are** installed, for the
         bot's own scripts, which is the same reason Node is here
-        (`Tests/test_runtime_ships_python_for_the_bot.py` pins that). What must never appear is a
-        second installer for the *image* — npm, a python build toolchain, a package-manager step.
+        (`Tests/test_runtime_ships_python_for_the_bot.py` pins that).
         """
         code = instructions(FULLFILE)
         self.assertIn("FROM node:24-alpine AS codex", code)
         self.assertIn("--from=codex", code)
         runtime = code.split("FROM alpine:3.22\n", 1)[1]
-        for needle in ["npm install", "npm@", "nodejs", "python-slim", "pip install", "gcc", "musl-dev"]:
+        self.assertIn("ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm", runtime,
+                      "an npm harness cannot be updated on an image with no npm")
+        self.assertIn("npm --version", runtime)
+        for needle in ["apk add --no-cache npm", "nodejs", "python-slim", "pip install",
+                       "gcc", "g++", "make", "rustc", "cargo", "musl-dev", "build-base",
+                       "make install"]:
             self.assertFalse(needle in runtime,
                              f"the runtime stage must not involve {needle!r}")
 
@@ -336,19 +344,27 @@ class RuntimeImage(unittest.TestCase):
             subprocess.run(["docker", "rm", "-f", "dunebot-asset-probe"],
                            capture_output=True, timeout=60)
 
-    def test_the_full_image_has_no_python_or_node_but_does_have_the_harness(self) -> None:
+    def test_the_full_image_carries_the_four_harnesses_and_npm(self) -> None:
         image = os.environ.get("DUNEBOT_DOCKER_IMAGE_FULL")
         if not image:
             self.skipTest("set DUNEBOT_DOCKER_IMAGE_FULL to a built full image")
-        found = self._run("--entrypoint", "sh", image,
-                          "-c", "command -v python3 node python; exit 0")
-        self.assertEqual(found.stdout.strip(), "", f"interpreters found: {found.stdout!r}")
-        harness = self._run("--entrypoint", "/usr/local/bin/opencode", image, "--version")
-        self.assertEqual(harness.returncode, 0, harness.stderr)
-        # The second harness answers the same check the driver's install state asks.
-        second = self._run("--entrypoint", "/usr/local/bin/omp", image, "--version")
-        self.assertEqual(second.returncode, 0, second.stderr)
-        self.assertIn("omp/", second.stdout, "`omp --version` prints its version and nothing else")
+        # npm is here for one job: updating the two npm harnesses from Settings. It is the npm that
+        # came with the image's Node tree, so it must answer — not merely sit in node_modules.
+        npm = self._run("--entrypoint", "sh", image, "-c", "npm --version")
+        self.assertEqual(npm.returncode, 0, npm.stderr)
+        self.assertRegex(npm.stdout.strip(), r"^\d+\.", f"npm did not say its version: {npm.stdout!r}")
+        # The four harnesses answer the same check the version board asks.
+        for program, pattern in (("/usr/local/bin/opencode", r"\d"),
+                                 ("/usr/local/bin/omp", r"omp/"),
+                                 ("/usr/local/bin/codex", r"\d"),
+                                 ("/usr/local/bin/dsh", r"\d")):
+            answer = self._run("--entrypoint", program, image, "--version")
+            self.assertEqual(answer.returncode, 0, f"{program}: {answer.stderr}")
+            self.assertRegex(answer.stdout, pattern, program)
+        # And nothing is built here: npm fetches harness packages, it is not a toolchain.
+        tools = self._run("--entrypoint", "sh", image,
+                          "-c", "command -v gcc cc make rustc cargo || exit 0")
+        self.assertEqual(tools.stdout.strip(), "", f"a build tool is in the image: {tools.stdout!r}")
 
 
 if __name__ == "__main__":

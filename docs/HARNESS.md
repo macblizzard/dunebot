@@ -272,9 +272,11 @@ could not be learned), `relation` (`in-step`, `behind-image`, `behind-upstream`,
 hour — the GitHub release feed for a `Release` driver, the npm registry's `dist-tags.latest` for an
 `Npm` driver — so current image plus moved upstream is `behind-upstream` and gets an Update marker.
 A failed lookup leaves the field `null` and the image pin is still compared; the board never invents
-a version, and it reads no credential — there is no field in a row a key could travel in. The web
-page and both app panes draw the vendor's number as `→ <version>` beside the image pin only when it
-differs from it.
+a version, and it reads no credential — there is no field in a row a key could travel in. The row's
+one-line version span is `v<installed> · image <pin>` and nothing more: the vendor's number used to
+sit on the same line as `→ <version>` and truncated there (`image 2.4.3 → 2.4…`) at the width of the
+Settings row, so an available update names its target in the marker instead, and the job's own line
+keeps `from → to` when it finishes.
 
 `POST /v1/harness/{driver}/update` installs the newest release into `/data/harness` on the volume,
 which `PATH` puts ahead of `/usr/local/bin`, so the update survives a container restart and a
@@ -305,10 +307,17 @@ one is kept as `<name>.previous`, so a bad update can be rolled back by hand. If
 release is *older* than what is installed, the update is refused rather than performed as a
 downgrade. The board then reads the installed binary's `--version`, as it always has.
 
-Two refusals are sentences, not errors in a log: a host with no `npm` says so for the npm drivers
-(the image deliberately ships no package manager, so this is the normal answer inside a container
-for `codex`/`dsh`), and a release driver with no binary for this architecture says which
-architecture. An update is an optional action, never a requirement for the image to run.
+**Every harness updates from Settings on a normal install.** `codex` and `dsh` are npm packages, and
+the full image carries the npm that came with its Node tree — linked onto `PATH` at build time and
+probed there — so `npm install -g --prefix /data/harness` lands on the volume like any other update.
+`npm` is in the image **for harness packages only**: nothing is built with it, there is no compiler,
+and a package with a native addon still cannot be installed (which is why `omp` is a release binary).
+The pins in `Dockerfile.full` are what a fresh container starts with, not a ceiling.
+
+Two refusals are sentences, not errors in a log: a host that genuinely has no `npm` says so for the
+npm drivers (the slim image and a hand-built container — not a normal full install), and a release
+driver with no binary for this architecture says which architecture. An update is an optional
+action, never a requirement for the image to run.
 
 **Adding a harness is one struct entry and no other code change.** There is no `match` on driver id
 anywhere in the gateway; `find()` scans the slice and every consumer reads the same fields. The test
@@ -487,7 +496,8 @@ package is not used and could not be: its native addon (`@oh-my-pi/pi-natives-li
 glibc-only with no musl build, so `npm i -g @oh-my-pi/pi-coding-agent` on alpine fails at load time
 with *"glibc-targeted native addons cannot be loaded on Alpine/musl even with gcompat"*. The release
 binary has one shared dependency, `libstdc++` — the same one opencode needs — and the image keeps its
-alpine base, its shell and its lack of any interpreter.
+alpine base and its shell, with no compiler: the Node and npm in this image are for the npm
+harnesses and their updates, not for building `omp`.
 
 ## Images the model can see
 

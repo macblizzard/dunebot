@@ -903,19 +903,8 @@ document.addEventListener("change", function (event) {
         }
         var state = marker(driver);
         if (!state) return;
-        // The vendor's newest version sits beside the image's pin only while it differs from it;
-        // after an install the row must stop saying `→ 19.4.2` when the binary now answers it.
-        var upstream = document.querySelector('[data-harness-upstream="' + driver + '"]');
-        if (upstream) {
-          var newest = rows[i].upstream_version;
-          upstream.textContent = "";
-          if (newest && newest !== rows[i].built_version) {
-            upstream.appendChild(document.createTextNode(" → "));
-            var fresh = document.createElement("code");
-            fresh.textContent = newest;
-            upstream.appendChild(fresh);
-          }
-        }
+        // The row names no upstream number: the marker carries the target, and the job's own line
+        // keeps `from → to`. Nothing here has to keep a span in step with the board.
         if (rows[i].update_available === true) {
           var target = rows[i].relation === "behind-upstream" && rows[i].upstream_version
             ? rows[i].upstream_version
