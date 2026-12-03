@@ -18,7 +18,6 @@ public struct WorkingStatus: View {
     /// The bot's stored face, so the row and the roster cannot disagree about which body it wears.
     public var color: String?
 
-    @State private var index: Int
 
     /// One line of the phrase, in points.
     ///
@@ -48,20 +47,23 @@ public struct WorkingStatus: View {
     /// space was wide enough to read as two objects (owner, 2026-11-29).
     public static let avatarGap: CGFloat = 6
 
-    private let ticker = Timer.publish(every: 3.2, on: .main, in: .common).autoconnect()
-
-    /// The rotations. They are written to be read quickly and to sound like a person thinking,
-    /// because that is what the row is standing in for.
-    static let phrases: [String] = [
-        "◉_◉ deliberating…",
-        "(´･_･`) musing…",
-        "(¬‿¬) pondering…",
-        "٩(๑❛ᴗ❛๑)۶ thinking it through…",
-        "(・_・;) untangling…",
-        "(°ロ°)☝ looking closely…",
-        "(´-ω-`) chewing on it…",
-        "(￣▽￣)ノ working…",
-    ]
+    /// One sentence, earned from what the bot is doing — never a rotation of moods.
+    ///
+    /// This row used to cycle eight kaomoji phrases ("untangling…", "pondering…") every few seconds.
+    /// The owner read that as decoration standing where a status belongs: he asked for the words to
+    /// say what the work is. The vocabulary is `BotStateWord`'s, so the row, the roster badge, the
+    /// pet's balloon and the Live Activity cannot drift apart; the trailing ellipsis is added here
+    /// because this row is only drawn while something is in flight.
+    static func phrase(for activity: BotAvatarActivity) -> String {
+        // One vocabulary: the word comes from `BotStateWord`, the same table the roster badge, the
+        // pet's balloon and the Live Activity read. Only the ellipsis is this row's own, because a
+        // finished or paused state has nothing pending to trail off.
+        let word = BotStateWord(rawValue: activity.rawValue)?.label ?? "Working"
+        switch activity {
+        case .idle, .waiting, .blocked, .done: return word
+        default: return word + "\u{2026}"
+        }
+    }
 
     public init(bot: String? = nil,
                 activity: BotAvatarActivity = .working,
@@ -69,8 +71,6 @@ public struct WorkingStatus: View {
         self.bot = bot
         self.activity = activity
         self.color = color
-        // A different opening phrase each turn: a fixed one reads as a stuck label.
-        _index = State(initialValue: Int(Date().timeIntervalSince1970) % WorkingStatus.phrases.count)
     }
 
     public var body: some View {
@@ -101,7 +101,7 @@ public struct WorkingStatus: View {
                 SpinningRing(color: Tokens.accent, size: 11, lineWidth: 1.5)
             }
 
-            Text(WorkingStatus.phrases[index % WorkingStatus.phrases.count])
+            Text(WorkingStatus.phrase(for: activity))
                 .font(TypeScale.font(Tokens.textMD))
                 .foregroundStyle(Tokens.textMuted)
                 // One line by contract: the phrases are short, and a single line is what lets the
@@ -110,11 +110,6 @@ public struct WorkingStatus: View {
                 .contentTransition(.opacity)
         }
         .padding(.vertical, 2)
-        .onReceive(ticker) { _ in
-            withAnimation(.easeInOut(duration: 0.25)) {
-                index += 1
-            }
-        }
         .accessibilityLabel("Dunebot is working")
     }
 }

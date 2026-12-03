@@ -322,3 +322,20 @@ class TheLiveActivitySaysTheSameWords(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_the_working_row_says_what_the_bot_is_doing() -> None:
+    """The row under a running bot used to cycle kaomoji moods; it states the work now."""
+    source = (ROOT / "Sources" / "DuneUI" / "WorkingStatus.swift").read_text(encoding="utf-8")
+    # The kaomoji are the tell: those eight phrases were the whole vocabulary before.
+    for face in ("◉_◉", "(´･_･`)", "(¬‿¬)", "(・_・;)", "(￣▽￣)ノ"):
+        assert face not in source, f"the row still draws the kaomoji {face}"
+    assert "BotStateWord(rawValue: activity.rawValue)" in source, (
+        "the row keeps its own word list instead of the one table"
+    )
+    assert "static func phrase(for activity: BotAvatarActivity)" in source
+
+
+def test_no_state_row_rotates_a_phrase() -> None:
+    source = (ROOT / "Sources" / "DuneUI" / "WorkingStatus.swift").read_text(encoding="utf-8")
+    assert "Timer.publish" not in source, "a status that changes on a timer is decoration again"
