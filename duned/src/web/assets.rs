@@ -655,6 +655,166 @@ document.addEventListener("change", function (event) {
     });
   }
 })();
+
+// The harness version board on the harness-login page. Each Update button starts one job and then
+// asks for it every two seconds; the job is the record, so a slow `npm install` is a line that keeps
+// moving rather than a request held open. The three paths below are the same three calls the apps
+// make, behind this page's session instead of a device bearer. A refusal is the host's `detail`
+// printed as it was written — never a status code, and never a sentence invented here.
+(function () {
+  var buttons = document.querySelectorAll("[data-harness-update]");
+  if (!buttons.length) return;
+
+  var POLL_MS = 2000;
+  var DEADLINE_MS = 15 * 60 * 1000;
+  var timers = [];
+  var leaving = false;
+
+  // Leaving the page stops every poll. The job keeps running on the host — that is the point of a
+  // job id — but this page stops asking, and a tab that is gone owns no timer.
+  function stopPolls() {
+    leaving = true;
+    for (var i = 0; i < timers.length; i++) window.clearTimeout(timers[i]);
+    timers = [];
+  }
+  window.addEventListener("beforeunload", stopPolls);
+  window.addEventListener("pagehide", stopPolls);
+
+  function boardURL() { return "/app/harness"; }
+  function updateURL(driver) {
+    return boardURL() + "/" + encodeURIComponent(driver) + "/update";
+  }
+  function jobURL(driver, job) {
+    return updateURL(driver) + "/" + encodeURIComponent(job);
+  }
+
+  function progress(driver) {
+    return document.querySelector('[data-harness-progress="' + driver + '"]');
+  }
+  function installed(driver) {
+    return document.querySelector('[data-harness-installed="' + driver + '"]');
+  }
+  function marker(driver) {
+    return document.querySelector('[data-harness-marker="' + driver + '"]');
+  }
+
+  function say(driver, text, bad) {
+    var line = progress(driver);
+    if (!line) return;
+    line.textContent = text;
+    line.hidden = false;
+    line.className = "harness-progress meta" + (bad ? " bad" : "");
+  }
+
+  function readJSON(response) {
+    return response.json().catch(function () { return {}; }).then(function (body) {
+      if (!response.ok) {
+        throw new Error(body.detail || "The host did not say why it refused the request.");
+      }
+      return body;
+    });
+  }
+
+  function post(url, body) {
+    return fetch(url, {
+      method: "POST",
+      credentials: "same-origin",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/x-www-form-urlencoded"
+      },
+      body: body
+    }).then(readJSON);
+  }
+
+  function get(url) {
+    return fetch(url, {
+      credentials: "same-origin",
+      headers: { Accept: "application/json" }
+    }).then(readJSON);
+  }
+
+  // `from → to`, and whether any parked child was closed: the two facts a person needs after an
+  // install, in the same words the app pane uses.
+  function finished(job) {
+    var moved = (job.from || "an earlier version") + " → " +
+      (job.to || "a version the host did not print");
+    if (!job.warm_closed) return "Updated " + moved + "; no warmed sessions were open.";
+    return "Updated " + moved + "; " + job.warm_closed + " warmed " +
+      (job.warm_closed === 1 ? "session was" : "sessions were") + " closed.";
+  }
+
+  // The board, read once more after an install: the version shown is the binary's new answer, not a
+  // number this script carried from the job.
+  function refresh(driver) {
+    get(boardURL()).then(function (board) {
+      var rows = board.drivers || [];
+      for (var i = 0; i < rows.length; i++) {
+        if (rows[i].id !== driver) continue;
+        var number = installed(driver);
+        if (number) number.textContent = rows[i].version ? "v" + rows[i].version : "no version";
+        var state = marker(driver);
+        if (!state) return;
+        if (rows[i].update_available === true) {
+          state.textContent = "Update available" +
+            (rows[i].built_version ? " — " + rows[i].built_version : "");
+          state.className = "harness-marker available";
+        } else if (rows[i].update_available === false) {
+          state.textContent = "Up to date";
+          state.className = "harness-marker current";
+        }
+        return;
+      }
+    }).catch(function () {
+      // The job's own answer already landed; a board that cannot be read now changes no claim.
+    });
+  }
+
+  function poll(driver, job, started) {
+    if (leaving) return;
+    if (Date.now() - started > DEADLINE_MS) {
+      say(driver, "The host has not finished this update; the job is still " + job.id + ".", true);
+      return;
+    }
+    get(jobURL(driver, job.id)).then(function (answer) {
+      var next = answer.job || {};
+      if (next.state === "done") {
+        say(driver, finished(next), false);
+        refresh(driver);
+        return;
+      }
+      if (next.state === "failed") {
+        // The installer's own words, or the host's: never a status code.
+        say(driver, next.message || "The update failed; the host did not say why.", true);
+        return;
+      }
+      var elapsed = Math.round((Date.now() - started) / 1000);
+      say(driver, "Installing — " + (next.message || "working") + " · " + elapsed + " s", false);
+      var timer = window.setTimeout(function () { poll(driver, next, started); }, POLL_MS);
+      timers.push(timer);
+    }).catch(function (error) {
+      say(driver, error.message, true);
+    });
+  }
+
+  for (var i = 0; i < buttons.length; i++) {
+    buttons[i].addEventListener("click", function () {
+      var button = this;
+      var driver = button.getAttribute("data-driver");
+      var csrf = button.getAttribute("data-csrf") || "";
+      button.disabled = true;
+      say(driver, "Installing — starting", false);
+      post(updateURL(driver), "_csrf=" + encodeURIComponent(csrf)).then(function (answer) {
+        var job = answer.job;
+        if (!job || !job.id) throw new Error("The host accepted the press but answered no job.");
+        poll(driver, job, Date.now());
+      }).catch(function (error) {
+        button.disabled = false;
+        say(driver, error.message, true);
+      });
+    });
+  }
+})();
 "#;
 
 /// `(bytes, content-type)` for one asset name, or `None` for anything not in the table.

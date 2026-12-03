@@ -43,6 +43,9 @@ mod library;
 mod markdown;
 mod migrate;
 mod face;
+/// The harness version board and its one update verb, on the harness-login page. See
+/// `harness_update.rs`.
+mod harness_update;
 mod panel;
 mod pins;
 mod rail;
@@ -310,6 +313,18 @@ pub(crate) fn router_with(web: Arc<Web>) -> Router {
         .route("/app/bots/{bot}/attachments/{id}", get(download_attachment))
         .route("/app/providers", get(providers_page).post(set_provider))
         .route("/app/providers/delete", post(delete_provider))
+        // The version board the harness-login cards draw, and the install its Update button starts.
+        // A browser has a session, not a device bearer, so these are the `/v1/harness` routes behind
+        // the page's own gate; `harness_update.rs` says why the work is shared rather than copied.
+        .route("/app/harness", get(harness_update::board))
+        .route(
+            "/app/harness/{driver}/update",
+            post(harness_update::start),
+        )
+        .route(
+            "/app/harness/{driver}/update/{job}",
+            get(harness_update::job),
+        )
         // The two integration keys, on the same page as the harness logins: one form to set, one
         // press to remove. The value is posted once and never written back into the markup.
         .route("/app/integrations/{name}", post(set_integration_key))
@@ -2713,6 +2728,10 @@ async fn providers_page(State(web): State<Arc<Web>>, headers: HeaderMap) -> Resp
 async fn providers_page_body(web: &Web, session: &Session, notice: Option<(StatusCode, String)>) -> Response {
     let path_env = std::env::var_os("PATH");
     let drivers = crate::harness::credentials::list(&web.home, path_env.as_deref()).unwrap_or_default();
+    // The version board is the host's own (`update::rows`) — the same one the apps read. It is read
+    // here, beside the logins, because the two facts belong on one card: what a harness is, and
+    // whether the image's pin is ahead of it. No credential is touched on this path.
+    let board = crate::harness::update::rows(path_env.as_deref());
     let writable: Vec<_> = drivers.iter().filter(|d| d.supported).collect();
     let status = notice.as_ref().map(|(status, _)| *status).unwrap_or(StatusCode::OK);
     let roster = roster::read(web).await;
@@ -2794,9 +2813,21 @@ async fn providers_page_body(web: &Web, session: &Session, notice: Option<(Statu
                         }
                     }
                 }
+                @if board.is_empty() {
+                    // One line and no numbers: a board this page could not read is not a board that
+                    // says every harness is current.
+                    div class="notice bad" {
+                        "This host could not read its harness versions, so no version is shown."
+                    }
+                }
                 @for driver in &drivers {
-                    section class="card" {
+                    section class="card" data-harness-card=(driver.driver) {
                         h2 { (driver.display_name) }
+                        (harness_update::versions(
+                            board.iter().find(|row| row.id == driver.driver),
+                            driver.driver,
+                            &session.csrf,
+                        ))
                         p class="meta" {
                             code { (driver.driver) }
                             " · "
