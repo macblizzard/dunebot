@@ -72,6 +72,15 @@
 //! `harness_messages` row holds either the user's actual words or the assistant's actual words, so
 //! the conversation the apps draw never shows a fake user message carrying instructions.
 //!
+//! ## Rooms
+//!
+//! A group chat's turn does **not** speak in that current conversation. `fire_room_turn` takes a
+//! conversation of the room's own, minted per `(room, member)` by
+//! `store::Store::room_conversation_ensure` and written `archived = 1`, so it can never take the
+//! current slot and its rows never page into the chat. Before this, a room turn called
+//! `conversation_ensure` like any other, and a line a bot wrote in a group chat turned up in its
+//! direct chat — the transcript and the room's own log disagreeing about what was said where.
+//!
 //! ## Controls
 //!
 //! * one turn per bot: the running table answers `409 turn_running` for a second send;
@@ -88,7 +97,7 @@
 use crate::harness::owner::{OwnerEvent, OwnerHub};
 use crate::harness::{self, binding};
 use crate::routes::{require_device, AppState, PROXY_HEADERS};
-use crate::store::{HarnessRow, Store};
+use crate::store::{Conversation, HarnessRow, Store};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::sse::{Event as SseEvent, Sse};
@@ -629,10 +638,17 @@ async fn drive_turn(st: Arc<AppState>, input: TurnInput) {
     // A loaded session carries its own history; injecting ours would double it, and `compression`
     // clears the resume id precisely so its summary is what the next session starts from.
     let loadable = bound.driver.capabilities.session_load;
-    let resume_candidate = st.store.conversation_resume(&bot).unwrap_or_default();
+    // The resume id and the folded rows come from **this turn's** conversation, not from the bot's
+    // current one: a room's turn must neither resume the direct chat's ACP session nor be injected
+    // with the chat's words, which is what asking the store by bot would do.
+    let resume_candidate = conversation
+        .resume_id
+        .clone()
+        .filter(|id| !id.is_empty())
+        .unwrap_or_default();
     let base = conversation.base_context.clone().unwrap_or_default();
     let documents = crate::instructions::context_block(&st.home, &bot);
-    let recent = st.store.harness_recent(&bot, harness::CONTEXT_MESSAGES);
+    let recent = st.store.harness_recent_in(&bot, &session, harness::CONTEXT_MESSAGES);
     let mut context = String::new();
     if !base.trim().is_empty() {
         context.push_str("Earlier conversation, compacted into a summary:\n");
@@ -1755,6 +1771,10 @@ pub fn running_turn(bot: &str) -> Option<String> {
 /// routine never stacks a second turn on a bot that is answering), the same owner channel, the
 /// same conversation, the same transcript rows.
 ///
+/// "The same conversation" is the bot's **chat** conversation, which is right for a routine (its
+/// work belongs in the thread the owner reads) and wrong for a room (a group chat's words belong to
+/// the room): [`fire_room_turn`] is the same turn in a conversation of the room's own.
+///
 /// `Ok` is the turn id to watch (`turn_outcome`); `Err` is the sentence the caller records in the
 /// routine's history — a bot that is disabled, not harness-backed, or already answering.
 pub(crate) async fn fire_routine_turn(
@@ -1774,17 +1794,74 @@ pub(crate) async fn fire_routine_turn(
              the host itself runs"
         ));
     }
+    let conversation = st.store.conversation_ensure(bot);
+    claim_and_spawn(
+        st,
+        bot,
+        prompt,
+        &conversation.id,
+        format!("{bot} is already answering a turn — the routine waits for the next window"),
+    )
+}
+
+/// Fire one turn at a bot's harness in **the room's own conversation** for that member.
+///
+/// The same turn [`fire_routine_turn`] fires — the slot claim, the headless owner channel, the
+/// whole-turn ceiling — in the conversation `rooms_host` resolved for `(room, member)` instead of the
+/// bot's chat. That difference is the whole point: a room turn used to call `conversation_ensure`,
+/// so a line a bot wrote in a group chat was written into the transcript its direct chat draws.
+///
+/// The conversation is passed in, never looked up by name: the caller has already minted or found the
+/// archived row that cannot take the current slot (`Store::room_conversation_ensure`), and a second
+/// lookup here could only disagree with it.
+pub(crate) async fn fire_room_turn(
+    st: Arc<AppState>,
+    bot: &str,
+    prompt: &str,
+    conversation: &Conversation,
+) -> Result<RoutineFire, String> {
+    if !valid_bot(bot) {
+        return Err(format!("`{bot}` is not a bot name this host can use"));
+    }
+    if disabled(&st, bot) {
+        return Err(format!("{bot} is disabled, so it cannot answer in a room"));
+    }
+    if !binding::has_binding_file(&st.home, bot) {
+        return Err(format!(
+            "{bot} does not run on this host's harness: a room can only ask a bot the host \
+             itself runs"
+        ));
+    }
+    claim_and_spawn(
+        st,
+        bot,
+        prompt,
+        &conversation.id,
+        format!("{bot} is already answering a turn"),
+    )
+}
+
+/// Claim `bot`'s slot for one turn in `conversation_id`, spawn `drive_turn` on it, and hand back the
+/// watcher. Shared by the routine and room fires so the two cannot claim, mark headless or spawn
+/// differently — the only thing either varies is which conversation the words land in.
+///
+/// `busy` is the sentence a caller records when the bot is already answering; the two callers phrase
+/// it for their own audience (a routine's history, a room's system line).
+fn claim_and_spawn(
+    st: Arc<AppState>,
+    bot: &str,
+    prompt: &str,
+    conversation_id: &str,
+    busy: String,
+) -> Result<RoutineFire, String> {
     // Before the claim and the spawn: see `RoutineFire` — a frame published before this receiver
     // exists is a frame this watcher will never see.
     let receiver = hub().channel(bot).subscribe();
-    let conversation = st.store.conversation_ensure(bot);
     let turn_id = format!("turn-{}", crate::auth::random_token(12));
-    let Some(claimed) = hub().claim(bot, &turn_id, false, &conversation.id) else {
-        return Err(format!(
-            "{bot} is already answering a turn — the routine waits for the next window"
-        ));
+    let Some(claimed) = hub().claim(bot, &turn_id, false, conversation_id) else {
+        return Err(busy);
     };
-    // No owner stream: a routine fires with nobody watching, so an approval request must not wait
+    // No owner stream: these turns fire with nobody watching, so an approval request must not wait
     // for an app that is not there. `headless` is what tells the harness to answer it itself.
     tokio::spawn(drive_turn(
         st,
@@ -1796,7 +1873,7 @@ pub(crate) async fn fire_routine_turn(
             owner: claimed.owner,
             headless: true,
             steered: claimed.steered,
-            conversation_id: conversation.id.clone(),
+            conversation_id: conversation_id.to_string(),
         },
     ));
     Ok(RoutineFire { turn_id, receiver })
@@ -2634,6 +2711,46 @@ mod tests {
         .await
         .unwrap_err();
         assert_eq!(engine.0, StatusCode::NOT_FOUND);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A room's turn speaks in the room's own conversation, and the bot's chat is left exactly as it
+    /// was: the current conversation still current, no row added to it.
+    ///
+    /// The binding names a real driver and the image has no such binary, so the turn ends in an
+    /// error at the spawn — after `drive_turn` has written the user row, which is the half of the
+    /// pipeline this test reads without an ACP child.
+    #[tokio::test]
+    async fn a_room_turn_writes_into_the_rooms_conversation_only() {
+        let dir = scratch("room-turn");
+        let st = state_on(&dir);
+        let bot = "zoner";
+        let harness = crate::harness::binding::harness_home(&st.home, bot);
+        std::fs::create_dir_all(&harness).unwrap();
+        std::fs::write(harness.join("binding.json"), r#"{"harness":"opencode"}"#).unwrap();
+
+        let chat = st.store.conversation_ensure(bot);
+        let room = st.store.room_conversation_ensure("lab-1", bot).expect("minted");
+
+        let fire = fire_room_turn(Arc::clone(&st), bot, "hello room", &room)
+            .await
+            .expect("the turn was claimed");
+        let (status, _detail, said) = fire.outcome_with_text().await;
+        assert_eq!(status, "error", "a bot with no driver cannot answer");
+        assert!(said.is_none());
+
+        assert_eq!(
+            st.store.conversation_current(bot).expect("still has a chat").id,
+            chat.id,
+            "the room's conversation must not take the chat's slot"
+        );
+        assert_eq!(st.store.conversation_total(bot, &chat.id), 0, "the chat gained nothing");
+        assert!(st.store.harness_page(bot, None, 50).is_empty());
+        assert_eq!(
+            st.store.conversation_total(bot, &room.id),
+            1,
+            "the room's own transcript holds the turn"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

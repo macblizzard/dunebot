@@ -122,3 +122,12 @@ having.
 A compaction does not change what the transcript route returns: every original row is still paged. What
 changes is the *context* injected into the next turn — the summary plus the newest unfolded rows — which is
 why `harness_recent` skips `folded = 1`.
+
+## Rooms have conversations of their own
+
+A group chat's turn does not speak in the member's chat conversation. Each `(room, member)` has its own
+conversation, mapped in `room_conversations` and minted `archived = 1` (id `room-<token>`), so it can never
+take the bot's current slot and its rows never page into the direct chat, the roster preview, search or the
+context a chat turn is injected with. `room_events` stays the room's own log; the room's conversation only
+holds what that member was asked and answered while in it. A room's conversation is left out of
+`GET /v1/bots/{bot}/conversation/archived`: it is not part of the owner's chat history.
