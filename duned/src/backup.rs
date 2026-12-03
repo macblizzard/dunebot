@@ -1427,6 +1427,12 @@ mod tests {
             "the binding names a driver this host knows: {}",
             bound.binding.harness
         );
+        assert!(
+            bound.binding.model.is_none(),
+            "an import stores no model: the driver decides, and a model carried in from another \
+             host's file would be one no driver here validated — got {:?}",
+            bound.binding.model
+        );
         assert!(bound.workspace.is_dir(), "the workspace a turn needs exists");
         bound.prepare().expect("a turn could start");
         assert_eq!(

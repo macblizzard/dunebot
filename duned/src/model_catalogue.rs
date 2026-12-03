@@ -93,6 +93,32 @@ pub const BUILTIN_NOTE: &str =
      provider in its config), so this is a short built-in list. Pick one, or sign the driver in and \
      reopen this sheet.";
 
+/// What the roster says in place of a model it will not report, and what a `PATCH` that cleared one
+/// repeats in its answer. Two tenses of one fact: the binding carried a model from another harness.
+pub const FOREIGN_MODEL_NOTE: &str =
+    "This bot's stored model belongs to another harness, so it is not shown; the driver's own model \
+     answers until you pick one for this driver.";
+
+/// The same fact, said by a route that has just cleared the stored model.
+pub const FOREIGN_MODEL_CLEARED: &str =
+    "The model was cleared because it belongs to the previous harness; the driver's own model \
+     answers now. Pick a model for the new driver to pin one.";
+
+/// The sentence a sheet shows for a driver that has no list here at all.
+///
+/// Not the stub's sentence: there is nothing to pick from, so a sheet that said "pick one" would be
+/// pointing at an empty list. `dsh` is the case today — its model is chosen in its own profile, and
+/// `GET /v1/models` showing it OpenCode's four models is exactly how a dsh bot came to carry an
+/// `opencode-go/…` id that nothing could run.
+fn no_list_note(driver: &str) -> String {
+    format!(
+        "`{driver}` has not told this host which models it can run: it has no model list command \
+         here and keeps no registry of its own, because its model is chosen in its own \
+         configuration. There is nothing to offer until that driver reports a list, and the \
+         driver's own model answers in the meantime."
+    )
+}
+
 /// The sentence a sheet shows for a store-backed driver (`omp`) that reported no models. Its own
 /// words, in effect: `omp models --json` answers `{"models":[]}` until a provider credential exists,
 /// and `session/prompt` refuses with "No model selected. Use /login, set an API key environment
@@ -105,9 +131,13 @@ pub const OMP_NO_MODELS_NOTE: &str =
      reopen this sheet. omp says the same thing itself: \"No model selected. Use /login, set an API \
      key environment variable, or create …/agent.db\".";
 
-/// The last resort: a few models a freshly installed OpenCode can run, named so the sheet has
-/// something to choose from. Deliberately short — this is a stub, not a catalogue, and every entry
-/// is marked `"source": "builtin"` in the answer.
+/// The last resort for **OpenCode**: a few models a freshly installed CLI can run, named so the
+/// sheet has something to choose from. Deliberately short — this is a stub, not a catalogue, and
+/// every entry is marked `"source": "builtin"` in the answer.
+///
+/// These four are OpenCode's models, so no other driver falls back to them. A bot on `dsh` offered
+/// this list is offered a `provider/model` its driver cannot run, which is the same lie as a stale
+/// binding reported by the roster (see [`tenancy`]).
 pub const BUILTIN: &[(&str, &str)] = &[
     ("opencode-go", "deepseek-v4.1-flash"),
     ("anthropic", "claude-sonnet-4"),
@@ -1239,7 +1269,19 @@ pub fn catalogue_for(dune_home: &FsPath, driver: &str, pin: Option<&str>) -> Cat
         };
     }
 
-    // 5. Nothing on disk: the driver is new, or was never signed in here.
+    // 5. Nothing on disk. The built-in four are OpenCode's models, so only OpenCode falls back to
+    //    them; every other driver offers nothing and says why. Handing `dsh` OpenCode's list is how
+    //    a sheet came to offer a model the bot cannot run — and how a binding came to store one.
+    if driver != "opencode" {
+        return Catalogue {
+            driver: driver.to_string(),
+            source: Source::Builtin,
+            models: Vec::new(),
+            default: None,
+            note: Some(no_list_note(driver)),
+            contexts,
+        };
+    }
     let models: Vec<Model> = BUILTIN
         .iter()
         .map(|(provider, model)| Model {
@@ -1323,7 +1365,11 @@ pub async fn models_route(
     let driver = resolve_driver(&st.home, query.driver.as_deref(), bot, std::env::var_os("PATH").as_deref());
     let current = bot
         .and_then(|bot| binding::load(&st.home, bot).ok())
-        .and_then(|bound| bound.binding.model);
+        // The pin only when it belongs to the driver that will answer: echoing a stale id from a
+        // previous harness is the `current` this sheet would tick, and it would be a lie.
+        .and_then(|bound| {
+            reported_model(&st.home, bound.driver.id, bound.binding.model.as_deref())
+        });
     let catalogue = catalogue_for(&st.home, &driver, current.as_deref());
     Ok(Json(catalogue.to_json(bot, current.as_deref())))
 }
@@ -1352,6 +1398,147 @@ pub async fn driver_models_route(
     Ok(Json(catalogue(&st.home, &driver).to_json(None, None)))
 }
 
+// ---------------------------------------------------------------------------------------------
+// Which driver a stored model belongs to
+// ---------------------------------------------------------------------------------------------
+
+/// The three answers to "does this model belong to this driver?" — a different question from "may a
+/// binding store it", and the one the roster, an edit and the boot repair all need.
+///
+/// A binding keeps a `provider/model` id beside the harness that runs it. When the harness changes,
+/// the id used to stay behind, so `opencode-go/deepseek-v4.1-flash` sat on a `dsh` bot and every
+/// reader of `binding.json` — the apps' composer, a script, the hardware sheet — reported the wrong
+/// provider. Each answer below says what the evidence was, because the same fact needs three
+/// treatments:
+///
+/// * [`Tenancy::Offered`] — the driver's own catalogue names it (its list, its own default, or the
+///   provider its config pins). This is the driver's model; report it.
+/// * [`Tenancy::Unknown`] — this host holds no list that could judge it: the id names no provider, or
+///   its provider is one this host is signed in to on that driver (a CLI's list can be narrower than
+///   the account), or the driver only offers the short built-in stub. Left alone: clearing a pin on
+///   no evidence is how a working bot loses its model.
+/// * [`Tenancy::Foreign`] — the driver has told this host what it can run and this is not in it.
+///   Report `null`, and clear it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tenancy {
+    Offered,
+    Unknown,
+    Foreign,
+}
+
+impl Tenancy {
+    /// Whether a stored model must not be reported for the driver that holds it.
+    pub fn foreign(self) -> bool {
+        self == Tenancy::Foreign
+    }
+}
+
+/// [`Tenancy`] for one model on one driver, with that driver's catalogue already in hand.
+fn tenancy_of(dune_home: &FsPath, driver: &str, catalogue: &Catalogue, model: &str) -> Tenancy {
+    let model = model.trim();
+    if model.is_empty() {
+        return Tenancy::Unknown;
+    }
+    if catalogue.contains(model) {
+        return Tenancy::Offered;
+    }
+    let (provider, _) = split_model(model);
+    if provider.is_empty() {
+        // A bare id names no provider, so no driver can be wrong about what it means.
+        return Tenancy::Unknown;
+    }
+    if credentialed_providers(dune_home, driver)
+        .unwrap_or_default()
+        .iter()
+        .any(|known| known == &provider)
+    {
+        // Accepted when it was written for the same reason: the panel's list can be narrower than
+        // the account behind it. It is not provably another driver's model, so it is not foreign.
+        return Tenancy::Unknown;
+    }
+    if !catalogue_exhaustive(driver, catalogue) {
+        return Tenancy::Unknown;
+    }
+    Tenancy::Foreign
+}
+
+/// Whether a catalogue is the driver's whole answer about a model it would actually read.
+///
+/// Three cases, and the difference matters because the boot repair acts on `Foreign`:
+///
+/// * A list the driver answered (registry, `models` command, config) is complete: anything outside it
+///   is not one this host can run.
+/// * OpenCode's built-in stub is four entries of a list the CLI only prints when it is installed and
+///   signed in, so a model outside those four is unproven — a fresh host must not clear a pin it has
+///   simply not been told about yet.
+/// * A driver that keeps its model in its own profile (`dsh`, `codex`) never reads this binding's
+///   `model` at all, so no id belongs to it; the empty answer is the whole answer, and a foreign id is
+///   exactly the stale label this rule exists to remove. `omp` is the exception that proves it: its
+///   model travels as `--model`, so an empty list (no credential, or a CLI that missed its deadline)
+///   says nothing about the pin, and a cold boot must not clear every `omp` bot's model.
+fn catalogue_exhaustive(driver: &str, catalogue: &Catalogue) -> bool {
+    if catalogue.source.authoritative() {
+        return true;
+    }
+    matches!(
+        drivers::find(driver).map(|entry| entry.model_config),
+        Some(drivers::ModelConfig::None)
+    )
+}
+
+/// How long a verdict is reused. A roster of eighteen bots must ask each driver's catalogue once,
+/// not eighteen times; thirty seconds is one request pass, and short enough that a sign-in shows
+/// while the owner is still looking at the sheet.
+const TENANCY_TTL: Duration = Duration::from_secs(30);
+
+type TenancyCache =
+    std::sync::Mutex<std::collections::HashMap<(PathBuf, String, String), (Instant, Tenancy)>>;
+
+fn tenancy_cache() -> &'static TenancyCache {
+    static CACHE: std::sync::OnceLock<TenancyCache> = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+/// [`Tenancy`] for one stored model on one driver, from this host's catalogues.
+pub fn tenancy(dune_home: &FsPath, driver: &str, model: &str) -> Tenancy {
+    let key = (
+        dune_home.to_path_buf(),
+        driver.to_string(),
+        model.trim().to_string(),
+    );
+    if let Ok(cache) = tenancy_cache().lock() {
+        if let Some((at, verdict)) = cache.get(&key) {
+            if at.elapsed() < TENANCY_TTL {
+                return *verdict;
+            }
+        }
+    }
+    let catalogue = catalogue(dune_home, driver);
+    let verdict = tenancy_of(dune_home, driver, &catalogue, model);
+    if let Ok(mut cache) = tenancy_cache().lock() {
+        // Bounded: a long-lived host sees one key per (bot model, driver) it ever had, and a stale
+        // verdict is worth nothing once it has expired.
+        if cache.len() >= 256 {
+            cache.retain(|_, (at, _)| at.elapsed() < TENANCY_TTL);
+        }
+        cache.insert(key, (Instant::now(), verdict));
+    }
+    verdict
+}
+
+/// The model a bot's driver will actually answer with, as far as this host can state it: the stored
+/// pin when it belongs to that driver, else `None` — which every caller already draws as "the
+/// driver's own default".
+///
+/// This is the one read rule for a binding's model: a foreign id is never echoed back, so no surface
+/// can report a provider that is not going to answer.
+pub fn reported_model(dune_home: &FsPath, driver: &str, stored: Option<&str>) -> Option<String> {
+    match stored.map(str::trim).filter(|model| !model.is_empty()) {
+        Some(model) if !tenancy(dune_home, driver, model).foreign() => Some(model.to_string()),
+        _ => None,
+    }
+}
+
 /// Validate a model a caller wants to pin, against the catalogue the bot's driver actually has.
 ///
 /// `Ok` carries the trimmed model. Three things are refused, and only three: a name longer than
@@ -1359,8 +1546,12 @@ pub async fn driver_models_route(
 /// `provider/model` whose provider this host knows neither from `auth.json` nor from the catalogue.
 /// A model id from a *configured* provider is accepted even when the catalogue did not list it — the
 /// owner may know a model the driver's own `models` command has not printed — and a bare id names no
-/// provider, so the driver decides what it means. When the catalogue is the built-in stub, nothing is
-/// refused beyond those shape checks: the host has no list to judge by.
+/// provider, so the driver decides what it means.
+///
+/// Acceptance is [`tenancy`]: offered or unknown passes, foreign is judged. That is what keeps a
+/// `dsh` bot from storing OpenCode's model: `dsh`'s catalogue is empty (its model is chosen in its
+/// own profile), so `opencode-go/…` is foreign there and the refusal names the provider. OpenCode's
+/// own built-in stub stays lenient — four entries are not a list to refuse by.
 pub fn check_model(
     dune_home: &FsPath,
     driver: &str,
@@ -1386,18 +1577,15 @@ pub fn check_model(
         ));
     }
     let catalogue = catalogue(dune_home, driver);
-    if !catalogue.source.authoritative() || catalogue.contains(model) {
-        return Ok(Some(model.to_string()));
+    match tenancy_of(dune_home, driver, &catalogue, model) {
+        // The driver names it, or this host has no list that could judge it.
+        Tenancy::Offered | Tenancy::Unknown => return Ok(Some(model.to_string())),
+        Tenancy::Foreign => {}
     }
     let (provider, _) = split_model(model);
-    // A bare id names no provider, so there is nothing to be wrong about: the driver decides what it
-    // means. This is the free-form row's `provider/model or bare id` path.
-    if provider.is_empty() {
-        return Ok(Some(model.to_string()));
-    }
-    // A configured provider's model is accepted even when the catalogue does not list it: the CLI's
-    // list can be stale or narrower than the provider's account, and the owner may know a model the
-    // driver's own `models` command has not printed yet. The provider is the part we can check.
+    // A provider this host is signed in to: the CLI's list can be stale or narrower than the
+    // account, and the owner may know a model the driver's own `models` command has not printed
+    // yet. The provider is the part we can check.
     let configured = credentialed_providers(dune_home, driver).unwrap_or_default();
     if configured.iter().any(|p| p == &provider) {
         return Ok(Some(model.to_string()));
@@ -2065,6 +2253,72 @@ mod tests {
             .expect("a cached answer needs no child process");
         assert_eq!(models, vec![Model { provider: "opencode-go".into(),
                                         model: "deepseek-v4.1-flash".into() }]);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// A list belongs to the driver it describes. `dsh` has no list of its own — its model is chosen
+    /// in its profile — so it offers nothing, and the sheet says why. Before this, `dsh` (and
+    /// `codex`) fell through to OpenCode's four built-in models.
+    #[test]
+    fn a_driver_with_no_list_of_its_own_offers_nothing_rather_than_opencodes_models() {
+        let home = scratch("no-list");
+        let dsh = catalogue(&home, "dsh");
+        assert_eq!(dsh.source, Source::Builtin);
+        assert!(!dsh.source.authoritative());
+        assert!(dsh.models.is_empty(), "`dsh` is offered {:?}", dsh.ids());
+        assert!(dsh.default.is_none());
+
+        let body = dsh.to_json(Some("jason"), None);
+        let note = body["note"].as_str().unwrap_or_default();
+        assert!(note.contains("dsh"), "the sentence names the driver: {note}");
+        assert!(
+            !note.contains("deepseek-v4.1-flash") && !note.contains("Pick one"),
+            "not OpenCode's stub sentence: {note}"
+        );
+
+        // OpenCode itself still falls back to its own four entries.
+        let opencode = catalogue(&home, "opencode");
+        assert_eq!(opencode.models.len(), BUILTIN.len());
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// The judge the roster, the edit and the boot repair share: which driver does a stored model
+    /// belong to? Three answers, because clearing a pin on no evidence is a bug too.
+    #[test]
+    fn tenancy_names_the_driver_a_model_belongs_to() {
+        let home = scratch("tenancy");
+        let dir = driver_dir(&home, "opencode");
+        write(
+            &dir.join(".cache/opencode/models.json"),
+            r#"{"opencode-go": {"models": {"deepseek-v4.1-flash": {}}}}"#,
+        );
+
+        // The driver's own list.
+        assert_eq!(
+            tenancy(&home, "opencode", "opencode-go/deepseek-v4.1-flash"),
+            Tenancy::Offered
+        );
+        // A provider neither the list nor `auth.json` knows: this is somebody else's model.
+        assert_eq!(tenancy(&home, "opencode", "deepseek/deepseek-v4-flash"), Tenancy::Foreign);
+        // A bare id names no provider, so nothing can be said about it.
+        assert_eq!(tenancy(&home, "opencode", "deepseek-v4-flash"), Tenancy::Unknown);
+        // `dsh` runs what its own profile pins; an OpenCode id is not its business.
+        assert_eq!(tenancy(&home, "dsh", "opencode-go/deepseek-v4.1-flash"), Tenancy::Foreign);
+
+        // A provider this host is signed in to may hold a model the list omits — the same exception
+        // `check_model` makes, so the read and the write agree.
+        write(&dir.join("auth.json"), r#"{"deepseek": {"type": "api", "key": "x"}}"#);
+        assert_eq!(tenancy(&home, "opencode", "deepseek/deepseek-reasoner"), Tenancy::Unknown);
+
+        // A reportable model is the stored one; a foreign id is never echoed back.
+        assert_eq!(
+            reported_model(&home, "opencode", Some("opencode-go/deepseek-v4.1-flash")).as_deref(),
+            Some("opencode-go/deepseek-v4.1-flash")
+        );
+        assert_eq!(
+            reported_model(&home, "dsh", Some("opencode-go/deepseek-v4.1-flash")),
+            None
+        );
         let _ = std::fs::remove_dir_all(&home);
     }
 }

@@ -799,7 +799,13 @@ pub fn bots(web: &Web) -> Vec<BotRow> {
                 Ok(bot) => BotRow {
                     id: id.clone(),
                     harness: bot.driver.id.to_string(),
-                    model: bot.binding.model.clone(),
+                    // The same rule the roster uses: a model from a harness this bot no longer runs
+                    // is not shown, because it is not what will answer.
+                    model: crate::model_catalogue::reported_model(
+                        &web.home,
+                        bot.driver.id,
+                        bot.binding.model.as_deref(),
+                    ),
                     live: live.contains(id),
                     bound,
                     problem: None,
@@ -1231,9 +1237,17 @@ async fn conversation(
         std::env::var_os("PATH").as_deref(),
     );
     let catalogue = crate::model_catalogue::catalogue(&web.home, &driver);
+    // Only a pin that belongs to this bot's driver: the binding can carry a model from a harness it
+    // used to run, and the pill must not name a provider that will not answer.
     let current = binding::load(&web.home, &bot)
         .ok()
-        .and_then(|bound| bound.binding.model);
+        .and_then(|bound| {
+            crate::model_catalogue::reported_model(
+                &web.home,
+                bound.driver.id,
+                bound.binding.model.as_deref(),
+            )
+        });
     let conversation_id = current_conversation(&web, &bot);
     let spent = usage_for_page(&web, &bot, &conversation_id);
     // The reactions the host already holds for this conversation, keyed by the apps' message half

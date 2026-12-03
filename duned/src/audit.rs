@@ -78,6 +78,9 @@ pub const EVENTS: &[&str] = &[
     "bot_ask",
     "bots.purge",
     "bots.model_settings",
+    // A binding's model belonged to a different harness, so it was cleared rather than carried. The
+    // record names the bot (`profile`) and the cleared id, slugged, in `reason`.
+    "bots.model_cleared",
     "bots.approval_mode",
     "local_computer.connected",
     "local_computer.disconnected",

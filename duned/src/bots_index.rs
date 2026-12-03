@@ -86,7 +86,7 @@ pub(crate) fn row(
     categories: &crate::categories::Categories,
 ) -> Value {
     let loaded = binding::load(home, bot);
-    let (harness, model, persona, effort, problem) = match &loaded {
+    let (harness, stored_model, persona, effort, problem) = match &loaded {
         Ok(bound) => (
             bound.driver.id.to_string(),
             bound.binding.model.clone(),
@@ -96,6 +96,29 @@ pub(crate) fn row(
         ),
         Err(error) => ("—".to_string(), None, None, None, json!(error.message)),
     };
+    // A stored model is only reported when it belongs to the driver that will answer. The binding can
+    // carry an id from a previous harness — a switch used to keep it — and echoing it here is how the
+    // composer came to show an OpenCode model on a `dsh` bot. `null` is the driver's own default,
+    // which is what the pill already draws for a bot with no pin.
+    let model = match &loaded {
+        Ok(bound) => crate::model_catalogue::reported_model(
+            home,
+            bound.driver.id,
+            bound.binding.model.as_deref(),
+        ),
+        Err(_) => None,
+    };
+    let model_note = stored_model
+        .as_deref()
+        .filter(|stored| model.as_deref() != Some(*stored))
+        .map(|stored| {
+            if logged_once(bot) {
+                eprintln!(
+                    "model: {bot} carried {stored} from another driver; showing the driver default"
+                );
+            }
+            crate::model_catalogue::FOREIGN_MODEL_NOTE
+        });
     let last = store.harness_preview(bot).map(|row| {
         json!({
             "text": row.content,
@@ -118,6 +141,9 @@ pub(crate) fn row(
         "name": bot,
         "harness": harness,
         "model": model,
+        // A sentence instead of a model when the binding carried one from another harness: the app
+        // can show why the pill says "driver default" for a bot that has a model in its file.
+        "model_note": model_note,
         // The pinned reasoning effort, when the sheet set one — so the picker's tick survives a
         // relaunch and a second device, from the roster the apps already fetch.
         "effort": effort,
@@ -135,6 +161,19 @@ pub(crate) fn row(
         "title": conversation.as_ref().and_then(|c| c.title.clone()),
         "hidden": conversation.map(|c| c.hidden).unwrap_or(false),
     })
+}
+
+/// One line per bot per process. A roster is read on every page load and every app launch, and the
+/// same stale id must not fill the daemon's stderr with the same sentence.
+fn logged_once(bot: &str) -> bool {
+    use std::sync::{Mutex, OnceLock};
+    static SEEN: OnceLock<Mutex<std::collections::HashSet<String>>> = OnceLock::new();
+    let seen = SEEN.get_or_init(|| Mutex::new(std::collections::HashSet::new()));
+    let mut seen = match seen.lock() {
+        Ok(seen) => seen,
+        Err(poisoned) => poisoned.into_inner(),
+    };
+    seen.insert(bot.to_string())
 }
 
 /// `GET /v1/bots` — every harness-backed bot on this host, with its binding and its last line.
@@ -211,5 +250,59 @@ mod tests {
         // `valid_bot_id` is the same predicate the routes use for a path segment.
         assert!(parse_marks(Some("../etc/passwd:1")).is_empty());
         assert!(parse_marks(Some("a/b:1")).is_empty());
+    }
+
+    fn scratch(tag: &str) -> std::path::PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "duned-index-{tag}-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("scratch");
+        dir
+    }
+
+    fn write_binding(home: &std::path::Path, bot: &str, json: &str) {
+        let dir = binding::harness_home(home, bot);
+        std::fs::create_dir_all(&dir).expect("harness home");
+        std::fs::write(dir.join(binding::BINDING_FILE), json).expect("binding");
+    }
+
+    /// The roster is where the apps read a bot's model, so it must never echo one from a harness the
+    /// bot no longer runs: `null` says "the driver's own default", which is true, and the note says
+    /// why a bot with a model in its file shows none.
+    #[test]
+    fn a_row_reports_null_and_a_note_for_a_model_from_another_driver() {
+        let home = scratch("foreign");
+        // `dsh` keeps its model in its own profile; its catalogue here is empty.
+        write_binding(&home, "jason", r#"{"harness":"dsh","model":"opencode-go/deepseek-v4.1-flash"}"#);
+        // A driver whose catalogue really lists the model keeps it.
+        let registry = home.join("harness/opencode/.cache/opencode");
+        std::fs::create_dir_all(&registry).unwrap();
+        std::fs::write(
+            registry.join("models.json"),
+            r#"{"opencode-go": {"id": "opencode-go", "models": {"deepseek-v4.1-flash": {}}}}"#,
+        )
+        .unwrap();
+        write_binding(&home, "cody", r#"{"harness":"opencode","model":"opencode-go/deepseek-v4.1-flash"}"#);
+
+        let store = crate::store::Store::open(&home.join("bridge.db")).expect("store");
+        let categories = crate::categories::read(&home).unwrap_or_default();
+        let foreign = row(&home, &store, "jason", &HashMap::new(), &categories);
+        assert_eq!(foreign["harness"], "dsh");
+        assert!(foreign["model"].is_null(), "{foreign}");
+        assert_eq!(
+            foreign["model_note"],
+            crate::model_catalogue::FOREIGN_MODEL_NOTE,
+            "{foreign}"
+        );
+
+        let own = row(&home, &store, "cody", &HashMap::new(), &categories);
+        assert_eq!(own["model"], "opencode-go/deepseek-v4.1-flash", "{own}");
+        assert!(own["model_note"].is_null(), "a model its driver offers carries no note: {own}");
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

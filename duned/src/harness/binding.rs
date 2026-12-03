@@ -407,9 +407,18 @@ impl BoundBot {
     ///
     /// Returns the path when the key was there and is now gone.
     pub fn clear_model(&self) -> Result<Option<PathBuf>, BindingError> {
+        self.clear_model_for(self.driver)
+    }
+
+    /// [`clear_model`](Self::clear_model) for a named driver in **this bot's** home.
+    ///
+    /// A bot that changes harness leaves the previous driver's config file behind in the same home
+    /// (`bots/BOT/harness/.config/opencode/opencode.json`), and a later switch back would read that
+    /// file as a model nobody chose. The edit path calls this with the driver it just left.
+    pub fn clear_model_for(&self, driver: &'static Driver) -> Result<Option<PathBuf>, BindingError> {
         let (Some(path), Some(key)) = (
-            self.driver.model_config_path(&self.harness_home),
-            self.driver.model_config_key(),
+            driver.model_config_path(&self.harness_home),
+            driver.model_config_key(),
         ) else {
             return Ok(None);
         };

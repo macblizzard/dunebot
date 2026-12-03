@@ -482,6 +482,19 @@ pub async fn put_persona(
     let mut current = binding::read(&st.home, &bot)
         .map_err(|e| bad(StatusCode::UNPROCESSABLE_ENTITY, e.message))?
         .ok_or_else(|| bad(StatusCode::NOT_FOUND, format!("there is no bot called `{bot}` on this host")))?;
+    // A persona save rewrites the whole binding, so it must not carry a model its own driver does
+    // not offer: a read that raced the boot repair would otherwise put a stale id back. This is the
+    // same judge `bot_admin::edit` uses, and it changes nothing else in the file.
+    let foreign = current
+        .model
+        .as_deref()
+        .map(|model| {
+            crate::model_catalogue::tenancy(&st.home, &current.harness, model).foreign()
+        })
+        .unwrap_or(false);
+    if foreign {
+        current.model = None;
+    }
     let text = body.text.trim().to_string();
     current.persona = if text.is_empty() { None } else { Some(text) };
     binding::write(&st.home, &bot, &current)
