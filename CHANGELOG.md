@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.1.734
+
+- **The bots say what they are doing.** The state word beside a bot is now earned from the work in
+  front of it — Thinking, Reading, Writing, Running code, Searching, Analysing, Working, Using the
+  computer, Waiting for you, Blocked, Done — instead of one generic word for everything.
+- **A group chat shows up on the Mac too.** The room list was skipped on any host without an engine,
+  a leftover from when rooms lived on the relay; the phone listed the room and the Mac did not. A
+  direct host answers its rooms over HTTP, so the app asks.
+- Both apps gained the new state words as faces, in the roster badge and in the Live Activity.
+
 ## 0.1.733
 
 - **A launch no longer spends five retries on a socket that cannot exist.** The host already answers
