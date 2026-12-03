@@ -1,16 +1,24 @@
 import DuneKit
 import SwiftUI
 
-/// The host's file store, as the Settings pane draws it on both apps.
+/// The host's shared files, as one section of a bot's Library.
 ///
-/// One row per file: its name, how big it is, when it arrived, and three verbs — Copy link, Open,
-/// Delete. Nothing here invents an address: `url` is what the host answered, and a row whose `url`
-/// is nil says so instead of offering a button to nowhere. Delete asks first, because a link already
-/// handed to someone stops working when the file goes.
+/// One row per file: its name, how big it is, when it arrived, and three verbs — Copy link,
+/// Download, Delete. Nothing here invents an address: `url` is what the host answered, and a row
+/// whose `url` is nil says so instead of offering a button to nowhere. Delete asks first, because a
+/// link already handed to someone stops working when the file goes.
+///
+/// `bot` narrows the rows to one bot's store. The Library opens it with the bot on screen, so the
+/// section is that bot's files and the row can leave the bot's name out; the list itself is still
+/// whatever `GET /v1/files?bot=…` answered. `showsHeading: false` is for a caller that already has a
+/// section header (the Library), so the same words are not said twice.
 public struct FilesPane: View {
     private let files: [HostFile]
+    /// The one bot whose files this section draws, or nil for every bot's.
+    private let bot: String?
     private let readFailed: Bool
     private let isBusy: Bool
+    private let showsHeading: Bool
     private let reload: () async -> Void
     /// `nil` on success, or the sentence to show.
     private let remove: (HostFile) async -> String?
@@ -22,52 +30,68 @@ public struct FilesPane: View {
     public init(files: [HostFile],
                 readFailed: Bool,
                 isBusy: Bool,
+                bot: String? = nil,
+                showsHeading: Bool = true,
                 reload: @escaping () async -> Void,
                 remove: @escaping (HostFile) async -> String?) {
         self.files = files
+        self.bot = bot
         self.readFailed = readFailed
         self.isBusy = isBusy
+        self.showsHeading = showsHeading
         self.reload = reload
         self.remove = remove
     }
 
+    /// The host's answer, narrowed to the bot this section is about when it names one.
+    private var rows: [HostFile] {
+        guard let bot else { return files }
+        return files.filter { $0.bot == bot }
+    }
+
     public var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                Text("Shared files")
-                    .font(TypeScale.font(TypeScale.md, weight: .semibold))
-                    .foregroundStyle(Tokens.textPrimary)
-                Spacer(minLength: 0)
-                Button {
-                    Task { await reload() }
-                } label: {
-                    Text(isBusy ? "Reading" : "Refresh")
-                        .font(TypeScale.font(TypeScale.md))
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(Tokens.textMuted)
-                .disabled(isBusy)
-                .duneFocusQuiet()
-            }
-
-            Text("Files a bot saved on this host. A link downloads on any of your devices without a sign-in; it lasts seven days.")
-                .font(TypeScale.font(TypeScale.caption))
-                .foregroundStyle(Tokens.textMuted)
-                .fixedSize(horizontal: false, vertical: true)
-
             if readFailed {
-                Text("The host did not answer with the file list.")
+                // One line, and no rows: an empty list after a failed read is not "no files".
+                Text("The host did not answer the file list.")
                     .font(TypeScale.font(TypeScale.caption))
                     .foregroundStyle(Tokens.textMuted)
-            } else if files.isEmpty {
-                Text("No files yet. When a bot shares one, it appears here.")
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if rows.isEmpty {
+                // A quiet empty state, not a toolbar over nothing.
+                Text("No files yet.")
                     .font(TypeScale.font(TypeScale.caption))
                     .foregroundStyle(Tokens.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
             } else {
+                if showsHeading {
+                    HStack(spacing: 10) {
+                        Text("Shared files")
+                            .font(TypeScale.font(TypeScale.md, weight: .semibold))
+                            .foregroundStyle(Tokens.textPrimary)
+                        Spacer(minLength: 0)
+                        Button {
+                            Task { await reload() }
+                        } label: {
+                            Text(isBusy ? "Reading" : "Refresh")
+                                .font(TypeScale.font(TypeScale.md))
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(Tokens.textMuted)
+                        .disabled(isBusy)
+                        .duneFocusQuiet()
+                    }
+                }
+
+                Text("Files a bot saved on this host. A link downloads on any of your devices without a sign-in; it lasts seven days.")
+                    .font(TypeScale.font(TypeScale.caption))
+                    .foregroundStyle(Tokens.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+
                 VStack(spacing: 0) {
-                    ForEach(files) { file in
+                    ForEach(rows) { file in
                         row(file)
-                        if file.id != files.last?.id {
+                        if file.id != rows.last?.id {
                             Divider().overlay(Tokens.border)
                         }
                     }
@@ -138,7 +162,7 @@ public struct FilesPane: View {
                     .font(TypeScale.font(TypeScale.caption))
                     .foregroundStyle(Tokens.textMuted)
                     .duneFocusQuiet()
-                Button("Open") { openURL(url) }
+                Button("Download") { openURL(url) }
                     .buttonStyle(.plain)
                     .font(TypeScale.font(TypeScale.caption))
                     .foregroundStyle(Tokens.accent)
@@ -163,6 +187,9 @@ public struct FilesPane: View {
 
     private func detail(_ file: HostFile) -> String {
         let when = file.created.formatted(date: .abbreviated, time: .shortened)
+        // Inside one bot's Library its own name is the header, so repeating it on every row says
+        // nothing. The worldwide list, when there is one, still names the bot.
+        guard bot == nil else { return "\(file.sizeText) · \(when)" }
         return "\(file.sizeText) · \(when) · \(file.bot)"
     }
 

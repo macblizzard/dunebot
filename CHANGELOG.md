@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.737
+
+- **Shared files live in the bot's Library now.** The Library pane each app already opens from a bot
+  carries a "Files <bot> shared with you" section — name, size, date, Download, Copy link, and Delete
+  behind a confirm — read from `GET /v1/files?bot=`. Settings no longer carries a second list of the
+  same files, and the browser's bot Library page does the same; `/app/files` now redirects to the
+  bot list.
+
 ## 0.1.736
 
 - **Bots can hand you files, and the link actually downloads.** A bot saves a file on the host and

@@ -214,7 +214,7 @@ struct WorkspaceRoot: View {
             case .signIn:
                 AccountSignInSheet(store: store)
             case .workspace(let bot):
-                MacWorkspaceSheet(bot: bot, client: store.workspace)
+                MacWorkspaceSheet(bot: bot, client: store.workspace, model: store.model)
             case .skills(let bot):
                 MacBotToolsSheet(bot: bot, kind: .skills, model: store.model)
             case .mcp(let bot):

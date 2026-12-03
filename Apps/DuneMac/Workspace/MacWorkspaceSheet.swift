@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 import PDFKit
 import UniformTypeIdentifiers
+import DuneAppKit
 import DuneKit
 import DuneUI
 
@@ -13,6 +14,9 @@ import DuneUI
 struct MacWorkspaceSheet: View {
     let bot: Bot
     let client: WorkspaceClient
+    /// The host's own file store, read for this bot only. The Library is the one place the owner
+    /// sees a bot's shared files, so the section lives here rather than in Settings.
+    @ObservedObject var model: AppModel
 
     @Environment(\.dismiss) private var dismiss
     @State private var listing: WorkspaceListing?
@@ -110,6 +114,17 @@ struct MacWorkspaceSheet: View {
                         row(file).tag(file.id)
                     }
                 }
+            }
+            // The host's shared store, beside the home listing: one Library per bot, and one
+            // place its shared files are drawn. `GET /v1/files?bot=` is the only source.
+            Section("Files \(bot.displayName) shared with you") {
+                FilesPane(files: model.hostFiles,
+                          readFailed: model.hostFilesReadFailed,
+                          isBusy: model.rosterBusy,
+                          bot: bot.id,
+                          showsHeading: false,
+                          reload: { await model.loadHostFiles(bot: bot.id) },
+                          remove: { await model.deleteHostFile($0) })
             }
             if files.isEmpty {
                 Text(listing?.truncated == true ? "No match in the most recent files." : "Nothing here yet.")
