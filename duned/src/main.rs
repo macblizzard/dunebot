@@ -424,13 +424,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Stock Dune answers `auth_required: false` on `/api/health` while its loopback `/api/ws`
     // still demands the per-boot token, so the probe asks the socket itself: one tokenless upgrade,
     // accepted or refused. A probe that cannot answer (engine down) is *not* permission to drop the
-    // credential. The decision is printed either way — a silent change in whether a credential is
-    // sent is undebuggable from a journal.
+    // credential. Asked once at boot; nothing on a request path dials it.
     let engine_auth = engine_auth::probe(&engine_ws).await;
-    eprintln!("{}", engine_auth.boot_line(&engine_ws, &engine_token_file));
-    // The bot's computer: translated to the engine, or run here. Decided once, from whether anything
-    // is listening on the engine socket — a harness-only host has nothing to dial, and dialling it
-    // anyway is what answered the pane with `502 engine unreachable … Connection refused`.
+    // The bot's computer: run here, or over the desktop socket. Both are this process's decision,
+    // made once. A host that runs its own bots has no engine to announce at boot.
     let display_backend = display_host::choose(display_host::engine_listening(&engine_ws));
     eprintln!("{}", display_host::boot_line(display_backend, &engine_ws));
 

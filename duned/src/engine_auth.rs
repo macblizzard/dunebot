@@ -22,7 +22,6 @@
 //! `previews`, `skills`, `bot_docs`) and `DUNED_ENGINE_TOKEN_FILE` (the credential when one is
 //! needed). Only *sending* the token becomes conditional.
 
-use std::path::Path;
 use std::time::Duration;
 use tokio_tungstenite::tungstenite::Error as WsError;
 
@@ -58,26 +57,6 @@ impl EngineAuth {
             EngineAuth::NotRequired => "not-required",
             EngineAuth::Required => "required",
             EngineAuth::Unknown(_) => "unknown",
-        }
-    }
-
-    /// The boot line. One line, naming the socket it is about and the decision — a silent change in
-    /// whether a credential rides the socket is undebuggable from a journal.
-    pub fn boot_line(&self, engine_ws: &str, token_file: &Path) -> String {
-        match self {
-            EngineAuth::NotRequired => format!(
-                "engine: no token required by {engine_ws} (a tokenless upgrade was accepted)"
-            ),
-            EngineAuth::Required => format!(
-                "engine: token required by {engine_ws} (a tokenless upgrade was refused); sending {}",
-                token_file.display()
-            ),
-            // The reason already names the socket it tried, so the line does not repeat it.
-            EngineAuth::Unknown(reason) => format!(
-                "engine: could not confirm the token is unnecessary — {reason}; requiring the token \
-                 at {} as before",
-                token_file.display()
-            ),
         }
     }
 }
@@ -233,33 +212,5 @@ mod tests {
         );
     }
 
-    /// The three boot lines: the decision, and what it was decided from.
-    #[test]
-    fn the_boot_line_names_the_socket_and_the_decision() {
-        let token = Path::new("/var/lib/duned/engine.token");
-        let ws = "ws://127.0.0.1:9121/api/ws";
 
-        let line = EngineAuth::NotRequired.boot_line(ws, token);
-        assert_eq!(
-            line,
-            "engine: no token required by ws://127.0.0.1:9121/api/ws \
-             (a tokenless upgrade was accepted)"
-        );
-
-        let line = EngineAuth::Required.boot_line(ws, token);
-        assert!(line.contains("token required by"), "{line}");
-        assert!(line.contains("a tokenless upgrade was refused"), "{line}");
-        assert!(line.contains("/var/lib/duned/engine.token"), "{line}");
-
-        let line = EngineAuth::Unknown(
-            "ws://127.0.0.1:9121/api/ws did not answer: connection refused".into(),
-        )
-        .boot_line(ws, token);
-        assert_eq!(
-            line,
-            "engine: could not confirm the token is unnecessary — ws://127.0.0.1:9121/api/ws did \
-             not answer: connection refused; requiring the token at \
-             /var/lib/duned/engine.token as before"
-        );
-    }
 }

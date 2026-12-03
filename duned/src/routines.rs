@@ -101,47 +101,16 @@ pub async fn list_routines(
     if !valid_profile(&profile) {
         return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "invalid bot name"));
     }
-    // A host that runs its own bots schedules them itself (`routines_host`), and the apps ask this
-    // path: answering `engine_only` made the Routines pane read "none" over a store holding 33 rows.
-    // The same question `/v1/categories` and the rooms routes ask decides which store answers.
-    if !crate::rooms_host::engine_host(&st) {
-        let rows: Vec<Value> = st
-            .routines_host
-            .snapshot()
-            .iter()
-            .filter(|routine| routine.bot == profile)
-            .map(crate::routines_host::routine_row)
-            .collect();
-        return Ok(Json(json!({ "routines": rows, "count": rows.len() })));
-    }
-    let result = rpc(
-        &st.engine_ws,
-        st.engine_token(),
-        "cron.manage",
-        // `include_disabled` matters: without it the engine omits paused jobs, so a routine the owner
-        // just paused would disappear from the list instead of showing as "Paused" and staying
-        // resumable. Measured behaviour, not a guess.
-        json!({"action": "list", "profile": profile, "include_disabled": true}),
-    )
-    .await
-    .map_err(engine_failure)?;
-
-    let empty = vec![];
-    let mut rows: Vec<Value> = result
-        .get("jobs")
-        .and_then(|j| j.as_array())
-        .unwrap_or(&empty)
+    // This host runs its own bots, so it schedules them itself (`routines_host`). Answering
+    // `engine_only` here made the Routines pane read "none" over a store holding 33 rows.
+    let rows: Vec<Value> = st
+        .routines_host
+        .snapshot()
         .iter()
-        .map(routine_row)
+        .filter(|routine| routine.bot == profile)
+        .map(crate::routines_host::routine_row)
         .collect();
-    // Soonest first, as the sheet says; an unscheduled row sorts last rather than first.
-    rows.sort_by(|a, b| {
-        let key = |v: &Value| v.get("next_run_at").and_then(|x| x.as_str()).unwrap_or("9999").to_string();
-        key(a).cmp(&key(b))
-    });
-    // The client decodes {"routines": [...]} — BotRoutine.decodeList casts object["routines"], so a
-    // bare array made every bot look like it had no schedules while the host held 35.
-    Ok(Json(json!({"routines": rows})))
+    Ok(Json(json!({ "routines": rows, "count": rows.len() })))
 }
 
 #[derive(Deserialize)]

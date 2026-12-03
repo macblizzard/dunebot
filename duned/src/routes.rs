@@ -387,24 +387,18 @@ pub struct Health {
     pub ws: bool,
 }
 
-pub async fn health(State(st): State<Arc<AppState>>) -> Json<Health> {
+pub async fn health() -> Json<Health> {
     // Unauthenticated: says only that the service is alive. No device count, no versions of anything
     // installed — that was a free fingerprint on the production bridge.
     //
-    // `ws` is a promise, not a decoration: the app dials a socket when it reads `true` and retries it
-    // for as long as the dial fails. A configured engine address is not that promise — every host
-    // has one, including the direct install with no engine — so this asks the same liveness question
-    // every room route branches on (`rooms_host::engine_host`, a short cached TCP connect). A host
-    // with no engine, an unreachable engine and a refused connection all answer `false`, and the
-    // rooms it owns stay reachable on the host path.
-    let probe = Arc::clone(&st);
-    let ws = tokio::task::spawn_blocking(move || crate::rooms_host::engine_host(&probe))
-        .await
-        .unwrap_or(false);
+    // This host serves no relay socket — it runs its own bots and owns its own rooms — so `ws` is
+    // `false`, always. The field stays because the app's decoder treats a *missing* field as
+    // "maybe" (`healthSocket() -> Bool?`), and a host that silently dropped it would restart the
+    // retry storm this field exists to prevent.
     Json(Health {
         status: "ok",
         protocol_version: PROTOCOL_VERSION,
-        ws,
+        ws: false,
     })
 }
 
@@ -766,6 +760,21 @@ mod tests {
 
     fn state(dir: &Path) -> Arc<AppState> {
         state_with_engine(dir, "ws://127.0.0.1:9121/api/ws")
+    }
+
+    /// `/v1/health` must never promise a socket. The app dials one when it reads `true` and retries
+    /// for as long as the dial fails, so a host that runs its own bots answers `false` — and keeps
+    /// the field, because the decoder treats a missing `ws` as "maybe" and would dial anyway.
+    #[tokio::test]
+    async fn health_never_promises_a_relay_socket() {
+        let body = health().await.0;
+        assert!(!body.ws, "this host serves no relay socket");
+        let value = serde_json::to_value(&body).unwrap();
+        assert_eq!(value["ws"], serde_json::json!(false));
+        assert!(
+            value.get("ws").is_some(),
+            "dropping `ws` makes the app treat the host as an older one and dial anyway"
+        );
     }
 
     fn state_with_engine(dir: &Path, engine_ws: &str) -> Arc<AppState> {

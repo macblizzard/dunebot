@@ -176,15 +176,16 @@ pub(crate) fn default_backend(engine_ws: &str) -> Backend {
 }
 
 /// The boot line: which backend, and why. One line, because an operator reading a journal needs to
-/// know what is serving the screen without opening the app.
+/// know what is serving the screen without opening the app. It names the screen, not a socket
+/// protocol: this host runs its own bots and has no engine to announce.
 pub fn boot_line(backend: Backend, engine_ws: &str) -> String {
     match backend {
-        Backend::Engine => format!("display: engine ({engine_ws} answered at boot)"),
+        Backend::Engine => format!("display: over the desktop socket ({engine_ws})"),
         Backend::Container => "display: container (one bot desktop container per screen, via docker)".to_string(),
         Backend::Host => {
             let absent = missing();
             if absent.is_empty() {
-                format!("display: host (no engine on {engine_ws}; Xvfb + x11vnc run here)")
+                "display: host (Xvfb + x11vnc run here)".to_string()
             } else {
                 format!("display: host — {}", refusal(&absent))
             }
