@@ -43,15 +43,23 @@ out. It appears in the account's device list and can be revoked there; nothing c
   port and no second factor behind it (`docs/ACCOUNTS.md` §4–§5).
 - The engine is separate. `DUNED_ENGINE_WS` must point at its WebSocket API.
 
-## Keeping the three harnesses current
+## Keeping the four harnesses current
 
-The full image bakes OpenCode, OhMyPi (`omp`) and Codex, each pinned by `ARG *_VERSION` in
-`deploy/docker/Dockerfile.full` with a checksum beside it. The pin is deliberate — an agent that
-changes under the owner is not a feature — but a pin nobody looks at becomes a year-old agent, and a
-bot that cannot reach a model its harness has learned to speak to is a bug the owner feels first.
+The full image bakes OpenCode, OhMyPi (`omp`), Codex and DeepSeek Harness (`dsh`), each pinned by
+`ARG *_VERSION` in `deploy/docker/Dockerfile.full` (with a checksum beside the two release downloads).
+The pin is deliberate — an agent that changes under the owner is not a feature — but a pin nobody
+looks at becomes a year-old agent, and a bot that cannot reach a model its harness has learned to
+speak to is a bug the owner feels first.
 
     python3 Tools/release/check_harness_pins.py          # prints pinned vs upstream, exit 1 on drift
     python3 Tools/release/check_harness_pins.py --json   # for a schedule to diff
+
+From a running host, `GET /v1/harness` reports the same comparison per driver (the binary's own
+`--version` against the pin the image published), and `POST /v1/harness/{driver}/update` installs the
+newest npm release into `/data/harness/bin` on the volume — which `PATH` puts before the image's copy,
+so it survives the next container. That route needs `npm`; this image deliberately has none, so an
+in-container update refuses in one sentence and a newer image is the way forward. `opencode` and `omp`
+have no npm package at all (musl release binaries), so they also say so.
 
 Three readings matter:
 

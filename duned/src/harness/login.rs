@@ -1,10 +1,10 @@
-//! The host's logins for its three harnesses: how an owner signs one in, and where the secret lands.
+//! The host's logins for its harnesses: how an owner signs one in, and where the secret lands.
 //!
-//! One shape serves all three, because an app should not need three code paths to draw a Providers
-//! panel:
+//! One shape serves all of them, because an app should not need a code path per driver to draw a
+//! Providers panel:
 //!
 //! ```text
-//! GET  /v1/providers                                  three drivers, their login state and setup
+//! GET  /v1/providers                                  one row per driver, its login state and setup
 //! POST /v1/providers/{id}/login                        start a login → {login_id, url, code, …}
 //! GET  /v1/providers/{id}/login/{login_id}             {state, account, detail}
 //! POST /v1/providers/{id}/login/cancel                 stop it, answer the state it stopped in
@@ -105,7 +105,7 @@ impl std::error::Error for LoginError {}
 // Paths and the driver id
 // ---------------------------------------------------------------------------------------------
 
-/// The driver an id names, or a 422 that lists the three that exist. The id is not echoed back: it
+/// The driver an id names, or a 422 that lists the ones that exist. The id is not echoed back: it
 /// arrives in a URL segment.
 pub fn driver(id: &str) -> Result<&'static Driver, LoginError> {
     drivers::find(id.trim()).ok_or_else(|| {
@@ -247,7 +247,7 @@ fn read_json_object(path: &Path) -> Option<Map<String, Value>> {
 }
 
 /// The keys this host holds for a driver, in one list: what its own store says (codex/opencode) and
-/// what this host wrote (all three). Masks only — the values are read to compute a mask and dropped.
+/// what this host wrote (every driver). Masks only — the values are read to compute a mask and dropped.
 pub fn keys(dune_home: &Path, driver: &Driver) -> Vec<KeyRow> {
     let path = store_path(dune_home, driver);
     let mut rows: Vec<KeyRow> = match driver.key_sink {
@@ -293,6 +293,18 @@ pub fn keys(dune_home: &Path, driver: &Driver) -> Vec<KeyRow> {
             }
         }
         KeySink::CliImport => Vec::new(),
+        KeySink::CredentialsYaml => credentials::read(dune_home, driver.id)
+            .map(|entries| {
+                entries
+                    .into_iter()
+                    .map(|entry| KeyRow {
+                        provider: entry.provider,
+                        mask: entry.mask,
+                        updated_at: entry.updated_at.unwrap_or(0.0),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
     };
 
     // The host's own index fills in what a CLI keeps encrypted (omp) and carries the write time for
@@ -363,7 +375,7 @@ pub fn account(dune_home: &Path, driver: &Driver) -> Option<String> {
 static VERSIONS: OnceLock<Mutex<HashMap<String, Option<String>>>> = OnceLock::new();
 
 /// `(installed, version)` for a driver, from `<program> --version`. Cached: the panel is opened far
-/// more often than a CLI is upgraded, and three spawns per open would be a tax on every page.
+/// more often than a CLI is upgraded, and a spawn per open would be a tax on every page.
 pub fn install_state(driver: &Driver, path_env: Option<&OsStr>) -> (bool, Option<String>) {
     let installed = crate::bot_admin::program_installed(driver.program, path_env);
     if !installed {
@@ -1086,6 +1098,21 @@ pub fn set_key(
                 path: path.to_string_lossy().to_string(),
             })
         }
+        // DSH's credential file is a flat YAML map of variable → secret, so the provider row is
+        // resolved to the one variable the table names for it.
+        KeySink::CredentialsYaml => {
+            let entry = credentials::set(dune_home, driver.id, &provider, key, None, true)
+                .map_err(|e| LoginError::new(e.status, e.code, e.message))?;
+            upsert_index(dune_home, driver, &provider, &entry.mask)?;
+            let _ = credentials::link_all(dune_home, driver);
+            Ok(KeyWrite {
+                driver: driver.id.to_string(),
+                provider,
+                mask: entry.mask,
+                stored: true,
+                path: store_path(dune_home, driver).to_string_lossy().to_string(),
+            })
+        }
         KeySink::CliImport => {
             let (installed, _) = install_state(driver, path_env);
             if !installed {
@@ -1211,6 +1238,23 @@ pub fn delete_key(dune_home: &Path, id: &str, provider: &str) -> Result<KeyDelet
                 .collect();
             write_index(dune_home, driver, &rows)?;
             Ok(KeyDelete { driver: driver.id.to_string(), provider, deleted: true, cleared: 1 })
+        }
+        // DSH's file is a flat map, so one provider can be cleared without touching the others.
+        KeySink::CredentialsYaml => {
+            let removed = credentials::remove(dune_home, driver.id, Some(&provider))
+                .map_err(|e| LoginError::new(e.status, e.code, e.message))?;
+            if removed == 0 {
+                return Err(LoginError::not_found(
+                    "unknown_provider",
+                    format!("{} holds no key for `{provider}`", driver.display_name),
+                ));
+            }
+            let rows: Vec<KeyRow> = read_index(dune_home, driver)
+                .into_iter()
+                .filter(|row| row.provider != provider)
+                .collect();
+            write_index(dune_home, driver, &rows)?;
+            Ok(KeyDelete { driver: driver.id.to_string(), provider, deleted: true, cleared: removed })
         }
         KeySink::CliImport => {
             let rows = read_index(dune_home, driver);

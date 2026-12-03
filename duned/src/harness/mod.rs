@@ -49,6 +49,7 @@ pub mod login;
 pub mod mcp_host;
 pub mod owner;
 pub mod prewarm;
+pub mod update;
 pub mod warm;
 
 use crate::cli::HarnessCommand;

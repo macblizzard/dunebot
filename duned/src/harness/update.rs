@@ -1,0 +1,769 @@
+//! The harness version board and the one route that can move a harness forward.
+//!
+//! `GET /v1/harness` answers one row per driver in [`drivers::DRIVERS`]: what is installed, what
+//! version it says it is, what version this image was built with, and whether the two agree. A row
+//! is built from two authorities and says which is which — the **binary** answers
+//! `<driver> --version` (the same args the table's `version_args` names for every entry), and the
+//! **image** supplies its own pin through a `DUNEBOT_HARNESS_<ID>_VERSION` variable the Dockerfile
+//! sets. Nothing here asks GitHub or npm, so an offline host still answers, and no token or
+//! credential is read, echoed or embedded in the JSON.
+//!
+//! `POST /v1/harness/{driver}/update` installs the newest npm release into the **volume**
+//! (`/data/harness`), never into the read-only image tree, and answers with a job rather than a
+//! stream. The reason is the shape of the work: an `npm install` prints a line every few seconds and
+//! can take minutes, an app that is backgrounded or a connection that drops would lose a streamed
+//! answer for good, and a job id survives both — the app polls the same id after a relaunch and gets
+//! the old → new version the installer actually observed. The install is optional by design: the
+//! image runs without a package manager, so an absent `npm` is refused in one sentence instead of
+//! being worked around with a download path the image does not have.
+//!
+//! ## Why the volume is the target
+//!
+//! `/data` is the one writable volume and the one thing that survives a container replacement.
+//! `PATH` puts `/data/harness/bin` ahead of `/usr/local/bin` in `Dockerfile.full`, so a harness
+//! installed here shadows the image's copy for every subsequent turn. The route refuses a prefix
+//! inside `/usr`, `/bin`, `/sbin`, `/lib`, `/opt` or `/etc`: those are image paths, and writing them
+//! would either fail on a read-only layer or vanish on the next `docker run`.
+//!
+//! After a successful install the driver's warm children are closed (`warm::Pool::close_driver`), so
+//! the next turn spawns the binary the route just installed instead of reusing a parked one from the
+//! previous version.
+
+use crate::harness::drivers::{self, Driver};
+use crate::harness::warm;
+use crate::routes::{require_device, AppState};
+use axum::extract::{Path as AxumPath, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::Json;
+use serde::Serialize;
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+/// The volume the daemon owns. An install prefix under it survives the container; anything else is
+/// either the image (read-only) or a directory the next container will not see.
+pub const VOLUME_PREFIX: &str = "/data/harness";
+/// Where an npm global install puts its shims under [`VOLUME_PREFIX`], and the directory the
+/// image's `PATH` names first.
+pub const VOLUME_BIN: &str = "/data/harness/bin";
+
+/// The package manager an update needs. The image ships none on purpose (`Tests/test_rust_first.py`
+/// and `Tests/test_container_assets.py` both pin that a container needs no installer to run), so the
+/// route's job is to say so plainly rather than to pretend an update can happen.
+pub const PACKAGE_MANAGER: &str = "npm";
+
+/// How long `npm install` may take. A cold install of a deep tree on a small box is minutes, not
+/// seconds; a hung one must still end with an error rather than a job that never settles.
+pub const INSTALL_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+
+/// One driver's npm packages. `opencode` and `omp` have no entry: the image bakes their musl
+/// release binaries (opencode's npm package is glibc-linked, and omp's is deliberately unused — see
+/// `Dockerfile.full`), so there is no npm package that would produce a binary this image can run.
+#[derive(Clone, Copy, Debug)]
+pub struct Package {
+    pub driver: &'static str,
+    pub npm: &'static [&'static str],
+}
+
+pub const PACKAGES: &[Package] = &[
+    // DSH's ACP profile is a Node application; npm is how upstream ships it.
+    Package { driver: "dsh", npm: &["@deepseek-ai/dsh"] },
+    // Codex and its adapter are one pinned pair (the adapter's own dependency names the CLI).
+    Package {
+        driver: "codex",
+        npm: &["@openai/codex", "@agentclientprotocol/codex-acp"],
+    },
+];
+
+/// The packages for a driver, when npm is how that driver is installed here.
+pub fn packages(driver: &str) -> Option<&'static [&'static str]> {
+    PACKAGES
+        .iter()
+        .find(|package| package.driver == driver)
+        .map(|package| package.npm)
+}
+
+/// The install prefix this host uses: the volume's harness directory, or a test's own directory.
+///
+/// `DUNEBOT_HARNESS_PREFIX` exists for tests (and an operator who mounts the volume elsewhere); the
+/// default is the path the image's `PATH` and `VOLUME` describe.
+pub fn install_prefix() -> PathBuf {
+    std::env::var_os("DUNEBOT_HARNESS_PREFIX")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+        .unwrap_or_else(|| PathBuf::from(VOLUME_PREFIX))
+}
+
+/// The directory an install puts its shims in. Always `<prefix>/bin`, because that is where npm's
+/// global prefix puts them and where `PATH` looks.
+pub fn install_bin(prefix: &Path) -> PathBuf {
+    prefix.join("bin")
+}
+
+/// Where `npm` is, resolved through the caller's `PATH`. An absolute path is what the install uses:
+/// the child's `PATH` is rewritten for the volume, and resolving the program against the parent's
+/// `PATH` keeps the stub in a test and the real npm on a host from being confused with each other.
+pub fn package_manager_path(path_env: Option<&OsStr>) -> Option<PathBuf> {
+    let path_env = path_env?;
+    std::env::split_paths(path_env)
+        .map(|dir| dir.join(PACKAGE_MANAGER))
+        .find(|candidate| {
+            let Ok(meta) = std::fs::metadata(candidate) else { return false };
+            if !meta.is_file() {
+                return false;
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                meta.permissions().mode() & 0o111 != 0
+            }
+            #[cfg(not(unix))]
+            {
+                true
+            }
+        })
+}
+
+/// Whether `npm` can be started from this `PATH`. An empty answer is the common one inside the image
+/// and is not an error: an update is an optional action.
+pub fn package_manager_installed(path_env: Option<&OsStr>) -> bool {
+    package_manager_path(path_env).is_some()
+}
+
+/// The version the image was built with, from `DUNEBOT_HARNESS_<ID>_VERSION`. `None` on a host that
+/// was not built from `Dockerfile.full`, which is reported as "unknown", never as "up to date".
+pub fn built_version(driver: &Driver) -> Option<String> {
+    let name = format!("DUNEBOT_HARNESS_{}_VERSION", driver.id.to_ascii_uppercase());
+    std::env::var(name)
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
+/// How a running version stands against the image's pin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Relation {
+    /// Both sides named a version and they are the same string.
+    InStep,
+    /// The running binary is older than the image's pin.
+    BehindImage,
+    /// The running binary is newer — an update already happened on the volume.
+    AheadOfImage,
+    /// Both named a version and they cannot be ordered (a pre-release suffix, a vendor prefix).
+    Differs,
+    /// The binary did not answer, so there is nothing to compare.
+    Unknown,
+}
+
+impl Relation {
+    pub fn label(self) -> &'static str {
+        match self {
+            Relation::InStep => "in-step",
+            Relation::BehindImage => "behind-image",
+            Relation::AheadOfImage => "ahead-of-image",
+            Relation::Differs => "differs",
+            Relation::Unknown => "unknown",
+        }
+    }
+
+    /// Whether a newer version could be installed **against the image's pin**. An update that has
+    /// already happened on the volume is not "available" again just because it is newer.
+    pub fn update_available(self) -> bool {
+        matches!(self, Relation::BehindImage | Relation::Differs)
+    }
+}
+
+/// The numeric core of a version, used only to order two strings. `0.2.2-rc.5` and `0.2.2` have the
+/// same core; a string with no leading number at all has no core.
+fn version_core(text: &str) -> Option<Vec<u64>> {
+    let token = text
+        .split_whitespace()
+        .last()
+        .unwrap_or(text)
+        .trim_start_matches('v');
+    let mut parts = Vec::new();
+    for segment in token.split('.') {
+        let digits: String = segment.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if digits.is_empty() {
+            break;
+        }
+        parts.push(digits.parse::<u64>().ok()?);
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(parts)
+    }
+}
+
+/// Order two versions by their numeric cores. Equal cores with different strings are in step for the
+/// purpose of "is the image's version newer"; a pre-release suffix is not a reason to call an install
+/// out of date.
+pub fn relation(installed: Option<&str>, built: Option<&str>) -> Relation {
+    let (Some(installed), Some(built)) = (installed, built) else {
+        return Relation::Unknown;
+    };
+    if installed.trim() == built.trim() {
+        return Relation::InStep;
+    }
+    let (Some(left), Some(right)) = (version_core(installed), version_core(built)) else {
+        return Relation::Differs;
+    };
+    if left == right {
+        return Relation::InStep;
+    }
+    if left < right {
+        Relation::BehindImage
+    } else {
+        Relation::AheadOfImage
+    }
+}
+
+/// One row of `GET /v1/harness`. Deliberately has no field a key could travel in: an installed
+/// version is a number, and a path is a path.
+#[derive(Debug, Clone, Serialize)]
+pub struct Row {
+    pub id: &'static str,
+    pub display_name: &'static str,
+    pub installed: bool,
+    /// What the binary printed for `--version`, verbatim.
+    pub version: Option<String>,
+    /// How the version was asked for. Every entry in the table answers `--version`; the field stays
+    /// so a client never has to assume it.
+    pub version_source: &'static str,
+    /// The pin the image was built with, from `DUNEBOT_HARNESS_<ID>_VERSION`.
+    pub built_version: Option<String>,
+    pub relation: &'static str,
+    /// `null` when the image supplied no pin — "unknown", not "up to date".
+    pub update_available: Option<bool>,
+    /// Whether this host can install a newer version of the driver at all (it is an npm package).
+    pub updatable: bool,
+    pub install_path: Option<String>,
+    pub package: Option<Vec<&'static str>>,
+}
+
+/// Build the board. `path_env` is the caller's `PATH`, so a test can point at a scratch directory.
+pub fn rows(path_env: Option<&OsStr>) -> Vec<Row> {
+    drivers::DRIVERS
+        .iter()
+        .map(|driver| {
+            let installed_path = drivers::locate(driver, path_env);
+            let version = drivers::installed_version(driver, path_env);
+            let built = built_version(driver);
+            let relation = relation(version.as_deref(), built.as_deref());
+            let packages = packages(driver.id);
+            Row {
+                id: driver.id,
+                display_name: driver.display_name,
+                installed: installed_path.is_some(),
+                version,
+                version_source: "--version",
+                update_available: built.as_deref().map(|_| relation.update_available()),
+                built_version: built,
+                relation: relation.label(),
+                updatable: packages.is_some(),
+                install_path: installed_path.map(|path| path.to_string_lossy().to_string()),
+                package: packages.map(|names| names.to_vec()),
+            }
+        })
+        .collect()
+}
+
+/// `GET /v1/harness` — the board. Device-authenticated like every other `/v1` route.
+pub async fn list_route(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    require_device(&st, &headers)?;
+    let path_env = std::env::var_os("PATH");
+    let drivers = rows(path_env.as_deref());
+    Ok(Json(json!({
+        "drivers": drivers,
+        "packageManager": {
+            "program": PACKAGE_MANAGER,
+            "installed": package_manager_installed(path_env.as_deref()),
+        },
+        "installPrefix": install_prefix().to_string_lossy(),
+        "installBin": install_bin(&install_prefix()).to_string_lossy(),
+    })))
+}
+
+// ---------------------------------------------------------------------------------------------
+// The update job
+// ---------------------------------------------------------------------------------------------
+
+/// The states a job moves through. `running` is the only non-terminal one.
+pub const RUNNING: &str = "running";
+pub const DONE: &str = "done";
+pub const FAILED: &str = "failed";
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Job {
+    pub id: String,
+    pub driver: String,
+    pub state: &'static str,
+    /// The version the driver answered before the install started.
+    pub from: Option<String>,
+    /// The version the newly installed binary answers. Absent until `done`.
+    pub to: Option<String>,
+    pub started_at: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub finished_at: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    /// Warm children closed so the next turn starts the new binary.
+    pub warm_closed: usize,
+    pub install_prefix: String,
+}
+
+static JOBS: OnceLock<Mutex<HashMap<String, Job>>> = OnceLock::new();
+
+fn jobs() -> &'static Mutex<HashMap<String, Job>> {
+    JOBS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn now() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_secs_f64())
+        .unwrap_or(0.0)
+}
+
+fn fail(status: StatusCode, code: &str, message: impl Into<String>) -> (StatusCode, Json<Value>) {
+    (
+        status,
+        Json(json!({ "detail": message.into(), "code": code })),
+    )
+}
+
+/// A one-sentence refusal for a driver with no npm package. Named separately so the sentence is
+/// asserted once, in the test, rather than paraphrased in three places.
+pub fn not_updatable(driver: &Driver) -> String {
+    format!(
+        "{} is not installed from npm on this host, so an update has no package to install; a newer \
+         image is how it moves forward",
+        driver.display_name
+    )
+}
+
+/// One sentence for a host with no package manager.
+pub fn no_package_manager(prefix: &Path) -> String {
+    format!(
+        "this host has no `npm`, so {} cannot be installed automatically; rebuild with a newer image \
+         (the image deliberately ships no package manager)",
+        prefix.display()
+    )
+}
+
+/// Refuse a prefix that is not the volume. The check is about writeability as much as policy: an
+/// install into the image tree is lost on the next container, and on a read-only layer it fails
+/// halfway through.
+pub fn check_prefix(prefix: &Path) -> Result<(), String> {
+    if !prefix.is_absolute() {
+        return Err("the harness install prefix must be an absolute path on the data volume".to_string());
+    }
+    for forbidden in ["/usr", "/bin", "/sbin", "/lib", "/opt", "/etc", "/proc", "/sys"] {
+        if prefix == Path::new(forbidden) || prefix.starts_with(forbidden) {
+            return Err(format!(
+                "{} is an image path, not the data volume; an update must land in {} so it survives \
+                 the next container",
+                prefix.display(),
+                VOLUME_PREFIX
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Run a command with a deadline, capturing stdout and stderr. `output()` has no timeout, and an
+/// `npm` that hangs must end the job with an error rather than leave it `running` for ever.
+fn run_with_deadline(
+    mut command: Command,
+    timeout: Duration,
+) -> Result<(bool, String, String), String> {
+    use std::io::Read;
+    use std::sync::mpsc::channel;
+    let mut child = command
+        .spawn()
+        .map_err(|error| format!("{PACKAGE_MANAGER} could not be started: {error}"))?;
+    let (out_tx, out_rx) = channel();
+    let (err_tx, err_rx) = channel();
+    if let Some(mut pipe) = child.stdout.take() {
+        std::thread::spawn(move || {
+            let mut text = String::new();
+            let _ = pipe.read_to_string(&mut text);
+            let _ = out_tx.send(text);
+        });
+    }
+    if let Some(mut pipe) = child.stderr.take() {
+        std::thread::spawn(move || {
+            let mut text = String::new();
+            let _ = pipe.read_to_string(&mut text);
+            let _ = err_tx.send(text);
+        });
+    }
+    let deadline = Instant::now() + timeout;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status),
+            Ok(None) => {}
+            Err(error) => return Err(format!("{PACKAGE_MANAGER} could not be waited on: {error}")),
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            break None;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    let stdout = out_rx.recv_timeout(Duration::from_secs(2)).unwrap_or_default();
+    let stderr = err_rx.recv_timeout(Duration::from_secs(2)).unwrap_or_default();
+    match status {
+        Some(status) => Ok((status.success(), stdout, stderr)),
+        None => Err(format!(
+            "{PACKAGE_MANAGER} did not finish within {} seconds and was stopped",
+            timeout.as_secs()
+        )),
+    }
+}
+
+/// Run `npm install` for one driver into `prefix`, then ask the new binary what it is.
+///
+/// Kept synchronous and free of axum so the test can run it against a stub `npm` and a temp prefix;
+/// the route calls it inside `spawn_blocking`. `progress` receives one line per stage, which the job
+/// state keeps as its message.
+pub fn install(
+    driver: &Driver,
+    prefix: &Path,
+    path_env: Option<&OsStr>,
+    mut progress: impl FnMut(&str),
+) -> Result<String, String> {
+    let package = packages(driver.id).ok_or_else(|| not_updatable(driver))?;
+    check_prefix(prefix)?;
+    if !package_manager_installed(path_env) {
+        return Err(no_package_manager(prefix));
+    }
+    let bin = install_bin(prefix);
+    std::fs::create_dir_all(&bin).map_err(|error| format!("{}: {error}", bin.display()))?;
+    let npm = package_manager_path(path_env).ok_or_else(|| no_package_manager(prefix))?;
+
+    // The child gets the volume's bin first: that is the order the image's `PATH` uses, and an npm
+    // that shells out to node must find the same one the next turn will.
+    let mut child_path = bin.to_string_lossy().to_string();
+    if let Some(inherited) = path_env {
+        child_path.push(':');
+        child_path.push_str(&inherited.to_string_lossy());
+    }
+
+    let names: Vec<String> = package.iter().map(|name| format!("{name}@latest")).collect();
+    progress(&format!("installing {} into {}", names.join(", "), bin.display()));
+
+    let mut command = Command::new(&npm);
+    command
+        .args(["install", "-g", "--prefix"])
+        .arg(prefix)
+        .args(["--no-audit", "--no-fund"])
+        .args(&names)
+        .env("PATH", &child_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let (ok, _stdout, stderr) = run_with_deadline(command, INSTALL_TIMEOUT)?;
+    if !ok {
+        let line = stderr
+            .lines()
+            .rev()
+            .find(|line| !line.trim().is_empty())
+            .unwrap_or("no reason was printed");
+        return Err(format!(
+            "{PACKAGE_MANAGER} refused the install: {}",
+            line.trim()
+        ));
+    }
+
+    // The binary is the authority on whether the install worked, not npm's exit code.
+    let binary = bin.join(driver.program);
+    let version = drivers::version_text(&binary, driver.version_args, drivers::VERSION_TIMEOUT)
+        .ok_or_else(|| {
+            format!(
+                "{} installed but {} did not answer --version",
+                names.join(", "),
+                binary.display()
+            )
+        })?;
+    progress(&format!("installed {version}"));
+    Ok(version)
+}
+
+/// `POST /v1/harness/{driver}/update` — start an install and answer its job.
+pub async fn start_route(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    AxumPath(driver_id): AxumPath<String>,
+) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
+    require_device(&st, &headers)?;
+    let driver = drivers::find(driver_id.trim()).ok_or_else(|| {
+        fail(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "unknown_driver",
+            format!(
+                "that is not a harness this host knows (known: {}).",
+                drivers::ids().join(", ")
+            ),
+        )
+    })?;
+    if packages(driver.id).is_none() {
+        return Err(fail(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "not_updatable",
+            not_updatable(driver),
+        ));
+    }
+    let prefix = install_prefix();
+    check_prefix(&prefix).map_err(|message| fail(StatusCode::CONFLICT, "bad_install_prefix", message))?;
+    let path_env = std::env::var_os("PATH");
+    if !package_manager_installed(path_env.as_deref()) {
+        return Err(fail(
+            StatusCode::CONFLICT,
+            "no_package_manager",
+            no_package_manager(&prefix),
+        ));
+    }
+
+    let from = drivers::installed_version(driver, path_env.as_deref());
+    // One install per driver at a time: two `npm install`s into one prefix interleave their writes
+    // and the loser can leave a half-replaced tree behind.
+    if let Ok(entries) = jobs().lock() {
+        if let Some(running) = entries
+            .values()
+            .find(|job| job.driver == driver.id && job.state == RUNNING)
+        {
+            return Err(fail(
+                StatusCode::CONFLICT,
+                "update_running",
+                format!(
+                    "an update for {} is already running as job {}; wait for it to finish",
+                    driver.display_name, running.id
+                ),
+            ));
+        }
+    }
+    let started_at = now();
+    let id = format!(
+        "{}-{}-{}",
+        driver.id,
+        (started_at * 1000.0) as u64,
+        std::process::id()
+    );
+    let job = Job {
+        id: id.clone(),
+        driver: driver.id.to_string(),
+        state: RUNNING,
+        from: from.clone(),
+        to: None,
+        started_at,
+        finished_at: None,
+        message: Some("starting".to_string()),
+        warm_closed: 0,
+        install_prefix: prefix.to_string_lossy().to_string(),
+    };
+    if let Ok(mut entries) = jobs().lock() {
+        entries.insert(id.clone(), job);
+    }
+
+    // The install runs on a blocking thread and the two follow-up actions are awaited on the runtime:
+    // the warm pool is async, and closing a child is a real `await`. A job id is the answer instead of
+    // a stream because an install can take minutes and a dropped connection must not lose it.
+    let driver_id = driver.id;
+    tokio::spawn(async move {
+        let prefix = prefix.clone();
+        let path_env = path_env.clone();
+        let outcome = tokio::task::spawn_blocking(move || {
+            let driver = drivers::find(driver_id).expect("driver from the table");
+            install(driver, &prefix, path_env.as_deref(), |_line| {})
+        })
+        .await;
+
+        let (state, to, message, closed) = match outcome {
+            Ok(Ok(version)) => {
+                // Only a successful install closes the parked children: until the new binary is on
+                // disk and answering, the old one is the only one that can run a turn.
+                let closed = warm::Pool::shared().close_driver(driver_id).await;
+                (DONE, Some(version), None, closed)
+            }
+            Ok(Err(message)) => (FAILED, None, Some(message), 0),
+            Err(error) => (FAILED, None, Some(format!("the install task failed: {error}")), 0),
+        };
+        if let Ok(mut entries) = jobs().lock() {
+            if let Some(job) = entries.get_mut(&id) {
+                job.state = state;
+                job.to = to;
+                job.message = message;
+                job.warm_closed = closed;
+                job.finished_at = Some(now());
+            }
+        }
+    });
+
+    Ok((StatusCode::ACCEPTED, Json(json!({ "job": job_of(&id) }))))
+}
+
+/// `GET /v1/harness/{driver}/update/{job}` — poll one job.
+pub async fn job_route(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    AxumPath((driver_id, job_id)): AxumPath<(String, String)>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    require_device(&st, &headers)?;
+    let driver = drivers::find(driver_id.trim()).ok_or_else(|| {
+        fail(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "unknown_driver",
+            format!(
+                "that is not a harness this host knows (known: {}).",
+                drivers::ids().join(", ")
+            ),
+        )
+    })?;
+    match job_of(&job_id) {
+        Some(job) if job.driver == driver.id => Ok(Json(json!({ "job": job }))),
+        _ => Err(fail(
+            StatusCode::NOT_FOUND,
+            "unknown_job",
+            format!("there is no update job `{job_id}` for {}", driver.display_name),
+        )),
+    }
+}
+
+fn job_of(id: &str) -> Option<Job> {
+    jobs().lock().ok()?.get(id).cloned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::harness::drivers::find;
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "dune-harness-update-{name}-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn the_board_answers_one_row_per_driver_and_names_its_version_source() {
+        let row_ids: Vec<&str> = rows(None).into_iter().map(|row| row.id).collect();
+        assert_eq!(row_ids, vec!["opencode", "omp", "codex", "dsh"]);
+        for row in rows(None) {
+            assert!(!row.display_name.is_empty());
+            assert_eq!(row.version_source, "--version");
+            assert_eq!(row.updatable, packages(row.id).is_some());
+        }
+        // No secrets: the serialised rows carry no field named like a credential, and nothing from
+        // `credential_vars` leaks in.
+        let text = serde_json::to_string(&rows(None)).unwrap();
+        for forbidden in ["key", "token", "secret", "DEEPSEEK_API_KEY"] {
+            assert!(!text.contains(forbidden), "the board named {forbidden}: {text}");
+        }
+    }
+
+    #[test]
+    fn a_version_exactly_behind_the_image_pin_is_the_only_update_available() {
+        assert_eq!(relation(Some("2.4.3"), Some("2.4.3")), Relation::InStep);
+        assert_eq!(relation(Some("2.4.2"), Some("2.4.3")), Relation::BehindImage);
+        assert_eq!(relation(Some("2.5.0"), Some("2.4.3")), Relation::AheadOfImage);
+        // A pre-release of the pinned core is not "behind".
+        assert_eq!(relation(Some("0.2.2-rc.5"), Some("0.2.2")), Relation::InStep);
+        assert_eq!(relation(Some("nightly"), Some("1.0.0")), Relation::Differs);
+        assert_eq!(relation(None, Some("1.0.0")), Relation::Unknown);
+
+        assert!(Relation::BehindImage.update_available());
+        assert!(Relation::Differs.update_available());
+        assert!(!Relation::InStep.update_available());
+        assert!(!Relation::AheadOfImage.update_available());
+        assert!(!Relation::Unknown.update_available());
+    }
+
+    #[test]
+    fn the_default_install_target_is_the_volume_bin_directory() {
+        // Whatever the environment, the prefix is rooted on the data volume by default; the constant
+        // is what `PATH` in Dockerfile.full puts first.
+        assert_eq!(VOLUME_PREFIX, "/data/harness");
+        assert_eq!(VOLUME_BIN, "/data/harness/bin");
+        assert_eq!(install_bin(Path::new(VOLUME_PREFIX)), PathBuf::from(VOLUME_BIN));
+        // `check_prefix` is the guard that keeps an install off the image layers.
+        assert!(check_prefix(Path::new(VOLUME_PREFIX)).is_ok());
+        assert!(check_prefix(Path::new("/usr/local/harness")).is_err());
+        assert!(check_prefix(Path::new("/opt/harness")).is_err());
+        assert!(check_prefix(Path::new("relative/harness")).is_err());
+    }
+
+    #[test]
+    fn an_absent_package_manager_refuses_in_one_sentence_that_names_npm() {
+        let driver = find("dsh").unwrap();
+        // An empty `PATH` is the image's own answer: no npm, no installer.
+        let empty = std::ffi::OsString::from("");
+        assert!(!package_manager_installed(Some(&empty)));
+        assert!(!package_manager_installed(None));
+        let error = install(driver, Path::new(VOLUME_PREFIX), Some(&empty), |_| {})
+            .expect_err("no npm is not an install");
+        assert!(error.contains("no `npm`"), "{error}");
+        assert!(error.to_lowercase().contains("newer image"), "{error}");
+        assert_eq!(error.lines().count(), 1, "a refusal is one sentence: {error}");
+    }
+
+    #[test]
+    fn an_install_lands_in_the_volume_bin_and_closes_nothing_by_itself() {
+        // A stub npm that writes a `dsh` shim into `<prefix>/bin` and answers `--version`.
+        let dir = scratch("install");
+        let prefix = dir.join("data/harness");
+        let bin = install_bin(&prefix);
+        std::fs::create_dir_all(&bin).unwrap();
+        let npm = dir.join("bin");
+        std::fs::create_dir_all(&npm).unwrap();
+        let stub = npm.join("npm");
+        std::fs::write(
+            &stub,
+            format!(
+                "#!/bin/sh\n\
+                 while [ $# -gt 0 ]; do\n\
+                   if [ \"$1\" = \"--prefix\" ]; then shift; p=\"$1\"; fi\n\
+                   shift\n\
+                 done\n\
+                 mkdir -p \"$p/bin\"\n\
+                 printf '#!/bin/sh\\necho 0.2.3\\n' > \"$p/bin/dsh\"\n\
+                 chmod 755 \"$p/bin/dsh\"\n\
+                 echo 'added 1 package'\n"
+            ),
+        )
+        .unwrap();
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let path_env = std::ffi::OsString::from(npm.to_string_lossy().to_string());
+
+        let version = install(find("dsh").unwrap(), &prefix, Some(&path_env), |_| {})
+            .expect("the stub should install");
+        assert_eq!(version, "0.2.3");
+        assert!(bin.join("dsh").is_file(), "the binary landed beside the prefix's bin");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_driver_with_no_npm_package_says_so_instead_of_guessing() {
+        let driver = find("opencode").unwrap();
+        assert!(packages("opencode").is_none());
+        let error = install(driver, Path::new(VOLUME_PREFIX), None, |_| {}).unwrap_err();
+        assert!(error.contains("OpenCode"), "{error}");
+        assert!(error.contains("newer image"), "{error}");
+    }
+}

@@ -124,6 +124,11 @@ esac
     );
     write_shim(
         dir,
+        "dsh",
+        "#!/bin/sh\ncase \"$1\" in\n  --version) echo \"0.2.2-rc.5\" ;;\n  --profile) sleep 25 ;;\nesac\n",
+    );
+    write_shim(
+        dir,
         "opencode",
         "#!/bin/sh\ncase \"$1\" in\n  --version) echo \"2.4.3\" ;;\n  models) printf '%s\\n' 'opencode-go/deepseek-v4.1-flash' ;;\n  acp) sleep 25 ;;\nesac\n",
     );
@@ -233,7 +238,7 @@ fn mode_of(path: &Path) -> u32 {
 }
 
 #[test]
-fn the_panel_answers_three_harnesses_in_order_with_a_login_each() {
+fn the_panel_answers_four_harnesses_in_order_with_a_login_each() {
     let shim_dir = scratch("panel-shim");
     shims(&shim_dir, true);
     let server = serve("panel", &shim_dir);
@@ -242,9 +247,9 @@ fn the_panel_answers_three_harnesses_in_order_with_a_login_each() {
     assert_eq!(status, 200, "{text}");
     let body = json_of(&text);
     let drivers = body["drivers"].as_array().expect("drivers array");
-    assert_eq!(body["count"], json!(3));
+    assert_eq!(body["count"], json!(4));
     let ids: Vec<&str> = drivers.iter().filter_map(|d| d["id"].as_str()).collect();
-    assert_eq!(ids, vec!["opencode", "omp", "codex"], "{text}");
+    assert_eq!(ids, vec!["opencode", "omp", "codex", "dsh"], "{text}");
 
     for driver in drivers {
         let id = driver["id"].as_str().expect("id");
@@ -279,6 +284,8 @@ fn the_panel_answers_three_harnesses_in_order_with_a_login_each() {
     assert_eq!(drivers[2]["transport"], json!("acp-adapter"));
     assert_eq!(drivers[2]["version"], json!("0.172.0"));
     assert_eq!(drivers[2]["login"]["setup"]["kind"], json!("chatgpt"));
+    assert_eq!(drivers[3]["transport"], json!("acp"));
+    assert_eq!(drivers[3]["login"]["setup"]["kind"], json!("provider-picker"));
     assert_eq!(drivers[0]["login"]["state"], json!("none"));
 }
 

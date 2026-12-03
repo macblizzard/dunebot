@@ -1,12 +1,13 @@
-"""The image bakes three harnesses, and each one has to stay current.
+"""The image bakes four harnesses, and each one has to stay current.
 
-OpenCode, OhMyPi (`omp`) and Codex are pinned in `deploy/docker/Dockerfile.full` (version + checksum),
-which is right — an unpinned agent is an agent that changes under the owner. What is not right is a
-pin nobody looks at: the harnesses ship weekly, and a bot that cannot reach a model its agent has
-learned to speak to is a bug the owner feels first.
+OpenCode, OhMyPi (`omp`), Codex and DeepSeek Harness (`dsh`) are pinned in
+`deploy/docker/Dockerfile.full` (version + checksum, or the npm integrity hash a version pin
+resolves to), which is right — an unpinned agent is an agent that changes under the owner. What is
+not right is a pin nobody looks at: the harnesses ship weekly, and a bot that cannot reach a model
+its agent has learned to speak to is a bug the owner feels first.
 
 `Tools/release/check_harness_pins.py` asks upstream and prints the drift. This guard keeps the script
-able to see all three pins, so a rename in the Dockerfile fails here instead of silently reporting an
+able to see every pin, so a rename in the Dockerfile fails here instead of silently reporting an
 empty list.
 """
 
@@ -24,9 +25,10 @@ import check_harness_pins  # noqa: E402  (needs the path above)
 
 
 class EveryBakedHarnessHasACheckedPin(unittest.TestCase):
-    def test_the_three_harnesses_are_pinned(self) -> None:
+    def test_the_four_harnesses_are_pinned(self) -> None:
         pins = check_harness_pins.pinned()
-        for arg in ("OPENCODE_VERSION", "OMP_VERSION", "CODEX_VERSION"):
+        for arg in ("OPENCODE_VERSION", "OMP_VERSION", "CODEX_VERSION",
+                    "CODEX_ACP_VERSION", "DSH_VERSION"):
             self.assertIn(arg, pins, f"{arg} is no longer an ARG in Dockerfile.full")
 
     def test_every_pin_is_a_version_and_not_a_placeholder(self) -> None:

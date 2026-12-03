@@ -212,12 +212,13 @@ class SteerIsHonestAboutWhatAcpCanDo(unittest.TestCase):
         # `opencode` has never been observed queueing a second prompt, and neither has Codex's
         # adapter, so both say `false` and the route answers 501 rather than dropping a correction.
         # `omp` says `true` because its ACP `initialize` advertises `_meta.steering.supported` —
-        # evidence, not optimism. The table test's sample entry stays `false`, which is what a new
-        # entry should start as: two drivers, plus that sample entry.
+        # evidence, not optimism. `dsh`'s `acp` profile permits one in-flight prompt per session, so a
+        # second is refused rather than queued and it says `false` too. The table test's sample entry
+        # stays `false`, which is what a new entry should start as: three drivers, plus that sample.
         self.assertEqual(
             DRIVERS.count("session_steer: false"),
-            3,
-            "opencode, codex (both unobserved) and the table test's sample entry",
+            4,
+            "opencode, codex, dsh (all unobserved/refusing) and the table test's sample entry",
         )
         omp = DRIVERS[DRIVERS.index("pub const OMP: Driver = Driver {"):]
         omp = omp[: omp.index("\n};")]

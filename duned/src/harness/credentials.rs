@@ -250,6 +250,8 @@ pub fn driver_dir(dune_home: &Path, driver_id: &str) -> PathBuf {
 pub fn credentials_path(dune_home: &Path, driver_id: &str) -> PathBuf {
     let name = match drivers::find(driver_id).map(|d| d.key_sink) {
         Some(drivers::KeySink::CliImport) => "agent.db",
+        // DSH reads a flat YAML mapping, named the way its own Settings card writes it.
+        Some(drivers::KeySink::CredentialsYaml) => ".credentials.yaml",
         _ => AUTH_FILE,
     };
     driver_dir(dune_home, driver_id).join(name)
@@ -301,7 +303,9 @@ fn writable_driver(id: &str) -> Result<&'static Driver, CredentialError> {
         };
         return Err(CredentialError::unprocessable("no_credential_file", message));
     }
-    if driver.key_sink != drivers::KeySink::AuthJson {
+    if driver.key_sink != drivers::KeySink::AuthJson
+        && driver.key_sink != drivers::KeySink::CredentialsYaml
+    {
         return Err(CredentialError::unprocessable(
             "use_provider_route",
             format!(
@@ -436,6 +440,51 @@ pub fn read(dune_home: &Path, driver_id: &str) -> Result<Vec<Entry>, CredentialE
             ))
         }
     };
+    // A YAML credential file is keyed by environment variable name, so it is read into provider
+    // rows through the table's own mapping rather than by pretending a variable is a provider.
+    if let Some(driver) = drivers::find(driver_id) {
+        if driver.key_sink == drivers::KeySink::CredentialsYaml {
+            let pairs = parse_yaml_pairs(&text).ok_or_else(|| {
+                CredentialError::new(
+                    409,
+                    "credentials_unparsable",
+                    format!(
+                        "{} is not the flat `VARIABLE: value` document {} writes; it is left \
+                         untouched, so a login in it is still there",
+                        path.display(),
+                        driver.display_name
+                    ),
+                )
+            })?;
+            let meta = read_meta(dune_home, driver_id);
+            let mut entries: Vec<Entry> = driver
+                .credential_vars
+                .iter()
+                .filter_map(|(provider, name)| {
+                    let secret = pairs
+                        .iter()
+                        .find(|(var, _)| var.as_str() == *name)
+                        .map(|(_, value)| value.as_str())?;
+                    let (label, updated_at) = match meta.get(*provider) {
+                        Some(meta) => (
+                            meta.get("label").and_then(Value::as_str).map(str::to_string),
+                            meta.get("updated_at").and_then(Value::as_f64),
+                        ),
+                        None => (None, None),
+                    };
+                    Some(Entry {
+                        provider: (*provider).to_string(),
+                        label,
+                        mask: mask(secret),
+                        kind: "api".to_string(),
+                        updated_at,
+                    })
+                })
+                .collect();
+            entries.sort_by(|a, b| a.provider.cmp(&b.provider));
+            return Ok(entries);
+        }
+    }
     let object: Map<String, Value> = match serde_json::from_str::<Value>(&text) {
         Ok(Value::Object(object)) => object,
         _ => {
@@ -491,12 +540,15 @@ fn read_meta(dune_home: &Path, driver_id: &str) -> Map<String, Value> {
         .unwrap_or_default()
 }
 
-/// Every driver the table knows, with what is stored for it. Storage only — no subprocess: this is
-/// what a settings page draws on every open, and spawning three CLIs for a list would be a hang.
+/// Every driver the table knows, with what is stored for it. Storage only — no subprocess: a settings
+/// page draws this on every open, and spawning a CLI per driver for a list would be a hang.
 pub fn list(dune_home: &Path, path_env: Option<&std::ffi::OsStr>) -> Result<Vec<DriverView>, CredentialError> {
     let mut out = Vec::new();
     for driver in drivers::DRIVERS {
-        let supported = driver.key_sink == drivers::KeySink::AuthJson;
+        let supported = matches!(
+            driver.key_sink,
+            drivers::KeySink::AuthJson | drivers::KeySink::CredentialsYaml
+        );
         let providers = if supported { read(dune_home, driver.id)? } else { Vec::new() };
         let home = driver_dir(dune_home, driver.id);
         let auth = auth_facts(driver, &home);
@@ -574,6 +626,27 @@ pub fn auth_facts(driver: &Driver, home: &Path) -> AuthFacts {
     }
     if let Some(relative) = driver.auth_file {
         let path = home.join(relative);
+        if driver.key_sink == drivers::KeySink::CredentialsYaml {
+            return AuthFacts {
+                kind: "credentials-yaml".to_string(),
+                // No login command: DSH's key is entered in its own Settings → Models card, or
+                // written here. `dsh auth login` is not a command this CLI has.
+                login: None,
+                files: vec![PathFact {
+                    label: "credentials".to_string(),
+                    path: path.to_string_lossy().to_string(),
+                    present: path.is_file(),
+                }],
+                env: driver
+                    .credential_vars
+                    .iter()
+                    .map(|(_, name)| EnvFact {
+                        name: (*name).to_string(),
+                        present: std::env::var_os(name).is_some_and(|value| !value.is_empty()),
+                    })
+                    .collect(),
+            };
+        }
         return AuthFacts {
             kind: "json-file".to_string(),
             login: Some(format!("{} auth login", driver.program)),
@@ -597,6 +670,29 @@ pub fn auth_facts(driver: &Driver, home: &Path) -> AuthFacts {
 /// iOS sheet cannot disagree — and so a test can assert the words rather than three renderers.
 pub fn auth_lines(driver: &Driver, facts: &AuthFacts) -> Vec<String> {
     let mut lines = Vec::new();
+    if facts.kind == "credentials-yaml" {
+        if let Some(file) = facts.files.first() {
+            lines.push(format!(
+                "{} reads its provider credential from {} ({}), a flat `VARIABLE: value` file.",
+                driver.display_name,
+                file.path,
+                if file.present { "present" } else { "not written yet" }
+            ));
+        }
+        let variables = driver
+            .credential_vars
+            .iter()
+            .map(|(_, name)| *name)
+            .collect::<Vec<_>>()
+            .join(", ");
+        if !variables.is_empty() {
+            lines.push(format!(
+                "Add the key here, or export {variables} for the daemon — an exported variable wins \
+                 over the stored one."
+            ));
+        }
+        return lines;
+    }
     if facts.kind == "json-file" {
         if let Some(file) = facts.files.first() {
             lines.push(format!(
@@ -687,6 +783,9 @@ pub fn set(
     let label = check_label(label)?;
 
     let path = credentials_path(dune_home, driver.id);
+    if driver.key_sink == drivers::KeySink::CredentialsYaml {
+        return set_yaml(dune_home, driver, provider, key, label, replace);
+    }
     let mut object: Map<String, Value> = match std::fs::read_to_string(&path) {
         Ok(text) => match serde_json::from_str::<Value>(&text) {
             Ok(Value::Object(object)) => object,
@@ -759,6 +858,148 @@ pub fn set(
     })
 }
 
+/// The environment variable a picker row's key belongs in, for a YAML-sink driver. `None` means the
+/// row has no variable in the table, which [`drivers::validate`] already refuses at compile-adjacent
+/// cost — this function is the runtime half of that rule.
+pub fn provider_var(driver: &Driver, provider: &str) -> Option<&'static str> {
+    driver
+        .credential_vars
+        .iter()
+        .find(|(id, _)| *id == provider)
+        .map(|(_, name)| *name)
+}
+
+/// Parse the flat `VARIABLE: value` document DSH reads. A nested or malformed YAML file is `None`,
+/// which the caller turns into a refusal — the same rule as an unparsable `auth.json`: never rewrite
+/// a file that may hold the only login.
+fn parse_yaml_pairs(text: &str) -> Option<Vec<(String, String)>> {
+    let mut pairs = Vec::new();
+    for raw in text.lines() {
+        let line = raw.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let (name, value) = line.split_once(':')?;
+        let name = name.trim();
+        if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            return None;
+        }
+        let value = value.trim();
+        let value = if value.len() >= 2
+            && ((value.starts_with('"') && value.ends_with('"'))
+                || (value.starts_with('\'') && value.ends_with('\'')))
+        {
+            let inner = &value[1..value.len() - 1];
+            if value.starts_with('"') {
+                inner.replace("\\\"", "\"").replace("\\\\", "\\")
+            } else {
+                inner.replace("''", "'")
+            }
+        } else {
+            value.to_string()
+        };
+        pairs.push((name.to_string(), value));
+    }
+    Some(pairs)
+}
+
+/// One YAML line for a `VARIABLE: secret` pair. The value is always double-quoted and its quotes and
+/// backslashes escaped, so a key that contains `#`, `:` or a quote is still one scalar rather than a
+/// second document.
+fn yaml_line(name: &str, value: &str) -> String {
+    let escaped = value.replace('\\', "\\\\").replace('"', "\\\"");
+    format!("{name}: \"{escaped}\"")
+}
+
+fn set_yaml(
+    dune_home: &Path,
+    driver: &'static Driver,
+    provider: &str,
+    key: &str,
+    label: Option<String>,
+    replace: bool,
+) -> Result<Entry, CredentialError> {
+    let Some(variable) = provider_var(driver, provider) else {
+        return Err(CredentialError::unprocessable(
+            "no_credential_variable",
+            format!(
+                "{} has no environment variable for provider `{provider}`; its credential file is \
+                 keyed by variable name, and a key under a name the CLI never reads is a key that \
+                 does nothing",
+                driver.display_name
+            ),
+        ));
+    };
+    let path = credentials_path(dune_home, driver.id);
+    let mut pairs: Vec<(String, String)> = match std::fs::read_to_string(&path) {
+        Ok(text) => parse_yaml_pairs(&text).ok_or_else(|| {
+            CredentialError::new(
+                409,
+                "credentials_unparsable",
+                format!(
+                    "{} is not a flat `VARIABLE: value` document; it is left untouched rather than \
+                     overwritten",
+                    path.display()
+                ),
+            )
+        })?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => {
+            return Err(CredentialError::new(
+                500,
+                "unreadable_credentials",
+                format!("{}: {e}", path.display()),
+            ))
+        }
+    };
+
+    if pairs.iter().any(|(name, _)| name.as_str() == variable) && !replace {
+        return Err(CredentialError::new(
+            409,
+            "credential_exists",
+            format!(
+                "`{}` already holds a credential for `{provider}`; send `replace: true` to overwrite \
+                 it (the other variables in the file are kept either way)",
+                driver.id
+            ),
+        ));
+    }
+
+    match pairs.iter_mut().find(|(name, _)| name.as_str() == variable) {
+        Some(existing) => existing.1 = key.to_string(),
+        None => pairs.push((variable.to_string(), key.to_string())),
+    }
+    let text = pairs
+        .iter()
+        .map(|(name, value)| yaml_line(name, value))
+        .collect::<Vec<_>>()
+        .join("\n");
+    write_private(&path, &text).map_err(|e| {
+        CredentialError::new(500, "write_failed", format!("{}: {e}", path.display()))
+    })?;
+
+    let mut meta = read_meta(dune_home, driver.id);
+    let mut row = Map::new();
+    if let Some(label) = &label {
+        row.insert("label".to_string(), Value::String(label.clone()));
+    }
+    row.insert("updated_at".to_string(), json!(now()));
+    meta.insert(provider.to_string(), Value::Object(row));
+    if let Ok(text) = serde_json::to_string_pretty(&json!({"providers": Value::Object(meta)})) {
+        let _ = write_private(&meta_path(dune_home, driver.id), &text);
+    }
+
+    let _ = link_all(dune_home, driver);
+
+    Ok(Entry {
+        provider: provider.to_string(),
+        label,
+        mask: mask(key),
+        kind: "api".to_string(),
+        updated_at: Some(now()),
+    })
+}
+
 /// Remove one provider's credential, or every provider the driver holds when `provider` is `None`.
 ///
 /// Returns the number of entries that went. A missing file or a provider that was never there is
@@ -780,6 +1021,59 @@ pub fn remove(dune_home: &Path, driver_id: &str, provider: Option<&str>) -> Resu
         Some(provider) => {
             let provider = provider.trim();
             check_provider(provider)?;
+            if driver.key_sink == drivers::KeySink::CredentialsYaml {
+                let Some(variable) = provider_var(driver, provider) else {
+                    return Ok(0);
+                };
+                let path = credentials_path(dune_home, driver.id);
+                let text = match std::fs::read_to_string(&path) {
+                    Ok(text) => text,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+                    Err(e) => {
+                        return Err(CredentialError::new(
+                            500,
+                            "unreadable_credentials",
+                            format!("{}: {e}", path.display()),
+                        ))
+                    }
+                };
+                let mut pairs = parse_yaml_pairs(&text).ok_or_else(|| {
+                    CredentialError::new(
+                        409,
+                        "credentials_unparsable",
+                        format!(
+                            "{} is not a flat `VARIABLE: value` document; it is left untouched",
+                            path.display()
+                        ),
+                    )
+                })?;
+                let before = pairs.len();
+                pairs.retain(|(name, _)| name.as_str() != variable);
+                if pairs.len() == before {
+                    return Ok(0);
+                }
+                if pairs.is_empty() {
+                    let _ = std::fs::remove_file(&path);
+                } else {
+                    let text = pairs
+                        .iter()
+                        .map(|(name, value)| yaml_line(name, value))
+                        .collect::<Vec<_>>()
+                        .join("\n");
+                    write_private(&path, &text).map_err(|e| {
+                        CredentialError::new(500, "write_failed", format!("{}: {e}", path.display()))
+                    })?;
+                }
+                let mut meta = read_meta(dune_home, driver.id);
+                if meta.remove(provider).is_some() {
+                    if let Ok(text) =
+                        serde_json::to_string_pretty(&json!({"providers": Value::Object(meta)}))
+                    {
+                        let _ = write_private(&meta_path(dune_home, driver.id), &text);
+                    }
+                }
+                return Ok(1);
+            }
             let text = match std::fs::read_to_string(&path) {
                 Ok(text) => text,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
@@ -1149,6 +1443,49 @@ mod tests {
             .filter(|name| name.ends_with(".tmp"))
             .collect();
         assert!(leftovers.is_empty(), "temp files left: {leftovers:?}");
+        std::fs::remove_dir_all(&home).ok();
+    }
+
+    #[test]
+    fn dsh_writes_its_flat_variable_yaml_and_links_it_into_a_bot() {
+        let home = scratch("dsh-yaml");
+        let entry = set(&home, "dsh", "deepseek", "sk-deep...abcd", None, false).expect("set");
+        assert_eq!(entry.provider, "deepseek");
+        assert_eq!(entry.mask, "••••abcd");
+
+        // The file is DSH's own shape: a flat `VARIABLE: "value"` map, not a provider-keyed JSON
+        // document, and it is owner-only.
+        let path = credentials_path(&home, "dsh");
+        assert_eq!(path, home.join("harness/dsh/.credentials.yaml"));
+        let text = std::fs::read_to_string(&path).expect("file");
+        assert_eq!(text.trim(), "DEEPSEEK_API_KEY: \"sk-deep...abcd\"");
+        assert_eq!(mode_of(&path), 0o600, "the credential file is owner-only");
+
+        // A silent overwrite is refused, exactly as for the other sinks.
+        assert!(set(&home, "dsh", "deepseek", "sk-deep...zzzz", None, false).is_err());
+        set(&home, "dsh", "deepseek", "sk-deep...zzzz", None, true).expect("replace");
+        let entries = read(&home, "dsh").expect("read");
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].mask, "••••zzzz");
+
+        // A quote in the key stays inside one YAML scalar rather than splitting the line.
+        set(&home, "dsh", "deepseek", "sk-\"quoted\"", None, true).expect("quoted key");
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("\\\""), "the quote is escaped: {text}");
+        assert_eq!(text.lines().count(), 1);
+
+        // One host-level file, linked into a bot's `$DSH_HOME` — the same rule as the other drivers.
+        let bot = scratch("dsh-bot").join("harness");
+        std::fs::create_dir_all(&bot).unwrap();
+        let driver = drivers::find("dsh").expect("dsh entry");
+        assert!(link(&home, &bot, driver).expect("link"));
+        assert_eq!(
+            std::fs::read_link(bot.join(".dsh/.credentials.yaml")).unwrap(),
+            path
+        );
+
+        assert_eq!(remove(&home, "dsh", Some("deepseek")).unwrap(), 1);
+        assert!(!path.exists(), "an empty credential file is not a login");
         std::fs::remove_dir_all(&home).ok();
     }
 

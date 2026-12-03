@@ -200,16 +200,17 @@ name, program, ACP transport (`acp` for a CLI that speaks ACP itself, `acp-adapt
 through an adapter), args, env, default model, capability flags, home strategy, model-config
 location, config directory, the folder its per-bot skills live in, how its login works, and notes.
 
-**Three harnesses, in this order**: OpenCode, `omp`, Codex.
+**Four harnesses, in this order**: OpenCode, `omp`, Codex, DeepSeek Harness (`dsh`).
 
 | id | transport | a bot's own | config dir | skills | login | model |
 |---|---|---|---|---|---|---|
 | `opencode` | `opencode acp` | isolated (`HOME` + `XDG_*` → bot) | `.config/opencode` | `.claude/skills` | provider picker + key | `.config/opencode/opencode.json` → `model` |
 | `omp` | `omp acp` | isolated (`HOME` + `XDG_*`, `PI_CODING_AGENT_DIR` → bot) | `.omp` | `.omp/agent/skills` | provider picker + key (`omp auth import`) | `--model <provider/model>` on the argv |
 | `codex` | `codex-acp` (adapter) | isolated (`HOME` + `CODEX_HOME` → bot) | `.codex` | `.agents/skills` | ChatGPT login (`codex login`) or an API key | none (the model comes from Codex's catalogue) |
+| `dsh` | `dsh --profile acp` | isolated (`HOME` + `DSH_HOME` → bot) | `.dsh` | `.dsh/skills` | provider picker + key (`.credentials.yaml`) | none (chosen in the profile's own configuration) |
 
-`omp` also takes the binary from `OMP_BIN` when it is set. Every driver names one host-level login
-that every bot's home links to — see *Where each CLI keeps its own state* below.
+`omp` also takes the binary from `OMP_BIN` when it is set, and `dsh` from `DSH_BIN`. Every driver names
+one host-level login that every bot's home links to — see *Where each CLI keeps its own state* below.
 
 **Install state is the binary's own answer.** `drivers::install_state` locates the program (`bin_env`,
 else `PATH`) and runs `<program> --version` with a five-second deadline; a path that cannot say what
@@ -234,6 +235,13 @@ be an array of content blocks, or the turn fails with `Invalid params (-32602)`.
 | `opencode` | `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME` | `.config/opencode/`, `.local/share/opencode/` | `harness/opencode/auth.json` → `bots/BOT/harness/.local/share/opencode/auth.json` |
 | `omp` | `XDG_*`, `PI_CODING_AGENT_DIR` | `.omp/agent/` | `harness/omp/agent.db` → `bots/BOT/harness/.omp/agent/agent.db` |
 | `codex` | `CODEX_HOME` | `.codex/config.toml`, sessions | `harness/codex/auth.json` → `bots/BOT/harness/.codex/auth.json` |
+| `dsh` | `DSH_HOME` | `.dsh/profiles/`, `.dsh/skills/`, `.dsh/.credentials.yaml` | `harness/dsh/.credentials.yaml` → `bots/BOT/harness/.dsh/.credentials.yaml` |
+
+`DSH_HOME` is the whole of DSH's per-bot state — profiles, sessions, skills and the credential file —
+so pointing it at the bot's harness directory is the isolation, exactly as `CODEX_HOME` is for Codex.
+Its `.credentials.yaml` is a flat `VARIABLE: secret` map (`DEEPSEEK_API_KEY: …`), not a provider-keyed
+JSON document; an environment variable of the same name wins over the stored value. The host writes
+one copy and links every bot at it, so one key serves the host.
 
 `CODEX_HOME` is the driver directory itself on the host, which is what puts `auth.json` at
 `harness/codex/auth.json`; inside a bot it is the bot's `~/.codex`. Codex's login is written with
@@ -254,6 +262,24 @@ observed. A capability nobody has seen on a given CLI is `false`, because claimi
 seen is how a gateway sends `systemPrompt` to an agent that never advertised it and gets a validation
 error instead of a turn. `probe` prints what the agent *actually* negotiates next to the table's claim
 (`tableClaims` in `--json`), so the table is corrected from evidence rather than from memory.
+
+**Seeing and moving a harness version from the apps.** `GET /v1/harness` (device-authenticated)
+answers one row per driver: `id`, `display_name`, `installed`, `version` (what the binary printed for
+`--version`, with `version_source` naming that), `built_version` (the `DUNEBOT_HARNESS_<ID>_VERSION`
+the image publishes), `relation` (`in-step`, `behind-image`, `ahead-of-image`, `differs`, `unknown`)
+and `update_available`. It never asks GitHub or npm, so an offline host still answers, and it reads no
+credential — there is no field in a row a key could travel in.
+
+`POST /v1/harness/{driver}/update` installs the newest npm release into `/data/harness` on the
+volume, which `PATH` puts ahead of `/usr/local/bin`, so the update survives the next container. It
+answers `202` with a job (`GET /v1/harness/{driver}/update/{job}` polls it) rather than streaming:
+an `npm install` can take minutes, and a job id survives a dropped connection or an app relaunch.
+When it succeeds the old → new version is in the job and the driver's warm children are closed, so
+the next turn spawns the binary that was just installed. Two refusals are sentences, not errors in a
+log: a driver with no npm package (`opencode`, `omp` — both are baked as musl release binaries) says
+so, and a host with no `npm` says that instead. The image deliberately ships no package manager, so
+the second is the normal answer inside a container; an update is an optional action, never a
+requirement for the image to run.
 
 **Adding a harness is one struct entry and no other code change.** There is no `match` on driver id
 anywhere in the gateway; `find()` scans the slice and every consumer reads the same fields. The test

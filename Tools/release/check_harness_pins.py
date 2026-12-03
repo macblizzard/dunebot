@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Which harness the image bakes, and which harness upstream is actually shipping.
 
-Dunebot's container carries three coding agents inside it — OpenCode, OhMyPi (`omp`) and Codex —
-pinned by `ARG *_VERSION` in `deploy/docker/Dockerfile.full`, each with a checksum beside it. A pin
-without a check is a pin that quietly becomes a year old: the harnesses move fast, and a bot that
-cannot use a model its agent supports is the owner's problem, not upstream's.
+Dunebot's container carries four coding agents inside it — OpenCode, OhMyPi (`omp`), Codex and
+DeepSeek Harness (`dsh`) — pinned by `ARG *_VERSION` in `deploy/docker/Dockerfile.full`, each with a
+checksum beside it where the pin is a release download. A pin without a check is a pin that quietly
+becomes a year old: the harnesses move fast, and a bot that cannot use a model its agent supports is
+the owner's problem, not upstream's.
 
 This asks upstream what the current versions are and prints the drift. It changes nothing.
 
@@ -12,7 +13,8 @@ This asks upstream what the current versions are and prints the drift. It change
     python3 Tools/release/check_harness_pins.py --json   # for a cron to diff
 
 Upstream sources: the same two GitHub repos the Dockerfile downloads from, plus the npm registry for
-`@openai/codex` (the Codex package is what the image installs, so npm is where its truth lives).
+the three npm packages (`@openai/codex`, its `codex-acp` adapter and `@deepseek-ai/dsh`) — those are
+what the image installs, so npm is where their truth lives.
 """
 
 from __future__ import annotations
@@ -33,6 +35,8 @@ SOURCES = {
     "OPENCODE_VERSION": ("github", "anomalyco/opencode"),
     "OMP_VERSION": ("github", "can1357/oh-my-pi"),
     "CODEX_VERSION": ("npm", "@openai/codex"),
+    "CODEX_ACP_VERSION": ("npm", "@agentclientprotocol/codex-acp"),
+    "DSH_VERSION": ("npm", "@deepseek-ai/dsh"),
 }
 
 
@@ -107,14 +111,14 @@ def main() -> int:
 
     for row in rows:
         if row.get("error"):
-            print(f"{row['harness']:18} pinned {row['pinned']:>10}  upstream unreadable: {row['error']}")
+            print(f"{row['harness']:20} pinned {row['pinned']:>10}  upstream unreadable: {row['error']}")
         elif row["same"]:
-            print(f"{row['harness']:18} pinned {row['pinned']:>10}  upstream {row['upstream']:>10}  in step")
+            print(f"{row['harness']:20} pinned {row['pinned']:>10}  upstream {row['upstream']:>10}  in step")
         elif row["ahead"]:
-            print(f"{row['harness']:18} pinned {row['pinned']:>10}  upstream {row['upstream']:>10}  "
+            print(f"{row['harness']:20} pinned {row['pinned']:>10}  upstream {row['upstream']:>10}  "
                   "pinned is NEWER than the published release — check the source repo")
         else:
-            print(f"{row['harness']:18} pinned {row['pinned']:>10}  upstream {row['upstream']:>10}  DRIFT")
+            print(f"{row['harness']:20} pinned {row['pinned']:>10}  upstream {row['upstream']:>10}  DRIFT")
     if drift:
         print("\nUpdate the pin (and the checksum beside it) in deploy/docker/Dockerfile.full, then "
               "rebuild the full image and re-run `duned harness probe` for that driver.")

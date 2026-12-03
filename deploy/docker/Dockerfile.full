@@ -24,9 +24,13 @@
 #   cannot be loaded on Alpine/musl even with gcompat").
 # * **`codex` and `codex-acp`, pinned.** Codex has no ACP of its own; `codex-acp` is the adapter that
 #   starts the Codex App Server and speaks ACP over stdio, and both are published as npm packages.
-#   Node is installed here **only** for those two, as a copied-in binary plus the two global
+#   Node is installed here **only** for the npm harnesses, as a copied-in binary plus the global
 #   packages — no npm, no package manager at runtime. The adapter is pinned to the version whose
 #   `@openai/codex` dependency matches the Codex PIN below, so the pair is upgraded together.
+# * **`dsh` (DeepSeek Harness), pinned.** `dsh --profile acp` is a Node application published as
+#   `@deepseek-ai/dsh`; it is installed in the same kind of stage as Codex and copied in whole. The
+#   Node base is 24 because DSH's package declares `node >= 24.9.0`; the Codex stage uses the same
+#   base so the runtime carries **one** Node, not two.
 # * **`bash`, `git`, `ca-certificates`.** A coding harness without a shell or a VCS cannot do the work
 #   it is spawned for; these are the smallest set that makes the bash tool and repo access real.
 # * **`tini` as PID 1.** With a harness child in the picture, reaping and signal forwarding are worth
@@ -34,8 +38,15 @@
 # * The runtime base is `alpine` — it must match the musl harness binary and it provides the shell the
 #   slim image deliberately does not have. Measured sizes are in `deploy/docker/README.md`.
 #
-# Still absent, on purpose: Python, pip, a compiler, and npm itself. Node exists as a runtime for the
-# two Codex packages and for nothing else; `Dockerfile` (the slim image) still has no Node at all.
+# **An update target that outlives the container.** `/data/harness/bin` is on the volume and comes
+# first on `PATH`, so a harness installed there by `POST /v1/harness/{driver}/update` shadows the
+# image's copy for every later turn. That route needs `npm`, which this image deliberately does not
+# have: an update is an optional action that a host with a package manager can take, never a
+# requirement for the container to run.
+#
+# Still absent, on purpose: Python's build tools, a compiler, and npm itself. Node exists as a
+# runtime for the npm harnesses and for nothing else; `Dockerfile` (the slim image) still has no Node
+# at all.
 
 ARG RUST_IMAGE=rust:1-alpine
 
@@ -147,10 +158,13 @@ RUN set -eu; \
       /harness/bin/omp --version
 
 # --------------------------------------------------------------------------------------------------
-# Codex and its ACP adapter: npm packages, pinned as a pair, installed in a stage that keeps npm out
-# of the runtime.
+# Codex, its ACP adapter and DeepSeek Harness: npm packages, pinned, installed in stages that keep
+# npm out of the runtime.
 # --------------------------------------------------------------------------------------------------
-FROM node:22-alpine AS codex
+# Node 24 is the base for both npm harnesses because `@deepseek-ai/dsh` declares `node >= 24.9.0`.
+# The runtime copies **one** Node binary, from this stage, so Codex and DSH run on the version DSH
+# requires rather than an older one that only Codex needs.
+FROM node:24-alpine AS codex
 
 # `codex-acp` is the ACP adapter; it starts the Codex App Server and translates ACP to it. Its own
 # `@openai/codex` dependency is pinned in its package.json, and the PIN below is the version that
@@ -165,6 +179,15 @@ RUN npm install -g --no-audit --no-fund \
  && codex --version \
  && codex-acp --version
 
+# DeepSeek Harness: one pinned npm package, the same contract as the Codex pair. `dsh --version` is
+# run here so an install that cannot start fails the build rather than the first bot turn.
+FROM node:24-alpine AS dsh
+
+ARG DSH_VERSION=0.2.2-rc.5
+
+RUN npm install -g --no-audit --no-fund "@deepseek-ai/dsh@${DSH_VERSION}" \
+ && dsh --version
+
 # --------------------------------------------------------------------------------------------------
 # Runtime: alpine (musl, like the harness), tini as PID 1, non-root, one volume.
 # --------------------------------------------------------------------------------------------------
@@ -176,9 +199,10 @@ ARG OPENCODE_VERSION=2.4.3
 ARG OMP_VERSION=19.4.0
 ARG CODEX_VERSION=0.172.0
 ARG CODEX_ACP_VERSION=2.12.1
+ARG DSH_VERSION=0.2.2-rc.5
 
-LABEL org.opencontainers.image.title="duned + opencode + omp + codex" \
-      org.opencontainers.image.description="Dunebot host service plus three ACP harnesses (opencode, omp, codex-acp): one container that can run a bot end to end. Rust daemon, single-binary omp, pinned Codex pair, python3 for the bot's own scripts, no package manager." \
+LABEL org.opencontainers.image.title="duned + opencode + omp + codex + dsh" \
+      org.opencontainers.image.description="Dunebot host service plus four ACP harnesses (opencode, omp, codex-acp, DeepSeek Harness): one container that can run a bot end to end. Rust daemon, single-binary omp, pinned Codex pair, pinned DSH, python3 for the bot's own scripts, no package manager." \
       org.opencontainers.image.source="https://github.com/macblizzard/dunebot" \
       org.opencontainers.image.url="https://github.com/macblizzard/dunebot" \
       org.opencontainers.image.documentation="https://github.com/macblizzard/dunebot/blob/main/deploy/docker/README.md" \
@@ -189,7 +213,8 @@ LABEL org.opencontainers.image.title="duned + opencode + omp + codex" \
       com.dunebot.harness.opencode="${OPENCODE_VERSION}" \
       com.dunebot.harness.omp="${OMP_VERSION}" \
       com.dunebot.harness.codex="${CODEX_VERSION}" \
-      com.dunebot.harness.codex-acp="${CODEX_ACP_VERSION}"
+      com.dunebot.harness.codex-acp="${CODEX_ACP_VERSION}" \
+      com.dunebot.harness.dsh="${DSH_VERSION}"
 
 # libstdc++ is the harness's one shared dependency (see the harness stage); bash is what its shell
 # tool runs; git is what an agent asked about a repository needs; tini is PID 1.
@@ -233,9 +258,11 @@ COPY --from=build --chown=65532:65532 /out/data /data
 COPY --from=harness /harness/bin/opencode /usr/local/bin/opencode
 # The omp harness, same contract: one file, on PATH, no interpreter to find.
 COPY --from=harness /harness/bin/omp /usr/local/bin/omp
-# Node and its two global packages, copied in whole: no npm, no package manager, no build tools.
+# Node and its global packages, copied in whole: no npm, no package manager, no build tools. The
+# Node binary comes from the Codex stage (node:24-alpine); DSH's package is added beside it.
 COPY --from=codex /usr/local/bin/node /usr/local/bin/node
 COPY --from=codex /usr/local/lib/node_modules /usr/local/lib/node_modules
+COPY --from=dsh /usr/local/lib/node_modules/@deepseek-ai /usr/local/lib/node_modules/@deepseek-ai
 
 # The two bin entries are **re-linked, not copied**. `COPY` dereferences a symlink, so copying npm's
 # `/usr/local/bin/codex` shim put a *copy* of `…/codex/bin/codex.js` in `/usr/local/bin`, and that
@@ -250,8 +277,15 @@ COPY --from=codex /usr/local/lib/node_modules /usr/local/lib/node_modules
 # is what "409 … codex printed no link or code" was.
 RUN ln -s ../lib/node_modules/@openai/codex/bin/codex.js /usr/local/bin/codex \
  && ln -s ../lib/node_modules/@agentclientprotocol/codex-acp/dist/index.js /usr/local/bin/codex-acp \
+ && ln -s ../lib/node_modules/@deepseek-ai/dsh/lib/bin.js /usr/local/bin/dsh \
  && codex --version \
- && codex-acp --version
+ && codex-acp --version \
+ && dsh --version
+
+# The volume's harness directory, created now so it belongs to `duned` rather than to whichever
+# update happens first. `PATH` below puts it **ahead** of `/usr/local/bin`, which is what makes an
+# install into it shadow the image's copy for every later container.
+RUN mkdir -p /data/harness/bin && chown -R 65532:65532 /data/harness
 
 ENV DUNE_HOME=/data \
     DUNED_HOME=/data \
@@ -261,7 +295,11 @@ ENV DUNE_HOME=/data \
     DUNED_ALLOW_NON_LOOPBACK=1 \
     DUNED_BROWSER_PORT=8790 \
     OPENCODE_DISABLE_AUTOUPDATE=1 \
-    PATH="/usr/local/bin:/usr/local/sbin:/usr/bin:/sbin:/bin"
+    DUNEBOT_HARNESS_OPENCODE_VERSION="${OPENCODE_VERSION}" \
+    DUNEBOT_HARNESS_OMP_VERSION="${OMP_VERSION}" \
+    DUNEBOT_HARNESS_CODEX_VERSION="${CODEX_VERSION}" \
+    DUNEBOT_HARNESS_DSH_VERSION="${DSH_VERSION}" \
+    PATH="/data/harness/bin:/usr/local/bin:/usr/local/sbin:/usr/bin:/sbin:/bin"
 
 WORKDIR /data
 USER 65532:65532

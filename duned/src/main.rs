@@ -728,6 +728,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         // bot on this host. No bot id in any path; the value arrives in a body, is written 0600, and
         // is answered only as a mask. See harness/credentials.rs and docs/HARNESS.md.
         .route("/v1/harness/providers", get(harness::credentials::list_route))
+        // What each harness is and what version it says it is, against the pin this image was built
+        // with — one row per driver, no secrets. `POST …/update` installs the newest npm release into
+        // the volume (`/data/harness/bin`, ahead of the image's copy on `PATH`) and answers a job id;
+        // `GET …/update/{job}` polls it, so a dropped connection does not lose a long install. See
+        // harness/update.rs.
+        .route("/v1/harness", get(harness::update::list_route))
+        .route(
+            "/v1/harness/{driver}/update",
+            post(harness::update::start_route),
+        )
+        .route(
+            "/v1/harness/{driver}/update/{job}",
+            get(harness::update::job_route),
+        )
         .route(
             "/v1/harness/{driver}/credentials",
             post(harness::credentials::set_route).delete(harness::credentials::delete_all_route),
@@ -817,10 +831,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         )
         // Provider+model, as distinct from model-settings (effort/vision). The catalogue is the
         // engine's `model.options`; the pin is written through `profiles.configure`.
-        // The Providers panel: the three harnesses this host can run, each with its own login.
-        // `GET /v1/providers` answers exactly three drivers (opencode, omp, codex); the login verbs
-        // start a flow, poll it and write or clear one provider key, and the models route answers that
-        // driver's own catalogue. See harness/login.rs and docs/HARNESS.md.
+        // The Providers panel: the harnesses this host can run, each with its own login.
+        // `GET /v1/providers` answers one row per driver in the table (opencode, omp, codex, dsh); the
+        // login verbs start a flow, poll it and write or clear one provider key, and the models route
+        // answers that driver's own catalogue. See harness/login.rs and docs/HARNESS.md.
         .route("/v1/providers", get(providers::list_drivers))
         .route("/v1/providers/{id}/login", post(providers::login_start))
         .route("/v1/providers/{id}/login/cancel", post(providers::login_cancel))

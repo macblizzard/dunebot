@@ -2,7 +2,7 @@
 //!
 //! A driver is *data*, not code. Everything a harness needs to be run — the argv, the environment
 //! that gives it a per-bot home, the model hint, what its ACP surface supports — lives in one
-//! [`Driver`] value. Adding a third harness is one more `const` in [`DRIVERS`]; there is no `match` on
+//! [`Driver`] value. Adding a harness is one more `const` in [`DRIVERS`]; there is no `match` on
 //! driver id anywhere in the gateway, and the test at the bottom of this file compiles a brand-new
 //! entry against exactly the API a real one would use, so "one entry and no other code change" is
 //! asserted rather than promised.
@@ -168,6 +168,11 @@ pub enum KeySink {
     /// Codex's `auth.json` with `OPENAI_API_KEY` in it — the file `codex login --with-api-key`
     /// writes, and the one Codex reads in API-key mode.
     CodexAuth,
+    /// A flat YAML mapping of **environment variable name → secret**, which is the shape DeepSeek
+    /// Harness reads from `$DSH_HOME/.credentials.yaml`. The provider id never appears in the file:
+    /// the mapping from a picker row to the variable it sets is [`Driver::credential_vars`], and a
+    /// provider with no entry there cannot be written rather than being guessed at.
+    CredentialsYaml,
 }
 
 /// One harness. All fields are `'static` so the table is a `const` and lookup is a scan of a slice.
@@ -228,11 +233,15 @@ pub struct Driver {
     pub notes: &'static str,
     /// How this host may write an API key for the driver (see [`KeySink`]).
     pub key_sink: KeySink,
+    /// The environment variable a [`Login::ProviderPicker`] row's key belongs in, for a driver whose
+    /// credential file is keyed by variable name rather than by provider id
+    /// ([`KeySink::CredentialsYaml`]). Empty for every other sink.
+    pub credential_vars: &'static [(&'static str, &'static str)],
 }
 
 /// The whole table. Order is the order `duned harness probe` lists candidates in, and the order the
-/// Providers panel draws: OpenCode, `omp`, Codex.
-pub const DRIVERS: &[Driver] = &[OPENCODE, OMP, CODEX];
+/// Providers panel draws: OpenCode, `omp`, Codex, DeepSeek Harness.
+pub const DRIVERS: &[Driver] = &[OPENCODE, OMP, CODEX, DSH];
 
 /// The providers OpenCode's own `auth.json` is keyed by. Kept short on purpose: the panel offers the
 /// ones an owner is likely to hold, and a key for any other slug is still accepted by the write
@@ -283,6 +292,11 @@ const OMP_PICKER: &[Picker] = &[
 /// Codex is signed in with a ChatGPT account; an API key is the fallback, and it is one provider.
 const CODEX_PICKER: &[Picker] = &[Picker { id: "openai", label: "OpenAI" }];
 
+/// DeepSeek Harness talks to one provider: DeepSeek, with the key it reads from
+/// `DEEPSEEK_API_KEY`. A second row here would be a key written under a variable name DSH never
+/// consults, which is worse than no row at all.
+const DSH_PICKER: &[Picker] = &[Picker { id: "deepseek", label: "DeepSeek" }];
+
 /// OpenCode (`opencode acp`). The first harness, and the one the slice is written against.
 ///
 /// Per-bot isolation: opencode follows the XDG base-directory spec, so pointing all four XDG roots at
@@ -329,6 +343,7 @@ pub const OPENCODE: Driver = Driver {
     auth_file: Some(".local/share/opencode/auth.json"),
     store: None,
     key_sink: KeySink::AuthJson,
+    credential_vars: &[],
     notes: "ACP v1 core (prompt/update/cancel/mcpServers). loadSession, image and audio blocks have \
             not been observed; the persona is prepended to the prompt because sessionCapabilities\
             .systemPrompt postdates this CLI.",
@@ -449,6 +464,7 @@ pub const OMP: Driver = Driver {
         ],
     }),
     key_sink: KeySink::CliImport,
+    credential_vars: &[],
     notes: "ACP v1 core plus what `initialize` advertises (images, embedded context, loadSession, \
             steering); no systemPrompt capability, so the persona is prepended to the prompt. \
             Provider logins live in the agent directory's own `agent.db` — written through \
@@ -510,9 +526,91 @@ pub const CODEX: Driver = Driver {
     auth_file: Some(".codex/auth.json"),
     store: None,
     key_sink: KeySink::CodexAuth,
+    credential_vars: &[],
     notes: "ACP through the `codex-acp` adapter (Codex App Server behind it). Text prompts, streaming \
             updates, cancel, permission requests and mcpServers; image blocks are forwarded by the \
             adapter but unused here, and no systemPrompt capability is assumed.",
+};
+
+/// DeepSeek Harness (`@deepseek-ai/dsh`, MIT) — `dsh --profile acp`, over stdio.
+///
+/// ## Why `--profile acp`
+///
+/// `dsh` is a profile launcher, not a single command: `dsh --profile <name>` boots one of the
+/// harness's own plugin stacks, and `acp` is the shipped profile whose app is an ACP v1 server. The
+/// ACP surface is not a separate public binary, so the entry names `dsh` and the two arguments the
+/// profile needs.
+///
+/// ## What its contract says it can do
+///
+/// The ACP profile's own README is the source for every flag below: sessions are created fresh or
+/// resumed (`session/new`, `loadSession`), `session/prompt` and `session/cancel` are the two work
+/// verbs, MCP servers are attached on `session/new`, and permission requests come from its one-shot
+/// allow/reject bridge. Prompts are **baseline only**: the ACP app advertises no image or audio
+/// blocks and no embedded context (resource links are flattened to text), so `images`, `audio` and
+/// `embedded_context` are `false` — the table's rule is that claiming a capability we have not seen
+/// is how the gateway sends a block the agent never advertised and gets a validation error instead
+/// of a turn. `systemPrompt` is not in the contract either, so the persona is prepended to the first
+/// prompt, exactly as for the other three. A second prompt on a busy session is refused rather than
+/// queued (the profile permits one in-flight request per session), so `session_steer` is `false` and
+/// the steer route answers 501 instead of dropping a correction.
+///
+/// ## Home and login
+///
+/// `DSH_HOME` is the harness's whole per-bot state — profiles, sessions, skills (`<DSH_HOME>/skills`)
+/// and `.credentials.yaml` — so pointing it inside the bot's harness directory is the isolation.
+/// `HOME` is set too, because the Node process and its plugins may reach for it.
+///
+/// Its login is `.credentials.yaml`: a flat mapping of **environment variable name → secret**
+/// (`DEEPSEEK_API_KEY: …`), with an exported variable winning over the stored value. The host writes
+/// one copy at `harness/dsh/.credentials.yaml` and links every bot's `$DSH_HOME/.credentials.yaml` at
+/// it, the same rule as the other three; [`KeySink::CredentialsYaml`] is what keeps the writer honest
+/// about the file's shape, and [`DSH_PICKER`] is the one row that has a variable to write.
+pub const DSH: Driver = Driver {
+    id: "dsh",
+    display_name: "DeepSeek Harness",
+    program: "dsh",
+    bin_env: Some("DSH_BIN"),
+    version_args: &["--version"],
+    args: &["--profile", "acp"],
+    acp: Acp::Native,
+    env: &[("DSH_HOME", "{home}/.dsh")],
+    default_model: None,
+    capabilities: Capabilities {
+        prompt_text: true,
+        session_updates: true,
+        session_cancel: true,
+        // One in-flight prompt per session: a second is refused, not queued.
+        session_steer: false,
+        // Its one-shot allow/reject choices for tool approvals.
+        permission_requests: true,
+        // Sessions are persisted and resumable across restarts.
+        session_load: true,
+        // Baseline prompts only: no image, audio or embedded-context blocks are advertised.
+        images: false,
+        audio: false,
+        embedded_context: false,
+        session_mcp_servers: true,
+        system_prompt: false,
+    },
+    home: HomeStrategy::IsolatedHome,
+    // The model is chosen through the profile's own configuration, not an argv flag on the launcher.
+    model_config: ModelConfig::None,
+    config_dir: ".dsh",
+    // `dsh-skill-filesystem`'s rank-400 user root is `<DSH_HOME>/skills`.
+    skills_dir: Some(".dsh/skills"),
+    login: Login::ProviderPicker,
+    picker: DSH_PICKER,
+    // The file the harness's own Settings → Models card writes, under `DSH_HOME`.
+    auth_file: Some(".dsh/.credentials.yaml"),
+    store: None,
+    key_sink: KeySink::CredentialsYaml,
+    credential_vars: &[("deepseek", "DEEPSEEK_API_KEY")],
+    notes: "ACP v1 core plus loadSession and mcpServers, which the shipped `acp` profile's contract \
+            names; baseline-only prompts (no images, audio or embedded context), one in-flight \
+            prompt per session, no systemPrompt capability, so the persona is prepended. The login \
+            is `$DSH_HOME/.credentials.yaml`, keyed by environment variable name \
+            (`DEEPSEEK_API_KEY`), and an exported variable wins over the stored value.",
 };
 
 /// Look a driver up by id. A linear scan of a handful of entries costs nothing and keeps the table a
@@ -784,9 +882,17 @@ pub fn locate(driver: &Driver, path_env: Option<&std::ffi::OsStr>) -> Option<Pat
         .find(|candidate| executable_file(candidate))
 }
 
-/// Does `program args…` answer? Spawned with no stdin, drained on a thread, killed at `timeout` —
-/// a harness that hangs must not hang the page that asked.
-pub fn version_answers(program: &Path, args: &[&str], timeout: std::time::Duration) -> bool {
+/// What `program args…` prints as its version, or `None` when it does not answer.
+///
+/// The binary is the authority on its own version, and this is the one function that asks it: the
+/// install check below only needs a yes/no, while `GET /v1/harness` reports the string and compares
+/// it with the pin the image was built with. Spawned with no stdin, drained on a thread, killed at
+/// `timeout` — a harness that hangs must not hang the page that asked.
+pub fn version_text(
+    program: &Path,
+    args: &[&str],
+    timeout: std::time::Duration,
+) -> Option<String> {
     use std::io::Read;
     use std::process::{Command, Stdio};
     let mut command = Command::new(program);
@@ -795,11 +901,8 @@ pub fn version_answers(program: &Path, args: &[&str], timeout: std::time::Durati
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let Ok(mut child) = command.spawn() else { return false };
-    let mut stdout = match child.stdout.take() {
-        Some(pipe) => pipe,
-        None => return false,
-    };
+    let mut child = command.spawn().ok()?;
+    let mut stdout = child.stdout.take()?;
     let (tx, rx) = std::sync::mpsc::channel::<String>();
     std::thread::spawn(move || {
         let mut text = String::new();
@@ -823,7 +926,27 @@ pub fn version_answers(program: &Path, args: &[&str], timeout: std::time::Durati
     let answer = rx
         .recv_timeout(std::time::Duration::from_millis(300))
         .unwrap_or_default();
-    matches!(status, Some(status) if status.success()) && !answer.trim().is_empty()
+    match status {
+        Some(status) if status.success() => {
+            let first = answer.lines().map(str::trim).find(|line| !line.is_empty());
+            first.map(str::to_string)
+        }
+        _ => None,
+    }
+}
+
+/// Does `program args…` answer? A thin yes/no over [`version_text`], kept because that is the
+/// question [`install_state`] asks.
+pub fn version_answers(program: &Path, args: &[&str], timeout: std::time::Duration) -> bool {
+    version_text(program, args, timeout).is_some()
+}
+
+/// The version string this host's installed driver reports, or `None` when it is not installed or
+/// does not answer. Not cached: an update route changes the binary under it, and the next read must
+/// see the new answer.
+pub fn installed_version(driver: &Driver, path_env: Option<&std::ffi::OsStr>) -> Option<String> {
+    let binary = locate(driver, path_env)?;
+    version_text(&binary, driver.version_args, VERSION_TIMEOUT)
 }
 
 /// Whether this host can run the driver: the binary exists **and** says what version it is.
@@ -1028,6 +1151,37 @@ pub fn validate(driver: &Driver) -> Result<(), String> {
         }
         seen_providers.push(entry.id);
     }
+    // A YAML credential file is keyed by variable name, so every picker row needs one; a row with no
+    // variable would be a button that writes a key into a name the CLI never reads.
+    if !driver.credential_vars.is_empty() && driver.key_sink != KeySink::CredentialsYaml {
+        return Err(format!(
+            "driver `{id}` names credential variables but does not write a YAML credential file"
+        ));
+    }
+    for (provider, name) in driver.credential_vars {
+        if !seen_providers.contains(provider) {
+            return Err(format!(
+                "driver `{id}` maps credential variable `{name}` to unknown provider `{provider}`"
+            ));
+        }
+        if name.is_empty()
+            || name.contains('=')
+            || name.contains(' ')
+            || name.contains('\0')
+        {
+            return Err(format!("driver `{id}` credential variable `{name}` is not a variable name"));
+        }
+    }
+    if driver.key_sink == KeySink::CredentialsYaml {
+        for provider in &seen_providers {
+            if !driver.credential_vars.iter().any(|(id, _)| id == provider) {
+                return Err(format!(
+                    "driver `{id}` offers provider `{provider}` but names no environment variable \
+                     to write its key into"
+                ));
+            }
+        }
+    }
     // A turn cannot be run at all without these two: text in, updates out. Rejecting the entry here
     // is the difference between "the table is documentation" and "the table is checked".
     if !driver.capabilities.prompt_text {
@@ -1056,7 +1210,7 @@ mod tests {
             assert!(!seen.contains(&driver.id), "duplicate driver id `{}`", driver.id);
             seen.push(driver.id);
         }
-        assert_eq!(ids(), vec!["opencode", "omp", "codex"]);
+        assert_eq!(ids(), vec!["opencode", "omp", "codex", "dsh"]);
     }
 
     #[test]
@@ -1306,17 +1460,75 @@ mod tests {
     }
 
     #[test]
-    fn the_three_harnesses_are_opencode_omp_and_codex_in_that_order() {
-        assert_eq!(ids(), vec!["opencode", "omp", "codex"]);
+    fn the_four_harnesses_are_opencode_omp_codex_and_dsh_in_that_order() {
+        assert_eq!(ids(), vec!["opencode", "omp", "codex", "dsh"]);
         let transports: Vec<&str> = DRIVERS.iter().map(|d| d.transport()).collect();
-        assert_eq!(transports, vec!["acp", "acp", "acp-adapter"]);
+        assert_eq!(transports, vec!["acp", "acp", "acp-adapter", "acp"]);
         let kinds: Vec<&str> = DRIVERS.iter().map(|d| d.login.kind()).collect();
-        assert_eq!(kinds, vec!["provider-picker", "provider-picker", "chatgpt"]);
+        assert_eq!(
+            kinds,
+            vec!["provider-picker", "provider-picker", "chatgpt", "provider-picker"]
+        );
         // Every one of them has a folder for a bot's own skills, and a login file it reads.
         for driver in DRIVERS {
             assert!(driver.skills_dir.is_some(), "{} has no skills folder", driver.id);
             assert!(driver.auth_file.is_some(), "{} names no credential file", driver.id);
         }
+    }
+
+    #[test]
+    fn dsh_is_dsh_profile_acp_with_its_own_home_and_baseline_capabilities() {
+        let driver = find("dsh").expect("dsh entry");
+        assert_eq!(driver.display_name, "DeepSeek Harness");
+        assert_eq!(
+            driver.spawn_argv(),
+            (
+                "dsh".to_string(),
+                vec!["--profile".to_string(), "acp".to_string()]
+            )
+        );
+        assert_eq!(driver.bin_env, Some("DSH_BIN"));
+        // Its whole per-bot state, including skills and the credential file, is under DSH_HOME.
+        let env = driver.home_env(Path::new("/bots/ada/harness"));
+        assert!(env.contains(&("HOME".to_string(), "/bots/ada/harness".to_string())));
+        assert!(env.contains(&(
+            "DSH_HOME".to_string(),
+            "/bots/ada/harness/.dsh".to_string()
+        )));
+        assert_eq!(
+            driver.skills_dir(Path::new("/bots/ada/harness")),
+            PathBuf::from("/bots/ada/harness/.dsh/skills")
+        );
+        assert_eq!(
+            driver.auth_file_path(Path::new("/bots/ada/harness")),
+            Some(PathBuf::from("/bots/ada/harness/.dsh/.credentials.yaml"))
+        );
+
+        // Only what the shipped `acp` profile's contract names. Baseline prompts, a resumable
+        // session, attached MCP servers and one-shot permission requests; nothing else.
+        assert!(driver.capabilities.prompt_text);
+        assert!(driver.capabilities.session_updates);
+        assert!(driver.capabilities.session_cancel);
+        assert!(driver.capabilities.permission_requests);
+        assert!(driver.capabilities.session_load);
+        assert!(driver.capabilities.session_mcp_servers);
+        // Not advertised by the profile: no image/audio/embedded context, no systemPrompt, and a
+        // second prompt on a busy session is refused rather than queued.
+        assert!(!driver.capabilities.images);
+        assert!(!driver.capabilities.audio);
+        assert!(!driver.capabilities.embedded_context);
+        assert!(!driver.capabilities.system_prompt);
+        assert!(!driver.capabilities.session_steer);
+
+        // One provider, written into the one variable DSH reads.
+        assert_eq!(driver.picker.len(), 1);
+        assert_eq!(driver.picker[0].id, "deepseek");
+        assert_eq!(driver.credential_vars, &[("deepseek", "DEEPSEEK_API_KEY")]);
+        assert_eq!(driver.key_sink, KeySink::CredentialsYaml);
+        assert_eq!(
+            crate::harness::credentials::credentials_path(Path::new("/data"), "dsh"),
+            PathBuf::from("/data/harness/dsh/.credentials.yaml")
+        );
     }
 
     #[test]
@@ -1363,6 +1575,7 @@ mod tests {
             auth_file: Some(".local/share/aider/auth.json"),
             store: None,
             key_sink: KeySink::AuthJson,
+            credential_vars: &[],
             notes: "hypothetical entry, used to prove the table is data",
         };
         validate(&AIDER).expect("a well-formed entry needs no other change");

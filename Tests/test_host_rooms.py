@@ -141,3 +141,14 @@ def test_the_routines_path_answers_from_the_host_when_it_has_no_engine():
     assert "routines_host" in body and "snapshot()" in body, (
         "a host with its own scheduler does not answer from it"
     )
+
+
+def test_the_app_asks_for_rooms_on_a_host_with_no_engine():
+    """A direct host owns its rooms; skipping the call hid the owner's group chat on the Mac."""
+    model = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
+    start = model.index("public func refreshRooms() async")
+    body = model[start:start + 900]
+    assert "guard enginePresence != .absent else { return }" not in body, (
+        "the room list is still skipped whenever the host has no engine"
+    )
+    assert "client.rooms()" in body, "the app never asks the host for its rooms"

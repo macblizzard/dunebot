@@ -248,6 +248,32 @@ impl Inner {
         }
         count
     }
+
+    /// Close every parked child speaking `driver`, without touching another driver's bots.
+    ///
+    /// This is what an update calls: a parked child is the previous binary, still running, and a turn
+    /// that claimed it would keep using the version the update just replaced. The entries are removed
+    /// under the lock and closed outside it, so a turn claiming one at the same moment either gets it
+    /// before it is dropped or spawns a fresh child — never a half-closed one.
+    async fn close_driver(&self, driver: &str) -> usize {
+        let dropped: Vec<Warm> = {
+            let mut entries = Self::lock(self.entries.lock());
+            let owned: Vec<String> = entries
+                .iter()
+                .filter(|(_, warm)| warm.driver == driver)
+                .map(|(bot, _)| bot.clone())
+                .collect();
+            owned
+                .into_iter()
+                .filter_map(|bot| entries.remove(&bot))
+                .collect()
+        };
+        let count = dropped.len();
+        for warm in dropped {
+            warm.close().await;
+        }
+        count
+    }
 }
 
 /// The pool. Process-global (`shared`), because a turn is spawned as a task and nothing owns the
@@ -327,6 +353,13 @@ impl Pool {
             self.ensure_sweeper();
         }
         kept
+    }
+
+    /// Close every parked child for one driver and answer how many went. See
+    /// [`Inner::close_driver`]: an update calls this so the next turn spawns the binary that was just
+    /// installed instead of a parked one from the previous version.
+    pub async fn close_driver(&self, driver: &str) -> usize {
+        self.inner.close_driver(driver).await
     }
 
     /// Start the sweeper, once. It runs for the life of the process and costs a map walk per tick.

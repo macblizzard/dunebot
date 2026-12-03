@@ -204,7 +204,7 @@ class FullImage(unittest.TestCase):
         second installer for the *image* — npm, a python build toolchain, a package-manager step.
         """
         code = instructions(FULLFILE)
-        self.assertIn("FROM node:22-alpine AS codex", code)
+        self.assertIn("FROM node:24-alpine AS codex", code)
         self.assertIn("--from=codex", code)
         runtime = code.split("FROM alpine:3.22\n", 1)[1]
         for needle in ["npm install", "npm@", "nodejs", "python-slim", "pip install", "gcc", "musl-dev"]:

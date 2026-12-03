@@ -22,13 +22,13 @@ use std::sync::Arc;
 type Fail = (StatusCode, Json<Value>);
 
 // ---------------------------------------------------------------------------------------------
-// The host's harnesses: the three-way Providers panel
+// The host's harnesses: the Providers panel
 // ---------------------------------------------------------------------------------------------
 //
 // `GET /v1/providers` used to answer the **engine's** provider catalogue. A Dunebot host that runs
-// harness bots has three harnesses to offer, each with its own login, and that is what the Providers
-// panel draws now. The engine catalogue is unchanged and still served — at `/v1/engine/providers`,
-// which is the one path a bot on the engine path still needs.
+// harness bots has one row per driver in `drivers::DRIVERS` to offer, each with its own login, and
+// that is what the Providers panel draws now. The engine catalogue is unchanged and still served —
+// at `/v1/engine/providers`, which is the one path a bot on the engine path still needs.
 
 fn login_fail(error: LoginError) -> Fail {
     let status = StatusCode::from_u16(error.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);

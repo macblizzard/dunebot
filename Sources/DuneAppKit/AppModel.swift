@@ -8637,9 +8637,10 @@ public final class AppModel: ObservableObject {
     /// The unread sweep rides along: a room list is only worth showing if it says what is waiting
     /// in each room, and both halves come from the same host read.
     public func refreshRooms() async {
-        // Rooms are the engine's (`rooms.list` over the relay). A host with no engine has none, and
-        // asking was one of the 502s in the owner's log: skipped quietly, once, for the launch.
-        guard enginePresence != .absent else { return }
+        // This guard used to skip every host with no engine, from when rooms were the engine's
+        // (`rooms.list` over the relay). A direct host now owns its rooms and answers them over HTTP,
+        // so the guard meant the Mac never asked while the phone listed the owner's own group chat.
+        // The "no engine" case is still handled where it belongs — in the error path below.
         do {
             let list = try await client.rooms()
             rooms = list
