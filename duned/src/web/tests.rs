@@ -1530,7 +1530,9 @@ fn from(body: &str, needle: &str) -> String {
 fn group_headings(body: &str) -> Vec<String> {
     let mut names = Vec::new();
     for section in body.split("<section").skip(1) {
-        if section.starts_with(" class=\"group group-host\"") {
+        if section.starts_with(" class=\"group group-") {
+            // The rail's own utility sections (the Host card, the Group chats list) are not the
+            // owner's bot groups: they carry their own heading and must not be counted here.
             continue;
         }
         let Some(at) = section.find("class=\"group-name\"") else { continue };
@@ -1949,9 +1951,10 @@ async fn the_settings_page_lists_every_pane_the_mac_has_and_no_dead_link() {
     }) {
         // The shell's own `<link>`/`<script>` are assets this process serves, not destinations.
         assert!(["/app/bots", "/app/providers", "/app/cards", "/app/settings", "/app/search",
-                 "/app/defaults", "/app/categories", "/app/routines"]
+                 "/app/defaults", "/app/categories", "/app/routines", "/app/rooms/new"]
                     .contains(&href)
                 || href.starts_with("/app/bots/")
+                || href.starts_with("/app/rooms/")
                 || href.starts_with("/app/assets/"),
                 "Settings links to {href}, which is not a page this app answers");
     }
@@ -2076,7 +2079,7 @@ async fn a_cli_set_up_host_has_no_record_and_can_record_what_is_running() {
     browser.sign_in(&app).await;
 
     let body = browser.get("/app/settings").send().await.expect("settings").text().await.expect("body");
-    assert!(body.contains("No setup record on this host"), "{body}");
+    assert!(body.contains("No setup record yet"), "{body}");
     assert!(body.contains("duned user add"), "the page says how it was set up: {body}");
 
     let csrf = browser.csrf_from("/app/settings").await;
@@ -2933,7 +2936,7 @@ async fn settings_links_the_computer_and_the_library_instead_of_disabling_them()
     }
     // Four bot-scoped rows, and each says which bot it opens: computer, library, skills, MCP.
     assert_eq!(
-        body.matches("This row opens `aria`").count(),
+        body.matches(" Opens `aria`.").count(),
         4,
         "a bot-scoped row does not name the bot it opens: {body}"
     );

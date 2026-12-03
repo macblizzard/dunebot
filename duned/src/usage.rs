@@ -255,7 +255,10 @@ mod tests {
         .unwrap();
         let block = context_block(&home, "aria", None);
         assert!(block["window"].is_null(), "{block}");
-        assert_eq!(block["used"], 0);
+        // Nothing reported a turn, so the numerator is null too — the same rule the sibling test
+        // holds: an unreported window is null, never a measured `0`.
+        assert!(block["used"].is_null(), "{block}");
+        assert_eq!(block["source"], "unreported");
         let _ = std::fs::remove_dir_all(&home);
     }
 }
