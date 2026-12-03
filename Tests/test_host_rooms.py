@@ -128,3 +128,16 @@ class DirectHostRoomsDoNotDialAnEngine(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_the_routines_path_answers_from_the_host_when_it_has_no_engine():
+    """The apps ask `/v1/bots/{bot}/routines`; answering engine_only hid 33 rows on the owner's host."""
+    routines = (ROOT / "duned" / "src" / "routines.rs").read_text(encoding="utf-8")
+    start = routines.index("pub async fn list_routines")
+    body = routines[start:start + 2600]
+    assert "rooms_host::engine_host(&st)" in body, (
+        "the per-bot routines path never asks whether this host has an engine"
+    )
+    assert "routines_host" in body and "snapshot()" in body, (
+        "a host with its own scheduler does not answer from it"
+    )

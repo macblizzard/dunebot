@@ -101,6 +101,19 @@ pub async fn list_routines(
     if !valid_profile(&profile) {
         return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "invalid bot name"));
     }
+    // A host that runs its own bots schedules them itself (`routines_host`), and the apps ask this
+    // path: answering `engine_only` made the Routines pane read "none" over a store holding 33 rows.
+    // The same question `/v1/categories` and the rooms routes ask decides which store answers.
+    if !crate::rooms_host::engine_host(&st) {
+        let rows: Vec<Value> = st
+            .routines_host
+            .snapshot()
+            .iter()
+            .filter(|routine| routine.bot == profile)
+            .map(crate::routines_host::routine_row)
+            .collect();
+        return Ok(Json(json!({ "routines": rows, "count": rows.len() })));
+    }
     let result = rpc(
         &st.engine_ws,
         st.engine_token(),
