@@ -1389,12 +1389,21 @@ public struct HostSteerAck: Sendable, Equatable {
     public let turnID: String
     public let text: String
     public let at: Date?
+    /// The host kept the words behind the running turn instead of injecting them into it, which is
+    /// what every driver but omp does: their ACP profile takes one in-flight prompt. The row is
+    /// already in the transcript; it fires as the next turn when this one ends.
+    public let queued: Bool
+    /// Where it sits in that queue, 1-based, when `queued` is true.
+    public let position: Int?
 
-    public init(bot: String, turnID: String, text: String, at: Date? = nil) {
+    public init(bot: String, turnID: String, text: String, at: Date? = nil,
+                queued: Bool = false, position: Int? = nil) {
         self.bot = bot
         self.turnID = turnID
         self.text = text
         self.at = at
+        self.queued = queued
+        self.position = position
     }
 }
 
@@ -2210,7 +2219,9 @@ extension BotEventsClient {
         return HostSteerAck(bot: (object["bot"] as? String) ?? botName,
                             turnID: (object["turn_id"] as? String) ?? turnID,
                             text: (object["text"] as? String) ?? body,
-                            at: Self.date(object["at"]))
+                            at: Self.date(object["at"]),
+                            queued: (object["queued"] as? Bool) ?? false,
+                            position: object["position"] as? Int)
     }
 
     /// `GET /v1/bots/{bot}/instructions` — the persona and every named document.

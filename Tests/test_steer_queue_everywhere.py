@@ -152,3 +152,14 @@ class EveryDriverHasAnAnswer(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_the_app_reads_the_queue_answer_and_says_so() -> None:
+    client = (ROOT / "Sources" / "DuneKit" / "BotEventsClient.swift").read_text(encoding="utf-8")
+    ack = client.split("public struct HostSteerAck", 1)[1].split("\n}", 1)[0]
+    assert "public let queued: Bool" in ack
+    assert "public let position: Int?" in ack
+    assert '(object["queued"] as? Bool) ?? false' in client
+    model = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
+    assert "if ack.queued {" in model, "a queued answer must not read as a correction"
+    assert "it runs the moment this turn ends" in model

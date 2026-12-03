@@ -118,20 +118,25 @@ class TheCorrectionIsOfferedOnlyWhenTheDriverCanSteer(unittest.TestCase):
         self.assertIn("steerableDrivers.contains(row.harness)", body)
 
     def test_a_send_into_a_running_turn_steers_without_asking(self):
-        """The owner's report: sending while the bot works must *steer*, not offer a choice."""
+        """Sending while the bot works goes to the route on every driver.
+
+        The route injects the words where the driver steers and queues them everywhere else, so the
+        composer has nothing to decide: asking the driver table first is what made a mid-turn
+        message on dsh and opencode look like a refusal.
+        """
         send = function_body(MODEL_SRC, "public func send() async")
-        self.assertIn("if canSteer(bot) {", send,
-                      "the host's driver table is what decides, and a steerable driver steers")
+        self.assertNotIn("canSteer(bot) {", send,
+                         "the send path no longer pre-judges the driver")
         self.assertIn("await steer(text, turnID: turn)", send,
                       "the steer route is called from the send path, not offered behind a button")
-        self.assertNotIn("offerSteer(text, turnID: turn, steerable:", send,
-                         "no offer is built for a steerable driver — there is nothing to choose")
+        self.assertNotIn("offerSteer(", send,
+                         "the offer is the 501 fallback inside steer(), not a branch of send()")
 
-    def test_the_offer_is_only_the_fallback_for_a_driver_that_cannot_steer(self):
-        send = function_body(MODEL_SRC, "public func send() async")
-        fallback = send[send.index("if canSteer(bot) {"):]
-        self.assertIn("offerSteer(text, turnID: turn)", fallback,
-                      "the bar still exists, but only on the branch the driver cannot steer on")
+    def test_the_offer_is_only_the_fallback_for_a_host_that_cannot_queue(self):
+        steer = function_body(MODEL_SRC, "public func steer(_ text: String, turnID: String) async")
+        self.assertIn("if Self.isSteerUnsupported(error) {", steer,
+                      "a host too old to queue answers 501, and that is the only path to the offer")
+        self.assertIn("steerOffer = SteerOffer(turnID: turnID, text: text)", steer)
         offer = function_body(MODEL_SRC, "public func offerSteer(_ text: String, turnID: String")
         self.assertNotIn("steerable", offer,
                          "the offer no longer carries a capability: it is only drawn when there is none")

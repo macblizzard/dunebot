@@ -242,9 +242,9 @@ class ASecondSendSteersAndItsAnswerIsShown(unittest.TestCase):
     def test_a_send_into_a_running_turn_goes_in_as_a_correction(self) -> None:
         send = body(MODEL_SRC, "public func send() async {", "\n    }")
         self.assertIn("let turn = await liveHostTurn(for: bot)", send)
-        # The owner's report: no choice bar for a driver that steers — the send path calls the
-        # route itself, and the host's answer is the only thing the owner sees.
-        self.assertIn("if canSteer(bot) {", send)
+        # No choice bar: the send path calls the route itself on every driver, and the host's
+        # answer — steered, or queued behind this turn — is the only thing the owner sees.
+        self.assertNotIn("if canSteer(bot) {", send)
         self.assertIn("await steer(text, turnID: turn)", send)
         steer = body(MODEL_SRC, "public func steer(_ text: String, turnID: String) async {", "\n    }")
         self.assertIn("try await events.steer(bot: bot, turnID: turnID, text: text)", steer)

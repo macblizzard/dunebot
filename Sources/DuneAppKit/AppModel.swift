@@ -3992,25 +3992,19 @@ public final class AppModel: ObservableObject {
         // `POST /v1/bots/{bot}/messages/{turn}/steer`. So the composer decides nothing: the words go
         // to that route and the host's answer (`202`, or the `501` sentence) is what the owner sees.
         //
-        // Only a driver whose table says it cannot steer is offered the fallback — cancel the turn
-        // and send, or send after — because a correction it would refuse is not a choice worth
-        // drawing. `canSteer` reads that table (`GET /v1/providers` → `session_steer`).
+        // The route is now the whole story on every driver: a steerable one injects the words, every
+        // other one keeps them in a host-side queue and fires them as the next turn when this one
+        // ends. The composer therefore does not pre-judge the driver any more — asking first is what
+        // made a mid-turn message on dsh and opencode look like a refusal. A host too old to queue
+        // still answers `501`, and that falls through to the same cancel-and-send offer as before.
         if isStreaming, !text.isEmpty, pendingAttachments.isEmpty,
            let bot = selectedBotID, let turn = await liveHostTurn(for: bot) {
-            // Read once per session, and only when a turn is busy — the ordinary send pays nothing
-            // for it. A table that could not be read is treated as "cannot steer", which is the
-            // answer that always has a working control behind it.
-            if steerableDrivers.isEmpty { await refreshSteerCapability() }
-            if canSteer(bot) {
-                // Claim the turn while the route answers, exactly as an ordinary send does: a
-                // second ⌘↩ in the same instant must not post the correction twice.
-                sending = true
-                defer { sending = false }
-                draft = ""
-                await steer(text, turnID: turn)
-            } else {
-                offerSteer(text, turnID: turn)
-            }
+            // Claim the turn while the route answers, exactly as an ordinary send does: a
+            // second ⌘↩ in the same instant must not post the correction twice.
+            sending = true
+            defer { sending = false }
+            draft = ""
+            await steer(text, turnID: turn)
             return
         }
         // Claim the turn **synchronously**, before the first await. The edit below (and the
@@ -5660,7 +5654,12 @@ public final class AppModel: ObservableObject {
                 transcript.append(TranscriptEntry(id: "steer-\(ack.turnID)-\(UUID().uuidString)",
                                                   role: .user, text: ack.text, at: ack.at ?? Date()))
             }
-            announceNote("Correction sent into the turn that is running")
+            if ack.queued {
+                let place = ack.position.map { " (number \($0) in its queue)" } ?? ""
+                announceNote("Queued\(place) — it runs the moment this turn ends")
+            } else {
+                announceNote("Correction sent into the turn that is running")
+            }
             lastSendError = nil
         } catch {
             if Self.isSteerUnsupported(error) {
