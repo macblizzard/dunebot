@@ -46,6 +46,17 @@ pub const PERSONA: &str = "persona";
 /// ([`seed_soul`]), which is the same file and the same route a later save writes.
 pub const SOUL: &str = "soul";
 
+/// The document a bot's remembered facts are read from: `PUT /v1/bots/{bot}/instructions/memory`,
+/// and `memories/MEMORY.md` on an engine profile. Separate from [`SOUL`] because the Memory pane
+/// saves it separately, and because an import has three documents to write, not one.
+pub const MEMORY: &str = "memory";
+
+/// The document behind "What it knows about you": `PUT /v1/bots/{bot}/instructions/user`, and
+/// `memories/USER.md` on an engine profile. The Memory pane reads all three documents, so an import
+/// that wrote only `soul` and `memory` left the owner's own portrait blank in the app while the file
+/// on disk held it.
+pub const USER: &str = "user";
+
 /// One document's ceiling. Generous for instructions, small enough that a mis-pasted manual is refused
 /// rather than replayed into every turn.
 pub const MAX_DOCUMENT_BYTES: usize = 64 * 1024;
@@ -272,30 +283,84 @@ fn set_private(path: &FsPath) {
     }
 }
 
-/// Seed a new bot's soul with the host's saved default for new bots (`bot_defaults.soul`).
+/// What seeding a document would do — decided once, so a writer and a preview cannot disagree.
 ///
-/// The write goes through [`document_path`] and [`write_atomic`] — the same two the route uses — so a
-/// seeded soul is indistinguishable from one the owner typed into the Soul pane: `document_names`
-/// lists it, the next turn replays it, and [`MAX_DOCUMENT_BYTES`] is the one ceiling rather than a
-/// second one for this path. Nothing is written when there is nothing to seed: a bot created while
-/// the default is empty has **no** `soul.md`, which the pane reads as "Not written yet", whereas an
-/// empty file would read as a soul that was written and then blanked.
+/// A backup preview has to say what an import will write *and* what it will refuse, and the importer
+/// must then do exactly that. One decision function, [`seed_plan`], and two thin callers
+/// ([`seed_document`] and the import's preview) is how the two answers stay the same answer.
+pub(crate) enum Seed {
+    /// Empty text: nothing to write, and nothing to report.
+    Nothing,
+    /// The document would be (or was) written.
+    Written,
+    /// Refused, in the sentence the pane or the preview shows.
+    Refused(String),
+}
+
+/// The document as it is on disk, or `""` when there is none — what an import reads to know whether
+/// a bot already has its own soul before it decides to write one.
+pub(crate) fn document_text(home: &FsPath, bot: &str, name: &str) -> String {
+    std::fs::read_to_string(document_path(home, bot, name)).unwrap_or_default()
+}
+
+/// Whether `text` may become document `name`, and why not when it may not.
 ///
-/// Best-effort at the call site: a bot that exists without a soul can be given one, and a create must
-/// not be undone by a default it could not write. The refusal is the route's own — a `soul.md` that is
-/// a symlink is refused here exactly as `PUT …/instructions/soul` refuses it, so the create leaves the
-/// bot with no soul rather than following the link or writing an empty file over it.
-pub(crate) fn seed_soul(home: &FsPath, bot: &str, text: &str) -> Result<(), String> {
+/// The same two limits the route applies — [`MAX_DOCUMENT_BYTES`] per document and [`MAX_DOCUMENTS`]
+/// per bot — because a seeded or imported document that a save would refuse would leave the bot
+/// holding instructions its own pane could not have produced. A document that already exists is
+/// never counted as a new one, so re-seeding `soul` never trips the count.
+pub(crate) fn seed_plan(home: &FsPath, bot: &str, name: &str, text: &str) -> Seed {
     if text.trim().is_empty() {
-        return Ok(());
+        return Seed::Nothing;
+    }
+    if !valid_name(name) {
+        return Seed::Refused(format!("`{name}` is not an instruction name"));
     }
     if text.len() > MAX_DOCUMENT_BYTES {
-        return Err(format!(
-            "the saved default soul is larger than {MAX_DOCUMENT_BYTES} bytes (it is {})",
+        return Seed::Refused(format!(
+            "the document `{name}` is larger than {MAX_DOCUMENT_BYTES} bytes (it is {})",
             text.len()
         ));
     }
-    write_document(&document_path(home, bot, SOUL), text).map_err(|refusal| refusal.message)
+    let existing = document_names(home, bot);
+    if !existing.iter().any(|known| known == name) && existing.len() >= MAX_DOCUMENTS {
+        return Seed::Refused(format!(
+            "this bot already has {MAX_DOCUMENTS} instruction documents, so `{name}` was not added"
+        ));
+    }
+    Seed::Written
+}
+
+/// Seed one document from text the host did not type: a create's default soul, or an import's soul
+/// and memory.
+///
+/// The write goes through [`document_path`] and [`write_document`] — the same two the route uses — so
+/// a seeded document is indistinguishable from one the owner typed into the pane: `document_names`
+/// lists it, the next turn replays it, and the ceiling is the route's own. `Ok(false)` means there
+/// was nothing to write, which is not a failure: an empty string is "unknown", never "erase".
+///
+/// The refusal is the route's own — a document left as a symlink is refused here exactly as
+/// `PUT …/instructions/{name}` refuses it, so the caller leaves the bot without that document rather
+/// than following the link or writing an empty file over it.
+pub(crate) fn seed_document(home: &FsPath, bot: &str, name: &str, text: &str) -> Result<bool, String> {
+    match seed_plan(home, bot, name, text) {
+        Seed::Nothing => Ok(false),
+        Seed::Refused(why) => Err(why),
+        Seed::Written => write_document(&document_path(home, bot, name), text)
+            .map(|_| true)
+            .map_err(|refusal| refusal.message),
+    }
+}
+
+/// Seed a new bot's soul with the host's saved default for new bots (`bot_defaults.soul`).
+///
+/// Kept as its own name because that is the step `bot_admin::create` takes; the write is
+/// [`seed_document`]'s, so a seeded soul is indistinguishable from one the owner typed into the Soul
+/// pane. Nothing is written when there is nothing to seed: a bot created while the default is empty
+/// has **no** `soul.md`, which the pane reads as "Not written yet", whereas an empty file would read
+/// as a soul that was written and then blanked.
+pub(crate) fn seed_soul(home: &FsPath, bot: &str, text: &str) -> Result<(), String> {
+    seed_document(home, bot, SOUL, text).map(|_| ())
 }
 
 /// The documents block a turn is injected with, or `""` when the bot has none.
