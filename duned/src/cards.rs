@@ -22,6 +22,19 @@
 //! read-only — the same door `previews.rs` and `search.rs` use; nothing about the engine's
 //! database is written from here.
 //!
+//! One base is not enough, because a bot writes where its instructions tell it to. `agent-cards`
+//! was written for a profile-shaped home and told a bot to write under `profiles/<bot>/cards/`; a
+//! harness bot on a direct host instead runs in `bots/<bot>/harness/workspace`, and this host mints
+//! its own session ids (`harness-<bot>`, `conversation-<token>`) into its *own* store rather than an
+//! engine `state.db`. So the route resolves a small ordered list — the recorded `cwd`, the bot's
+//! home, its workspace, then that profile path — and every candidate is canonicalised and held to
+//! the same containment rule. Without that list a card that exists, written exactly as instructed,
+//! read `no_such_card` on both apps: the route never looked in the directory the bot was standing
+//! in.
+//!
+//! When every candidate is missing, the host log names each path that was tried (one line);
+//! the client still gets plain `no_such_card`, because a phone cannot act on a host path.
+//!
 //! Snapshots: the first successful read of `(session, message, card)` is stored in [`Store`], and
 //! every later successful read moves it forward (the spec's live poll). When the file is gone the
 //! snapshot is served instead, so a thread opened a week later still draws its approval. Two
@@ -189,22 +202,56 @@ fn valid_session(session: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-/// Where a session's card files live: its recorded working directory, else the profile directory.
+/// Where a session's card files live: what the engine recorded, plus where this host's bots
+/// actually write. See [`Session::card_bases`] for the order and the reason for each entry.
 #[derive(Debug)]
 struct Session {
-    profile: String,
+    /// The engine profile that owns the row, when an engine `state.db` has one.
+    profile: Option<String>,
     cwd: Option<PathBuf>,
+    /// The harness bot whose conversation this id names, when *this* host minted the id.
+    bot: Option<String>,
 }
 
 impl Session {
-    fn base(&self, st: &AppState) -> PathBuf {
+    /// Every directory whose `cards/` may hold this session's card, nearest first.
+    ///
+    /// The engine's recorded `cwd` comes first because that is where the turn that wrote the marker
+    /// ran, and it is the only answer when a session has no bot behind it. Next come the two places
+    /// a harness bot's instructions point it at: its home (`bots/<bot>/harness`, which is its
+    /// `HOME`, so `~/cards` lands there) and its workspace (`bots/<bot>/harness/workspace`, the
+    /// directory the ACP child actually runs in). Last is `profiles/<bot>`: the path `agent-cards`
+    /// taught before this host had bots of its own. It stays because cards written by that skill
+    /// should not vanish, and because a bot honouring the skill it was given is not a bug in the bot.
+    ///
+    /// A candidate may repeat — a harness bot's recorded cwd *is* its workspace — and the first
+    /// spelling wins: a duplicate could otherwise turn one refusal into a later miss.
+    fn card_bases(&self, st: &AppState) -> Vec<PathBuf> {
+        let mut bases: Vec<PathBuf> = Vec::new();
         // A relative cwd would resolve against *this service's* working directory, which is not
         // the bot's; treating it as absent is the only honest reading. The engine writes absolute
         // paths, so this only fires on a hand-edited row.
         if let Some(cwd) = self.cwd.as_ref().filter(|p| p.is_absolute()) {
-            return cwd.clone();
+            bases.push(cwd.clone());
+        } else if let Some(profile) = self.profile.as_ref() {
+            bases.push(st.engine_home.join("profiles").join(profile));
         }
-        st.engine_home.join("profiles").join(&self.profile)
+        if let Some(bot) = self.bot.as_ref() {
+            let harness = crate::harness::binding::harness_home(&st.home, bot);
+            bases.push(harness.clone());
+            bases.push(harness.join("workspace"));
+            bases.push(st.engine_home.join("profiles").join(bot));
+        }
+        let mut seen: Vec<PathBuf> = Vec::new();
+        bases.retain(|base| {
+            if seen.contains(base) {
+                false
+            } else {
+                seen.push(base.clone());
+                true
+            }
+        });
+        bases
     }
 }
 
@@ -231,6 +278,14 @@ fn open_readonly(path: &FsPath) -> Option<Connection> {
 
 /// The session row, wherever it lives. The route only receives the id, so the owning profile is
 /// whichever `state.db` has that row — the same enumeration the search and preview routes do.
+///
+/// An engine row is not the only kind. A direct host mints its own conversation ids
+/// (`harness-<bot>`, then `conversation-<token>` after a reset) and keeps them in *this* service's
+/// store, so the engine-shaped walk below can never find one. That is the whole of the live
+/// failure this route was fixed for: a `harness-aria` request found no session row, so the route
+/// answered `no_such_card` before it had built a single path, while the card sat in
+/// `bots/aria/harness/workspace/cards/`. Looking the id up in our own conversations table is what
+/// turns the id into a bot, and the bot into directories.
 fn find_session(st: &AppState, session: &str) -> Option<Session> {
     if !valid_session(session) {
         return None;
@@ -266,11 +321,20 @@ fn find_session(st: &AppState, session: &str) -> Option<Session> {
             .flatten()
             .filter(|c| !c.trim().is_empty());
         return Some(Session {
-            profile,
+            profile: Some(profile),
             cwd: cwd.map(PathBuf::from),
+            bot: None,
         });
     }
-    None
+    // Not an engine session. A conversation this host owns names its bot directly, and that is
+    // enough to know every directory the bot could have written in.
+    st.store
+        .conversation_bot(session)
+        .map(|bot| Session {
+            profile: None,
+            cwd: None,
+            bot: Some(bot),
+        })
 }
 
 /// The file, its mtime, validated. See the module docs for the order the guards run in.
@@ -336,6 +400,39 @@ fn read_card(base: &FsPath, id: &str) -> Result<(Value, String), CardError> {
         .map(iso8601)
         .unwrap_or_else(|_| iso8601(SystemTime::now()));
     Ok((card, mtime))
+}
+
+/// The first of `bases` that holds a readable `cards/<id>.json`, in order.
+///
+/// A miss is not an answer until every candidate has been tried. A *refusal* does not stop the
+/// search either — a readable card in another candidate is still the card the bot meant — but when
+/// none is readable the refusal is the answer, never `no_such_card`: too large, not JSON and a
+/// symlink out of its own base are statements about a file that exists, and the client must show
+/// "not available" rather than fall back to a snapshot of something the bot has replaced.
+fn read_first(bases: &[PathBuf], id: &str) -> Result<(Value, String), CardError> {
+    let mut refusal = CardError::Missing;
+    for base in bases {
+        match read_card(base, id) {
+            Ok(found) => return Ok(found),
+            Err(CardError::Missing) => {}
+            Err(other) => refusal = other,
+        }
+    }
+    Err(refusal)
+}
+
+/// One line, host-side, naming each path that was tried. Never in the response: the client's
+/// contract for "gone" is `no_such_card` alone, and a host path is not something an app can act on.
+fn log_missing(session: &str, card_id: &str, tried: &[PathBuf]) {
+    if tried.is_empty() {
+        eprintln!("cards: {card_id} not found (session {session:?} is not known to this host)");
+        return;
+    }
+    let paths: Vec<String> = tried.iter().map(|path| path.display().to_string()).collect();
+    eprintln!(
+        "cards: {card_id} not found for session {session:?}; tried {}",
+        paths.join(", ")
+    );
 }
 
 #[cfg(unix)]
@@ -2024,11 +2121,17 @@ pub async fn get_card(
     }
 
     // The live file wins while it is readable; a refusal is remembered so the answer below can be
-    // its own code rather than "missing" once the snapshot lookup misses too.
+    // its own code rather than "missing" once the snapshot lookup misses too. `tried` is for the
+    // log line only — the same paths, spelled out, so a missing card says where it looked.
     let mut refusal: Option<CardError> = None;
+    let mut tried: Vec<PathBuf> = Vec::new();
     if let Some(session) = find_session(&st, &q.session) {
-        let base = session.base(&st);
-        match read_card(&base, &card_id) {
+        let bases = session.card_bases(&st);
+        tried = bases
+            .iter()
+            .map(|base| base.join("cards").join(format!("{card_id}.json")))
+            .collect();
+        match read_first(&bases, &card_id) {
             Ok((card, mtime)) => {
                 // First read persists; a later poll moves the row forward. A file that is missing
                 // is not a read and must not erase what a reader already saw.
@@ -2076,6 +2179,8 @@ pub async fn get_card(
         };
         return Err(refusal.into_fail(detail));
     }
+    // Nothing readable anywhere: one line to the host log, plain `no_such_card` to the client.
+    log_missing(&q.session, &card_id, &tried);
     Err(CardError::Missing.into_fail("no card file and no snapshot for this message"))
 }
 
@@ -2087,8 +2192,10 @@ pub async fn get_card(
 /// the path containment, [`validate_kind`]) and with the same refusals, so a card cannot draw on
 /// the page and be refused on the phone.
 ///
-/// The order is the order a bot writes in: the engine-shaped profile first, then the harness home,
-/// then the harness workspace (the directory an ACP agent actually runs in).
+/// The order is the order a bot writes in, the same fallbacks the device route uses once a session
+/// has no recorded `cwd`: the harness home (where `~/cards` lands), the workspace (the directory an
+/// ACP agent actually runs in, and what the skill now tells a bot to use), then the engine-shaped
+/// profile directory the older skill taught.
 pub(crate) fn read_for_bot(
     st: &AppState,
     bot: &str,
@@ -2096,19 +2203,11 @@ pub(crate) fn read_for_bot(
 ) -> Result<(Value, String), CardError> {
     let harness = crate::harness::binding::harness_home(&st.home, bot);
     let bases = [
-        st.engine_home.join("profiles").join(bot),
         harness.clone(),
         harness.join("workspace"),
+        st.engine_home.join("profiles").join(bot),
     ];
-    let mut refusal = CardError::Missing;
-    for base in bases {
-        match read_card(&base, id) {
-            Ok(found) => return Ok(found),
-            Err(CardError::Missing) => {}
-            Err(other) => refusal = other,
-        }
-    }
-    Err(refusal)
+    read_first(&bases, id)
 }
 
 #[cfg(test)]
@@ -2483,6 +2582,110 @@ mod tests {
             .await
             .expect("32 KB is allowed");
         assert_eq!(ok.0["card"]["title"], "Exact");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The live shape this route was fixed for: a harness bot on a direct host writes
+    /// `cards/<id>.json` in the directory its turn runs in (`bots/<bot>/harness/workspace`), and the
+    /// app asks with the session id its transcript carries — `harness-<bot>`, an id *this* host
+    /// minted into its own store, with no engine `sessions` row behind it.
+    #[tokio::test]
+    async fn a_card_in_a_harness_workspace_is_served_by_the_conversation_id() {
+        let dir = scratch("harness-workspace");
+        let st = state(&dir);
+        let bot = "aria";
+        let conversation = st.store.conversation_ensure(bot);
+        assert_eq!(
+            conversation.id,
+            crate::harness_turn::transcript_session(bot),
+            "the first conversation is the id the apps send"
+        );
+        let harness = crate::harness::binding::harness_home(&st.home, bot);
+        write_card(
+            &harness.join("workspace"),
+            CARD,
+            &valid_card("From the workspace"),
+        );
+
+        let ok = fetch(&st, auth(), CARD, &conversation.id, "m-1")
+            .await
+            .expect("a card in the workspace is served");
+        assert_eq!(ok.0["card"]["title"], "From the workspace");
+
+        // And it is snapshotted under that same id, so the thread still draws after a clean-up.
+        std::fs::remove_dir_all(harness.join("workspace")).unwrap();
+        let again = fetch(&st, auth(), CARD, &conversation.id, "m-1")
+            .await
+            .expect("served from the snapshot");
+        assert_eq!(again.0["card"]["title"], "From the workspace");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The other directory a bot honours: its `HOME` is `bots/<bot>/harness`, so `~/cards` and a
+    /// skill that says "in your own home" both land here.
+    #[tokio::test]
+    async fn a_card_in_the_bot_home_is_served() {
+        let dir = scratch("harness-home");
+        let st = state(&dir);
+        let conversation = st.store.conversation_ensure("aria");
+        let harness = crate::harness::binding::harness_home(&st.home, "aria");
+        write_card(&harness, CARD, &valid_card("From the home"));
+
+        let ok = fetch(&st, auth(), CARD, &conversation.id, "m-1")
+            .await
+            .expect("a card in the bot's home is served");
+        assert_eq!(ok.0["card"]["title"], "From the home");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Every candidate is held to the same rule: a symlink out of the directory is refused, not
+    /// followed — including one in a fallback the bot is now encouraged to use.
+    #[tokio::test]
+    async fn a_symlink_out_of_a_bot_directory_is_refused() {
+        let dir = scratch("harness-symlink");
+        let st = state(&dir);
+        let conversation = st.store.conversation_ensure("aria");
+        let harness = crate::harness::binding::harness_home(&st.home, "aria");
+        let elsewhere = harness.join("workspace");
+        std::fs::create_dir_all(elsewhere.join("cards")).unwrap();
+        let secret = dir.join("secret.json");
+        std::fs::write(&secret, valid_card("Leaked")).unwrap();
+        std::os::unix::fs::symlink(&secret, elsewhere.join("cards").join(format!("{CARD}.json")))
+            .unwrap();
+
+        let (status, code) = err_code(
+            fetch(&st, auth(), CARD, &conversation.id, "m-1")
+                .await
+                .unwrap_err(),
+        );
+        assert_eq!(
+            (status, code.as_str()),
+            (StatusCode::FORBIDDEN, "outside_base")
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A bot conversation with no card anywhere: every candidate is tried, then the answer is the
+    /// same `no_such_card` the client has always drawn (the paths go to the host log, not the body).
+    #[tokio::test]
+    async fn a_card_in_none_of_the_bot_directories_is_no_such_card() {
+        let dir = scratch("harness-missing");
+        let st = state(&dir);
+        let conversation = st.store.conversation_ensure("aria");
+
+        let (status, code) = err_code(
+            fetch(&st, auth(), CARD, &conversation.id, "m-1")
+                .await
+                .unwrap_err(),
+        );
+        assert_eq!(
+            (status, code.as_str()),
+            (StatusCode::NOT_FOUND, "no_such_card")
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

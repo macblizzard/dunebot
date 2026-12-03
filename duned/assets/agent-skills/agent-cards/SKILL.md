@@ -2,7 +2,7 @@
 name: agent-cards
 description: Cards for questions, approvals, tasks (Dunebot + Desktop).
 managed_by: dune-bridge
-version: 1.1.0
+version: 1.2.0
 author: Dunebot
 license: MIT
 platforms: [linux, macos, windows]
@@ -98,8 +98,8 @@ The shape: one `approval` card whose actions are the options.
 }
 ```
 
-Then write the file under `cards/<id>.json` in this chat's working directory and put the marker on its
-own line in your reply:
+Then write the file under `cards/<id>.json` in this chat's working directory — never a `profiles/` path
+(see "The line in your reply") — and put the marker on its own line in your reply:
 
     ::card{id="q-1" kind="approval" file="cards/q-1.json"}
 
@@ -301,12 +301,11 @@ Put this on its own line in your reply (nothing else on that line):
   broken card where a question should be. Never post a tag from memory, ahead of the write, or because you
   announced the card in prose and meant to write it next. After writing, prove it parses before you send the
   reply (`python3 -c 'import json;json.load(open("cards/<id>.json"))'`).
-- **Two places the host looks for that file, so write to both when they differ.** The host resolves
-  `cards/<id>.json` against the conversation's working directory when that path is absolute, and against
-  `profiles/<bot>/cards/` when it is not. A terminal or cron turn whose cwd is somewhere like `/root` while
-  the native app reads the bot's profile directory is how a perfectly valid card file ends up invisible: write
-  the same bytes to `cards/<id>.json` **and** `~/.hermes/profiles/<bot>/cards/<id>.json`. The tag's `file`
-  attribute stays relative either way.
+- **Write `cards/<id>.json` in your current working directory, never under a `profiles/` path.** That is the
+  directory the turn runs in, and the first place the host looks for the card. `~/.hermes/profiles/<bot>/cards/`
+  is a path an older skill taught: the host still accepts it as a last resort so old cards keep drawing, but a
+  card written only there can stay invisible. Run `pwd` when unsure — the file tool's relative path is against
+  it, and the tag's `file` attribute stays relative either way.
 - Keep the line out of code blocks and backticks, or it is shown as text.
 - One line per card. Text before and after it in the same reply is shown around the card.
 

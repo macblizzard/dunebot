@@ -1062,6 +1062,25 @@ impl Store {
         conversation_by_id(&conn, bot, id)
     }
 
+    /// The bot that owns a conversation id, whichever id it is — `harness-<bot>` for the first one,
+    /// `conversation-<token>` after a reset.
+    ///
+    /// The card route is handed only the `session` its client sent, and a direct host's session ids
+    /// are conversation ids in *this* database (`harness_turn.rs` mints them), not engine session
+    /// rows. Reading the owner back is what lets that route find a harness bot's directories at
+    /// all; without it every card on a direct host answered `no_such_card` before it looked.
+    pub fn conversation_bot(&self, id: &str) -> Option<String> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT bot FROM conversations WHERE id = ?1",
+            params![id],
+            |r| r.get::<_, String>(0),
+        )
+        .optional()
+        .ok()
+        .flatten()
+    }
+
     /// The conversation this member answers in for one room, or `None` when the pair has not spoken
     /// yet (and no conversation has been minted for it).
     ///
