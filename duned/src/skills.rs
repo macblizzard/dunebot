@@ -763,10 +763,18 @@ pub const HARNESS_SKILLS_DIR: &str = ".claude/skills";
 /// One function, because two answers to "where does a bot's skill go" is how the Computer tab came
 /// to say "installed" while no bot could see the file.
 pub fn harness_skills_root(state_home: &Path, bot: &str) -> PathBuf {
+    harness_skills_root_or_reason(state_home, bot).0
+}
+
+/// The same answer, with the reason when it had to fall back — for the install, which says the
+/// reason out loud instead of writing into a folder the bot's harness may never read and logging a
+/// cheerful `written=N`.
+pub fn harness_skills_root_or_reason(state_home: &Path, bot: &str) -> (PathBuf, Option<String>) {
     let home = crate::harness::binding::harness_home(state_home, bot);
-    crate::harness::binding::load(state_home, bot)
-        .map(|bound| bound.driver.skills_dir(&home))
-        .unwrap_or_else(|_| home.join(HARNESS_SKILLS_DIR))
+    match crate::harness::binding::load(state_home, bot) {
+        Ok(bound) => (bound.driver.skills_dir(&home), None),
+        Err(err) => (home.join(HARNESS_SKILLS_DIR), Some(err.to_string())),
+    }
 }
 
 /// Every **bot** on this host that can receive a skill: `(label, skills root)`.
@@ -788,8 +796,12 @@ pub fn bot_targets(state_home: &Path) -> Vec<(String, PathBuf)> {
         .collect()
 }
 
-/// Every target this host has, in the order an install writes them: the engine's own roots first
-/// (a host that has one), then one per harness-backed bot.
+/// Every target this host has: the engine's own roots first (a host that has one), then one per
+/// harness-backed bot.
+///
+/// This is the **read** view — [`inspect`] reports this set, so the Computer row counts the same
+/// bots the boot install writes. The install itself does not walk this list: it asks
+/// [`install_for_bot`] for each bound bot, so that boot and creation share one per-bot path.
 pub fn all_targets(engine_home: &Path, state_home: &Path) -> Vec<(String, PathBuf)> {
     let mut out = targets(engine_home);
     for (label, dir) in bot_targets(state_home) {
@@ -820,6 +832,18 @@ pub fn loopback_url(bind: &str, port: u16) -> String {
 /// Called on every boot, so it must be safe to repeat: identical content is left untouched, and a
 /// changed template is picked up on the next start (a template update ships with the binary).
 ///
+/// A **bot** is installed through [`install_for_bot`], the same call `POST /v1/bots` and the backup
+/// import make, rather than by building a target list here. Boot used to walk [`all_targets`] and
+/// call [`install_into`] on each directory in it: a second answer to "where does this bot's skills
+/// go", built from a different list than the create path's. The two agreed only while both happened
+/// to ask the driver, and a bot whose binding could not be read still had its skills written into
+/// the `.claude/skills` fallback — a folder an `omp` or `dsh` child never opens — while the run
+/// reported `written=1`. One function, called per bot, decides that folder in one place for boot,
+/// creation and the backup import.
+///
+/// The engine's own roots (a shared directory and one per profile) are whole directories rather
+/// than bots, so they keep the plain [`install_into`] pass; they come first, as before.
+///
 /// Best effort on purpose, exactly as in the bridge: a skills directory this process cannot write
 /// must not stop the service from serving, and the next start simply tries again.
 pub fn install(
@@ -842,22 +866,24 @@ pub fn install(
     }
 
     let cli = report.cli.clone();
-    for (label, root) in all_targets(engine_home, state_home) {
+    let mut seen: Vec<PathBuf> = Vec::new();
+    for (label, root) in targets(engine_home) {
         let results = install_into(&root, BUNDLED_SKILLS, host_os, cli.as_deref(), endpoints);
-        let profile = ProfileReport {
-            profile: label,
-            dir: root,
-            results,
-        };
-        // One line per target, naming it: "written=0 current=4" on every boot is the healthy case,
-        // and a target that lost its skills shows up as written=4 with no other explanation needed.
-        eprintln!(
-            "skills: {} {} ({})",
-            profile.profile,
-            profile.summary(),
-            profile.dir.display()
-        );
-        report.profiles.push(profile);
+        seen.push(root.clone());
+        record_target(&mut report, label, root, results);
+    }
+    // Every bound bot, by name, through the create path's function: a bot missing one skill gets it
+    // on the next restart without being recreated, because the pass is per skill and per bot.
+    for bot in crate::harness::binding::bound_bots(state_home) {
+        let root = harness_skills_root(state_home, &bot);
+        // An engine profile and a bot cannot share a harness home in practice, but writing the same
+        // directory twice would double-count it in the "N targets" line.
+        if seen.contains(&root) {
+            continue;
+        }
+        seen.push(root.clone());
+        let results = install_for_bot(state_home, &bot, host_os, endpoints);
+        record_target(&mut report, format!("bot:{bot}"), root, results);
     }
 
     eprintln!(
@@ -879,6 +905,25 @@ pub fn install(
     );
     report
 }
+
+/// One line per target, naming it: "written=0 current=4" on every boot is the healthy case, and a
+/// target that lost its skills shows up as written=4 with no other explanation needed. Shared by
+/// the engine pass and the per-bot pass so both read the same way in the log.
+fn record_target(report: &mut Report, profile: String, dir: PathBuf, results: Vec<SkillResult>) {
+    let entry = ProfileReport {
+        profile,
+        dir,
+        results,
+    };
+    eprintln!(
+        "skills: {} {} ({})",
+        entry.profile,
+        entry.summary(),
+        entry.dir.display()
+    );
+    report.profiles.push(entry);
+}
+
 
 // ---- inspection (read only) --------------------------------------------------------------------
 
@@ -1033,6 +1078,10 @@ fn state_token(state: &TargetState) -> &'static str {
 /// Give one bot its own copy of the bundled skills — the same pass boot makes, for a single
 /// harness home, with the CLI path the install already put on disk.
 ///
+/// This is *the* per-bot install: boot calls it for every bound bot, and so do bot creation and the
+/// backup import. It resolves the folder through [`harness_skills_root`], which asks the bot's
+/// driver, so a bot is never written somewhere its harness cannot read.
+///
 /// Called when a bot is created: without it, a bot made minutes after launch is blind to the Mac
 /// until the next restart or until somebody presses Install, which is exactly the state the owner
 /// cannot see from the app (the row says "Installed" for the host, not for *that* bot).
@@ -1044,7 +1093,16 @@ pub fn install_for_bot(
 ) -> Vec<SkillResult> {
     let cli = state_home.join("bin").join(CLI_SCRIPT);
     let cli = cli.is_file().then_some(cli);
-    let root = harness_skills_root(state_home, bot);
+    let (root, fallback) = harness_skills_root_or_reason(state_home, bot);
+    if let Some(reason) = fallback {
+        // Say it rather than swallow it: a fallback root is a folder this bot's driver may never
+        // read, so a `written=10` here would otherwise look like a healthy install of a bot that
+        // can see none of it.
+        eprintln!(
+            "skills: bot {bot} has no usable binding ({reason}); writing to {}",
+            root.display()
+        );
+    }
     install_into(&root, BUNDLED_SKILLS, host_os, cli.as_deref(), endpoints)
 }
 
@@ -1837,6 +1895,105 @@ print(json.dumps({
         let source = std::fs::read_to_string(&helper).unwrap();
         assert!(source.contains("DUNED_LOCAL_TOKEN"), "the token comes from the harness env");
         assert!(!source.contains("Bearer eyJ"), "no token is hardcoded");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A boot must leave *every* bound bot with *every* bundled skill, in the folder its own driver
+    /// reads — and must repair a bot whose folder is stale, emptied, or holding only the legacy
+    /// `.claude/skills` tree from when it ran `opencode`.
+    ///
+    /// This is the shape the live host was in: `cody`/`aria` run `omp` and `jason` runs `dsh`, so
+    /// their skills live in `.omp/agent/skills` and `.dsh/skills`; their `.claude/skills` folders are
+    /// leftovers nothing reads. A pass that installs "a bot" somewhere other than the driver's
+    /// folder looks healthy (`written=N`) while the harness sees nothing, which is why the assertion
+    /// is per driver folder and per skill rather than a count.
+    #[test]
+    fn a_boot_reaches_a_bot_of_every_driver_and_repairs_a_stale_or_empty_folder() {
+        let root = scratch("mixed-drivers");
+        let engine = root.join("engine");
+        let state = root.join("state");
+        std::fs::create_dir_all(&engine).unwrap();
+        let bots = [
+            ("aria", "opencode", ".claude/skills"),
+            ("cody", "omp", ".omp/agent/skills"),
+            ("jason", "dsh", ".dsh/skills"),
+            ("tinker", "codex", ".agents/skills"),
+        ];
+        for (bot, harness, _) in bots {
+            let home = state.join("bots").join(bot).join("harness");
+            std::fs::create_dir_all(&home).unwrap();
+            std::fs::write(
+                home.join("binding.json"),
+                format!("{{\"harness\":\"{harness}\"}}"),
+            )
+            .unwrap();
+        }
+        // One bot holds an older render of ours, one has an empty folder, and one has a populated
+        // legacy `.claude/skills` tree that its driver never opens — the misleading state the host
+        // was measured in.
+        let cody = state.join("bots/cody/harness/.omp/agent/skills");
+        std::fs::create_dir_all(cody.join("file-share")).unwrap();
+        std::fs::write(
+            cody.join("file-share/SKILL.md"),
+            b"---\nname: file-share\nversion: 0.9.0\nmanaged_by: dune-bridge\n---\n\nold\n",
+        )
+        .unwrap();
+        std::fs::create_dir_all(state.join("bots/jason/harness/.dsh/skills")).unwrap();
+        let legacy = state.join("bots/jason/harness/.claude/skills");
+        std::fs::create_dir_all(legacy.join(SKILL_NAME)).unwrap();
+        std::fs::write(
+            legacy.join(SKILL_NAME).join("SKILL.md"),
+            format!("---\nname: {SKILL_NAME}\nversion: 0.9.0\n{MANAGED_MARKER}\n---\n\nold\n"),
+        )
+        .unwrap();
+
+        let first = install(&engine, &state, "linux", &endpoints());
+        assert_eq!(first.installed_for(), bots.len(), "every bound bot must be reached");
+        assert!(first.failed().is_empty(), "{:?}", first.failed());
+
+        for (bot, _, rel) in bots {
+            for skill in BUNDLED_SKILLS {
+                let path = state
+                    .join("bots")
+                    .join(bot)
+                    .join("harness")
+                    .join(rel)
+                    .join(skill.name)
+                    .join("SKILL.md");
+                assert!(path.is_file(), "{} was not written for {bot}", path.display());
+                let body = std::fs::read_to_string(&path).unwrap();
+                assert!(body.contains(MANAGED_MARKER), "{bot}/{} is not an installable copy", skill.name);
+                for placeholder in [CLI_PLACEHOLDER, BIN_PLACEHOLDER, API_PLACEHOLDER,
+                                    BROWSER_PLACEHOLDER, TOKEN_FILE_PLACEHOLDER] {
+                    assert!(!body.contains(placeholder), "{bot}/{} kept {placeholder}", skill.name);
+                }
+            }
+        }
+        // The stale render was refreshed in place, with the old text kept beside it.
+        assert!(cody.join("file-share/SKILL.md.previous").is_file());
+
+        // A bot that loses one skill (deleted by hand, or a half-written install) gets exactly that
+        // one back on the next boot, without being recreated.
+        std::fs::remove_dir_all(state.join("bots/aria/harness/.claude/skills/file-share")).unwrap();
+        let second = install(&engine, &state, "linux", &endpoints());
+        assert_eq!(second.written(), 1, "only the missing skill is written");
+        assert!(second.failed().is_empty(), "{:?}", second.failed());
+        assert!(state
+            .join("bots/aria/harness/.claude/skills/file-share/SKILL.md")
+            .is_file());
+
+        // Nothing left to do, anywhere: every bot's own folder, per bot label.
+        let third = install(&engine, &state, "linux", &endpoints());
+        assert_eq!(third.written(), 0);
+        for profile in third.profiles.iter().filter(|p| p.profile.starts_with("bot:")) {
+            assert!(
+                profile.results.iter().all(|r| r.outcome == Outcome::Current),
+                "{} is not fully current: {:?}",
+                profile.profile,
+                profile.summary()
+            );
+        }
 
         let _ = std::fs::remove_dir_all(&root);
     }

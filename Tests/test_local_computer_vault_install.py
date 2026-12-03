@@ -188,14 +188,42 @@ class CTheInstallReachesEveryBot(unittest.TestCase):
         self.assertIn("harness_home(state_home, bot)", skills)
         self.assertIn('.join(HARNESS_SKILLS_DIR)', skills)
 
-    def test_the_install_and_the_status_use_the_same_target_set(self) -> None:
+    def test_the_boot_install_and_a_new_bot_share_one_per_bot_function(self) -> None:
         skills = text(SKILLS_RS)
-        install = block(skills, "pub fn install(", "/// Give one bot its own copy")
+        install = block(skills, "pub fn install(", "/// One line per target")
+        # Boot names the bots itself and asks the same function `POST /v1/bots` asks, per bot.
+        self.assertIn("crate::harness::binding::bound_bots(state_home)", install)
+        loop = block(
+            install,
+            "for bot in crate::harness::binding::bound_bots(state_home)",
+            "    eprintln!(\n        \"skills: {} targets",
+        )
+        self.assertIn("install_for_bot(state_home, &bot, host_os, endpoints)", loop)
+        # ...instead of building a second target list that contains bot roots: that list is how
+        # boot and creation could disagree about a driver's folder without either reporting it.
+        self.assertNotIn("all_targets(engine_home, state_home)", install)
+        self.assertNotIn("bot_targets(state_home)", install)
+        # One resolver for "where a bot's skills go", one per-bot install.
+        self.assertEqual(skills.count("pub fn harness_skills_root("), 1)
+        self.assertEqual(skills.count("pub fn install_for_bot("), 1)
+        # A binding that cannot be read is named, not swallowed: the install says which folder it
+        # fell back to instead of logging a healthy `written=N` for a bot that can see none of it.
+        per_bot = block(skills, "pub fn install_for_bot(", "/// Read this host's install state")
+        self.assertIn("harness_skills_root_or_reason(state_home, bot)", per_bot)
+        self.assertIn("no usable binding", per_bot)
+        # The read-only status keeps the combined view, so its count is the set boot writes.
         inspect = block(skills, "pub fn inspect(", "#[cfg(test)]")
-        for body, name in ((install, "install"), (inspect, "inspect")):
-            self.assertIn("all_targets(engine_home, state_home)", body, name)
-        self.assertNotIn("in targets(engine_home)", install)
-        self.assertNotIn("in targets(engine_home)", inspect)
+        self.assertIn("all_targets(engine_home, state_home)", inspect)
+
+    def test_the_boot_guard_covers_every_driver_and_a_missing_skill(self) -> None:
+        skills = text(SKILLS_RS)
+        guard = skills[skills.index("fn a_boot_reaches_a_bot_of_every_driver"):]
+        for harness in ('"opencode"', '"omp"', '"dsh"', '"codex"'):
+            self.assertIn(harness, guard, f"the boot guard does not cover {harness}")
+        # The skill that was missing on the host, and the repair path for removing one by hand.
+        self.assertIn('"file-share"', guard)
+        self.assertIn("remove_dir_all(state.join(\"bots/aria/harness/.claude/skills/file-share\"))", guard)
+
 
     def test_a_new_bot_gets_its_copy_at_creation(self) -> None:
         admin = text(BOT_ADMIN_RS)
