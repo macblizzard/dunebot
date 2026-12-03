@@ -11,12 +11,20 @@
 //! ```text
 //! GET  /v1/integrations                     -> {configured, user, services[]}
 //! POST /v1/integrations/{slug}/connect       {alias?} -> {url}
-//! GET  /v1/integrations/{slug}/tools        -> {tools:[{slug,name}]}
+//! GET  /v1/integrations/{slug}/tools?limit&cursor&offset
+//!                                            -> {tools:[{slug,name,description,input_parameters}],
+//!                                                limit, offset, returned, total?, has_more,
+//!                                                complete, next_cursor?}
 //! POST /v1/integrations/{slug}/alias         {alias, account_id?}
 //! POST /v1/integrations/{slug}/disconnect    {account_id?}
-//! POST /v1/integrations/run                  {tool_slug, arguments, account_id?}
+//! POST /v1/integrations/run                  {tool_slug | tool, arguments, account_id?}
 //! GET  /v1/integrations/{slug}/key-fields    -> {slug, fields:[{name,label,required,secret}]}
 //! POST /v1/integrations/{slug}/key-connect   {values} -> {ok, account_id, status}
+//!
+//! `tool_slug` is the canonical field on `run`; `tool` is accepted as an alias because the first
+//! shipped script sent it and every documented call then answered 422. The tool listing is paged —
+//! a bare 50-row answer hid working tools such as GitHub's repositories call — and each row carries
+//! Composio's own input schema so a bot does not guess `owner`/`repo` before a write.
 //! GET|POST|DELETE /v1/integrations/composio   -> the project key, masked (see `integration_keys`)
 //! GET|POST|DELETE /v1/integrations/tailscale  -> a tailnet API key, masked
 //! ```
@@ -31,7 +39,7 @@
 //! status answer names which one is in force and never the value.
 
 use crate::routes::{require_device, AppState};
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
 use serde::Deserialize;
@@ -44,6 +52,18 @@ const API: &str = "https://backend.composio.dev/api/v3.1";
 const TIMEOUT_SECS: u64 = 20;
 const DEFAULT_USER: &str = "dune-owner";
 const USER_AGENT: &str = "duned/1.0";
+
+/// Rows per tool-listing answer when the caller does not ask. Fifty is a readable screen, not a cap.
+const TOOLS_DEFAULT_LIMIT: usize = 50;
+/// The most this route will return in one answer. Composio's own page limit is 1000; 200 keeps a
+/// bot's context small while still making a 130-tool toolkit visible in one call. Asking for more
+/// is refused with 422 rather than silently clamped, so a caller never believes it saw everything.
+const TOOLS_MAX_LIMIT: usize = 200;
+/// How far `offset`/`cursor` may walk. Composio pages the catalogue itself, so every listing is
+/// fetched from the start and sliced; this bound keeps one request from issuing a hundred calls.
+const TOOLS_MAX_OFFSET: usize = 10_000;
+/// Composio's own ceiling for one `/tools` page (documented `limit` max).
+const COMPOSIO_MAX_PAGE: usize = 1000;
 
 /// What the Integrations screen offers, in the order the app shows them.
 ///
@@ -73,6 +93,21 @@ struct Composio {
     key: String,
     user: String,
     client: reqwest::Client,
+    /// Where the API lives. Production is `API`; a test points this at a loopback stub so the
+    /// status mapping is exercised through a real socket rather than mocked away.
+    base: String,
+}
+
+/// A non-2xx or malformed answer from Composio, with the status and the message it gave.
+///
+/// `call` keeps its old `String` surface for routes whose failure is one sentence, but anything
+/// that must tell an unknown tool from an upstream refusal needs both halves: a 404 for a tool slug
+/// that does not exist and a 404 for an account Composio will not use are the same status and
+/// different mistakes.
+#[derive(Debug, Clone)]
+struct Upstream {
+    status: u16,
+    message: String,
 }
 
 /// One HTTP client for every Composio call. Cheap to clone (it is an `Arc` inside) and useless to
@@ -125,6 +160,7 @@ fn composio(st: &AppState) -> Composio {
         key,
         user: if user.is_empty() { DEFAULT_USER.to_string() } else { user },
         client: client().clone(),
+        base: API.to_string(),
     }
 }
 
@@ -133,15 +169,21 @@ impl Composio {
         !self.key.is_empty()
     }
 
-    async fn call(&self, method: &str, path: &str, body: Option<Value>) -> Result<Value, String> {
+    async fn call_detailed(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+    ) -> Result<Value, Upstream> {
         if !self.configured() {
-            return Err("no Composio key on this host".to_string());
+            return Err(Upstream { status: 503, message: "no Composio key on this host".to_string() });
         }
-        let url = format!("{API}{path}");
+        let url = format!("{}{path}", self.base);
         let mut request = self
             .client
             .request(
-                reqwest::Method::from_bytes(method.as_bytes()).map_err(|_| "bad method".to_string())?,
+                reqwest::Method::from_bytes(method.as_bytes())
+                    .map_err(|_| Upstream { status: 500, message: "bad method".to_string() })?,
                 &url,
             )
             .header("x-api-key", &self.key)
@@ -150,25 +192,82 @@ impl Composio {
         if let Some(body) = body {
             request = request.json(&body);
         }
-        let response = request.send().await.map_err(|e| format!("Composio unreachable: {e}"))?;
+        let response = request.send().await.map_err(|e| Upstream {
+            status: 503,
+            message: format!("Composio unreachable: {e}"),
+        })?;
         let status = response.status();
         let text = response.text().await.unwrap_or_default();
         if !status.is_success() {
-            // The body can echo the request back; report the status only.
-            return Err(format!("Composio refused the request ({})", status.as_u16()));
+            return Err(Upstream { status: status.as_u16(), message: upstream_message(&text, status) });
         }
-        serde_json::from_str(&text).map_err(|_| "Composio returned something that is not JSON".to_string())
+        serde_json::from_str(&text).map_err(|_| Upstream {
+            status: 502,
+            message: "Composio returned something that is not JSON".to_string(),
+        })
+    }
+
+    /// The one-sentence form most routes want. The status is already folded into a `StatusCode`
+    /// by the caller, so a failure here is only ever reported as a sentence plus that caller's
+    /// choice of code.
+    async fn call(&self, method: &str, path: &str, body: Option<Value>) -> Result<Value, String> {
+        self.call_detailed(method, path, body).await.map_err(|e| e.message)
     }
 
     /// Items out of either shape Composio uses: `{items:[…]}` or a bare list.
     async fn items(&self, path: &str) -> Result<Vec<Value>, String> {
         let reply = self.call("GET", path, None).await?;
-        let items = match &reply {
-            Value::Object(map) => map.get("items").cloned().unwrap_or_else(|| json!([])),
-            Value::Array(_) => reply.clone(),
-            _ => json!([]),
-        };
-        Ok(items.as_array().cloned().unwrap_or_default())
+        Ok(items_of(&reply))
+    }
+
+    /// One toolkit's tools, fetched from the start up to `want` rows.
+    ///
+    /// Composio pages with an opaque cursor and no offset, so the route fetches enough rows to
+    /// cover the caller's window and slices that. `next` and `total` are carried out unchanged so
+    /// the answer can say truthfully whether the window is the whole catalogue.
+    async fn tools_up_to(&self, slug: &str, want: usize) -> Result<ToolBatch, String> {
+        let mut collected: Vec<Value> = Vec::new();
+        let mut cursor: Option<String> = None;
+        let mut next: Option<String> = None;
+        let mut total: Option<u64> = None;
+        loop {
+            let remaining = want.saturating_sub(collected.len());
+            if remaining == 0 {
+                break;
+            }
+            let page_size = remaining.min(COMPOSIO_MAX_PAGE);
+            let mut path = format!(
+                "/tools?toolkit_slug={}&limit={}",
+                urlencoding::encode(slug),
+                page_size
+            );
+            if let Some(cursor) = &cursor {
+                path.push_str(&format!("&cursor={}", urlencoding::encode(cursor)));
+            }
+            let reply = self.call("GET", &path, None).await?;
+            if let Some(value) = reply.get("total_items").and_then(Value::as_u64) {
+                total = Some(value);
+            }
+            next = reply.get("next_cursor").and_then(Value::as_str).map(str::to_string);
+            let page = items_of(&reply);
+            let got = page.len();
+            collected.extend(page);
+            if got == 0 || next.is_none() {
+                break;
+            }
+            cursor = next.clone();
+        }
+        Ok(ToolBatch { items: collected, next, total })
+    }
+
+    /// Whether a tool slug exists at all — the question that turns an upstream 404 into "you typed
+    /// the wrong slug" rather than "Composio refused".
+    async fn tool_exists(&self, tool: &str) -> Result<bool, Upstream> {
+        let path = format!("/tools?tool_slugs={}&limit=1", urlencoding::encode(tool));
+        let reply = self.call_detailed("GET", &path, None).await?;
+        Ok(items_of(&reply)
+            .iter()
+            .any(|row| row.get("slug").and_then(Value::as_str) == Some(tool)))
     }
 
     /// Active accounts, or the reason they could not be read.
@@ -361,13 +460,63 @@ impl Composio {
     }
 }
 
+/// What one upstream `/tools` walk came back with: the rows collected, the upstream cursor for
+/// anything beyond them (if any), and Composio's own total when it gave one.
+struct ToolBatch {
+    items: Vec<Value>,
+    next: Option<String>,
+    total: Option<u64>,
+}
+
+fn items_of(reply: &Value) -> Vec<Value> {
+    match reply {
+        Value::Object(map) => map
+            .get("items")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default(),
+        Value::Array(rows) => rows.clone(),
+        _ => Vec::new(),
+    }
+}
+
+/// The message Composio sent, or the plain status sentence when it sent no structured error.
+///
+/// Only the structured `error.message` / `message` / `detail` is read; echoing the whole body would
+/// repeat whatever the request contained, and a refusal is not a place to leak an argument back.
+fn upstream_message(text: &str, status: StatusCode) -> String {
+    if let Ok(body) = serde_json::from_str::<Value>(text) {
+        for pointer in ["/error/message", "/message", "/detail"] {
+            if let Some(message) = body.pointer(pointer).and_then(Value::as_str) {
+                if !message.trim().is_empty() {
+                    return message.trim().to_string();
+                }
+            }
+        }
+    }
+    format!("Composio refused the request ({})", status.as_u16())
+}
+
 fn toolkit_of(row: &Value) -> String {
     let nested = row.get("toolkit").and_then(|t| t.get("slug")).and_then(|s| s.as_str());
     let flat = row.get("toolkit_slug").and_then(|s| s.as_str());
     nested.or(flat).unwrap_or("").trim().to_lowercase()
 }
 
-fn account_label(row: &Value, index: usize) -> String {
+/// The toolkit a Composio tool slug belongs to: slugs are `{TOOLKIT}_{ACTION}` and the catalogue
+/// slugs are the lower-case prefix (`GMAIL_SEND_EMAIL` → `gmail`). `None` when the prefix is not a
+/// toolkit this host offers, which is the only case where an account cannot be narrowed.
+fn toolkit_for_tool(tool: &str) -> Option<&'static str> {
+    let prefix = tool.split('_').next().unwrap_or("").to_ascii_lowercase();
+    CATALOG.iter().map(|(slug, _, _)| *slug).find(|slug| *slug == prefix)
+}
+
+/// A label that does not move when the account list is reordered.
+///
+/// `account 1`, `account 2` were positional: adding a second Gmail renamed the first, so an account
+/// a bot had just been told to use answered under a different name a moment later. The alias/email
+/// is the owner's word for it; failing that, the id's tail is stable for as long as the account is.
+fn account_label(row: &Value) -> String {
     for key in ["alias", "alias_name", "email", "account_email"] {
         if let Some(value) = row.get(key).and_then(|v| v.as_str()) {
             if !value.trim().is_empty() {
@@ -375,7 +524,38 @@ fn account_label(row: &Value, index: usize) -> String {
             }
         }
     }
-    format!("account {}", index + 1)
+    match account_id(row) {
+        Some(id) => {
+            let tail: String = id.chars().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect();
+            if tail.is_empty() {
+                "account".to_string()
+            } else {
+                format!("account {tail}")
+            }
+        }
+        None => "account".to_string(),
+    }
+}
+
+/// An account id written so it can be recognised but not reused by accident from a log line.
+fn mask_account(id: &str) -> String {
+    let chars: Vec<char> = id.trim().chars().collect();
+    match chars.len() {
+        0 => "…".to_string(),
+        1..=8 => format!("{}…", chars[..3.min(chars.len())].iter().collect::<String>()),
+        n => format!(
+            "{}…{}",
+            chars[..4].iter().collect::<String>(),
+            chars[n - 4..].iter().collect::<String>()
+        ),
+    }
+}
+
+fn account_candidates(rows: &[Value]) -> String {
+    rows.iter()
+        .filter_map(|row| account_id(row).map(|id| format!("{id} ({})", account_label(row))))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 fn account_id(row: &Value) -> Option<String> {
@@ -411,8 +591,7 @@ fn services(rows: Result<Vec<Value>, String>, configured: bool, user: &str) -> V
         let rows: Vec<&Value> = all.iter().filter(|r| toolkit_of(r) == slug).collect();
         let accounts: Vec<Value> = rows
             .iter()
-            .enumerate()
-            .map(|(i, row)| json!({"id": account_id(row), "label": account_label(row, i)}))
+            .map(|row| json!({"id": account_id(row), "label": account_label(row)}))
             .collect();
         services.push(json!({
             "slug": slug,
@@ -464,29 +643,156 @@ pub async fn connect(
     }
 }
 
+/// Query for the tool listing. Every value is a string so this module owns the parse and can say
+/// what was wrong with it; axum's own integer rejection is a bare 400 with no explanation.
+#[derive(Deserialize, Default)]
+pub struct ToolsQuery {
+    #[serde(default)]
+    pub limit: Option<String>,
+    /// Opaque to the caller: pass `next_cursor` back verbatim.
+    #[serde(default)]
+    pub cursor: Option<String>,
+    #[serde(default)]
+    pub offset: Option<String>,
+}
+
+/// `(offset, limit)` for one listing, or the refusal that says which input was wrong.
+fn tools_window(query: &ToolsQuery) -> Result<(usize, usize), Fail> {
+    let limit = match query.limit.as_deref().map(str::trim).filter(|v| !v.is_empty()) {
+        None => TOOLS_DEFAULT_LIMIT,
+        Some(raw) => raw.parse::<usize>().map_err(|_| {
+            bad(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                format!("limit must be a whole number between 1 and {TOOLS_MAX_LIMIT}"),
+            )
+        })?,
+    };
+    if limit == 0 || limit > TOOLS_MAX_LIMIT {
+        return Err(bad(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!("limit must be between 1 and {TOOLS_MAX_LIMIT}"),
+        ));
+    }
+    let explicit = query.offset.as_deref().map(str::trim).filter(|v| !v.is_empty());
+    let offset = match (query.cursor.as_deref().map(str::trim).filter(|v| !v.is_empty()), explicit) {
+        (Some(_), Some(_)) => {
+            return Err(bad(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "pass cursor or offset, not both",
+            ))
+        }
+        (Some(cursor), None) => cursor.parse::<usize>().map_err(|_| {
+            bad(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "cursor is not one this host issued; pass back next_cursor verbatim",
+            )
+        })?,
+        (None, Some(offset)) => offset.parse::<usize>().map_err(|_| {
+            bad(StatusCode::UNPROCESSABLE_ENTITY, "offset must be a whole number")
+        })?,
+        (None, None) => 0,
+    };
+    if offset > TOOLS_MAX_OFFSET {
+        return Err(bad(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            format!("offset must not exceed {TOOLS_MAX_OFFSET}"),
+        ));
+    }
+    Ok((offset, limit))
+}
+
+/// One row of the listing.
+///
+/// `description` and `input_parameters` are copied from the task level of Composio's
+/// `GET /api/v3.1/tools` items (`description` and `input_parameters` respectively). That schema is
+/// the tool's own JSON schema — `type`, `properties` and `required`, with each property's `type` —
+/// so a caller reads `owner`/`repo`/`per_page` instead of guessing them before a write. Nothing here
+/// is synthesised: a tool with no schema gets no `input_parameters` field rather than an invented
+/// empty one.
+fn tool_record(tool: &Value) -> Option<Value> {
+    let slug = tool.get("slug").and_then(Value::as_str)?.trim();
+    if slug.is_empty() {
+        return None;
+    }
+    let mut record = json!({
+        "slug": slug,
+        "name": tool.get("name").and_then(Value::as_str).unwrap_or(""),
+        "description": tool.get("description").and_then(Value::as_str).unwrap_or(""),
+    });
+    if let Some(schema) = tool.get("input_parameters") {
+        if schema.is_object() {
+            record["input_parameters"] = schema.clone();
+        }
+    }
+    Some(record)
+}
+
+/// Slice one window out of the rows fetched so far and say truthfully whether that is all.
+///
+/// `complete` is the answer the old route could not give: it returned 50 alphabetical rows with no
+/// cursor, so a bot could not tell "this toolkit has 50 tools" from "this host stopped at 50". Here
+/// `complete` is true only when Composio's total says the window reaches the end (or, with no total,
+/// when there is no next upstream cursor and nothing left in hand).
+fn tools_page(
+    all: &[Value],
+    upstream_next: Option<&str>,
+    total: Option<u64>,
+    offset: usize,
+    limit: usize,
+) -> Value {
+    let tools: Vec<Value> = all
+        .iter()
+        .skip(offset)
+        .take(limit)
+        .filter_map(tool_record)
+        .collect();
+    let returned = tools.len();
+    let next_offset = offset.saturating_add(returned);
+    let more = match total {
+        Some(total) => (next_offset as u64) < total,
+        None => upstream_next.is_some() || all.len() > next_offset,
+    };
+    let mut body = json!({
+        "tools": tools,
+        "limit": limit,
+        "offset": offset,
+        "returned": returned,
+        "has_more": more,
+        "complete": !more,
+    });
+    if let Some(total) = total {
+        body["total"] = json!(total);
+    }
+    if more {
+        body["next_cursor"] = json!(next_offset.to_string());
+    }
+    body
+}
+
+/// The listing, without the device gate: the piece a test can point at a stub upstream.
+async fn tool_listing(api: &Composio, slug: &str, query: &ToolsQuery) -> Result<Value, Fail> {
+    let (offset, limit) = tools_window(query)?;
+    let want = offset.saturating_add(limit);
+    let batch = api
+        .tools_up_to(slug, want)
+        .await
+        .map_err(|e| bad(StatusCode::CONFLICT, e))?;
+    let mut body = tools_page(&batch.items, batch.next.as_deref(), batch.total, offset, limit);
+    body["toolkit"] = json!(slug);
+    Ok(body)
+}
+
 pub async fn tools(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
     Path(slug): Path<String>,
+    Query(query): Query<ToolsQuery>,
 ) -> Result<Json<Value>, Fail> {
     require_device(&st, &headers)?;
     if !valid_slug(&slug) {
         return Err(bad(StatusCode::NOT_FOUND, "unknown integration"));
     }
-    let path = format!("/tools?toolkit_slug={}&limit=50", urlencoding::encode(&slug));
-    match composio(&st).items(&path).await {
-        Ok(rows) => {
-            let tools: Vec<Value> = rows
-                .iter()
-                .filter_map(|t| {
-                    let slug = t.get("slug").and_then(|s| s.as_str())?;
-                    Some(json!({"slug": slug, "name": t.get("name").and_then(|n| n.as_str()).unwrap_or("")}))
-                })
-                .collect();
-            Ok(Json(json!({ "tools": tools })))
-        }
-        Err(e) => Err(bad(StatusCode::CONFLICT, e)),
-    }
+    tool_listing(&composio(&st), &slug, &query).await.map(Json)
 }
 
 #[derive(Deserialize)]
@@ -568,13 +874,155 @@ pub async fn disconnect(
     Ok(StatusCode::NO_CONTENT)
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 pub struct RunBody {
+    /// Canonical name. `tool` is accepted too: the first shipped script sent it and every
+    /// documented call answered `missing field tool_slug` with a 422, which read as a broken route.
+    #[serde(default, alias = "tool")]
     pub tool_slug: String,
     #[serde(default)]
     pub arguments: Option<Map<String, Value>>,
     #[serde(default)]
     pub account_id: Option<String>,
+}
+
+/// The account a run should use, or the refusal that names the input to change.
+///
+/// Without an account id this used to leave the choice to Composio's session, which silently picks
+/// one — with two Gmails, the wrong mailbox half the time. A single active account is now stated
+/// explicitly; more than one is refused with the candidates in the sentence. An id or a label is
+/// accepted, because the listing prints both and a bot should not have to translate.
+async fn choose_account(
+    api: &Composio,
+    tool: &str,
+    requested: Option<&str>,
+) -> Result<Option<String>, Fail> {
+    let toolkit = toolkit_for_tool(tool);
+    let rows = match api.accounts(toolkit).await {
+        Ok(rows) => rows,
+        // A read that failed is not evidence the account is wrong: let the execute call speak
+        // rather than refusing a run because the listing was briefly unavailable.
+        Err(_) => return Ok(requested.map(str::to_string)),
+    };
+    if let Some(requested) = requested.map(str::trim).filter(|v| !v.is_empty()) {
+        if let Some(id) = rows.iter().find_map(|row| {
+            account_id(row).filter(|id| id.eq_ignore_ascii_case(requested))
+        }) {
+            return Ok(Some(id));
+        }
+        let by_label: Vec<&Value> = rows
+            .iter()
+            .filter(|row| account_label(row).eq_ignore_ascii_case(requested))
+            .collect();
+        return match by_label.len() {
+            1 => Ok(account_id(by_label[0])),
+            0 => Err(bad(
+                StatusCode::CONFLICT,
+                format!(
+                    "account `{}` is not connected for {tool}; pass account_id as one of: {}",
+                    mask_account(requested),
+                    account_candidates(&rows)
+                ),
+            )),
+            _ => Err(bad(
+                StatusCode::CONFLICT,
+                format!(
+                    "`{requested}` matches more than one connected account for {tool}; pass account_id as one of: {}",
+                    account_candidates(&rows)
+                ),
+            )),
+        };
+    }
+    match rows.len() {
+        0 => Ok(None),
+        1 => Ok(account_id(&rows[0])),
+        _ => Err(bad(
+            StatusCode::CONFLICT,
+            format!(
+                "{tool} can use more than one connected account; pass account_id as one of: {}",
+                account_candidates(&rows)
+            ),
+        )),
+    }
+}
+
+/// A tool result that says `successful: false` with HTTP 200 is a failure, and the old route passed
+/// it through as one. The sentence names the tool and the upstream status so a bot reports "GitHub
+/// said 404" rather than "the call worked and returned nothing".
+fn failed_tool_sentence(tool: &str, reply: &Value) -> String {
+    let data = reply.get("data");
+    let status = data
+        .and_then(|d| d.get("status_code"))
+        .and_then(Value::as_u64);
+    let http_error = data
+        .and_then(|d| d.get("http_error"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|v| !v.is_empty());
+    match (status, http_error) {
+        (Some(status), Some(error)) => format!("{tool} failed upstream (HTTP {status}): {error}"),
+        (Some(status), None) => format!("{tool} failed upstream (HTTP {status})"),
+        (None, Some(error)) => format!("{tool} failed upstream: {error}"),
+        (None, None) => match reply.get("error").and_then(Value::as_str) {
+            Some(error) if !error.trim().is_empty() => format!("{tool} failed: {}", error.trim()),
+            _ => format!("{tool} failed and Composio did not say why"),
+        },
+    }
+}
+
+/// The sentence for a tool slug Composio does not know, with the listing call that would have
+/// answered the question. It deliberately differs from the account sentence: both used to arrive
+/// as `Composio refused the request (404)`, which named neither mistake.
+fn unknown_tool_sentence(tool: &str) -> String {
+    match toolkit_for_tool(tool) {
+        Some(slug) => format!(
+            "no tool named `{tool}` was found; list this toolkit's tools with GET /v1/integrations/{slug}/tools"
+        ),
+        None => format!(
+            "no tool named `{tool}` was found; list a toolkit's tools with GET /v1/integrations/{{slug}}/tools"
+        ),
+    }
+}
+
+/// `run`, without the device gate: a stub upstream can exercise every branch.
+async fn run_tool(api: &Composio, body: RunBody) -> Result<Json<Value>, Fail> {
+    let tool = body.tool_slug.trim().to_string();
+    if tool.is_empty() {
+        return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "a tool is required"));
+    }
+    let requested = body
+        .account_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|v| !v.is_empty());
+    let account = choose_account(api, &tool, requested).await?;
+    let path = format!("/tools/execute/{}", urlencoding::encode(&tool));
+    let mut payload = json!({
+        "user_id": api.user,
+        "arguments": body.arguments.unwrap_or_default(),
+    });
+    if let Some(account) = account {
+        payload["connected_account_id"] = json!(account);
+    }
+    match api.call_detailed("POST", &path, Some(payload)).await {
+        Ok(reply) => {
+            if reply.get("successful").and_then(Value::as_bool) == Some(false) {
+                return Err(bad(StatusCode::BAD_GATEWAY, failed_tool_sentence(&tool, &reply)));
+            }
+            Ok(Json(reply))
+        }
+        Err(upstream) => {
+            // A 404 may be a slug that does not exist or a genuine refusal. Ask whether the tool
+            // exists before blaming the caller; anything else keeps the upstream status and message.
+            if upstream.status == 404 && matches!(api.tool_exists(&tool).await, Ok(false)) {
+                return Err(bad(StatusCode::CONFLICT, unknown_tool_sentence(&tool)));
+            }
+            Err(bad(
+                StatusCode::from_u16(upstream.status).unwrap_or(StatusCode::BAD_GATEWAY),
+                upstream.message,
+            ))
+        }
+    }
 }
 
 pub async fn run(
@@ -583,22 +1031,7 @@ pub async fn run(
     Json(body): Json<RunBody>,
 ) -> Result<Json<Value>, Fail> {
     require_device(&st, &headers)?;
-    if body.tool_slug.trim().is_empty() {
-        return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "a tool is required"));
-    }
-    let path = format!("/tools/execute/{}", urlencoding::encode(body.tool_slug.trim()));
-    let mut payload = json!({
-        "user_id": composio(&st).user,
-        "arguments": body.arguments.unwrap_or_default(),
-    });
-    if let Some(account) = body.account_id {
-        payload["connected_account_id"] = json!(account);
-    }
-    composio(&st)
-        .call("POST", &path, Some(payload))
-        .await
-        .map(Json)
-        .map_err(|e| bad(StatusCode::CONFLICT, e))
+    run_tool(&composio(&st), body).await
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -950,5 +1383,352 @@ mod tests {
                 "the integrations answer must never carry `{forbidden}`: {rendered}"
             );
         }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // The seven integration faults, through a loopback stand-in for Composio.
+    // ---------------------------------------------------------------------------------------
+
+    fn api_at(base: &str) -> Composio {
+        Composio {
+            key: "test-key".into(),
+            user: DEFAULT_USER.into(),
+            client: client().clone(),
+            base: base.to_string(),
+        }
+    }
+
+    /// A stand-in Composio: the three endpoints these routes use, answering from one plan.
+    #[derive(Clone, Default)]
+    struct Stub {
+        accounts: Vec<Value>,
+        tools: Vec<Value>,
+        execute_status: u16,
+        execute: Value,
+    }
+
+    async fn stub_accounts(
+        State(stub): State<Arc<Stub>>,
+        Query(query): Query<std::collections::HashMap<String, String>>,
+    ) -> Json<Value> {
+        let mut rows = stub.accounts.clone();
+        if let Some(slug) = query.get("toolkit_slug") {
+            rows.retain(|row| toolkit_of(row) == *slug);
+        }
+        Json(json!({"items": rows}))
+    }
+
+    async fn stub_tools(
+        State(stub): State<Arc<Stub>>,
+        Query(query): Query<std::collections::HashMap<String, String>>,
+    ) -> Json<Value> {
+        let mut rows = stub.tools.clone();
+        if let Some(wanted) = query.get("tool_slugs") {
+            rows.retain(|row| {
+                wanted
+                    .split(',')
+                    .any(|slug| row.get("slug").and_then(Value::as_str) == Some(slug))
+            });
+        }
+        let limit = query
+            .get("limit")
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(rows.len().max(1));
+        let total = rows.len() as u64;
+        let page: Vec<Value> = rows.into_iter().take(limit).collect();
+        let more = (page.len() as u64) < total;
+        Json(json!({
+            "items": page,
+            "total_items": total,
+            "total_pages": 1,
+            "current_page": 1,
+            "next_cursor": if more { json!("upstream-next") } else { Value::Null },
+        }))
+    }
+
+    async fn stub_execute(State(stub): State<Arc<Stub>>) -> (StatusCode, Json<Value>) {
+        let status = StatusCode::from_u16(stub.execute_status).unwrap_or(StatusCode::OK);
+        (status, Json(stub.execute.clone()))
+    }
+
+    async fn stub_server(stub: Stub) -> String {
+        let app = axum::Router::new()
+            .route("/connected_accounts", axum::routing::get(stub_accounts))
+            .route("/tools", axum::routing::get(stub_tools))
+            .route("/tools/execute/{slug}", axum::routing::post(stub_execute))
+            .with_state(Arc::new(stub));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind stub");
+        let addr = listener.local_addr().expect("addr");
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+        format!("http://{addr}")
+    }
+
+    fn gmail_account(id: &str, label: &str) -> Value {
+        json!({"id": id, "status": "ACTIVE", "alias": label, "toolkit": {"slug": "gmail"}})
+    }
+
+    fn generated_tools(count: usize) -> Vec<Value> {
+        (0..count)
+            .map(|i| json!({"slug": format!("GITHUB_TOOL_{i:03}"), "name": format!("Tool {i}")}))
+            .collect()
+    }
+
+    /// Fault 1: the shipped script sent `tool`; the route demanded `tool_slug` and 422'd every
+    /// documented call. Both spellings are the same request now, and the canonical name stays.
+    #[test]
+    fn the_run_body_accepts_the_canonical_name_and_the_tool_alias() {
+        let canonical: RunBody =
+            serde_json::from_value(json!({"tool_slug": "GMAIL_SEND_EMAIL"})).expect("canonical");
+        let alias: RunBody =
+            serde_json::from_value(json!({"tool": "GMAIL_SEND_EMAIL"})).expect("alias");
+        assert_eq!(canonical.tool_slug, "GMAIL_SEND_EMAIL");
+        assert_eq!(alias.tool_slug, "GMAIL_SEND_EMAIL");
+        // A body with neither is still a 422 from the handler, not a serde error naming a field.
+        let empty: RunBody = serde_json::from_value(json!({})).expect("empty body");
+        assert!(empty.tool_slug.is_empty());
+    }
+
+    /// Faults 2 and 3: a tool that failed came back 200 with `successful: false` and a null
+    /// `data`, which the script printed as success. It is a 502 whose sentence names the tool and
+    /// the status the upstream gave.
+    #[tokio::test]
+    async fn a_failed_tool_answers_502_naming_it_and_the_upstream_status() {
+        let base = stub_server(Stub {
+            accounts: vec![gmail_account("acc-1", "work")],
+            execute_status: 200,
+            execute: json!({
+                "successful": false,
+                "data": {"http_error": "Not Found", "status_code": 404},
+                "error": null,
+                "log_id": "log-1"
+            }),
+            ..Default::default()
+        })
+        .await;
+        let err = run_tool(
+            &api_at(&base),
+            RunBody { tool_slug: "GMAIL_SEND_EMAIL".into(), ..Default::default() },
+        )
+        .await
+        .expect_err("a failed tool must not answer 200");
+        assert_eq!(err.0, StatusCode::BAD_GATEWAY);
+        let detail = err.1 .0["detail"].as_str().expect("detail");
+        assert!(detail.contains("GMAIL_SEND_EMAIL"), "{detail}");
+        assert!(detail.contains("404"), "{detail}");
+    }
+
+    #[tokio::test]
+    async fn a_successful_tool_stays_200_and_keeps_its_data() {
+        let base = stub_server(Stub {
+            accounts: vec![gmail_account("acc-1", "work")],
+            execute_status: 200,
+            execute: json!({"successful": true, "data": {"messages": [1, 2]}, "error": null}),
+            ..Default::default()
+        })
+        .await;
+        let body = run_tool(
+            &api_at(&base),
+            RunBody { tool_slug: "GMAIL_FETCH_EMAILS".into(), ..Default::default() },
+        )
+        .await
+        .expect("success");
+        assert_eq!(body.0["successful"], true);
+        assert_eq!(body.0["data"]["messages"], json!([1, 2]));
+    }
+
+    /// Fault 4: the listing stopped at 50 alphabetical rows with no cursor or total, so a working
+    /// GitHub tool past the fiftieth was invisible. A window past 50 is returned and the answer
+    /// says whether it is all of it.
+    #[tokio::test]
+    async fn the_listing_pages_past_fifty_and_reports_true_completeness() {
+        let base = stub_server(Stub { tools: generated_tools(130), ..Default::default() }).await;
+        let api = api_at(&base);
+
+        let first = tool_listing(
+            &api,
+            "github",
+            &ToolsQuery { limit: Some("100".into()), ..Default::default() },
+        )
+        .await
+        .expect("first page");
+        assert_eq!(first["tools"].as_array().expect("tools").len(), 100);
+        assert_eq!(first["returned"], 100);
+        assert_eq!(first["total"], 130);
+        assert_eq!(first["complete"], false);
+        assert_eq!(first["has_more"], true);
+        let cursor = first["next_cursor"].as_str().expect("next_cursor").to_string();
+
+        let second = tool_listing(
+            &api,
+            "github",
+            &ToolsQuery { cursor: Some(cursor), ..Default::default() },
+        )
+        .await
+        .expect("second page");
+        assert_eq!(second["tools"].as_array().expect("tools").len(), 30);
+        assert_eq!(second["complete"], true);
+        assert_eq!(second["has_more"], false);
+        assert!(second.get("next_cursor").is_none(), "the last page has no cursor");
+
+        // The default is 50 — still a window, and it says so rather than reading as the catalogue.
+        let default = tool_listing(&api, "github", &ToolsQuery::default())
+            .await
+            .expect("default page");
+        assert_eq!(default["tools"].as_array().expect("tools").len(), 50);
+        assert_eq!(default["complete"], false);
+
+        // A ceiling that is refused, not silently clamped to a smaller page.
+        let over = tool_listing(
+            &api,
+            "github",
+            &ToolsQuery { limit: Some("500".into()), ..Default::default() },
+        )
+        .await
+        .expect_err("limit above the ceiling");
+        assert_eq!(over.0, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(over.1 .0["detail"].as_str().unwrap().contains("200"));
+    }
+
+    /// Fault 5: a record was only `{slug, name}`, so `owner`/`repo`/`per_page` had to be guessed.
+    /// The description and Composio's input schema come through unchanged.
+    #[tokio::test]
+    async fn a_listing_carries_the_tool_input_schema() {
+        let tool = json!({
+            "slug": "GITHUB_CREATE_ISSUE",
+            "name": "Create issue",
+            "description": "Create an issue in a repository",
+            "input_parameters": {
+                "type": "object",
+                "properties": {
+                    "owner": {"type": "string"},
+                    "repo": {"type": "string"},
+                    "per_page": {"type": "integer"}
+                },
+                "required": ["owner", "repo"]
+            }
+        });
+        let base = stub_server(Stub { tools: vec![tool], ..Default::default() }).await;
+        let body = tool_listing(&api_at(&base), "github", &ToolsQuery::default())
+            .await
+            .expect("listing");
+        let row = &body["tools"][0];
+        assert_eq!(row["description"], "Create an issue in a repository");
+        assert_eq!(row["input_parameters"]["required"], json!(["owner", "repo"]));
+        assert_eq!(row["input_parameters"]["properties"]["owner"]["type"], "string");
+        assert_eq!(row["input_parameters"]["properties"]["per_page"]["type"], "integer");
+    }
+
+    /// Fault 6: a typo in the slug and an unknown account both arrived as
+    /// `Composio refused the request (404)`. The two sentences now name the input that was wrong.
+    #[tokio::test]
+    async fn an_unknown_tool_and_a_bad_account_answer_different_sentences() {
+        let base = stub_server(Stub {
+            accounts: vec![gmail_account("acc-1", "work")],
+            tools: vec![json!({"slug": "GMAIL_SEND_EMAIL"})],
+            execute_status: 404,
+            execute: json!({"error": {"message": "not found"}}),
+        })
+        .await;
+        let api = api_at(&base);
+
+        let unknown = run_tool(
+            &api,
+            RunBody { tool_slug: "GMAIL_TYPO".into(), ..Default::default() },
+        )
+        .await
+        .expect_err("unknown slug");
+        assert_eq!(unknown.0, StatusCode::CONFLICT);
+        let unknown_detail = unknown.1 .0["detail"].as_str().expect("detail").to_string();
+        assert!(unknown_detail.contains("GMAIL_TYPO"), "{unknown_detail}");
+        assert!(
+            unknown_detail.contains("/v1/integrations/gmail/tools"),
+            "an unknown slug must point at the listing: {unknown_detail}"
+        );
+
+        let bad = run_tool(
+            &api,
+            RunBody {
+                tool_slug: "GMAIL_SEND_EMAIL".into(),
+                account_id: Some("acc-bad-9".into()),
+                ..Default::default()
+            },
+        )
+        .await
+        .expect_err("bad account");
+        assert_eq!(bad.0, StatusCode::CONFLICT);
+        let bad_detail = bad.1 .0["detail"].as_str().expect("detail").to_string();
+        assert!(bad_detail.contains(&mask_account("acc-bad-9")), "{bad_detail}");
+        assert!(bad_detail.contains("acc-1 (work)"), "{bad_detail}");
+        assert_ne!(unknown_detail, bad_detail, "the two mistakes must not read alike");
+    }
+
+    /// The other half of fault 6: a real refusal keeps Composio's status and message rather than
+    /// being flattened into 409.
+    #[tokio::test]
+    async fn a_genuine_refusal_keeps_the_upstream_status_and_message() {
+        let base = stub_server(Stub {
+            accounts: vec![gmail_account("acc-1", "work")],
+            tools: vec![json!({"slug": "GMAIL_SEND_EMAIL"})],
+            execute_status: 429,
+            execute: json!({"error": {"message": "rate limited"}}),
+        })
+        .await;
+        let err = run_tool(
+            &api_at(&base),
+            RunBody { tool_slug: "GMAIL_SEND_EMAIL".into(), ..Default::default() },
+        )
+        .await
+        .expect_err("refusal");
+        assert_eq!(err.0, StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(err.1 .0["detail"], "rate limited");
+    }
+
+    /// Fault 7: `run` without an account silently let Composio pick one. With two Gmails it now
+    /// refuses and names both, so the caller can choose.
+    #[tokio::test]
+    async fn an_ambiguous_run_names_the_accounts_instead_of_picking_one() {
+        let base = stub_server(Stub {
+            accounts: vec![gmail_account("acc-1", "work"), gmail_account("acc-2", "personal")],
+            ..Default::default()
+        })
+        .await;
+        let err = run_tool(
+            &api_at(&base),
+            RunBody { tool_slug: "GMAIL_SEND_EMAIL".into(), ..Default::default() },
+        )
+        .await
+        .expect_err("two accounts");
+        assert_eq!(err.0, StatusCode::CONFLICT);
+        let detail = err.1 .0["detail"].as_str().expect("detail");
+        assert!(detail.contains("acc-1 (work)"), "{detail}");
+        assert!(detail.contains("acc-2 (personal)"), "{detail}");
+    }
+
+    /// Fault 7: `accounts[]` now carries its id and a label that follows the account, not its
+    /// position in the list.
+    #[test]
+    fn accounts_carry_ids_and_labels_that_do_not_move_with_order() {
+        let rows = vec![
+            json!({"id": "acc-aaaa1111", "status": "ACTIVE", "toolkit": {"slug": "gmail"}}),
+            json!({"id": "acc-bbbb2222", "status": "ACTIVE", "toolkit": {"slug": "gmail"}}),
+        ];
+        let body = services(Ok(rows.clone()), true, "dune-owner");
+        let accounts = service(&body, "gmail")["accounts"].as_array().expect("accounts");
+        assert_eq!(accounts[0]["id"], "acc-aaaa1111");
+        assert_eq!(accounts[0]["label"], "account 1111");
+        assert_eq!(accounts[1]["id"], "acc-bbbb2222");
+        assert_eq!(accounts[1]["label"], "account 2222");
+
+        let mut reversed = rows;
+        reversed.reverse();
+        let body = services(Ok(reversed), true, "dune-owner");
+        let accounts = service(&body, "gmail")["accounts"].as_array().expect("accounts");
+        assert_eq!(accounts[0]["id"], "acc-bbbb2222");
+        assert_eq!(
+            accounts[0]["label"], "account 2222",
+            "the label follows the id, not the order the rows arrived in"
+        );
     }
 }

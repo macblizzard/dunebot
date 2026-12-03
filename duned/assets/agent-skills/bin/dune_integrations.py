@@ -2,28 +2,32 @@
 """What the owner has connected, and what a bot may call for it.
 
     dune_integrations.py list
-    dune_integrations.py tools gmail
+    dune_integrations.py tools github
+    dune_integrations.py run --tool GITHUB_LIST_REPOSITORIES_FOR_THE_AUTHENTICATED_USER
     dune_integrations.py connect gmail
 
-`list` says which services the owner has connected. `tools` gives the real tool slugs for one of them —
-the names a Composio session accepts, so a bot does not guess `send_email` when the tool is
-`GMAIL_SEND_EMAIL`. `connect` asks the owner to connect one: it prints a link for *them*, and waits until
-the connection appears.
+`list` says which services the owner has connected and names each account by id and label.
+`tools` prints the real tool slugs for one service, following the host's paging cursor so a
+toolkit with more than fifty tools is not silently cut off; it also prints the input names a tool
+requires, from Composio's own schema. `run` executes one tool and prints its `data` — a failed tool
+exits non-zero and says what failed. `connect` asks the owner to connect one: it prints a link for
+*them*, and waits until the connection appears.
 
-Acting, not asking: to read mail or create an event, call the Composio tools (this host exposes them to
-Dune). This script tells you which ones exist and whether the account behind them is connected.
+Acting, not asking: to read mail or create an event, call the Composio tools (this host exposes them
+to Dune). This script tells you which ones exist, what they need, and whether the account behind
+them is connected.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
-
-import os
 
 
 # --- where this host is ------------------------------------------------------------------------
@@ -76,6 +80,8 @@ def endpoints(bridge: str | None = None, browser: str | None = None) -> tuple[st
 
 POLL_SECONDS = 2.0
 CONNECT_TIMEOUT = 180
+#: Rows per tools page. The host's ceiling is 200 and it says when a page is the whole catalogue.
+TOOLS_PAGE = 200
 
 
 def _call(bridge: str, method: str, path: str, body: dict | None = None, timeout: float = 60) -> dict:
@@ -96,12 +102,79 @@ def _call(bridge: str, method: str, path: str, body: dict | None = None, timeout
         raise
 
 
+def _http_detail(exc: urllib.error.HTTPError) -> str:
+    """The sentence the host sent with a refusal, when it sent one. Reads the body once."""
+    try:
+        payload = json.loads(exc.read().decode(errors="replace") or "{}")
+    except (ValueError, UnicodeDecodeError):
+        return ""
+    if isinstance(payload, dict):
+        for key in ("detail", "message"):
+            value = payload.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+    return ""
+
+
+def _state(bridge: str) -> dict | None:
+    """The integrations answer, or None when it could not be read. Never invents an empty list."""
+    try:
+        return _call(bridge, "GET", "/v1/integrations")
+    except (urllib.error.HTTPError, urllib.error.URLError, OSError):
+        return None
+
+
 def _connected(bridge: str, slug: str) -> bool:
-    state = _call(bridge, "GET", "/v1/integrations")
+    state = _state(bridge) or {}
     for service in state.get("services", []):
         if service.get("slug") == slug:
             return bool(service.get("connected"))
     return False
+
+
+def _service(state: dict, slug: str) -> dict:
+    for service in state.get("services", []):
+        if service.get("slug") == slug:
+            return service
+    return {}
+
+
+def _toolkit(tool: str) -> str:
+    """Composio slugs are `{TOOLKIT}_{ACTION}`; the prefix lower-cased is the catalogue slug."""
+    return tool.split("_", 1)[0].lower() if "_" in tool else ""
+
+
+def _candidates(accounts: list[dict]) -> str:
+    return ", ".join(
+        f"{account.get('id') or 'no id'} ({account.get('label') or 'account'})"
+        for account in accounts)
+
+
+def _choose_account(state: dict, tool: str, wanted: str | None) -> tuple[str | None, str | None]:
+    """(account id, refusal sentence). Resolves a label, and refuses an ambiguous choice.
+
+    The host makes the same decision, but doing it here keeps the sentence short and avoids a round
+    trip that would come back 409 with the same list.
+    """
+    accounts = _service(state, _toolkit(tool)).get("accounts") or []
+    if not accounts:
+        return wanted, None
+    if wanted:
+        by_id = [a for a in accounts if (a.get("id") or "") == wanted]
+        if by_id:
+            return by_id[0]["id"], None
+        by_label = [a for a in accounts if (a.get("label") or "").lower() == wanted.lower()]
+        if len(by_label) == 1:
+            return by_label[0].get("id") or wanted, None
+        if len(by_label) > 1:
+            return None, (f"`{wanted}` matches more than one account for {tool}; "
+                          f"pass --account as one of: {_candidates(by_label)}")
+        return None, (f"account `{wanted}` is not connected for {tool}; "
+                      f"pass --account as one of: {_candidates(accounts)}")
+    if len(accounts) > 1:
+        return None, (f"{tool} can use more than one connected account; "
+                      f"pass --account as one of: {_candidates(accounts)}")
+    return accounts[0].get("id"), None
 
 
 def cmd_list(bridge: str) -> int:
@@ -121,31 +194,50 @@ def cmd_list(bridge: str) -> int:
     if not connected:
         print("nothing connected yet — the owner can connect services in Settings → Integrations")
         return 0
+    # One line per account: service, account id, label. The id is what `run --account` takes, so
+    # printing only `gmail  GitHub` (the old shape) left a bot no handle to pass.
     for row in connected:
         accounts = row.get("accounts") or []
-        if len(accounts) > 1:
-            for account in accounts:
-                print(f"{row['slug']}\t{account.get('label') or account.get('id')}")
-        else:
-            print(f"{row['slug']}\t{row['name']}")
+        if not accounts:
+            print(f"{row['slug']}\t-\t{row.get('name') or row['slug']}")
+            continue
+        for account in accounts:
+            print(f"{row['slug']}\t{account.get('id') or '-'}\t{account.get('label') or row.get('name')}")
     return 0
 
 
 def cmd_tools(bridge: str, slug: str) -> int:
-    try:
-        reply = _call(bridge, "GET", f"/v1/integrations/{slug}/tools")
-    except urllib.error.HTTPError as exc:
-        print(f"could not list tools: HTTP {exc.code}", file=sys.stderr)
-        return 2
-    tools = reply.get("tools", [])
+    tools: list[dict] = []
+    cursor: str | None = None
+    seen: set[str] = set()
+    while True:
+        path = f"/v1/integrations/{slug}/tools?limit={TOOLS_PAGE}"
+        if cursor:
+            path += "&cursor=" + urllib.parse.quote(cursor)
+        try:
+            reply = _call(bridge, "GET", path)
+        except urllib.error.HTTPError as exc:
+            detail = _http_detail(exc)
+            print(f"could not list tools: HTTP {exc.code}{' — ' + detail if detail else ''}",
+                  file=sys.stderr)
+            return 2
+        tools.extend(reply.get("tools") or [])
+        # A host before paging answers no cursor; a host that pages gives one until the last page.
+        cursor = reply.get("next_cursor")
+        if not cursor or cursor in seen:
+            break
+        seen.add(cursor)
     if not tools:
         print(f"no tools listed for {slug}")
         return 0
-    connected = _connected(bridge, slug)
-    if not connected:
+    if not _connected(bridge, slug):
         print(f"note: {slug} is not connected yet — ask the owner, or run: connect {slug}")
     for tool in tools:
-        print(f"{tool['slug']}\t{tool.get('name', '')}")
+        line = f"{tool['slug']}\t{tool.get('name', '')}"
+        required = (tool.get("input_parameters") or {}).get("required") or []
+        if required:
+            line += "\trequired: " + ", ".join(str(name) for name in required)
+        print(line)
     return 0
 
 
@@ -157,7 +249,9 @@ def cmd_connect(bridge: str, slug: str, alias: str | None = None) -> int:
         body = {"alias": alias} if alias else {}
         reply = _call(bridge, "POST", f"/v1/integrations/{slug}/connect", body, timeout=90)
     except urllib.error.HTTPError as exc:
-        print(f"could not start the connection: HTTP {exc.code}", file=sys.stderr)
+        detail = _http_detail(exc)
+        print(f"could not start the connection: HTTP {exc.code}{' — ' + detail if detail else ''}",
+              file=sys.stderr)
         return 2
     url = reply.get("url")
     if not url:
@@ -184,27 +278,54 @@ def cmd_run(bridge: str, tool: str, account: str | None, arguments: str | None) 
     except json.JSONDecodeError as exc:
         print(f"--args is not JSON: {exc}", file=sys.stderr)
         return 2
-    body = {"tool": tool, "arguments": args}
-    if account:
-        body["account_id"] = account
+    # A label is accepted wherever an id is: `list` prints both, and asking a bot to translate
+    # "work" into an opaque id is how the wrong account gets used.
+    state = _state(bridge)
+    chosen = account
+    if state and state.get("configured") and not state.get("error"):
+        chosen, refusal = _choose_account(state, tool, account)
+        if refusal:
+            print(refusal, file=sys.stderr)
+            return 2
+    # `tool_slug` is the canonical field the route reads; `tool` is only an alias older hosts lack.
+    body = {"tool_slug": tool, "arguments": args}
+    if chosen:
+        body["account_id"] = chosen
     try:
         reply = _call(bridge, "POST", "/v1/integrations/run", body, timeout=120)
     except urllib.error.HTTPError as exc:
-        detail = exc.read().decode(errors="replace")[:200]
-        print(f"could not run {tool}: HTTP {exc.code} {detail}", file=sys.stderr)
+        detail = _http_detail(exc)
+        print(f"could not run {tool}: HTTP {exc.code}{' — ' + detail if detail else ''}",
+              file=sys.stderr)
         return 2
-    print(json.dumps(reply.get("result"), indent=2)[:4000])
+    # An older host answered 200 for a tool that failed. Honour `successful`, so this script is
+    # correct against both: a failure is never printed as `null` success.
+    if reply.get("successful") is False:
+        raw = reply.get("data")
+        data = raw if isinstance(raw, dict) else {}
+        reason = reply.get("error") or data.get("http_error") or "the tool reported failure"
+        status = data.get("status_code")
+        suffix = f" (HTTP {status})" if status else ""
+        print(f"{tool} failed{suffix}: {reason}", file=sys.stderr)
+        return 2
+    data = reply.get("data")
+    print(json.dumps(data, indent=2, ensure_ascii=False)[:4000])
     return 0
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Connected integrations and their tool names")
     parser.add_argument("verb", choices=("list", "tools", "connect", "run"))
-    parser.add_argument("slug", nargs="?", help="gmail, googlecalendar, googledrive, googledocs, googlesheets, googlemaps")
+    parser.add_argument(
+        "slug", nargs="?",
+        help=("gmail, googlecalendar, googledrive, googledocs, googlesheets, googlemaps, "
+              "github, cloudflare, vercel"))
     parser.add_argument("--alias", default=None, help="connect: a name for this account, e.g. work")
-    parser.add_argument("--tool", default=None, help="run: tool slug, e.g. GMAIL_FETCH_EMAILS")
-    parser.add_argument("--account", default=None, help="run: which connected account")
-    parser.add_argument("--args", default=None, help="run: JSON arguments")
+    parser.add_argument("--tool", default=None,
+                        help="run: tool slug, e.g. GITHUB_LIST_REPOSITORIES_FOR_THE_AUTHENTICATED_USER")
+    parser.add_argument("--account", default=None,
+                        help="run: the account id or label printed by list (required with two accounts)")
+    parser.add_argument("--args", default=None, help="run: JSON arguments, e.g. '{\"per_page\": 5}'")
     parser.add_argument("--bridge", default=None,
                         help="main API base URL; only needed to reach a host other than this one")
     args = parser.parse_args()
