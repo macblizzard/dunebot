@@ -586,6 +586,25 @@ pub async fn revoke_session(
     })))
 }
 
+/// DELETE /v1/account/sessions/{session_id}/revoked — forget a session that is *already* revoked.
+///
+/// The device list is the sessions list (`docs/ACCOUNTS.md` §2), so a signed-in phone that pressed
+/// Remove holds a session id and there is no `devices` row behind it. Without this route the phone
+/// could revoke a row and never clear it: eleven tombstones, most of them long dead, and a Remove
+/// button whose only possible answer was "there is nothing to remove". A live session is refused
+/// with the sentence that names the revoke, and an unknown id is a 404 — the same three answers,
+/// in the same words, as `DELETE /v1/devices/{id}/revoked`.
+pub async fn purge_session(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    UrlPath(session_id): UrlPath<String>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let token = presented(&headers).ok_or_else(|| error(StatusCode::UNAUTHORIZED, "missing bearer token"))?;
+    authenticate(&st.store, &token)
+        .ok_or_else(|| error(StatusCode::UNAUTHORIZED, "unknown, expired or revoked session"))?;
+    crate::routes::purge_id(&st, &session_id, "session")
+}
+
 // ---------------------------------------------------------------------------------------------
 // `duned user add|reset|list` — the operator's side, on the state database directly
 // ---------------------------------------------------------------------------------------------

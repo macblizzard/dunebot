@@ -63,6 +63,7 @@ INFRASTRUCTURE = {
     ("POST", "/v1/account/logout"),
     ("GET", "/v1/account/sessions"),
     ("DELETE", "/v1/account/sessions/{session_id}"),
+    ("DELETE", "/v1/account/sessions/{session_id}/revoked"),
 }
 
 #: The transports the doc may name. Seven, because each one fails differently; a row that invents

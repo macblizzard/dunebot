@@ -155,6 +155,16 @@ from the repository's history and the published release pages.
 
 ## [Unreleased]
 
+- **Remove on the device list now forgets the device.** `DELETE /v1/devices/{id}/revoked` was a
+  device-only row delete, and a signed-in phone — whose whole device list is the *sessions* list —
+  had no second step at all, so eleven rows sat on screen with a **Remove** button that could only
+  refuse. Both kinds of row are now forgotten properly: the record, its session, its uploaded files
+  and its banner target go in one transaction, and any access token still held for it in memory goes
+  with them. A live device is refused with the sentence that names Revoke, and an unknown id is a
+  404 that names it. `DELETE /v1/devices/{id}` stopped answering 200 to any id it was handed: it
+  reports `revoked: true` for the session it revoked and the `devices` row as it now stands. Both
+  panes replace their rows with each reading of the host's list instead of merging into them, and a
+  refusal is printed beside the row it was pressed on.
 - **An answer can be drawn as blocks — charts, tables, calculators — on every surface.** A reply can
   carry a `blocks` card instead of a paragraph: the bot writes `cards/<id>.json`, the marker line
   names it, and the Mac, the iPhone and the web page each draw it. The host validates the document on

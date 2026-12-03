@@ -569,6 +569,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             "/v1/account/sessions/{session_id}",
             delete(accounts::revoke_session),
         )
+        // Forget a session that is already revoked: the same second step the device list needs,
+        // for a signed-in phone, which holds a session id and no `devices` row.
+        .route(
+            "/v1/account/sessions/{session_id}/revoked",
+            delete(accounts::purge_session),
+        )
         .route(
             "/v1/devices/{device_id}/revoked",
             // Delete a row that is already revoked: an active device answers 409, unknown 404.

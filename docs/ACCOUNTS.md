@@ -137,6 +137,7 @@ Same `/v1` prefix and the same `{"detail": "…"}` error shape as every other ro
 | `GET /v1/account/session` | bearer session | `{session_id, user, label, paired, created_at, last_used_at, expires_at, idle_expires_at}` |
 | `GET /v1/account/sessions` | bearer session | `{sessions: [{session_id, user, label, paired, created_at, last_used_at, expires_at, revoked_at, live, current}]}` |
 | `DELETE /v1/account/sessions/{id}` | bearer session | `{revoked, session_id, paired, sockets_closed, revoked_at}` |
+| `DELETE /v1/account/sessions/{id}/revoked` | bearer session | `{removed, id}`, or 409 for a live session, 404 for an unknown id |
 
 * **`login` is create-or-login.** With no user in the database at all, a permitted caller becomes the
   first account (see §3 for who is permitted). With a user present it is a plain sign-in and can never
@@ -148,6 +149,11 @@ Same `/v1` prefix and the same `{"detail": "…"}` error shape as every other ro
 * **`delete`** revokes a sign-in. When the session id is a legacy device id (how `pair/claim` used to
   write it), it also revokes the `devices` row, nulls its refresh hash and closes its open relay
   sockets — one action, both tables. `DELETE /v1/devices/{id}` does the mirror image.
+* **`…/revoked`** is the second step, and only for a row that is already revoked: it forgets the
+  session — the row, plus the `devices` row, uploads and banner target when a legacy pairing stands
+  behind it — and answers `{removed, id}`. A live session is refused with the sentence that names the
+  revoke, and an unknown id is a 404 that names it. The apps' **Remove** calls this for a signed-in
+  phone and `DELETE /v1/devices/{id}/revoked` for a paired one.
 
 The sign-in **page** at `/app/login` posts the same credentials to the same handler
 (`accounts::create_or_login`) and sets the same `dune_web` cookie the app already issues — HttpOnly,

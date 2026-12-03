@@ -71,6 +71,23 @@ impl Tickets {
         self.access_ttl as u64
     }
 
+    /// Drop every ticket and access token minted for one device.
+    ///
+    /// A purge deletes the rows a bearer's identity rests on, but the bearer itself lives in these
+    /// two maps until it expires — so a forgotten device could keep calling for up to
+    /// `access_ttl` seconds with a token nothing on disk remembers. Forgetting a device has to
+    /// forget what it is holding, or the next request after Remove still works.
+    pub fn forget(&self, device_id: &str) {
+        self.tickets
+            .lock()
+            .unwrap()
+            .retain(|_, (device, _)| device != device_id);
+        self.access
+            .lock()
+            .unwrap()
+            .retain(|_, (device, _)| device != device_id);
+    }
+
     #[allow(dead_code)] // reported by the WS relay handshake
     pub fn ticket_ttl(&self) -> u64 {
         self.ticket_ttl as u64

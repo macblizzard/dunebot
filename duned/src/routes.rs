@@ -1,5 +1,23 @@
 //! HTTP surface: /v1/health, /v1/token, /v1/devices and the account routes. The retired pairing
 //! routes still answer, with `410 Gone` and the sentence that names `duned user add`.
+//!
+//! ## Removing a device takes two verbs, and they mean different things
+//!
+//! `DELETE /v1/devices/{device_id}` **revokes**: the record stays, the refresh token is nulled, the
+//! device's session dies and its open conversations are closed. That is the way to cut a device
+//! off, and it is the only way — a removal never revokes.
+//!
+//! `DELETE /v1/devices/{device_id}/revoked` **forgets** an already-revoked device: its `devices`
+//! row, its session, its attachments and its banner target all go, so the owner's list stops
+//! filling with tombstones. A live device is refused with the sentence that names the first verb;
+//! an id this host has never had is a 404 on both routes.
+//!
+//! The second verb is its own path rather than `?purge=1` on the first on purpose: a query flag is
+//! the kind of option a client forgets to send, and the two answers are a revoke's and a delete's —
+//! different statuses, different bodies, different consequences. An account session has no
+//! `devices` row, so the same pair exists per session at
+//! `DELETE /v1/account/sessions/{session_id}[/revoked]` (`accounts.rs`), and both call the one
+//! [`purge_id`] below.
 
 use crate::auth::{hash_refresh, random_token, Tickets};
 use crate::pairing::{now, Pairing};
@@ -483,7 +501,17 @@ pub async fn revoke(
     Path(device_id): Path<String>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let caller = require_device(&st, &headers)?;
-    let revoked = st.store.revoke(&device_id);
+    // **An id this host does not know is a 404, not a success.** This route used to answer 200 to
+    // anything it was handed, with `revoked: false`, which is exactly what made the app's Remove
+    // look as if it had worked: a screen holding rows the host had forgotten could press them
+    // forever and be told, every time, that it had done something.
+    if !st.store.knows(&device_id) {
+        return Err((
+            StatusCode::NOT_FOUND,
+            Json(json!({"detail": format!("this host has no device with the id {device_id}")})),
+        ));
+    }
+    let newly_revoked = st.store.revoke(&device_id);
     // The session row that stands for this device dies with it, so the account device list and the
     // pairing path cannot disagree about whether a device may act.
     let session_revoked = st.store.revoke_session(&device_id, now());
@@ -494,34 +522,84 @@ pub async fn revoke(
         eprintln!("devices: closed {closed} live socket(s) for revoked device");
     }
     Ok(Json(json!({
-        "revoked": revoked,
+        // What this call guarantees: the id cannot act any more, whether or not this call is the
+        // one that revoked it. `newly_revoked` and `session_revoked` say which of the two records
+        // this request itself changed, and `device_record_revoked` is the `devices` row as it
+        // stands now — `null` for an account sign-in, which has no row there.
+        "revoked": true,
+        "newly_revoked": newly_revoked,
         "device_id": device_id,
         "by": caller,
         "revoked_at": now(),
         "sockets_closed": closed,
         "session_revoked": session_revoked,
+        "device_record_revoked": st.store.device_revoked(&device_id),
     })))
 }
 
-/// `DELETE /v1/devices/{device_id}/revoked` — remove a row that is *already* revoked, so the device
-/// list does not fill up with tombstones. Not a second revoke: an active device answers 409 and an
-/// unknown id 404, matching the bridge's `delete_revoked` (`app.py::delete_revoked_device`).
+/// `DELETE /v1/devices/{device_id}/revoked` — forget a device that is *already* revoked, so the
+/// list does not fill up with tombstones.
+///
+/// Not a second revoke: a live device answers 409 with the sentence that names `DELETE
+/// /v1/devices/{id}`, and an unknown id 404 with the id in it. The work itself is [`purge_id`],
+/// shared with the account route because to the owner the two lists are one list.
 pub async fn delete_revoked_device(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
     Path(device_id): Path<String>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     require_device(&st, &headers)?;
-    match st.store.delete_revoked(&device_id) {
-        "active" => Err((
+    purge_id(&st, &device_id, "device")
+}
+
+/// Forget one id — its rows, its uploaded bytes and any credential still held for it in memory.
+///
+/// Two routes call this (a device and an account session) and they must answer alike: the owner's
+/// list mixes both kinds of row, so a refusal that read differently for each would be a second
+/// vocabulary for one fact.
+///
+/// The sentences are the API's: `live` names the step that comes first, `missing` names the id, and
+/// a refused write says so instead of pretending one of those happened.
+pub(crate) fn purge_id(
+    st: &AppState,
+    id: &str,
+    noun: &str,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    // The bytes are indexed only by the rows this purge is about to delete, so read the names
+    // first. A missing file is not an error: the record is what the owner asked to be gone.
+    let files = st.store.attachment_files(id);
+    match st.store.purge(id) {
+        "removed" => {
+            for name in files {
+                let _ = std::fs::remove_file(st.attachments_dir.join(name));
+            }
+            // A bearer minted before the purge lives in `Tickets` until it expires, not in the row
+            // that just went. Forgetting the device means forgetting what it holds.
+            st.tickets.forget(id);
+            let closed = st.relay_sockets.close_device(id);
+            if closed > 0 {
+                eprintln!("devices: closed {closed} live socket(s) for a forgotten {noun}");
+            }
+            Ok(Json(json!({ "removed": true, "id": id })))
+        }
+        "live" => Err((
             StatusCode::CONFLICT,
-            Json(json!({"detail": "device is not revoked"})),
+            Json(json!({
+                "detail": format!(
+                    "this {noun} still has access. Revoke it first, then remove it."
+                )
+            })),
         )),
-        "missing" => Err((
+        "failed" => Err((
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({
+                "detail": format!("could not remove the {noun} {id}: the database refused the write")
+            })),
+        )),
+        _ => Err((
             StatusCode::NOT_FOUND,
-            Json(json!({"detail": "unknown device"})),
+            Json(json!({"detail": format!("this host has no {noun} with the id {id}")})),
         )),
-        _ => Ok(Json(json!({ "deleted": device_id }))),
     }
 }
 
@@ -1135,4 +1213,147 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// Seed one device row and, when `paired`, the session row a pairing code would have written.
+    fn seed_device(st: &AppState, id: &str, revoked: bool) {
+        st.store
+            .add_device(id, "Old iPad", "ios", &"k".repeat(64), "not-a-real-hash");
+        st.store
+            .add_session(id, None, "session-hash", "Old iPad (ios)", now() + 86_400.0);
+        if revoked {
+            st.store.revoke(id);
+            st.store.revoke_session(id, now());
+        }
+    }
+
+    /// **Remove really removes.** The owner's eleven rows were eleven records the host still held —
+    /// pressing Remove could not change that, because the route only ever deleted a `devices` row
+    /// and left the session, the uploads and the banner target behind. A forgotten device must
+    /// leave nothing that answers to its id, and the list must stop showing it.
+    #[tokio::test]
+    async fn forgetting_a_revoked_device_removes_its_record_and_everything_keyed_to_it() {
+        let dir = scratch("purge");
+        let st = state(&dir);
+        seed_device(&st, "dev-gone", true);
+        st.store.set_push_target("dev-gone", "bark", "https://bark.example", "key");
+        st.store.add_attachment(&crate::store::Attachment {
+            attachment_id: "att-1".to_string(),
+            device_id: "dev-gone".to_string(),
+            name: "notes.txt".to_string(),
+            size: 5,
+            sha256: "0".repeat(64),
+            created_at: now(),
+        });
+        // An access token in memory, minted before the purge: forgetting the device has to forget
+        // this too, or the next request still works against a record nobody can see.
+        let live_token = st.tickets.mint_access("dev-gone");
+
+        let answer = delete_revoked_device(State(Arc::clone(&st)), auth(LOCAL), Path("dev-gone".into()))
+            .await
+            .expect("a revoked device can be forgotten");
+        assert_eq!(answer.0["removed"], json!(true));
+        assert_eq!(answer.0["id"], json!("dev-gone"));
+
+        let list = devices(State(Arc::clone(&st)), auth(LOCAL)).await.unwrap().0;
+        assert!(
+            list.as_array().unwrap().iter().all(|d| d["device_id"] != json!("dev-gone")),
+            "the record must be gone from GET /v1/devices, not merely marked revoked: {list}"
+        );
+        assert!(st.store.session_by_id("dev-gone").is_none(), "its session went with it");
+        assert!(st.store.push_target("dev-gone").is_none(), "its banner target went with it");
+        assert!(st.store.get_attachment("att-1").is_none(), "its uploads went with it");
+        assert!(!st.store.knows("dev-gone"));
+        assert!(
+            require_device(&st, &auth(&live_token)).is_err(),
+            "a bearer minted before the purge must not survive it"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A live device is refused, in a sentence that names the step that comes first. Removal is the
+    /// second step; making it also revoke would turn one mis-tap into a lockout with no record.
+    #[tokio::test]
+    async fn forgetting_a_live_device_is_refused_and_the_device_survives() {
+        let dir = scratch("purge-live");
+        let st = state(&dir);
+        seed_device(&st, "dev-live", false);
+
+        let refused = delete_revoked_device(State(Arc::clone(&st)), auth(LOCAL), Path("dev-live".into()))
+            .await
+            .expect_err("a live device must be refused");
+        assert_eq!(refused.0, StatusCode::CONFLICT);
+        let detail = refused.1 .0["detail"].as_str().unwrap_or_default();
+        assert!(detail.contains("Revoke it first"), "the sentence names the first step: {detail}");
+
+        assert!(st.store.knows("dev-live"), "a refused removal changes nothing");
+        let list = devices(State(Arc::clone(&st)), auth(LOCAL)).await.unwrap().0;
+        assert_eq!(list.as_array().unwrap().len(), 1);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An id the host has never had is a 404 that names it — on both delete routes. A 200 here is
+    /// what let a stale app screen believe it had removed something.
+    #[tokio::test]
+    async fn an_unknown_id_is_a_404_that_names_it() {
+        let dir = scratch("purge-unknown");
+        let st = state(&dir);
+
+        let purge = delete_revoked_device(State(Arc::clone(&st)), auth(LOCAL), Path("dev-typo".into()))
+            .await
+            .expect_err("no such device");
+        assert_eq!(purge.0, StatusCode::NOT_FOUND);
+        assert!(purge.1 .0["detail"].as_str().unwrap_or_default().contains("dev-typo"));
+
+        // The old delete used to answer 200 to this, with `revoked: false`.
+        let revoke_of_a_typo = revoke(State(Arc::clone(&st)), auth(LOCAL), Path("dev-typo".into())).await;
+        assert_eq!(
+            revoke_of_a_typo.expect_err("an unknown id is not a success").0,
+            StatusCode::NOT_FOUND
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The existing delete answers honestly: `revoked` is the state after the call (not "was this
+    /// call the one"), the session row says whether *it* changed, and the `devices` row is reported
+    /// as it stands — `null` for an account sign-in, which has none.
+    #[tokio::test]
+    async fn revoking_reports_the_state_it_left_behind_rather_than_a_cheerful_false() {
+        let dir = scratch("revoke-honest");
+        let st = state(&dir);
+        seed_device(&st, "dev-paired", false);
+        // A password sign-in: a session row and no `devices` row.
+        st.store
+            .add_session("session-only", None, "hash", "Phone (ios)", now() + 86_400.0);
+
+        let answer = revoke(State(Arc::clone(&st)), auth(LOCAL), Path("dev-paired".into()))
+            .await
+            .unwrap();
+        assert_eq!(answer.0["revoked"], json!(true));
+        assert_eq!(answer.0["newly_revoked"], json!(true));
+        assert_eq!(answer.0["session_revoked"], json!(true));
+        assert_eq!(answer.0["device_record_revoked"], json!(true));
+
+        // Revoking again changes neither record, and still says the id is revoked.
+        let again = revoke(State(Arc::clone(&st)), auth(LOCAL), Path("dev-paired".into()))
+            .await
+            .unwrap();
+        assert_eq!(again.0["revoked"], json!(true));
+        assert_eq!(again.0["newly_revoked"], json!(false));
+        assert_eq!(again.0["session_revoked"], json!(false));
+
+        let sign_in = revoke(State(Arc::clone(&st)), auth(LOCAL), Path("session-only".into()))
+            .await
+            .unwrap();
+        assert_eq!(sign_in.0["revoked"], json!(true));
+        assert_eq!(sign_in.0["session_revoked"], json!(true));
+        assert_eq!(
+            sign_in.0["device_record_revoked"],
+            Value::Null,
+            "a password sign-in has no devices row, and the answer says so instead of `false`"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
