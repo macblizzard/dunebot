@@ -20,7 +20,7 @@
 # removes the volume as well.
 #
 # Environment:
-#   DUNE_TAG=full-0.25        the image tag (default: latest)
+#   DUNE_TAG=full-0.27        the image tag (default: latest)
 #   DUNE_PORT=8788            the published port on the host
 #   DUNE_BIND=0.0.0.0         the address it binds (127.0.0.1 for a proxy-only host)
 #   DUNE_NAME=dunebot         the container name
