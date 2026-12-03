@@ -172,8 +172,8 @@ class TheSnapshotRouteCountsThePromptToo(unittest.TestCase):
 
     def test_the_context_block_does_not_sum_the_turn(self) -> None:
         block = USAGE_ROUTE.split("fn context_block(", 1)[1].split("\n}", 1)[0]
-        self.assertIn('part("input_tokens")', block)
-        self.assertNotIn('part("output_tokens")', block,
+        self.assertIn('turn.get("input_tokens").and_then(Value::as_i64)', block)
+        self.assertNotIn('"output_tokens"', block,
                          "the reload path must not re-introduce the sum the frame just dropped")
         self.assertIn('"used": used', block)
         self.assertIn('"window": window', block)

@@ -43,7 +43,10 @@ public enum SessionLine {
     /// build: gone. The turn's own tokens still answer a question, so they live in the row's tooltip
     /// and its accessibility label, not on the row.
     public static func context(used: Int?, limit: Int?) -> String? {
-        guard let used, used >= 0 else { return nil }
+        // `0` is not worth drawing: an empty window and "this driver never reports usage" look the
+        // same on screen, and `0/1M` beside a conversation full of turns reads as a fault. The host
+        // now answers `null` for the second case; this guard also covers an older host's `0`.
+        guard let used, used > 0 else { return nil }
         guard let limit, limit > 0 else { return TokenCount.short(used) }
         return "\(TokenCount.short(used))/\(TokenCount.short(limit))"
     }

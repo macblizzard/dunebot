@@ -138,9 +138,10 @@ class TheCounterIsAUsedOfWindowGauge(unittest.TestCase):
     def test_the_host_sends_both_numbers(self) -> None:
         self.assertIn('"used": used', USAGE)
         self.assertIn('"window": window', USAGE)
-        self.assertIn('part("input_tokens")', USAGE,
+        self.assertIn('turn.get("input_tokens").and_then(Value::as_i64)', USAGE,
                       "the numerator is the newest turn's prompt — the context the engine was "
-                      "handed, not its prompt plus its answer")
+                      "handed, not its prompt plus its answer — and it is null when no turn "
+                      "reported one, so a silent driver is not drawn as an empty window")
         self.assertNotIn('part("output_tokens")', USAGE,
                          "the answer is the generation, not the context: adding it is the bug")
         self.assertIn("context_window(home, b.driver.id, model.as_deref())", USAGE)

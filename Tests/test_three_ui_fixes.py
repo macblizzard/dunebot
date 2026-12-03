@@ -214,7 +214,9 @@ class TheComposerNamesTheModelAndItsContext(unittest.TestCase):
         self.assertIn('guard !name.contains("/") else { return name }', self.LINE)
         self.assertIn('return "\\(slug)/\\(name)"', self.LINE)
         # Nothing is invented: no used, no count; no limit, no denominator.
-        self.assertIn("guard let used, used >= 0 else { return nil }", self.LINE)
+        # A zero numerator is not drawn any more: an empty window and an unreported one look the
+        # same on screen, and the host answers null for the second.
+        self.assertIn("guard let used, used > 0 else { return nil }", self.LINE)
         self.assertIn("guard let limit, limit > 0 else", self.LINE)
 
     def test_the_provider_travels_with_the_model(self) -> None:

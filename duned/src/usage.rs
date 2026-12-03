@@ -73,8 +73,8 @@ fn totals_body(bot: &str, conversation_id: Option<&str>, conversation: UsageTota
 ///
 /// * `used` is the newest turn's **`input_tokens` alone** — the prompt that turn was sent, which is
 ///   the context the engine was given. Not `input + output`: the answer is what the turn generated,
-///   not what the window holds, and adding it is what made a 149k request read as 263k. `0` before
-///   any turn, which is a measurement of an empty conversation rather than a guess.
+///   not what the window holds, and adding it is what made a 149k request read as 263k. `null` when no turn
+///   has reported one, so a driver that does not publish usage is not drawn as an empty window.
 /// * `window` is the model's context window from the driver's own registry
 ///   (`model_catalogue::context_window`, models.dev's `limit.context`). `null` when the driver has
 ///   never stated one; the composer then prints the count without a denominator.
@@ -83,12 +83,12 @@ fn totals_body(bot: &str, conversation_id: Option<&str>, conversation: UsageTota
 /// the turn carries the agent's own `used` of `size`, and `message.done` publishes that. This route
 /// is what a reader that arrives later sees, and it answers the same question from the stored row.
 fn context_block(home: &std::path::Path, bot: &str, last: Option<&Value>) -> Value {
-    let used = last
-        .map(|turn| {
-            let part = |key: &str| turn.get(key).and_then(Value::as_i64).unwrap_or(0).max(0);
-            part("input_tokens")
-        })
-        .unwrap_or(0);
+    // `null`, never a stand-in `0` when nothing was reported: a driver that does not publish usage
+    // (dsh's ACP profile returns no `usage` on `session/prompt`) used to answer `used: 0` beside the
+    // catalogue's window, and the composer drew `0/1M` for a conversation that plainly had turns in
+    // it. That reads as a measured empty window, which is worse than saying nothing.
+    let used = last.and_then(|turn| turn.get("input_tokens").and_then(Value::as_i64));
+    let used = used.map(|n| n.max(0));
     let bound = crate::harness::binding::load(home, bot).ok();
     let model = bound.as_ref().and_then(|b| b.binding.model.clone());
     let window = bound
@@ -98,7 +98,7 @@ fn context_block(home: &std::path::Path, bot: &str, last: Option<&Value>) -> Val
         "used": used,
         "window": window,
         "model": model,
-        "source": "last-turn",
+        "source": if used.is_some() { "last-turn" } else { "unreported" },
     })
 }
 
@@ -232,10 +232,11 @@ mod tests {
         assert_eq!(block["model"], "opencode-go/deepseek-v4.1-flash");
         assert_eq!(block["source"], "last-turn");
 
-        // Before any turn the numerator is the measured zero an empty conversation has, and the
-        // denominator is still known — which is what draws `0/1M` on a fresh chat.
+        // With no turn to read, `used` is null and the block says why: a driver that publishes no
+        // usage must not be drawn as a measured empty window.
         let fresh = context_block(&home, "aria", None);
-        assert_eq!(fresh["used"], 0);
+        assert!(fresh["used"].is_null(), "an unreported window is null, not 0");
+        assert_eq!(fresh["source"], "unreported");
         assert_eq!(fresh["window"], 1_048_576);
         let _ = std::fs::remove_dir_all(&home);
     }
