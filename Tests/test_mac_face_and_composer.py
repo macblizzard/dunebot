@@ -31,13 +31,13 @@ class TheFaceSaysWhatItIsDoing(unittest.TestCase):
     ACTIVITY = (ROOT / "Sources" / "DuneKit" / "BotAvatarActivity.swift").read_text(encoding="utf-8")
     AVATAR_VIEW = (ROOT / "Sources" / "DuneUI" / "BotAvatarView.swift").read_text(encoding="utf-8")
 
-    def test_eight_states_and_their_precedence(self) -> None:
+    def test_the_states_and_their_precedence(self) -> None:
         self.assertIn("public enum BotAvatarActivity", self.ACTIVITY)
-        for case in ("case idle", "case thinking", "case reading", "case working",
-                     "case computer", "case waiting", "case blocked", "case done"):
+        for case in ("case idle", "case thinking", "case reading", "case writing", "case running",
+                     "case searching", "case analysing", "case working", "case computer",
+                     "case waiting", "case blocked", "case done"):
             self.assertIn(case, self.ACTIVITY)
-        # Writing folded into working, and a failed run is blocked: no `writing` or `error` case.
-        self.assertNotIn("case writing", self.ACTIVITY)
+        # A failed run is blocked, and only that: no `error` case.
         self.assertNotIn("case error", self.ACTIVITY)
         # A request is waiting; a failure outranks it; neither is a working run.
         order = [

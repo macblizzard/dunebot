@@ -31,10 +31,10 @@ final class BotActivityTrackerTests: XCTestCase {
     // MARK: - Composing and thinking
 
     func testComposingIsWriting() {
-        // The name is history: there is no `writing` state any more, and typing is working.
+        // The model stopped calling tools and started writing: prose is writing too.
         var tracker = BotActivityTracker()
         tracker.setComposing(true, for: bot)
-        XCTAssertEqual(tracker.activity(for: bot), .working)
+        XCTAssertEqual(tracker.activity(for: bot), .writing)
     }
 
     func testThinkingIsThinking() {
@@ -48,18 +48,21 @@ final class BotActivityTrackerTests: XCTestCase {
         var tracker = BotActivityTracker()
         tracker.thinking(botID: bot)
         tracker.setComposing(true, for: bot)
-        XCTAssertEqual(tracker.activity(for: bot), .working)
+        XCTAssertEqual(tracker.activity(for: bot), .writing)
     }
 
     // MARK: - Tools
 
-    func testEveryToolFamilyPicksItsOwnPose() {
+    func testEveryToolFamilyPicksItsOwnWord() {
         for (tool, expected) in [("read_file", BotAvatarActivity.reading),
                                  ("web_fetch", .reading),
-                                 ("write_file", .working),
+                                 ("grep", .reading),
+                                 ("write_file", .writing),
+                                 ("edit_file", .writing),
+                                 ("shell", .running),
+                                 ("run_command", .running),
+                                 ("web_search", .searching),
                                  ("computer_observe", .computer),
-                                 ("shell", .computer),
-                                 ("terminal", .working),
                                  ("anything-else", .working)] {
             var tracker = BotActivityTracker()
             tracker.toolStarted(botID: bot, name: tool, callID: "c1")
@@ -75,13 +78,14 @@ final class BotActivityTrackerTests: XCTestCase {
         XCTAssertFalse(tracker.state(for: bot).composing)
     }
 
-    func testComputerOutranksReadingWhenBothAreOpen() {
-        // The reference checks the computer set first, so a shell that also read a file is a bot at
-        // a machine. Ordering this wrongly is the difference between `computer` and `reading`.
+    func testRunningOutranksReadingWhenBothAreOpen() {
+        // `shell` is in the reference's computer set as well as the running one, and a command is
+        // better described by what it does. Ordering this wrongly says "Using the computer" for a
+        // bot that is running code.
         var tracker = BotActivityTracker()
         tracker.toolStarted(botID: bot, name: "read_file", callID: "c1")
         tracker.toolStarted(botID: bot, name: "shell", callID: "c2")
-        XCTAssertEqual(tracker.activity(for: bot), .computer)
+        XCTAssertEqual(tracker.activity(for: bot), .running)
         tracker.toolCompleted(botID: bot, name: "shell", callID: "c2", ok: true)
         XCTAssertEqual(tracker.activity(for: bot), .reading)
     }
@@ -90,16 +94,17 @@ final class BotActivityTrackerTests: XCTestCase {
         var tracker = BotActivityTracker()
         tracker.toolStarted(botID: bot, name: "read_file", callID: "c1")
         tracker.toolStarted(botID: bot, name: "write_file", callID: "c2")
-        XCTAssertEqual(tracker.activity(for: bot), .working,
-                       "the most recent call in flight decides the pose")
+        XCTAssertEqual(tracker.activity(for: bot), .writing,
+                       "the most recent call in flight decides the word")
     }
 
-    func testAFinishedToolFallsBackToWorking() {
-        // No reasoning was seen, so the honest face after the tool returns is plain work.
+    func testAFinishedToolFallsBackToAnalysing() {
+        // No reasoning and no text were seen, so the honest face after the tool returns is a bot
+        // working out what it just got back.
         var tracker = BotActivityTracker()
         tracker.toolStarted(botID: bot, name: "read_file", callID: "c1")
         tracker.toolCompleted(botID: bot, name: "read_file", callID: "c1", ok: true)
-        XCTAssertEqual(tracker.activity(for: bot), .working)
+        XCTAssertEqual(tracker.activity(for: bot), .analysing)
         XCTAssertTrue(tracker.state(for: bot).openCalls.isEmpty)
     }
 
@@ -130,15 +135,15 @@ final class BotActivityTrackerTests: XCTestCase {
         tracker.toolStarted(botID: bot, name: "shell", callID: "c1")
         tracker.toolCompleted(botID: bot, name: "shell", callID: "a-different-id", ok: true)
         XCTAssertTrue(tracker.state(for: bot).openCalls.isEmpty)
-        XCTAssertEqual(tracker.activity(for: bot), .working)
+        XCTAssertEqual(tracker.activity(for: bot), .analysing)
     }
 
     // MARK: - Lifecycle
 
-    func testStreamingWithNoOtherSignalIsWorking() {
+    func testStreamingWithNoOtherSignalIsAnalysing() {
         var tracker = BotActivityTracker()
         tracker.setStreaming(true, for: bot)
-        XCTAssertEqual(tracker.activity(for: bot), .working)
+        XCTAssertEqual(tracker.activity(for: bot), .analysing)
     }
 
     func testARequestIsWaitingAndOutranksATool() {
@@ -148,7 +153,7 @@ final class BotActivityTrackerTests: XCTestCase {
         XCTAssertEqual(tracker.activity(for: bot), .waiting)
         XCTAssertTrue(tracker.activity(for: bot).needsAttention)
         tracker.setWaitingOnUser(false, for: bot)
-        XCTAssertEqual(tracker.activity(for: bot), .computer)
+        XCTAssertEqual(tracker.activity(for: bot), .running)
     }
 
     func testAFailureOutranksARequest() {
@@ -174,7 +179,7 @@ final class BotActivityTrackerTests: XCTestCase {
         XCTAssertEqual(tracker.activity(for: bot), .blocked)
         // The next turn's first work takes it off: a message starting, or a tool call.
         tracker.setComposing(true, for: bot)
-        XCTAssertEqual(tracker.activity(for: bot), .working)
+        XCTAssertEqual(tracker.activity(for: bot), .writing)
 
         tracker.apply(.error(session: "s1", code: nil, message: "again"), bot: bot)
         XCTAssertEqual(tracker.activity(for: bot), .blocked)
@@ -237,7 +242,7 @@ final class BotActivityTrackerTests: XCTestCase {
         let clock = TestClock()
         var tracker = makeTracker(with: clock)
         tracker.apply(.messageDelta(session: "s1", text: "on it"), bot: bot)
-        XCTAssertEqual(tracker.activity(for: bot), .working)
+        XCTAssertEqual(tracker.activity(for: bot), .writing)
 
         tracker.apply(.toolStart(session: "s1", name: "read_file", callID: "c1", input: "{}"), bot: bot)
         XCTAssertEqual(tracker.activity(for: bot), .reading)
@@ -247,7 +252,7 @@ final class BotActivityTrackerTests: XCTestCase {
 
         tracker.apply(.toolComplete(session: "s1", name: "read_file", callID: "c1",
                                     output: "done", ok: true, durationMS: 12), bot: bot)
-        XCTAssertEqual(tracker.activity(for: bot), .working)
+        XCTAssertEqual(tracker.activity(for: bot), .analysing)
 
         tracker.apply(.thinkingDelta(session: "s1", text: "hmm"), bot: bot)
         XCTAssertEqual(tracker.activity(for: bot), .thinking)
@@ -276,7 +281,7 @@ final class BotActivityTrackerTests: XCTestCase {
         tracker.toolStarted(botID: "research", name: "read_file", callID: "a")
         tracker.toolStarted(botID: "ops", name: "shell", callID: "b")
         XCTAssertEqual(tracker.activity(for: "research"), .reading)
-        XCTAssertEqual(tracker.activity(for: "ops"), .computer)
+        XCTAssertEqual(tracker.activity(for: "ops"), .running)
         tracker.settled(botID: "ops")
         XCTAssertEqual(tracker.activity(for: "research"), .reading)
         XCTAssertEqual(tracker.activity(for: "ops"), .done)
@@ -288,7 +293,7 @@ final class BotActivityTrackerTests: XCTestCase {
         tracker.toolStarted(botID: "ops", name: "shell", callID: "b")
         tracker.reset("research")
         XCTAssertEqual(tracker.activity(for: "research"), .idle)
-        XCTAssertEqual(tracker.activity(for: "ops"), .computer)
+        XCTAssertEqual(tracker.activity(for: "ops"), .running)
         tracker.resetAll()
         XCTAssertEqual(tracker.activity(for: "ops"), .idle)
     }

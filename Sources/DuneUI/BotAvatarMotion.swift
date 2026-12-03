@@ -207,9 +207,13 @@ public enum BotAvatarMotion {
         switch activity {
         case .idle: return 1.8
         case .reading: return 1.6
+        case .writing: return 1.6
         case .thinking: return 1.1
+        case .analysing: return 1.1
         case .computer: return 2.4
+        case .searching: return 2.4
         case .working: return 1.35
+        case .running: return 1.35
         case .waiting: return 1.6
         case .blocked: return 0
         case .done: return 0
@@ -257,25 +261,25 @@ public enum BotAvatarMotion {
                 BodyFrame(time: 0.5, pose: BotAvatarPose(translateY: -3 * unit, scaleX: 0.98)),
                 BodyFrame(time: 1, pose: BotAvatarPose(translateY: 2 * unit, scaleX: 1.02)),
             ]
-        case .reading: // rakazo-organic-sway 1.6s
+        case .reading, .writing: // rakazo-organic-sway 1.6s
             return [
                 BodyFrame(time: 0, pose: BotAvatarPose(translateX: -1 * unit, rotate: -3)),
                 BodyFrame(time: 0.5, pose: BotAvatarPose(translateX: 1 * unit, rotate: 3)),
                 BodyFrame(time: 1, pose: BotAvatarPose(translateX: -1 * unit, rotate: -3)),
             ]
-        case .thinking: // rakazo-organic-pulse 1.1s
+        case .thinking, .analysing: // rakazo-organic-pulse 1.1s
             return [
                 BodyFrame(time: 0, pose: BotAvatarPose(scaleX: 0.96, scaleY: 0.96)),
                 BodyFrame(time: 0.45, pose: BotAvatarPose(scaleX: 1.06, scaleY: 1.06)),
                 BodyFrame(time: 1, pose: BotAvatarPose(scaleX: 0.96, scaleY: 0.96)),
             ]
-        case .computer: // rakazo-organic-turn 2.4s
+        case .computer, .searching: // rakazo-organic-turn 2.4s
             return [
                 BodyFrame(time: 0, pose: BotAvatarPose(rotate: -4, scaleX: 0.98, scaleY: 0.98)),
                 BodyFrame(time: 0.5, pose: BotAvatarPose(rotate: 4, scaleX: 1.04, scaleY: 1.04)),
                 BodyFrame(time: 1, pose: BotAvatarPose(rotate: -4, scaleX: 0.98, scaleY: 0.98)),
             ]
-        case .working: // rakazo-organic-ring 1.35s
+        case .working, .running: // rakazo-organic-ring 1.35s
             return [
                 BodyFrame(time: 0, pose: BotAvatarPose(rotate: -4)),
                 BodyFrame(time: 0.35, pose: BotAvatarPose(rotate: 5)),
@@ -423,8 +427,8 @@ public enum BotAvatarMotion {
         let slow = [4.0, 4.8, 6.0][min(max(tempo, 0), 2)]
         switch activity {
         case .idle: return 24.0
-        case .working, .reading, .waiting, .blocked, .done: return slow
-        case .thinking, .computer: return 6.0
+        case .working, .running, .reading, .writing, .waiting, .blocked, .done: return slow
+        case .thinking, .analysing, .computer, .searching: return 6.0
         }
     }
 
@@ -520,12 +524,12 @@ public enum BotAvatarMotion {
 
         // The resting posture each state starts from, before any track moves it.
         switch activity {
-        case .reading: eyeX = -10; eyeY = -5; lid = 0.76
-        case .thinking: eyeX = -3 * traits.side; eyeY = -4; lid = 0.8
-        case .computer: lid = 1.12
+        case .reading, .writing: eyeX = -10; eyeY = -5; lid = 0.76
+        case .thinking, .analysing: eyeX = -3 * traits.side; eyeY = -4; lid = 0.8
+        case .computer, .searching: lid = 1.12
         case .waiting: lid = 0.9
         case .blocked: lid = 0.68
-        case .idle, .working, .done: break
+        case .idle, .working, .running, .done: break
         }
 
         // Blinks: scheduled inside a 24 s loop, only in states that are alive and not waiting.
@@ -545,7 +549,7 @@ public enum BotAvatarMotion {
         let p = phase(time, delay: delay, period: period)
 
         switch activity {
-        case .idle, .working:
+        case .idle, .working, .running:
             bodyScale = sample(breatheTrack, at: p)
             if activity == .idle {
                 eyeX = sample(idleXTrack, at: p) * traits.side
@@ -554,15 +558,15 @@ public enum BotAvatarMotion {
                 eyeX = sample(workingXTrack, at: p)
                 eyeY = sample(workingYTrack, at: p)
             }
-        case .reading:
+        case .reading, .writing:
             eyeX += sample(readingXTrack, at: p)
             eyeY += sample(readingYTrack, at: p)
             lid = sample(readingLidTrack, at: p)
-        case .thinking:
+        case .thinking, .analysing:
             eyeX += sample(thinkingXTrack, at: p) * traits.side
             eyeY += sample(thinkingYTrack, at: p)
             lid = sample(thinkingLidTrack, at: p)
-        case .computer:
+        case .computer, .searching:
             eyeX = sample(computerXTrack, at: p)
             eyeY = sample(computerYTrack, at: p)
         case .waiting, .blocked, .done:

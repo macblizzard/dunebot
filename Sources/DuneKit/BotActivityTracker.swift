@@ -26,10 +26,14 @@ public typealias BotID = String
 /// | `status` | turn lifecycle (`setStreaming`, `setStatus`) | idle / waiting / in flight |
 /// | `finishedAt` | `messageComplete`, the stream stopping | done, held for a few seconds |
 /// | `blocked` | a host `error` event for this bot | blocked, until the next turn starts |
-/// | `openCalls` | `toolStart` … `toolComplete` | reading, computer, working |
-/// | `composing` | `messageDelta`, `interimMessage` | working, when no tool is out |
+/// | `openCalls` | `toolStart` … `toolComplete` | reading, writing, running, searching, computer, working |
+/// | `composing` | `messageDelta`, `interimMessage` | writing, when no tool is out |
 /// | `thinking` | `thinkingDelta` | thinking, when nothing else is |
 /// | `background` | `setBackground` | idle, over everything |
+///
+/// With nothing in flight and no tool named, a working run is `analysing`: it has the result and is
+/// working out what to do with it. That is the one word the tracker gets without a signal, so it is
+/// the vaguest one that is still true.
 ///
 /// A tool leaves `openCalls` when it completes, which is what makes a finished tool fall back to
 /// thinking (the model went back to deliberating) or working (it did not) instead of leaving the

@@ -88,7 +88,8 @@ public enum BotChatArchive {
     /// `waiting` is, because the host is holding a half-finished turn open for an approval.
     public static func turnIsInFlight(_ activity: BotAvatarActivity) -> Bool {
         switch activity {
-        case .thinking, .reading, .working, .computer, .waiting: return true
+        case .thinking, .reading, .writing, .running, .searching, .analysing,
+             .working, .computer, .waiting: return true
         case .idle, .done, .blocked: return false
         }
     }

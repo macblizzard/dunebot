@@ -259,7 +259,8 @@ class TheRoll(unittest.TestCase):
         """`done` and `blocked` are over: the tracker's hold must not block the roll for long."""
         archive = strip_comments(read(ARCHIVE))
         body = function_body(archive, "public static func turnIsInFlight(")
-        self.assertIn("case .thinking, .reading, .working, .computer, .waiting: return true", body)
+        self.assertIn("case .thinking, .reading, .writing, .running, .searching, .analysing,", body)
+        self.assertIn(".working, .computer, .waiting: return true", body)
         self.assertIn("case .idle, .done, .blocked: return false", body)
 
     def test_the_new_chat_is_the_bots_bot_chat(self):

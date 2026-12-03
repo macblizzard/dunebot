@@ -1,13 +1,15 @@
-"""One vocabulary: the eight bot states and the one word each of them prints.
+"""One vocabulary: the bot states and the one word each of them prints.
 
 The enum and the tracker are Swift, so this file reads the sources and pins the four things a
 copy can silently get wrong:
 
-* **the case set.** `idle, thinking, reading, working, computer, waiting, blocked, done`, in that
-  order, and no `writing`/`error` case left anywhere — a surface that still switches on the old
-  names is a surface that can no longer be reached;
-* **the words.** `BotStateWord` is the only place the eight strings exist, and every surface asks
-  it: the roster badge, the pet, and the Live Activity's phase word;
+* **the case set.** `idle, thinking, reading, writing, running, searching, analysing, working,
+  computer, waiting, blocked, done`, in that order, and no `error` case left anywhere — a surface
+  that still switches on the old name is a surface that can no longer be reached;
+* **the words.** `BotStateWord` is the only place the strings exist, and every surface asks
+  it: the roster badge, the pet, and the Live Activity's phase word. The words say what the bot is
+  *doing* (`Writing`, `Running code`, `Searching`, `Analysing`), and the mapping that earns them is
+  `BotAvatarActivity.toolWords`, by tool name;
 * **`done`.** Derived from *when* a turn ended, held for four seconds, then `idle`; a new turn
   clears the hold;
 * **`blocked`.** Derived from a host error for that bot, cleared by the first event of the next
@@ -38,11 +40,16 @@ LIST = (ROOT / "Apps" / "DuneMobile" / "Views" / "BotListScreen.swift").read_tex
 PET = (ROOT / "Apps" / "DuneMac" / "Pets" / "PetView.swift").read_text(encoding="utf-8")
 SWIFT_TESTS = (ROOT / "Tests" / "DuneKitTests" / "BotActivityTrackerTests.swift").read_text(encoding="utf-8")
 
-STATES = ["idle", "thinking", "reading", "working", "computer", "waiting", "blocked", "done"]
+STATES = ["idle", "thinking", "reading", "writing", "running", "searching", "analysing",
+          "working", "computer", "waiting", "blocked", "done"]
 LABELS = {
     "idle": "Idle",
     "thinking": "Thinking",
     "reading": "Reading",
+    "writing": "Writing",
+    "running": "Running code",
+    "searching": "Searching",
+    "analysing": "Analysing",
     "working": "Working",
     "computer": "Using the computer",
     "waiting": "Waiting for you",
@@ -91,42 +98,96 @@ def cases(source: str) -> list[str]:
     return re.findall(r"^    case (\w+)$", source, re.M)
 
 
-class TheEightStatesAreExactlyThese(unittest.TestCase):
-    def test_the_case_list_is_the_eight_in_order(self) -> None:
+class TheStatesAreExactlyThese(unittest.TestCase):
+    def test_the_case_list_is_the_shared_one_in_order(self) -> None:
         self.assertEqual(cases(ACTIVITY), STATES)
 
     def test_the_shape_callers_compile_against_is_kept(self) -> None:
         self.assertIn("public enum BotAvatarActivity: String, CaseIterable, Hashable, Sendable", ACTIVITY)
 
-    def test_writing_and_error_are_gone(self) -> None:
-        self.assertNotIn("case writing", ACTIVITY)
+    def test_error_is_gone(self) -> None:
+        # `error` never became a state; a failed run is `blocked`. `writing` is back, but as a *word*
+        # for a bot with a pen in its hand, not the reference's retired pose.
         self.assertNotIn("case error", ACTIVITY)
-        # …and nothing in the app still names them as a member: that would not compile, and the
-        # point of the guard is to fail here, before a Mac does.
+        # …and nothing in the app still names it as a member: that would not compile, and the point
+        # of the guard is to fail here, before a Mac does.
         for path in sorted(ROOT.glob("Sources/**/*.swift")) + sorted(ROOT.glob("Apps/**/*.swift")):
             source = path.read_text(encoding="utf-8")
-            self.assertNotIn(".writing", source, f"{path.name} still uses the old writing state")
             for old in ("BotAvatarActivity.error", "activity == .error", "activity != .error"):
                 self.assertNotIn(old, source, f"{path.name} still uses the old error state")
 
-    def test_write_file_is_a_working_tool_not_a_state(self) -> None:
-        # The tool set survives; only the pose it picks changed.
+    def test_a_write_tool_says_writing(self) -> None:
+        # The reference's writing set survives byte for byte; only the word it picks changed.
         self.assertIn('public static let writingTools: Set<String> = ["write_file"]', ACTIVITY)
         from_block = body("public static func from", ACTIVITY)
-        self.assertNotIn("writingTools.contains", from_block)
-        self.assertIn("return .working", from_block)
-        self.assertIn("if composing { return .working }", from_block)
+        self.assertIn("if writingTools.contains(tool) { return .writing }", from_block)
+        self.assertIn("if composing { return .writing }", from_block)
 
     def test_a_failed_run_is_blocked(self) -> None:
         from_block = body("public static func from", ACTIVITY)
         self.assertIn('if status == "failed" { return .blocked }', from_block)
 
 
+class TheWordComesFromWhatTheToolIsDoing(unittest.TestCase):
+    """`Writing`, `Running code`, `Searching`, `Analysing` — earned by a name, or not claimed."""
+
+    @staticmethod
+    def tools() -> dict[str, str]:
+        """The `toolWords` table, name → case, read off the source."""
+        table = re.search(r"public static let toolWords: \[String: BotAvatarActivity\] = \[(.*?)\n    \]",
+                          ACTIVITY, re.S)
+        assert table is not None, "the toolWords table is gone"
+        return dict(re.findall(r'"([a-z_]+)": \.(\w+),', table.group(1)))
+
+    def test_a_write_tool_maps_to_writing(self) -> None:
+        found = self.tools()
+        for name in ("edit_file", "patch", "apply_patch"):
+            self.assertEqual(found.get(name), "writing", name)
+
+    def test_a_shell_maps_to_running_code(self) -> None:
+        # `shell` is the reference's own computer tool as well, so the running set is asked first.
+        self.assertIn('public static let runningTools: Set<String> = ["shell"]', ACTIVITY)
+        from_block = body("public static func from", ACTIVITY)
+        self.assertIn("if runningTools.contains(tool) { return .running }", from_block)
+        self.assertLess(from_block.index("runningTools.contains(tool)"),
+                        from_block.index("computerTools.contains(tool)"),
+                        "a shell would say 'Using the computer' again")
+
+    def test_a_list_or_grep_maps_to_reading_and_a_web_search_to_searching(self) -> None:
+        found = self.tools()
+        for name in ("grep", "glob", "list_files", "search_files"):
+            self.assertEqual(found.get(name), "reading", name)
+        for name in ("web_search", "browse"):
+            self.assertEqual(found.get(name), "searching", name)
+
+    def test_an_unknown_tool_is_plain_working(self) -> None:
+        # The one shrug in the ladder, and it must stay the last answer in the tool block: a wrong
+        # word is worse than a plain one.
+        from_block = body("public static func from", ACTIVITY)
+        tools = from_block[from_block.index("if let tool = toolNames.last"):]
+        tools = tools[:tools.index("if composing")]
+        self.assertIn("return .working", tools)
+        self.assertTrue(tools.rstrip().endswith("return .working\n        }"), tools)
+
+    def test_no_tool_and_no_composing_is_analysing(self) -> None:
+        from_block = body("public static func from", ACTIVITY)
+        ladder = from_block[from_block.index("if composing"):]
+        self.assertIn("if thinking { return .thinking }", ladder)
+        self.assertTrue(ladder.rstrip().endswith("return .analysing\n    }"), ladder)
+
+
 class TheWordsLiveInOneFunction(unittest.TestCase):
-    def test_the_word_table_has_the_eight_labels(self) -> None:
+    def test_the_word_table_has_one_row_per_state(self) -> None:
         self.assertEqual(cases(WORDS), STATES)
         found = dict(re.findall(r"case \.(\w+): return \"([^\"]+)\"", WORDS))
         self.assertEqual(found, LABELS)
+
+    def test_every_state_has_exactly_one_word(self) -> None:
+        # A state missing from the table prints its own raw value, which is an internal name; two
+        # states sharing a word makes the roster lie about which one is which.
+        self.assertEqual(sorted(LABELS), sorted(cases(WORDS)))
+        self.assertEqual(sorted(LABELS), sorted(cases(ACTIVITY)))
+        self.assertEqual(len(set(LABELS.values())), len(STATES), "two states print the same word")
 
     def test_the_activity_delegates_instead_of_restating(self) -> None:
         label = body("public var label", ACTIVITY)

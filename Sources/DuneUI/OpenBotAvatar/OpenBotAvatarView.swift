@@ -297,15 +297,15 @@ public extension OpenBotAvatarState {
     ///
     /// The mapping goes through `rawValue` rather than a `switch` over cases on purpose: the state
     /// vocabulary lives in `DuneKit` and is owned by the activity tracker, and a face that fails to
-    /// compile because a case was renamed is a merge conflict in a drawing. `writing` reads as
-    /// `reading` (both are a bot bent over text) and `error` as `blocked`, which is what the reference
-    /// calls the same pose.
+    /// compile because a case was renamed is a merge conflict in a drawing. The words this renderer
+    /// has no pose of its own for share one with the pose they act like: `writing` reads as
+    /// `reading`, `running` as `working`, `searching` as `computer`, `analysing` as `thinking`.
     init(activity: BotAvatarActivity) {
         switch activity.rawValue {
-        case "thinking": self = .thinking
+        case "thinking", "analysing": self = .thinking
         case "reading", "writing": self = .reading
-        case "working": self = .working
-        case "computer": self = .computer
+        case "working", "running": self = .working
+        case "computer", "searching": self = .computer
         case "waiting": self = .waiting
         case "blocked", "error": self = .blocked
         case "done": self = .done
