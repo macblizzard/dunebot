@@ -40,6 +40,8 @@ mod skills;
 mod mcp;
 /// The bot's library in the browser. See `library.rs`.
 mod library;
+/// Group chats in the browser: the rail's section, a room's conversation, and its three writes.
+mod rooms;
 mod markdown;
 mod migrate;
 mod face;
@@ -91,6 +93,9 @@ pub struct Web {
     sessions: Mutex<HashMap<String, Session>>,
     pub turns: Arc<turn::Registry>,
     pub shelf: store::Shelf,
+    /// The rooms a send is being fanned out for right now, so the page follows the log instead of
+    /// waiting on a request that can take most of a minute. See `rooms.rs`.
+    pub room_sends: rooms::RoomSends,
     /// What this process is allowed to believe about the tailnet sidecar (`crate::setup::Tailnet`).
     /// Read once at boot from the environment and never re-derived: it describes the deployment this
     /// process is running in, not a setting anyone can change from a page.
@@ -116,6 +121,7 @@ impl Web {
         Arc::new(Self {
             turns: Arc::new(turn::Registry::new(Arc::clone(&app), home.clone())),
             shelf: store::Shelf::in_home(&home),
+            room_sends: rooms::RoomSends::default(),
             home,
             app,
             sessions: Mutex::new(HashMap::new()),
@@ -388,12 +394,27 @@ pub(crate) fn router_with(web: Arc<Web>) -> Router {
         // floor control is a link here; the page is a plain GET so a query is a link that can be
         // shared and reloaded.
         .route("/app/search", get(search::page))
+        // Group chats. The list is in the rail on every page (resolved once by the header layer);
+        // these are the room itself, its composer, its two edits, and the stream that tails its log.
+        // Every read and write goes through `crate::rooms`'s own value functions, which are the
+        // bodies of the `/v1/rooms` routes — a browser cannot create or say something the apps
+        // would refuse. See `web/rooms.rs`.
+        .route("/app/rooms/new", get(rooms::new_page))
+        .route("/app/rooms", post(rooms::create))
+        .route("/app/rooms/{room}", get(rooms::page))
+        .route("/app/rooms/{room}/send", post(rooms::send))
+        .route("/app/rooms/{room}/rename", post(rooms::rename))
+        // Two steps, like a bot's delete: a GET asks, a POST with `confirm=delete` answers.
+        .route("/app/rooms/{room}/delete", get(rooms::delete_confirm).post(rooms::delete))
+        .route("/app/rooms/{room}/events", get(rooms::events))
         // A pin and a fold are this browser's preferences, like the palette: each writes one cookie
         // and nothing else. Both carry the CSRF token, so a cross-site form cannot rewrite them.
         .route("/app/pins", post(set_pin))
         .route("/app/rail", post(set_rail))
         .route("/app/assets/{file}", get(asset))
-        .layer(axum::middleware::from_fn(headers_layer))
+        // The layer carries the `Web` itself: the rail's group chats are resolved per page render,
+        // and that read belongs beside the palette and the fold, not inside twenty handlers.
+        .layer(axum::middleware::from_fn_with_state(Arc::clone(&web), headers_layer))
         .with_state(web)
 }
 
@@ -403,15 +424,29 @@ mod tests;
 /// Security headers on every page this app serves. The CSP is the machine-checked version of "no
 /// CDN": nothing may load, fetch or post anywhere but this origin. `frame-ancestors 'none'` plus
 /// `X-Frame-Options` keeps the conversation out of somebody else's frame.
-async fn headers_layer(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+async fn headers_layer(
+    State(web): State<Arc<Web>>,
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
     // The palette this request is answered in, resolved once from the cookie before the handler runs
     // and scoped around it: every page — including the refusals that re-render one — then asks
     // `theme::current()` instead of threading a parameter through twenty builders.
     let theme = theme::chosen(req.headers());
     let pins = pins::chosen(req.headers());
     let folded = rail::chosen(req.headers());
+    // Group chats are the same shape of decision: the rail draws them on every page, so the list is
+    // resolved here, outside the handler, and carried the way the palette is. The path is read
+    // before the request moves, because only a page needs the answer — an asset does not.
+    let path = req.uri().path().to_string();
     let mut response = rail::CURRENT
-        .scope(folded, pins::CURRENT.scope(pins, theme::CURRENT.scope(theme, next.run(req))))
+        .scope(
+            folded,
+            pins::CURRENT.scope(
+                pins,
+                theme::CURRENT.scope(theme, rooms::with_rooms(&web, &path, next.run(req))),
+            ),
+        )
         .await;
     let headers = response.headers_mut();
     headers.insert(
@@ -3131,6 +3166,9 @@ enum Section {
     Providers,
     /// Search over the host's own message store, reached from the rail's floor.
     Search,
+    /// Group chats: a room's conversation, and the page that makes one. Reached from the rail's own
+    /// section, which every page draws.
+    Rooms,
     /// The host itself: its name, and the connection mode first boot recorded.
     Settings,
     /// What a new bot starts from. Host-level, reached from Settings ▸ Bots.
@@ -3186,6 +3224,9 @@ fn nav(
     let faces = face::table(&web.app.store);
     let folded = rail::current();
     let pinned = pins::current();
+    // The rooms resolved for this request by the header layer (`rooms::with_rooms`). Empty outside
+    // a request, which draws no section rather than one that cannot be filled.
+    let rooms = rooms::current();
     // Where a pin or a fold comes back to: this page, said in the rail's own terms. The two forms
     // live on every page, and a redirect must land where the press happened rather than at the top.
     let here = match (active, section) {
@@ -3197,6 +3238,8 @@ fn nav(
         (Some(bot), Section::Skills) => format!("/app/bots/{bot}/skills"),
         (Some(bot), Section::Mcp) => format!("/app/bots/{bot}/mcp"),
         (Some(bot), Section::Routines) => format!("/app/bots/{bot}/routines"),
+        // A room comes back to itself: a pin or a fold pressed on it must land on the room.
+        (Some(room), Section::Rooms) => format!("/app/rooms/{room}"),
         (Some(bot), _) => format!("/app/bots/{bot}"),
         (None, Section::Requests) => "/app/cards".to_string(),
         (None, Section::Providers) => "/app/providers".to_string(),
@@ -3206,6 +3249,8 @@ fn nav(
         (None, Section::Categories) => "/app/categories".to_string(),
         (None, Section::Routines) => "/app/routines".to_string(),
         (None, Section::Bots) => "/app/bots".to_string(),
+        // The page that makes one: the only room URL with no room in it.
+        (None, Section::Rooms) => "/app/rooms/new".to_string(),
         // Both are bot-scoped pages and always arrive with `active`; the host's own pages come back
         // to the bot list.
         (None, Section::Computer)
@@ -3314,6 +3359,12 @@ fn nav(
                             }
                         }
                     }
+                }
+                // Group chats, under the owner's bot groups: the same rooms the Mac and the phone
+                // list, read once for this request. The folded rail draws only their faces, so an
+                // empty list draws nothing at all there.
+                @if !rooms.is_empty() || !folded {
+                    (rooms::rail_section(&rooms, active, section, folded, &faces))
                 }
                 // The two host-level destinations. Not categories — a category belongs to a bot —
                 // and not on the Mac either, so they are grouped under the host's own heading rather

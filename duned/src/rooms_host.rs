@@ -178,8 +178,9 @@ fn sanitise(reason: &str) -> String {
 }
 
 /// Append one system line. Used for every failure a member produces, so the log never loses the
-/// fact that a bot did not answer.
-fn append_system(st: &AppState, room_id: &str, text: &str) {
+/// fact that a bot did not answer — and by the browser's room page, whose send is spawned and can
+/// therefore fail where no response can say so.
+pub(crate) fn append_system(st: &AppState, room_id: &str, text: &str) {
     st.store.room_append(
         room_id,
         &format!("sys-{}", random_token(8)),

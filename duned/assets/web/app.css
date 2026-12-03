@@ -444,6 +444,32 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
   align-self: center;
 }
 
+/* Group chats: a section of the rail under the owner's bot groups. The heading carries the count
+   and one `+`, which is the only way to make a room from this app. */
+.group-rooms .group-head { gap: 8px; }
+.group-add {
+  margin-left: auto; flex: none;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 20px; height: 20px; border-radius: 6px;
+  color: var(--db-text-dim); text-decoration: none;
+}
+.group-add:hover { color: var(--db-text-primary); background: var(--db-control-hover); }
+.group-add svg { width: 14px; height: 14px; display: block; }
+/* Unread: a filled dot at the row's edge. The server cannot know what this browser has seen, so the
+   dot is `hidden` in the markup and the script unhides it. */
+.row-unread {
+  flex: none; width: 8px; height: 8px; border-radius: 50%;
+  background: var(--db-accent); align-self: center;
+}
+.row[data-unread="1"] .row-name { font-weight: 650; }
+.row[data-unread="1"] .row-preview { color: var(--db-text-primary); }
+/* The folded strip draws the dot in the corner of the face: the strip has no room for a column. */
+.rail.is-folded .row[data-unread="1"] { position: relative; }
+.rail.is-folded .row[data-unread="1"]::after {
+  content: ""; position: absolute; top: 6px; right: 8px;
+  width: 6px; height: 6px; border-radius: 50%; background: var(--db-accent);
+}
+
 /* ---- the rail's floor: the Mac's three controls --------------------------- */
 
 /* Settings on the left; search and the panel's toggle on the right. A control with no web
@@ -585,6 +611,62 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
   font-size: var(--text-header); font-weight: 600; color: var(--db-text-primary);
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
+
+/* A room's header: the members' faces, the name, who is in it, and one Edit control that opens
+   rename and delete. The same height as a bot's header, so the two conversations do not move. */
+.room-head { display: flex; align-items: center; gap: 10px; min-width: 0; width: 100%; }
+.room-faces { display: flex; align-items: center; flex: none; }
+.room-faces .face {
+  display: block; width: var(--header-avatar); height: var(--header-avatar);
+  border-radius: 50%; overflow: hidden; background: var(--db-canvas);
+  border: 2px solid var(--db-canvas);
+}
+.room-faces .face + .face { margin-left: -8px; }
+.room-faces .face svg { display: block; width: 100%; height: 100%; }
+.room-id { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.room-name {
+  margin: 0; font-size: var(--text-header); font-weight: 600; color: var(--db-text-primary);
+  letter-spacing: -0.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.room-members {
+  font-size: var(--text-caption); color: var(--db-text-secondary);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.room-menu { margin-left: auto; flex: none; position: relative; }
+.room-menu > summary { list-style: none; cursor: pointer; height: var(--header-pill); }
+.room-menu > summary::-webkit-details-marker { display: none; }
+.room-menu-body {
+  position: absolute; right: 0; top: calc(100% + 6px); z-index: 20;
+  width: min(280px, calc(100vw - 32px));
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 12px; border-radius: var(--radius-card);
+  background: var(--db-surface); border: 1px solid var(--db-border);
+  box-shadow: 0 10px 30px rgb(0 0 0 / 0.28);
+}
+.room-menu-body form { display: flex; flex-direction: column; gap: 8px; margin: 0; }
+.room-menu-body .field { display: flex; flex-direction: column; gap: 4px; }
+.room-menu-body .meta { font-size: var(--text-roster-meta); }
+/* A line that arrived while the page was open is drawn plainly — the host renders markdown on the
+   next load, and the script never parses a message as markup — so its newlines are kept. */
+.msg .body.live, .msg .bubble.live { white-space: pre-wrap; }
+/* A group chat's line that no bot said: the room reporting a failure. It gets the transcript's rule
+   and not a speaker, so nothing reads as a bot's own words. */
+.msg.system .body { color: var(--db-text-secondary); font-size: var(--text-md); }
+/* Making a room: one name and a list of bots to put in it. */
+.members { border: 0; margin: 10px 0 14px; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.members legend { padding: 0; margin-bottom: 6px; font-size: var(--text-caption); color: var(--db-text-secondary); }
+.member {
+  display: inline-flex; align-items: center; gap: 7px;
+  padding: 5px 10px 5px 6px; border-radius: 999px;
+  border: 1px solid var(--db-border); background: var(--db-surface);
+  font-size: var(--text-md); color: var(--db-text-primary); cursor: pointer;
+}
+.member input { margin: 0; }
+.member .face {
+  display: block; width: 20px; height: 20px; border-radius: 50%; overflow: hidden;
+  background: var(--db-canvas);
+}
+.member .face svg { display: block; width: 100%; height: 100%; }
 
 /* The transcript is the scroller; the header and the composer are its fixed ends. The gutter is
    reserved on both sides so a scrollbar cannot shift the message column away from the composer
@@ -946,8 +1028,8 @@ button.ghost, .button.ghost, summary.button {
 button.ghost:hover, .button.ghost:hover, summary.button:hover {
   border-color: var(--db-accent); background: transparent; color: var(--db-accent-hover);
 }
-button.danger { background: transparent; color: var(--db-danger); border: 1px solid var(--db-danger); }
-button.danger:hover { background: var(--db-danger-soft); }
+button.danger, .button.danger { background: transparent; color: var(--db-danger); border: 1px solid var(--db-danger); }
+button.danger:hover, .button.danger:hover { background: var(--db-danger-soft); color: var(--db-danger); }
 
 .composer-row .send {
   flex: none; align-self: flex-end;
