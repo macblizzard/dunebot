@@ -59,8 +59,12 @@ class TheBackupIsConfigOnly(unittest.TestCase):
         self.assertIn('"/v1/backup/restore"', APP_PY)
 
     def test_it_reads_every_document_a_bot_is(self) -> None:
-        for name in ("SOUL.md", "memories/MEMORY.md", "memories/USER.md", "cron/jobs.json"):
+        for name in ("SOUL.md", "memories/MEMORY.md", "memories/USER.md"):
             self.assertIn(name, BACKUP)
+        # Schedules used to be the engine's `cron/jobs.json`. This host's own scheduler keeps
+        # `routines.json` (`routines_host`), and the import writes there too — writing only the
+        # engine's store is why a live import landed the bots and none of their routines.
+        self.assertIn("crate::routines_host::add(", BACKUP)
         self.assertIn('"NOTES.md"', BACKUP)
         self.assertIn('"description": description,', BACKUP)
 
@@ -111,7 +115,9 @@ class ANewBotStartsFromTheSavedDefaultSoul(unittest.TestCase):
         # One path, one writer: the seed goes through `document_path` and the same `write_document`
         # the route wraps, not a second file convention the Soul pane would never read.
         self.assertIn('pub const SOUL: &str = "soul"', self.INSTRUCTIONS)
-        self.assertIn("write_document(&document_path(home, bot, SOUL), text)", self.INSTRUCTIONS)
+        self.assertIn("write_document(&document_path(home, bot, name), text)", self.INSTRUCTIONS)
+        self.assertIn("seed_document(home, bot, SOUL, text).map(|_| ())", self.INSTRUCTIONS,
+                      "the create's soul is the shared seed's, not a second writer")
         self.assertIn("fn write_atomic(path: &FsPath, text: &str) -> Result<(), Fail>", self.INSTRUCTIONS)
         self.assertIn("write_document(path, text).map_err(|refusal| bad(refusal.status, refusal.message))",
                       self.INSTRUCTIONS)
@@ -129,7 +135,7 @@ class ANewBotStartsFromTheSavedDefaultSoul(unittest.TestCase):
         # A blank file would read as a soul that was written and then emptied; the pane promises
         # "Not written yet" instead, so nothing is written at all.
         self.assertIn("Some(text.to_string()).filter(|saved| !saved.trim().is_empty())", DEFAULTS)
-        self.assertIn("if text.trim().is_empty() {\n        return Ok(());", self.INSTRUCTIONS)
+        self.assertIn("if text.trim().is_empty() {\n        return Seed::Nothing;", self.INSTRUCTIONS)
 
     def test_both_create_paths_are_the_one_create(self) -> None:
         # `POST /v1/bots` and the web form's `POST /app/bots` both call `bot_admin::create`, so the

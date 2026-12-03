@@ -565,16 +565,25 @@ pub struct RoutineCreate {
     pub script: Option<String>,
 }
 
-/// `POST /v1/routines` — create one, validated: the bot must run on this host's harness, the name
-/// must be non-empty (the form's "(optional)" is honoured by deriving one from the schedule), and
-/// the schedule must parse. Every refusal is one sentence a person can act on.
-pub async fn create_routine(
-    State(st): State<Arc<AppState>>,
-    headers: HeaderMap,
-    Json(body): Json<RoutineCreate>,
-) -> Result<Json<Value>, Fail> {
-    let device = require_device(&st, &headers)?;
-    let bot = body.bot.trim();
+/// One routine a caller wants, before any of it is validated: what the sheet's form posts, and what
+/// a backup document carries.
+pub(crate) struct RoutineDraft {
+    pub bot: String,
+    pub name: Option<String>,
+    pub prompt: String,
+    pub schedule: String,
+    pub timezone: Option<String>,
+    pub enabled: bool,
+}
+
+/// Create one routine, validated exactly as the routines sheet's `POST /v1/routines` validates it.
+///
+/// The sheet's handler and the backup import share this one step. An import that wrote
+/// `routines.json` itself would be a second set of rules that could drift, and a routine the page
+/// would refuse — no prompt, an unreadable schedule, a one-shot in the past — must not arrive by
+/// import either. Every refusal is one sentence a person can act on.
+pub(crate) fn add(st: &AppState, draft: RoutineDraft) -> Result<Value, Fail> {
+    let bot = draft.bot.trim();
     if !crate::harness_turn::valid_bot(bot) {
         return Err(bad(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -590,13 +599,13 @@ pub async fn create_routine(
             ),
         ));
     }
-    let schedule = body.schedule.trim().to_string();
+    let schedule = draft.schedule.trim().to_string();
     if schedule.is_empty() {
         return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "a schedule is required"));
     }
     let parsed = Schedule::parse(&schedule)
         .map_err(|why| bad(StatusCode::UNPROCESSABLE_ENTITY, why))?;
-    if let Some(zone) = body.timezone.as_deref() {
+    if let Some(zone) = draft.timezone.as_deref() {
         Zone::parse(Some(zone))
             .map_err(|why| bad(StatusCode::UNPROCESSABLE_ENTITY, why))?;
     }
@@ -604,19 +613,7 @@ pub async fn create_routine(
     // Only a prompt can be scheduled: cron runs a prompt, it has no skill or script step. Say so
     // plainly instead of creating a job that fires and does nothing — the same rule the engine
     // proxy applies, in the same words.
-    let prompt = body.prompt.unwrap_or_default();
-    let has_skill = body
-        .skills
-        .as_ref()
-        .map(|s| s.iter().any(|n| !n.trim().is_empty()))
-        .unwrap_or(false);
-    let has_script = body.script.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false);
-    if prompt.trim().is_empty() && (has_skill || has_script) {
-        return Err(bad(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "this host can only schedule a prompt: write what the bot should do, and it runs on this schedule",
-        ));
-    }
+    let prompt = draft.prompt;
     if prompt.trim().is_empty() {
         return Err(bad(
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -624,7 +621,7 @@ pub async fn create_routine(
         ));
     }
 
-    let name = body
+    let name = draft
         .name
         .map(|n| n.trim().to_string())
         .filter(|n| !n.is_empty())
@@ -634,10 +631,9 @@ pub async fn create_routine(
             n
         });
 
-    let enabled = body.enabled.unwrap_or(!body.paused.unwrap_or(false));
     // A one-shot in the past would be born finished: refuse it rather than create it.
     if let Schedule::Once { .. } = parsed {
-        let zone = Zone::parse(body.timezone.as_deref()).unwrap_or(Zone::Local);
+        let zone = Zone::parse(draft.timezone.as_deref()).unwrap_or(Zone::Local);
         let now = now_epoch();
         match once_instant(&parsed, &zone) {
             Some(instant) if instant <= now => {
@@ -662,22 +658,61 @@ pub async fn create_routine(
         name,
         prompt: prompt.trim().to_string(),
         schedule,
-        timezone: body.timezone.map(|t| t.trim().to_string()).filter(|t| !t.is_empty()),
-        enabled,
+        timezone: draft.timezone.map(|t| t.trim().to_string()).filter(|t| !t.is_empty()),
+        enabled: draft.enabled,
         created_at: iso(now_epoch()),
         last_run_at: None,
         last_result: None,
         runs: Vec::new(),
     };
     let row = routine_row(&routine);
-    let bot_name = routine.bot.clone();
-    let name = routine.name.clone();
     st.routines_host
         .mutate(|routines| {
             routines.push(routine.clone());
             routines.len()
         })
         .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(row)
+}
+
+/// `POST /v1/routines` — create one, validated: the bot must run on this host's harness, the name
+/// must be non-empty (the form's "(optional)" is honoured by deriving one from the schedule), and
+/// the schedule must parse.
+pub async fn create_routine(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(body): Json<RoutineCreate>,
+) -> Result<Json<Value>, Fail> {
+    let device = require_device(&st, &headers)?;
+    let prompt = body.prompt.unwrap_or_default();
+    // The sheet's own sentence for a draft that carries a skill or a script instead of a prompt:
+    // `add` refuses every prompt-less routine, and this one names what was offered instead.
+    let has_skill = body
+        .skills
+        .as_ref()
+        .map(|s| s.iter().any(|n| !n.trim().is_empty()))
+        .unwrap_or(false);
+    let has_script = body.script.as_deref().map(|s| !s.trim().is_empty()).unwrap_or(false);
+    if prompt.trim().is_empty() && (has_skill || has_script) {
+        return Err(bad(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "this host can only schedule a prompt: write what the bot should do, and it runs on this schedule",
+        ));
+    }
+
+    let row = add(
+        &st,
+        RoutineDraft {
+            bot: body.bot,
+            name: body.name,
+            prompt,
+            schedule: body.schedule,
+            timezone: body.timezone,
+            enabled: body.enabled.unwrap_or(!body.paused.unwrap_or(false)),
+        },
+    )?;
+    let bot_name = row["bot"].as_str().unwrap_or("").to_string();
+    let name = row["name"].as_str().unwrap_or("").to_string();
     st.audit.emit(
         "bots.routine_create",
         crate::audit::Event {

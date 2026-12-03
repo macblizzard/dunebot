@@ -12,6 +12,13 @@
 //! Restore is deliberately **additive**: it creates bots this host does not have, fills in files, and
 //! never deletes or rewrites a conversation. Memory is only written when the target's file is empty —
 //! a restore that clobbered a bot's accumulated memory would be worse than no restore at all.
+//!
+//! On a host that runs its own bots, the profile files are not the whole of a bot. The Soul and
+//! Memory panes read `bots/<bot>/harness/instructions/{soul,memory,user}.md`, every turn is given
+//! those documents as context, the routines page reads `routines.json`, and a bot's group lives in
+//! `categories.json`. Both import routes write all four from the same document, because an import
+//! that filled only `SOUL.md` and `memories/` left a live host with an imported bot whose panes were
+//! empty while the files on disk were full.
 
 use crate::engine_client::rpc;
 use crate::harness::binding::{self, Binding};
@@ -133,6 +140,25 @@ fn config_fields(dir: &Path) -> (Option<String>, Option<String>) {
 }
 
 async fn routines_for(st: &AppState, profile: &str) -> Vec<Value> {
+    // A direct host schedules its own bots from `routines_host`, so that is where its export must
+    // read them: asking the engine answered "no jobs" and a backup of this host carried no schedules
+    // — the mirror of the import writing them only for an engine host.
+    if host_owns_bots(st) {
+        return st
+            .routines_host
+            .snapshot()
+            .into_iter()
+            .filter(|routine| routine.bot == profile)
+            .map(|routine| {
+                json!({
+                    "name": routine.name,
+                    "schedule": routine.schedule,
+                    "prompt": routine.prompt,
+                    "paused": !routine.enabled,
+                })
+            })
+            .collect();
+    }
     let Ok(result) = rpc(
         &st.engine_ws,
         st.engine_token(),
@@ -167,10 +193,15 @@ pub async fn export(State(st): State<Arc<AppState>>, headers: HeaderMap) -> Resu
     Ok(Json(document(&st).await))
 }
 
-/// The document itself, without the HTTP wrapper: `/v1/backup.zip` ships exactly this, so the two
+/// The whole document, without the HTTP wrapper: `/v1/backup.zip` ships exactly this, so the two
 /// routes can never drift into two different ideas of what a backup is.
 pub(crate) async fn document(st: &AppState) -> Value {
     let root = profiles_root(st);
+    // The grouping is part of what a person put into a host, so it travels with the bots: the groups
+    // by name (an id would mean nothing on the host restoring it) and each bot's own group. It used
+    // to be `[]` in both places, so a backup of this host lost the owner's headings — and an import
+    // could not have brought them back even if a file had carried them.
+    let categories = crate::categories::read(&st.home).unwrap_or_default();
     let mut bots: Vec<Value> = Vec::new();
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(&root)
         .map(|rd| rd.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect())
@@ -183,6 +214,7 @@ pub(crate) async fn document(st: &AppState) -> Value {
             continue;
         }
         let (name, description) = config_fields(&dir);
+        let category = categories.category_of(&profile).map(|c| json!(c)).into_iter().collect::<Vec<Value>>();
         bots.push(json!({
             "profile": profile,
             "name": name.unwrap_or_else(|| profile.clone()),
@@ -193,7 +225,7 @@ pub(crate) async fn document(st: &AppState) -> Value {
                 "user": read_text(&dir, "memories/USER.md"),
             },
             "notes": read_text(&dir, "NOTES.md"),
-            "categories": [],
+            "categories": category,
             "routines": routines_for(st, &profile).await,
         }));
     }
@@ -211,7 +243,11 @@ pub(crate) async fn document(st: &AppState) -> Value {
         "exported_at": now_iso(),
         "host": host,
         "bots": bots,
-        "categories": [],
+        "categories": categories
+            .arranged()
+            .iter()
+            .map(|c| json!({"name": c.name}))
+            .collect::<Vec<Value>>(),
     })
 }
 
@@ -278,6 +314,31 @@ fn accepted_kind(document: &Value) -> Option<&str> {
     well_formed.then_some(kind)
 }
 
+/// Write the documents the Soul and Memory panes read for the bots a `/v1/backup/restore` brings in.
+///
+/// `restore` is the other way a document arrives — the app posts the `.json` straight to it — and it
+/// had the same gap the file import had: the profile files were written and
+/// `bots/<bot>/harness/instructions/` stayed empty, so the roster listed a bot with an empty Soul
+/// pane. The soul follows this route's own rule (restore is the verb that puts a document back, so
+/// its soul is rewritten); memory and the owner's portrait are only filled in when they are empty, so
+/// a restore never erases what a bot has since learned.
+fn land_instructions(st: &AppState, bot: &str, entry: &Value) -> Vec<Value> {
+    let mut refused = Vec::new();
+    if !host_owns_bots(st) {
+        return refused;
+    }
+    for (name, text) in instruction_texts(entry) {
+        let here = crate::instructions::document_text(&st.home, bot, name);
+        if name != crate::instructions::SOUL && !here.trim().is_empty() {
+            continue;
+        }
+        if let Err(why) = crate::instructions::seed_document(&st.home, bot, name, &text) {
+            refused.push(json!({"profile": bot, "document": name, "reason": why}));
+        }
+    }
+    refused
+}
+
 pub async fn restore(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -299,6 +360,17 @@ pub async fn restore(
     let mut updated: Vec<Value> = Vec::new();
     let mut skipped: Vec<Value> = Vec::new();
     let mut routines_added = 0usize;
+    let mut routines_refused: Vec<Value> = Vec::new();
+    let mut documents_refused: Vec<Value> = Vec::new();
+    let mut assignments = Map::new();
+    // The grouping travels with this route too, for the same reason it does with the file import:
+    // the app's "restore" and the app's "import" must leave a host in the same state.
+    let mut grouping = Grouping::plan(
+        &document,
+        bots,
+        &crate::categories::read(&st.home).unwrap_or_default(),
+    );
+    let categories_added = grouping.create_missing(&st);
 
     for bot in bots {
         let profile = bot.get("profile").and_then(|p| p.as_str()).unwrap_or("").to_string();
@@ -351,32 +423,77 @@ pub async fn restore(
                                 memory.get("user").and_then(|m| m.as_str()).unwrap_or(""), false) {
                 wrote.push("memories/USER.md".into());
             }
+            // The documents the panes read, written after the files so both agree on what a bot is.
+            documents_refused.extend(land_instructions(&st, &profile, bot));
             if wrote.is_empty() {
                 skipped.push(json!({"profile": profile, "reason": "already up to date"}));
             } else {
                 updated.push(json!({"profile": profile, "wrote": wrote}));
             }
         }
+        if is_new {
+            documents_refused.extend(land_instructions(&st, &profile, bot));
+        }
 
-        // Schedules: additive, and only for bots the document carries them for.
+        // Schedules: additive, and only for bots the document carries them for. A direct host keeps
+        // its own `routines_host` records; an engine host its `cron.manage` jobs.
         if let Some(routines) = bot.get("routines").and_then(|r| r.as_array()) {
-            for routine in routines {
-                let schedule = routine.get("schedule").and_then(|s| s.as_str()).unwrap_or("");
-                if schedule.is_empty() {
-                    continue;
-                }
-                let params = json!({
-                    "action": "add",
-                    "name": routine.get("name").and_then(|n| n.as_str()).unwrap_or(schedule),
-                    "schedule": schedule,
-                    "prompt": routine.get("prompt").and_then(|p| p.as_str()).unwrap_or(""),
-                    "profile": profile,
-                });
-                if let Ok(result) = rpc(&st.engine_ws, st.engine_token(), "cron.manage", params).await {
-                    if result.get("success").and_then(|s| s.as_bool()) != Some(false) {
-                        routines_added += 1;
+            if host_owns_bots(&st) {
+                let (drafts, refused) = plan_host_routines(&st, &profile, routines);
+                routines_refused.extend(refused);
+                for draft in drafts {
+                    let name = draft.name.clone().unwrap_or_default();
+                    match crate::routines_host::add(&st, draft) {
+                        Ok(_) => routines_added += 1,
+                        Err((_, Json(body))) => routines_refused.push(json!({
+                            "profile": profile,
+                            "name": name,
+                            "reason": body
+                                .get("detail")
+                                .and_then(|d| d.as_str())
+                                .unwrap_or("the host refused it"),
+                        })),
                     }
                 }
+            } else {
+                for routine in routines {
+                    let schedule = routine.get("schedule").and_then(|s| s.as_str()).unwrap_or("");
+                    if schedule.is_empty() {
+                        continue;
+                    }
+                    let params = json!({
+                        "action": "add",
+                        "name": routine.get("name").and_then(|n| n.as_str()).unwrap_or(schedule),
+                        "schedule": schedule,
+                        "prompt": routine.get("prompt").and_then(|p| p.as_str()).unwrap_or(""),
+                        "profile": profile,
+                    });
+                    if let Ok(result) = rpc(&st.engine_ws, st.engine_token(), "cron.manage", params).await {
+                        if result.get("success").and_then(|s| s.as_bool()) != Some(false) {
+                            routines_added += 1;
+                        }
+                    }
+                }
+            }
+        }
+
+        // The bot's own group, by name, exactly as `PATCH /v1/bots/{bot}` assigns it.
+        let resolved = bot
+            .get("categories")
+            .and_then(|c| c.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|wanted| wanted.as_str())
+                    .filter_map(|wanted| grouping.resolve(wanted))
+                    .collect::<Vec<String>>()
+            })
+            .unwrap_or_default();
+        if let Some(first) = resolved.first() {
+            match crate::categories::assign(&st.home, &profile, Some(first.as_str())) {
+                Ok(_) => {
+                    assignments.insert(profile.clone(), json!(first));
+                }
+                Err(refusal) => skipped.push(json!({"profile": profile, "reason": refusal.detail})),
             }
         }
     }
@@ -385,10 +502,14 @@ pub async fn restore(
         "created": created,
         "updated": updated,
         "skipped": skipped,
+        "documents_refused": documents_refused,
+        "categories_added": categories_added,
+        "categories_assigned": assignments,
         "routines_added": routines_added,
-        // The engine's scheduler reads routines at boot, so a freshly written job is real after a
-        // restart. Saying so is better than implying it is already running.
-        "restart_required": routines_added > 0,
+        "routines_refused": routines_refused,
+        // The engine's scheduler reads routines at boot; this host's own scheduler reads its store
+        // on every tick, so only an engine needs the restart.
+        "restart_required": routines_added > 0 && !host_owns_bots(&st),
     })))
 }
 
@@ -553,6 +674,178 @@ async fn known_jobs(st: &AppState, profile: &str) -> std::collections::HashSet<(
         .collect()
 }
 
+/// A category name as this host would store one: whitespace collapsed, bounded to the same length
+/// the categories route accepts. Empty means "unusable", never a group called "".
+fn clean_category(name: &str) -> String {
+    let collapsed: String = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    collapsed.chars().take(crate::categories::MAX_NAME_CHARS).collect()
+}
+
+/// The grouping an import leaves behind, decided before a bot is touched.
+///
+/// A preview has to count the groups it would create without creating one, and the run has to create
+/// exactly those, so both read this one plan. A backup may name a group directly ("Home lab") or by
+/// the id its own `categories` list maps to a name: both are honoured, because the fork this product
+/// grew from writes ids and a document written by hand names the group. Names are the identity here
+/// (`categories.rs`), so an id that the document does not carry is treated as a name, not dropped.
+struct Grouping {
+    /// backup id → group name
+    by_id: std::collections::HashMap<String, String>,
+    /// lowercase name → the spelling this host uses (or will use) for it
+    names: std::collections::HashMap<String, String>,
+    /// groups this host does not have yet, in the order the document named them
+    missing: Vec<String>,
+}
+
+impl Grouping {
+    fn plan(document: &Value, bots: &[Value], local: &crate::categories::Categories) -> Grouping {
+        let mut by_id: std::collections::HashMap<String, String> = Default::default();
+        let mut ordered: Vec<String> = Vec::new();
+        for category in document
+            .get("categories")
+            .and_then(|c| c.as_array())
+            .into_iter()
+            .flatten()
+        {
+            let (id, name) = match category {
+                Value::Object(map) => (
+                    map.get("id").and_then(|i| i.as_str()).unwrap_or("").to_string(),
+                    map.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string(),
+                ),
+                Value::String(name) => (String::new(), name.clone()),
+                _ => continue,
+            };
+            let name = clean_category(&name);
+            if name.is_empty() {
+                continue;
+            }
+            if !id.is_empty() {
+                by_id.insert(id, name.clone());
+            }
+            ordered.push(name);
+        }
+        for bot in bots {
+            for wanted in bot
+                .get("categories")
+                .and_then(|c| c.as_array())
+                .into_iter()
+                .flatten()
+            {
+                let Some(raw) = wanted.as_str() else { continue };
+                let name = by_id
+                    .get(raw.trim())
+                    .cloned()
+                    .unwrap_or_else(|| clean_category(raw));
+                if !name.is_empty() {
+                    ordered.push(name);
+                }
+            }
+        }
+
+        let mut names: std::collections::HashMap<String, String> = Default::default();
+        let mut missing: Vec<String> = Vec::new();
+        for name in ordered {
+            let key = name.to_lowercase();
+            if names.contains_key(&key) {
+                continue;
+            }
+            let stored = local
+                .arranged()
+                .iter()
+                .find(|c| c.name.eq_ignore_ascii_case(&name))
+                .map(|c| c.name.clone());
+            match stored {
+                Some(stored) => {
+                    names.insert(key, stored);
+                }
+                None => {
+                    names.insert(key, name.clone());
+                    missing.push(name);
+                }
+            }
+        }
+        Grouping { by_id, names, missing }
+    }
+
+    /// The name this host will hold for one of the backup's category strings.
+    fn resolve(&self, wanted: &str) -> Option<String> {
+        let wanted = wanted.trim();
+        if wanted.is_empty() {
+            return None;
+        }
+        let name = self
+            .by_id
+            .get(wanted)
+            .cloned()
+            .unwrap_or_else(|| clean_category(wanted));
+        if name.is_empty() {
+            return None;
+        }
+        Some(self.names.get(&name.to_lowercase()).cloned().unwrap_or(name))
+    }
+
+    /// Create the groups this host does not have, once each, and answer their stored spellings.
+    fn create_missing(&mut self, st: &AppState) -> Vec<String> {
+        let mut created: Vec<String> = Vec::new();
+        for name in std::mem::take(&mut self.missing) {
+            let stored = ensure_category(st, &name);
+            if stored.is_empty() {
+                continue;
+            }
+            self.names.insert(name.to_lowercase(), stored.clone());
+            created.push(stored);
+        }
+        created
+    }
+}
+
+/// The instruction documents a backup document carries for one bot, in the order they are written.
+///
+/// `SOUL.md`, `memories/MEMORY.md` and `memories/USER.md` are a *profile's* files, and on this host
+/// they are not what any reader reads: the Soul and Memory panes ask
+/// `GET /v1/bots/{bot}/instructions`, and every turn is given `instructions::context_block`. Both
+/// read `bots/<bot>/harness/instructions/{soul,memory,user}.md` — three documents, because the
+/// Memory pane shows all three and an import that wrote two left "What it knows about you" blank
+/// while the file on disk held it. The files stay too: they are what an engine host reads, and this
+/// document is what travels between hosts.
+fn instruction_texts(entry: &Value) -> Vec<(&'static str, String)> {
+    let memory = entry.get("memory").cloned().unwrap_or(Value::Null);
+    let pairs = [
+        (crate::instructions::SOUL, entry.get("soul")),
+        (crate::instructions::MEMORY, memory.get("memory")),
+        (crate::instructions::USER, memory.get("user")),
+    ];
+    pairs
+        .into_iter()
+        .filter_map(|(name, value)| {
+            value
+                .and_then(|v| v.as_str())
+                .filter(|text| !text.trim().is_empty())
+                .map(|text| (name, text.to_string()))
+        })
+        .collect()
+}
+
+/// The documents worth writing for one bot: a document the bot already has is its own instructions,
+/// and only the explicit `overwrite` mode replaces those — the same rule the files follow.
+fn instruction_candidates<'a>(
+    st: &AppState,
+    bot: &str,
+    texts: &'a [(&'static str, String)],
+    creating: bool,
+    mode: &str,
+) -> Vec<(&'static str, &'a str)> {
+    texts
+        .iter()
+        .filter(|(name, _)| {
+            creating
+                || mode == "overwrite"
+                || crate::instructions::document_text(&st.home, bot, name).trim().is_empty()
+        })
+        .map(|(name, text)| (*name, text.as_str()))
+        .collect()
+}
+
 /// A category by name, created when this host does not have it.
 ///
 /// The name is the identity now (`categories.rs`): the old document's ids were host-local, and a
@@ -585,8 +878,87 @@ fn ensure_category(st: &AppState, name: &str) -> String {
     }
 }
 
-/// Bring a backup's bots onto this host — `import_backup` in bot_backup.py, minus the parts this
-/// stack does differently (routines go through the engine's `cron.manage`, not a jobs.json file).
+/// The routines a direct host would add for one bot — and the ones it cannot, with the reason.
+///
+/// On this host a routine is a `routines_host::Routine` record, not the engine's `cron.manage` job,
+/// and the rules are the routines page's own: the schedule must parse and the routine must carry a
+/// prompt, because a prompt is the only thing this scheduler can run. Deciding that here, once, is
+/// what makes the preview's `routines_added` the number the import then lands; a routine it refuses
+/// is *reported*, because a schedule that disappeared without a word is how an owner stops trusting
+/// an import.
+///
+/// De-duplication is by name + schedule against what this bot already has, the same rule the engine
+/// path uses: the host mints its own ids, so a second import of one file must find its own work.
+fn plan_host_routines(
+    st: &AppState,
+    bot: &str,
+    routines: &[Value],
+) -> (Vec<crate::routines_host::RoutineDraft>, Vec<Value>) {
+    let known: std::collections::HashSet<(String, String)> = st
+        .routines_host
+        .snapshot()
+        .into_iter()
+        .filter(|routine| routine.bot == bot)
+        .map(|routine| (routine.name, routine.schedule))
+        .collect();
+
+    let mut drafts = Vec::new();
+    let mut refused = Vec::new();
+    for routine in routines {
+        let schedule = routine
+            .get("schedule")
+            .and_then(|s| s.as_str())
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let name = routine
+            .get("name")
+            .and_then(|n| n.as_str())
+            .map(str::trim)
+            .filter(|n| !n.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| schedule.clone());
+        let prompt = routine
+            .get("prompt")
+            .and_then(|p| p.as_str())
+            .unwrap_or("")
+            .to_string();
+        if schedule.is_empty() {
+            refused.push(json!({"profile": bot, "name": name, "reason": "a routine needs a schedule"}));
+            continue;
+        }
+        if let Err(why) = crate::routines_schedule::Schedule::parse(&schedule) {
+            refused.push(json!({"profile": bot, "name": name, "reason": why}));
+            continue;
+        }
+        if prompt.trim().is_empty() {
+            // The same sentence the routines page answers, because it is the same rule: this host
+            // schedules prompts, and a job that fires with nothing to say is not a routine.
+            refused.push(json!({
+                "profile": bot,
+                "name": name,
+                "reason": "the backup carries no prompt for it, and a routine on this host runs a prompt",
+            }));
+            continue;
+        }
+        if known.contains(&(name.clone(), schedule.clone())) {
+            continue;
+        }
+        drafts.push(crate::routines_host::RoutineDraft {
+            bot: bot.to_string(),
+            name: Some(name),
+            prompt,
+            schedule,
+            timezone: routine.get("timezone").and_then(|t| t.as_str()).map(str::to_string),
+            enabled: !routine.get("paused").and_then(|p| p.as_bool()).unwrap_or(false),
+        });
+    }
+    (drafts, refused)
+}
+
+/// Bring a backup's bots onto this host — `import_backup` in bot_backup.py, with this host's own
+/// stores for the two things a profile directory is not: the instruction documents every reader
+/// here uses, and the routines its own scheduler runs.
 pub(crate) async fn import_backup(
     st: &AppState,
     document: Value,
@@ -611,28 +983,26 @@ pub(crate) async fn import_backup(
     let mut updated: Vec<Value> = Vec::new();
     let mut skipped: Vec<Value> = Vec::new();
     let mut written_docs: Vec<String> = Vec::new();
+    let mut documents_refused: Vec<Value> = Vec::new();
     let mut routines_added = 0usize;
+    let mut routines_refused: Vec<Value> = Vec::new();
+    let mut assignments = Map::new();
     let mut icons_written: Vec<String> = Vec::new();
     let mut restart_required = false;
 
-    // Groups first, so a bot's category id has somewhere to point. Ids are matched by name.
-    let mut local_by_id: std::collections::HashMap<String, String> = std::collections::HashMap::new();
-    if let Some(categories) = document.get("categories").and_then(|c| c.as_array()) {
-        for category in categories {
-            if !category.is_object() {
-                continue;
-            }
-            let name = category.get("name").and_then(|n| n.as_str()).unwrap_or("").trim();
-            if name.is_empty() {
-                continue;
-            }
-            let local = if dry_run { String::new() } else { ensure_category(st, name) };
-            if !local.is_empty() {
-                let backup_id = category.get("id").and_then(|i| i.as_str()).unwrap_or("").to_string();
-                local_by_id.insert(backup_id, local);
-            }
-        }
-    }
+    // Groups first, so a bot's category can be assigned before the owner looks. The planning reads
+    // the host's own file once: a preview counts the groups it would create, and the run creates
+    // exactly those, because both read the same plan.
+    let mut grouping = Grouping::plan(
+        &document,
+        bots,
+        &crate::categories::read(&st.home).unwrap_or_default(),
+    );
+    let categories_added: Vec<String> = if dry_run {
+        grouping.missing.clone()
+    } else {
+        grouping.create_missing(st)
+    };
 
     for entry in bots {
         if !entry.is_object() {
@@ -720,6 +1090,42 @@ pub(crate) async fn import_backup(
             }
             wrote.push(relative.to_string());
         }
+
+        // The documents the Soul and Memory panes read, and the ones a turn is given. Only on a host
+        // that runs its own bots: an engine bot's instructions are its profile's `SOUL.md`, and a
+        // second copy under `bots/` would be a document nothing on this host reads.
+        //
+        // A preview plans through `instructions::seed_plan` and the run writes through
+        // `instructions::seed_document`, which reads that same plan — so `documents` names exactly
+        // what the import writes, and a document past `MAX_DOCUMENT_BYTES` (or a 33rd) is listed in
+        // `documents_refused` rather than dropped in silence.
+        if host_owns_bots(st) {
+            let texts = instruction_texts(entry);
+            for (name, text) in instruction_candidates(st, &target, &texts, creating, mode) {
+                let relative = format!("harness/instructions/{name}.md");
+                if dry_run {
+                    match crate::instructions::seed_plan(&st.home, &target, name, text) {
+                        crate::instructions::Seed::Written => wrote.push(relative),
+                        crate::instructions::Seed::Refused(why) => documents_refused.push(json!({
+                            "profile": target,
+                            "document": name,
+                            "reason": why,
+                        })),
+                        crate::instructions::Seed::Nothing => {}
+                    }
+                } else {
+                    match crate::instructions::seed_document(&st.home, &target, name, text) {
+                        Ok(true) => wrote.push(relative),
+                        Ok(false) => {}
+                        Err(why) => documents_refused.push(json!({
+                            "profile": target,
+                            "document": name,
+                            "reason": why,
+                        })),
+                    }
+                }
+            }
+        }
         if !wrote.is_empty() {
             written_docs.extend(wrote.iter().map(|name| format!("{target}/{name}")));
             if !creating {
@@ -727,33 +1133,49 @@ pub(crate) async fn import_backup(
             }
         }
 
-        // Schedules: additive, and only for bots the document carries them for. The bridge writes
-        // cron/jobs.json keyed by the backup's own id, so an import twice is not a duplicate; the
-        // engine mints its own ids, so the closest safe rule is name + schedule.
+        // Schedules: additive, and only for bots the document carries them for. Two stores stand
+        // behind one field — an engine host's `cron.manage`, and this host's own `routines_host`.
+        // Writing routines only for an engine host is why a live import landed the bots and none of
+        // their schedules; the preview and the run now share `plan_host_routines`, so the number the
+        // owner is shown is the number the import lands.
         let mut added = 0usize;
         let routines = entry.get("routines").cloned().unwrap_or_else(|| json!([]));
         if let Some(routines) = routines.as_array() {
-            // Routines are the engine's `cron.manage`. A direct host has no engine to add one to
-            // (its own `routines.json` is a different store this import does not write), so the
-            // preview must not promise a job — and a restart for it — that the real import cannot
-            // land, and the real import must not report one either.
-            let engine = !host_owns_bots(st);
-            if dry_run {
-                if engine {
-                    // Asked what the engine already knows, so a re-import previews as "nothing
-                    // new", which is what the real import then does.
-                    let known = known_jobs(st, &target).await;
-                    added = routines
-                        .iter()
-                        .filter(|routine| {
-                            let schedule = routine.get("schedule").and_then(|s| s.as_str()).unwrap_or("");
-                            let name = routine.get("name").and_then(|n| n.as_str()).unwrap_or(schedule);
-                            !schedule.is_empty()
-                                && !known.contains(&(name.to_string(), schedule.to_string()))
-                        })
-                        .count();
+            if host_owns_bots(st) {
+                let (drafts, refused) = plan_host_routines(st, &target, routines);
+                routines_refused.extend(refused);
+                if dry_run {
+                    added = drafts.len();
+                } else {
+                    for draft in drafts {
+                        let name = draft.name.clone().unwrap_or_default();
+                        match crate::routines_host::add(st, draft) {
+                            Ok(_) => added += 1,
+                            Err((_, Json(body))) => routines_refused.push(json!({
+                                "profile": target,
+                                "name": name,
+                                "reason": body
+                                    .get("detail")
+                                    .and_then(|d| d.as_str())
+                                    .unwrap_or("the host refused it"),
+                            })),
+                        }
+                    }
                 }
-            } else if engine {
+            } else if dry_run {
+                // Asked what the engine already knows, so a re-import previews as "nothing new",
+                // which is what the real import then does.
+                let known = known_jobs(st, &target).await;
+                added = routines
+                    .iter()
+                    .filter(|routine| {
+                        let schedule = routine.get("schedule").and_then(|s| s.as_str()).unwrap_or("");
+                        let name = routine.get("name").and_then(|n| n.as_str()).unwrap_or(schedule);
+                        !schedule.is_empty()
+                            && !known.contains(&(name.to_string(), schedule.to_string()))
+                    })
+                    .count();
+            } else {
                 let known = known_jobs(st, &target).await;
                 for routine in routines {
                     let schedule = routine.get("schedule").and_then(|s| s.as_str()).unwrap_or("");
@@ -788,7 +1210,12 @@ pub(crate) async fn import_backup(
         }
         if added > 0 {
             routines_added += added;
-            restart_required = true;
+            // Only the engine's scheduler reads its jobs at boot. This host's own scheduler reads
+            // `routines.json` on every tick, so a routine it added is due without a restart, and
+            // claiming otherwise would send the owner looking for a restart that changes nothing.
+            if !host_owns_bots(st) {
+                restart_required = true;
+            }
         }
 
         let icon = icons.get(&wanted).or_else(|| icons.get(&target)).cloned();
@@ -814,6 +1241,10 @@ pub(crate) async fn import_backup(
             st.store.set_doc("bots_disabled", &doc);
         }
 
+        // The bot's own group. A backup may name it directly or by an id its own list maps; either
+        // way the group exists by now (the plan created the missing ones above the loop), so the
+        // assignment is the same step `PATCH /v1/bots/{bot}` takes. This host keeps one category
+        // per bot, so the first name in the backup wins and the rest are said out loud.
         let wanted_categories: Vec<String> = entry
             .get("categories")
             .and_then(|c| c.as_array())
@@ -825,22 +1256,39 @@ pub(crate) async fn import_backup(
                     .collect()
             })
             .unwrap_or_default();
-        if let Some(first) = wanted_categories.first() {
+        let resolved: Vec<String> = wanted_categories
+            .iter()
+            .filter_map(|wanted| grouping.resolve(wanted))
+            .collect();
+        if let Some(first) = resolved.first() {
             if dry_run {
-                continue;
+                assignments.insert(target.clone(), json!(first));
+            } else {
+                // A failure here is reported rather than swallowed: a bot restored into no group
+                // looks exactly like the grouping was lost.
+                match crate::categories::assign(&st.home, &target, Some(first.as_str())) {
+                    Ok(_) => {
+                        assignments.insert(target.clone(), json!(first));
+                    }
+                    Err(refusal) => {
+                        skipped.push(json!({"profile": target, "reason": refusal.detail}));
+                    }
+                }
             }
-            let Some(local) = local_by_id.get(first) else {
+            if resolved.len() > 1 {
                 skipped.push(json!({
                     "profile": target,
-                    "reason": "the backup names a category it does not carry",
+                    "reason": format!(
+                        "this host groups a bot into one category; `{first}` was used and the rest \
+                         of the backup's list was not"
+                    ),
                 }));
-                continue;
-            };
-            // `local` is the category's name on this host; a failure here is reported rather than
-            // swallowed, because a bot restored into no group looks like the grouping was lost.
-            if let Err(refusal) = crate::categories::assign(&st.home, &target, Some(local.as_str())) {
-                skipped.push(json!({"profile": target, "reason": refusal.detail}));
             }
+        } else if !wanted_categories.is_empty() {
+            skipped.push(json!({
+                "profile": target,
+                "reason": "the backup names a category this host cannot read",
+            }));
         }
     }
 
@@ -851,8 +1299,12 @@ pub(crate) async fn import_backup(
         "updated": updated,
         "skipped": skipped,
         "documents": written_docs,
+        "documents_refused": documents_refused,
+        "categories_added": categories_added,
+        "categories_assigned": assignments,
         "icons": icons_written,
         "routines_added": routines_added,
+        "routines_refused": routines_refused,
         "restart_required": restart_required,
         "restored_at": now_iso(),
     }))
@@ -886,7 +1338,7 @@ pub async fn import(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::extract::{Query, State};
+    use axum::extract::{Path, Query, State};
     use axum::http::HeaderMap;
 
     /// The local bearer `test_support::state`'s token accepts — the same one other module tests use.
@@ -1013,6 +1465,260 @@ mod tests {
             "a merge import rewrote the binding of a bot that already existed"
         );
         assert_eq!(roster(&st).await, vec!["aria".to_string()]);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The owner's report from a live direct host: "import worked and got the bots installed, but it
+    /// didn't import any soul or memory or routines nothing, just the bot name."
+    ///
+    /// The files were written and the roster listed the bot; what was missing was everything a reader
+    /// here *reads* — the instruction documents behind the Soul and Memory panes and the turn's
+    /// context, the routines this host's own scheduler runs, and the grouping. This reads all of them
+    /// back through the routes' own functions after a real import, then imports the same file twice
+    /// to prove the second run adds nothing.
+    #[tokio::test]
+    async fn an_imported_bot_carries_its_soul_memory_routines_and_category() {
+        let dir = crate::test_support::scratch("import-carry");
+        let st = Arc::new(crate::test_support::state(&dir));
+        let document = json!({
+            "version": IMPORT_VERSION,
+            "kind": "dune-bot-backup",
+            "categories": [{"id": "cat-1", "name": "Home lab"}],
+            "bots": [{
+                "profile": "carried",
+                "name": "Carried",
+                "soul": "You are Carried. Speak plainly.",
+                "memory": {"memory": "the boiler is in the cellar", "user": "the owner's name is Mo"},
+                "categories": ["cat-1"],
+                "routines": [
+                    {
+                        "name": "nightly disks",
+                        "schedule": "daily at 03:00",
+                        "prompt": "check the disks",
+                        "paused": false
+                    },
+                    {
+                        "name": "no prompt",
+                        "schedule": "*/15 * * * *",
+                        "prompt": null,
+                        "paused": false
+                    }
+                ]
+            }]
+        });
+
+        let preview = import_backup(&st, document.clone(), Default::default(), "merge", true)
+            .await
+            .expect("a preview answers");
+        let planned: Vec<&str> = preview["documents"]
+            .as_array()
+            .expect("documents")
+            .iter()
+            .filter_map(|doc| doc.as_str())
+            .collect();
+        for document_name in ["soul", "memory", "user"] {
+            let wanted = format!("carried/harness/instructions/{document_name}.md");
+            assert!(
+                planned.contains(&wanted.as_str()),
+                "the preview must name every document it would write: {preview}"
+            );
+        }
+        assert_eq!(preview["routines_added"], json!(1),
+                   "one routine can run; one carries no prompt: {preview}");
+        assert_eq!(preview["restart_required"], json!(false),
+                   "this host's scheduler needs no restart: {preview}");
+        assert_eq!(preview["categories_added"], json!(["Home lab"]), "{preview}");
+        assert_eq!(preview["categories_assigned"]["carried"], "Home lab", "{preview}");
+        assert!(roster(&st).await.is_empty(), "a preview writes nothing");
+
+        let answer = import_backup(&st, document.clone(), Default::default(), "merge", false)
+            .await
+            .expect("the import answers");
+        assert_eq!(answer["routines_added"], json!(1),
+                   "the run lands what the preview promised: {answer}");
+        assert_eq!(answer["categories_added"], json!(["Home lab"]), "{answer}");
+        assert_eq!(answer["restart_required"], json!(false), "{answer}");
+        assert_eq!(answer["routines_refused"][0]["name"], "no prompt",
+                   "a routine that cannot run is reported, not dropped: {answer}");
+
+        // The panes' own route: `GET /v1/bots/{bot}/instructions`, and one document by name.
+        let list = crate::instructions::list(State(Arc::clone(&st)), headers(), Path("carried".to_string()))
+            .await
+            .expect("the instructions route answers");
+        assert_eq!(list.0["count"], json!(3), "soul, memory and user: {}", list.0);
+        for (name, text) in [
+            ("soul", "You are Carried. Speak plainly."),
+            ("memory", "the boiler is in the cellar"),
+            ("user", "the owner's name is Mo"),
+        ] {
+            let one = crate::instructions::get_one(
+                State(Arc::clone(&st)),
+                headers(),
+                Path(("carried".to_string(), name.to_string())),
+            )
+            .await
+            .unwrap_or_else(|_| panic!("`{name}` is an instruction document the pane can read"))
+            ;
+            assert_eq!(one.0["document"]["present"], json!(true), "{}: {}", name, one.0);
+            assert_eq!(one.0["document"]["text"], text, "{}: {}", name, one.0);
+        }
+
+        // What the turn itself is given, not just what the pane shows.
+        let block = crate::instructions::context_block(&st.home, "carried");
+        assert!(block.contains("You are Carried. Speak plainly."), "{block}");
+        assert!(block.contains("the boiler is in the cellar"), "{block}");
+        assert!(block.contains("the owner's name is Mo"), "{block}");
+
+        // The scheduler's own store, not the engine's jobs.
+        let routines = st.routines_host.snapshot();
+        assert_eq!(routines.len(), 1, "one routine landed: {routines:?}");
+        assert_eq!(routines[0].bot, "carried");
+        assert_eq!(routines[0].name, "nightly disks");
+        assert_eq!(routines[0].prompt, "check the disks", "the prompt is what runs");
+        assert_eq!(routines[0].schedule, "daily at 03:00");
+
+        // The bot's own category: the group exists and the bot is in it.
+        let categories = crate::categories::read(&st.home).expect("categories");
+        assert!(categories.has("Home lab"), "{categories:?}");
+        assert_eq!(categories.category_of("carried"), Some("Home lab"));
+
+        // The export side of the same fault: a backup of this host now carries the routines its own
+        // scheduler holds and the grouping, so a round trip is not one-way.
+        let exported = crate::backup::document(&st).await;
+        assert_eq!(exported["categories"], json!([{"name": "Home lab"}]), "{exported}");
+        assert_eq!(exported["bots"][0]["categories"], json!(["Home lab"]), "{exported}");
+        assert_eq!(exported["bots"][0]["routines"][0]["name"], "nightly disks", "{exported}");
+        assert_eq!(exported["bots"][0]["routines"][0]["prompt"], "check the disks", "{exported}");
+        assert_eq!(exported["bots"][0]["memory"]["user"], "the owner's name is Mo", "{exported}");
+
+        // The same file again is not a second bot, a second routine or a second group.
+        let again = import_backup(&st, document, Default::default(), "merge", false)
+            .await
+            .expect("the second import answers");
+        assert!(again["created"].as_array().expect("created").is_empty(), "{again}");
+        assert_eq!(again["routines_added"], json!(0), "{again}");
+        assert!(again["categories_added"].as_array().expect("added").is_empty(), "{again}");
+        assert_eq!(st.routines_host.snapshot().len(), 1, "a second import doubled the routine");
+        assert_eq!(
+            crate::categories::read(&st.home).expect("categories").categories.len(),
+            1,
+            "a second import doubled the group"
+        );
+        assert_eq!(roster(&st).await, vec!["carried".to_string()]);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A document past `MAX_DOCUMENT_BYTES` is one the pane's own save would refuse, so the import
+    /// refuses it too — and says so in the preview, because a soul that vanished without a word is
+    /// exactly the fault this import is fixing.
+    #[tokio::test]
+    async fn a_document_a_save_would_refuse_is_named_in_the_preview() {
+        let dir = crate::test_support::scratch("import-carry-oversized");
+        let st = Arc::new(crate::test_support::state(&dir));
+        let oversized = "x".repeat(crate::instructions::MAX_DOCUMENT_BYTES + 1);
+        let document = backup(json!([{
+            "profile": "carried",
+            "soul": oversized,
+            "memory": {"memory": "small enough", "user": "also small"},
+        }]));
+
+        let preview = import_backup(&st, document.clone(), Default::default(), "merge", true)
+            .await
+            .expect("a preview answers");
+        let refused = preview["documents_refused"].as_array().expect("documents_refused");
+        assert_eq!(refused[0]["document"], "soul", "{preview}");
+        assert!(
+            refused[0]["reason"].as_str().unwrap_or("").contains("larger than"),
+            "the refusal names the ceiling it passed: {preview}"
+        );
+        let planned: Vec<&str> = preview["documents"]
+            .as_array()
+            .expect("documents")
+            .iter()
+            .filter_map(|doc| doc.as_str())
+            .collect();
+        assert!(!planned.contains(&"carried/harness/instructions/soul.md"), "{preview}");
+
+        let answer = import_backup(&st, document, Default::default(), "merge", false)
+            .await
+            .expect("the import answers");
+        assert_eq!(answer["documents_refused"][0]["document"], "soul", "{answer}");
+        assert_eq!(
+            crate::instructions::get_one(
+                State(Arc::clone(&st)),
+                headers(),
+                Path(("carried".to_string(), "soul".to_string())),
+            )
+            .await
+            .unwrap_err()
+            .0,
+            StatusCode::NOT_FOUND,
+            "a soul the save would refuse was not written"
+        );
+        let memory = crate::instructions::get_one(
+            State(Arc::clone(&st)),
+            headers(),
+            Path(("carried".to_string(), "memory".to_string())),
+        )
+        .await
+        .expect("the memory that fits is written anyway");
+        assert_eq!(memory.0["document"]["text"], "small enough");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `/v1/backup/restore` is where the app posts a `.json` backup, so it has to leave the host in
+    /// the same state the file import does — the same three documents, the same routine store and
+    /// the same group. A restore that only wrote the profile files is the fault this file already
+    /// fixed once for the import.
+    #[tokio::test]
+    async fn a_restored_bot_carries_its_documents_routine_and_group() {
+        let dir = crate::test_support::scratch("restore-carry");
+        let st = Arc::new(crate::test_support::state(&dir));
+        let document = json!({
+            "version": VERSION,
+            "kind": "dune-bot-backup",
+            "categories": [{"name": "Home lab"}],
+            "bots": [{
+                "profile": "restored",
+                "soul": "You are Restored.",
+                "memory": {"memory": "a fact", "user": "the owner"},
+                "categories": ["Home lab"],
+                "routines": [{"name": "sweep", "schedule": "daily at 04:30", "prompt": "sweep"}]
+            }]
+        });
+
+        let answer = restore(State(Arc::clone(&st)), headers(), Json(document))
+            .await
+            .expect("a restore answers");
+        assert_eq!(answer.0["created"][0]["profile"], "restored", "{}", answer.0);
+        assert_eq!(answer.0["routines_added"], json!(1), "{}", answer.0);
+        assert_eq!(answer.0["categories_added"], json!(["Home lab"]), "{}", answer.0);
+        assert_eq!(answer.0["categories_assigned"]["restored"], "Home lab", "{}", answer.0);
+        assert_eq!(answer.0["restart_required"], json!(false), "{}", answer.0);
+
+        let list = crate::instructions::list(State(Arc::clone(&st)), headers(), Path("restored".to_string()))
+            .await
+            .expect("the instructions route answers");
+        assert_eq!(list.0["count"], json!(3), "{}", list.0);
+        assert_eq!(
+            crate::instructions::get_one(
+                State(Arc::clone(&st)),
+                headers(),
+                Path(("restored".to_string(), "user".to_string())),
+            )
+            .await
+            .expect("the owner's portrait is a document")
+            .0["document"]["text"],
+            "the owner"
+        );
+        assert_eq!(st.routines_host.snapshot().len(), 1, "the routine landed in this host's store");
+        assert_eq!(
+            crate::categories::read(&st.home).expect("categories").category_of("restored"),
+            Some("Home lab")
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }
