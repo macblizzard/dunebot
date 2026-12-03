@@ -8,10 +8,19 @@ import SwiftUI
 /// whose `url` is nil says so instead of offering a button to nowhere. Delete asks first, because a
 /// link already handed to someone stops working when the file goes.
 ///
+/// A row is also a way in: tapping it opens `HostFileViewer` over the list, so a picture or a PDF is
+/// read here rather than in a browser. Only a row with a link opens anything, because the bytes come
+/// from that link.
+///
 /// `bot` narrows the rows to one bot's store. The Library opens it with the bot on screen, so the
 /// section is that bot's files and the row can leave the bot's name out; the list itself is still
 /// whatever `GET /v1/files?bot=…` answered. `showsHeading: false` is for a caller that already has a
 /// section header (the Library), so the same words are not said twice.
+///
+/// The pane does not load on appear. Its caller does: the Library's own `load()` runs when the
+/// Library appears, which is the one moment both answers — the workspace listing and this store —
+/// should be read. A `.task` here would only load when this section happened to be laid out, which
+/// is how the phone's Library stayed empty for every bot with no workspace files of its own.
 public struct FilesPane: View {
     private let files: [HostFile]
     /// The one bot whose files this section draws, or nil for every bot's.
@@ -25,6 +34,7 @@ public struct FilesPane: View {
 
     @Environment(\.openURL) private var openURL
     @State private var pendingDelete: HostFile?
+    @State private var viewing: HostFile?
     @State private var status: String?
 
     public init(files: [HostFile],
@@ -110,7 +120,12 @@ public struct FilesPane: View {
             }
         }
         .padding(.vertical, 4)
-        .task { await reload() }
+        // The viewer rides over the list rather than replacing it: the row, its link and its verbs
+        // stay behind, so closing the file lands on the same Library it came from.
+        .sheet(item: $viewing) { file in
+            HostFileViewer(file: file) { viewing = nil }
+                .duneSheetChrome()
+        }
         .confirmationDialog("Delete this file?",
                             isPresented: Binding(get: { pendingDelete != nil },
                                                  set: { if !$0 { pendingDelete = nil } }),
@@ -138,7 +153,7 @@ public struct FilesPane: View {
     @ViewBuilder
     private func row(_ file: HostFile) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: "doc.fill")
+            Image(systemName: file.symbolName)
                 .font(.system(size: 14))
                 .foregroundStyle(Tokens.textMuted)
 
@@ -180,9 +195,28 @@ public struct FilesPane: View {
                 .font(TypeScale.font(TypeScale.caption))
                 .foregroundStyle(Tokens.textMuted)
                 .duneFocusQuiet()
+
+            if file.url != nil {
+                // The affordance for the row's own tap. A file with no link has no viewer to open,
+                // so it draws no chevron either.
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Tokens.textDim)
+            }
         }
         .padding(.horizontal, 11)
         .padding(.vertical, 8)
+        // Tapping anywhere but a verb opens the file. The verbs are buttons and take their own
+        // taps first, so Download still downloads instead of opening the viewer.
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if file.url != nil { viewing = file }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("\(file.name), \(file.sizeText). Open it, or use the buttons to copy, download or delete.")
+        .accessibilityAction(named: "Open") {
+            if file.url != nil { viewing = file }
+        }
     }
 
     private func detail(_ file: HostFile) -> String {

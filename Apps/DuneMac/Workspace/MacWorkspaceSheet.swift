@@ -127,7 +127,9 @@ struct MacWorkspaceSheet: View {
                           remove: { await model.deleteHostFile($0) })
             }
             if files.isEmpty {
-                Text(listing?.truncated == true ? "No match in the most recent files." : "Nothing here yet.")
+                // The shared store may still have rows above; this line is about the workspace
+                // halves only, so it does not claim the whole Library is empty.
+                Text(listing?.truncated == true ? "No match in the most recent files." : "No documents from \(bot.displayName) yet.")
                     .font(TypeScale.font(TypeScale.sm))
                     .foregroundStyle(Tokens.textSecondary)
             }
@@ -175,6 +177,10 @@ struct MacWorkspaceSheet: View {
     private func load() async {
         isLoading = listing == nil
         failure = nil
+        // One appearance reads both halves: the workspace listing and the host's shared store.
+        // Reading the store here rather than inside the section keeps the two apps identical, and
+        // keeps a bot with only shared files from looking empty.
+        await model.loadHostFiles(bot: bot.id)
         do {
             listing = try await client.list(profile: bot.id)
             if selection == nil { selection = listing?.files.first?.id }

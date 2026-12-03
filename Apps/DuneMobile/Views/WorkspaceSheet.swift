@@ -48,11 +48,16 @@ struct WorkspaceSheet: View {
                         Button("Try again") { Task { await load() } }
                         .duneFocusQuiet()
                     }
-                } else if (listing?.files ?? []).isEmpty {
+                } else if (listing?.files ?? []).isEmpty,
+                          model.hostFiles.isEmpty,
+                          !model.hostFilesReadFailed {
+                    // Both halves are empty: the bot has written nothing, nothing was sent, and the
+                    // host's shared store answered no rows. A bot with only shared files must not
+                    // land here — that was the case that left the phone's Library blank.
                     ContentUnavailableView {
                         Label("Nothing here yet", systemImage: "folder")
                     } description: {
-                        Text("Documents \(bot.displayName) prepares land here, and so does anything you send it.")
+                        Text("Documents \(bot.displayName) prepares land here, and so does anything you send it or it shares with you.")
                     }
                 } else {
                     fileList
@@ -91,6 +96,15 @@ struct WorkspaceSheet: View {
             if !sent.isEmpty {
                 Section("You sent") {
                     ForEach(sent) { file in row(file) }
+                }
+            }
+            if written.isEmpty && sent.isEmpty {
+                // The shared store may still have rows under it; say why the top half is bare
+                // instead of leaving one section with no explanation.
+                Section {
+                    Text("No documents from \(bot.displayName) yet.")
+                        .font(TypeScale.font(TypeScale.sm))
+                        .foregroundStyle(Tokens.textSecondary)
                 }
             }
             // The host's shared store, beside the home listing: one Library per bot, and one
@@ -205,6 +219,11 @@ struct WorkspaceSheet: View {
     private func load() async {
         isLoading = listing == nil
         failure = nil
+        // Both reads belong to this one appearance: the workspace listing and the host's shared
+        // store. The store is read here, not from a `.task` inside its section, because the section
+        // is only laid out when the listing has rows — and a bot with nothing in its workspace but
+        // files in the shared store used to show neither.
+        await model.loadHostFiles(bot: bot.id)
         do {
             listing = try await client.list(profile: bot.id)
         } catch let error as WorkspaceError {
