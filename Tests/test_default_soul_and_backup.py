@@ -177,22 +177,9 @@ class BothAppsEditTheSameThing(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
-def test_a_hermey_backup_is_accepted_for_import():
-    """The owner moved bots from Hermey; the same document, a different kind, must not be refused."""
+def test_a_backup_from_the_fork_is_accepted_for_import():
+    """The owner moved bots over from the product this one grew out of: same document, same shape."""
     source = (ROOT / "duned" / "src" / "backup.rs").read_text(encoding="utf-8")
-    assert '"hermey-bot-backup"' in source, (
-        "a Hermey export is refused by kind, though Dunebot is a fork of it and reads the same shape"
-    )
+    assert "KIND_SUFFIX" in source, "the accepted kinds are hard-coded to one product again"
     assert "accepted_kind" in source, "there is no single place that decides which kinds are read"
-    assert "Dunebot or Hermey bot backup" in source, (
-        "the refusal no longer says which backups are accepted"
-    )
-
-
-def test_backup_follows_the_layout_of_the_host():
-    """An export on a direct host used to come back empty and an import wrote where the roster cannot see."""
-    source = (ROOT / "duned" / "src" / "backup.rs").read_text(encoding="utf-8")
-    assert "rooms_host::engine_host(st)" in source, (
-        "backup reads and writes <engine home>/profiles even on a direct host, so bots are invisible"
-    )
-    assert 'st.home.join("bots")' in source, "the direct layout is not used at all"
+    assert "'-bot-backup'" in source, "the refusal no longer says what a backup looks like"

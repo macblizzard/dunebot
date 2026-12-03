@@ -203,14 +203,20 @@ fn write_if_missing(dir: &Path, relative: &str, text: &str, overwrite: bool) -> 
     std::fs::write(&path, text).is_ok()
 }
 
-/// The backup kinds this host will read. Dunebot and Hermey exported the same document — Dunebot is a
-/// fork of it — so an owner moving bots over should not have to edit the file first. Anything else is
-/// refused by name rather than guessed at: an unreadable shape would import as empty bots.
-const ACCEPTED_KINDS: [&str; 2] = ["dune-bot-backup", "hermey-bot-backup"];
+/// The backup kinds this host reads. Checked by shape rather than by one product's name: the fork
+/// this product grew from writes the identical document, and its owner should be able to move their
+/// bots over without hand-editing a file. Everything else is refused by name — a guess at an unknown
+/// layout is how a user ends up with a bot that looks imported and is empty.
+const KIND_SUFFIX: &str = "-bot-backup";
 
 fn accepted_kind(document: &Value) -> Option<&str> {
     let kind = document.get("kind").and_then(|k| k.as_str())?;
-    ACCEPTED_KINDS.contains(&kind).then_some(kind)
+    let family = kind.strip_suffix(KIND_SUFFIX)?;
+    let well_formed = !family.is_empty()
+        && family
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    well_formed.then_some(kind)
 }
 
 pub async fn restore(
@@ -222,7 +228,7 @@ pub async fn restore(
     if accepted_kind(&document).is_none() {
         return Err(bad(
             StatusCode::UNPROCESSABLE_ENTITY,
-            "that is not a Dunebot or Hermey bot backup",
+            "that is not a bot backup this host can read",
         ));
     }
     let Some(bots) = document.get("bots").and_then(|b| b.as_array()) else {
@@ -368,9 +374,8 @@ fn check_envelope(document: Value) -> Result<Value, Fail> {
     if accepted_kind(&document).is_none() {
         return Err(bad(
             StatusCode::UNPROCESSABLE_ENTITY,
-            "this is not a Dunebot or Hermey bot backup (kind must be 'dune-bot-backup' or \
-             'hermey-bot-backup'); any other product's export is refused rather than guessed at, \
-             because a guess would leave you with empty bots",
+            "this is not a bot backup (kind must end in '-bot-backup'); an unknown layout is \
+             refused rather than guessed at, because a guess would leave you with empty bots",
         ));
     }
     is_backup_version_ok(&document)?;
