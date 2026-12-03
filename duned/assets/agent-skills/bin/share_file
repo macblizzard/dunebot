@@ -136,8 +136,10 @@ def save(path: Path, bot: str) -> tuple[str, dict]:
     )
     url = answer.get("url")
     if not isinstance(url, str) or not url:
-        # The one rule: never invent a link. If the host did not answer with one, say so.
-        raise Refused("the host did not answer with a link; nothing was handed over")
+        # The one rule: never invent a link. The host explains itself when it has no public
+        # address set; pass that sentence on rather than a loopback guess or a vague failure.
+        reason = str(answer.get("reason") or "").strip()
+        raise Refused(reason or "the host did not answer with a link; nothing was handed over")
     block = {
         "type": "file",
         "name": answer.get("name") or path.name,
@@ -197,7 +199,8 @@ def main() -> int:
             return 0
         for row in rows:
             size = int(row.get("size") or 0)
-            print(f"{row.get('name')}\t{size} bytes\t{row.get('created_at')}\t{row.get('url')}")
+            link = row.get("url") or row.get("reason") or "no link"
+            print(f"{row.get('name')}\t{size} bytes\t{row.get('created_at')}\t{link}")
         return 0
 
     if args.delete:

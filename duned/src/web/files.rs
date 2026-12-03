@@ -5,10 +5,9 @@
 //! two verbs that matter — copy the link, open it. Delete is a page of its own, because a link
 //! already handed over stops working when the file goes and a one-click row is too easy to press.
 //!
-//! Nothing here invents an address. A link is built with `files::signed_path` and the request's own
-//! `Host`, so a page opened on the tailnet hands a tailnet link and one opened on `localhost` stays
-//! local. If the key cannot be read the link is missing and the row says so rather than drawing a
-//! button to nowhere.
+//! Nothing here invents an address. A link is built with `files::signed_path` on the request's own
+//! origin, or on the host's configured public base when that origin is loopback. With neither, the
+//! row carries the host's `reason` sentence and no link — never a `127.0.0.1` one.
 
 use super::{gate, Gate, Section, Session, Web};
 use axum::extract::{Query, State};
@@ -35,6 +34,8 @@ struct Row {
     size: i64,
     created: String,
     url: Option<String>,
+    /// Why there is no link, when there is none. The host's sentence, not a second paraphrase.
+    reason: Option<String>,
 }
 
 fn human_size(bytes: i64) -> String {
@@ -56,7 +57,7 @@ fn human_size(bytes: i64) -> String {
 
 /// The host's rows, filtered to files whose bytes are still there, with a fresh link each.
 fn rows(web: &Web, headers: &HeaderMap) -> Result<Vec<Row>, String> {
-    let origin = crate::files::request_origin(headers);
+    let origin = crate::files::origin_for(&web.app.store, headers);
     let key = crate::files::host_key(&web.app.home)?;
     let exp = crate::pairing::now() as i64 + crate::files::LINK_TTL_SECONDS;
     let mut out = Vec::new();
@@ -64,10 +65,13 @@ fn rows(web: &Web, headers: &HeaderMap) -> Result<Vec<Row>, String> {
         if !crate::files::stored_path(&web.home, &file.bot, &file.name).is_file() {
             continue;
         }
-        let url = format!(
-            "{origin}{}",
-            crate::files::signed_path(&file.bot, &file.name, &key, exp)
-        );
+        let url = origin.base.as_ref().map(|base| {
+            format!(
+                "{base}{}",
+                crate::files::signed_path(&file.bot, &file.name, &key, exp)
+            )
+        });
+        let reason = if url.is_none() { origin.reason.clone() } else { None };
         out.push(Row {
             bot: file.bot,
             name: file.name,
@@ -77,7 +81,8 @@ fn rows(web: &Web, headers: &HeaderMap) -> Result<Vec<Row>, String> {
                 .take(16)
                 .collect::<String>()
                 .replace('T', " "),
-            url: Some(url),
+            url,
+            reason,
         });
     }
     Ok(out)
@@ -183,7 +188,10 @@ fn body(
                                                            data-copy-url=(url) { "Copy link" }
                                                 }
                                                 None => {
-                                                    span class="meta" { "The host answered no link" }
+                                                    span class="meta" {
+                                                        (file.reason.as_deref()
+                                                            .unwrap_or("The host answered no link"))
+                                                    }
                                                 }
                                             }
                                             a class="button small ghost"
@@ -329,6 +337,7 @@ mod tests {
             size: 47104,
             created: "2026-12-03 09:25".to_string(),
             url: Some("https://dune.example/files/mo/2026-12-03-report.pdf?sig=ab&exp=1".to_string()),
+            reason: None,
         }]);
         let markup = body(&listing, &FilesQuery { notice: None, error: None }).into_string();
         assert!(markup.contains("2026-12-03-report.pdf"), "{markup}");
@@ -346,9 +355,11 @@ mod tests {
             size: 12,
             created: "2026-12-03 09:25".to_string(),
             url: None,
+            reason: Some(crate::files::NO_PUBLIC_URL_REASON.to_string()),
         }]);
         let markup = body(&listing, &FilesQuery { notice: None, error: None }).into_string();
-        assert!(markup.contains("The host answered no link"), "{markup}");
+        assert!(markup.contains("no public address set"), "{markup}");
+        assert!(markup.contains("Public address"), "{markup}");
         assert!(!markup.contains("data-copy-url="), "{markup}");
         assert!(!markup.contains("/files/mo/kept"), "{markup}");
     }

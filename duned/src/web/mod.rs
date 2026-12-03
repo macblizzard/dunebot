@@ -353,6 +353,7 @@ pub(crate) fn router_with(web: Arc<Web>) -> Router {
         // What setup recorded: the mode this host runs, and the only control that may rewrite it.
         .route("/app/settings", get(setup::settings_page))
         .route("/app/settings/exposure", post(setup::save_exposure))
+        .route("/app/settings/public-url", post(setup::save_public_url))
         .route("/app/settings/name", post(setup::save_name))
         // A palette is a browser's preference, not a host setting: this writes a cookie and nothing
         // else, so two browsers on one host can wear two themes.

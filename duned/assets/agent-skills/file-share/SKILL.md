@@ -43,6 +43,19 @@ https://dune.example.ts.net/files/mo/2026-12-03-report.pdf?sig=…&exp=…
 The host token is the one the harness already gives you (`$DUNED_LOCAL_TOKEN`, or the token file
 `@@TOKEN_FILE@@`). Never put a token in a file or a message.
 
+## When the host answers no link
+
+The host saves the file but answers `"url": null` and a `reason` sentence when it has no public
+address set — that is, when your request reached it over `127.0.0.1` and the owner has not told the
+host which address their phone uses. The script prints that sentence and exits non-zero.
+
+Say the sentence to the owner, in your own words if you like, but say the same thing: the file is
+saved, there is no usable link yet, and they can set **Public address** under Settings (or
+`DUNED_PUBLIC_URL` on the host) and then ask you to list the files. Do **not** print a card in this
+case: the `file` card requires the URL the host answered, and there is none. Do not build one from
+`127.0.0.1`, the container's name, or a path you assume — that link opens only on the host itself,
+which is exactly what went wrong before.
+
 ## The rules
 
 - **Never invent a link.** If the script fails or the host answers no `url`, say that plainly and do

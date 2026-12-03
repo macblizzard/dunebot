@@ -28,14 +28,26 @@
 //! `/files/<bot>/<name>?sig=…&exp=…` is therefore a capability for one file until it expires, and
 //! nothing else. The default lifetime is seven days.
 //!
-//! ## Why the link is built from the request's own origin
+//! ## Where the link's origin comes from
 //!
-//! The host binds loopback and is reached through `tailscale serve` (or a LAN address, or localhost
-//! during setup). A link built from a configured hostname would be a link the device cannot open —
-//! a tailnet hostname is right for a phone on the tailnet and wrong for a browser on the host. The
-//! saved and listed `url` therefore uses the `Host` header of the request that asked for it plus
-//! `X-Forwarded-Proto` when a trusted proxy set one. A tailnet hostname produces a tailnet link;
-//! `http://127.0.0.1:8788` stays a localhost link, which is exactly what the caller can reach.
+//! A link is only useful if the person who receives it can open it. So the origin is decided in this
+//! order:
+//!
+//! 1. the request's own origin — `X-Forwarded-Host` then `Host`, and `X-Forwarded-Proto` when a
+//!    trusted proxy set one. A request that arrives on a tailnet name or a LAN address keeps it;
+//! 2. when that origin is loopback (`127.0.0.1`, `localhost`, `::1`, `0.0.0.0`, or this container's
+//!    own name), the one public base configured for the host — `DUNED_PUBLIC_URL` first, then the
+//!    **Public address** setting on the Settings page;
+//! 3. when it is loopback and no public base is set, **no link is minted**. The answer carries
+//!    `"url": null` and a `reason` sentence telling the owner to set the public address.
+//!
+//! Why refuse rather than guess? A bot calls the API over `127.0.0.1:8788` from inside the
+//! container, so its request's origin is the one address guaranteed *not* to work on a phone. The
+//! alternative — picking the first non-loopback interface — can just as easily pick a Docker bridge
+//! address (`172.17.0.1`) that the owner's phone cannot reach, and a wrong link is as useless as a
+//! loopback one while looking authoritative. Refusing says what to do once; guessing produces a
+//! support ticket every time. The file itself is still saved, so nothing the bot produced is lost —
+//! a later listing mints the link as soon as the setting exists.
 //!
 //! ## The cap
 //!
@@ -303,31 +315,241 @@ fn same(a: &[u8], b: &[u8]) -> bool {
     diff == 0
 }
 
-/// The origin this request was made with: the device must be able to open the link it is handed.
-///
-/// `X-Forwarded-Proto` is honoured because `tailscale serve` terminates TLS and the host sees plain
-/// HTTP; without it a tailnet link would say `http://` and a browser with HTTPS-only would refuse
-/// it. The header is only meaningful when a proxy set it, and a wrong scheme is a refusal, not a
-/// security hole: the signature still decides whether the file may be read.
-pub(crate) fn request_origin(headers: &HeaderMap) -> String {
-    let scheme = headers
-        .get("x-forwarded-proto")
-        .and_then(|v| v.to_str().ok())
-        .map(|v| v.split(',').next().unwrap_or("").trim().to_ascii_lowercase())
-        .filter(|v| v == "http" || v == "https")
-        .unwrap_or_else(|| "http".to_string());
-    let host = headers
-        .get(header::HOST)
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|v| !v.is_empty())
-        .unwrap_or("127.0.0.1:8788");
-    format!("{scheme}://{host}")
+/// The sentence an answer carries when no link could be minted. Written once so the API, the web
+/// page, the file-share skill and the apps cannot drift into four ways of saying the same thing.
+pub(crate) const NO_PUBLIC_URL_REASON: &str = "This host has no public address set, so there is no \
+link the owner can open from another device. Ask the owner to set the Public address on the \
+Settings page (or set DUNED_PUBLIC_URL), then list the files again.";
+
+/// The `documents` key the **Public address** setting lives under. A separate document rather than
+/// a field on the setup record: setup is written once, and this is a setting the owner may correct
+/// at any time — including on a host that was set up by `duned user add` and has no record at all.
+pub(crate) const PUBLIC_URL_KEY: &str = "files.public_url";
+
+/// Where a link may point, or why it may not point anywhere the owner can open.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Origin {
+    /// `Some(base)` when a link can be minted on this base. The base has no trailing slash.
+    pub base: Option<String>,
+    /// The sentence explaining a missing base; `None` when `base` is present.
+    pub reason: Option<String>,
 }
 
-fn link_for(st: &AppState, origin: &str, bot: &str, name: &str, exp: i64) -> Result<String, String> {
+impl Origin {
+    fn reachable(base: String) -> Self {
+        Self { base: Some(base), reason: None }
+    }
+
+    fn unknown() -> Self {
+        Self { base: None, reason: Some(NO_PUBLIC_URL_REASON.to_string()) }
+    }
+}
+
+/// The host name from a `Host`/`X-Forwarded-Host` value, with any port removed. A bracketed IPv6
+/// literal keeps its brackets off, a bare IPv6 keeps its colons, and an ordinary `name:port` loses
+/// the port. This is the part loopback detection and the public-address check both look at.
+fn host_without_port(value: &str) -> &str {
+    let host = value.trim();
+    if let Some(inner) = host.strip_prefix('[') {
+        return inner.split(']').next().unwrap_or("");
+    }
+    if host.matches(':').count() == 1 {
+        return host.split(':').next().unwrap_or(host);
+    }
+    host
+}
+
+/// Is this host an address that only works on this machine?
+///
+/// Beyond the obvious loopbacks, `0.0.0.0` is here because a link to it opens nowhere, and the
+/// container's own name is here because that is how a bot inside the box reaches the API. The name
+/// is read from `HOSTNAME` and `/etc/hostname`; Docker sets the former to the container's id/name.
+fn is_loopback_host(value: &str) -> bool {
+    let name = host_without_port(value).trim_end_matches('.').to_ascii_lowercase();
+    if name.is_empty() {
+        return true;
+    }
+    if matches!(name.as_str(), "localhost" | "::1" | "0.0.0.0" | "host.docker.internal") {
+        return true;
+    }
+    if let Ok(ip) = name.parse::<std::net::IpAddr>() {
+        return ip.is_loopback();
+    }
+    let own_names = [
+        std::env::var("HOSTNAME").ok(),
+        std::env::var("DUNED_HOSTNAME").ok(),
+        std::fs::read_to_string("/etc/hostname").ok(),
+    ];
+    own_names.iter().flatten().any(|own| {
+        let own = own.trim().trim_end_matches('.').to_ascii_lowercase();
+        !own.is_empty() && (name == own || name == format!("{own}.localhost"))
+    })
+}
+
+/// Validate the **Public address** setting: an `http(s)` base with a host and an optional port, no
+/// path, query or fragment, and not a loopback address.
+///
+/// The loopback refusal is the point of the setting: a public base of `http://127.0.0.1:8788` would
+/// make every link look configured while opening only on the host itself, which is the lie this
+/// setting exists to remove. A trailing `/` is accepted and stripped; anything deeper is a path.
+pub(crate) fn validate_public_url(raw: &str) -> Result<String, String> {
+    let value = raw.trim();
+    if value.is_empty() {
+        return Err(
+            "The public address must be an http:// or https:// base, for example \
+             https://studio.tail1234.ts.net. Leave the field empty to clear it."
+                .to_string(),
+        );
+    }
+    let (scheme, rest) = value.split_once("://").ok_or_else(|| {
+        "The public address must start with http:// or https:// — a bare name is not an address."
+            .to_string()
+    })?;
+    let scheme = scheme.to_ascii_lowercase();
+    if scheme != "http" && scheme != "https" {
+        return Err("The public address must start with http:// or https://.".to_string());
+    }
+    let rest = rest.trim_end_matches('/');
+    if rest.is_empty()
+        || rest.contains('/')
+        || rest.contains('?')
+        || rest.contains('#')
+        || rest.contains('@')
+        || rest.chars().any(char::is_whitespace)
+    {
+        return Err(
+            "That is a page, not a base: give only the scheme and host (and port if you use one), \
+             with no path, query or fragment."
+                .to_string(),
+        );
+    }
+    let host = host_without_port(rest);
+    if host.is_empty() {
+        return Err("The public address has no host in it.".to_string());
+    }
+    // A port, when present, must really be one — `host:abc` is a typo, not a base.
+    if rest.matches(':').count() == 1 {
+        let port = rest.split_once(':').map(|(_, p)| p).unwrap_or("");
+        if port.is_empty() || port.parse::<u16>().is_err() {
+            return Err("The port in the public address is not a number between 1 and 65535.".to_string());
+        }
+    }
+    if is_loopback_host(rest) {
+        return Err(
+            "That is this machine's own loopback address; a link built on it would open only on \
+             this host. Use the tailnet name or LAN address your phone can reach."
+                .to_string(),
+        );
+    }
+    Ok(format!("{scheme}://{rest}"))
+}
+
+/// `DUNED_PUBLIC_URL`, validated. An invalid environment value is ignored rather than fatal: the
+/// daemon must still boot, and a setting that was typed correctly on the Settings page should not be
+/// lost because a deployment variable has a stray path in it.
+pub(crate) fn env_public_url() -> Option<String> {
+    std::env::var("DUNED_PUBLIC_URL")
+        .ok()
+        .and_then(|raw| validate_public_url(&raw).ok())
+}
+
+/// The value stored on the Settings page, without the environment override.
+pub(crate) fn stored_public_url(store: &crate::store::Store) -> Option<String> {
+    store
+        .doc_or(PUBLIC_URL_KEY, Value::Null)
+        .as_str()
+        .and_then(|raw| validate_public_url(raw).ok())
+}
+
+/// The base a loopback request should use. The environment wins so a deployment can pin the public
+/// address without a database write; otherwise the owner's setting is used.
+pub(crate) fn public_base(store: &crate::store::Store) -> Option<String> {
+    env_public_url().or_else(|| stored_public_url(store))
+}
+
+/// Store the **Public address** setting. `None` or an empty string clears it.
+///
+/// Returns the stored value on success, `Ok(None)` after a clear, and the refusal sentence on a bad
+/// value. The caller shows that sentence; this function never writes a value it would refuse.
+pub(crate) fn set_public_url(
+    store: &crate::store::Store,
+    raw: Option<&str>,
+) -> Result<Option<String>, String> {
+    match raw.map(str::trim).filter(|value| !value.is_empty()) {
+        None => {
+            store.set_doc(PUBLIC_URL_KEY, &Value::Null);
+            Ok(None)
+        }
+        Some(value) => {
+            let cleaned = validate_public_url(value)?;
+            store.set_doc(PUBLIC_URL_KEY, &json!(cleaned));
+            Ok(Some(cleaned))
+        }
+    }
+}
+
+fn header_first(headers: &HeaderMap, name: &str) -> Option<String> {
+    headers
+        .get(name)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(',').next())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+}
+
+fn forwarded_proto(headers: &HeaderMap) -> Option<&'static str> {
+    match header_first(headers, "x-forwarded-proto")
+        .map(|value| value.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("https") => Some("https"),
+        Some("http") => Some("http"),
+        _ => None,
+    }
+}
+
+/// Resolve an origin from the request alone, with `configured` standing in for a loopback origin.
+/// Pure so the decision can be tested without mutating the process environment or the store.
+pub(crate) fn resolve_origin(headers: &HeaderMap, configured: Option<&str>) -> Origin {
+    // `X-Forwarded-Host` first: a reverse proxy is the thing that knows the name the owner typed,
+    // while `Host` is what the proxy sent upstream (`127.0.0.1:8788` for `tailscale serve`).
+    let host = header_first(headers, "x-forwarded-host")
+        .or_else(|| header_first(headers, "host"));
+    let Some(host) = host else {
+        // No host at all is not an origin: never fall back to loopback, which is the bug.
+        return Origin::unknown();
+    };
+    if is_loopback_host(&host) {
+        return match configured {
+            Some(base) => Origin::reachable(base.to_string()),
+            None => Origin::unknown(),
+        };
+    }
+    let scheme = forwarded_proto(headers).unwrap_or("http");
+    Origin::reachable(format!("{scheme}://{host}"))
+}
+
+/// The origin for one request on this host: a real request origin, or the configured public base
+/// when the request arrived over loopback, or a reason there is no link.
+pub(crate) fn origin_for(store: &crate::store::Store, headers: &HeaderMap) -> Origin {
+    let configured = public_base(store);
+    resolve_origin(headers, configured.as_deref())
+}
+
+/// The signed link, or `Ok(None)` when the origin produced no base (the caller carries the reason).
+fn link_for(
+    st: &AppState,
+    origin: &Origin,
+    bot: &str,
+    name: &str,
+    exp: i64,
+) -> Result<Option<String>, String> {
+    let Some(base) = origin.base.as_deref() else {
+        return Ok(None);
+    };
     let key = host_key(&st.home)?;
-    Ok(format!("{origin}{}", signed_path(bot, name, &key, exp)))
+    Ok(Some(format!("{base}{}", signed_path(bot, name, &key, exp))))
 }
 
 // ---- saving --------------------------------------------------------------------------------------
@@ -455,18 +677,28 @@ pub async fn save(
         .unwrap_or("application/octet-stream");
     let record = save_bytes(&st, &bot, &name, content_type, &body)?;
     let exp = now_secs() + LINK_TTL_SECONDS;
-    let url = link_for(&st, &request_origin(&headers), &bot, &record.name, exp).map_err(|e| {
+    let origin = origin_for(&st.store, &headers);
+    let url = link_for(&st, &origin, &bot, &record.name, exp).map_err(|e| {
         (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({"detail": e})),
         )
     })?;
+    let expires_at = if url.is_some() {
+        json!(exp)
+    } else {
+        Value::Null
+    };
+    // `url: null` and a `reason` are a deliberate answer, not a failure: the bytes are saved and a
+    // listing will mint the link once the public address is set. Inventing a loopback link here is
+    // exactly the bug this shape removes.
     Ok(Json(json!({
         "name": record.name,
         "size": record.size,
         "sha256": record.sha256,
         "url": url,
-        "expires_at": exp,
+        "reason": origin.reason,
+        "expires_at": expires_at,
     })))
 }
 
@@ -478,9 +710,11 @@ pub struct ListQuery {
 
 /// `GET /v1/files?bot=<bot>` — newest first, each row already carrying a signed link.
 ///
-/// The link is built per request, from the request's own origin, so the same listing opened on the
-/// phone and on the Mac yields links each device can reach. Without `bot`, every bot's files are
-/// listed (the web page wants one page); with it, exactly that bot's.
+/// The link is built per request, so the same listing opened on the phone and on the Mac yields
+/// links each device can reach. A request that arrived over loopback uses the host's configured
+/// public base; with none, every row carries `"url": null` and the one `reason` sentence instead of
+/// a link only the host itself could open. Without `bot`, every bot's files are listed (the web page
+/// wants one page); with it, exactly that bot's.
 pub async fn list(
     State(st): State<Arc<AppState>>,
     Query(query): Query<ListQuery>,
@@ -495,7 +729,7 @@ pub async fn list(
             ));
         }
     }
-    let origin = request_origin(&headers);
+    let origin = origin_for(&st.store, &headers);
     let exp = now_secs() + LINK_TTL_SECONDS;
     let rows = st.store.host_files(query.bot.as_deref());
     let mut out = Vec::with_capacity(rows.len());
@@ -508,7 +742,12 @@ pub async fn list(
         // A row with no link is still a row: the pane says so rather than hiding a file because
         // one part of the answer failed. Saving, by contrast, fails without a link — the caller
         // asked for one.
-        let url = link_for(&st, &origin, &row.bot, &row.name, exp).ok();
+        let url = link_for(&st, &origin, &row.bot, &row.name, exp).ok().flatten();
+        let expires_at = if url.is_some() {
+            json!(exp)
+        } else {
+            Value::Null
+        };
         out.push(json!({
             "bot": row.bot,
             "name": row.name,
@@ -517,7 +756,8 @@ pub async fn list(
             "content_type": row.content_type,
             "created_at": row.created_at,
             "url": url,
-            "expires_at": exp,
+            "reason": origin.reason.clone(),
+            "expires_at": expires_at,
         }));
     }
     Ok(Json(json!({"files": out, "count": out.len()})))
@@ -993,6 +1233,180 @@ mod tests {
         assert!(files[0]["name"].as_str().unwrap().contains("newer"));
         assert!(files[0]["url"].as_str().unwrap().starts_with("https://dune.example.ts.net/files/mo/"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_loopback_request_with_a_configured_base_mints_the_configured_origin() {
+        let dir = scratch("public-base");
+        let st = state(&dir);
+        crate::files::set_public_url(
+            &st.store,
+            Some("https://dune.example.ts.net"),
+        )
+        .expect("a valid base");
+
+        let mut headers = auth();
+        headers.insert(header::HOST, "127.0.0.1:8788".parse().unwrap());
+        headers.remove("x-forwarded-proto");
+        let answer = save(
+            State(Arc::clone(&st)),
+            Path(("mo".to_string(), "phone.png".to_string())),
+            headers,
+            Bytes::from_static(b"png"),
+        )
+        .await
+        .expect("save")
+        .0;
+
+        let url = answer["url"].as_str().expect("a link on the configured base");
+        assert!(url.starts_with("https://dune.example.ts.net/files/mo/"), "{url}");
+        assert!(!url.contains("127.0.0.1"), "{url}");
+        assert!(answer["reason"].is_null(), "a link needs no excuse: {answer}");
+
+        // The signature is still over bot/name/exp, so the minted link opens the bytes.
+        let (name, sig, exp) = link_parts(url);
+        let resp = download(
+            State(Arc::clone(&st)),
+            Path(("mo".to_string(), name)),
+            Query(SignedQuery { sig, exp }),
+            HeaderMap::new(),
+        )
+        .await
+        .expect("download");
+        assert_eq!(resp.status(), StatusCode::OK);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_loopback_request_with_no_base_refuses_the_link_and_says_why() {
+        let dir = scratch("no-base");
+        let st = state(&dir);
+        let mut headers = auth();
+        headers.insert(header::HOST, "127.0.0.1:8788".parse().unwrap());
+        headers.remove("x-forwarded-proto");
+
+        let answer = save(
+            State(Arc::clone(&st)),
+            Path(("mo".to_string(), "orphan.pdf".to_string())),
+            headers,
+            Bytes::from_static(b"pdf"),
+        )
+        .await
+        .expect("the bytes are saved even without a link")
+        .0;
+
+        assert!(answer["url"].is_null(), "no link was invented: {answer}");
+        assert!(answer["expires_at"].is_null(), "no link, no expiry: {answer}");
+        let reason = answer["reason"].as_str().expect("the answer explains itself");
+        assert!(reason.contains("Public address"), "{reason}");
+        assert!(reason.contains("Settings page"), "{reason}");
+        assert!(!answer.to_string().contains("127.0.0.1"), "{answer}");
+
+        // The file is kept, so a later listing can mint the link once the setting exists.
+        crate::files::set_public_url(&st.store, Some("https://dune.example.ts.net")).unwrap();
+        let listing = list(
+            State(Arc::clone(&st)),
+            Query(ListQuery { bot: Some("mo".to_string()) }),
+            {
+                let mut headers = auth();
+                headers.insert(header::HOST, "localhost:8788".parse().unwrap());
+                headers.remove("x-forwarded-proto");
+                headers
+            },
+        )
+        .await
+        .unwrap()
+        .0;
+        let row = &listing["files"][0];
+        assert!(row["url"].as_str().unwrap().starts_with("https://dune.example.ts.net/files/mo/"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_real_host_and_a_forwarded_host_are_kept() {
+        let dir = scratch("real-host");
+        let st = state(&dir);
+        // `auth()` already carries `Host: dune.example.ts.net` and `X-Forwarded-Proto: https`.
+        let answer = save(
+            State(Arc::clone(&st)),
+            Path(("mo".to_string(), "real.txt".to_string())),
+            auth(),
+            Bytes::from_static(b"real"),
+        )
+        .await
+        .unwrap()
+        .0;
+        assert!(answer["url"]
+            .as_str()
+            .unwrap()
+            .starts_with("https://dune.example.ts.net/files/mo/"));
+
+        // A proxy's name wins over the loopback `Host` it sent upstream.
+        let mut forwarded = auth();
+        forwarded.insert(header::HOST, "127.0.0.1:8788".parse().unwrap());
+        forwarded.insert("x-forwarded-host", "studio.tail1234.ts.net".parse().unwrap());
+        forwarded.insert("x-forwarded-proto", "https".parse().unwrap());
+        let origin = origin_for(&st.store, &forwarded);
+        assert_eq!(origin.base.as_deref(), Some("https://studio.tail1234.ts.net"));
+        assert!(origin.reason.is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn the_public_address_setting_round_trips_and_refuses_a_bad_value() {
+        let dir = scratch("public-setting");
+        let st = state(&dir);
+        for bad in [
+            "",
+            "dune.example.ts.net",
+            "ftp://dune.example.ts.net",
+            "https://dune.example.ts.net/files",
+            "https://dune.example.ts.net/?q=1",
+            "http://127.0.0.1:8788",
+            "http://localhost:8788",
+            "https://dune.example.ts.net:not-a-port",
+        ] {
+            assert!(
+                crate::files::set_public_url(&st.store, Some(bad)).is_err(),
+                "{bad:?} must be refused"
+            );
+        }
+        assert!(crate::files::stored_public_url(&st.store).is_none());
+        assert_eq!(
+            crate::files::set_public_url(&st.store, Some("https://dune.example.ts.net/"))
+                .unwrap()
+                .as_deref(),
+            Some("https://dune.example.ts.net")
+        );
+        assert_eq!(
+            crate::files::stored_public_url(&st.store).as_deref(),
+            Some("https://dune.example.ts.net")
+        );
+        assert_eq!(crate::files::set_public_url(&st.store, None).unwrap(), None);
+        assert!(crate::files::stored_public_url(&st.store).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_loopback_host_is_recognised_in_every_spelling() {
+        for host in [
+            "127.0.0.1:8788",
+            "127.1.2.3",
+            "localhost",
+            "localhost:8788",
+            "LOCALHOST:8788",
+            "[::1]:8788",
+            "::1",
+            "0.0.0.0:8788",
+        ] {
+            assert!(
+                is_loopback_host(host),
+                "{host:?} only opens on this machine"
+            );
+        }
+        for host in ["dune.example.ts.net", "10.0.0.5:8788", "[fd00::1]:8788"] {
+            assert!(!is_loopback_host(host), "{host:?} is a real origin");
+        }
     }
 
     #[tokio::test]

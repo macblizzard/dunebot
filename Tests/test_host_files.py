@@ -99,11 +99,16 @@ class TheRoutesAreMounted(unittest.TestCase):
         self.assertIn(".host-key", FILES)
         self.assertIn("0o600", FILES)
 
-    def test_the_origin_is_the_requests_not_a_configured_name(self) -> None:
-        self.assertIn("fn request_origin(headers: &HeaderMap)", FILES.replace("pub(crate) ", ""))
+    def test_the_origin_is_the_requests_unless_it_is_loopback(self) -> None:
+        self.assertIn("fn resolve_origin(headers: &HeaderMap, configured: Option<&str>)",
+                      FILES.replace("pub(crate) ", ""))
         self.assertIn("x-forwarded-proto", FILES)
+        self.assertIn("x-forwarded-host", FILES)
         self.assertIn("header::HOST", FILES)
-        self.assertIn("tailnet hostname produces a tailnet link", FILES)
+        # The old fallback was the bug: loopback must never be a default origin.
+        self.assertNotIn('unwrap_or("127.0.0.1:8788")', FILES)
+        self.assertIn("fn is_loopback_host", FILES)
+        self.assertIn("NO_PUBLIC_URL_REASON", FILES)
 
     def test_a_range_is_answered_not_ignored(self) -> None:
         self.assertIn("StatusCode::PARTIAL_CONTENT", FILES)
@@ -127,6 +132,11 @@ class TheRoutesAreMounted(unittest.TestCase):
             "the_listing_is_per_bot_newest_first",
             "delete_removes_the_file_and_the_old_link_then_404s",
             "the_signing_key_is_0600_and_never_appears_in_an_answer_or_a_log",
+            "a_loopback_request_with_a_configured_base_mints_the_configured_origin",
+            "a_loopback_request_with_no_base_refuses_the_link_and_says_why",
+            "a_real_host_and_a_forwarded_host_are_kept",
+            "the_public_address_setting_round_trips_and_refuses_a_bad_value",
+            "a_loopback_host_is_recognised_in_every_spelling",
         ):
             self.assertIn(guard, FILES, f"the guard `{guard}` is gone")
 
@@ -167,6 +177,7 @@ class EveryBotGetsTheSkill(unittest.TestCase):
     def test_the_helper_prints_the_link_and_the_block_and_never_invents_one(self) -> None:
         source = HELPER.read_text(encoding="utf-8")
         self.assertIn("the host did not answer with a link", source)
+        self.assertIn('answer.get("reason")', source, "the host's own sentence is not passed on")
         self.assertIn('"type": "file"', source)
         self.assertIn("json.dumps(block", source)
         self.assertIn("::card{{id=", source)
@@ -261,6 +272,55 @@ class ThePanesCallTheRoutes(unittest.TestCase):
         ):
             self.assertIn(needle, MATRIX, f"docs/FEATURE_MATRIX.md has no row for {needle}")
         self.assertTrue((ROOT / "docs" / "FILES.md").is_file(), "docs/FILES.md is missing")
+
+
+class ALinkIsNeverLoopbackForABotSave(unittest.TestCase):
+    """The owner's screenshot was `http://127.0.0.1:8788/files/...` in a chat: the bytes were
+    fine, the host part was not. These pin the rules that remove that shape."""
+
+    def test_the_save_handler_uses_the_resolved_origin(self) -> None:
+        save = FILES[FILES.index("pub async fn save("):FILES.index("pub async fn list(")]
+        self.assertIn("origin_for(&st.store, &headers)", save)
+        self.assertIn("link_for(&st, &origin", save)
+        self.assertIn('"reason": origin.reason', save)
+        self.assertNotIn("request_origin", save)
+
+    def test_no_code_path_defaults_to_loopback(self) -> None:
+        # The only `127.0.0.1` left in the store is prose (the bug it explains), never a URL.
+        self.assertNotIn('unwrap_or("127.0.0.1:8788")', FILES)
+        self.assertNotIn('format!("http://127.0.0.1', FILES)
+        self.assertIn("fn is_loopback_host", FILES)
+        self.assertIn("Origin::unknown()", FILES)
+
+    def test_the_web_page_uses_the_same_origin_decision(self) -> None:
+        self.assertIn("crate::files::origin_for(&web.app.store, headers)", WEB_FILES)
+        self.assertNotIn("request_origin", WEB_FILES)
+        self.assertIn("origin.reason", WEB_FILES)
+
+    def test_the_skill_says_the_link_is_used_exactly_as_answered(self) -> None:
+        self.assertIn("When the host answers no link", SKILL)
+        self.assertIn('"url": null', SKILL)
+        self.assertIn("reason", SKILL)
+        self.assertIn("Do not build one from", SKILL)
+        self.assertIn("`127.0.0.1`", SKILL)
+        # The card is only drawn when the host answered a URL, so the skill and the catalogue agree.
+        self.assertIn("Do **not** print a card", SKILL)
+        self.assertIn('"url": null', CATALOGUE_BY_KIND["file"]["use_when"])
+
+    def test_the_settings_page_draws_the_public_address_field(self) -> None:
+        setup_web = (DUNED / "web" / "setup.rs").read_text(encoding="utf-8")
+        self.assertIn('span class="settings-label" { "Public address" }', setup_web)
+        self.assertIn('action="/app/settings/public-url"', setup_web)
+        self.assertIn('name="public_url"', setup_web)
+        self.assertIn("DUNED_PUBLIC_URL", setup_web)
+        self.assertIn('"/app/settings/public-url", post(setup::save_public_url)', WEB_MOD)
+
+    def test_the_setup_wizard_offers_it_and_defaults_from_the_real_origin(self) -> None:
+        setup_web = (DUNED / "web" / "setup.rs").read_text(encoding="utf-8")
+        # Prefilled only when the wizard was reached on an origin that is not loopback.
+        self.assertIn("crate::files::resolve_origin(&headers, None)", setup_web)
+        self.assertIn('name="public_url"', setup_web)
+        self.assertIn("crate::files::validate_public_url", setup_web)
 
 
 if __name__ == "__main__":
