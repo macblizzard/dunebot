@@ -29,6 +29,20 @@ pub struct Attachment {
     pub created_at: f64,
 }
 
+/// One file in the host's own store (`docs/FILES.md`): the bytes are at
+/// `<home>/files/<bot>/<name>`, and this row is what names them, so a restart does not turn a
+/// download link into a directory scan that guesses the content type.
+#[derive(Clone, Debug, Serialize)]
+pub struct HostFile {
+    pub bot: String,
+    pub name: String,
+    pub size: i64,
+    pub sha256: String,
+    pub content_type: String,
+    /// Unix seconds as a float, matching every other timestamp in this store.
+    pub created_at: f64,
+}
+
 pub struct Store {
     conn: Mutex<Connection>,
 }
@@ -170,7 +184,10 @@ const CARD_SNAPSHOT_RETENTION_SECONDS: f64 = 180.0 * 86_400.0;
 /// 6 — `room_conversations`: which conversation a member answers in for one room. A room turn used
 ///     to speak in the bot's own chat conversation, so a line written in a group chat turned up in
 ///     that bot's direct chat.
-pub(crate) const SCHEMA_VERSION: i32 = 6;
+/// 7 — `host_files`: the files a bot saved to the data volume and the owner downloaded from a signed
+///     link (`docs/FILES.md`). The bytes are on disk; this is the one row that knows what a name
+///     means, so a listing and a download agree after a restart.
+pub(crate) const SCHEMA_VERSION: i32 = 7;
 
 impl Store {
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
@@ -197,6 +214,9 @@ impl Store {
         }
         if from < 6 {
             conn.execute_batch(SCHEMA_V6)?;
+        }
+        if from < 7 {
+            conn.execute_batch(SCHEMA_V7)?;
         }
         if from < SCHEMA_VERSION {
             // A const integer formatted into a pragma: there is no bound-parameter form for this one.
@@ -485,6 +505,34 @@ const SCHEMA_V6: &str = "
         ON room_conversations(conversation_id);
 ";
 
+/// Schema 7 — the bot-to-owner file store. `(bot, name)` is the identity because the name on disk is
+/// the name in the link; the sha256 is both the `ETag` and the sentence a script can compare.
+const SCHEMA_V7: &str = "
+    CREATE TABLE IF NOT EXISTS host_files (
+        bot          TEXT NOT NULL,
+        name         TEXT NOT NULL,
+        size         INTEGER NOT NULL,
+        sha256       TEXT NOT NULL,
+        content_type TEXT NOT NULL,
+        created_at   REAL NOT NULL,
+        PRIMARY KEY (bot, name)
+    );
+    CREATE INDEX IF NOT EXISTS idx_host_files_created ON host_files(created_at DESC);
+";
+
+/// One `host_files` row. Shared by the single-row read and the listing, so the two cannot disagree
+/// about which column is the content type.
+fn host_file_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<HostFile> {
+    Ok(HostFile {
+        bot: row.get(0)?,
+        name: row.get(1)?,
+        size: row.get(2)?,
+        sha256: row.get(3)?,
+        content_type: row.get(4)?,
+        created_at: row.get(5)?,
+    })
+}
+
 /// One `conversations` row by id, scoped to its bot, on a connection the caller already holds. The
 /// single place a `Conversation` is selected, so the chat route and a room's mapping cannot disagree
 /// about which columns make one.
@@ -735,6 +783,71 @@ impl Store {
         conn.execute(
             "DELETE FROM attachments WHERE attachment_id = ?1 AND device_id = ?2",
             params![attachment_id, device_id],
+        )
+        .map(|n| n > 0)
+        .unwrap_or(false)
+    }
+
+    // ---- the host's own file store (`files.rs`, `docs/FILES.md`) -----------------------------
+
+    /// Record a saved file. `INSERT OR REPLACE` because the same `(bot, name)` is only ever written
+    /// again by the migration that re-reads a store, and the last write is the truth then.
+    pub fn put_host_file(&self, file: &HostFile) {
+        let conn = self.conn.lock().unwrap();
+        let _ = conn.execute(
+            "INSERT OR REPLACE INTO host_files (bot, name, size, sha256, content_type, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![file.bot, file.name, file.size, file.sha256, file.content_type, file.created_at],
+        );
+    }
+
+    pub fn host_file(&self, bot: &str, name: &str) -> Option<HostFile> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            "SELECT bot, name, size, sha256, content_type, created_at
+             FROM host_files WHERE bot = ?1 AND name = ?2",
+            params![bot, name],
+            host_file_row,
+        )
+        .optional()
+        .ok()
+        .flatten()
+    }
+
+    /// Newest first. `None` is every bot's files (the web page draws one list); `Some(bot)` is one
+    /// bot's, which is what a bot's own script asks for.
+    pub fn host_files(&self, bot: Option<&str>) -> Vec<HostFile> {
+        let conn = self.conn.lock().unwrap();
+        let sql = match bot {
+            Some(_) => {
+                "SELECT bot, name, size, sha256, content_type, created_at
+                 FROM host_files WHERE bot = ?1
+                 ORDER BY created_at DESC, name ASC"
+            }
+            None => {
+                "SELECT bot, name, size, sha256, content_type, created_at
+                 FROM host_files ORDER BY created_at DESC, name ASC"
+            }
+        };
+        let mut statement = match conn.prepare(sql) {
+            Ok(statement) => statement,
+            Err(_) => return Vec::new(),
+        };
+        let rows = match bot {
+            Some(bot) => statement.query_map(params![bot], host_file_row),
+            None => statement.query_map([], host_file_row),
+        };
+        match rows {
+            Ok(rows) => rows.filter_map(Result::ok).collect(),
+            Err(_) => Vec::new(),
+        }
+    }
+
+    pub fn delete_host_file(&self, bot: &str, name: &str) -> bool {
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "DELETE FROM host_files WHERE bot = ?1 AND name = ?2",
+            params![bot, name],
         )
         .map(|n| n > 0)
         .unwrap_or(false)

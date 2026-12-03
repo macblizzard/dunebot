@@ -592,6 +592,7 @@ async fn settings_body(web: &Web, session: &Session, notice: Option<(StatusCode,
                             (settings_link("Bot defaults — persona, soul, memory", "", "/app/defaults", "Open"))
                             (settings_link("Categories", "", "/app/categories", "Open"))
                             (settings_link("Routines", "", "/app/routines", "Open"))
+                            (settings_link("Files bots shared", "", "/app/files", "Open"))
                             (bot_level_rows(first_bot.as_deref()))
                         }
                     }

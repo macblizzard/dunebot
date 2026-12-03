@@ -7693,6 +7693,35 @@ public final class AppModel: ObservableObject {
     @Published public private(set) var botDefaultsReadFailed = false
     /// One switch for both panes: a save in flight must not be doubled by a second tap.
     @Published public private(set) var rosterBusy = false
+    /// The host's own file store (`docs/FILES.md`): what bots have shared, newest first. Each row
+    /// carries the signed link the host answered; nothing here builds one.
+    @Published public private(set) var hostFiles: [HostFile] = []
+    /// Whether the last read failed. An empty list after a failed read is not "no files".
+    @Published public private(set) var hostFilesReadFailed = false
+
+    public func loadHostFiles(bot: String? = nil) async {
+        do {
+            hostFiles = try await client.hostFiles(bot: bot)
+            hostFilesReadFailed = false
+        } catch {
+            hostFilesReadFailed = true
+            ClientLog.note("files could not be read: \(error.localizedDescription)",
+                           level: .warning, category: "roster")
+        }
+    }
+
+    /// `nil` on success, or the sentence to show. The row disappears only after the host said so.
+    public func deleteHostFile(_ file: HostFile) async -> String? {
+        do {
+            try await client.deleteHostFile(bot: file.bot, name: file.name)
+            hostFiles.removeAll { $0.id == file.id }
+            return nil
+        } catch {
+            ClientLog.note("file delete refused: \(error.localizedDescription)",
+                           level: .warning, category: "roster")
+            return "The host refused the delete: \(error.localizedDescription)"
+        }
+    }
 
     public func loadBotDefaults() async {
         do {

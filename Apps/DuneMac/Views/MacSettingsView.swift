@@ -405,12 +405,20 @@ private struct BotsSettingsTab: View {
                                    apply: { await model.applyImport($0, mode: $1) },
                                    prompt: { await model.importPromptText() })
                     }
+                    Section("Files") {
+                        FilesPane(files: model.hostFiles,
+                                  readFailed: model.hostFilesReadFailed,
+                                  isBusy: model.rosterBusy,
+                                  reload: { await model.loadHostFiles() },
+                                  remove: { await model.deleteHostFile($0) })
+                    }
                 }
                 .scrollContentBackground(.hidden)
             }
         }
         .background(Tokens.canvas)
         .task { await model.loadBotDefaults() }
+        .task { await model.loadHostFiles() }
     }
 
     private var hiddenBots: [Bot] {

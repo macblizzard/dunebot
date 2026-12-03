@@ -166,6 +166,22 @@ public enum BlocksFormat {
         let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.isEmpty ? nil : trimmed
     }
+
+    /// A byte count a person reads. A file card shows `46 KB`, never `47104`; a raw count is a
+    /// number nobody can size, and the exact bytes are in the link's own headers.
+    public static func bytes(_ value: Double?) -> String? {
+        guard let value, value.isFinite, value >= 0 else { return nil }
+        let units = ["B", "KB", "MB", "GB", "TB"]
+        var size = value
+        var unit = 0
+        while size >= 1024, unit < units.count - 1 {
+            size /= 1024
+            unit += 1
+        }
+        if unit == 0 { return "\(Int(size)) B" }
+        let decimals = size < 10 ? 1 : 0
+        return String(format: "%.\(decimals)f", size) + " " + units[unit]
+    }
 }
 
 // MARK: - The document
@@ -247,6 +263,8 @@ public indirect enum BlocksBlock: Sendable, Equatable {
     case tiles([Tile])
     case images(Images)
     case source(Source)
+    /// A file the host holds: a name, a byte count and a signed link (`docs/FILES.md`).
+    case file(FileBlock)
     // Atoms
     case heading(String)
     case text(String)
@@ -1102,6 +1120,27 @@ public extension BlocksBlock {
             self.unit = unit
         }
     }
+
+    /// One file the host holds, as a card. `url` is the signed link the host answered — the card
+    /// never builds one and never fetches the bytes; opening the link is the download.
+    struct FileBlock: Sendable, Equatable {
+        public let name: String
+        public let url: URL
+        public let size: Double?
+        public let mime: String?
+        public let title: String?
+
+        public init(name: String, url: URL, size: Double? = nil, mime: String? = nil, title: String? = nil) {
+            self.name = name
+            self.url = url
+            self.size = size
+            self.mime = mime
+            self.title = title
+        }
+
+        /// The byte count a person reads: `512 B`, `46 KB`, `2.4 MB`.
+        public var sizeText: String? { BlocksFormat.bytes(size) }
+    }
 }
 
 // MARK: - Naming, for the surfaces that need a line of text
@@ -1138,6 +1177,7 @@ public extension BlocksBlock {
         case .tiles: return "tiles"
         case .images: return "images"
         case .source: return "source"
+        case .file: return "file"
         case .heading: return "heading"
         case .text: return "text"
         case .stat: return "stat"
@@ -1171,6 +1211,7 @@ public extension BlocksBlock {
         case .simulate(let value): return value.title
         case .callout(let value): return value.title
         case .images(let value): return value.title
+        case .file(let value): return value.title ?? value.name
         case .heading(let text): return text
         case .text(let text): return text
         case .stat(let value): return value.label
@@ -1605,6 +1646,16 @@ public extension BlocksBlock {
         case "source":
             guard let text = reader.string("text") else { return .unknown(type: type, raw: value.compactJSON) }
             return .source(Source(text: text, url: reader.url("url")))
+
+        case "file":
+            guard let name = reader.string("name"), let url = reader.url("url") else {
+                return .unknown(type: type, raw: value.compactJSON)
+            }
+            return .file(FileBlock(name: name,
+                                    url: url,
+                                    size: reader.number("size"),
+                                    mime: reader.string("mime"),
+                                    title: reader.string("title")))
 
         case "heading":
             guard let text = reader.string("text") else { return .unknown(type: type, raw: value.compactJSON) }

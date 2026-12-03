@@ -142,6 +142,23 @@ document.addEventListener("change", function (event) {
     return Promise.resolve(legacyCopy(text));
   }
 
+  // A shared file's Copy link: the button carries the URL the host answered, so the clipboard gets
+  // exactly the signed address and the page never reconstructs one from a bot name.
+  document.addEventListener("click", function (event) {
+    var button = event.target && event.target.closest ? event.target.closest("[data-copy-url]") : null;
+    if (!button) return;
+    copyText(button.getAttribute("data-copy-url") || "").then(function (copied) {
+      if (!copied) return;
+      var was = button.textContent;
+      button.textContent = "Copied";
+      button.setAttribute("data-done", "1");
+      window.setTimeout(function () {
+        button.textContent = was;
+        button.removeAttribute("data-done");
+      }, 1400);
+    });
+  });
+
   // A fenced code block's own Copy: the `<code>` node is the only copy of the text, so the button
   // cannot disagree with what lands on the clipboard. Handled first, because a code block lives
   // inside a message row and the message verb below would otherwise copy the whole message.

@@ -144,6 +144,8 @@ struct BlocksBlockView: View {
             BlocksImagesView(images: images, theme: theme)
         case .source(let source):
             BlocksSourceView(source: source, theme: theme)
+        case .file(let file):
+            BlocksFileView(file: file, theme: theme)
 
         // Atoms
         case .heading(let text):

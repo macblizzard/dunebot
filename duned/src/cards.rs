@@ -552,6 +552,8 @@ pub const BLOCK_TYPES: &[&str] = &[
     "tiles",
     "images",
     "source",
+    // A file the host holds, as a card — see `docs/FILES.md`.
+    "file",
     // atoms
     "heading",
     "text",
@@ -839,6 +841,32 @@ fn https_at(map: &Obj, key: &str, path: &str) -> Result<(), Problem> {
         }
         Some(other) => Err(format!(
             "{path} must be an https URL, not {}",
+            shape(other)
+        ).into()),
+    }
+}
+
+/// A link to something this host serves: `http` or `https`, absolute.
+///
+/// The `file` block needs this rather than [`https_at`] because the host mints links from the
+/// request's own origin (`files.rs`): a phone on the tailnet gets `http://dune.tailnet…` when the
+/// proxy terminates nothing, and every link a test host mints is `http://127.0.0.1:8788`. A card
+/// that refused those would be a card the only real producer cannot fill.
+fn http_url_at(map: &Obj, key: &str, path: &str) -> Result<(), Problem> {
+    match map.get(key) {
+        None | Some(Value::Null) => Ok(()),
+        Some(Value::String(url)) => {
+            let trimmed = url.trim();
+            if trimmed.chars().count() > MAX_CARD_URL {
+                return Err(format!("{path} is longer than {MAX_CARD_URL} characters").into());
+            }
+            if !is_http_url(trimmed) {
+                return Err(format!("{path} must be an http or https URL").into());
+            }
+            Ok(())
+        }
+        Some(other) => Err(format!(
+            "{path} must be an http or https URL, not {}",
             shape(other)
         ).into()),
     }
@@ -1250,6 +1278,23 @@ pub(crate) fn check_block(block: &Value, path: &str, depth: usize, top: bool) ->
             }
             https_at(map, "url", &format!("{path}url"))?;
             opt_text(map, "caption", &format!("{path}caption"), MAX_TITLE)?;
+        }
+        "file" => {
+            // A file the host holds. `url` is the signed link the host answered, and it may be
+            // `http://` on a host reached over the tailnet or loopback — refusing it here would
+            // make the only link a local host can mint undrawable.
+            req_text(map, "name", &format!("{path}name"), MAX_TITLE)?;
+            if map.get("url").is_none() {
+                return Err(format!("{path}`url` is missing").into());
+            }
+            http_url_at(map, "url", &format!("{path}url"))?;
+            if let Some(size) = number_at(map.get("size"), &format!("{path}size"))? {
+                if size < 0.0 {
+                    return Err(format!("{path}size must be a number of bytes, not negative").into());
+                }
+            }
+            opt_text(map, "mime", &format!("{path}mime"), MAX_TITLE)?;
+            opt_text(map, "title", &format!("{path}title"), MAX_TITLE)?;
         }
         "bar" => {
             req_text(map, "label", &format!("{path}label"), MAX_LABEL)?;
@@ -2980,7 +3025,7 @@ mod block_tests {
     /// The table is the list, and the list is what an unknown type is told.
     #[test]
     fn the_type_table_is_the_one_the_document_names() {
-        assert_eq!(BLOCK_TYPES.len(), 36, "docs/BLOCKS.md defines 36 types");
+        assert_eq!(BLOCK_TYPES.len(), 37, "docs/BLOCKS.md defines 37 types");
         let mut seen = BLOCK_TYPES.to_vec();
         seen.sort_unstable();
         let mut deduped = seen.clone();

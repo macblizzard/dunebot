@@ -56,6 +56,20 @@ struct SettingsScreen: View {
         }
     }
 
+    /// The host's file store: what bots have shared, and the three verbs that act on one row. A
+    /// separate group from the bot roster because these files are not a bot's settings — they are
+    /// the host's answer to "give me that file".
+    private var filesSection: some View {
+        Section("Files") {
+            FilesPane(files: model.hostFiles,
+                      readFailed: model.hostFilesReadFailed,
+                      isBusy: model.rosterBusy,
+                      reload: { await model.loadHostFiles() },
+                      remove: { await model.deleteHostFile($0) })
+                .listRowBackground(Tokens.surface)
+        }
+    }
+
     /// The owner's own accounts. One door, because the screen is the same one the Mac has.
     private var accountsSection: some View {
         Section("Accounts") {
@@ -283,6 +297,7 @@ struct SettingsScreen: View {
             connectionSection
             desktopSection
             providersSection
+            filesSection
             accountsSection
             savedHostsSection
             setupInstructionsSection

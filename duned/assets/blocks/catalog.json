@@ -870,6 +870,24 @@
       }
     },
     {
+      "kind": "file",
+      "for": "A file the host holds: its name, its size and a Download button.",
+      "use_when": "A bot saved a file with the host's store (share_file, POST /v1/files) and the host answered with a signed link. Use that link exactly as answered — this card is for a file the host holds, never an invented link, and never bytes the host does not have.",
+      "fields": "name: the stored file name, required. url: the signed link the host answered, required (http or https — a tailnet or localhost host is a real host). size: bytes, optional. mime: optional. title: an optional caption.",
+      "requires": [
+        "name",
+        "url"
+      ],
+      "example": {
+        "type": "file",
+        "name": "2026-12-03-printer-notes.pdf",
+        "url": "https://dune.example.ts.net/files/mo/2026-12-03-printer-notes.pdf?sig=6f1e2d0c9b8a7f4e3d2c1b0a9f8e7d6c5b4a3f2e1d0c9b8a7f6e5d4c3b2a1f0e&exp=1799999999",
+        "size": 184320,
+        "mime": "application/pdf",
+        "title": "The printer fix"
+      }
+    },
+    {
       "kind": "heading",
       "for": "A title line between blocks.",
       "use_when": "Labelling a part of the answer. At most 200 characters.",

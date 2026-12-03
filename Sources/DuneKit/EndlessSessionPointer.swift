@@ -381,6 +381,13 @@ public protocol BotSessionPointerStore: Sendable {
     /// `POST /v1/backup/restore` — create what the document has and this host does not.
     func restoreBackup(_ document: Data) async throws -> BackupRestoreResult
 
+    /// `GET /v1/files` — the host's own file store, newest first, each row already carrying its
+    /// signed link. The app never builds one.
+    func hostFiles(bot: String?) async throws -> [HostFile]
+
+    /// `DELETE /v1/files/{bot}/{name}` — the bytes and the row, so the old link answers 404.
+    func deleteHostFile(bot: String, name: String) async throws
+
     /// `POST /v1/push/register` — the relay endpoint this device's banners should go to.
     func registerPushRelay(_ url: String) async throws
 
@@ -586,6 +593,8 @@ public extension BotSessionPointerStore {
     func restoreBackup(_ document: Data) async throws -> BackupRestoreResult {
         throw BotAdminUnavailable()
     }
+    func hostFiles(bot: String?) async throws -> [HostFile] { throw BotAdminUnavailable() }
+    func deleteHostFile(bot: String, name: String) async throws { throw BotAdminUnavailable() }
     func registerPushRelay(_ url: String) async throws { throw BotAdminUnavailable() }
     func reportPresence(bot: String?) async throws { throw BotAdminUnavailable() }
     func sendTestPush() async throws { throw BotAdminUnavailable() }
@@ -1815,6 +1824,24 @@ enum Failure: Error, Equatable, LocalizedError {
         }
         return try BackupRestoreResult.decode(
             try await bridgePOST("v1/backup/restore", body: object, timeout: 180))
+    }
+
+    /// `GET /v1/files` — the host's file store. The link in each row is minted by the host for the
+    /// origin this request came from, so the app never builds (and never guesses) one.
+    public func hostFiles(bot: String? = nil) async throws -> [HostFile] {
+        var path = "v1/files"
+        if let bot, let quoted = bot.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
+            path += "?bot=\(quoted)"
+        }
+        return try HostFilesPage.decode(try await bridgeGET(path)).files
+    }
+
+    /// `DELETE /v1/files/{bot}/{name}`. The name is the stored one, exactly as listed.
+    public func deleteHostFile(bot: String, name: String) async throws {
+        let segment = CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))
+        let b = bot.addingPercentEncoding(withAllowedCharacters: segment) ?? bot
+        let n = name.addingPercentEncoding(withAllowedCharacters: segment) ?? name
+        _ = try await bridgeDELETE("v1/files/\(b)/\(n)")
     }
 
     public func reportPresence(bot: String?) async throws {
