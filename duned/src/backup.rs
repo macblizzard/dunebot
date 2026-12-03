@@ -14,6 +14,7 @@
 //! a restore that clobbered a bot's accumulated memory would be worse than no restore at all.
 
 use crate::engine_client::rpc;
+use crate::harness::binding::{self, Binding};
 use crate::routes::{require_device, AppState};
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
@@ -37,16 +38,74 @@ fn valid_profile(name: &str) -> bool {
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
+/// Whether this host runs its own bots: `bots/` is the roster it serves, rather than an engine's
+/// `profiles/`. Named so the import's binding rule and [`profiles_root`] cannot disagree about which
+/// directory this host's bots are in.
+fn host_owns_bots(st: &AppState) -> bool {
+    !crate::rooms_host::engine_host(st)
+}
+
 /// Where the bots of *this* host live. It used to be `<engine home>/profiles` unconditionally, which on
 /// a direct host (every install from `dunebot.app/install`) meant an export came back with no bots and an
 /// import "created" bots into a directory the roster never reads — the owner saw seventeen successes and
 /// an unchanged bot list. The same two-layout rule the rest of the host follows applies here.
 fn profiles_root(st: &AppState) -> PathBuf {
-    if crate::rooms_host::engine_host(st) {
-        st.engine_home.join("profiles")
-    } else {
+    if host_owns_bots(st) {
         st.home.join("bots")
+    } else {
+        st.engine_home.join("profiles")
     }
+}
+
+/// Make a bot the import just created a bot this host can serve.
+///
+/// The roster is `binding::bound_bots` — bots with `bots/<bot>/harness/binding.json` — and this used
+/// to write config.yaml, soul, memory and notes but no binding. So every bot it "created" existed on
+/// disk and in no list the owner could see: seventeen successes and an unchanged bot list. A binding
+/// alone is not enough either: `bot_admin::create` also makes the home's directories and writes the
+/// model into the driver's own config, so a bot with only a file would be listed and then fail its
+/// first turn. The shared `bot_admin::write_binding_and_prepare` is that whole step, and the skills
+/// a bot of this host gets are written beside it.
+///
+/// The driver is `bot_admin::default_harness`, the same choice a create makes when nothing names one:
+/// the first driver installed, else the table's default, because an import must land its bots on a
+/// host whose CLI is installed tomorrow. No model and no persona: the driver decides the model, and
+/// the bot's instructions are the `SOUL.md` this import already wrote — a one-line description copied
+/// into `persona` would be read to the bot as instructions.
+///
+/// Only a bot in this host's own `bots/` is set up. On an engine host the import writes the engine's
+/// `profiles/`, and a harness binding there would list one bot twice and route its turns to a child
+/// the engine does not own.
+fn land_created_bot(st: &AppState, bot: &str) -> Result<(), String> {
+    if !host_owns_bots(st) {
+        return Ok(());
+    }
+    let file = Binding {
+        harness: crate::bot_admin::default_harness(std::env::var_os("PATH").as_deref()).to_string(),
+        model: None,
+        persona: None,
+        effort: None,
+        aux_model: None,
+    };
+    crate::bot_admin::write_binding_and_prepare(&st.home, bot, &file)
+        .map_err(|error| error.detail)?;
+    // Best effort, like a create: a skill that cannot be written must not undo a bot that arrived
+    // with all of its own words.
+    let results = crate::skills::install_for_bot(
+        &st.home,
+        bot,
+        crate::skills::host_os(),
+        &crate::skills::Endpoints::from_process_env(&st.home),
+    );
+    for result in &results {
+        if let crate::skills::Outcome::Failed(reason) = &result.outcome {
+            eprintln!(
+                "skills: {} could not be written for imported bot {bot}: {reason}",
+                result.name
+            );
+        }
+    }
+    Ok(())
 }
 
 fn read_text(dir: &Path, name: &str) -> String {
@@ -253,6 +312,14 @@ pub async fn restore(
         if is_new {
             if std::fs::create_dir_all(&dir).is_err() {
                 skipped.push(json!({"profile": profile, "reason": "could not create the directory"}));
+                continue;
+            }
+            // A bot the owner cannot see is not restored: the binding and the home a turn needs are
+            // written before the documents, exactly as the file import does, and a failure here
+            // takes the half-made directory with it.
+            if let Err(reason) = land_created_bot(&st, &profile) {
+                let _ = std::fs::remove_dir_all(&dir);
+                skipped.push(json!({"profile": profile, "reason": reason}));
                 continue;
             }
             let name = bot.get("name").and_then(|n| n.as_str()).unwrap_or(&profile).to_string();
@@ -600,9 +667,13 @@ pub(crate) async fn import_backup(
         let creating = !directory.is_dir();
 
         if !dry_run && creating {
-            // Make a bot that is not on this host yet, by writing the directory the engine reads.
-            if std::fs::create_dir_all(&directory).is_err() {
-                skipped.push(json!({"profile": target, "reason": "could not create: permission denied"}));
+            // Make a bot that is not on this host yet. `land_created_bot` writes what makes it a bot
+            // the roster lists and a turn can run — the binding, the home's directories, the model,
+            // the skills — before the documents, so a bot that cannot be made takes its half-made
+            // directory with it rather than leaving a name the next import would call "existing".
+            if let Err(reason) = land_created_bot(st, &target) {
+                let _ = std::fs::remove_dir_all(&directory);
+                skipped.push(json!({"profile": target, "reason": reason}));
                 continue;
             }
             let name = entry.get("name").and_then(|n| n.as_str()).unwrap_or(&target);
@@ -662,9 +733,27 @@ pub(crate) async fn import_backup(
         let mut added = 0usize;
         let routines = entry.get("routines").cloned().unwrap_or_else(|| json!([]));
         if let Some(routines) = routines.as_array() {
+            // Routines are the engine's `cron.manage`. A direct host has no engine to add one to
+            // (its own `routines.json` is a different store this import does not write), so the
+            // preview must not promise a job — and a restart for it — that the real import cannot
+            // land, and the real import must not report one either.
+            let engine = !host_owns_bots(st);
             if dry_run {
-                added = routines.iter().filter(|r| r.is_object()).count();
-            } else {
+                if engine {
+                    // Asked what the engine already knows, so a re-import previews as "nothing
+                    // new", which is what the real import then does.
+                    let known = known_jobs(st, &target).await;
+                    added = routines
+                        .iter()
+                        .filter(|routine| {
+                            let schedule = routine.get("schedule").and_then(|s| s.as_str()).unwrap_or("");
+                            let name = routine.get("name").and_then(|n| n.as_str()).unwrap_or(schedule);
+                            !schedule.is_empty()
+                                && !known.contains(&(name.to_string(), schedule.to_string()))
+                        })
+                        .count();
+                }
+            } else if engine {
                 let known = known_jobs(st, &target).await;
                 for routine in routines {
                     let schedule = routine.get("schedule").and_then(|s| s.as_str()).unwrap_or("");
@@ -792,4 +881,139 @@ pub async fn import(
     let mode = query.mode.as_deref().unwrap_or("merge");
     let dry_run = query.dry_run.unwrap_or(0) != 0;
     Ok(Json(import_backup(&st, document, icons, mode, dry_run).await?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::extract::{Query, State};
+    use axum::http::HeaderMap;
+
+    /// The local bearer `test_support::state`'s token accepts — the same one other module tests use.
+    fn headers() -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            axum::http::header::AUTHORIZATION,
+            "Bearer test-local-token".parse().expect("bearer"),
+        );
+        headers
+    }
+
+    /// An export from another product of the same shape is the same document; both kinds land the same way.
+    fn backup(bots: Value) -> Value {
+        json!({"version": IMPORT_VERSION, "kind": "dune-bot-backup", "bots": bots})
+    }
+
+    /// The roster as the apps read it — `GET /v1/bots`, not a directory listing.
+    async fn roster(st: &Arc<AppState>) -> Vec<String> {
+        let answer = crate::bots_index::list_bots(
+            State(Arc::clone(st)),
+            headers(),
+            Query(crate::bots_index::BotsQuery { since: None }),
+        )
+        .await
+        .expect("the roster answers");
+        answer.0["bots"]
+            .as_array()
+            .expect("bots array")
+            .iter()
+            .map(|row| row["bot"].as_str().unwrap_or("").to_string())
+            .collect()
+    }
+
+    /// The fault this test exists for: the import answered "created" for every bot and wrote their
+    /// files, but the roster is `binding::bound_bots` — bots with a binding file — so it listed
+    /// none of them. The assertion is the route's answer, not the files the import wrote.
+    #[tokio::test]
+    async fn an_imported_bot_is_in_the_roster_and_can_start_a_turn() {
+        let dir = crate::test_support::scratch("import-roster");
+        let st = Arc::new(crate::test_support::state(&dir));
+        let document = backup(json!([{
+            "profile": "imported-one",
+            "name": "Imported One",
+            "description": "the first bot off the old host",
+            "soul": "You are Imported One. Be brief.",
+            "memory": {"memory": "remembered", "user": "the owner"},
+            "notes": "a note",
+        }]));
+
+        let preview = import_backup(&st, document.clone(), Default::default(), "merge", true)
+            .await
+            .expect("a preview answers");
+        let created = preview["created"].as_array().expect("created array");
+        assert_eq!(created.len(), 1, "the preview lists the bot it would create: {preview}");
+        assert_eq!(created[0]["profile"], "imported-one");
+        assert_eq!(
+            preview["restart_required"],
+            json!(false),
+            "a bot the roster reads from disk needs no restart: {preview}"
+        );
+        assert!(roster(&st).await.is_empty(), "a preview writes nothing");
+
+        let answer = import_backup(&st, document, Default::default(), "merge", false)
+            .await
+            .expect("the import answers");
+        assert_eq!(answer["created"].as_array().expect("created").len(), 1, "{answer}");
+        assert_eq!(
+            answer["restart_required"],
+            json!(false),
+            "no engine landed a schedule, so nothing needs a restart: {answer}"
+        );
+
+        // The assertion that failed on the direct host.
+        assert_eq!(
+            roster(&st).await,
+            vec!["imported-one".to_string()],
+            "a bot reported created must be a bot `GET /v1/bots` lists"
+        );
+
+        // Listed is not enough: a turn must be able to start, which is what `prepare` makes and
+        // what `bot_admin::create` would have done for a bot made by hand.
+        let bound = binding::load(&st.home, "imported-one").expect("the imported bot is bound");
+        assert!(
+            crate::harness::drivers::find(&bound.binding.harness).is_some(),
+            "the binding names a driver this host knows: {}",
+            bound.binding.harness
+        );
+        assert!(bound.workspace.is_dir(), "the workspace a turn needs exists");
+        bound.prepare().expect("a turn could start");
+        assert_eq!(
+            std::fs::read_to_string(st.home.join("bots/imported-one/SOUL.md")).unwrap_or_default(),
+            "You are Imported One. Be brief.",
+            "the imported soul is the bot's own, not this host's default"
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A bot that already exists keeps its own binding in every mode: the import may add documents,
+    /// but the harness, model and persona the owner chose are not its to replace.
+    #[tokio::test]
+    async fn a_merge_import_leaves_an_existing_bots_binding_alone() {
+        let dir = crate::test_support::scratch("import-merge");
+        let st = Arc::new(crate::test_support::state(&dir));
+        let harness = dir.join("bots/aria/harness");
+        std::fs::create_dir_all(&harness).expect("the existing bot's home");
+        let original = "{\n  \"harness\": \"omp\",\n  \"persona\": \"the words the owner gave this bot\"\n}\n";
+        std::fs::write(harness.join(binding::BINDING_FILE), original).expect("binding");
+
+        let document = backup(json!([{"profile": "aria", "soul": "a soul from the file"}]));
+        let answer = import_backup(&st, document, Default::default(), "merge", false)
+            .await
+            .expect("merge answers");
+        assert!(
+            answer["created"].as_array().expect("created").is_empty(),
+            "a bot that exists is not created again: {answer}"
+        );
+        assert_eq!(answer["updated"][0]["profile"], "aria", "{answer}");
+
+        assert_eq!(
+            std::fs::read_to_string(harness.join(binding::BINDING_FILE)).expect("binding"),
+            original,
+            "a merge import rewrote the binding of a bot that already existed"
+        );
+        assert_eq!(roster(&st).await, vec!["aria".to_string()]);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

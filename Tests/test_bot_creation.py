@@ -94,17 +94,24 @@ class ACreatedBotIsInTheRoster(unittest.TestCase):
 
         create = block(ADMIN, "pub fn create(", "\n}\n")
         self.assertTrue(create, "the create function is gone")
-        self.assertIn("binding::write(home, &name", create)
-        self.assertIn("binding::harness_home(home, &name)", create)
+        # The binding and the home are written by the one step the backup import shares, so an
+        # imported bot is set up exactly as a created one.
+        self.assertIn("write_binding_and_prepare(home, &name, &binding_file)", create)
+        step = block(ADMIN, "pub(crate) fn write_binding_and_prepare(", "\n}\n")
+        self.assertTrue(step, "the shared binding-and-prepare step is gone")
+        self.assertIn("binding::write(home, name, binding_file)", step)
+        self.assertIn("binding::harness_home(home, name)", step)
         # And the file a create writes is the file the roster tests for.
         self.assertIn("harness_home(dune_home, bot_id).join(BINDING_FILE).is_file()", BINDING)
 
     def test_a_create_has_no_model_unless_one_was_named(self):
         # "Leave the model unset so the driver decides" is a property of the written file: the
         # binding omits the key, and the config is only touched when there is a model to write.
+        # The write happens in the step `create` shares with the backup import.
         create = block(ADMIN, "pub fn create(", "\n}\n")
         self.assertIn("model: model.clone()", create)
-        self.assertIn("bound.apply_model()", create)
+        step = block(ADMIN, "pub(crate) fn write_binding_and_prepare(", "\n}\n")
+        self.assertIn("bound.apply_model()", step)
         self.assertIn('skip_serializing_if = "Option::is_none"', BINDING)
 
     def test_the_default_driver_is_probed_on_path_not_guessed(self):

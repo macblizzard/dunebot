@@ -2,6 +2,14 @@
 
 ## 0.1.731
 
+- **Importing a Hermey export now lands bots you can see.** Three faults made one import a no-op:
+  the kind check named one product's document, the root was `<engine home>/profiles` even on a host
+  that keeps its bots in `bots/`, and every bot the import called "created" was written without the
+  `harness/binding.json` the roster reads. So a 17-bot export answered "created" seventeen times and
+  left the bot list unchanged. A backup of either product's shape is now read, the root follows the
+  host's layout, and a created bot is bound and prepared exactly as `POST /v1/bots` would bind one —
+  so it is in `GET /v1/bots` and can start a turn straight away. A bot that already exists keeps its
+  own binding, and a preview no longer promises a restart that creating a bot does not need.
 - **Group chat works on a host with no engine.** A host installed from `dunebot.app/install` runs the
   bots itself, but every room route in `duned` still asked the engine's `groups.*` verbs — so
   creating a room answered `502 engine unreachable: … Connection refused` and the whole feature was

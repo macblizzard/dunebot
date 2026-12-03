@@ -183,3 +183,32 @@ def test_a_backup_from_the_fork_is_accepted_for_import():
     assert "KIND_SUFFIX" in source, "the accepted kinds are hard-coded to one product again"
     assert "accepted_kind" in source, "there is no single place that decides which kinds are read"
     assert "'-bot-backup'" in source, "the refusal no longer says what a backup looks like"
+
+
+def test_an_imported_bot_gets_the_binding_the_roster_reads():
+    """A bot an import creates must be a bot `GET /v1/bots` lists, not files in a directory.
+
+    Reproduced on a direct host: an import answered "created" for every bot and wrote their files,
+    and the roster — bots with `harness/binding.json` — still listed none. The files were right and
+    the owner saw nothing, which no file-level test could see. The step is the one `POST /v1/bots`
+    uses, so an imported bot is bound, has the home a turn needs, and is written the model.
+    """
+    source = (ROOT / "duned" / "src" / "backup.rs").read_text(encoding="utf-8")
+    admin = (ROOT / "duned" / "src" / "bot_admin.rs").read_text(encoding="utf-8")
+    import_body = source[source.index("pub(crate) async fn import_backup("):]
+    lander = source[source.index("fn land_created_bot("):source.index("fn read_text(")]
+    assert "land_created_bot(st, &target)" in import_body, (
+        "an imported bot is written as files only, so it exists on disk and in no roster"
+    )
+    assert "crate::bot_admin::write_binding_and_prepare(" in lander, (
+        "an imported bot gets no binding, home or model, so GET /v1/bots cannot list it"
+    )
+    assert import_body.count("land_created_bot(st, &target)") == 1, (
+        "the import binds a bot it did not create, which would overwrite the owner's own binding"
+    )
+    assert "write_binding_and_prepare(home, &name, &binding_file)" in admin, (
+        "the import no longer takes the same step POST /v1/bots takes"
+    )
+    assert "crate::bots_index::list_bots(" in source, (
+        "no test reads the roster after an import, so this cannot fail again where it failed before"
+    )
