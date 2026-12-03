@@ -2478,31 +2478,147 @@ fn blocks_card(blocks: &str) -> String {
     format!("{{\"kind\":\"blocks\",\"blocks\":[{blocks}]}}")
 }
 
-/// A reply's marker line leaves the prose and becomes a slot the page hydrates.
+/// A reply's marker line leaves the prose and becomes a slot the page hydrates. Only the marker's
+/// own line goes: the lines around it are what the apps keep, so a blank line that spaced the card
+/// out stays exactly where it was (markdown draws no paragraph for it).
 #[test]
-fn a_blocks_marker_becomes_a_slot_and_leaves_the_prose() {
+fn a_marker_becomes_a_slot_and_leaves_the_prose() {
     let reply = "November, at a glance.\n\n::card{id=\"nov-spend\" kind=\"blocks\" file=\"cards/nov-spend.json\"}\n";
-    let scan = scan_blocks(reply);
-    assert_eq!(scan.cards, vec!["nov-spend".to_string()]);
-    assert_eq!(scan.prose, "November, at a glance.");
-    assert!(!scan.prose.contains("::card"), "the marker is not prose");
+    let scan = scan_cards(reply);
+    assert_eq!(
+        scan.cards,
+        vec![CardRef { id: "nov-spend".to_string(), kind: "blocks".to_string() }]
+    );
+    assert_eq!(scan.prose, "November, at a glance.\n\n", "the marker's own line is all that goes");
+    assert!(!scan.prose.contains("::card{"), "the marker is not prose");
 }
 
-/// Everything the marker grammar does not accept stays exactly as it was typed: another kind, a
-/// sentence containing a marker, a fenced example, an id the route would refuse.
+/// Every kind is a card to the marker grammar: the apps' `CardMarker` never looks at `kind` to
+/// decide a line is a marker, and a page that did would print an approval's grammar above its card.
 #[test]
-fn only_a_standalone_blocks_marker_is_taken_out_of_a_reply() {
+fn every_kind_of_marker_leaves_the_prose() {
+    for kind in ["blocks", "approval", "task", "draft-email", "infographic"] {
+        let reply = format!("Here it is.\n\n::card{{id=\"c-smp\" kind=\"{kind}\" file=\"cards/c-smp.json\"}}");
+        let scan = scan_cards(&reply);
+        assert_eq!(
+            scan.cards,
+            vec![CardRef { id: "c-smp".to_string(), kind: kind.to_string() }],
+            "`{kind}` is a card"
+        );
+        assert_eq!(scan.prose, "Here it is.\n", "`{kind}` leaves no grammar behind");
+    }
+}
+
+/// Everything the marker grammar does not accept stays exactly as it was typed: a sentence
+/// containing a marker, a fenced example, an id the route would refuse, nested braces.
+#[test]
+fn only_a_well_formed_marker_is_taken_out_of_a_reply() {
     for reply in [
         "Here: ::card{id=\"a\" kind=\"blocks\" file=\"cards/a.json\"}",
-        "::card{id=\"a\" kind=\"approval\" file=\"cards/a.json\"}",
         "::card{id=\"a b\" kind=\"blocks\" file=\"cards/a.json\"}",
         "```\n::card{id=\"a\" kind=\"blocks\" file=\"cards/a.json\"}\n```",
         "::card{id=\"a\" kind=\"blocks\" file=\"cards/{nested}.json\"}",
+        "::card{id=\"a\" kind=\"\" file=\"cards/a.json\"}",
+        "::card{id=\"a\" kind=\"blocks\"}",
     ] {
-        let scan = scan_blocks(reply);
+        let scan = scan_cards(reply);
         assert!(scan.cards.is_empty(), "{reply} is not a card");
-        assert_eq!(scan.prose, reply.trim_end(), "{reply} is left alone");
+        assert_eq!(scan.prose, reply, "{reply} is left alone");
     }
+}
+
+/// Two markers on consecutive lines are two slots and no gap: the rendered body has no empty
+/// paragraph where the lines stood.
+#[test]
+fn two_markers_on_consecutive_lines_leave_no_blank_paragraph() {
+    let body = message_markup(
+        "aria",
+        "assistant",
+        22,
+        "Two cards:\n\n::card{id=\"one\" kind=\"blocks\" file=\"cards/one.json\"}\n::card{id=\"two\" kind=\"infographic\" file=\"cards/two.json\"}",
+        store::now(),
+        &[],
+        None,
+        "csrf",
+    )
+    .into_string();
+    assert!(body.contains(r#"data-card="one""#), "{body}");
+    assert!(body.contains(r#"data-card="two""#), "{body}");
+    assert!(!body.contains("::card{"), "neither marker is drawn: {body}");
+    assert!(!body.contains("<p></p>"), "the markers leave no blank paragraph: {body}");
+}
+
+/// The bot conversation draws the prose and the card, and the marker never reaches the page.
+#[test]
+fn a_message_draws_its_prose_and_its_card_and_never_the_marker() {
+    let body = message_markup(
+        "aria",
+        "assistant",
+        23,
+        "Here is the cabin approval.\n\n::card{id=\"c-smp-approval\" kind=\"approval\" file=\"cards/c-smp-approval.json\"}",
+        store::now(),
+        &[],
+        None,
+        "csrf",
+    )
+    .into_string();
+    assert!(body.contains("Here is the cabin approval."), "the prose survives: {body}");
+    assert!(body.contains(r#"data-card="c-smp-approval""#), "the marker became a slot: {body}");
+    assert!(body.contains(r#"data-bot="aria""#), "the slot names the bot holding the card: {body}");
+    assert!(!body.contains("::card{"), "the marker is not drawn: {body}");
+}
+
+/// A marker whose card cannot be read is removed too: its slot stands — saying the kind is not
+/// drawn here — and the grammar is gone, never the raw line.
+#[test]
+fn a_marker_whose_card_never_resolves_still_shows_no_marker() {
+    let body = message_markup(
+        "aria",
+        "assistant",
+        24,
+        "Gone.\n\n::card{id=\"no-such-card\" kind=\"blocks\" file=\"cards/no-such-card.json\"}",
+        store::now(),
+        &[],
+        None,
+        "csrf",
+    )
+    .into_string();
+    assert!(body.contains(r#"data-card="no-such-card""#), "the card's own slot stands: {body}");
+    assert!(!body.contains("::card{"), "the marker is not drawn: {body}");
+
+    // A kind the page has no renderer for keeps the card's own sentence where the marker was.
+    let info = message_markup(
+        "aria",
+        "assistant",
+        25,
+        "::card{id=\"c-info\" kind=\"infographic\" file=\"cards/c-info.json\"}",
+        store::now(),
+        &[],
+        None,
+        "csrf",
+    )
+    .into_string();
+    assert!(info.contains("Card not available"), "the card's line stands in: {info}");
+    assert!(!info.contains("::card{"), "the marker is not drawn: {info}");
+}
+
+/// A marker inside a fence is the syntax the reply is teaching, not a card.
+#[test]
+fn a_marker_inside_a_fence_is_drawn_literally() {
+    let body = message_markup(
+        "aria",
+        "assistant",
+        26,
+        "The shape is:\n\n```\n::card{id=\"c-demo\" kind=\"blocks\" file=\"cards/c-demo.json\"}\n```",
+        store::now(),
+        &[],
+        None,
+        "csrf",
+    )
+    .into_string();
+    assert!(body.contains("::card{id="), "the example stays literal: {body}");
+    assert!(!body.contains("data-card="), "a fenced marker is not a card: {body}");
+    assert!(body.contains("<pre"), "it is drawn as code: {body}");
 }
 
 /// The page the owner already has: a signed-in browser, a bot with a binding, a card file.
@@ -2596,6 +2712,41 @@ async fn the_conversation_page_carries_the_renderer_and_a_slot() {
     assert!(page.contains("data-card=\"nov-spend\""), "the marker became a slot");
     assert!(!page.contains("::card{"), "the marker is not left in the bubble");
     assert!(page.contains("November, at a glance."), "the prose around it survives");
+}
+
+/// A room draws a member's card exactly as the conversation does: the marker leaves the words, the
+/// slot names the bot whose home holds the card, and the markup carries no `::card{`. The room page
+/// draws each line with this one function, so testing it is testing the page's transcript.
+#[test]
+fn a_room_draws_a_card_the_same_way_the_conversation_does() {
+    let event = json!({
+        "kind": "message.member",
+        "text": "November, at a glance.\n\n::card{id=\"nov-spend\" kind=\"blocks\" file=\"cards/nov-spend.json\"}",
+        "at": store::now(),
+        "actor": { "kind": "bot", "id": "aria", "profile": "aria", "label": "aria" },
+    });
+    let room = super::rooms::render_event(&event).into_string();
+    assert!(room.contains("November, at a glance."), "the room draws the prose: {room}");
+    assert!(room.contains(r#"data-card="nov-spend""#), "the room draws the slot: {room}");
+    assert!(room.contains(r#"data-bot="aria""#), "the slot names the bot holding the card: {room}");
+    assert!(!room.contains("::card{"), "the room draws no marker: {room}");
+    assert!(!room.contains("<p></p>"), "the marker leaves no blank paragraph: {room}");
+
+    // The same event, as the conversation draws it: the two surfaces agree line for line on the
+    // card's slot.
+    let body = message_markup(
+        "aria",
+        "assistant",
+        27,
+        event["text"].as_str().unwrap_or_default(),
+        store::now(),
+        &[],
+        None,
+        "csrf",
+    )
+    .into_string();
+    assert!(body.contains(r#"data-card="nov-spend""#), "{body}");
+    assert!(!body.contains("::card{"), "{body}");
 }
 // The palettes: the page wears the app's eight, and Settings is where the choice is made
 // ---------------------------------------------------------------------------------------------

@@ -1,9 +1,11 @@
 /* Block cards, drawn in the page.
  *
- * A bot's answer can carry a `::card{…kind="blocks"…}` line; the server strips it and leaves an
- * empty `<div class="blocks" data-card="c-9b">` where it stood. This file fetches that card from
- * `/app/bots/<bot>/cards/<id>` (the same validated JSON `GET /v1/cards/{id}` serves an app) and
- * draws it with CSS and SVG.
+ * A bot's answer can carry a `::card{…}` line; the server strips it — every kind, exactly as the
+ * apps' `CardMarker` does — and leaves an empty
+ * `<div class="blocks" data-card="c-9b" data-kind="blocks" data-bot="aria">` where it stood. This
+ * file fetches that card from `/app/bots/<bot>/cards/<id>` (the same validated JSON
+ * `GET /v1/cards/{id}` serves an app) and draws it. A marker of a kind this file has no renderer for
+ * keeps the server's own "Card not available" line, so the grammar never reaches the reader either.
  *
  * Three rules hold everywhere below:
  *
@@ -1872,14 +1874,20 @@
 
   function hydrate() {
     var thread = document.getElementById("thread");
-    if (!thread) return;
-    var bot = thread.getAttribute("data-bot");
-    if (!bot) return;
+    // A bot conversation names its bot on the thread; a room has no single bot, so each slot carries
+    // the speaker whose home holds its card (`data-bot`), and the thread is only the fallback.
+    var fallback = thread ? thread.getAttribute("data-bot") : null;
     var slots = document.querySelectorAll("[data-card]");
     for (var i = 0; i < slots.length; i++) {
       (function (slot) {
+        // Only a block card has a renderer here. Another kind keeps the server's "Card not
+        // available" line: fetching a card this file cannot draw would only replace one wrong
+        // sentence with another.
+        var kind = slot.getAttribute("data-kind");
+        if (kind && kind !== "blocks") return;
         var id = slot.getAttribute("data-card");
-        if (!id) return;
+        var bot = slot.getAttribute("data-bot") || fallback;
+        if (!id || !bot) return;
         var url = "/app/bots/" + encodeURIComponent(bot) + "/cards/" + encodeURIComponent(id);
         fetch(url, { credentials: "same-origin", headers: { Accept: "application/json" } })
           .then(function (response) {

@@ -60,7 +60,7 @@ CSS = read(APP_CSS)
 #: comments are the boundaries) and then stripped of their own comments.
 COMPOSER = code(RAW[RAW.index("fn composer_markup("):RAW.index("/// One message, as the Mac draws it.")])
 #: …and the message row is `message_markup` plus its clamp.
-MESSAGE = code(RAW[RAW.index("fn message_markup("):RAW.index("/// What a reply's block markers reduce to")])
+MESSAGE = code(RAW[RAW.index("fn message_markup("):RAW.index("/// What a reply's card markers reduce to")])
 
 
 def block(css: str, selector: str) -> str:
