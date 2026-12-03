@@ -16,6 +16,20 @@ import SwiftUI
 ///   attribute string, no interpolation into a format key. A bot that writes `<b>x</b>` has written
 ///   those five characters, and that is what the owner sees.
 public struct BlocksCard: View {
+    /// The widest a block card is ever drawn, in points.
+    ///
+    /// A card is a column of reading, not a panel that fills the window. The transcript around it is
+    /// already capped at `Tokens.conversationMeasure` (960 pt), which is right for prose and too wide
+    /// for a chart, a table or three numbers: past ~720 pt the lines get longer than an eye likes and
+    /// a bigger window only adds empty space at the ends of them. So the card stops growing here and
+    /// takes the width it is given when the window is narrower — the message on a phone is still
+    /// edge to edge, because the screen is already narrower than this.
+    ///
+    /// The card is **not** centred in the extra width: it keeps the message's own left edge, so it
+    /// stays visibly part of the bot's answer rather than floating in the middle of the column.
+    /// Height is never fixed — it is whatever the content needs.
+    public static let maximumWidth: CGFloat = 720
+
     private let card: Card
     private let theme: CardTheme
     private let onSend: ((String) -> Void)?
@@ -51,7 +65,10 @@ public struct BlocksCard: View {
             }
         }
         .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        // The content column: capped, and still the message's left edge. A narrow window proposes
+        // less than this and the card simply takes it (`maxWidth`, never a fixed `width`), so the
+        // phone keeps its full-bleed card instead of acquiring a margin.
+        .frame(maxWidth: Self.maximumWidth, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: theme.radiusCard, style: .continuous)
                 .fill(theme.surface)

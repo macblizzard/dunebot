@@ -343,7 +343,7 @@ struct BlocksImageView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             if let url = image.url {
-                BlocksPicture(url: url, theme: theme, height: height)
+                BlocksPicture(url: url, theme: theme, height: height, showsWholePicture: true)
             }
 
             if let caption = image.caption {
@@ -362,6 +362,12 @@ struct BlocksPicture: View {
     let url: URL
     let theme: CardTheme
     var height: CGFloat = 160
+    /// `true` when the picture *is* the content — a photo block, a gallery strip — and the reader
+    /// should see the whole frame at its own aspect ratio, letterboxed inside the slot.
+    ///
+    /// `false` for a thumbnail (a list row's 44×30, a tile's 74 pt), where the slot is the shape and
+    /// a crop reads better than two bands of empty card.
+    var showsWholePicture: Bool = false
 
     @State private var picture: CardImage?
     @State private var failed = false
@@ -373,9 +379,17 @@ struct BlocksPicture: View {
     var body: some View {
         Group {
             if let picture {
-                picture.image
-                    .resizable()
-                    .scaledToFill()
+                // Its own aspect ratio either way — `fill` crops, it never stretches — and the card's
+                // column is the bound, so a picture cannot pull the card wider than the column.
+                if showsWholePicture {
+                    picture.image
+                        .resizable()
+                        .scaledToFit()
+                } else {
+                    picture.image
+                        .resizable()
+                        .scaledToFill()
+                }
             } else {
                 ZStack {
                     theme.canvas

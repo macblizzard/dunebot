@@ -80,29 +80,45 @@ struct BlocksTableView: View {
                     .foregroundStyle(theme.mutedInk)
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
-                VStack(spacing: 0) {
-                    header
-
-                    ForEach(Array(table.rows.enumerated()), id: \.offset) { index, row in
-                        HStack(spacing: 6) {
-                            ForEach(0..<columnCount, id: \.self) { column in
-                                cell(column < row.count ? row[column] : "",
-                                     column: column,
-                                     row: index)
-                            }
+                // A table is the one block that can genuinely be wider than the card: eight columns
+                // of a sentence each do not fit 720 pt, and squeezing them into eight slivers is not
+                // a table any more. So it scrolls sideways *inside* the card, and never wider than
+                // the card on its own — the card keeps the column's width and the overflow stays in
+                // this one block instead of stretching the whole message.
+                ScrollView(.horizontal, showsIndicators: false) {
+                    grid
+                        .containerRelativeFrame(.horizontal) { length, _ in
+                            Swift.max(length, CGFloat(columnCount) * 104)
                         }
-                        .padding(.vertical, 5)
-                        .padding(.horizontal, 6)
-                        .background(rowFill(index))
-                    }
                 }
-                .overlay(
-                    RoundedRectangle(cornerRadius: theme.radiusControl, style: .continuous)
-                        .strokeBorder(theme.border, lineWidth: 1)
-                )
-                .clipShape(RoundedRectangle(cornerRadius: theme.radiusControl, style: .continuous))
             }
         }
+    }
+
+    /// The header and the rows as one grid, at whatever width the enclosing scroll view settles on:
+    /// the card's width when the columns fit, and their own minimums when they do not.
+    private var grid: some View {
+        VStack(spacing: 0) {
+            header
+
+            ForEach(Array(table.rows.enumerated()), id: \.offset) { index, row in
+                HStack(spacing: 6) {
+                    ForEach(0..<columnCount, id: \.self) { column in
+                        cell(column < row.count ? row[column] : "",
+                             column: column,
+                             row: index)
+                    }
+                }
+                .padding(.vertical, 5)
+                .padding(.horizontal, 6)
+                .background(rowFill(index))
+            }
+        }
+        .overlay(
+            RoundedRectangle(cornerRadius: theme.radiusControl, style: .continuous)
+                .strokeBorder(theme.border, lineWidth: 1)
+        )
+        .clipShape(RoundedRectangle(cornerRadius: theme.radiusControl, style: .continuous))
     }
 
     private var header: some View {

@@ -189,6 +189,14 @@ next surface can follow them rather than invent a fourth reading.
   A pie of six series is not a pie. The legend names every series either way.
 - **`chart.x` labels are optional and a `null` point is a gap.** A missing point breaks the line rather
   than dropping it to zero — a zero the tool never reported is an invented number.
+- **A card is a content column, not a panel that fills the window.** The transcript around it is
+  960 pt wide because that is right for prose; a chart, a table or three numbers at 960 pt reads as
+  stretched. So the card is capped at **720 pt** on the Mac and the iPhone and **46 rem** on the page,
+  and it is *left*-aligned on the message's own edge — centred would detach it from the bot's text.
+  A narrower window still gets the whole width, so a phone card stays edge to edge. Height is never
+  fixed: a card is as tall as its blocks. Inside that column a table scrolls sideways rather than
+  widening the card, a picture keeps its own aspect and is never blown up past its natural size, and
+  the small atoms (kpi cells, badges, buttons) wrap rather than stretch one item across the column.
 
 ## What each surface must do
 

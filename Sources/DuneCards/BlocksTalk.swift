@@ -260,7 +260,7 @@ struct BlocksImagesView: View {
                     HStack(alignment: .top, spacing: 8) {
                         ForEach(Array(images.images.enumerated()), id: \.offset) { _, item in
                             VStack(alignment: .leading, spacing: 4) {
-                                BlocksPicture(url: item.url, theme: theme, height: 118)
+                                BlocksPicture(url: item.url, theme: theme, height: 118, showsWholePicture: true)
                                     .frame(width: 168)
 
                                 if let caption = item.caption {
