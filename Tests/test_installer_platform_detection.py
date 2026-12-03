@@ -54,3 +54,11 @@ def test_the_sidecar_gets_the_same_treatment():
     assert 'tag_for_host "$DESKTOP_IMAGE" "$DESKTOP_TAG"' in text, (
         "the sidecar would still be pulled as a single-arch image on an arm64 host"
     )
+
+
+def test_a_sidecar_without_the_hosts_architecture_is_skipped_out_loud():
+    """Starting a foreign binary fails later with "exec format error"; saying so now is the honest move."""
+    text = _text()
+    assert "carries_platform" in text, "the installer never checks whether the sidecar has this arch"
+    assert "no $PLATFORM build yet" in text, "the skip would be silent"
+    assert "installs the host without it" in text, "the owner is not told what they still get"

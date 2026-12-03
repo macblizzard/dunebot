@@ -149,6 +149,18 @@ tag_for_host() {
     printf '%s\n' "$tag"
 }
 
+# Whether a tag really carries a build for this architecture. Answers a plain question with a plain
+# answer: an unreachable registry is "not known", which is treated as yes so a pull can have its say.
+carries_platform() {
+    repo=$1
+    tag=$2
+    plat=$3
+    listing=$(docker manifest inspect "$repo:$tag" 2>/dev/null) || return 0
+    printf '%s' "$listing" | grep -q "\"architecture\": *\"$plat\"" && return 0
+    printf '%s' "$listing" | grep -q "\"architecture\"" || return 0
+    return 1
+}
+
 PLATFORM=$(host_platform)
 TAG=$(tag_for_host "$IMAGE" "$TAG")
 
@@ -175,11 +187,21 @@ if [ "$AGENT_DESKTOP" = "1" ]; then
     if docker image inspect "$DESKTOP_IMAGE:$DESKTOP_TAG" >/dev/null 2>&1; then
         say "Using the sidecar image already on this host: $DESKTOP_IMAGE:$DESKTOP_TAG"
     else
-        say "Pulling $DESKTOP_IMAGE:$DESKTOP_TAG (the accessibility sidecar)"
         DESKTOP_TAG=$(tag_for_host "$DESKTOP_IMAGE" "$DESKTOP_TAG")
-        docker pull "$DESKTOP_IMAGE:$DESKTOP_TAG" >/dev/null \
-            || die "could not pull $DESKTOP_IMAGE:$DESKTOP_TAG"
+        # The sidecar is built for one architecture today. Starting a foreign binary would fail a few
+        # seconds later with a message about exec format; say what is actually happening instead, and
+        # install the rest of the host anyway — the bot computer works without the sidecar.
+        if ! carries_platform "$DESKTOP_IMAGE" "$DESKTOP_TAG" "$PLATFORM"; then
+            say "The accessibility sidecar has no $PLATFORM build yet, so this run installs the host without it. The bot computer still works; only native-app accessibility is missing."
+            AGENT_DESKTOP=0
+        else
+            say "Pulling $DESKTOP_IMAGE:$DESKTOP_TAG (the accessibility sidecar)"
+            docker pull "$DESKTOP_IMAGE:$DESKTOP_TAG" >/dev/null \
+                || die "could not pull $DESKTOP_IMAGE:$DESKTOP_TAG"
+        fi
     fi
+fi
+if [ "$AGENT_DESKTOP" = "1" ]; then
     docker network inspect "$NETWORK" >/dev/null 2>&1 || docker network create "$NETWORK" >/dev/null
 
     TOKEN=${DUNE_DESKTOP_TOKEN:-}
