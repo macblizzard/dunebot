@@ -2324,16 +2324,21 @@ mod providers_page {
         assert!(!block.contains("data-harness-update"), "nothing to compare, nothing to press: {block}");
     }
 
-    /// A driver the image bakes has no npm package: no button, and the host's own sentence says
-    /// where it comes from (naming the image when the host knows the tag) and what an update does.
+    /// A driver the host genuinely cannot update has no button, and the host's own sentence says
+    /// why (naming the architecture it has no binary for) so the page invents nothing.
     #[test]
     fn a_driver_that_cannot_be_updated_says_so_in_the_hosts_words() {
         let row = board_row("opencode", Some("2.4.3"), Some("2.4.4"), Some(true), false);
         let block = super::super::harness_update::versions(Some(&row), "opencode", "csrf").into_string();
-        assert!(block.contains("comes with this image (`dunebot:full-test`)"), "{block}");
-        assert!(block.contains("a harness update only installs npm packages"), "{block}");
-        assert!(block.contains("a newer image is how it moves forward"), "{block}");
-        assert!(!block.contains("not installed from npm"), "{block}");
+        assert!(
+            block.contains(&format!(
+                "publishes no release binary for this host's {} architecture",
+                std::env::consts::ARCH
+            )),
+            "{block}"
+        );
+        assert!(block.contains("is how it moves forward"), "{block}");
+        assert!(block.contains("`dunebot:full-test`"), "the image is named: {block}");
         assert!(!block.contains("data-harness-update"), "no verb the host would refuse: {block}");
     }
 

@@ -180,6 +180,60 @@ pub enum KeySink {
     CredentialsYaml,
 }
 
+/// How this host moves a driver forward. It is a field of the table on purpose: the version board and
+/// the update route both read it, and neither knows a driver's id. A `match` on `"opencode"` in a
+/// route body would compile today and be wrong the day a fifth driver arrives with no update path.
+#[derive(Clone, Copy, Debug)]
+pub enum UpdateSource {
+    /// Installed with npm into the volume's prefix (`npm install -g --prefix /data/harness`).
+    Npm(&'static [&'static str]),
+    /// A vendor release binary: downloaded from the vendor's release, checksum-verified, and written
+    /// into `/data/harness/bin`. This is how a musl-baked harness stays current without a compiler.
+    Release(ReleaseSpec),
+}
+
+/// Where one driver's release binaries come from, which asset each architecture gets, and how the
+/// vendor publishes the digest that must match before anything is installed.
+///
+/// Data, not code: adding a driver whose vendor publishes a tarball on GitHub is one table entry.
+#[derive(Clone, Copy, Debug)]
+pub struct ReleaseSpec {
+    /// The vendor's GitHub owner and repository (`anomalyco/opencode`). The release feed is
+    /// `https://api.github.com/repos/{owner}/{repo}/releases`; the assets hang off
+    /// `https://github.com/{owner}/{repo}/releases/download/{tag}/{asset}`.
+    pub owner: &'static str,
+    pub repo: &'static str,
+    /// The vendor's asset name for each `std::env::consts::ARCH` this host can install. A missing
+    /// row is the "no release binary for this platform" refusal — never a fall back to another
+    /// architecture's binary, which would install and then fail to execute.
+    pub assets: &'static [(&'static str, &'static str)],
+    /// Whether the asset is the executable itself or an archive that holds it.
+    pub artifact: Artifact,
+    /// How the vendor publishes the digest. There is no `None`: a vendor with no published checksum
+    /// has no update path here, because installing unverified bytes is the one thing this route
+    /// must never do.
+    pub checksum: Checksum,
+}
+
+/// The shape of the bytes an asset holds.
+#[derive(Clone, Copy, Debug)]
+pub enum Artifact {
+    /// The asset *is* the executable (`omp-linux-musl-x64`).
+    Binary,
+    /// A gzipped tar holding the executable under `member` (`opencode-linux-x64-musl.tar.gz`).
+    TarGz { member: &'static str },
+}
+
+/// Where the digest an install is checked against comes from.
+#[derive(Clone, Copy, Debug)]
+pub enum Checksum {
+    /// GitHub's per-asset `digest` field (`sha256:<hex>`) in the release JSON — published beside the
+    /// asset, signed by nothing, but the vendor's own answer and fetched over HTTPS.
+    AssetDigest,
+    /// A checksum file published beside the assets (`SHA256SUMS.txt`), read by asset name.
+    Sums(&'static str),
+}
+
 /// One harness. All fields are `'static` so the table is a `const` and lookup is a scan of a slice.
 #[derive(Clone, Copy, Debug)]
 pub struct Driver {
@@ -242,6 +296,10 @@ pub struct Driver {
     /// credential file is keyed by variable name rather than by provider id
     /// ([`KeySink::CredentialsYaml`]). Empty for every other sink.
     pub credential_vars: &'static [(&'static str, &'static str)],
+    /// How a Settings update installs this driver: npm packages into the volume, or the vendor's
+    /// checksum-verified release binary into `/data/harness/bin`. Read by the board and the route;
+    /// neither branch names a driver id.
+    pub update_source: UpdateSource,
 }
 
 /// The whole table. Order is the order `duned harness probe` lists candidates in, and the order the
@@ -349,6 +407,20 @@ pub const OPENCODE: Driver = Driver {
     store: None,
     key_sink: KeySink::AuthJson,
     credential_vars: &[],
+    // The image bakes the musl release binary; Settings installs the vendor's newest release into
+    // the volume, so a security fix does not wait for a new image. The npm package upstream ships is
+    // glibc-linked and cannot run on this base.
+    update_source: UpdateSource::Release(ReleaseSpec {
+        owner: "anomalyco",
+        repo: "opencode",
+        assets: &[
+            ("x86_64", "opencode-linux-x64-musl.tar.gz"),
+            ("aarch64", "opencode-linux-arm64-musl.tar.gz"),
+        ],
+        artifact: Artifact::TarGz { member: "opencode" },
+        // The release's own per-asset digest; opencode publishes no sums file beside the binaries.
+        checksum: Checksum::AssetDigest,
+    }),
     notes: "ACP v1 core (prompt/update/cancel/mcpServers). loadSession, image and audio blocks have \
             not been observed; the persona is prepended to the prompt because sessionCapabilities\
             .systemPrompt postdates this CLI.",
@@ -470,6 +542,18 @@ pub const OMP: Driver = Driver {
     }),
     key_sink: KeySink::CliImport,
     credential_vars: &[],
+    // The same route as opencode, from a different vendor: a self-contained musl binary, published
+    // with a sums file beside it. The npm package is unusable on musl (its native addon is glibc).
+    update_source: UpdateSource::Release(ReleaseSpec {
+        owner: "can1357",
+        repo: "oh-my-pi",
+        assets: &[
+            ("x86_64", "omp-linux-musl-x64"),
+            ("aarch64", "omp-linux-musl-arm64"),
+        ],
+        artifact: Artifact::Binary,
+        checksum: Checksum::Sums("SHA256SUMS.txt"),
+    }),
     notes: "ACP v1 core plus what `initialize` advertises (images, embedded context, loadSession, \
             steering); no systemPrompt capability, so the persona is prepended to the prompt. \
             Provider logins live in the agent directory's own `agent.db` — written through \
@@ -532,6 +616,9 @@ pub const CODEX: Driver = Driver {
     store: None,
     key_sink: KeySink::CodexAuth,
     credential_vars: &[],
+    // The adapter and the CLI are one pinned pair; npm is how upstream ships both, and the registry
+    // serves an integrity hash for each tarball, so npm itself verifies the install.
+    update_source: UpdateSource::Npm(&["@openai/codex", "@agentclientprotocol/codex-acp"]),
     notes: "ACP through the `codex-acp` adapter (Codex App Server behind it). Text prompts, streaming \
             updates, cancel, permission requests and mcpServers; image blocks are forwarded by the \
             adapter but unused here, and no systemPrompt capability is assumed.",
@@ -611,6 +698,7 @@ pub const DSH: Driver = Driver {
     store: None,
     key_sink: KeySink::CredentialsYaml,
     credential_vars: &[("deepseek", "DEEPSEEK_API_KEY")],
+    update_source: UpdateSource::Npm(&["@deepseek-ai/dsh"]),
     notes: "ACP v1 core plus loadSession and mcpServers, which the shipped `acp` profile's contract \
             names; baseline-only prompts (no images, audio or embedded context), one in-flight \
             prompt per session, no systemPrompt capability, so the persona is prepended. The login \
@@ -1581,6 +1669,7 @@ mod tests {
             store: None,
             key_sink: KeySink::AuthJson,
             credential_vars: &[],
+            update_source: UpdateSource::Npm(&["aider-chat"]),
             notes: "hypothetical entry, used to prove the table is data",
         };
         validate(&AIDER).expect("a well-formed entry needs no other change");

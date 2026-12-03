@@ -170,19 +170,28 @@ class TheBoardComparesTheNumberNotTheToolName(unittest.TestCase):
         ):
             self.assertIn(case, UPDATE)
 
-    def test_an_image_baked_driver_names_the_image_and_never_claims_npm(self) -> None:
+    def test_a_driver_this_host_cannot_update_says_why_in_one_sentence(self) -> None:
         self.assertIn("pub fn image_tag() -> Option<String>", UPDATE)
-        self.assertIn("pub fn not_updatable_with_tag(driver: &Driver, tag: Option<&str>) -> String", UPDATE)
-        self.assertIn("comes with this image{image} rather than from npm", UPDATE)
-        self.assertIn("only installs npm", UPDATE)
-        self.assertIn("packages, so a newer image is how it moves forward", UPDATE)
+        self.assertIn(
+            "pub fn not_updatable_for(driver: &Driver, tag: Option<&str>, arch: &str) -> String",
+            UPDATE,
+        )
+        self.assertIn(
+            "pub fn not_updatable_with_tag(driver: &Driver, tag: Option<&str>) -> String", UPDATE
+        )
+        # The sentence names the architecture it has no binary for, and the image when it knows the
+        # tag. There is no longer a sentence claiming an update only installs npm packages, because
+        # a release driver *is* updatable now.
+        self.assertIn("publishes no release binary for this host's {arch} architecture", UPDATE)
+        self.assertIn("a newer image{image} is how it moves forward", UPDATE)
+        self.assertNotIn("only installs npm", UPDATE)
         # The image tag is only claimed when the host was told it.
-        self.assertIn("pub fn image_tag()", UPDATE)
         self.assertIn('std::env::var("DUNEBOT_IMAGE_TAG")', UPDATE)
         self.assertIn("not_updatable_with_tag(driver, image_tag().as_deref())", UPDATE)
-        # The unit cases: named when known, unnamed otherwise, and an npm driver keeps its words.
-        self.assertIn('not_updatable_with_tag(opencode, Some("dunebot:full-0.11.3"))', UPDATE)
-        self.assertIn('not_updatable_with_tag(opencode, None)', UPDATE)
+        # The unit cases: named when known, unnamed otherwise, and the architecture is a parameter
+        # so the refusal can be proved without pretending to be another machine.
+        self.assertIn('not_updatable_for(opencode, Some("dunebot:full-0.11.3"), "riscv64")', UPDATE)
+        self.assertIn('not_updatable_for(opencode, None, "riscv64")', UPDATE)
         # The board carries the sentence, so the page and both apps print one copy of it.
         self.assertIn("pub note: Option<String>", UPDATE)
         self.assertIn("if !updatable && relation.update_available()", UPDATE)
@@ -204,6 +213,83 @@ class TheBoardComparesTheNumberNotTheToolName(unittest.TestCase):
         self.assertIn("@if row.updatable {", block)
         self.assertIn("@else if let Some(note) = &row.note", block)
         self.assertNotIn("@if row.updatable {", block.split("@if row.update_available == Some(true) {", 1)[0])
+
+
+class EveryDriverUpdatesFromTheTable(unittest.TestCase):
+    """All four harnesses move forward from Settings, and no route knows a driver id.
+
+    The owner's rule is that a security fix in one harness must not need a new image, including for
+    the two the image bakes. Which path a driver takes — npm packages or a vendor release binary —
+    is a field of its table entry (`Driver::update_source`), so the board and the route read the same
+    data and a fifth driver is one entry, not a new branch.
+    """
+
+    ENTRIES = ("OPENCODE", "OMP", "CODEX", "DSH")
+
+    def entry(self, name: str) -> str:
+        marker = f"pub const {name}: Driver = Driver {{"
+        self.assertIn(marker, DRIVERS)
+        return DRIVERS.split(marker, 1)[1].split("\npub const ", 1)[0]
+
+    def test_every_shipped_driver_has_an_update_source(self) -> None:
+        for name in self.ENTRIES:
+            entry = self.entry(name)
+            self.assertRegex(
+                entry,
+                r"update_source: UpdateSource::(Npm|Release)\(",
+                f"{name} has no update source, so `updatable` would be false",
+            )
+        # The two the image bakes are release downloads; the other two are npm packages.
+        for name in ("OPENCODE", "OMP"):
+            self.assertIn("UpdateSource::Release(ReleaseSpec {", self.entry(name))
+        for name in ("CODEX", "DSH"):
+            self.assertIn("UpdateSource::Npm(", self.entry(name))
+
+    def test_the_release_sources_name_the_assets_the_image_pins(self) -> None:
+        opencode = self.entry("OPENCODE")
+        self.assertIn('owner: "anomalyco"', opencode)
+        self.assertIn('repo: "opencode"', opencode)
+        for asset in ("opencode-linux-x64-musl.tar.gz", "opencode-linux-arm64-musl.tar.gz"):
+            self.assertIn(asset, opencode)
+            self.assertIn(asset, DOCKERFILE, "the table and the Dockerfile disagree on the asset")
+        self.assertIn("Artifact::TarGz { member: \"opencode\" }", opencode)
+        self.assertIn("Checksum::AssetDigest", opencode)
+
+        omp = self.entry("OMP")
+        self.assertIn('owner: "can1357"', omp)
+        self.assertIn('repo: "oh-my-pi"', omp)
+        for asset in ("omp-linux-musl-x64", "omp-linux-musl-arm64"):
+            self.assertIn(asset, omp)
+            self.assertIn(asset, DOCKERFILE, "the table and the Dockerfile disagree on the asset")
+        self.assertIn("Artifact::Binary", omp)
+        self.assertIn('Checksum::Sums("SHA256SUMS.txt")', omp)
+
+    def test_updatable_is_the_tables_answer_and_not_a_list_of_ids(self) -> None:
+        # The old shape was a `PACKAGES` slice keyed by driver id, which is the special case this
+        # removes: opencode and omp were absent from it and therefore unupdatable by construction.
+        self.assertNotIn("pub const PACKAGES", UPDATE)
+        self.assertNotIn("pub fn packages(", UPDATE)
+        self.assertIn("pub fn can_update(driver: &Driver, arch: &str) -> bool", UPDATE)
+        self.assertIn("pub fn npm_packages(driver: &Driver)", UPDATE)
+        self.assertIn("pub fn release_spec(driver: &Driver)", UPDATE)
+        # The board and the POST both take the answer from the entry.
+        self.assertIn("let updatable = can_update(driver, std::env::consts::ARCH);", UPDATE)
+        self.assertIn("if !can_update(driver, std::env::consts::ARCH)", UPDATE)
+
+    def test_no_route_body_special_cases_a_driver_id(self) -> None:
+        # Everything above the test module is shipped code. A quoted id there would be a branch
+        # that keeps working for four drivers and silently stops for the fifth.
+        shipped = UPDATE.split("#[cfg(test)]", 1)[0]
+        for driver in ("opencode", "omp", "codex", "dsh"):
+            self.assertNotIn(f'"{driver}"', shipped, f"the update route names {driver} directly")
+
+    def test_the_image_describes_its_pins_as_the_starting_version(self) -> None:
+        self.assertIn("the version a fresh container starts with", DOCKERFILE)
+        # And the volume's bin really is first: an update that PATH does not read is not an update.
+        path_env = re.search(r'PATH="([^"]+)"', DOCKERFILE)
+        if path_env is None:
+            self.fail("the image sets no PATH")
+        self.assertEqual(path_env.group(1).split(":")[0], "/data/harness/bin")
 
 
 if __name__ == "__main__":
