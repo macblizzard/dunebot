@@ -375,7 +375,7 @@ struct ConversationScreen: View {
     private var screenWithSheets: some View {
         baseScreen
         .sheet(isPresented: $showWorkspace) {
-            WorkspaceSheet(bot: bot, client: app.workspace)
+            WorkspaceSheet(bot: bot, client: app.workspace, model: app.model)
             .duneSheetChrome()
         }
         .sheet(isPresented: $showModel) {

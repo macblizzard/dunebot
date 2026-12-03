@@ -1,5 +1,6 @@
 import SwiftUI
 import PDFKit
+import DuneAppKit
 import DuneKit
 import DuneUI
 
@@ -11,6 +12,9 @@ import DuneUI
 struct WorkspaceSheet: View {
     let bot: Bot
     let client: WorkspaceClient
+    /// The host's shared-file store, read for this bot. Library is the one place its shared files
+    /// appear; Settings no longer carries a second list.
+    @ObservedObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
 
     @State private var listing: WorkspaceListing?
@@ -88,6 +92,17 @@ struct WorkspaceSheet: View {
                 Section("You sent") {
                     ForEach(sent) { file in row(file) }
                 }
+            }
+            // The host's shared store, beside the home listing: one Library per bot, and one
+            // place its shared files are drawn. `GET /v1/files?bot=` is the only source.
+            Section("Files \(bot.displayName) shared with you") {
+                FilesPane(files: model.hostFiles,
+                          readFailed: model.hostFilesReadFailed,
+                          isBusy: model.rosterBusy,
+                          bot: bot.id,
+                          showsHeading: false,
+                          reload: { await model.loadHostFiles(bot: bot.id) },
+                          remove: { await model.deleteHostFile($0) })
             }
             if listing?.truncated == true {
                 Section {

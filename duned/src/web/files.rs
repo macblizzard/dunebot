@@ -1,43 +1,36 @@
-//! `/app/files` — the host's own file store in the browser.
+//! The host's file store, in the browser: the delete confirm, and the old list's redirect.
 //!
-//! The same rows `GET /v1/files` serves the apps: every file a bot saved, newest first, with its
-//! size, when it arrived, the signed link the host minted for **this** request's origin, and the
-//! two verbs that matter — copy the link, open it. Delete is a page of its own, because a link
-//! already handed over stops working when the file goes and a one-click row is too easy to press.
+//! Shared files used to have a page of their own at `/app/files`. The owner's ask was that the
+//! files a bot shares appear in that bot's Library — the pane every app already has — so the list
+//! moved there (`web/library.rs`). `/app/files` now redirects to the bot list rather than showing a
+//! second copy of the same rows, and only the delete question and answer stay here.
 //!
-//! Nothing here invents an address. A link is built with `files::signed_path` and the request's own
-//! `Host`, so a page opened on the tailnet hands a tailnet link and one opened on `localhost` stays
-//! local. If the key cannot be read the link is missing and the row says so rather than drawing a
-//! button to nowhere.
+//! Nothing here invents an address. The listing's links are built by `rows` with
+//! `files::signed_path` and the request's own `Host`, so a page opened on the tailnet hands a
+//! tailnet link and one opened on `localhost` stays local. A delete lands back on the bot's
+//! Library, where the row the owner pressed actually was.
 
 use super::{gate, Gate, Section, Session, Web};
 use axum::extract::{Query, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::HeaderMap;
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::Form;
-use maud::{html, Markup};
+use maud::html;
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-#[derive(Deserialize)]
-pub(super) struct FilesQuery {
-    #[serde(default)]
-    notice: Option<String>,
-    #[serde(default)]
-    error: Option<String>,
+/// One row as the Library draws it: the stored row, and the signed link when the host could mint
+/// one.
+pub(super) struct Row {
+    pub(super) bot: String,
+    pub(super) name: String,
+    pub(super) size: i64,
+    pub(super) created: String,
+    pub(super) url: Option<String>,
 }
 
-/// One row as the page draws it: the stored row, and the signed link when the host could mint one.
-struct Row {
-    bot: String,
-    name: String,
-    size: i64,
-    created: String,
-    url: Option<String>,
-}
-
-fn human_size(bytes: i64) -> String {
+pub(super) fn human_size(bytes: i64) -> String {
     let mut value = bytes.max(0) as f64;
     let units = ["B", "KB", "MB", "GB", "TB"];
     let mut unit = 0;
@@ -54,13 +47,13 @@ fn human_size(bytes: i64) -> String {
     }
 }
 
-/// The host's rows, filtered to files whose bytes are still there, with a fresh link each.
-fn rows(web: &Web, headers: &HeaderMap) -> Result<Vec<Row>, String> {
+/// The host's rows, filtered to one bot's files when `bot` is given, with a fresh link each.
+pub(super) fn rows(web: &Web, headers: &HeaderMap, bot: Option<&str>) -> Result<Vec<Row>, String> {
     let origin = crate::files::request_origin(headers);
     let key = crate::files::host_key(&web.app.home)?;
     let exp = crate::pairing::now() as i64 + crate::files::LINK_TTL_SECONDS;
     let mut out = Vec::new();
-    for file in web.app.store.host_files(None) {
+    for file in web.app.store.host_files(bot) {
         if !crate::files::stored_path(&web.home, &file.bot, &file.name).is_file() {
             continue;
         }
@@ -89,119 +82,22 @@ fn require_session(web: &Web, headers: &HeaderMap) -> Result<Session, Response> 
         Gate::Unset => Err(Redirect::to("/setup").into_response()),
         Gate::Anonymous => Err(Redirect::to(&format!(
             "/app/login?next={}",
-            urlencoding::encode("/app/files")
+            urlencoding::encode("/app/bots")
         ))
         .into_response()),
     }
 }
 
+/// `/app/files` used to be a second list of the same rows. Shared files now live in each bot's
+/// Library, so this address only sends the owner to the bot list rather than showing a duplicate.
 pub(super) async fn page(
     State(web): State<Arc<Web>>,
-    Query(query): Query<FilesQuery>,
     headers: HeaderMap,
 ) -> Response {
-    let session = match require_session(&web, &headers) {
-        Ok(session) => session,
-        Err(response) => return response,
-    };
-    let listing = rows(&web, &headers);
-    let roster = super::roster::read(&web).await;
-    Html(super::shell(
-        &web,
-        &session,
-        &roster,
-        "Files",
-        None,
-        Section::Files,
-        body(&listing, &query),
-    ))
-    .into_response()
-}
-
-fn body(
-    listing: &Result<Vec<Row>, String>,
-    query: &FilesQuery,
-) -> Markup {
-    html! {
-        div class="topbar" {
-            a class="button ghost" href="/app/settings" { "Settings" }
-            h1 { "Files" }
-            span class="spacer" {}
-        }
-        div class="page" {
-            @if let Some(notice) = &query.notice {
-                div class="notice" { (notice) }
-            }
-            @if let Some(error) = &query.error {
-                div class="notice bad" role="alert" { (error) }
-            }
-            section class="card" {
-                h2 { "Files bots shared with you" }
-                p class="meta" {
-                    "A link downloads on your phone or Mac without a sign-in and lasts seven days. "
-                    "A single file may be up to 100 MB. Deleting one stops its link working."
-                }
-                @match listing {
-                    Err(error) => {
-                        div class="notice bad" role="alert" {
-                            "The list could not be read: " (error)
-                        }
-                    }
-                    Ok(files) if files.is_empty() => {
-                        div class="empty" {
-                            p { "No files yet." }
-                            p class="meta" {
-                                "When a bot shares one — a report, a picture, a build — it appears here with its link."
-                            }
-                        }
-                    }
-                    Ok(files) => {
-                        table {
-                            thead {
-                                tr {
-                                    th { "File" }
-                                    th { "Bot" }
-                                    th { "Size" }
-                                    th { "Added" }
-                                    th {}
-                                }
-                            }
-                            tbody {
-                                @for file in files {
-                                    tr {
-                                        td {
-                                            span class="settings-label" { (file.name) }
-                                        }
-                                        td class="meta" { (file.bot) }
-                                        td class="meta" { (human_size(file.size)) }
-                                        td class="meta" { (file.created) " UTC" }
-                                        td {
-                                            @match &file.url {
-                                                Some(url) => {
-                                                    a class="button small" href=(url) { "Open" }
-                                                    button type="button" class="button small ghost"
-                                                           data-copy-url=(url) { "Copy link" }
-                                                }
-                                                None => {
-                                                    span class="meta" { "The host answered no link" }
-                                                }
-                                            }
-                                            a class="button small ghost"
-                                              href=(format!(
-                                                  "/app/files/delete?bot={}&name={}",
-                                                  urlencoding::encode(&file.bot),
-                                                  urlencoding::encode(&file.name)
-                                              )) { "Delete" }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    if let Err(response) = require_session(&web, &headers) {
+        return response;
     }
+    Redirect::to("/app/bots").into_response()
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -227,15 +123,16 @@ pub(super) async fn confirm(
     };
     if !crate::files::valid_bot(&query.bot) || !crate::files::valid_name(&query.name) {
         return Redirect::to(&format!(
-            "/app/files?error={}",
+            "/app/bots?error={}",
             urlencoding::encode("That is not a file this host stores.")
         ))
         .into_response();
     }
     let roster = super::roster::read(&web).await;
+    let library = format!("/app/bots/{}/library", query.bot);
     let markup = html! {
         div class="topbar" {
-            a class="button ghost" href="/app/files" { "Files" }
+            a class="button ghost" href=(library) { "Library" }
             h1 { "Delete file" }
             span class="spacer" {}
         }
@@ -247,15 +144,16 @@ pub(super) async fn confirm(
                     "stops working. This cannot be undone."
                 }
                 form method="post" action="/app/files/delete" {
-                            input type="hidden" name="bot" value=(query.bot);
+                    input type="hidden" name="bot" value=(query.bot);
                     input type="hidden" name="name" value=(query.name);
                     button type="submit" class="button" { "Delete the file" }
-                    a class="button ghost" href="/app/files" { "Keep it" }
+                    a class="button ghost" href=(library) { "Keep it" }
                 }
             }
         }
     };
-    Html(super::shell(&web, &session, &roster, "Delete file", None, Section::Files, markup))
+    Html(super::shell(&web, &session, &roster, "Delete file", Some(&query.bot),
+                      Section::Library, markup))
         .into_response()
 }
 
@@ -277,6 +175,13 @@ pub(super) async fn delete(
     }
     let bot = form.get("bot").cloned().unwrap_or_default();
     let name = form.get("name").cloned().unwrap_or_default();
+    if !crate::files::valid_bot(&bot) || !crate::files::valid_name(&name) {
+        return Redirect::to(&format!(
+            "/app/bots?error={}",
+            urlencoding::encode("That is not a file this host stores.")
+        ))
+        .into_response();
+    }
     // The same handler the apps call, so the row, the bytes and the audit line cannot disagree.
     let answer = crate::files::delete(
         State(Arc::clone(&web.app)),
@@ -284,11 +189,12 @@ pub(super) async fn delete(
         super::panel::as_caller(&web),
     )
     .await;
+    let library = format!("/app/bots/{bot}/library");
     match answer {
         Ok(_) => {
             web.audit(&session, "web.files", &name, "deleted", "");
             Redirect::to(&format!(
-                "/app/files?notice={}",
+                "{library}?notice={}",
                 urlencoding::encode(&format!("Deleted {name}. Its link no longer works."))
             ))
             .into_response()
@@ -301,7 +207,7 @@ pub(super) async fn delete(
                 .to_string();
             web.audit(&session, "web.files", &name, "refused", &message);
             Redirect::to(&format!(
-                "/app/files?error={}",
+                "{library}?error={}",
                 urlencoding::encode(&message)
             ))
             .into_response()
@@ -312,53 +218,6 @@ pub(super) async fn delete(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn session() -> Session {
-        Session {
-            device: "device".to_string(),
-            csrf: "token".to_string(),
-            created: 0.0,
-        }
-    }
-
-    #[test]
-    fn a_row_draws_its_link_and_the_three_verbs() {
-        let listing = Ok(vec![Row {
-            bot: "mo".to_string(),
-            name: "2026-12-03-report.pdf".to_string(),
-            size: 47104,
-            created: "2026-12-03 09:25".to_string(),
-            url: Some("https://dune.example/files/mo/2026-12-03-report.pdf?sig=ab&exp=1".to_string()),
-        }]);
-        let markup = body(&listing, &FilesQuery { notice: None, error: None }).into_string();
-        assert!(markup.contains("2026-12-03-report.pdf"), "{markup}");
-        assert!(markup.contains("46 KB"), "the size is human: {markup}");
-        assert!(markup.contains("data-copy-url="), "there is a copy verb: {markup}");
-        assert!(markup.contains("href=\"https://dune.example/files/mo/"), "{markup}");
-        assert!(markup.contains("/app/files/delete?bot=mo"), "{markup}");
-    }
-
-    #[test]
-    fn a_row_without_a_link_says_so_rather_than_inventing_one() {
-        let listing = Ok(vec![Row {
-            bot: "mo".to_string(),
-            name: "kept.bin".to_string(),
-            size: 12,
-            created: "2026-12-03 09:25".to_string(),
-            url: None,
-        }]);
-        let markup = body(&listing, &FilesQuery { notice: None, error: None }).into_string();
-        assert!(markup.contains("The host answered no link"), "{markup}");
-        assert!(!markup.contains("data-copy-url="), "{markup}");
-        assert!(!markup.contains("/files/mo/kept"), "{markup}");
-    }
-
-    #[test]
-    fn an_empty_store_is_an_empty_state_not_an_error() {
-        let markup = body(&Ok(Vec::new()), &FilesQuery { notice: None, error: None })
-            .into_string();
-        assert!(markup.contains("No files yet"), "{markup}");
-    }
 
     #[test]
     fn a_size_is_a_person_reads_it() {

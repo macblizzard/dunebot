@@ -49,8 +49,15 @@ IOS_SETTINGS = (ROOT / "Apps" / "DuneMobile" / "Views" / "SettingsScreen.swift")
     encoding="utf-8"
 )
 FILES_PANE = (ROOT / "Sources" / "DuneUI" / "FilesPane.swift").read_text(encoding="utf-8")
+MAC_LIBRARY = (ROOT / "Apps" / "DuneMac" / "Workspace" / "MacWorkspaceSheet.swift").read_text(
+    encoding="utf-8"
+)
+IOS_LIBRARY = (ROOT / "Apps" / "DuneMobile" / "Views" / "WorkspaceSheet.swift").read_text(
+    encoding="utf-8"
+)
 APP_MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
 WEB_FILES = (DUNED / "web" / "files.rs").read_text(encoding="utf-8")
+WEB_LIBRARY = (DUNED / "web" / "library.rs").read_text(encoding="utf-8")
 WEB_MOD = (DUNED / "web" / "mod.rs").read_text(encoding="utf-8")
 MATRIX = (ROOT / "docs" / "FEATURE_MATRIX.md").read_text(encoding="utf-8")
 
@@ -228,10 +235,12 @@ class ThePanesCallTheRoutes(unittest.TestCase):
         self.assertIn("public func deleteHostFile", APP_MODEL)
         self.assertIn("client.hostFiles(", APP_MODEL)
         self.assertIn("client.deleteHostFile(", APP_MODEL)
-        self.assertIn("FilesPane(", MAC_SETTINGS)
-        self.assertIn("FilesPane(", IOS_SETTINGS)
-        self.assertIn("loadHostFiles()", MAC_SETTINGS)
+        self.assertIn("FilesPane(", MAC_LIBRARY)
+        self.assertIn("FilesPane(", IOS_LIBRARY)
+        self.assertIn("loadHostFiles(bot: bot.id)", MAC_LIBRARY)
+        self.assertIn("loadHostFiles(bot: bot.id)", IOS_LIBRARY)
         self.assertIn("Copy link", FILES_PANE)
+        self.assertIn('Button("Download")', FILES_PANE)
         self.assertIn("The host answered no link", FILES_PANE)
         self.assertIn("confirmationDialog", FILES_PANE)
 
@@ -244,12 +253,13 @@ class ThePanesCallTheRoutes(unittest.TestCase):
         self.assertIn('bridgeDELETE("v1/files/', pointer)
 
     def test_the_web_page_lists_and_confirms_a_delete(self) -> None:
-        self.assertIn('"/app/files"', WEB_MOD)
-        self.assertIn('"/app/files/delete"', WEB_MOD)
-        self.assertIn('data-copy-url', WEB_FILES)
-        self.assertIn("No files yet", WEB_FILES)
-        self.assertIn("The host answered no link", WEB_FILES)
-        self.assertIn("form method=\"post\" action=\"/app/files/delete\"", WEB_FILES)
+        # The list lives in the bot's Library now; `/app/files` only sends the owner there.
+        self.assertIn("Files \" (bot) \" shared with you", WEB_LIBRARY)
+        self.assertIn("data-copy-url", WEB_LIBRARY)
+        self.assertIn("No files yet.", WEB_LIBRARY)
+        self.assertIn("The host answered no link", WEB_LIBRARY)
+        self.assertIn('form method="post" action="/app/files/delete"', WEB_FILES)
+        self.assertIn('Redirect::to("/app/bots")', WEB_FILES)
 
     def test_the_matrix_has_a_row_for_every_new_surface(self) -> None:
         for needle in (

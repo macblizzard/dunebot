@@ -52,7 +52,7 @@ class OneModalAtATime(unittest.TestCase):
         for case in ("case workspace(Bot)", "case skills(Bot)", "case mcp(Bot)",
                      "case routines(Bot)"):
             self.assertIn(case, root)
-        self.assertIn("MacWorkspaceSheet(bot: bot, client: store.workspace)", root)
+        self.assertIn("MacWorkspaceSheet(bot: bot, client: store.workspace, model: store.model)", root)
         self.assertIn("MacBotToolsSheet(bot: bot, kind: .skills, model: store.model)", root)
         self.assertIn("MacBotToolsSheet(bot: bot, kind: .mcp, model: store.model)", root)
 

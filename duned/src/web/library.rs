@@ -38,6 +38,11 @@ pub(super) struct LibraryQuery {
     /// A directory or a file inside the bot's home, `/`-separated. Absent or empty is the root.
     #[serde(default)]
     path: Option<String>,
+    /// What a delete on this page said, from the redirect back here.
+    #[serde(default)]
+    notice: Option<String>,
+    #[serde(default)]
+    error: Option<String>,
 }
 
 /// One row: a directory, a file, or a link the page will not follow.
@@ -338,6 +343,9 @@ pub(super) async fn page(
     let crumbs = parts_to_crumbs(&parts);
 
     let roster = super::roster::read(&web).await;
+    // The host's shared store, for this bot only: the same rows `GET /v1/files?bot=` serves the
+    // apps. A failed read is one line on the page, never a row with a guessed link.
+    let shared = super::files::rows(&web, &headers, Some(&bot));
     Html(super::shell(
         &web,
         &session,
@@ -345,7 +353,7 @@ pub(super) async fn page(
         "Library",
         Some(&bot),
         Section::Library,
-        markup(&bot, &parts, &rows, truncated, shown_file.as_deref(), &crumbs),
+        markup(&bot, &query, &parts, &rows, truncated, shown_file.as_deref(), &crumbs, &shared),
     ))
     .into_response()
 }
@@ -365,11 +373,13 @@ fn parts_to_crumbs(parts: &[String]) -> Vec<(String, String)> {
 /// listing can be tested as markup as well as through HTTP.
 fn markup(
     bot: &str,
+    query: &LibraryQuery,
     parts: &[String],
     rows: &[Entry],
     truncated: bool,
     file: Option<&FsPath>,
     crumbs: &[(String, String)],
+    shared: &Result<Vec<super::files::Row>, String>,
 ) -> Markup {
     html! {
         div class="topbar" {
@@ -379,6 +389,70 @@ fn markup(
             span class="spacer" {}
         }
         div class="page" {
+            @if let Some(notice) = &query.notice {
+                div class="notice" { (notice) }
+            }
+            @if let Some(error) = &query.error {
+                div class="notice bad" role="alert" { (error) }
+            }
+            // The files this bot shared with the owner, first: that is the reason the Library is
+            // opened from the bot's panel. The harness home follows below, unchanged.
+            section class="card" {
+                h2 { "Files " (bot) " shared with you" }
+                p class="meta" {
+                    "A link downloads on your phone, Mac or this browser without a sign-in and "
+                    "lasts seven days. Deleting one stops its link working."
+                }
+                @match shared {
+                    Err(_) => {
+                        div class="notice bad" role="alert" {
+                            "The host did not answer the file list."
+                        }
+                    }
+                    Ok(files) if files.is_empty() => {
+                        div class="empty" { p { "No files yet." } }
+                    }
+                    Ok(files) => {
+                        table {
+                            thead {
+                                tr {
+                                    th { "File" }
+                                    th { "Size" }
+                                    th { "Added" }
+                                    th { }
+                                }
+                            }
+                            tbody {
+                                @for file in files {
+                                    tr {
+                                        td { span class="settings-label" { (file.name) } }
+                                        td class="meta" { (super::files::human_size(file.size)) }
+                                        td class="meta" { (file.created) " UTC" }
+                                        td {
+                                            @match &file.url {
+                                                Some(url) => {
+                                                    a class="button small" href=(url) { "Download" }
+                                                    button type="button" class="button small ghost"
+                                                           data-copy-url=(url) { "Copy link" }
+                                                }
+                                                None => {
+                                                    span class="meta" { "The host answered no link" }
+                                                }
+                                            }
+                                            a class="button small ghost"
+                                              href=(format!(
+                                                  "/app/files/delete?bot={}&name={}",
+                                                  urlencoding::encode(&file.bot),
+                                                  urlencoding::encode(&file.name)
+                                              )) { "Delete" }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             section class="card" {
                 h2 { "This bot's files" }
                 p class="meta" {
@@ -591,5 +665,49 @@ mod tests {
             _ => panic!("an oversized file must not be read into the page"),
         }
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The shared store is the Library's first card: a link row, an honest row when the host
+    /// answered none, one quiet line when the store is empty, and one line when the read failed.
+    #[test]
+    fn the_library_draws_the_shared_files_and_never_invents_a_link() {
+        let query = LibraryQuery { path: None, notice: None, error: None };
+        let row = crate::web::files::Row {
+            bot: "aria".to_string(),
+            name: "report.pdf".to_string(),
+            size: 47_104,
+            created: "2026-12-03 09:25".to_string(),
+            url: Some("https://dune.example/files/aria/report.pdf?sig=ab&exp=1".to_string()),
+        };
+        let page = markup("aria", &query, &[], &[], false, None, &[], &Ok(vec![row]))
+            .into_string();
+        assert!(page.contains("Files aria shared with you"), "{page}");
+        assert!(page.contains("report.pdf"), "{page}");
+        assert!(page.contains("46 KB"), "the size is human: {page}");
+        assert!(page.contains("data-copy-url="), "there is a copy verb: {page}");
+        assert!(page.contains(">Download<"), "there is a download verb: {page}");
+        assert!(page.contains("/app/files/delete?bot=aria"), "{page}");
+
+        let no_link = crate::web::files::Row {
+            bot: "aria".to_string(),
+            name: "kept.bin".to_string(),
+            size: 12,
+            created: "2026-12-03 09:25".to_string(),
+            url: None,
+        };
+        let page = markup("aria", &query, &[], &[], false, None, &[], &Ok(vec![no_link]))
+            .into_string();
+        assert!(page.contains("The host answered no link"), "{page}");
+        assert!(!page.contains("data-copy-url="), "{page}");
+
+        let empty = markup("aria", &query, &[], &[], false, None, &[], &Ok(Vec::new()))
+            .into_string();
+        assert!(empty.contains("No files yet."), "{empty}");
+
+        let failed = markup("aria", &query, &[], &[], false, None, &[],
+                            &Err("the key could not be read".to_string()))
+            .into_string();
+        assert!(failed.contains("The host did not answer the file list."), "{failed}");
+        assert!(!failed.contains("report.pdf"), "a failed read draws no rows: {failed}");
     }
 }

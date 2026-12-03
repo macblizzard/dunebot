@@ -37,7 +37,7 @@ class TheMenuOffersIt(unittest.TestCase):
         self.assertIn("onWorkspace: { closeDrawer(); showWorkspace = true }", read(SCREEN))
 
     def test_the_sheet_is_given_the_bot_and_the_client(self) -> None:
-        self.assertIn("WorkspaceSheet(bot: bot, client: app.workspace)", read(SCREEN))
+        self.assertIn("WorkspaceSheet(bot: bot, client: app.workspace, model: app.model)", read(SCREEN))
         self.assertIn("let workspace: WorkspaceClient", read(ENV))
 
     def test_the_client_presents_the_device_access_token(self) -> None:

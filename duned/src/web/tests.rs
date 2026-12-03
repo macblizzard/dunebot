@@ -2740,11 +2740,23 @@ async fn the_library_lists_the_home_and_refuses_a_path_that_climbs() {
         .await
         .expect("body");
     assert!(body.contains("Read-only here"), "the page says it cannot write: {body}");
+    assert!(body.contains("Files aria shared with you"), "the shared store is a section: {body}");
+    assert!(body.contains("No files yet."), "an empty shared store is quiet: {body}");
     assert!(body.contains("workspace"), "the home's directories are rows: {body}");
     assert!(body.contains("binding.json"), "the home's files are rows: {body}");
     assert!(body.contains("directory"), "a row says which it is: {body}");
     no_external_host("/app/bots/aria/library", &body);
     no_duplicate_attributes("/app/bots/aria/library", &body);
+
+    // The old global list is gone: the address sends the owner to the bots, where each Library
+    // carries that bot's shared files.
+    let old = browser
+        .get("/app/files")
+        .send()
+        .await
+        .expect("old files address");
+    assert_eq!(old.status(), reqwest::StatusCode::SEE_OTHER, "the old list redirects");
+    assert_eq!(old.headers().get("location").and_then(|v| v.to_str().ok()), Some("/app/bots"));
 
     // Into a directory, and onto a file.
     let inner = browser

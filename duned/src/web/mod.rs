@@ -3234,8 +3234,6 @@ enum Section {
     Skills,
     /// One bot's MCP servers, in the browser.
     Mcp,
-    /// The host's own file store: what bots shared, and the links that download them.
-    Files,
 }
 
 /// A roster row's stamp: the clock reading, localised by the page's own script.
@@ -3299,7 +3297,6 @@ fn nav(
         (None, Section::Defaults) => "/app/defaults".to_string(),
         (None, Section::Categories) => "/app/categories".to_string(),
         (None, Section::Routines) => "/app/routines".to_string(),
-        (None, Section::Files) => "/app/files".to_string(),
         (None, Section::Bots) => "/app/bots".to_string(),
         // The page that makes one: the only room URL with no room in it.
         (None, Section::Rooms) => "/app/rooms/new".to_string(),

@@ -102,13 +102,23 @@ The default soul's file bullet points at that skill in one line. It no longer na
 
 ## The apps and the web page
 
-* **Mac and iPhone** — Settings ▸ Files (`Sources/DuneUI/FilesPane.swift`), reading
-  `GET /v1/files` through `AppModel.loadHostFiles()`. Each row: name, size, date, bot, **Copy link**,
-  **Open**, **Delete**; the delete asks first. A row whose host answer carries no `url` says *the
-  host answered no link* rather than offering a dead button.
-* **Web** — `/app/files` (`duned/src/web/files.rs`), linked from Settings. Same rows, the link
-  minted for that page's own origin, Copy/Open per row, and Delete behind a confirmation page
-  (`/app/files/delete`) that names the file and says the link will stop working.
+The list lives in each bot's **Library** — the pane every app already opens from the bot — and
+nowhere else. Settings has no second list of the same rows.
+
+* **Mac** — the bot panel's Library row (`Apps/DuneMac/Workspace/MacBotPanel.swift`) opens
+  `MacWorkspaceSheet`; its **Files <bot> shared with you** section draws
+  `Sources/DuneUI/FilesPane.swift`, reading `GET /v1/files?bot=` through
+  `AppModel.loadHostFiles(bot:)`. Each row: name, size, date, **Copy link**, **Download**,
+  **Delete**; the delete asks first. A row whose host answer carries no `url` says *the host
+  answered no link* rather than offering a dead button; a failed read is one line and no rows; an
+  empty store is one quiet line.
+* **iPhone** — the drawer's Library row opens `Apps/DuneMobile/Views/WorkspaceSheet.swift`, with the
+  same section and the same verbs.
+* **Web** — `/app/bots/{bot}/library` (`duned/src/web/library.rs`) draws the same rows from
+  `GET /v1/files?bot=`, the link minted for that page's own origin, Download/Copy link per row, and
+  Delete behind a confirmation page (`/app/files/delete`) that lands back on that Library. The old
+  `/app/files` list is gone: the address now redirects to the bot list rather than showing a second
+  copy of the same files.
 
 ## Guards
 
@@ -119,6 +129,10 @@ The default soul's file bullet points at that skill in one line. It no longer na
   delete makes the old link 404; the key file is `0600` and appears in no answer or stored log.
 * `duned/src/skills.rs` — a new bot receives the `file-share` skill and its helper is executable.
 * `Tests/test_host_files.py` — the soul names the skill, not the dead directory; the routes are
-  mounted; the catalogue and every surface draw the `file` card; the panes call the routes.
+  mounted; the catalogue and every surface draw the `file` card; the Library views call the routes.
+* `Tests/test_library_files.py` — both Libraries draw the section for their own bot from
+  `GET /v1/files?bot=`; Download, Copy link and the confirmed Delete are on the row; Settings has no
+  second list; a failed read is one line and no rows; the web Library lists the files and
+  `/app/files` only redirects.
 * `Tests/test_blocks_catalog.py`, `Tests/test_blocks_web.py` — the usual block-catalogue guards,
   now with `file` in the set.
