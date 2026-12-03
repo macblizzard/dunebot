@@ -87,11 +87,9 @@ def js_renderers() -> set[str]:
 class OneListOfTypes(unittest.TestCase):
     def test_the_document_lists_the_four_groups(self) -> None:
         names = documented_types()
-        self.assertEqual(
-            len(names),
-            36,
-            "docs/BLOCKS.md lists its types in four tables: containers, data, the blocks that speak, "
-            f"then the atoms — found {names}",
+        self.assertEqual(len(names), 37,
+            "docs/BLOCKS.md lists its types in four groups: containers, data, the blocks that "
+            f"speak, then the atoms — found {names}",
         )
 
     def test_the_host_table_is_the_documents_table(self) -> None:

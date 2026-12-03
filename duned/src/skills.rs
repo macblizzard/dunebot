@@ -118,6 +118,13 @@ pub const BUNDLED_SKILLS: &[Skill] = &[
         name: "office-files",
         template: include_str!("../assets/agent-skills/office-files/SKILL.md"),
     },
+    // The host's own file store: a bot that does not know it exists writes into a directory that
+    // is not there and hands the owner a link to nothing — the promise the default soul used to
+    // make. The script prints the signed link *and* the `file` card that draws it in the chat.
+    Skill {
+        name: "file-share",
+        template: include_str!("../assets/agent-skills/file-share/SKILL.md"),
+    },
     // The bot's **own** computer: the desktop and Chromium inside this image, driven by
     // `bot_browser.rs`. Separate from `bot-desktop`, which teaches the engine install's shared screen
     // (a different machine, a different browser, a different set of files) — a bot that conflated the
@@ -149,6 +156,10 @@ pub const BUNDLED_SCRIPTS: &[Script] = &[
     Script {
         name: "dune_signin.py",
         bytes: include_bytes!("../assets/agent-skills/bin/dune_signin.py"),
+    },
+    Script {
+        name: "share_file",
+        bytes: include_bytes!("../assets/agent-skills/bin/share_file"),
     },
 ];
 
@@ -1781,6 +1792,51 @@ print(json.dumps({
         let results = install_for_bot(&state, "later", "linux", &endpoints());
         assert!(matches!(outcome(&results, SKILL_NAME), Outcome::Written | Outcome::Current));
         assert!(later.join(".claude/skills").join(SKILL_NAME).join("SKILL.md").is_file());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The owner's requirement: every bot knows how to share a file. A bot created after the host
+    /// is running gets the `file-share` skill through the same call `POST /v1/bots` makes, and the
+    /// helper it names is installed and executable — a skill that names a command nobody can run is
+    /// the same lie as the soul text this feature replaced.
+    #[test]
+    fn a_new_bot_gets_the_file_share_skill_and_its_helper_runs() {
+        let root = scratch("file-share");
+        let state = root.join("state");
+        let engine = root.join("engine");
+        std::fs::create_dir_all(&engine).unwrap();
+        let home = state.join("bots/newbot/harness");
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("binding.json"), "{\"harness\":\"opencode\"}").unwrap();
+
+        let results = install_for_bot(&state, "newbot", "linux", &endpoints());
+        assert!(
+            matches!(outcome(&results, "file-share"), Outcome::Written | Outcome::Current),
+            "a new bot must receive the file-share skill: {:?}",
+            results.iter().map(|r| (r.name, r.outcome.as_str())).collect::<Vec<_>>()
+        );
+
+        let skill = home.join(".claude/skills/file-share/SKILL.md");
+        let body = std::fs::read_to_string(&skill).expect("the skill is written for the new bot");
+        assert!(body.contains("share_file"), "the skill names the helper");
+        assert!(body.contains("100 MB"), "the cap is in the skill");
+        assert!(body.contains("seven days"), "the expiry is in the skill");
+        assert!(body.contains("\"type\":\"file\""), "the card block is shown verbatim");
+
+        // The helper the skill names is a script the boot install puts in `<state>/bin`.
+        install_scripts(&state).expect("scripts install");
+        let helper = state.join("bin/share_file");
+        assert!(helper.is_file(), "{} was not installed", helper.display());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&helper).unwrap().permissions().mode();
+            assert_ne!(mode & 0o111, 0, "the helper must be executable, mode {mode:o}");
+        }
+        let source = std::fs::read_to_string(&helper).unwrap();
+        assert!(source.contains("DUNED_LOCAL_TOKEN"), "the token comes from the harness env");
+        assert!(!source.contains("Bearer eyJ"), "no token is hardcoded");
 
         let _ = std::fs::remove_dir_all(&root);
     }

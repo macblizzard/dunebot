@@ -489,8 +489,8 @@ mod tests {
             crate::cards::BLOCK_TYPES.to_vec(),
             "the catalogue and the host's table disagree: a kind is in one and not the other"
         );
-        // 36 is the count `docs/BLOCKS.md` and `Tests/test_blocks_swift.py` both hold.
-        assert_eq!(kinds.len(), 36);
+        // 37 is the count `docs/BLOCKS.md` and `Tests/test_blocks_swift.py` both hold.
+        assert_eq!(kinds.len(), 37);
         assert!(catalogue().about.contains("blocks"));
         assert_eq!(catalogue().icons.len(), 31);
     }

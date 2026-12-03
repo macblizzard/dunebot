@@ -62,6 +62,7 @@ mod display_host;
 mod rfb;
 mod engine_auth;
 mod engine_client;
+mod files;
 mod messages;
 mod model_catalogue;
 mod model_settings;
@@ -1110,6 +1111,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .route("/v1/attachments/{attachment_id}", get(routes::download_attachment))
         .route("/v1/attachments/{attachment_id}", delete(routes::delete_attachment))
         .route("/v1/attachments/{profile}/{name}", get(parity_gaps::attachment_file))
+        // The host's own file store (`files.rs`, `docs/FILES.md`). `POST` is how a bot saves;
+        // `GET` lists with a fresh signed link per row; the download half is `/files/...` below and
+        // deliberately unauthenticated, because a phone's browser cannot send a bearer with a link.
+        .route("/v1/files", get(files::list))
+        .route(
+            "/v1/files/{bot}/{name}",
+            // Refused before it is buffered: the cap is the documented 100 MB, plus one KiB of
+            // envelope so the handler's own sentence answers instead of the framework's bare 413.
+            post(files::save)
+                .delete(files::delete)
+                .layer(axum::extract::DefaultBodyLimit::max(files::MAX_FILE_BYTES + 1024)),
+        )
+        .route("/files/{bot}/{name}", get(files::download))
         .layer(axum::middleware::from_fn_with_state(
             Arc::clone(&state),
             audit::log_http,

@@ -1,0 +1,228 @@
+#!/usr/bin/env python3
+"""Save a file to the host's store and print the link the owner can open.
+
+    share_file /tmp/report.pdf          # save it, print the signed link
+    share_file --list                   # this bot's files, newest first
+    share_file --delete 2026-12-03-report.pdf
+
+The link is what you hand the owner. It is served by the host, works in Safari or Finder on any of
+their devices without a login, and expires after seven days. The host answers with the link; this
+script prints exactly that string and nothing else on stdout, so a bot can put it in a message
+unchanged. It never builds a link itself.
+
+The host token is the one the harness already gives you: `$DUNED_LOCAL_TOKEN`, or the file named by
+`$DUNED_LOCAL_TOKEN_FILE`, or `local.token` beside this script's directory. There is no token in
+this file, and there must never be one.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import mimetypes
+import os
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+#: The main API. The same environment override the other bundled scripts use, so a host on another
+#: port is one variable and not a code change.
+DEFAULT_API = "http://127.0.0.1:8788"
+
+
+class Refused(RuntimeError):
+    """The host refused, or could not be reached. The message is one sentence for the owner."""
+
+
+def api_base() -> str:
+    return (
+        os.environ.get("DUNED_API_URL")
+        or os.environ.get("DUNE_BRIDGE_URL")
+        or DEFAULT_API
+    ).rstrip("/")
+
+
+def token_file() -> Path:
+    explicit = os.environ.get("DUNED_LOCAL_TOKEN_FILE")
+    if explicit:
+        return Path(explicit)
+    # Installed at `<state>/bin/share_file`, and the token is `<state>/local.token`.
+    return Path(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))) / "local.token"
+
+
+def local_token() -> str:
+    value = os.environ.get("DUNED_LOCAL_TOKEN", "").strip()
+    if value:
+        return value
+    path = token_file()
+    try:
+        token = path.read_text(encoding="utf-8").strip()
+    except OSError as exc:
+        raise Refused(
+            f"no host token: set DUNED_LOCAL_TOKEN, or make {path} readable ({exc.strerror})"
+        ) from None
+    if not token:
+        raise Refused(f"the host token file {path} is empty")
+    return token
+
+
+def bot_name(explicit: str | None) -> str:
+    """Whose store this is.
+
+    Prefer an explicit `--bot`, then the variable the host may set, then the bot's own harness home:
+    the harness runs with `HOME=$DUNE_HOME/bots/<bot>/harness`, so the segment after `bots` is the
+    name. Nothing here guesses at random: a wrong name would put the file where the owner does not
+    look for it.
+    """
+    for candidate in (explicit, os.environ.get("DUNED_BOT"), os.environ.get("DUNE_BOT")):
+        if candidate and candidate.strip():
+            return candidate.strip()
+    parts = Path(os.environ.get("HOME", "")).parts
+    if "bots" in parts:
+        index = parts.index("bots")
+        if index + 1 < len(parts):
+            return parts[index + 1]
+    raise Refused(
+        "cannot tell which bot this is: pass --bot <name>, or set DUNED_BOT"
+    )
+
+
+def call(method: str, path: str, body: bytes | None = None,
+         content_type: str | None = None, timeout: float = 300) -> dict:
+    request = urllib.request.Request(f"{api_base()}{path}", data=body, method=method)
+    request.add_header("Authorization", f"Bearer {local_token()}")
+    if content_type:
+        request.add_header("Content-Type", content_type)
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as reply:
+            return json.loads(reply.read() or b"{}")
+    except urllib.error.HTTPError as exc:
+        detail = ""
+        try:
+            payload = json.loads(exc.read().decode(errors="replace") or "{}")
+            detail = str(payload.get("detail") or payload.get("message") or "").strip()
+        except (ValueError, UnicodeDecodeError):
+            pass
+        if exc.code == 401:
+            raise Refused(
+                "the host refused the local token (401) — restart duned to mint a new one, then retry"
+            ) from None
+        raise Refused(f"the host refused (HTTP {exc.code}){': ' + detail if detail else ''}") from None
+    except (urllib.error.URLError, OSError) as exc:
+        raise Refused(f"could not reach the host at {api_base()} ({exc})") from None
+
+
+def save(path: Path, bot: str) -> tuple[str, dict]:
+    if not path.is_file():
+        raise Refused(f"{path} is not a file")
+    size = path.stat().st_size
+    if size == 0:
+        raise Refused(f"{path} is empty; the host stores files with content")
+    if size > 100 * 1024 * 1024:
+        raise Refused(
+            f"{path} is {size / (1024 * 1024):.1f} MB; the host stores files up to 100 MB"
+        )
+    content_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+    quoted = urllib.parse.quote(bot, safe="")
+    name = urllib.parse.quote(path.name, safe="")
+    answer = call(
+        "POST",
+        f"/v1/files/{quoted}/{name}",
+        body=path.read_bytes(),
+        content_type=content_type,
+    )
+    url = answer.get("url")
+    if not isinstance(url, str) or not url:
+        # The one rule: never invent a link. If the host did not answer with one, say so.
+        raise Refused("the host did not answer with a link; nothing was handed over")
+    block = {
+        "type": "file",
+        "name": answer.get("name") or path.name,
+        "url": url,
+        "size": int(answer.get("size") or size),
+        "mime": content_type,
+    }
+    return url, block
+
+
+def card_marker(block: dict) -> str:
+    """Write the block as a card in this bot's home and return the line that draws it.
+
+    The host validates a card from `cards/<id>.json` when the reply carries the marker; printing
+    the JSON alone would be a block nothing reads. If this bot has no writable `$HOME/cards` (a
+    shell outside a harness turn), the JSON is still printed — the caller can put it where its
+    surface reads cards.
+    """
+    digest = hashlib.sha256(json.dumps(block, sort_keys=True).encode()).hexdigest()[:10]
+    card_id = f"file-{digest}"
+    home = os.environ.get("HOME")
+    if home:
+        cards = Path(home) / "cards"
+        try:
+            cards.mkdir(parents=True, exist_ok=True)
+            (cards / f"{card_id}.json").write_text(
+                json.dumps({"kind": "blocks", "blocks": [block]}, indent=2) + "\n",
+                encoding="utf-8",
+            )
+            return f'::card{{id="{card_id}" kind="blocks" file="cards/{card_id}.json"}}'
+        except OSError:
+            pass
+    return ""
+
+
+def listing(bot: str) -> list[dict]:
+    answer = call("GET", f"/v1/files?bot={urllib.parse.quote(bot, safe='')}")
+    files = answer.get("files")
+    return files if isinstance(files, list) else []
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Save a file to the host and print its link")
+    parser.add_argument("path", nargs="?", help="the local file to save")
+    parser.add_argument("--bot", default=None, help="the bot whose store this is (default: this bot)")
+    parser.add_argument("--list", action="store_true", help="list this bot's files")
+    parser.add_argument("--delete", default=None, help="remove one stored file by its name")
+    args = parser.parse_args()
+
+    bot = bot_name(args.bot)
+    quoted = urllib.parse.quote(bot, safe="")
+
+    if args.list:
+        rows = listing(bot)
+        if not rows:
+            print(f"{bot} has no files", file=sys.stderr)
+            return 0
+        for row in rows:
+            size = int(row.get("size") or 0)
+            print(f"{row.get('name')}\t{size} bytes\t{row.get('created_at')}\t{row.get('url')}")
+        return 0
+
+    if args.delete:
+        call("DELETE", f"/v1/files/{quoted}/{urllib.parse.quote(args.delete, safe='')}")
+        print(f"deleted {args.delete}", file=sys.stderr)
+        return 0
+
+    if not args.path:
+        parser.error("give a file to save, or --list / --delete")
+
+    url, block = save(Path(args.path).expanduser(), bot)
+    # stdout: the link on its own first line (so `$(share_file …)` is still a URL), then the block
+    # exactly as the catalogue defines it, then the marker that draws it in the chat.
+    print(url)
+    print()
+    print(json.dumps(block, separators=(",", ":"), ensure_ascii=False))
+    marker = card_marker(block)
+    if marker:
+        print(marker)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Refused as exc:
+        print(f"share_file: {exc}", file=sys.stderr)
+        sys.exit(2)

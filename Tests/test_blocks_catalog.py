@@ -108,7 +108,7 @@ def walk(blocks: list, where: str) -> list[str]:
 class TheCatalogueCoversWhatTheSurfacesDraw(unittest.TestCase):
     def test_the_kinds_are_exactly_the_swift_models(self) -> None:
         swift = swift_kinds()
-        self.assertEqual(len(swift), 36, f"the Swift model lists {len(swift)} kinds: {swift}")
+        self.assertEqual(len(swift), 37, f"the Swift model lists {len(swift)} kinds: {swift}")
         self.assertEqual(
             sorted(BY_KIND),
             sorted(swift),

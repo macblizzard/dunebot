@@ -433,6 +433,12 @@ public protocol GatewayClientProtocol: AnyObject, Sendable {
     /// Rebuild a roster from that document (`POST /v1/backup/restore`).
     func restoreBackup(_ document: Data) async throws -> BackupRestoreResult
 
+    /// The files bots saved to this host (`GET /v1/files`), newest first, each with its signed link.
+    func hostFiles(bot: String?) async throws -> [HostFile]
+
+    /// Remove one stored file (`DELETE /v1/files/{bot}/{name}`); its old link then answers 404.
+    func deleteHostFile(bot: String, name: String) async throws
+
     /// Group chats hosted by this gateway (`GET /v1/rooms` on the bridge).
     func rooms() async throws -> [RoomSummary]
 
@@ -780,6 +786,8 @@ extension GatewayClientProtocol {
     public func restoreBackup(_ document: Data) async throws -> BackupRestoreResult {
         throw BotAdminUnavailable()
     }
+    public func hostFiles(bot: String?) async throws -> [HostFile] { throw BotAdminUnavailable() }
+    public func deleteHostFile(bot: String, name: String) async throws { throw BotAdminUnavailable() }
     public func registerPushRelay(_ url: String) async throws { throw BotAdminUnavailable() }
     public func reportPresence(bot: String?) async throws { throw BotAdminUnavailable() }
     public func sendTestPush() async throws { throw BotAdminUnavailable() }

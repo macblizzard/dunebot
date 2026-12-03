@@ -1046,6 +1046,17 @@ public actor GatewayClient: GatewayClientProtocol {
         return try await sessionPointer.restoreBackup(document)
     }
 
+    /// The host's file store: one route, both apps, and the web page reads the same rows.
+    public func hostFiles(bot: String? = nil) async throws -> [HostFile] {
+        guard let sessionPointer else { throw BotAdminUnavailable() }
+        return try await sessionPointer.hostFiles(bot: bot)
+    }
+
+    public func deleteHostFile(bot: String, name: String) async throws {
+        guard let sessionPointer else { throw BotAdminUnavailable() }
+        try await sessionPointer.deleteHostFile(bot: bot, name: name)
+    }
+
     /// Banners are the bridge's too: it is the process that sees every bot's replies.
     public func registerPushRelay(_ url: String) async throws {
         guard let sessionPointer else { throw BotAdminUnavailable() }

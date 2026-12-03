@@ -133,6 +133,11 @@ can grep for `| MISSING`.
 | A picture or file in the transcript | `Sources/DuneUI/AttachmentPictureThumbnail.swift`, `Sources/DuneUI/AttachmentFileRow.swift` | bridge HTTP | `GET /v1/attachments/{attachment_id}`, `GET /v1/attachments`, `GET /v1/attachments/{profile}/{name}` | host |
 | Upload a file the transcript will reference | `Sources/DuneKit/MessageAttachments.swift`, `Sources/DuneKit/AttachmentFiles.swift` | bridge HTTP | `POST /v1/attachments` | host |
 | Remove an attachment | `Apps/DuneMac/Conversation/MacAttachmentQuickLook.swift` — Delete | bridge HTTP | `DELETE /v1/attachments/{attachment_id}` | host |
+| A bot saves a file for the owner | `duned/assets/agent-skills/file-share` (the bot, not the app) — `share_file` | bridge HTTP | `POST /v1/files/{bot}/{name}` | host — raw body, 100 MB cap, answers the signed link and the `file` block |
+| The files bots shared, with a link you can open | `Sources/DuneUI/FilesPane.swift`, used by `Apps/DuneMac/Views/MacSettingsView.swift` and `Apps/DuneMobile/Views/SettingsScreen.swift` — Settings ▸ Files | bridge HTTP | `GET /v1/files`, `DELETE /v1/files/{bot}/{name}` | host — the store is `duned/src/files.rs` on the data volume; a row whose answer has no `url` says so |
+| Downloading a shared file from its link | the `file` card's Download, the Files pane's Open, the web page's Open | bridge HTTP (no bearer: the signed link is the credential) | `GET /files/{bot}/{name}` | host — HMAC link, seven days, `Content-Disposition`, `ETag`, `Range`; see `docs/FILES.md` |
+| A file the host holds, as a card in the chat | `Sources/DuneCards/BlocksTalk.swift` (`BlocksFileView`), `Sources/DuneCards/BlocksModel.swift`; web `duned/assets/web/blocks.js` | bridge HTTP | `GET /v1/cards/{card_id}` | host — the `file` block is catalogued and validated like every other kind |
+| The Files page in the browser | `duned/src/web/files.rs` at `/app/files`, linked from Settings | web (server-rendered) | `GET /app/files`, `GET /app/files/delete`, `POST /app/files/delete` | host — Delete is a confirmation page, never a one-click row |
 | The bot reads a PDF, deck or sheet | `duned/assets/agent-skills/office-files` (the bot, not the app) | bridge HTTP | `POST /v1/office/extract` | host |
 
 ## A bot's settings

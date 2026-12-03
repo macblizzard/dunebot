@@ -86,6 +86,10 @@ BRIDGE_METHODS: dict[str, str | None] = {
     "askBot": None,
     "botCategories": None,
     "botDefaults": None,
+    # The host's own file store (`duned/src/files.rs`, `docs/FILES.md`). No engine twin: bytes on
+    # the data volume, with a signed link minted for the origin that asked.
+    "hostFiles": None,
+    "deleteHostFile": None,
     "botPreviews": None,
     "botTransfers": None,
     "cancelCredentialCard": None,

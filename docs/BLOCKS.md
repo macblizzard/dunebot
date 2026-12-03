@@ -78,6 +78,7 @@ an unknown function is refused by name.
 | `tiles` | `items` 2–8 [{`title`, `subtitle`, `image`, `icon`, `ask`, `run`}] | `ask` fills the composer, `run` sends |
 | `images` | `title`, `images` 1–12 [{`url` (https), `caption`, `source`}] | real photos only |
 | `source` | `text`, `url` (https) | the last line of an answer |
+| `file` | `name`, `url` (the signed link, http or https), `size` (bytes), `mime`, `title` | a file the host holds — never an invented link |
 
 ## Atoms
 

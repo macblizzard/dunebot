@@ -1730,6 +1730,45 @@
     return line;
   }
 
+  /** Bytes as a person reads them: 512 B, 46 KB, 2.4 MB. A file card never shows a raw count. */
+  function fileSize(value) {
+    var n = Number(value);
+    if (!isFinite(n) || n < 0) return "";
+    if (n < 1024) return n + " B";
+    if (n < 1024 * 1024) return (n / 1024).toFixed(n < 10 * 1024 ? 1 : 0) + " KB";
+    if (n < 1024 * 1024 * 1024) return (n / (1024 * 1024)).toFixed(1) + " MB";
+    return (n / (1024 * 1024 * 1024)).toFixed(1) + " GB";
+  }
+
+  /**
+   * A file the host holds. The card is a signpost, not a fetch: the Download button is a plain
+   * anchor to the signed link, so the browser's own download (with Range, resume and the host's
+   * Content-Disposition) is what saves the bytes.
+   */
+  function drawFile(spec) {
+    var card = el("div", "blk-file");
+    var icon = el("span", "blk-file-icon");
+    add(icon, "📄");
+    card.appendChild(icon);
+    var body = el("div", "blk-file-body");
+    var name = el("div", "blk-file-name");
+    add(name, text(spec.name));
+    body.appendChild(name);
+    var meta = [];
+    var size = fileSize(spec.size);
+    if (size) meta.push(size);
+    if (spec.mime) meta.push(String(spec.mime));
+    if (spec.title) meta.push(String(spec.title));
+    if (meta.length) {
+      var line = el("div", "blk-file-meta");
+      add(line, meta.join(" · "));
+      body.appendChild(line);
+    }
+    card.appendChild(body);
+    card.appendChild(anchor("Download", spec.url));
+    return card;
+  }
+
   /** A row of chips: a short string, or `{text, tone: "accent"}`. */
   function chipsOf(items) {
     var chips = el("div", "blk-chips");
@@ -1770,6 +1809,7 @@
     "tiles": drawTiles,
     "images": drawImages,
     "source": drawSource,
+    "file": drawFile,
     "heading": drawHeading,
     "text": drawText,
     "stat": drawStat,

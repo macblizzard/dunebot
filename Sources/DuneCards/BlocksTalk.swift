@@ -319,6 +319,60 @@ struct BlocksSourceView: View {
     }
 }
 
+// MARK: - A file the host holds
+
+/// One file the host holds. The card is a signpost, not a download: `Link` opens the host's signed
+/// URL and the platform's own download saves the bytes, with the host's `Content-Disposition` and
+/// `Range`. Nothing here fetches a file into memory, and no link is ever built here.
+struct BlocksFileView: View {
+    let file: BlocksBlock.FileBlock
+    let theme: CardTheme
+
+    private var detail: String? {
+        let parts = [file.sizeText, file.mime, file.title].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        BlocksPanel(theme: theme) {
+            HStack(spacing: 10) {
+                Image(systemName: "doc.fill")
+                    .font(.system(size: 20))
+                    .foregroundStyle(theme.mutedInk)
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: file.name)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(theme.ink)
+                        .lineLimit(2)
+                    if let detail {
+                        Text(verbatim: detail)
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(theme.mutedInk)
+                            .lineLimit(2)
+                    }
+                }
+
+                Spacer(minLength: 6)
+
+                Link(destination: file.url) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.down.circle")
+                            .font(.system(size: 10.5, weight: .semibold))
+                        Text(verbatim: "Download")
+                            .font(.system(size: 11, weight: .semibold))
+                    }
+                    .foregroundStyle(theme.accent)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(Capsule().fill(theme.accent.opacity(0.12)))
+                }
+                .accessibilityLabel(Text(verbatim: "Download \(file.name)"))
+            }
+        }
+    }
+}
+
 // MARK: - A type this build does not know
 
 /// The fallback: a block this build cannot draw, drawn anyway.
