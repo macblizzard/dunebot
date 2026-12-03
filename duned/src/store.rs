@@ -167,7 +167,10 @@ const CARD_SNAPSHOT_RETENTION_SECONDS: f64 = 180.0 * 86_400.0;
 /// 5 — `rooms` and `room_events`: group chats this host owns itself. An engine host keeps its
 ///     rooms on the engine (`groups.*`); a host with no engine had no group chat at all, because
 ///     the translator in `rooms.rs` asked a socket that was not there.
-pub(crate) const SCHEMA_VERSION: i32 = 5;
+/// 6 — `room_conversations`: which conversation a member answers in for one room. A room turn used
+///     to speak in the bot's own chat conversation, so a line written in a group chat turned up in
+///     that bot's direct chat.
+pub(crate) const SCHEMA_VERSION: i32 = 6;
 
 impl Store {
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
@@ -191,6 +194,9 @@ impl Store {
         }
         if from < 5 {
             conn.execute_batch(SCHEMA_V5)?;
+        }
+        if from < 6 {
+            conn.execute_batch(SCHEMA_V6)?;
         }
         if from < SCHEMA_VERSION {
             // A const integer formatted into a pragma: there is no bound-parameter form for this one.
@@ -453,6 +459,62 @@ const SCHEMA_V5: &str = "
     );
     CREATE INDEX IF NOT EXISTS idx_room_events_room ON room_events(room_id, seq);
 ";
+
+/// Schema 6 — the conversation a room's member answers in.
+///
+/// A room turn used to speak in the bot's own chat conversation (`conversation_ensure`), which is
+/// the transcript every app opens: the bot's line in a group chat appeared in its direct chat as
+/// well. One conversation per `(room, member)` fixes that, and the mapping is a table rather than a
+/// name convention because a room id and a bot id are both opaque strings a reader would otherwise
+/// have to join by hand.
+///
+/// The conversations it points at are written `archived = 1` (`Store::room_conversation_ensure`),
+/// which is what makes the fix hold: the partial unique index on `archived = 0` means such a row can
+/// never take the bot's current slot, and every transcript reader joins `conversations` on
+/// `archived = 0`, so a room's words never page into the chat. `room_events` stays the room's own log;
+/// this table only says where a member's thinking happened.
+const SCHEMA_V6: &str = "
+    CREATE TABLE IF NOT EXISTS room_conversations (
+        room_id         TEXT NOT NULL,
+        bot             TEXT NOT NULL,
+        conversation_id TEXT NOT NULL,
+        created_at      REAL NOT NULL,
+        PRIMARY KEY (room_id, bot)
+    );
+    CREATE INDEX IF NOT EXISTS idx_room_conversations_conversation
+        ON room_conversations(conversation_id);
+";
+
+/// One `conversations` row by id, scoped to its bot, on a connection the caller already holds. The
+/// single place a `Conversation` is selected, so the chat route and a room's mapping cannot disagree
+/// about which columns make one.
+fn conversation_by_id(conn: &Connection, bot: &str, id: &str) -> Option<Conversation> {
+    conn.query_row(
+        "SELECT id, bot, title, hidden, archived, resume_id, base_context,
+                created_at, updated_at, archived_at
+         FROM conversations WHERE bot = ?1 AND id = ?2",
+        params![bot, id],
+        conversation_row,
+    )
+    .optional()
+    .ok()
+    .flatten()
+}
+
+/// The mapped room conversation for a `(room, member)` pair, when the mapping and the conversation
+/// both still exist.
+fn room_conversation_row(conn: &Connection, room_id: &str, bot: &str) -> Option<Conversation> {
+    let id: Option<String> = conn
+        .query_row(
+            "SELECT conversation_id FROM room_conversations WHERE room_id = ?1 AND bot = ?2",
+            params![room_id, bot],
+            |r| r.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten();
+    id.and_then(|id| conversation_by_id(conn, bot, &id))
+}
 
 /// Map one `conversations` row, selected in the order every reader above asks for it.
 fn conversation_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Conversation> {
@@ -790,16 +852,69 @@ impl Store {
     /// One conversation by id, scoped to its bot — an id that belongs to another bot is not found.
     pub fn conversation_get(&self, bot: &str, id: &str) -> Option<Conversation> {
         let conn = self.conn.lock().unwrap();
-        conn.query_row(
-            "SELECT id, bot, title, hidden, archived, resume_id, base_context,
-                    created_at, updated_at, archived_at
-             FROM conversations WHERE bot = ?1 AND id = ?2",
-            params![bot, id],
-            conversation_row,
-        )
-        .optional()
-        .ok()
-        .flatten()
+        conversation_by_id(&conn, bot, id)
+    }
+
+    /// The conversation this member answers in for one room, or `None` when the pair has not spoken
+    /// yet (and no conversation has been minted for it).
+    ///
+    /// A mapping whose conversation is gone reads as `None`, so the caller mints a fresh one rather
+    /// than writing rows under an id no reader can find.
+    pub fn room_conversation(&self, room_id: &str, bot: &str) -> Option<Conversation> {
+        let conn = self.conn.lock().unwrap();
+        room_conversation_row(&conn, room_id, bot)
+    }
+
+    /// The room-scoped conversation for `(room_id, bot)`, minted on first use: `room-<token>`,
+    /// `archived = 1`, `hidden = 1`.
+    ///
+    /// A new function rather than [`Store::conversation_start`] because that one writes
+    /// `archived = 0` — the row the apps open. On a bot with no conversation yet it would take the
+    /// current slot, which is the owner's direct chat silently switching to a group chat; on one with
+    /// a conversation the partial unique index would refuse the insert outright. Archived is what
+    /// makes a room turn unable to touch either: the index excludes it, and every transcript reader
+    /// (`harness_page`, `harness_recent`, `harness_preview`, search) joins on `archived = 0`.
+    ///
+    /// `None` means the rows could not be stored. The caller must refuse the turn: falling back to
+    /// the bot's chat is the bug this function exists to prevent.
+    pub fn room_conversation_ensure(&self, room_id: &str, bot: &str) -> Option<Conversation> {
+        let conn = self.conn.lock().unwrap();
+        if let Some(existing) = room_conversation_row(&conn, room_id, bot) {
+            return Some(existing);
+        }
+        let at = now();
+        let id = format!("room-{}", crate::auth::random_token(12));
+        // Both rows or neither: a mapping with no conversation would answer `None` for ever, and a
+        // conversation with no mapping would be an archived row in nobody's history.
+        let tx = conn.unchecked_transaction().ok()?;
+        let wrote = tx
+            .execute(
+                "INSERT INTO conversations
+                    (id, bot, title, hidden, archived, resume_id, base_context,
+                     created_at, updated_at, archived_at)
+                 VALUES (?1, ?2, NULL, 1, 1, NULL, NULL, ?3, ?3, ?3)",
+                params![id, bot, at],
+            )
+            .unwrap_or(0);
+        // `DO UPDATE` rather than `OR IGNORE`: a mapping can survive its conversation (a bot deleted
+        // and re-created under the same name), and a mapping that was never refreshed would refuse
+        // that bot's room turns for ever.
+        let mapped = wrote == 1
+            && tx
+                .execute(
+                    "INSERT INTO room_conversations (room_id, bot, conversation_id, created_at)
+                     VALUES (?1, ?2, ?3, ?4)
+                     ON CONFLICT(room_id, bot)
+                     DO UPDATE SET conversation_id = excluded.conversation_id,
+                                   created_at = excluded.created_at",
+                    params![room_id, bot, id, at],
+                )
+                .unwrap_or(0)
+                == 1;
+        if !mapped || tx.commit().is_err() {
+            return None;
+        }
+        conversation_by_id(&conn, bot, &id)
     }
 
     /// Start an empty conversation for a bot. The caller archives the previous one first; the partial
@@ -913,6 +1028,11 @@ impl Store {
     }
 
     /// Every conversation of this bot that is archived, newest first, with what it holds.
+    ///
+    /// A room's conversation is archived too — that is how it stays out of the current slot — but it
+    /// is not part of the owner's chat history: it is the context one member answers in for one
+    /// group chat, and the room's own log is where those words are read. The mapping table is the
+    /// authority for the exclusion, so no second flag can drift from it.
     pub fn conversation_archived(&self, bot: &str) -> Vec<ArchivedConversation> {
         let conn = self.conn.lock().unwrap();
         let sql = "SELECT c.id, c.title, c.hidden, c.created_at, c.archived_at,
@@ -922,6 +1042,8 @@ impl Store {
                           ON m.conversation_id = c.id AND m.bot = c.bot
                          AND length(trim(m.content)) > 0
                    WHERE c.bot = ?1 AND c.archived = 1
+                     AND NOT EXISTS (SELECT 1 FROM room_conversations rc
+                                      WHERE rc.bot = c.bot AND rc.conversation_id = c.id)
                    GROUP BY c.id
                    ORDER BY c.archived_at DESC, c.created_at DESC";
         conn.prepare(sql)
@@ -1258,25 +1380,43 @@ impl Store {
         .unwrap_or(0)
     }
 
-    /// The newest non-empty rows, oldest first — the context a fresh ACP session is injected with.
+    /// The newest non-empty rows of the bot's **current** conversation, oldest first — the context a
+    /// fresh ACP session is injected with.
+    ///
+    /// A thin wrapper over [`Store::harness_recent_in`] so the chat keeps meaning "the conversation
+    /// the apps open". A room's turn asks the explicit form with its own conversation id: injecting
+    /// the direct chat's rows into a group chat would be the same leak the other way round.
+    pub fn harness_recent(&self, bot: &str, count: i64) -> Vec<HarnessRow> {
+        match self.conversation_current(bot) {
+            Some(conversation) => self.harness_recent_in(bot, &conversation.id, count),
+            None => Vec::new(),
+        }
+    }
+
+    /// The newest non-empty rows of one conversation, oldest first.
     ///
     /// Rows a compaction folded are skipped: the summary stands in for them, and replaying both would
     /// send the same conversation to the model twice.
-    pub fn harness_recent(&self, bot: &str, count: i64) -> Vec<HarnessRow> {
+    pub fn harness_recent_in(
+        &self,
+        bot: &str,
+        conversation_id: &str,
+        count: i64,
+    ) -> Vec<HarnessRow> {
         let conn = self.conn.lock().unwrap();
         let sql = "SELECT id, session_id, turn_id, role, content, timestamp
                    FROM (SELECT m.id, m.session_id, m.turn_id, m.role, m.content, m.timestamp
                          FROM harness_messages m
                          JOIN conversations c
-                           ON c.id = m.conversation_id AND c.bot = m.bot AND c.archived = 0
-                         WHERE m.bot = ?1 AND m.folded = 0
+                           ON c.id = m.conversation_id AND c.bot = m.bot
+                         WHERE m.bot = ?1 AND m.conversation_id = ?2 AND m.folded = 0
                            AND length(trim(m.content)) > 0
-                         ORDER BY m.id DESC LIMIT ?2)
+                         ORDER BY m.id DESC LIMIT ?3)
                    ORDER BY id ASC";
         conn.prepare(sql)
             .and_then(|mut stmt| {
                 let rows = stmt
-                    .query_map(params![bot, count.clamp(0, 64)], |r| {
+                    .query_map(params![bot, conversation_id, count.clamp(0, 64)], |r| {
                         Ok(HarnessRow {
                             id: r.get(0)?,
                             session_id: r.get(1)?,
@@ -1524,6 +1664,9 @@ impl Store {
         // The conversations themselves go with the transcript: a bot re-created under the same name
         // must not inherit the old one's titles, archive or resume id.
         let _ = conn.execute("DELETE FROM conversations WHERE bot = ?1", params![bot]);
+        // And the rooms it answered in: the mapping would otherwise outlive the conversation it
+        // points at, and a bot re-created under the same name must answer its rooms in fresh ones.
+        let _ = conn.execute("DELETE FROM room_conversations WHERE bot = ?1", params![bot]);
         let _ = conn.execute("DELETE FROM bot_sessions WHERE profile = ?1", params![bot]);
         let _ = conn.execute("DELETE FROM pet_sessions WHERE profile = ?1", params![bot]);
         let _ = conn.execute("DELETE FROM push_watch WHERE profile = ?1", params![bot]);
@@ -2369,5 +2512,108 @@ mod usage_tests {
         };
         assert_eq!(version, SCHEMA_VERSION);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod room_conversation_tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn scratch(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "duned-store-roomcnv-{tag}-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("scratch");
+        dir
+    }
+
+    fn store(tag: &str) -> (Store, PathBuf) {
+        let dir = scratch(tag);
+        let store = Store::open(&dir.join("bridge.db")).expect("store");
+        (store, dir)
+    }
+
+    #[test]
+    fn a_room_conversation_is_archived_so_it_can_never_be_the_current_one() {
+        let (store, dir) = store("archived");
+        let chat = store.conversation_ensure("aria");
+        let room = store.room_conversation_ensure("lab-1", "aria").expect("minted");
+
+        assert_ne!(room.id, chat.id);
+        assert!(room.archived, "archived is what keeps it out of the current slot");
+        assert!(room.hidden, "and out of the owner's archive list");
+        assert!(room.id.starts_with("room-"), "a room id is recognisable: {}", room.id);
+
+        // The chat the apps open is exactly the one it was, and the bot never got a second current
+        // conversation (the partial unique index would have refused the insert).
+        assert_eq!(store.conversation_current("aria").unwrap().id, chat.id);
+        assert_eq!(store.room_conversation("lab-1", "aria").unwrap().id, room.id);
+        // Asking again hands back the same conversation rather than minting a second one.
+        assert_eq!(store.room_conversation_ensure("lab-1", "aria").unwrap().id, room.id);
+        assert!(store.conversation_archived("aria").is_empty(),
+                "a room's context is not one of the owner's archived conversations");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn two_rooms_with_one_member_speak_in_two_conversations() {
+        let (store, dir) = store("two-rooms");
+        let first = store.room_conversation_ensure("lab-1", "aria").unwrap();
+        let second = store.room_conversation_ensure("lab-2", "aria").unwrap();
+        assert_ne!(first.id, second.id, "one conversation per room, not one per bot");
+        assert_eq!(store.room_conversation("lab-1", "aria").unwrap().id, first.id);
+        assert_eq!(store.room_conversation("lab-2", "aria").unwrap().id, second.id);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_room_rows_are_in_its_conversation_and_never_in_the_chat_page() {
+        let (store, dir) = store("rows");
+        let chat = store.conversation_ensure("aria");
+        let room = store.room_conversation_ensure("lab-1", "aria").unwrap();
+        store.append_harness_message_to("aria", &room.id, &room.id, "turn-1", "user", "hello room");
+        store.append_harness_message_to("aria", &chat.id, &chat.id, "turn-2", "user", "hello aria");
+
+        assert_eq!(store.conversation_total("aria", &room.id), 1, "the room keeps its words");
+        let page = store.harness_page("aria", None, 50);
+        assert_eq!(page.len(), 1, "the chat page has the chat's row only");
+        assert_eq!(page[0].content, "hello aria");
+        assert_eq!(store.harness_total("aria"), 1);
+        // The injected context is the conversation's own: a room turn must not be handed the chat's
+        // words (nor the chat the room's).
+        assert_eq!(store.harness_recent("aria", 10).len(), 1);
+        assert_eq!(store.harness_recent("aria", 10)[0].content, "hello aria");
+        assert_eq!(store.harness_recent_in("aria", &room.id, 10).len(), 1);
+        assert_eq!(store.harness_recent_in("aria", &room.id, 10)[0].content, "hello room");
+        assert!(store.search_harness("hello room", 10).is_empty(),
+                "a room's words are not in the chat's search either");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_mapping_survives_a_restart() {
+        let dir = scratch("restart");
+        let path = dir.join("bridge.db");
+        let room_id;
+        {
+            let store = Store::open(&path).expect("store");
+            room_id = store.room_conversation_ensure("lab-1", "aria").unwrap().id;
+            store.append_harness_message_to("aria", &room_id, &room_id, "t", "user", "before");
+        }
+        // A second `Store` over the same file is the restart: nothing is cached in the first.
+        let store = Store::open(&path).expect("reopened");
+        let reopened = store.room_conversation("lab-1", "aria").expect("mapping survived");
+        assert_eq!(reopened.id, room_id);
+        assert_eq!(store.conversation_total("aria", &room_id), 1);
+        assert!(store.conversation_current("aria").is_none(),
+                "a restart does not promote the room's conversation to current");
+        assert_eq!(store.conversation_archived("aria").len(), 0);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

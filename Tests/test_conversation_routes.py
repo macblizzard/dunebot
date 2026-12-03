@@ -163,10 +163,11 @@ class NoConversationRouteReachesForAnEngine(unittest.TestCase):
 
 class TheStoreCarriesTheConversation(unittest.TestCase):
     def test_the_schema_has_conversations_and_the_two_transcript_columns(self):
-        # The ladder moved to 5 when this host grew its own rooms (`rooms`, `room_events`); v4 added
+        # The ladder moved to 6 when a room's turn got a conversation of its own
+        # (`room_conversations`); 5 added this host's own rooms (`rooms`, `room_events`), v4 added
         # `turn_usage` and v3 the conversations tables this guards. The tables below are still v3's,
         # and they must still be there under whichever version is current.
-        self.assertIn("pub(crate) const SCHEMA_VERSION: i32 = 5", STORE)
+        self.assertIn("pub(crate) const SCHEMA_VERSION: i32 = 6", STORE)
         self.assertIn("const SCHEMA_V3", STORE)
         schema = block(STORE, "const SCHEMA_V3", '";')
         for token in (
@@ -190,9 +191,14 @@ class TheStoreCarriesTheConversation(unittest.TestCase):
                 body = block(STORE, f"pub fn {method}(", "\n    ///")
                 self.assertIn("JOIN conversations c", body, f"{method} is not conversation-scoped")
                 self.assertIn("c.archived = 0", body)
-        # The context a turn is injected with skips what a compaction folded.
-        recent = block(STORE, "pub fn harness_recent(", "\n    ///")
+        # The context a turn is injected with skips what a compaction folded — and comes from the
+        # turn's own conversation: `harness_recent` is the chat's wrapper over the explicit form,
+        # which a room's turn calls with its own id.
+        recent = block(STORE, "pub fn harness_recent_in(", "\n    ///")
         self.assertIn("m.folded = 0", recent)
+        self.assertIn("m.conversation_id = ?2", recent)
+        wrapper = block(STORE, "pub fn harness_recent(", "\n    ///")
+        self.assertIn("harness_recent_in(", wrapper)
 
     def test_a_fold_marks_rows_rather_than_removing_them(self):
         body = block(STORE, "pub fn conversation_fold(", "\n    ///")

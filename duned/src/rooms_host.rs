@@ -319,7 +319,7 @@ pub async fn send(
         &room,
         text,
         event_id,
-        |bot, prompt| ask_member(Arc::clone(st), bot, prompt),
+        |bot, prompt| ask_member(Arc::clone(st), room_id, bot, prompt),
     )
     .await
 }
@@ -486,9 +486,26 @@ fn turn_prompt(st: &AppState, room: &crate::store::Room) -> String {
     prompt
 }
 
-/// The real turn: one headless harness turn, the same one a routine fires, and the text it said.
-async fn ask_member(st: Arc<AppState>, bot: String, prompt: String) -> Result<String, String> {
-    let fire = crate::harness_turn::fire_routine_turn(st, &bot, &prompt).await?;
+/// Ask one member for its line — in the conversation that belongs to **this room and this member**.
+///
+/// It used to call `fire_routine_turn`, which speaks in the bot's chat conversation, so the line a
+/// bot wrote here also appeared in its direct chat. The room's conversation is minted on first use
+/// and archived, so it can never take the bot's current slot (`store::Store::room_conversation_ensure`
+/// says why). A pair whose conversation cannot be stored is a refused turn, never a fallback to the
+/// chat: falling back is the bug.
+async fn ask_member(
+    st: Arc<AppState>,
+    room_id: &str,
+    bot: String,
+    prompt: String,
+) -> Result<String, String> {
+    let conversation = st
+        .store
+        .room_conversation_ensure(room_id, &bot)
+        .ok_or_else(|| {
+            format!("{bot} has no conversation for this room, so its turn was not asked")
+        })?;
+    let fire = crate::harness_turn::fire_room_turn(st, &bot, &prompt, &conversation).await?;
     let (status, detail, said) = fire.outcome_with_text().await;
     match (status.as_str(), said) {
         ("ok", Some(text)) if !text.trim().is_empty() => Ok(text),
@@ -784,6 +801,67 @@ mod tests {
         assert!(!engine_host(&st), "a fresh host has no engine");
         std::fs::create_dir_all(st.engine_home.join("profiles").join("cody")).unwrap();
         assert!(engine_host(&st), "a profile under profiles/ means an engine owns the host");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A line a bot writes in a room is not a line in its direct chat: the room's turn speaks in a
+    /// conversation of the room's own, one per `(room, member)`, and the chat the apps open is left
+    /// with exactly the rows it had.
+    ///
+    /// This drives the real member path (`ask_member` → `fire_room_turn` → `drive_turn`). Each
+    /// binding names a real driver and the test image has no such binary, so every turn ends in an
+    /// error at the spawn — after the user row is written, which is the row this test reads without
+    /// an ACP child.
+    #[tokio::test]
+    async fn a_room_turn_answers_in_the_rooms_conversation_not_the_bots_chat() {
+        let (st, dir) = host("rooms-isolated", &["zoned", "zoro"]);
+        // A binding that names a real driver the image does not have: the turn fails at the spawn,
+        // which is after `drive_turn` wrote its rows.
+        for bot in ["zoned", "zoro"] {
+            let harness = crate::harness::binding::harness_home(&st.home, bot);
+            std::fs::write(harness.join("binding.json"), r#"{"harness":"opencode"}"#).unwrap();
+        }
+        // A room needs two members, so this one has a second bot whose chat is never seeded: the
+        // assertions below are about `zoned`, and `zoro` must be untouched in the same way.
+        let first = make_room(&st, "First", &["zoned", "zoro"]).await;
+        let second = make_room(&st, "Second", &["zoned", "zoro"]).await;
+        let chat = st.store.conversation_ensure("zoned");
+        st.store.append_harness_message_to(
+            "zoned", &chat.id, &chat.id, "turn-chat", "user", "hello zoned",
+        );
+
+        for room in [&first, &second] {
+            for bot in ["zoned", "zoro"] {
+                let said = ask_member(
+                    Arc::clone(&st),
+                    &room.room_id,
+                    bot.to_string(),
+                    "hello room".to_string(),
+                )
+                .await;
+                assert!(said.is_err(), "a bot whose driver cannot start does not answer");
+            }
+        }
+
+        let in_first = st.store.room_conversation(&first.room_id, "zoned").expect("minted");
+        let in_second = st.store.room_conversation(&second.room_id, "zoned").expect("minted");
+        assert_ne!(in_first.id, in_second.id, "two rooms with one member use two conversations");
+        assert_ne!(
+            in_first.id,
+            st.store.room_conversation(&first.room_id, "zoro").unwrap().id,
+            "and two members of one room use two more",
+        );
+        assert_eq!(in_first.id, st.store.room_conversation(&first.room_id, "zoned").unwrap().id,
+                   "a second send reuses the room's own");
+
+        assert_eq!(st.store.conversation_current("zoned").expect("still has a chat").id, chat.id,
+                   "the room's conversation never becomes the bot's current one");
+        assert_eq!(st.store.conversation_total("zoned", &chat.id), 1, "the chat gained nothing");
+        assert_eq!(st.store.conversation_total("zoned", &in_first.id), 1);
+        assert_eq!(st.store.conversation_total("zoned", &in_second.id), 1);
+        let page = st.store.harness_page("zoned", None, 50);
+        assert_eq!(page.len(), 1, "the chat's transcript is exactly what it was");
+        assert_eq!(page[0].content, "hello zoned");
         let _ = std::fs::remove_dir_all(dir);
     }
 }
