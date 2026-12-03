@@ -112,5 +112,5 @@ echo "publish with:"
 # it treats them as a run id and dies on a 404 (api.github.com/.../runs/dist/<product>-*.ipa/...).
 # Artifacts built here are published with the publisher itself, which takes paths. Printed as one
 # line on purpose: a backslash continuation in a hint is the kind of thing that breaks on paste.
-echo "  python3 Tools/release/publish_altstore.py --ipa dist/$PRODUCT-$VERSION-b$BUILD.ipa --mac-dmg dist/$PRODUCT-macOS-$VERSION.dmg --repo macblizzard/dunebot --downloads-repo macblizzard/dunebot-downloads"
+echo "  python3 Tools/release/publish_altstore.py --ipa dist/$PRODUCT-$VERSION-b$BUILD.ipa --mac-dmg dist/$PRODUCT-macOS-$VERSION.dmg --repo macblizzard/dunebot --downloads-repo macblizzard/dunebot-releases"
 echo "  (publish_github.sh is only for runner builds: it takes a run id, not paths)"
