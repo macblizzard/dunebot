@@ -30,9 +30,14 @@ pub struct Capabilities {
     /// `session/cancel` (a notification in v1). Without it a turn can only be timed out.
     pub session_cancel: bool,
     /// Whether a **second** `session/prompt` on a session whose prompt is still in flight is queued
-    /// by the agent rather than refused — what `POST …/messages/{turn_id}/steer` needs. ACP v1 has no
-    /// steering notification, so this is a property of the CLI, and a driver nobody has observed
-    /// queueing one claims `false`: the route then answers 501 instead of dropping the correction.
+    /// by the agent rather than refused — what `POST …/messages/{turn_id}/steer` needs to put the
+    /// owner's words *inside* the running turn. ACP v1 has no steering notification, so this is a
+    /// property of the CLI, and a driver nobody has observed queueing one claims `false`.
+    ///
+    /// `false` is not a refusal: the host keeps the message on its own queue, writes the row at once
+    /// and fires it as the next turn in the same conversation when this one ends (`harness_turn`).
+    /// The flag decides *where* a mid-turn message goes — into the live turn, or straight after it —
+    /// never whether the owner may speak.
     pub session_steer: bool,
     /// Whether the CLI asks before touching files/commands (`session/request_permission`). When
     /// false the gateway still handles a request if one arrives; it just does not expect one.
@@ -552,8 +557,8 @@ pub const CODEX: Driver = Driver {
 /// is how the gateway sends a block the agent never advertised and gets a validation error instead
 /// of a turn. `systemPrompt` is not in the contract either, so the persona is prepended to the first
 /// prompt, exactly as for the other three. A second prompt on a busy session is refused rather than
-/// queued (the profile permits one in-flight request per session), so `session_steer` is `false` and
-/// the steer route answers 501 instead of dropping a correction.
+/// queued (the profile permits one in-flight request per session), so `session_steer` is `false`:
+/// a mid-turn message is kept on the host's queue and answered as the next turn, never refused.
 ///
 /// ## Home and login
 ///

@@ -151,8 +151,9 @@ class NoConversationRouteReachesForAnEngine(unittest.TestCase):
         self.assertTrue(body)
         self.assertNotIn("engine_path", body)
         self.assertNotIn("send_bot_message", body)
-        # The running-turn table is the only source of "who can be steered".
-        self.assertIn("hub().steer_slot(&bot, &turn_id)", body)
+        # The running-turn table is the only source of "who can be steered" — and of whether the
+        # words go into the turn or onto the host's queue. One decision, in `hand_steer`.
+        self.assertIn("hub().hand_steer(&st.store, &bot, &turn_id, text.clone())", body)
 
     def test_reset_and_archive_never_delete_a_transcript_row(self):
         """History is archived, not destroyed — the one promise a reset must not break."""
