@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.732
+
+- **A bot backup can be chosen even when it has no file extension.** Importing from Files greyed out
+  any file that was not `.json` or `.zip`, so an export saved as a bare name could not be picked at
+  all and the import never started — the picker accepted only those two types. It offers any file
+  now; the host still decides whether the bytes are a backup and says so plainly when they are not.
+- **The import path itself works on a host that runs its own bots.** Three faults sat behind one
+  another: only this product's own `kind` was accepted (the fork this product grew from writes the
+  same document under another name), the bots were written into the engine's profile folder rather
+  than the roster's, and no bot was given the binding the roster filters on. An import now lands
+  bots you can see and a turn can start.
+
 ## 0.1.731
 
 - **Importing a Hermey export now lands bots you can see.** Three faults made one import a no-op:
