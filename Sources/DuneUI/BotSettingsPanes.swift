@@ -216,7 +216,7 @@ public struct DefaultSoulPane: View {
         // new bot now starts from.
         await onChange()
         status = reset
-            ? "Cleared. New bots start from this host's built-in again, and the box shows it above."
+            ? "Cleared. New bots start from this host's built-in again."
             : "Saved. New bots start from this."
     }
 }
@@ -258,11 +258,6 @@ public struct BackupPane: View {
             Text("Back up your bots")
                 .font(TypeScale.font(TypeScale.md, weight: .semibold))
                 .foregroundStyle(Tokens.textPrimary)
-            Text("\(botCount) bot\(botCount == 1 ? "" : "s") — name, description, soul, memory, notes and routines. Conversations are not included: this is for setting up a fresh Dunebot install.")
-                .font(TypeScale.font(TypeScale.caption))
-                .foregroundStyle(Tokens.textMuted)
-                .fixedSize(horizontal: false, vertical: true)
-
             HStack(spacing: 10) {
                 Button {
                     Task { await startExport() }

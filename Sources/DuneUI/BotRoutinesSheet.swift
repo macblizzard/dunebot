@@ -84,15 +84,8 @@ public struct BotRoutinesSheet: View {
                             .accessibilityIdentifier("routines.engineOnly")
                     }
                 } else {
-                // What a routine is, once, in the sheet's own words: the switch below is a real
-                // change to the host's scheduler, not a display filter.
-                Section {
-                    Text("Routines are the jobs this bot runs on a schedule, on the host itself. "
-                         + "A pause here survives a relaunch and applies to every device.")
-                        .font(TypeScale.font(TypeScale.sm))
-                        .foregroundStyle(Tokens.textSecondary)
-                }
-
+                // The list is the whole answer: a switch here is a real change to the host's
+                // scheduler, not a display filter.
                 if isLoading {
                     Section {
                         HStack(spacing: 10) {

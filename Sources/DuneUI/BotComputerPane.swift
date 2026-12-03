@@ -351,7 +351,7 @@ public struct BotComputerPane: View {
             Spacer()
             HStack(spacing: 8) {
                 Circle().fill(Tokens.success).frame(width: 6, height: 6)
-                Text("live preview · tap Open screen to watch, Take over to type")
+                Text("Live preview")
                     .font(TypeScale.font(TypeScale.label))
                     .foregroundStyle(Tokens.textSecondary)
                     .lineLimit(1)

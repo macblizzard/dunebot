@@ -44,9 +44,6 @@ struct ProvidersSettingsTab: View {
     private static let topInset: CGFloat = 18
     /// Room above and below every row's text, so a hairline never touches type.
     private static let rowPadding: CGFloat = 11
-    /// The measure for anything that is a sentence rather than a cell: past ~460 pt one line of
-    /// explanation runs the panel's whole width and stops being readable.
-    private static let noteMaxWidth: CGFloat = 460
     /// How often a pending row asks the host again. Two seconds is the pace of a browser approval —
     /// fast enough to feel like the app noticed, slow enough to be nothing on the host.
     private static let pollInterval: UInt64 = 2_000_000_000
@@ -66,14 +63,6 @@ struct ProvidersSettingsTab: View {
         let driver: ProviderDriver
         var id: String { driver.driver }
 
-        /// Whether this row is the one that prints the harness's name — and so the one that may
-        /// carry the harness's own sentence underneath it.
-        ///
-        /// One row per harness is the table's shape now that the LOGIN column holds the state, so
-        /// every row carries the name. The guard in `note(for:)` stays because the sentence belongs
-        /// to the harness and not to a credential: a table that ever splits one harness across rows
-        /// again — as it did when it drew one row per stored mask — must not repeat it.
-        var carriesName: Bool { true }
     }
 
     private var rows: [Row] {
@@ -108,7 +97,6 @@ struct ProvidersSettingsTab: View {
                                             : Tokens.surface.opacity(0.35))
                             hairline
                         }
-                        footerNote
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
@@ -219,8 +207,7 @@ struct ProvidersSettingsTab: View {
         }
     }
 
-    /// Name, what the harness says about itself, and — for a harness that cannot take a login — the
-    /// reason, clamped to two lines inside the text column rather than wrapped across the panel.
+    /// Name and what the harness says about itself.
     private func harnessCell(_ row: Row) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(row.driver.displayName)
@@ -234,15 +221,6 @@ struct ProvidersSettingsTab: View {
                     .foregroundStyle(Tokens.textDim)
                     .lineLimit(1)
                     .truncationMode(.middle)
-            }
-            if let sentence = note(for: row) {
-                Text(sentence)
-                    .font(TypeScale.font(TypeScale.caption))
-                    .foregroundStyle(Tokens.textMuted)
-                    .lineLimit(2)
-                    .truncationMode(.tail)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: Self.noteMaxWidth, alignment: .leading)
             }
 
             // What the host says the binary is, and what it says about moving it on. A row that
@@ -396,43 +374,6 @@ struct ProvidersSettingsTab: View {
                 .tint(Tokens.accent)
                 .duneFocusQuiet()
         }
-    }
-
-    /// What a row has to explain about itself, in its own column.
-    ///
-    /// The words are the **host's** (`GET /v1/harness/providers` → `lines`): the file it really
-    /// reads, whether that file is there, which provider variables are set, and the command to run.
-    /// An app that wrote this itself would be a fourth copy of a fact the host already knows — and
-    /// the last copy is what told the owner `omp` had "nowhere to put a login".
-    private func note(for row: Row) -> String? {
-        guard row.carriesName else { return nil }
-        // The host's own words first: the file it really reads, whether that file is there, and the
-        // command to run. This is the sentence the owner needs, and the host is the only place that
-        // knows it for a harness that keeps its logins outside a credential file.
-        let lines = row.driver.lines
-        if !lines.isEmpty { return lines.joined(separator: " ") }
-        // An older host sends no `lines`. It still told us whether it can write a login at all: a
-        // harness that reads a config file this build cannot write says so in its own words, and one
-        // that can take a login but did not explain is honest that the host was silent.
-        guard !row.driver.supported else {
-            return "This host did not say how this harness takes a login."
-        }
-        return "This harness reads its own config file, so there is no login to give it from here. "
-            + "Configure it with its own CLI on the host."
-    }
-
-    /// The pane's one host-wide fact: below the last row, behind the hairline that closes it.
-    private var footerNote: some View {
-        Text("One login per harness for this whole host — the single `opencode` account every bot "
-             + "uses. A key is written owner-only where the CLI reads it and never shown again: this "
-             + "list only ever has the host's mask.")
-            .font(TypeScale.font(TypeScale.caption))
-            .foregroundStyle(Tokens.textDim)
-            .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: Self.noteMaxWidth, alignment: .leading)
-            .padding(.top, 14)
-            .padding(.bottom, 4)
-            .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     // MARK: Reading
@@ -615,10 +556,6 @@ struct ProviderSignInSheet: View {
                     .font(.headline)
                 Spacer()
             }
-            Text("Every bot that runs \(driver.displayName) on this host uses this one login.")
-                .font(TypeScale.font(TypeScale.caption))
-                .foregroundStyle(Tokens.textMuted)
-
             switch setupKind {
             case .chatgpt:
                 chatGPTFlow
@@ -662,11 +599,6 @@ struct ProviderSignInSheet: View {
             Text(account.map { "Signed in as \($0)" } ?? "Signed in")
                 .font(TypeScale.font(TypeScale.caption, weight: .medium))
                 .foregroundStyle(Tokens.accent)
-            Text("This host already holds a ChatGPT login for \(driver.displayName). Signing in again "
-                 + "replaces it; every bot that runs this harness picks the new one up on its next turn.")
-                .font(TypeScale.font(TypeScale.caption))
-                .foregroundStyle(Tokens.textMuted)
-                .fixedSize(horizontal: false, vertical: true)
             HStack {
                 Spacer()
                 Button(busy ? "Starting" : "Sign in again") { Task { await start() } }
@@ -701,8 +633,7 @@ struct ProviderSignInSheet: View {
             }
         } else {
             Text(driver.login.setup?.instructions
-                 ?? "Sign in with the ChatGPT account this host's \(driver.displayName) uses. The host "
-                 + "opens its own page; the code it prints goes there, not here.")
+                 ?? "Sign in with the account this host's \(driver.displayName) uses.")
                 .font(TypeScale.font(TypeScale.caption))
                 .foregroundStyle(Tokens.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -729,10 +660,6 @@ struct ProviderSignInSheet: View {
                 .font(.system(.caption, design: .monospaced))
                 .foregroundStyle(Tokens.textMuted)
                 .accessibilityIdentifier("savedMask")
-            Text("Every bot that runs \(driver.displayName) uses it from its next turn. The key is not "
-                 + "kept anywhere in this app.")
-                .font(TypeScale.font(TypeScale.caption))
-                .foregroundStyle(Tokens.textMuted)
             HStack {
                 Spacer()
                 Button("Done") { close() }
@@ -769,8 +696,7 @@ struct ProviderSignInSheet: View {
     @ViewBuilder
     private var configFlow: some View {
         Text(driver.login.setup?.instructions
-             ?? "\(driver.displayName) reads its own config file, which this app does not write. "
-             + "Configure it with its own CLI on the host; its login is not something an app can set.")
+             ?? "\(driver.displayName) reads its own config file. Configure it with its own CLI on the host.")
             .font(TypeScale.font(TypeScale.caption))
             .foregroundStyle(Tokens.textSecondary)
             .fixedSize(horizontal: false, vertical: true)
@@ -895,10 +821,6 @@ private struct HarnessVersionCell: View {
     @ObservedObject var model: AppModel
     let driver: String
 
-    /// The measure for a sentence under a name: past ~460 pt one line runs the panel's whole width
-    /// and stops being readable.
-    private static let measure: CGFloat = 460
-
     @ViewBuilder
     var body: some View {
         if let harness = boardRow {
@@ -909,17 +831,6 @@ private struct HarnessVersionCell: View {
                     .lineLimit(1)
 
                 statusLine(harness)
-
-                // A driver the image bakes has no npm package to install, and the row says so
-                // rather than leaving a missing button unexplained.
-                if let sentence = harness.notUpdatableSentence {
-                    Text(sentence)
-                        .font(TypeScale.font(TypeScale.caption))
-                        .foregroundStyle(Tokens.textDim)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .frame(maxWidth: Self.measure, alignment: .leading)
-                }
 
                 updateLine
             }

@@ -45,8 +45,7 @@ struct MacNewSkillForm: View {
                 VStack(alignment: .leading, spacing: 16) {
                     MacFormField(title: "Name",
                                  hint: "Lowercase letters, digits and single hyphens, starting and "
-                                     + "ending with a letter or digit. It becomes the folder the "
-                                     + "skill lives in, and the name \(botName) reaches for.") {
+                                     + "ending with a letter or digit.") {
                         TextField("release-notes", text: $name)
                             .textFieldStyle(.roundedBorder)
                             .font(TypeScale.mono(TypeScale.sm))

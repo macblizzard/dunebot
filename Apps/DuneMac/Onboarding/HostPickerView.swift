@@ -67,11 +67,6 @@ struct HostPickerView: View {
                     .duneFocusQuiet()
                     .padding(.top, 10)
 
-                    Text("Each host keeps its own credential, its own conversations and the bot it had open. Signing in to one does not sign out of the others.")
-                        .font(TypeScale.font(TypeScale.label))
-                        .foregroundStyle(Tokens.textDim)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 12)
                 }
                 .frame(maxWidth: 520, alignment: .leading)
                 .padding(.horizontal, 30)
@@ -89,7 +84,7 @@ struct HostPickerView: View {
             Text("Choose a host")
                 .font(TypeScale.font(Tokens.textXL, weight: .semibold))
                 .foregroundStyle(Tokens.textPrimary)
-            Text("You have \(rows.count) saved. Pick the one to open; the others keep their credentials and their place.")
+            Text("You have \(rows.count) saved.")
                 .font(TypeScale.font(TypeScale.sm))
                 .foregroundStyle(Tokens.textMuted)
                 .fixedSize(horizontal: false, vertical: true)

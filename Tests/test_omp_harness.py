@@ -169,13 +169,19 @@ class ThePanelIsTruthful(unittest.TestCase):
         self.assertIn('@if env.present { "set" } @else { "not set" }', text,
                       "a variable's state must be drawn, and it is presence only")
 
-    def test_the_apps_render_the_hosts_lines_rather_than_their_own_copy(self) -> None:
-        # One builder in Rust (`credentials::auth_lines`), so the Mac, the phone and the web page
-        # cannot describe the same driver differently.
+    def test_the_panes_carry_no_per_driver_copy_of_their_own(self) -> None:
+        # One builder in Rust (`credentials::auth_lines`) is the only place a driver is described,
+        # and the browser's providers page is where those lines are printed. The app rows stopped
+        # printing them (ambient text, removed on the owner's ask), so what must not come back is an
+        # app-side sentence that names one driver differently from another.
         for path in (MAC_PANEL, IOS_PANEL):
             text = read(path)
-            self.assertIn("driver.lines", text,
-                          f"{path.name} writes its own omp copy instead of the host's lines")
+            self.assertNotIn("driver.lines", text,
+                             f"{path.name} prints the host's per-driver lines again")
+            for driver in ("opencode", "codex", "omp"):
+                self.assertNotIn(f'"{driver} is not installed', text)
+        web = read(ROOT / "duned" / "src" / "web" / "mod.rs")
+        self.assertIn("for line in &driver.lines", web)
 
     def test_the_two_harnesses_are_told_apart(self) -> None:
         # `supported` (a writable credential file) is *not* "can I sign in": omp can, by command.

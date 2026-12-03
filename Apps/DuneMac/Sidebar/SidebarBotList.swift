@@ -217,16 +217,15 @@ struct SidebarBotList: View {
                 BotCategorySheet(
                     title: "New category",
                     confirmTitle: "Create",
-                    explanation: bot.map {
-                        "“\($0.displayName)” moves into it. Groups are stored on the host, so the phone and this Mac show the same ones."
-                    } ?? "Groups are stored on the host, so the phone and this Mac show the same ones.",
+                    explanation: bot.map { "“\($0.displayName)” moves into it." }
+                        ?? "A bot with no group sits in Uncategorized.",
                     commit: { name in await createCategory(named: name, assignTo: bot) })
                 .duneSheetChrome()
             case .renameCategory(let category):
                 BotCategorySheet(
                     title: "Rename “\(category.name)”",
                     confirmTitle: "Rename",
-                    explanation: "Every device that shows this group shows the new name.",
+                    explanation: "",
                     initialName: category.name,
                     commit: { name in await rename(category, to: name) })
                 .duneSheetChrome()

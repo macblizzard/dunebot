@@ -514,7 +514,7 @@ struct ConversationScreen: View {
             Button("Keep it", role: .cancel) {}
             .duneFocusQuiet()
         } message: {
-            Text("This phone forgets its thread with \(title) and starts a new one on the next message. The old conversation stays on the host, and you can still open it there.")
+            Text("This starts a new thread on the next message; the old conversation stays on the host.")
         }
         .alert("Couldn’t add attachment", isPresented: noticeBinding) {
             Button("OK", role: .cancel) { notice = nil }

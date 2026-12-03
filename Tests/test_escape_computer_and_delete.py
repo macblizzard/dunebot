@@ -302,7 +302,9 @@ class ABotHasItsOwnNotes(unittest.TestCase):
         self.assertIn("try await save(text)", self.NOTES)
         # "Could not read it" must not look like "nothing written yet".
         self.assertIn("loaded.error", self.NOTES)
-        self.assertIn("Stored on the host", self.NOTES)
+        # The note is host state, and the sheet says so once — but not as a paragraph under the
+        # editor: the class's own doc comment records it, and the row no longer carries a sentence.
+        self.assertNotIn("Stored on the host", self.NOTES)
 
 
 class BannersArriveWhileTheAppIsShut(unittest.TestCase):

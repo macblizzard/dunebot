@@ -188,7 +188,7 @@ class TheSkillsSheetHoldsNoDocuments(unittest.TestCase):
         for name, source in (("Mac", MAC_CODE), ("phone", PHONE_CODE)):
             with self.subTest(app=name):
                 self.assertNotIn("Skills are the instructions", source)
-                self.assertIn("each one is a folder its harness loads", source)
+                self.assertNotIn("each one is a folder its harness loads", source)
 
 
 class TheSoulPaneCarriesThePersona(unittest.TestCase):
@@ -207,13 +207,16 @@ class TheSoulPaneCarriesThePersona(unittest.TestCase):
         # has always used, which write `PUT …/instructions` with no name.
         self.assertIn("load: { try await self.soul(for: bot) }", persona)
         self.assertIn("save: { try await self.saveSoul($0, for: bot) }", persona)
-        self.assertIn("PUT /v1/bots/{bot}/instructions", persona)
+        # The route is the model's own record, in its doc comment — the field no longer prints
+        # its HTTP path under the editor.
+        self.assertIn("PUT /v1/bots/{bot}/instructions", MODEL)
+        self.assertNotIn("PUT /v1/bots", FIELDS)
 
     def test_the_soul_document_is_the_other_field(self) -> None:
         soul = FIELDS.split('id: "soul"', 1)[1]
         self.assertIn('title: "Soul"', soul)
         self.assertIn('saveInstruction(text, name: "soul", for: bot)', soul)
-        self.assertIn("PUT /v1/bots/{bot}/instructions/soul", FIELDS)
+        self.assertIn("PUT /v1/bots/{bot}/instructions/soul", MODEL)
         # The route the save goes to names the document, so the two fields cannot write one store.
         self.assertIn('"instructions", name', code(KIT))
 
@@ -222,6 +225,8 @@ class TheSoulPaneCarriesThePersona(unittest.TestCase):
         self.assertTrue(pane, "the soul pane is gone")
         self.assertIn("ForEach(listing) { field in", pane)
         self.assertIn("Text(field.title)", pane)
+        # The caption is optional now: a field with nothing to add draws no line under its title.
+        self.assertIn("if !field.caption.isEmpty {", pane)
         self.assertIn("Text(field.caption)", pane)
         self.assertIn("TextEditor(text: draft(for: field))", pane)
         # The empty state is the field's own sentence — it names the document rather than leaving a
@@ -291,8 +296,9 @@ class BothAppsDrawTheSameSheet(unittest.TestCase):
 
     def test_the_mac_keeps_its_mcp_pane_and_its_size(self) -> None:
         self.assertIn("if kind == .mcp { return Kind.mcp.title }", MAC_CODE)
-        self.assertIn("Text(kind.explanation)", MAC_CODE)
         self.assertIn(".frame(width: 560, height: 520)", MAC_CODE)
+        # The sheet opens on its list, not on a paragraph about what skills and MCP servers are.
+        self.assertNotIn("kind.explanation", MAC_CODE)
 
 
 class TheDocsSayWhichPanelHoldsWhat(unittest.TestCase):

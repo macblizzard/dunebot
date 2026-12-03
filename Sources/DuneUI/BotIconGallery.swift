@@ -329,10 +329,6 @@ public struct BotFacePicker: View {
                 Text("\(BotAvatarShape.shipped(index: shapeIndex).name) · \(paletteName)")
                     .font(TypeScale.font(TypeScale.md, weight: .semibold))
                     .foregroundStyle(Tokens.textPrimary)
-                Text("Any body, any colour — the bot list, the chat header and your own message bubbles all take it.")
-                    .font(TypeScale.font(TypeScale.sm))
-                    .foregroundStyle(Tokens.textMuted)
-                    .fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
         }

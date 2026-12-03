@@ -71,9 +71,7 @@ public struct PushRelaySettings: View {
                 }
             }
 
-            Text("Install **Bark** (free, App Store), open its settings, copy the URL it shows and "
-                 + "paste it here. The host sends a banner when a bot replies in a chat you are not "
-                 + "reading — that is what makes notifications work with the app closed.")
+            Text("Install **Bark**, copy the URL it shows, and paste it here.")
                 .font(TypeScale.font(TypeScale.caption))
                 .foregroundStyle(Tokens.textDim)
                 .fixedSize(horizontal: false, vertical: true)

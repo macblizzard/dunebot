@@ -118,11 +118,14 @@ class ThePhoneConnectionHasExactlyThreeActions(unittest.TestCase):
         self.assertIn("showUnpairConfirm = true", CONNECTION)
         self.assertIn("Task { await app.unpair() }", SETTINGS)
 
-    def test_the_footer_describes_only_the_three(self) -> None:
+    def test_the_footer_names_only_the_verbs_the_section_has(self) -> None:
+        # The footer used to be a paragraph describing all three verbs; it is two short sentences
+        # now, and the guard is that it still names the right ones and never the removed pair.
         footer = block(CONNECTION, "} footer: {", ".font(TypeScale.font(TypeScale.label))")
         self.assertTrue(footer, "the pane's footer is gone")
-        for action in ("Connect a server", "Manage Devices", "Signing out"):
-            self.assertIn(action, footer, f"the footer no longer describes {action}")
+        self.assertIn("Signing out", footer)
+        self.assertIn("Connect a server", footer)
+        self.assertNotIn("Manage Devices lists", footer)
         self.assertNotIn("Disconnect", footer)
         self.assertNotIn("Sign in again", footer)
 

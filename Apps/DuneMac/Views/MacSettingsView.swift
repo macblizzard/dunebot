@@ -299,15 +299,6 @@ private struct ChatSettingsTab: View {
                     .foregroundStyle(Tokens.textMuted)
             } header: {
                 Text("What the chat draws")
-            } footer: {
-                // Compaction is the host's job, at its own `compression.threshold`: it compacts at
-                // the start of a turn when the context crosses it. A second threshold here was an
-                // opinion the app is not entitled to — and it could compact a thread the host was
-                // about to.
-                Text("The host compacts a conversation on its own when it nears the model's window. The header still shows how full the context is.")
-                    .font(TypeScale.font(TypeScale.caption))
-                    .foregroundStyle(Tokens.textMuted)
-                    .fixedSize(horizontal: false, vertical: true)
             }
 
             // The ceiling on one Bot Chat. Its own section because it is the one chat preference
@@ -326,11 +317,6 @@ private struct ChatSettingsTab: View {
                     .fixedSize(horizontal: false, vertical: true)
             } header: {
                 Text("Long conversations")
-            } footer: {
-                Text("Takes effect the next time you open a bot. Never turns the roll off; the conversation then only gets faster paging, not smaller.")
-                    .font(TypeScale.font(TypeScale.caption))
-                    .foregroundStyle(Tokens.textMuted)
-                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .formStyle(.grouped)
@@ -532,12 +518,10 @@ private struct ConnectionSettingsTab: View {
             } header: {
                 Text("Host")
             } footer: {
-                // Where it is kept matters on an unsigned build: the Keychain can refuse, and then the
-                // credential lives in a user-only file. Saying which one is why a relaunch is predictable.
                 Text(store.isPaired
                      ? (store.pairing?.isAccount == true
-                        ? "Signed in with an account. \(store.pairingStorageDescription ?? "")"
-                        : "Signed in with a device credential saved before pairing was removed. \(store.pairingStorageDescription ?? "")")
+                        ? "Signed in with an account."
+                        : "Signed in with a device credential saved before pairing was removed.")
                      : "Not signed in. Enter the host's address, a username and a password.")
                     .font(TypeScale.font(TypeScale.caption))
                     .foregroundStyle(Tokens.textMuted)
@@ -563,11 +547,6 @@ private struct ConnectionSettingsTab: View {
                 }
             } header: {
                 Text("This Mac")
-            } footer: {
-                Text("Connect a server takes an address and an account, or the password for a host already in the list that is signed out. Manage Devices lists the devices the host still trusts, so one can be revoked. Signing out forgets this host's credential and keeps it in the list — coming back is a password rather than a typed address.")
-                    .font(TypeScale.font(TypeScale.caption))
-                    .foregroundStyle(Tokens.textMuted)
-                    .fixedSize(horizontal: false, vertical: true)
             }
 
             // Every host this Mac knows, signed in or not. The active one is the app; the others are
@@ -630,8 +609,8 @@ private struct ConnectionSettingsTab: View {
             .duneFocusQuiet()
         } message: {
             Text(store.pairing?.isAccount == true
-                 ? "The session is revoked on the host (the logout route, best effort) and forgotten on this Mac. The host stays in the saved list, signed out — sign in again with your username and password to come back."
-                 : "The refresh token is deleted from this Mac. The host stays in the saved list, signed out. The device stays in the host's list until you revoke it there.")
+                 ? "The session is revoked on the host and forgotten on this Mac. The host stays in the saved list, signed out."
+                 : "The refresh token is deleted from this Mac. The device stays in the host's list until you revoke it there.")
         }
     }
 

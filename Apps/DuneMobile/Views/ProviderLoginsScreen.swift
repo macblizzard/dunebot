@@ -176,20 +176,11 @@ struct ProviderLoginsScreen: View {
                 }
             }
         } else if !driver.supported {
-            // The host's own sentences: the paths it reads, what is present, and the command — not
-            // this app's guess at them (`credentials::auth_lines`), and not one sentence that has to
-            // cover three harnesses. Fall back to the short form for a host that sent none.
-            if driver.lines.isEmpty {
-                Text("No app login: configure it with its own CLI on the host.")
-                    .font(TypeScale.font(TypeScale.caption))
-                    .foregroundStyle(Tokens.textMuted)
-            } else {
-                ForEach(driver.lines, id: \.self) { line in
-                    Text(line)
-                        .font(TypeScale.font(TypeScale.caption))
-                        .foregroundStyle(Tokens.textMuted)
-                }
-            }
+            // One line, and only because its next move is on the host: a harness that keeps its
+            // logins outside a credential file cannot be signed in from here.
+            Text("No app login — configure it with its own CLI on the host.")
+                .font(TypeScale.font(TypeScale.caption))
+                .foregroundStyle(Tokens.textMuted)
         } else {
             Text("Not signed in")
                 .font(TypeScale.font(TypeScale.caption))
@@ -285,13 +276,6 @@ struct ProviderLoginsScreen: View {
                             .foregroundStyle(Tokens.textDim)
                     }
                     Spacer(minLength: 0)
-                }
-
-                if let sentence = harness.notUpdatableSentence {
-                    Text(sentence)
-                        .font(TypeScale.font(TypeScale.caption))
-                        .foregroundStyle(Tokens.textDim)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
 
                 updateLine(driver)
@@ -486,9 +470,6 @@ struct HarnessSignInSheet: View {
                     case .configFile:
                         configFlow
                     }
-                } footer: {
-                    Text("Every bot that runs \(driver.displayName) on this host uses this login.")
-                        .font(TypeScale.font(TypeScale.caption))
                 }
 
                 if let failure {
@@ -538,10 +519,6 @@ struct HarnessSignInSheet: View {
         if state == .ready {
             Text(account.map { "Signed in as \($0)" } ?? "Signed in")
                 .font(TypeScale.font(TypeScale.md, weight: .medium))
-            Text("Signing in again replaces this login; every bot that runs this harness picks the new "
-                 + "one up on its next turn.")
-                .font(TypeScale.font(TypeScale.caption))
-                .foregroundStyle(Tokens.textMuted)
             Button(busy ? "Starting…" : "Sign in again") { Task { await start() } }
                 .disabled(busy)
                 .duneFocusQuiet()
@@ -589,9 +566,6 @@ struct HarnessSignInSheet: View {
                 .font(.system(.caption, design: .monospaced))
                 .foregroundStyle(Tokens.textMuted)
                 .accessibilityIdentifier("savedMask")
-            Text("Every bot that runs \(driver.displayName) uses it from its next turn.")
-                .font(TypeScale.font(TypeScale.caption))
-                .foregroundStyle(Tokens.textMuted)
         } else {
             Picker("Provider", selection: $provider) {
                 ForEach(choices) { choice in
@@ -616,8 +590,7 @@ struct HarnessSignInSheet: View {
     @ViewBuilder
     private var configFlow: some View {
         Text(driver.login.setup?.instructions
-             ?? "\(driver.displayName) reads its own config file, which this app does not write. "
-             + "Configure it with its own CLI on the host; its login is not something an app can set.")
+             ?? "\(driver.displayName) reads its own config file. Configure it with its own CLI on the host.")
             .font(TypeScale.font(TypeScale.caption))
             .foregroundStyle(Tokens.textSecondary)
     }

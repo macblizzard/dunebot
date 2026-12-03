@@ -46,10 +46,12 @@ struct BotCategorySheet: View {
                 .font(TypeScale.font(TypeScale.lg, weight: .semibold))
                 .foregroundStyle(Tokens.textPrimary)
 
-            Text(explanation)
-                .font(TypeScale.font(Tokens.textSM))
-                .foregroundStyle(Tokens.textMuted)
-                .fixedSize(horizontal: false, vertical: true)
+            if !explanation.isEmpty {
+                Text(explanation)
+                    .font(TypeScale.font(Tokens.textSM))
+                    .foregroundStyle(Tokens.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             TextField("Category name",
                       text: $name,
@@ -120,7 +122,7 @@ struct BotCategorySheet: View {
 #Preview("New category") {
     BotCategorySheet(title: "New category",
                      confirmTitle: "Create",
-                     explanation: "Groups live on the host, so the phone and this Mac show the same ones.",
+                     explanation: "",
                      commit: { _ in nil })
         .preferredColorScheme(.dark)
 }

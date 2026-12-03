@@ -403,8 +403,8 @@ fn appearance_control(session: &Session) -> Markup {
 /// The Desktop rows: what this host actually has, and the command that changes the half it can.
 ///
 /// Two different things are called "the desktop" and mixing them costs the user 1.3 GB for something
-/// the image already carries, so they are two rows with their own sentence. The command is rendered
-/// from the host's own `desktop_report` module, never retyped here.
+/// the image already carries, so they are two rows, each with its own state word. The command is
+/// rendered from the host's own `desktop_report` module, never retyped here.
 fn desktop_rows() -> Markup {
     let report = crate::desktop_report::from_env_payload();
     let installed = report["botComputer"]["installed"].as_bool().unwrap_or(false);
@@ -414,16 +414,8 @@ fn desktop_rows() -> Markup {
         .as_str()
         .unwrap_or_default()
         .to_string();
-    let bot_note = if installed {
-        "X, VNC and Chromium are in this image: every bot has a screen it can drive."
-    } else {
-        "This image does not carry X, VNC and Chromium; a bot's screen will not start."
-    };
-    let agent_note = if agent_on {
-        "On. A bot can address native applications by element instead of by pixel."
-    } else {
-        "Off. Native applications can only be driven by pixel without it."
-    };
+    // The rows say their state and nothing else: the sentence explaining each was ambient text.
+    let bot_note = if installed { "" } else { "A bot's screen will not start." };
     html! {
         (settings_row(
             "Bot computer",
@@ -434,7 +426,7 @@ fn desktop_rows() -> Markup {
         ))
         (settings_row(
             "Agent desktop",
-            agent_note,
+            "",
             html! { span class=(if agent_on { "settings-state ok" } else { "settings-state" }) {
                 (if agent_on { "On" } else { "Off" })
             }},
@@ -444,9 +436,6 @@ fn desktop_rows() -> Markup {
                 // Titled with the pane's own name so the row for the Mac's `Desktop` pane is
                 // findable by the same word in both apps (`web::tests` holds the lists together).
                 span class="settings-label" { "Desktop" }
-                span class="settings-note" {
-                    "Change it on the host, not here: this is the installer's own command, and it upgrades in place."
-                }
             }
             div class="settings-control" {
                 code class="settings-command" { (command) }
@@ -455,13 +444,16 @@ fn desktop_rows() -> Markup {
     }
 }
 
-/// One settings row: what it is, what it does, and the one control that does it.
+/// One settings row: its label and the one control that does it. The note is optional — a row that
+/// has nothing to add prints its label alone rather than a sentence about the host.
 fn settings_row(label: &str, note: &str, control: Markup) -> Markup {
     html! {
         div class="settings-row" {
             div class="settings-text" {
                 span class="settings-label" { (label) }
-                span class="settings-note" { (note) }
+                @if !note.is_empty() {
+                    span class="settings-note" { (note) }
+                }
             }
             div class="settings-control" { (control) }
         }
@@ -487,33 +479,12 @@ fn settings_disabled(label: &str, note: &str, reason: &str) -> Markup {
 /// linking to a page that would 404.
 fn bot_pages_rows(first_bot: Option<&str>) -> Markup {
     let named = match first_bot {
-        Some(bot) => format!(
-            " This row opens `{bot}`, the first bot on this host: this page is the host's, and the \
-             page it opens is one bot's. A bot's own panel opens its own."
-        ),
+        Some(bot) => format!(" Opens `{bot}`."),
         None => String::new(),
     };
     html! {
-        (bot_page_row(
-            "Computer",
-            &format!(
-                "The bot's own desktop: what it can see and drive on this machine, with its \
-                 status, Start and Stop, and the newest frame.{named}"
-            ),
-            first_bot,
-            "computer",
-            "Open",
-        ))
-        (bot_page_row(
-            "Library",
-            &format!(
-                "This bot's files in its harness home: the listing, the sizes and times, and the \
-                 text of a file that fits. Read-only.{named}"
-            ),
-            first_bot,
-            "library",
-            "Open",
-        ))
+        (bot_page_row("Computer", &named, first_bot, "computer", "Open"))
+        (bot_page_row("Library", &named, first_bot, "library", "Open"))
     }
 }
 
@@ -524,34 +495,12 @@ fn bot_pages_rows(first_bot: Option<&str>) -> Markup {
 /// instead of linking to a 404.
 fn bot_level_rows(first_bot: Option<&str>) -> Markup {
     let named = match first_bot {
-        Some(bot) => format!(
-            " This row opens `{bot}`, the first bot on this host: the page it opens is one bot's, \
-             and a bot's own panel opens its own."
-        ),
+        Some(bot) => format!(" Opens `{bot}`."),
         None => String::new(),
     };
     html! {
-        (bot_page_row(
-            "Skills",
-            &format!(
-                "The skills this bot can load, from the folder its harness reads: what is installed, \
-                 a bundled skill you can add, and the ones you added — removable.{named}"
-            ),
-            first_bot,
-            "skills",
-            "Open",
-        ))
-        (bot_page_row(
-            "MCP servers",
-            &format!(
-                "The MCP servers this bot's sessions are given: add a stdio command or an http \
-                 address, switch one off, or remove it. A credential is written once and never \
-                 shown again.{named}"
-            ),
-            first_bot,
-            "mcp",
-            "Open",
-        ))
+        (bot_page_row("Skills", &named, first_bot, "skills", "Open"))
+        (bot_page_row("MCP servers", &named, first_bot, "mcp", "Open"))
     }
 }
 
@@ -624,22 +573,11 @@ async fn settings_body(web: &Web, session: &Session, notice: Option<(StatusCode,
                         div class="settings-card" {
                             (settings_disabled(
                                 "Chat",
-                                "Enter sends, Shift+Enter breaks the line. The apps' further chat behaviour — \
-                                 dismissing the keyboard on send, voice, the composer hint — is stored per device.",
+                                "",
                                 "Chat behaviour is a device-local setting in the apps (AppStorage); the browser has no device profile to store it in.",
                             ))
-                            (settings_link(
-                                "Bots",
-                                "Every bot on this host, with the face, name and last words the Mac's roster draws.",
-                                "/app/bots",
-                                "All bots",
-                            ))
-                            (settings_link(
-                                "Approvals",
-                                "Everything waiting on an answer — approvals, clarify, secret and sudo requests — as forms that answer the turn.",
-                                "/app/cards",
-                                "Requests",
-                            ))
+                            (settings_link("Bots", "", "/app/bots", "All bots"))
+                            (settings_link("Approvals", "", "/app/cards", "Requests"))
                         }
                     }
                     // ---- Bots ----------------------------------------------------------
@@ -651,24 +589,9 @@ async fn settings_body(web: &Web, session: &Session, notice: Option<(StatusCode,
                             // straight to the page that performs the setting; the two bot-scoped
                             // ones open the first bot and say which, exactly as Computer and
                             // Library do below.
-                            (settings_link(
-                                "Bot defaults — persona, soul, memory",
-                                "What a new bot starts from: the default soul the host seeds a new bot with. Persona and memory are per bot, and the page says where each is edited.",
-                                "/app/defaults",
-                                "Open",
-                            ))
-                            (settings_link(
-                                "Categories",
-                                "The owner's groups, created, renamed and rearranged here. The roster already reads them per request, so a move shows up on the next page load.",
-                                "/app/categories",
-                                "Open",
-                            ))
-                            (settings_link(
-                                "Routines",
-                                "Scheduled prompts for a bot, kept in the host's routine document: add one, edit its schedule or prompt, pause it, delete it.",
-                                "/app/routines",
-                                "Open",
-                            ))
+                            (settings_link("Bot defaults — persona, soul, memory", "", "/app/defaults", "Open"))
+                            (settings_link("Categories", "", "/app/categories", "Open"))
+                            (settings_link("Routines", "", "/app/routines", "Open"))
                             (bot_level_rows(first_bot.as_deref()))
                         }
                     }
@@ -676,18 +599,8 @@ async fn settings_body(web: &Web, session: &Session, notice: Option<(StatusCode,
                     section class="settings-group" aria-labelledby="settings-host" {
                         h2 id="settings-host" { "Host" }
                         div class="settings-card" {
-                            (settings_link(
-                                "Providers",
-                                "Model providers and their keys, which the picker's catalogue is read from.",
-                                "/app/providers",
-                                "Providers",
-                            ))
-                            (settings_link(
-                                "Integrations",
-                                "The keys other services need — the same page as Providers, under its integration cards.",
-                                "/app/providers",
-                                "Integrations",
-                            ))
+                            (settings_link("Providers", "", "/app/providers", "Providers"))
+                            (settings_link("Integrations", "", "/app/providers", "Integrations"))
                             // The Mac's Desktop pane, as a group of its own: the state and the
                             // command, from the same `desktop_report` payload the apps read.
                             section class="settings-group" aria-labelledby="settings-desktop" {
@@ -701,7 +614,7 @@ async fn settings_body(web: &Web, session: &Session, notice: Option<(StatusCode,
                             (bot_pages_rows(first_bot.as_deref()))
                             (settings_disabled(
                                 "Vault",
-                                "The secrets a bot asks for from this host's vault.",
+                                "",
                                 "Vault setup is a native flow (1Password or the host's own vault); the browser has no vault client.",
                             ))
                             // Connection: the record, the running mode, and the one control that
@@ -737,21 +650,9 @@ async fn settings_body(web: &Web, session: &Session, notice: Option<(StatusCode,
                                     details {
                                         summary class="button ghost small" { "Change" }
                                         p class="settings-note" {
-                                            "Requests arrive "
-                                            @if running == Exposure::Tailscale {
-                                                "through the tailscale sidecar: HTTPS, tailnet-only. The port is \
-                                                 not published on the host."
-                                            } @else {
-                                                "on the host's own port as plain HTTP. The password is the whole \
-                                                 perimeter."
-                                            }
-                                        }
-                                        p class="settings-note" {
                                             "This page records what the host is running; it cannot switch it. To \
                                              move to Tailscale, put a key in " code { "TS_AUTHKEY" } " and start \
-                                             the compose profile that runs the sidecar — then come back and record \
-                                             Tailscale, which will then match. To move back, stop that profile and \
-                                             publish the port again, and say so here."
+                                             the compose profile that runs the sidecar."
                                         }
                                         form method="post" action="/app/settings/exposure" {
                                             input type="hidden" name="_csrf" value=(session.csrf);
@@ -809,12 +710,12 @@ async fn settings_body(web: &Web, session: &Session, notice: Option<(StatusCode,
                             ))
                             (settings_disabled(
                                 "Notifications",
-                                "Push and sounds for this device.",
+                                "",
                                 "Notifications are delivered to the native apps' devices; a browser tab has no push registration on this host.",
                             ))
                             (settings_disabled(
                                 "Caching",
-                                "How much of a conversation is kept for the model's cache.",
+                                "",
                                 "Cache settings live in the bot's harness configuration, which the browser does not edit.",
                             ))
                             div class="settings-row" {
@@ -822,8 +723,6 @@ async fn settings_body(web: &Web, session: &Session, notice: Option<(StatusCode,
                                     span class="settings-label" { "Sign out" }
                                     span class="settings-note" {
                                         "Signed in as " code { (username.clone().unwrap_or_else(|| "—".to_string())) }
-                                        " on this browser's own session. Signing out ends it here; the account and \
-                                         every other device stay signed in."
                                     }
                                 }
                                 div class="settings-control" {
@@ -844,21 +743,19 @@ async fn settings_body(web: &Web, session: &Session, notice: Option<(StatusCode,
                                     div class="settings-text" {
                                         span class="settings-label" { "No setup record yet" }
                                         span class="settings-note" {
-                                            "No setup record on this host: it was set up from the command line \
-                                             (" code { "duned user add" } "), so nothing recorded how it is reached. \
-                                             Record it above and it will be written now."
+                                            "Set up from the command line (" code { "duned user add" } ")."
                                         }
                                     }
                                 }
                             }
                             (settings_disabled(
                                 "Shortcuts",
-                                "The Mac's keyboard shortcuts and the phone's gestures.",
+                                "",
                                 "A browser owns its own keyboard; there is no host shortcut table to edit from here.",
                             ))
                             (settings_row(
                                 "About",
-                                concat!("Dunebot ", env!("CARGO_PKG_VERSION"), " · web app served by this host's duned."),
+                                "",
                                 html! { span class="meta" { (host_name.clone()) } },
                             ))
                         }

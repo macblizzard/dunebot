@@ -121,7 +121,7 @@ struct OnboardingView: View {
                 .fixedSize(horizontal: false, vertical: true)
 
             SetupCommandRow(command: OnboardingGuide.composeCommand,
-                            caption: "Requires Docker. The container keeps its data in a volume named `duned-data`.",
+                            caption: "Requires Docker.",
                             copied: $copied)
 
             VStack(alignment: .leading, spacing: 8) {

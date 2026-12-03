@@ -77,10 +77,6 @@ struct VaultScreen: View {
                                 .duneFocusQuiet()
                             }
                     }
-                } footer: {
-                    Text("Secrets your bots use, kept on this host. A value is written once and never "
-                         + "shown again — it can be replaced, never read.")
-                        .font(TypeScale.font(TypeScale.label))
                 }
             }
 
@@ -267,9 +263,6 @@ struct VaultAddSheet: View {
                     }
                     .disabled(!nameIsValid || creating)
                     .duneFocusQuiet()
-                } footer: {
-                    Text("Next you type the value into the same sheet a bot's login card uses. The host "
-                         + "keeps it; this phone never sees it again.")
                 }
             }
             .listStyle(.insetGrouped)

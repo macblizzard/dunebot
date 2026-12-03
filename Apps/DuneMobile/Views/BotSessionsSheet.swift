@@ -88,7 +88,7 @@ struct BotSessionsSheet: View {
                     row(session)
                 }
             } footer: {
-                Text("Newest first. OPEN is the conversation this bot opens with; anything else was started on the host — a routine's run, another bot, or a terminal.")
+                Text("Newest first. OPEN is the conversation this bot opens with.")
                     .font(TypeScale.font(TypeScale.sm))
                     .foregroundStyle(Tokens.textDim)
             }
@@ -206,7 +206,7 @@ struct BotSessionsSheet: View {
         ContentUnavailableView {
             Label("No sessions", systemImage: "clock.arrow.circlepath")
         } description: {
-            Text("The host lists no conversations for \(bot.displayName). The chat this bot opens with counts as one — if it is missing too, the connection has not answered a session list yet.")
+            Text("The host has not answered a session list yet.")
         } actions: {
             Button("Try again") {
                 Task { await model.loadSessions() }

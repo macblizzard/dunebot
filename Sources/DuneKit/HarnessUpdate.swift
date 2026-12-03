@@ -65,15 +65,6 @@ public struct HostHarness: Sendable, Equatable, Identifiable {
     /// The installed version is the image's own pin. Never drawn from a `nil` answer.
     public var isUpToDate: Bool { updateAvailable == false }
 
-    /// Why this row has no Update button, in one sentence — the same words the host's refusal uses
-    /// (`update::not_updatable`), so the reason a button is missing and the reason a press would be
-    /// refused cannot drift apart.
-    public var notUpdatableSentence: String? {
-        guard !updatable else { return nil }
-        return "\(displayName) is not installed from npm on this host, so an update has no package to "
-            + "install; a newer image is how it moves forward."
-    }
-
     static func decode(_ row: [String: Any]) -> HostHarness? {
         guard let id = (row["id"] as? String)?
             .trimmingCharacters(in: .whitespacesAndNewlines), !id.isEmpty else { return nil }

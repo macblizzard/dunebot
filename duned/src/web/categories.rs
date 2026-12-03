@@ -108,7 +108,7 @@ fn body(
                     h2 { "The groups belong to this host's engine" }
                     p { (crate::categories::ENGINE_ONLY_SENTENCE) }
                     p class="meta" {
-                        "The rail still draws the grouping the engine reports, per request. Moving a bot between groups is done from the app that talks to the engine; this page cannot create, rename or reorder them on a host with an engine."
+                        "This page cannot create, rename or reorder groups on a host with an engine."
                     }
                 }
             } @else {
@@ -120,7 +120,7 @@ fn body(
                             h2 { "The categories file could not be read" }
                             div class="notice bad" { (error) }
                             p class="meta" {
-                                "Nothing was changed and nothing will be written until the file parses. It is " code { (crate::categories::FILE) } " in this host's state directory."
+                                "Nothing was changed; nothing is written until the file parses."
                             }
                         }
                     }
@@ -128,8 +128,8 @@ fn body(
                         section class="card" {
                             h2 { "New group" }
                             p class="meta" {
-                                "A group is a heading in the rail. Its name is what the apps read as a bot's `category`, and a name at most "
-                                (crate::categories::MAX_NAME_CHARS) " characters; two names that differ only by case are one group."
+                                "At most " (crate::categories::MAX_NAME_CHARS) " characters; two names that "
+                                "differ only by case are one group."
                             }
                             form method="post" action="/app/categories" autocomplete="off" {
                                 input type="hidden" name="_csrf" value=(session.csrf);
@@ -229,9 +229,6 @@ fn body(
                                 p class="meta" { "Every bot on this host is in a group." }
                             } @else {
                                 p { (uncategorised.join(", ")) }
-                                p class="meta" {
-                                    "A bot is filed from its own panel (Group ▸ Category), which writes the same file this page edits."
-                                }
                             }
                         }
                     }

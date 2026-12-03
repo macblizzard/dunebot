@@ -157,13 +157,6 @@ public struct BotNotesSheet: View {
                 Text("Saved · \(savedAt.formatted(date: .omitted, time: .shortened))")
                     .font(TypeScale.font(TypeScale.caption))
                     .foregroundStyle(Tokens.textMuted)
-            } else if !isDirty {
-                // Where the note came from, said once: the point of the row is that another device
-                // sees the same words.
-                Text("Stored on the host — every device reads this same note.")
-                    .font(TypeScale.font(TypeScale.caption))
-                    .foregroundStyle(Tokens.textDim)
-                    .lineLimit(1)
             }
 
             Spacer(minLength: 8)

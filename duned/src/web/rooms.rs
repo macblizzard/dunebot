@@ -850,10 +850,6 @@ async fn render_new(web: &Web, session: &Session, error: Option<String>) -> Resp
                 }
                 section class="card" {
                     h2 { "Pick two or more bots" }
-                    p class="meta" {
-                        "They answer in the order they are listed here, each reading what the one "
-                        "before it said. Membership is fixed when the group chat is made."
-                    }
                     @if bots.len() < 2 {
                         p class="notice bad" {
                             "This host has fewer than two bots, so there is nobody to put in a group chat."

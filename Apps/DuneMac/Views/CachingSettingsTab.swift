@@ -87,11 +87,6 @@ struct CachingSettingsTab: View {
             .duneFocusQuiet()
         } header: {
             Text(CacheCopy.limitTitle)
-        } footer: {
-            Text(CacheCopy.limitFooter)
-                .font(TypeScale.font(TypeScale.caption))
-                .foregroundStyle(Tokens.textMuted)
-                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -107,10 +102,6 @@ struct CachingSettingsTab: View {
             }
         } header: {
             Text(CacheCopy.usageHeader)
-        } footer: {
-            Text(CacheCopy.usageFooter)
-                .font(TypeScale.font(TypeScale.caption))
-                .foregroundStyle(Tokens.textMuted)
         }
     }
 

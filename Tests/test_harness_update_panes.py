@@ -14,6 +14,7 @@ version it did not read. The behavioural half of the board lives in Rust
 
 from __future__ import annotations
 
+import re
 import unittest
 from pathlib import Path
 
@@ -140,13 +141,42 @@ class ThePanesDrawTheVersionAndOneVerb(unittest.TestCase):
             self.assertIn('"Update"', source, name)
             self.assertIn("model.startHarnessUpdate(driver", source, name)
 
-    def test_a_driver_that_cannot_be_updated_says_why_in_one_sentence(self) -> None:
-        # The sentence is the host's own copy (`update::not_updatable`), written once in DuneKit so
-        # the reason a button is missing and the reason a press would be refused cannot drift.
-        self.assertIn("public var notUpdatableSentence: String?", VALUES)
-        self.assertIn("not installed from npm on this host", VALUES)
+    def test_a_row_carries_no_sentence_whether_or_not_it_is_updatable(self) -> None:
+        # A harness row is a name, its version line and its verbs. The sentence explaining why a
+        # driver has no Update button is gone from both shells (the owner asked for the ambient
+        # text away), so no row — updatable or not — prints one under the name.
+        self.assertNotIn("notUpdatableSentence", VALUES)
         for name, source in (("ProvidersSettingsTab", MAC_PANE), ("ProviderLoginsScreen", PHONE_PANE)):
-            self.assertIn("harness.notUpdatableSentence", source, name)
+            self.assertNotIn("notUpdatableSentence", source, name)
+            self.assertNotIn("func note(for row: Row)", source, name)
+            self.assertNotIn("driver.lines", source, name)
+        # The host's refusal still reaches the owner: a press the host will not honour prints its own
+        # sentence, verbatim and never as a code.
+        for name, source in (("ProvidersSettingsTab", MAC_PANE), ("ProviderLoginsScreen", PHONE_PANE)):
+            refused = block(source, "case .refused(let sentence):", "}")
+            self.assertIn("Text(sentence)", refused, name)
+
+    def test_an_updatable_row_carries_no_sentence(self) -> None:
+        # The row that offers **Update** is the one that carried the most prose: the host's `lines`
+        # under the name, and the app's own sentence for a harness it cannot move. It is a name, a
+        # version line and verbs now — and the cell's drawn strings are pinned, so a note cannot be
+        # added back without failing here.
+        cell = block(MAC_PANE, "private func harnessCell(_ row: Row) -> some View {",
+                     "\n    /// `version · transport`")
+        self.assertTrue(cell, "the harness cell is gone")
+        self.assertEqual(re.findall(r"Text\(([\w.]+)\)", cell),
+                         ["row.driver.displayName", "detail"],
+                         "a sentence is drawn on the harness row again")
+        self.assertNotIn("lines", cell)
+        self.assertNotIn("note(", cell)
+        version = block(MAC_PANE, "private struct HarnessVersionCell: View {",
+                        "\nprivate struct HarnessUpdateButton")
+        self.assertTrue(version, "the version cell is gone")
+        self.assertNotIn("notUpdatableSentence", version)
+        # The same for the phone's row.
+        phone = block(PHONE_PANE, "private func driverRow(", "private func actionLine(")
+        if phone:
+            self.assertNotIn("notUpdatableSentence", phone)
 
     def test_a_null_update_answer_is_unknown_and_never_up_to_date(self) -> None:
         self.assertIn("public var isUpToDate: Bool { updateAvailable == false }", VALUES)

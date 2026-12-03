@@ -159,7 +159,7 @@ struct MacModelSheet: View {
             }
 
             Text(conversationIsOpen
-                 ? "The model becomes this bot's default. The conversation you have open keeps the model it started with — reset it to use the new one. The effort level applies from the next turn."
+                 ? "New turns use this model; the open conversation keeps the one it started with."
                  : "This becomes the bot's default for new conversations with this bot.")
                 .font(TypeScale.font(TypeScale.caption))
                 .foregroundStyle(Tokens.textDim)
@@ -416,7 +416,7 @@ struct MacModelSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            Text("Left on inherit, pictures go to whatever model answers this bot's turns. A separate vision model is cheaper when the main one is expensive — it is the model `vision_analyze` and the host's own image handling call.")
+            Text("Left on inherit, pictures go to the model that answers this bot's turns.")
                 .font(TypeScale.font(TypeScale.caption))
                 .foregroundStyle(Tokens.textDim)
                 .fixedSize(horizontal: false, vertical: true)

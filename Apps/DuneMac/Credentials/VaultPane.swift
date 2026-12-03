@@ -38,11 +38,6 @@ struct VaultSettingsTab: View {
                 content
             } header: {
                 Text("Vault")
-            } footer: {
-                Text("Secrets your bots use, kept on this host. A value is written once and never shown "
-                     + "again — it can be replaced, never read. A bot can ask to use one by name.")
-                    .font(TypeScale.font(TypeScale.caption))
-                    .foregroundStyle(Tokens.textMuted)
             }
 
             if let actionError {

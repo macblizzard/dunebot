@@ -204,10 +204,12 @@ class TheFormMatchesTheReference(unittest.TestCase):
                        'Text("When")',
                        'Section("What should it do?")',
                        "Picker(\"Send to\"",
-                       'Text("Results are always kept in the routine\'s history too.")',
                        'Section("Advanced")',
                        'Button("Create Routine")'):
             self.assertIn(anchor, EDITOR, f"the form is missing {anchor!r}")
+        # The footer that explained where results are kept is gone: it is not a field, and the
+        # history is where a person looks, not something the form has to promise.
+        self.assertNotIn("Results are always kept in the routine's history too.", EDITOR)
 
     def test_every_schedule_mode_is_offered(self) -> None:
         self.assertIn("ForEach(RoutineScheduleMode.allCases)", EDITOR)
@@ -225,8 +227,12 @@ class TheFormMatchesTheReference(unittest.TestCase):
     def test_a_one_shot_must_be_in_the_future(self) -> None:
         self.assertIn("if mode == .once { return onceAt > Date() }", ROUTINES)
 
-    def test_times_are_the_phones_clock_and_say_so(self) -> None:
-        self.assertIn("the host resolves them in the profile's timezone", EDITOR)
+    def test_the_form_makes_no_claim_about_whose_clock_it_is(self) -> None:
+        # The footer that explained the host's timezone resolution went with the ambient text. What
+        # must stay true is that the form sends a wall-clock time and the host resolves it, which is
+        # the model's job, not a caption's.
+        self.assertNotIn("the host resolves them in the profile's timezone", EDITOR)
+        self.assertIn("RoutineScheduleMode", EDITOR)
 
 
 # Removed with the Python bridge: `TheBridgeStillCompiles` ast-parsed every `.py` file in

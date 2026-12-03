@@ -355,7 +355,7 @@ struct BotModelSheet: View {
         } header: {
             Text("Aux · Vision model")
         } footer: {
-            Text("The model that looks at pictures. Inheriting sends them to whatever answers the bot's turns; a separate one is cheaper when the main model is expensive.")
+            Text("Inheriting sends pictures to the model that answers the bot's turns.")
         }
     }
 

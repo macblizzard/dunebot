@@ -596,12 +596,6 @@ public struct ClientLogView: View {
             Text("Nothing logged yet")
                 .font(TypeScale.font(TypeScale.lg, weight: .medium))
                 .foregroundStyle(Tokens.textPrimary)
-            Text("The app writes here when it connects, fails, retries or loses a message — so the next problem leaves a trail.")
-                .font(TypeScale.font(TypeScale.sm))
-                .foregroundStyle(Tokens.textMuted)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 32)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

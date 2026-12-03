@@ -44,15 +44,6 @@ struct BotToolsSheet: View {
             }
         }
 
-        /// What "off" means. Never "hidden and still callable" — it is off.
-        var explanation: String {
-            switch self {
-            case .skills:
-                return "Skills are what this bot can do: each one is a folder its harness loads, with a SKILL.md saying when to use it. Turning one off removes it from the bot's own index, so it cannot be reached by name either. Other bots keep theirs."
-            case .mcp:
-                return "MCP servers give this bot tools from outside Dunebot. Turning one off stops it being started for this bot; the tools it provided disappear on the next turn."
-            }
-        }
     }
 
     let bot: Bot
@@ -308,7 +299,7 @@ struct BotToolsSheet: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if !skill.enabled {
-                    Text("off — its SKILL.md is set aside, so the next turn does not load it")
+                    Text("off")
                         .font(TypeScale.font(TypeScale.caption))
                         .foregroundStyle(Tokens.textMuted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -394,9 +385,11 @@ struct BotToolsSheet: View {
             } header: {
                 Text("MCP servers")
             } footer: {
-                Text(serversFooter)
-                    .font(TypeScale.font(TypeScale.sm))
-                    .fixedSize(horizontal: false, vertical: true)
+                if !serversFooter.isEmpty {
+                    Text(serversFooter)
+                        .font(TypeScale.font(TypeScale.sm))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
         .listStyle(.insetGrouped)
@@ -440,13 +433,9 @@ struct BotToolsSheet: View {
     }
 
     private var serversFooter: String {
-        guard !hostServers.isEmpty else {
-            return "This host keeps a bot's MCP servers beside its binding, and hands them to the "
-                 + "agent when it opens a session."
-        }
+        guard !hostServers.isEmpty else { return "" }
         let on = hostServers.filter(\.enabled).count
-        return "\(on) of \(hostServers.count) on. A change is picked up when the bot's next session "
-             + "opens — an agent is given its servers once, at the start of a session."
+        return "\(on) of \(hostServers.count) on."
     }
 
     private func setHostServer(_ server: HostMCPServer, enabled: Bool) async {
@@ -500,12 +489,6 @@ struct BotToolsSheet: View {
 
     private var list: some View {
         List {
-            Section {
-                Text(kind.explanation)
-                    .font(TypeScale.font(TypeScale.sm))
-                    .foregroundStyle(Tokens.textSecondary)
-            }
-
             if let failure {
                 Section {
                     Label(failure, systemImage: "exclamationmark.triangle")
@@ -696,9 +679,7 @@ private struct NewSkillSheet: View {
                 } header: {
                     Text("Name")
                 } footer: {
-                    Text("Lowercase letters, digits and single hyphens, starting and ending with a "
-                         + "letter or digit. It becomes the folder the skill lives in, and the name "
-                         + "\(botName) reaches for.")
+                    Text("Lowercase letters, digits and single hyphens, starting and ending with a letter or digit.")
                         .font(TypeScale.font(TypeScale.sm))
                 }
 
@@ -708,8 +689,7 @@ private struct NewSkillSheet: View {
                 } header: {
                     Text("Description")
                 } footer: {
-                    Text("The line the Skills list prints under the name. Leave it empty and the list "
-                         + "shows the name alone.")
+                    Text("Leave it empty and the list shows the name alone.")
                         .font(TypeScale.font(TypeScale.sm))
                 }
 
@@ -805,8 +785,7 @@ private struct NewMCPServerSheet: View {
                 } header: {
                     Text("Name")
                 } footer: {
-                    Text("Lowercase letters, digits and single hyphens, starting and ending with a "
-                         + "letter or digit. It is the name \(botName) calls this server by.")
+                    Text("Lowercase letters, digits and single hyphens, starting and ending with a letter or digit.")
                         .font(TypeScale.font(TypeScale.sm))
                 }
 
@@ -842,8 +821,7 @@ private struct NewMCPServerSheet: View {
                     } header: {
                         Text("Command")
                     } footer: {
-                        Text("The program this host runs to start the server, and what it is given — "
-                             + "for example `npx` with `-y` and `server-github`.")
+                        Text("For example `npx` with `-y` and `server-github`.")
                             .font(TypeScale.font(TypeScale.sm))
                     }
                     variables("Environment", rows: $draft.env, keyHint: "TOKEN",

@@ -39,7 +39,6 @@ struct AccountSignInSheet: View {
                 VStack(alignment: .leading, spacing: 14) {
                     rememberedHosts
                     fields
-                    Text(footnote)
                     if let message = errorText ?? store.signInNotice {
                         errorRow(message)
                     }
@@ -75,7 +74,7 @@ struct AccountSignInSheet: View {
                 .font(TypeScale.font(Tokens.textXL, weight: .semibold))
                 .foregroundStyle(Tokens.textPrimary)
 
-            Text("Use the username and password of an account on the host. This works from anywhere the host is reachable.")
+            Text("Use the username and password of an account on the host.")
                 .font(TypeScale.font(Tokens.textSM))
                 .foregroundStyle(Tokens.textMuted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -184,10 +183,6 @@ struct AccountSignInSheet: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var footnote: String {
-        "The host answers with its own refusal — a wrong password and a throttled window each get their own sentence, shown as written."
     }
 
     private func errorRow(_ message: String) -> some View {

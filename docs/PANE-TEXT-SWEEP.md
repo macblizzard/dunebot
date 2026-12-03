@@ -28,8 +28,8 @@ the `remove` rows.
 
 | Decision | Count |
 | --- | --- |
-| remove | 96 |
-| keep | 41 |
+| remove | 133 |
+| keep | 110 |
 
 ---
 
@@ -145,6 +145,19 @@ the `remove` rows.
 | "On the host itself. From another machine, use the address you type next, plus `/setup`." | keep | names the next step |
 | "Use the username and password of an account on the host. This works from anywhere …" | remove | second sentence ambient |
 | "The host answers with its own refusal — a wrong password and a throttled window …" | remove | explains error copy |
+
+### `Views/MacModelSheet.swift`, `Workspace/MacBotToolsSheet.swift`, `Workspace/MacToolForms.swift`
+
+| String | Decision | Reason |
+| --- | --- | --- |
+| "The model becomes this bot's default. The conversation you have open keeps the model it started with — reset it to use the new one. The effort level applies from the next turn." | remove | three facts in one essay |
+| "New turns use this model; the open conversation keeps the one it started with." | keep | consequence of Save |
+| "Left on inherit, pictures go to whatever model answers this bot's turns. A separate vision model is cheaper when the main one is expensive — it is the model `vision_analyze` and the host's own image handling call." | remove | explains the mechanism |
+| "Left on inherit, pictures go to the model that answers this bot's turns." | keep | what the row inherits |
+| "This host keeps a bot's MCP servers beside its binding, and hands them to the agent when it opens a session." / "…A change is picked up when the bot's next session opens — an agent is given its servers once…" | remove | explains when a switch lands |
+| "{n} of {m} on." (MCP footer) | keep | one-line status |
+| "Lowercase letters, digits and single hyphens, starting and ending with a letter or digit. It becomes the folder the skill lives in, and the name {bot} reaches for." | remove | second sentence ambient |
+| "Lowercase letters, digits and single hyphens, starting and ending with a letter or digit." | keep | constraint |
 
 ## Sources/DuneUI — the shared panes
 
@@ -284,6 +297,19 @@ the `remove` rows.
 | "You have {n} saved. Pick the one to open; …" | remove | second sentence ambient |
 | "You have {n} saved." | keep | state |
 
+### `Apps/DuneMobile` — the bot sheets and the session list
+
+| String | Decision | Reason |
+| --- | --- | --- |
+| "The model that looks at pictures. Inheriting sends them to whatever answers the bot's turns; a separate one is cheaper when the main model is expensive." | remove | explains the mechanism |
+| "Inheriting sends pictures to the model that answers the bot's turns." | keep | what the row inherits |
+| "Newest first. OPEN is the conversation this bot opens with; anything else was started on the host — a routine's run, another bot, or a terminal." | remove | second clause ambient |
+| "Newest first. OPEN is the conversation this bot opens with." | keep | what the marker means |
+| "The host lists no conversations for {bot}. The chat this bot opens with counts as one — if it is missing too, the connection has not answered a session list yet." | remove | explains the explanation |
+| "The host has not answered a session list yet." | keep | one-line state |
+| "This phone forgets its thread with {bot} and starts a new one on the next message. The old conversation stays on the host, and you can still open it there." | remove | second sentence ambient |
+| "This starts a new thread on the next message; the old conversation stays on the host." | keep | destructive consequence |
+
 ## duned/src/web — the browser's settings pages
 
 | String | Decision | Reason |
@@ -345,3 +371,6 @@ the `remove` rows.
 - Error, refusal and warning sentences — including long ones — because they are the host talking.
 - Chat content, transcripts, fixtures and the avatar geometry data: not pane text.
 - Anything on a row that a person needs to understand what will be destroyed.
+- The host's own per-driver `lines` on the **browser's** providers page: that page is where the host
+  describes what each harness reads, and the lines are the host's words, not a pane's caption. The
+  app rows stopped printing them; the host route did not change.

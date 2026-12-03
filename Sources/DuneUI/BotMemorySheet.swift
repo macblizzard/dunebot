@@ -102,12 +102,6 @@ public struct BotMemorySheet: View {
     private func documents(_ memory: BotMemory) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                Text("Both files are replayed into every turn this bot takes. Edit one and the bot "
-                     + "reads the new text on its next turn.")
-                    .font(TypeScale.font(TypeScale.sm))
-                    .foregroundStyle(Tokens.textSecondary)
-                    .fixedSize(horizontal: false, vertical: true)
-
                 if memory.isEmpty {
                     Label("Nothing remembered yet", systemImage: "brain")
                         .font(TypeScale.font(TypeScale.md))
@@ -183,7 +177,7 @@ public struct BotMemorySheet: View {
                         .foregroundStyle(Tokens.danger)
                         .fixedSize(horizontal: false, vertical: true)
                 } else if !document.present {
-                    Text("No file yet — opened empty; the first save creates it.")
+                    Text("No file yet — the first save creates it.")
                         .font(TypeScale.font(TypeScale.micro))
                         .foregroundStyle(Tokens.textSecondary)
                 }
