@@ -1,35 +1,55 @@
-//! The harness version board and the one route that can move a harness forward.
+//! The harness version board and the two routes that move a harness forward.
 //!
 //! `GET /v1/harness` answers one row per driver in [`drivers::DRIVERS`]: what is installed, what
 //! version it says it is, what version this image was built with, and whether the two agree. A row
 //! is built from two authorities and says which is which — the **binary** answers
-//! `<driver> --version` (the same args the table's `version_args` names for every entry), and the
+//! `<driver> --version` (the args the table's `version_args` names for every entry), and the
 //! **image** supplies its own pin through a `DUNEBOT_HARNESS_<ID>_VERSION` variable the Dockerfile
 //! sets. Nothing here asks GitHub or npm, so an offline host still answers, and no token or
 //! credential is read, echoed or embedded in the JSON.
 //!
-//! `POST /v1/harness/{driver}/update` installs the newest npm release into the **volume**
+//! `POST /v1/harness/{driver}/update` installs the newest release into the **volume**
 //! (`/data/harness`), never into the read-only image tree, and answers with a job rather than a
-//! stream. The reason is the shape of the work: an `npm install` prints a line every few seconds and
-//! can take minutes, an app that is backgrounded or a connection that drops would lose a streamed
-//! answer for good, and a job id survives both — the app polls the same id after a relaunch and gets
-//! the old → new version the installer actually observed. The install is optional by design: the
-//! image runs without a package manager, so an absent `npm` is refused in one sentence instead of
-//! being worked around with a download path the image does not have.
+//! stream. The reason is the shape of the work: an `npm install` or a 270 MB download prints a line
+//! every few seconds and can take minutes, an app that is backgrounded or a connection that drops
+//! would lose a streamed answer for good, and a job id survives both — the app polls the same id
+//! after a relaunch and gets the old → new version the installer actually observed.
+//!
+//! ## Two sources, chosen by the table
+//!
+//! Which path a driver takes is [`drivers::Driver::update_source`], never a driver id in a route:
+//!
+//! * [`drivers::UpdateSource::Npm`] — `codex` and `dsh`. `npm install -g --prefix /data/harness`
+//!   into the volume. The image runs without a package manager, so an absent `npm` is refused in
+//!   one sentence instead of being worked around.
+//! * [`drivers::UpdateSource::Release`] — `opencode` and `omp`. The image bakes their musl release
+//!   binaries, and the runtime has **no compiler** (and no `bun`/`go`/Rust toolchain), so building
+//!   from source in the container is not an option. An update therefore downloads the vendor's
+//!   *published* artifact for this architecture, verifies it against the digest the vendor
+//!   publishes, and only then writes it to the volume. This is the point of the path: a security
+//!   fix in one harness must not need a new image. Do not replace it with a build step — the musl
+//!   runtime cannot host one.
 //!
 //! ## Why the volume is the target
 //!
-//! `/data` is the one writable volume and the one thing that survives a container replacement.
-//! `PATH` puts `/data/harness/bin` ahead of `/usr/local/bin` in `Dockerfile.full`, so a harness
-//! installed here shadows the image's copy for every subsequent turn. The route refuses a prefix
-//! inside `/usr`, `/bin`, `/sbin`, `/lib`, `/opt` or `/etc`: those are image paths, and writing them
-//! would either fail on a read-only layer or vanish on the next `docker run`.
+//! `/data` is the one writable volume and the one thing that survives a container replacement — and
+//! a restart. `PATH` puts `/data/harness/bin` ahead of `/usr/local/bin` in `Dockerfile.full`, so a
+//! harness installed here shadows the image's copy for every subsequent turn *and* for the first
+//! turn after `docker restart`. Nothing an update writes lives in the container's writable layer or
+//! in `/tmp`: both are gone with the container. The route refuses a prefix inside `/usr`, `/bin`,
+//! `/sbin`, `/lib`, `/opt` or `/etc`: those are image paths, and writing them would either fail on a
+//! read-only layer or vanish on the next `docker run`.
+//!
+//! The write itself is atomic: bytes go to a temporary file in the same directory, are flushed to
+//! disk, given mode `0755`, and renamed over the target. The previous binary is kept as
+//! `<name>.previous`, so a bad update is rolled back by hand without the network. A download that
+//! fails verification is never written at all — refusal is the default.
 //!
 //! After a successful install the driver's warm children are closed (`warm::Pool::close_driver`), so
 //! the next turn spawns the binary the route just installed instead of reusing a parked one from the
 //! previous version.
 
-use crate::harness::drivers::{self, Driver};
+use crate::harness::drivers::{self, Artifact, Checksum, Driver, ReleaseSpec, UpdateSource};
 use crate::harness::warm;
 use crate::routes::{require_device, AppState};
 use axum::extract::{Path as AxumPath, State};
@@ -38,7 +58,7 @@ use axum::Json;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -47,44 +67,60 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 /// The volume the daemon owns. An install prefix under it survives the container; anything else is
 /// either the image (read-only) or a directory the next container will not see.
 pub const VOLUME_PREFIX: &str = "/data/harness";
-/// Where an npm global install puts its shims under [`VOLUME_PREFIX`], and the directory the
-/// image's `PATH` names first.
+/// Where an install puts its binaries under [`VOLUME_PREFIX`], and the directory the image's `PATH`
+/// names first.
 pub const VOLUME_BIN: &str = "/data/harness/bin";
 
-/// The package manager an update needs. The image ships none on purpose (`Tests/test_rust_first.py`
-/// and `Tests/test_container_assets.py` both pin that a container needs no installer to run), so the
-/// route's job is to say so plainly rather than to pretend an update can happen.
+/// The package manager an npm update needs. The image ships none on purpose (`Tests/test_rust_first.py`
+/// and `Tests/test_container_assets.py` both pin that a container needs no installer to run), so a
+/// missing `npm` is a sentence rather than an obstacle for the drivers that use it.
 pub const PACKAGE_MANAGER: &str = "npm";
 
 /// How long `npm install` may take. A cold install of a deep tree on a small box is minutes, not
 /// seconds; a hung one must still end with an error rather than a job that never settles.
 pub const INSTALL_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
-/// One driver's npm packages. `opencode` and `omp` have no entry: the image bakes their musl
-/// release binaries (opencode's npm package is glibc-linked, and omp's is deliberately unused — see
-/// `Dockerfile.full`), so there is no npm package that would produce a binary this image can run.
-#[derive(Clone, Copy, Debug)]
-pub struct Package {
-    pub driver: &'static str,
-    pub npm: &'static [&'static str],
+/// The largest artifact this route will download. `omp`'s self-contained binary is ~273 MB and
+/// opencode's tarball ~80 MB; a response far past that is not the asset the release named, and
+/// reading it into memory to find out is how a small host is killed by a wrong URL.
+pub const MAX_ARTIFACT_BYTES: usize = 600 * 1024 * 1024;
+
+/// The npm packages for a driver, when npm is how this host installs it.
+pub fn npm_packages(driver: &Driver) -> Option<&'static [&'static str]> {
+    match driver.update_source {
+        UpdateSource::Npm(names) => Some(names),
+        UpdateSource::Release(_) => None,
+    }
 }
 
-pub const PACKAGES: &[Package] = &[
-    // DSH's ACP profile is a Node application; npm is how upstream ships it.
-    Package { driver: "dsh", npm: &["@deepseek-ai/dsh"] },
-    // Codex and its adapter are one pinned pair (the adapter's own dependency names the CLI).
-    Package {
-        driver: "codex",
-        npm: &["@openai/codex", "@agentclientprotocol/codex-acp"],
-    },
-];
+/// The release feed for a driver, when its update is a vendor binary.
+pub fn release_spec(driver: &Driver) -> Option<&ReleaseSpec> {
+    match &driver.update_source {
+        UpdateSource::Release(spec) => Some(spec),
+        UpdateSource::Npm(_) => None,
+    }
+}
 
-/// The packages for a driver, when npm is how that driver is installed here.
-pub fn packages(driver: &str) -> Option<&'static [&'static str]> {
-    PACKAGES
+/// The vendor's asset name for `arch`, or `None` when it publishes nothing this host can run.
+///
+/// Taking the architecture as an argument is what lets a test prove the refusal without pretending
+/// to be another machine. A missing entry is never answered with another architecture's binary: it
+/// would download, verify, install, and then fail to execute.
+pub fn asset_for(spec: &ReleaseSpec, arch: &str) -> Option<&'static str> {
+    spec.assets
         .iter()
-        .find(|package| package.driver == driver)
-        .map(|package| package.npm)
+        .find(|(name, _)| *name == arch)
+        .map(|(_, asset)| *asset)
+}
+
+/// Whether this host can install a newer version of the driver: always for npm (the package
+/// manager's absence is the route's sentence, not the board's judgement), and only where the vendor
+/// publishes a binary for this architecture for a release driver.
+pub fn can_update(driver: &Driver, arch: &str) -> bool {
+    match driver.update_source {
+        UpdateSource::Npm(_) => true,
+        UpdateSource::Release(spec) => asset_for(&spec, arch).is_some(),
+    }
 }
 
 /// The install prefix this host uses: the volume's harness directory, or a test's own directory.
@@ -98,8 +134,8 @@ pub fn install_prefix() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(VOLUME_PREFIX))
 }
 
-/// The directory an install puts its shims in. Always `<prefix>/bin`, because that is where npm's
-/// global prefix puts them and where `PATH` looks.
+/// The directory an install puts its binaries in. Always `<prefix>/bin`, because that is where npm's
+/// global prefix puts its shims and where `PATH` looks.
 pub fn install_bin(prefix: &Path) -> PathBuf {
     prefix.join("bin")
 }
@@ -305,14 +341,16 @@ pub struct Row {
     pub relation: &'static str,
     /// `null` when the image supplied no pin — "unknown", not "up to date".
     pub update_available: Option<bool>,
-    /// Whether this host can install a newer version of the driver at all (it is an npm package).
+    /// Whether this host can install a newer version of the driver at all: an npm install, or a
+    /// vendor release binary for this architecture.
     pub updatable: bool,
     /// One sentence for a row that has **no Update button** but is behind the image: the host's own
-    /// words saying where the driver comes from and why only a newer image moves it. `None` on a
-    /// row that is in step, unknown, or has a button — a reason beside a control that exists is
-    /// noise, and a reason beside a version that agrees is false.
+    /// words saying why it cannot update this driver here. `None` on a row that is in step, unknown,
+    /// or has a button — a reason beside a control that exists is noise, and a reason beside a
+    /// version that agrees is false.
     pub note: Option<String>,
     pub install_path: Option<String>,
+    /// The npm package names an npm update would install; `null` for a vendor release binary.
     pub package: Option<Vec<&'static str>>,
 }
 
@@ -325,12 +363,13 @@ pub fn rows(path_env: Option<&OsStr>) -> Vec<Row> {
             let version = drivers::installed_version(driver, path_env);
             let built = built_version(driver);
             let relation = relation(version.as_deref(), built.as_deref());
-            let packages = packages(driver.id);
-            let updatable = packages.is_some();
+            let packages = npm_packages(driver);
+            let updatable = can_update(driver, std::env::consts::ARCH);
             let version_number = version.as_deref().and_then(version_number);
             // The note is drawn only where a marker would be and no button can be: the driver is
-            // behind the image, and the image bakes it. An npm driver that is behind gets a button
-            // instead, and a row that is in step gets neither.
+            // behind the image, and this host has no way to install it (a vendor with no binary for
+            // this architecture). A driver with a source gets a button instead, and a row that is in
+            // step gets neither.
             let note = if !updatable && relation.update_available() {
                 Some(not_updatable(driver))
             } else {
@@ -408,6 +447,18 @@ fn jobs() -> &'static Mutex<HashMap<String, Job>> {
     JOBS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
+/// Keep the job's message on the stage the installer is in. A job that says `starting` for two
+/// minutes is indistinguishable from one that died; the installer's own line is the progress.
+fn set_message(id: &str, line: &str) {
+    if let Ok(mut entries) = jobs().lock() {
+        if let Some(job) = entries.get_mut(id) {
+            if job.state == RUNNING {
+                job.message = Some(line.to_string());
+            }
+        }
+    }
+}
+
 fn now() -> f64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -434,27 +485,31 @@ pub fn image_tag() -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-/// One sentence for a driver with no npm package, naming the tag when the host knows it.
+/// One sentence for a driver this host genuinely cannot update.
 ///
-/// `opencode` and `omp` are release binaries baked into the image, not npm installs, so the old
-/// sentence — "not installed from npm on this host" — described a package that never existed and
-/// left the owner guessing what would move them. The sentence says where the driver actually comes
-/// from and what a harness update can and cannot do. An npm driver keeps the npm words, though a
-/// row for one is never drawn with this note: it has a button instead.
-pub fn not_updatable_with_tag(driver: &Driver, tag: Option<&str>) -> String {
-    if packages(driver.id).is_some() {
-        return format!(
+/// A release driver is refused here only for an architecture its vendor publishes nothing for; the
+/// sentence names the architecture, because "not available" without a reason is a support ticket.
+/// The npm arm remains for a table entry that has no updatable source yet still wants the old words;
+/// no shipped row draws it.
+pub fn not_updatable_for(driver: &Driver, tag: Option<&str>, arch: &str) -> String {
+    let image = tag.map(|tag| format!(" (`{tag}`)")).unwrap_or_default();
+    match driver.update_source {
+        UpdateSource::Release(_) => format!(
+            "{} publishes no release binary for this host's {arch} architecture, so a harness \
+             update cannot install one; a newer image{image} is how it moves forward",
+            driver.display_name
+        ),
+        UpdateSource::Npm(_) => format!(
             "{} is not installed from npm on this host, so an update has no package to install; a \
              newer image is how it moves forward",
             driver.display_name
-        );
+        ),
     }
-    let image = tag.map(|tag| format!(" (`{tag}`)")).unwrap_or_default();
-    format!(
-        "{} comes with this image{image} rather than from npm; a harness update only installs npm \
-         packages, so a newer image is how it moves forward",
-        driver.display_name
-    )
+}
+
+/// [`not_updatable_for`] with this host's architecture.
+pub fn not_updatable_with_tag(driver: &Driver, tag: Option<&str>) -> String {
+    not_updatable_for(driver, tag, std::env::consts::ARCH)
 }
 
 /// [`not_updatable_with_tag`] with the tag this host can see.
@@ -465,8 +520,8 @@ pub fn not_updatable(driver: &Driver) -> String {
 /// One sentence for a host with no package manager.
 pub fn no_package_manager(prefix: &Path) -> String {
     format!(
-        "this host has no `npm`, so {} cannot be installed automatically; rebuild with a newer image \
-         (the image deliberately ships no package manager)",
+        "this host has no `npm`, so harness packages cannot be installed into {} automatically; \
+         rebuild with a newer image (the image deliberately ships no package manager)",
         prefix.display()
     )
 }
@@ -548,13 +603,18 @@ fn run_with_deadline(
 /// Kept synchronous and free of axum so the test can run it against a stub `npm` and a temp prefix;
 /// the route calls it inside `spawn_blocking`. `progress` receives one line per stage, which the job
 /// state keeps as its message.
-pub fn install(
+pub fn install_npm(
     driver: &Driver,
     prefix: &Path,
     path_env: Option<&OsStr>,
     mut progress: impl FnMut(&str),
 ) -> Result<String, String> {
-    let package = packages(driver.id).ok_or_else(|| not_updatable(driver))?;
+    let package = npm_packages(driver).ok_or_else(|| {
+        format!(
+            "an update for {} is not an npm package on this host; it comes from a vendor release",
+            driver.display_name
+        )
+    })?;
     check_prefix(prefix)?;
     if !package_manager_installed(path_env) {
         return Err(no_package_manager(prefix));
@@ -611,6 +671,461 @@ pub fn install(
     Ok(version)
 }
 
+// ---------------------------------------------------------------------------------------------
+// The vendor release path
+// ---------------------------------------------------------------------------------------------
+
+/// The two roots a release update talks to. Production is GitHub; a test points both at a loopback
+/// server, so the code under test is the code that ships — there is no seam that could drift from
+/// the real call.
+#[derive(Clone, Debug)]
+pub struct Endpoints {
+    /// `https://api.github.com`, which answers `/repos/{owner}/{repo}/releases`.
+    pub api: String,
+    /// `https://github.com`, where `/{owner}/{repo}/releases/download/{tag}/{asset}` lives.
+    pub download: String,
+}
+
+impl Endpoints {
+    pub fn vendor() -> Endpoints {
+        Endpoints {
+            api: "https://api.github.com".to_string(),
+            download: "https://github.com".to_string(),
+        }
+    }
+}
+
+/// One asset in a release, with the vendor's digest when it publishes one.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ReleaseAsset {
+    pub name: String,
+    /// GitHub's per-asset digest, `sha256:<hex>`. `None` when the release published none — which is
+    /// a reason to refuse, never a reason to skip the check.
+    pub digest: Option<String>,
+}
+
+/// The newest release of one vendor repository.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VendorRelease {
+    pub version: String,
+    pub tag: String,
+    pub assets: Vec<ReleaseAsset>,
+}
+
+/// The newest `v<number>` release in a GitHub releases listing.
+///
+/// Drafts and prereleases are skipped: an update that runs unattended must not walk a host onto an
+/// rc. The newest is chosen by [`crate::update::compare_versions`] rather than by the array's order
+/// or GitHub's `latest` marker — the feed is ordered by creation date, and one project's "latest"
+/// can be an older line than the one this host runs (a maintenance branch). A tag that is not
+/// `v<number>` (a side project's `process-daemon-v0.6.0`) is not a harness release and is skipped.
+pub fn parse_vendor_releases(text: &str) -> Result<VendorRelease, String> {
+    let doc: Value = serde_json::from_str(text)
+        .map_err(|_| "the release feed did not answer with JSON".to_string())?;
+    let list = doc
+        .as_array()
+        .ok_or_else(|| "the release feed did not answer with a list".to_string())?;
+    let mut best: Option<(String, String, Vec<ReleaseAsset>)> = None;
+    for item in list {
+        if item.get("draft").and_then(Value::as_bool).unwrap_or(false) {
+            continue;
+        }
+        if item.get("prerelease").and_then(Value::as_bool).unwrap_or(false) {
+            continue;
+        }
+        let Some(tag) = item.get("tag_name").and_then(Value::as_str) else { continue };
+        let Some(version) = tag.strip_prefix('v') else { continue };
+        // A pre-release tag without the flag is still a pre-release.
+        if version.contains('-') || version_core(version).is_none() {
+            continue;
+        }
+        let assets: Vec<ReleaseAsset> = item
+            .get("assets")
+            .and_then(Value::as_array)
+            .map(|assets| {
+                assets
+                    .iter()
+                    .filter_map(|asset| {
+                        let name = asset.get("name").and_then(Value::as_str)?.to_string();
+                        let digest = asset
+                            .get("digest")
+                            .and_then(Value::as_str)
+                            .and_then(sha256_from_digest);
+                        Some(ReleaseAsset { name, digest })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let newer = match &best {
+            None => true,
+            Some((current, _, _)) => {
+                crate::update::compare_versions(version, current) == std::cmp::Ordering::Greater
+            }
+        };
+        if newer {
+            best = Some((version.to_string(), tag.to_string(), assets));
+        }
+    }
+    let (version, tag, assets) =
+        best.ok_or_else(|| "the release feed has no v<number> release".to_string())?;
+    Ok(VendorRelease { version, tag, assets })
+}
+
+/// `sha256:<hex>` → the hex, or `None` when the field is absent, another algorithm, or not a digest.
+fn sha256_from_digest(text: &str) -> Option<String> {
+    let hex = text.strip_prefix("sha256:")?.to_ascii_lowercase();
+    (hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit())).then_some(hex)
+}
+
+/// A client for the release feed and the artifact. The artifact is up to ~273 MB on a slow link, so
+/// the deadline is generous; a dead host still ends the job with a sentence instead of hanging.
+fn http_client() -> reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .timeout(Duration::from_secs(300))
+                .redirect(reqwest::redirect::Policy::limited(5))
+                .build()
+                .unwrap_or_else(|_| reqwest::Client::new())
+        })
+        .clone()
+}
+
+fn user_agent() -> String {
+    format!("duned/{}", env!("CARGO_PKG_VERSION"))
+}
+
+/// Ask the vendor for its releases. Any failure is a sentence — the caller reports it as the job's
+/// reason rather than inventing a version to install.
+pub async fn fetch_release(
+    client: &reqwest::Client,
+    endpoints: &Endpoints,
+    spec: &ReleaseSpec,
+) -> Result<VendorRelease, String> {
+    let url = format!(
+        "{}/repos/{}/{}/releases?per_page=30",
+        endpoints.api.trim_end_matches('/'),
+        spec.owner,
+        spec.repo
+    );
+    let response = client
+        .get(&url)
+        .header(reqwest::header::USER_AGENT, user_agent())
+        .header(reqwest::header::ACCEPT, "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|error| format!("{}/{}'s release feed is unreachable ({error})", spec.owner, spec.repo))?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(match status.as_u16() {
+            401 | 403 | 404 => format!(
+                "there is no public release feed for {}/{} (HTTP {})",
+                spec.owner,
+                spec.repo,
+                status.as_u16()
+            ),
+            code => format!("{}/{}'s release feed answered {code}", spec.owner, spec.repo),
+        });
+    }
+    let text = response
+        .text()
+        .await
+        .map_err(|error| format!("{}/{}'s release feed stopped answering ({error})", spec.owner, spec.repo))?;
+    parse_vendor_releases(&text)
+}
+
+async fn fetch_bytes(client: &reqwest::Client, url: &str) -> Result<Vec<u8>, String> {
+    let response = client
+        .get(url)
+        .header(reqwest::header::USER_AGENT, user_agent())
+        .send()
+        .await
+        .map_err(|error| format!("{url}: {error}"))?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(format!("{url} answered {}", status.as_u16()));
+    }
+    response
+        .bytes()
+        .await
+        .map(|bytes| bytes.to_vec())
+        .map_err(|error| format!("{url}: {error}"))
+}
+
+/// `/{owner}/{repo}/releases/download/{tag}/{asset}` — the vendor's own asset URL.
+fn download_url(endpoints: &Endpoints, spec: &ReleaseSpec, tag: &str, asset: &str) -> String {
+    format!(
+        "{}/{}/{}/releases/download/{}/{}",
+        endpoints.download.trim_end_matches('/'),
+        spec.owner,
+        spec.repo,
+        tag,
+        asset
+    )
+}
+
+/// The digest the installer must match, from whichever place the vendor publishes it.
+///
+/// Every arm ends in a refusal that **names the asset**: "no checksum" without the asset is a
+/// sentence someone cannot act on, and a missing sums file is not permission to install. A network
+/// failure here refuses too — a flaky link is never a reason to skip verification.
+async fn published_digest(
+    client: &reqwest::Client,
+    endpoints: &Endpoints,
+    spec: &ReleaseSpec,
+    release: &VendorRelease,
+    asset: &str,
+) -> Result<String, String> {
+    match spec.checksum {
+        Checksum::AssetDigest => release
+            .assets
+            .iter()
+            .find(|candidate| candidate.name == asset)
+            .and_then(|candidate| candidate.digest.clone())
+            .ok_or_else(|| {
+                format!(
+                    "the {} release publishes no checksum for {asset}, so it cannot be verified; \
+                     nothing was installed",
+                    release.tag
+                )
+            }),
+        Checksum::Sums(file) => {
+            let url = download_url(endpoints, spec, &release.tag, file);
+            let bytes = fetch_bytes(client, &url).await.map_err(|reason| {
+                format!(
+                    "the {file} published with {} could not be read ({reason}), so {asset} cannot \
+                     be verified; nothing was installed",
+                    release.tag
+                )
+            })?;
+            let text = String::from_utf8_lossy(&bytes);
+            crate::update::checksum_for(&text, asset).ok_or_else(|| {
+                format!(
+                    "the {file} published with {} has no entry for {asset}, so it cannot be \
+                     verified; nothing was installed",
+                    release.tag
+                )
+            })
+        }
+    }
+}
+
+#[cfg(unix)]
+fn set_mode(path: &Path, mode: u32) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
+        .map_err(|error| format!("cannot set the mode on {}: {error}", path.display()))
+}
+
+#[cfg(not(unix))]
+fn set_mode(_path: &Path, _mode: u32) -> Result<(), String> {
+    Ok(())
+}
+
+/// Write `bytes` to `dir/name` in one step, keeping the file that was there as `<name>.previous`.
+///
+/// The staging file is in the **same directory** so the final `rename` is atomic — a different
+/// filesystem (or `/tmp`) is a copy, and a copy is a half-written binary when the host stops. The
+/// bytes are flushed before the rename, so what is on the volume after a crash is either the old
+/// executable or the new one, never a prefix of the new one. The mode is set before the rename for
+/// the same reason: a file that appears without its execute bit is a harness that cannot start.
+///
+/// The previous binary is a copy, not a rename: the running one keeps executing from its inode, and
+/// an operator can put the copy back by hand without the network.
+pub fn install_binary(bytes: &[u8], dir: &Path, name: &str) -> Result<PathBuf, String> {
+    use std::io::Write;
+    std::fs::create_dir_all(dir).map_err(|error| format!("cannot create {}: {error}", dir.display()))?;
+    let target = dir.join(name);
+    let staged = dir.join(format!(".{name}.incoming-{}", std::process::id()));
+    // A leftover from an interrupted attempt may be the very bytes that failed verification.
+    let _ = std::fs::remove_file(&staged);
+    {
+        let mut file = std::fs::File::create(&staged)
+            .map_err(|error| format!("cannot write {}: {error}", staged.display()))?;
+        file.write_all(bytes)
+            .map_err(|error| format!("cannot write {}: {error}", staged.display()))?;
+        file.sync_all()
+            .map_err(|error| format!("cannot flush {}: {error}", staged.display()))?;
+    }
+    set_mode(&staged, 0o755)?;
+    if target.is_file() {
+        let previous = dir.join(format!("{name}.previous"));
+        let backup = dir.join(format!(".{name}.previous.incoming"));
+        std::fs::copy(&target, &backup).map_err(|error| {
+            format!("cannot keep the previous binary at {}: {error}", previous.display())
+        })?;
+        set_mode(&backup, 0o755)?;
+        std::fs::rename(&backup, &previous).map_err(|error| {
+            let _ = std::fs::remove_file(&backup);
+            format!("cannot keep the previous binary at {}: {error}", previous.display())
+        })?;
+    }
+    std::fs::rename(&staged, &target).map_err(|error| {
+        let _ = std::fs::remove_file(&staged);
+        format!("cannot move the new binary into {}: {error}", target.display())
+    })?;
+    // Make the rename itself durable, not just the bytes inside the file.
+    if let Ok(handle) = std::fs::File::open(dir) {
+        let _ = handle.sync_all();
+    }
+    Ok(target)
+}
+
+/// The executable inside a gzipped tarball, by member name.
+///
+/// Hand-rolled because the tree has no `tar` crate and this needs one of the two shapes a vendor
+/// actually publishes (`opencode` ships a `.tar.gz`; `omp` ships a bare binary). Only regular files
+/// are read; a long-name/PAX header is skipped by its size like any other entry, and a name that
+/// appears more than once resolves to the last copy, which is what `tar x` does too.
+pub fn extract_tar_member(gz: &[u8], member: &str) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let mut decoder = flate2::read::GzDecoder::new(gz);
+    let mut tar = Vec::new();
+    decoder
+        .read_to_end(&mut tar)
+        .map_err(|error| format!("it is not a gzip archive ({error})"))?;
+    let mut offset = 0usize;
+    let mut found: Option<(usize, usize)> = None;
+    while offset + 512 <= tar.len() {
+        let header = &tar[offset..offset + 512];
+        if header.iter().all(|byte| *byte == 0) {
+            break;
+        }
+        let name = tar_name(header);
+        let size = tar_octal(&header[124..136])?;
+        let data = offset + 512;
+        let end = data
+            .checked_add(size)
+            .ok_or_else(|| "the archive declares an impossible size".to_string())?;
+        if end > tar.len() {
+            return Err("the archive ends inside an entry".to_string());
+        }
+        let normalised = name.trim_start_matches("./");
+        if normalised == member || normalised.ends_with(&format!("/{member}")) {
+            found = Some((data, size));
+        }
+        offset = data + ((size + 511) / 512) * 512;
+    }
+    match found {
+        Some((start, size)) if size > 0 => Ok(tar[start..start + size].to_vec()),
+        Some(_) => Err(format!("the archive's {member} entry is empty")),
+        None => Err(format!("the archive has no {member} entry")),
+    }
+}
+
+fn tar_name(header: &[u8]) -> String {
+    let end = header[..100].iter().position(|byte| *byte == 0).unwrap_or(100);
+    String::from_utf8_lossy(&header[..end]).to_string()
+}
+
+fn tar_octal(field: &[u8]) -> Result<usize, String> {
+    let text = String::from_utf8_lossy(field);
+    let text = text.trim_matches(|c: char| c == '\0' || c == ' ');
+    if text.is_empty() {
+        return Ok(0);
+    }
+    usize::from_str_radix(text, 8).map_err(|_| "the archive has a size that is not octal".to_string())
+}
+
+/// Download, verify, unpack and install a driver's newest vendor release.
+///
+/// The order is the guarantee: the platform is checked before the network (a host with no asset
+/// should not download 80 MB to find out), the digest before the bytes are written anywhere, and
+/// the write is atomic with the old binary kept. `arch` is a parameter so a test can prove the
+/// refusal; production passes [`std::env::consts::ARCH`].
+pub async fn install_release(
+    driver: &Driver,
+    prefix: &Path,
+    path_env: Option<&OsStr>,
+    arch: &str,
+    endpoints: &Endpoints,
+    mut progress: impl FnMut(&str),
+) -> Result<String, String> {
+    let spec = release_spec(driver).ok_or_else(|| {
+        format!(
+            "{} is not installed from a vendor release on this host; use the npm path",
+            driver.display_name
+        )
+    })?;
+    check_prefix(prefix)?;
+    let Some(asset) = asset_for(spec, arch) else {
+        return Err(format!(
+            "{} publishes no release binary for this host's {arch} architecture; nothing was installed",
+            driver.display_name
+        ));
+    };
+    let bin = install_bin(prefix);
+    let installed = drivers::installed_version(driver, path_env);
+    let client = http_client();
+
+    progress(&format!("asking {}/{} for its newest release", spec.owner, spec.repo));
+    let release = fetch_release(&client, endpoints, spec).await?;
+
+    // Never walk a host backwards. A vendor's newest line can be older than what this host runs (a
+    // maintenance branch, a re-cut tag), and installing it would be a downgrade dressed as an update.
+    if let Some(current) = installed.as_deref().and_then(version_number) {
+        if let Some(latest) = version_number(&release.version) {
+            if crate::update::compare_versions(&latest, &current) == std::cmp::Ordering::Less {
+                return Err(format!(
+                    "the newest {}/{} release is {latest}, older than the {current} installed here; \
+                     nothing was changed",
+                    spec.owner, spec.repo
+                ));
+            }
+        }
+    }
+
+    progress(&format!("checking the checksum for {asset}"));
+    let expected = published_digest(&client, endpoints, spec, &release, asset).await?;
+
+    let url = download_url(endpoints, spec, &release.tag, asset);
+    progress(&format!("downloading {asset}"));
+    let bytes = fetch_bytes(&client, &url)
+        .await
+        .map_err(|reason| format!("{asset} could not be downloaded ({reason}); nothing was installed"))?;
+    if bytes.len() > MAX_ARTIFACT_BYTES {
+        return Err(format!(
+            "{} bytes is not the {asset} this release describes; nothing was installed",
+            bytes.len()
+        ));
+    }
+    let actual = crate::update::sha256_hex(&bytes);
+    if actual != expected {
+        return Err(format!(
+            "the downloaded {asset} does not match the checksum {} publishes (expected {expected}, \
+             got {actual}); nothing was installed",
+            release.tag
+        ));
+    }
+    progress(&format!("{asset} matched its published checksum"));
+
+    let binary = match spec.artifact {
+        Artifact::Binary => bytes,
+        Artifact::TarGz { member } => extract_tar_member(&bytes, member)
+            .map_err(|reason| format!("{asset} could not be unpacked ({reason}); nothing was installed"))?,
+    };
+    if binary.is_empty() {
+        return Err(format!("{asset} held no executable; nothing was installed"));
+    }
+
+    let target = install_binary(&binary, &bin, driver.program)?;
+    let version = drivers::version_text(&target, driver.version_args, drivers::VERSION_TIMEOUT)
+        .ok_or_else(|| {
+            format!(
+                "{} was installed at {} but did not answer --version",
+                release.tag,
+                target.display()
+            )
+        })?;
+    progress(&format!("installed {version} into {}", bin.display()));
+    Ok(version)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Starting a job
+// ---------------------------------------------------------------------------------------------
+
 /// Start an install for one driver and answer the job it created.
 ///
 /// The gate is the caller's: `start_route` has already run `require_device`, and the web app's
@@ -619,6 +1134,23 @@ pub fn install(
 /// driver lock and the same sentences — a second copy in `web/` would be a second chance to drift.
 /// No credential is read: a driver id and the process `PATH` are the whole input.
 pub fn start(driver_id: &str) -> Result<Job, (StatusCode, &'static str, String)> {
+    start_at(
+        driver_id,
+        install_prefix(),
+        std::env::var_os("PATH"),
+        Endpoints::vendor(),
+    )
+}
+
+/// [`start`] with the prefix, `PATH` and endpoints supplied. Production passes the volume, the
+/// process environment and GitHub; a test passes a scratch prefix and a loopback release server, so
+/// the job's from → to is exercised through the same code the app polls.
+pub fn start_at(
+    driver_id: &str,
+    prefix: PathBuf,
+    path_env: Option<OsString>,
+    endpoints: Endpoints,
+) -> Result<Job, (StatusCode, &'static str, String)> {
     let refusal = |status: StatusCode, code: &'static str, message: String| (status, code, message);
     let driver = drivers::find(driver_id.trim()).ok_or_else(|| {
         refusal(
@@ -630,19 +1162,18 @@ pub fn start(driver_id: &str) -> Result<Job, (StatusCode, &'static str, String)>
             ),
         )
     })?;
-    if packages(driver.id).is_none() {
+    if !can_update(driver, std::env::consts::ARCH) {
         return Err(refusal(
             StatusCode::UNPROCESSABLE_ENTITY,
             "not_updatable",
             not_updatable(driver),
         ));
     }
-    let prefix = install_prefix();
-    check_prefix(&prefix).map_err(|message| {
-        refusal(StatusCode::CONFLICT, "bad_install_prefix", message)
-    })?;
-    let path_env = std::env::var_os("PATH");
-    if !package_manager_installed(path_env.as_deref()) {
+    check_prefix(&prefix)
+        .map_err(|message| refusal(StatusCode::CONFLICT, "bad_install_prefix", message))?;
+    // Only an npm install needs a package manager; a release update needs the network and nothing
+    // else. Asking for npm on a host that updates from vendor binaries would refuse a valid press.
+    if npm_packages(driver).is_some() && !package_manager_installed(path_env.as_deref()) {
         return Err(refusal(
             StatusCode::CONFLICT,
             "no_package_manager",
@@ -651,8 +1182,8 @@ pub fn start(driver_id: &str) -> Result<Job, (StatusCode, &'static str, String)>
     }
 
     let from = drivers::installed_version(driver, path_env.as_deref());
-    // One install per driver at a time: two `npm install`s into one prefix interleave their writes
-    // and the loser can leave a half-replaced tree behind.
+    // One install per driver at a time: two installs into one prefix interleave their writes and the
+    // loser can leave a half-replaced tree behind.
     if let Ok(entries) = jobs().lock() {
         if let Some(running) = entries
             .values()
@@ -691,29 +1222,50 @@ pub fn start(driver_id: &str) -> Result<Job, (StatusCode, &'static str, String)>
         entries.insert(id.clone(), job.clone());
     }
 
-    // The install runs on a blocking thread and the two follow-up actions are awaited on the runtime:
-    // the warm pool is async, and closing a child is a real `await`. A job id is the answer instead of
-    // a stream because an install can take minutes and a dropped connection must not lose it.
+    // The work runs on the runtime with its own failure sentence: the npm install on a blocking
+    // thread (it shells out and waits), the release install as the async download it is. A job id is
+    // the answer instead of a stream because either can take minutes and a dropped connection must
+    // not lose it.
     let driver_id = driver.id;
+    let source = driver.update_source;
     let task_job_id = id.clone();
     tokio::spawn(async move {
-        let prefix = prefix.clone();
-        let path_env = path_env.clone();
-        let outcome = tokio::task::spawn_blocking(move || {
-            let driver = drivers::find(driver_id).expect("driver from the table");
-            install(driver, &prefix, path_env.as_deref(), |_line| {})
-        })
-        .await;
+        let driver = drivers::find(driver_id).expect("driver from the table");
+        let outcome = match source {
+            UpdateSource::Npm(_) => {
+                let prefix = prefix.clone();
+                let path_env = path_env.clone();
+                let message_id = task_job_id.clone();
+                tokio::task::spawn_blocking(move || {
+                    install_npm(driver, &prefix, path_env.as_deref(), |line| {
+                        set_message(&message_id, line)
+                    })
+                })
+                .await
+                .unwrap_or_else(|error| Err(format!("the install task failed: {error}")))
+            }
+            UpdateSource::Release(_) => {
+                let message_id = task_job_id.clone();
+                install_release(
+                    driver,
+                    &prefix,
+                    path_env.as_deref(),
+                    std::env::consts::ARCH,
+                    &endpoints,
+                    |line| set_message(&message_id, line),
+                )
+                .await
+            }
+        };
 
         let (state, to, message, closed) = match outcome {
-            Ok(Ok(version)) => {
+            Ok(version) => {
                 // Only a successful install closes the parked children: until the new binary is on
                 // disk and answering, the old one is the only one that can run a turn.
                 let closed = warm::Pool::shared().close_driver(driver_id).await;
                 (DONE, Some(version), None, closed)
             }
-            Ok(Err(message)) => (FAILED, None, Some(message), 0),
-            Err(error) => (FAILED, None, Some(format!("the install task failed: {error}")), 0),
+            Err(message) => (FAILED, None, Some(message), 0),
         };
         if let Ok(mut entries) = jobs().lock() {
             if let Some(job) = entries.get_mut(&task_job_id) {
@@ -782,6 +1334,10 @@ fn job_of(id: &str) -> Option<Job> {
 mod tests {
     use super::*;
     use crate::harness::drivers::find;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
+    use std::sync::Mutex as StdMutex;
 
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
@@ -793,6 +1349,156 @@ mod tests {
         dir
     }
 
+    fn runtime() -> tokio::runtime::Runtime {
+        tokio::runtime::Runtime::new().expect("a test runtime")
+    }
+
+    // ---- a release server, on this machine ---------------------------------------------
+
+    /// Serve `path → (status, body)` on a loopback port. The installer reaches it with `reqwest`,
+    /// exactly as production reaches GitHub, so the test exercises the real request path.
+    struct FakeRelease {
+        base: String,
+        hits: Arc<StdMutex<Vec<String>>>,
+        stop: Arc<AtomicBool>,
+    }
+
+    impl FakeRelease {
+        fn start(routes: Vec<(&str, u16, Vec<u8>)>) -> FakeRelease {
+            let listener = TcpListener::bind("127.0.0.1:0").expect("bind a loopback port");
+            let port = listener.local_addr().expect("local addr").port();
+            listener.set_nonblocking(true).expect("nonblocking");
+            let hits = Arc::new(StdMutex::new(Vec::new()));
+            let stop = Arc::new(AtomicBool::new(false));
+            let routes: Vec<(String, u16, Vec<u8>)> = routes
+                .into_iter()
+                .map(|(path, status, body)| (path.to_string(), status, body))
+                .collect();
+            let seen = Arc::clone(&hits);
+            let halt = Arc::clone(&stop);
+            std::thread::spawn(move || {
+                while !halt.load(AtomicOrdering::SeqCst) {
+                    match listener.accept() {
+                        Ok((mut stream, _)) => {
+                            let mut buffer = [0u8; 4096];
+                            let read = stream.read(&mut buffer).unwrap_or(0);
+                            let request = String::from_utf8_lossy(&buffer[..read]).to_string();
+                            let target = request
+                                .lines()
+                                .next()
+                                .and_then(|line| line.split_whitespace().nth(1))
+                                .unwrap_or("/")
+                                .to_string();
+                            // A query string is not part of the resource a stub keys on.
+                            let path = target.split('?').next().unwrap_or(&target).to_string();
+                            seen.lock().unwrap().push(path.clone());
+                            let found = routes.iter().find(|(route, _, _)| *route == path);
+                            let (status, body) = match found {
+                                Some((_, status, body)) => (*status, body.clone()),
+                                None => (404, b"not found".to_vec()),
+                            };
+                            let head = format!(
+                                "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                                body.len()
+                            );
+                            let _ = stream.write_all(head.as_bytes());
+                            let _ = stream.write_all(&body);
+                            let _ = stream.flush();
+                        }
+                        Err(ref error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                            std::thread::sleep(Duration::from_millis(5));
+                        }
+                        Err(_) => break,
+                    }
+                }
+            });
+            FakeRelease { base: format!("http://127.0.0.1:{port}"), hits, stop }
+        }
+
+        fn endpoints(&self) -> Endpoints {
+            Endpoints {
+                api: format!("{}/api", self.base),
+                download: format!("{}/dl", self.base),
+            }
+        }
+
+        fn requests(&self) -> Vec<String> {
+            self.hits.lock().unwrap().clone()
+        }
+    }
+
+    impl Drop for FakeRelease {
+        fn drop(&mut self) {
+            self.stop.store(true, AtomicOrdering::SeqCst);
+        }
+    }
+
+    // ---- fixtures ---------------------------------------------------------------------
+
+    /// A stand-in executable that answers `--version` the way a harness does.
+    fn script(version_line: &str) -> Vec<u8> {
+        format!("#!/bin/sh\necho '{version_line}'\n").into_bytes()
+    }
+
+    fn seed_binary(prefix: &Path, name: &str, bytes: &[u8]) {
+        let bin = install_bin(prefix);
+        std::fs::create_dir_all(&bin).unwrap();
+        let path = bin.join(name);
+        std::fs::write(&path, bytes).unwrap();
+        set_mode(&path, 0o755).unwrap();
+    }
+
+    /// A minimal ustar archive holding one regular file, gzipped — what opencode publishes.
+    fn tar_gz(member: &str, bytes: &[u8]) -> Vec<u8> {
+        let mut header = [0u8; 512];
+        header[..member.len()].copy_from_slice(member.as_bytes());
+        header[100..108].copy_from_slice(b"0000755\0");
+        header[108..116].copy_from_slice(b"0000000\0");
+        header[116..124].copy_from_slice(b"0000000\0");
+        let size = format!("{:011o}\0", bytes.len());
+        header[124..136].copy_from_slice(size.as_bytes());
+        header[136..148].copy_from_slice(b"00000000000\0");
+        header[156] = b'0';
+        for byte in &mut header[148..156] {
+            *byte = b' ';
+        }
+        let sum: u32 = header.iter().map(|byte| *byte as u32).sum();
+        header[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+        let mut tar = Vec::new();
+        tar.extend_from_slice(&header);
+        tar.extend_from_slice(bytes);
+        tar.extend(std::iter::repeat(0u8).take((512 - bytes.len() % 512) % 512));
+        tar.extend(std::iter::repeat(0u8).take(1024));
+        let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        encoder.write_all(&tar).unwrap();
+        encoder.finish().unwrap()
+    }
+
+    /// The release-list JSON GitHub answers, with one release and one asset.
+    fn feed(tag: &str, asset: &str, digest: Option<&str>) -> Vec<u8> {
+        let digest = match digest {
+            Some(digest) => format!("\"sha256:{digest}\""),
+            None => "null".to_string(),
+        };
+        format!(
+            "[{{\"tag_name\":\"{tag}\",\"draft\":false,\"prerelease\":false,\"assets\":\
+             [{{\"name\":\"{asset}\",\"digest\":{digest}}}]}}]"
+        )
+        .into_bytes()
+    }
+
+    fn path_with(bin: &Path) -> OsString {
+        OsString::from(format!("{}:/bin:/usr/bin", bin.to_string_lossy()))
+    }
+
+    /// The asset the shipped table names for this host's architecture.
+    fn host_opencode_asset() -> &'static str {
+        asset_for(release_spec(find("opencode").unwrap()).unwrap(), std::env::consts::ARCH)
+            .expect("the table names an asset for this host")
+    }
+
+    // ---- the board --------------------------------------------------------------------
+
     #[test]
     fn the_board_answers_one_row_per_driver_and_names_its_version_source() {
         let row_ids: Vec<&str> = rows(None).into_iter().map(|row| row.id).collect();
@@ -800,7 +1506,11 @@ mod tests {
         for row in rows(None) {
             assert!(!row.display_name.is_empty());
             assert_eq!(row.version_source, "--version");
-            assert_eq!(row.updatable, packages(row.id).is_some());
+            // `updatable` is the table's answer, not a list in the route: every shipped driver has a
+            // source, and both shipped architectures have an asset.
+            let driver = find(row.id).expect("a row names a table entry");
+            assert_eq!(row.updatable, can_update(driver, std::env::consts::ARCH));
+            assert_eq!(row.package.is_some(), npm_packages(driver).is_some());
         }
         // No secrets: the serialised rows carry no field named like a credential, and nothing from
         // `credential_vars` leaks in.
@@ -808,6 +1518,36 @@ mod tests {
         for forbidden in ["key", "token", "secret", "DEEPSEEK_API_KEY"] {
             assert!(!text.contains(forbidden), "the board named {forbidden}: {text}");
         }
+    }
+
+    #[test]
+    fn every_shipped_driver_can_be_updated_on_both_architectures_the_image_builds() {
+        for arch in ["x86_64", "aarch64"] {
+            for driver in drivers::DRIVERS {
+                assert!(can_update(driver, arch), "{} cannot update on {arch}", driver.id);
+            }
+        }
+        // The two baked ones are vendor releases with the asset names the Dockerfile pins, and the
+        // npm pair carries its packages — the split is in the table, not in a route.
+        let opencode = find("opencode").unwrap();
+        assert_eq!(
+            asset_for(release_spec(opencode).unwrap(), "x86_64"),
+            Some("opencode-linux-x64-musl.tar.gz")
+        );
+        let omp = find("omp").unwrap();
+        assert_eq!(
+            asset_for(release_spec(omp).unwrap(), "aarch64"),
+            Some("omp-linux-musl-arm64")
+        );
+        assert_eq!(
+            npm_packages(find("codex").unwrap()).unwrap(),
+            &["@openai/codex", "@agentclientprotocol/codex-acp"]
+        );
+        assert_eq!(npm_packages(find("dsh").unwrap()).unwrap(), &["@deepseek-ai/dsh"]);
+        // A platform no vendor publishes for is the one that is not updatable, and the sentence
+        // names it.
+        assert!(!can_update(opencode, "riscv64"));
+        assert!(not_updatable_for(opencode, None, "riscv64").contains("riscv64"));
     }
 
     #[test]
@@ -848,24 +1588,18 @@ mod tests {
     }
 
     #[test]
-    fn an_image_baked_driver_says_so_and_names_the_image_when_it_knows_it() {
+    fn a_driver_with_no_asset_for_the_platform_names_the_platform_and_the_image() {
         let opencode = find("opencode").unwrap();
-        let named = not_updatable_with_tag(opencode, Some("dunebot:full-0.11.3"));
-        assert!(named.contains("comes with this image (`dunebot:full-0.11.3`)"), "{named}");
-        assert!(named.contains("only installs npm packages"), "{named}");
-        assert!(!named.contains("not installed from npm"), "{named}");
+        let named = not_updatable_for(opencode, Some("dunebot:full-0.11.3"), "riscv64");
+        assert!(named.contains("riscv64"), "{named}");
+        assert!(named.contains("(`dunebot:full-0.11.3`)"), "{named}");
         assert_eq!(named.lines().count(), 1, "one sentence: {named}");
 
-        let unnamed = not_updatable_with_tag(opencode, None);
-        assert!(unnamed.contains("comes with this image rather than from npm"), "{unnamed}");
+        let unnamed = not_updatable_for(opencode, None, "riscv64");
         assert!(!unnamed.contains("(`"), "no invented tag: {unnamed}");
 
-        // An npm driver keeps the npm words — though a board row for one draws a button instead.
-        let codex = find("codex").unwrap();
-        assert!(
-            not_updatable_with_tag(codex, None).contains("not installed from npm on this host"),
-            "the npm driver's words changed"
-        );
+        // The board carries the sentence, so the page and both apps print one copy of it.
+        assert!(not_updatable(opencode).len() > 20);
     }
 
     #[test]
@@ -880,7 +1614,14 @@ mod tests {
         assert!(check_prefix(Path::new("/usr/local/harness")).is_err());
         assert!(check_prefix(Path::new("/opt/harness")).is_err());
         assert!(check_prefix(Path::new("relative/harness")).is_err());
+        // And the target inside it is the program name the table gives, so PATH finds it.
+        assert_eq!(
+            install_bin(Path::new(VOLUME_PREFIX)).join("opencode"),
+            PathBuf::from("/data/harness/bin/opencode")
+        );
     }
+
+    // ---- the npm path -----------------------------------------------------------------
 
     #[test]
     fn an_absent_package_manager_refuses_in_one_sentence_that_names_npm() {
@@ -889,27 +1630,27 @@ mod tests {
         let empty = std::ffi::OsString::from("");
         assert!(!package_manager_installed(Some(&empty)));
         assert!(!package_manager_installed(None));
-        let error = install(driver, Path::new(VOLUME_PREFIX), Some(&empty), |_| {})
+        let error = install_npm(driver, Path::new(VOLUME_PREFIX), Some(&empty), |_| {})
             .expect_err("no npm is not an install");
         assert!(error.contains("no `npm`"), "{error}");
         assert!(error.to_lowercase().contains("newer image"), "{error}");
         assert_eq!(error.lines().count(), 1, "a refusal is one sentence: {error}");
     }
 
-    #[test]
-    fn an_install_lands_in_the_volume_bin_and_closes_nothing_by_itself() {
-        // A stub npm that writes a `dsh` shim into `<prefix>/bin` and answers `--version`.
-        let dir = scratch("install");
+    /// A stub npm that records its arguments and installs a `dsh` shim into `<prefix>/bin`.
+    fn npm_stub(dir: &Path) -> (PathBuf, PathBuf, PathBuf) {
         let prefix = dir.join("data/harness");
         let bin = install_bin(&prefix);
         std::fs::create_dir_all(&bin).unwrap();
-        let npm = dir.join("bin");
-        std::fs::create_dir_all(&npm).unwrap();
-        let stub = npm.join("npm");
+        let tools = dir.join("bin");
+        std::fs::create_dir_all(&tools).unwrap();
+        let recorded = dir.join("npm-args");
+        let stub = tools.join("npm");
         std::fs::write(
             &stub,
             format!(
                 "#!/bin/sh\n\
+                 echo \"$@\" > '{recorded}'\n\
                  while [ $# -gt 0 ]; do\n\
                    if [ \"$1\" = \"--prefix\" ]; then shift; p=\"$1\"; fi\n\
                    shift\n\
@@ -917,32 +1658,410 @@ mod tests {
                  mkdir -p \"$p/bin\"\n\
                  printf '#!/bin/sh\\necho 0.2.3\\n' > \"$p/bin/dsh\"\n\
                  chmod 755 \"$p/bin/dsh\"\n\
-                 echo 'added 1 package'\n"
+                 echo 'added 1 package'\n",
+                recorded = recorded.display()
             ),
         )
         .unwrap();
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
-        }
-        let path_env = std::ffi::OsString::from(format!(
-            "{}:/bin:/usr/bin",
-            npm.to_string_lossy()
-        ));
+        set_mode(&stub, 0o755).unwrap();
+        (prefix, bin, tools)
+    }
 
-        let version = install(find("dsh").unwrap(), &prefix, Some(&path_env), |_| {})
+    #[test]
+    fn an_npm_install_lands_on_the_volume_and_a_fresh_process_reads_it_from_there() {
+        let dir = scratch("npm-install");
+        let (prefix, bin, tools) = npm_stub(&dir);
+        let path_env = path_with(&tools);
+
+        let version = install_npm(find("dsh").unwrap(), &prefix, Some(&path_env), |_| {})
             .expect("the stub should install");
         assert_eq!(version, "0.2.3");
         assert!(bin.join("dsh").is_file(), "the binary landed beside the prefix's bin");
+
+        // The prefix is the volume (or the test's stand-in), never npm's own /usr/local.
+        let args = std::fs::read_to_string(dir.join("npm-args")).unwrap();
+        assert!(args.contains("--prefix"), "npm was not told a prefix: {args}");
+        assert!(
+            args.contains(&prefix.to_string_lossy().to_string()),
+            "npm's prefix is not the volume's harness directory: {args}"
+        );
+        assert!(!args.contains("/usr/local"), "npm must not write the image: {args}");
+
+        // A restart is a new process with no memory of the install: the version it reports comes
+        // from the file on the volume and PATH's order, which is exactly what a container restart
+        // does. Nothing below shares state with the install above.
+        let fresh = drivers::version_text(&bin.join("dsh"), &["--version"], drivers::VERSION_TIMEOUT)
+            .expect("the volume's binary answers in a fresh process");
+        assert_eq!(fresh, "0.2.3");
+        let board = rows(Some(&path_with(&bin)));
+        let dsh = board.iter().find(|row| row.id == "dsh").unwrap();
+        assert_eq!(dsh.version.as_deref(), Some("0.2.3"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn a_driver_with_no_npm_package_says_so_instead_of_guessing() {
-        let driver = find("opencode").unwrap();
-        assert!(packages("opencode").is_none());
-        let error = install(driver, Path::new(VOLUME_PREFIX), None, |_| {}).unwrap_err();
+    fn an_npm_driver_refuses_the_release_path_and_the_release_driver_refuses_npm() {
+        let opencode = find("opencode").unwrap();
+        assert!(npm_packages(opencode).is_none());
+        let error = install_npm(opencode, Path::new(VOLUME_PREFIX), None, |_| {}).unwrap_err();
         assert!(error.contains("OpenCode"), "{error}");
-        assert!(error.contains("newer image"), "{error}");
+        assert!(error.contains("not an npm package"), "{error}");
+
+        let codex = find("codex").unwrap();
+        assert!(release_spec(codex).is_none());
+        let error = runtime()
+            .block_on(install_release(
+                codex,
+                Path::new("/tmp/not-used"),
+                None,
+                "x86_64",
+                &Endpoints::vendor(),
+                |_| {},
+            ))
+            .unwrap_err();
+        assert!(error.contains("not installed from a vendor release"), "{error}");
+    }
+
+    // ---- the tar reader ---------------------------------------------------------------
+
+    #[test]
+    fn the_archive_member_is_extracted_by_name_and_its_absence_is_a_sentence() {
+        let body = b"#!/bin/sh\necho 'opencode v9.9.9'\n";
+        let archive = tar_gz("./opencode", body);
+        assert_eq!(extract_tar_member(&archive, "opencode").unwrap(), body);
+        let missing = extract_tar_member(&archive, "omp").unwrap_err();
+        assert!(missing.contains("no omp entry"), "{missing}");
+        let not_gzip = extract_tar_member(b"not a gzip", "opencode").unwrap_err();
+        assert!(not_gzip.contains("not a gzip"), "{not_gzip}");
+    }
+
+    // ---- the release path -------------------------------------------------------------
+
+    /// The whole release path: feed → digest → download → unpack → atomic install → the board.
+    #[test]
+    fn a_verified_release_lands_in_the_volume_and_the_board_reads_the_new_version() {
+        let dir = scratch("release-install");
+        let prefix = dir.join("data/harness");
+        seed_binary(&prefix, "opencode", &script("opencode v2.4.3"));
+        let new = script("opencode v2.4.4");
+        let archive = tar_gz("opencode", &new);
+        let digest = crate::update::sha256_hex(&archive);
+        let server = FakeRelease::start(vec![
+            (
+                "/api/repos/anomalyco/opencode/releases",
+                200,
+                feed("v2.4.4", "opencode-linux-x64-musl.tar.gz", Some(&digest)),
+            ),
+            (
+                "/dl/anomalyco/opencode/releases/download/v2.4.4/opencode-linux-x64-musl.tar.gz",
+                200,
+                archive.clone(),
+            ),
+        ]);
+        let path_env = path_with(&install_bin(&prefix));
+
+        let version = runtime()
+            .block_on(install_release(
+                find("opencode").unwrap(),
+                &prefix,
+                Some(&path_env),
+                "x86_64",
+                &server.endpoints(),
+                |_| {},
+            ))
+            .expect("a verified release installs");
+        assert_eq!(version, "opencode v2.4.4");
+
+        // The new binary is in the volume's bin, executable, and the old one is kept.
+        let bin = install_bin(&prefix);
+        assert_eq!(std::fs::read(bin.join("opencode")).unwrap(), new);
+        assert_eq!(
+            std::fs::read(bin.join("opencode.previous")).unwrap(),
+            script("opencode v2.4.3"),
+            "the previous binary is kept for a hand rollback"
+        );
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(bin.join("opencode")).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o755);
+        }
+
+        // A fresh process — a restarted container, with no warm state and no memory of the install
+        // — runs the volume's copy because PATH names it first, and the board reports it.
+        let fresh = drivers::version_text(&bin.join("opencode"), &["--version"], drivers::VERSION_TIMEOUT)
+            .expect("the installed binary answers");
+        assert_eq!(fresh, "opencode v2.4.4");
+        let board = rows(Some(&path_env));
+        let row = board.iter().find(|row| row.id == "opencode").unwrap();
+        assert_eq!(row.version.as_deref(), Some("opencode v2.4.4"));
+        assert_eq!(row.version_number.as_deref(), Some("2.4.4"));
+
+        // Both the feed and the asset were fetched.
+        let hits = server.requests();
+        assert!(hits.iter().any(|path| path.ends_with("/releases")), "{hits:?}");
+        assert!(
+            hits.iter().any(|path| path.ends_with("opencode-linux-x64-musl.tar.gz")),
+            "{hits:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_digest_mismatch_refuses_and_leaves_the_running_binary_in_place() {
+        let dir = scratch("release-mismatch");
+        let prefix = dir.join("data/harness");
+        let old = script("opencode v2.4.3");
+        seed_binary(&prefix, "opencode", &old);
+        let archive = tar_gz("opencode", &script("opencode v9.9.9"));
+        let wrong = crate::update::sha256_hex(b"something else entirely");
+        let server = FakeRelease::start(vec![
+            (
+                "/api/repos/anomalyco/opencode/releases",
+                200,
+                feed("v2.4.4", "opencode-linux-x64-musl.tar.gz", Some(&wrong)),
+            ),
+            (
+                "/dl/anomalyco/opencode/releases/download/v2.4.4/opencode-linux-x64-musl.tar.gz",
+                200,
+                archive,
+            ),
+        ]);
+        let path_env = path_with(&install_bin(&prefix));
+
+        let error = runtime()
+            .block_on(install_release(
+                find("opencode").unwrap(),
+                &prefix,
+                Some(&path_env),
+                "x86_64",
+                &server.endpoints(),
+                |_| {},
+            ))
+            .expect_err("a mismatch is not an install");
+        assert!(error.contains("does not match the checksum"), "{error}");
+        assert!(error.contains("nothing was installed"), "{error}");
+        // The old binary is untouched, no previous was written, and no staged file is left behind.
+        let bin = install_bin(&prefix);
+        assert_eq!(std::fs::read(bin.join("opencode")).unwrap(), old);
+        assert!(!bin.join("opencode.previous").exists());
+        let leftovers: Vec<_> = std::fs::read_dir(&bin)
+            .unwrap()
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .filter(|name| name.contains("incoming"))
+            .collect();
+        assert!(leftovers.is_empty(), "a refused download left files: {leftovers:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_release_with_no_checksum_is_refused_naming_the_asset() {
+        let dir = scratch("release-no-checksum");
+        let prefix = dir.join("data/harness");
+        let old = script("opencode v2.4.3");
+        seed_binary(&prefix, "opencode", &old);
+        let server = FakeRelease::start(vec![(
+            "/api/repos/anomalyco/opencode/releases",
+            200,
+            feed("v2.4.4", "opencode-linux-x64-musl.tar.gz", None),
+        )]);
+        let path_env = path_with(&install_bin(&prefix));
+
+        let error = runtime()
+            .block_on(install_release(
+                find("opencode").unwrap(),
+                &prefix,
+                Some(&path_env),
+                "x86_64",
+                &server.endpoints(),
+                |_| {},
+            ))
+            .expect_err("no checksum is not an install");
+        assert!(error.contains("no checksum"), "{error}");
+        assert!(error.contains("opencode-linux-x64-musl.tar.gz"), "the asset is named: {error}");
+        assert!(error.contains("nothing was installed"), "{error}");
+        assert_eq!(std::fs::read(install_bin(&prefix).join("opencode")).unwrap(), old);
+        // Nothing was downloaded: the refusal happened before the asset was asked for.
+        let hits = server.requests();
+        assert!(!hits.iter().any(|path| path.ends_with(".tar.gz")), "{hits:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_sums_entry_for_another_asset_is_a_refusal_naming_both_files() {
+        let dir = scratch("release-sums");
+        let prefix = dir.join("data/harness");
+        seed_binary(&prefix, "omp", &script("omp/19.4.0"));
+        let sums = format!(
+            "{}  omp-linux-musl-arm64\n",
+            crate::update::sha256_hex(b"arm")
+        );
+        let server = FakeRelease::start(vec![
+            (
+                "/api/repos/can1357/oh-my-pi/releases",
+                200,
+                feed("v19.4.2", "omp-linux-musl-x64", None),
+            ),
+            (
+                "/dl/can1357/oh-my-pi/releases/download/v19.4.2/SHA256SUMS.txt",
+                200,
+                sums.into_bytes(),
+            ),
+        ]);
+        let path_env = path_with(&install_bin(&prefix));
+
+        let error = runtime()
+            .block_on(install_release(
+                find("omp").unwrap(),
+                &prefix,
+                Some(&path_env),
+                "x86_64",
+                &server.endpoints(),
+                |_| {},
+            ))
+            .expect_err("a sums file without the asset is not an install");
+        assert!(error.contains("SHA256SUMS.txt"), "{error}");
+        assert!(error.contains("no entry for omp-linux-musl-x64"), "{error}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_platform_with_no_asset_is_refused_before_the_network() {
+        let dir = scratch("release-arch");
+        let prefix = dir.join("data/harness");
+        seed_binary(&prefix, "omp", &script("omp/19.4.0"));
+        // No server at all: the refusal must not need one, which proves the platform is checked
+        // before anything is downloaded.
+        let endpoints = Endpoints {
+            api: "http://127.0.0.1:9".to_string(),
+            download: "http://127.0.0.1:9".to_string(),
+        };
+        let path_env = path_with(&install_bin(&prefix));
+        let error = runtime()
+            .block_on(install_release(
+                find("omp").unwrap(),
+                &prefix,
+                Some(&path_env),
+                "riscv64",
+                &endpoints,
+                |_| {},
+            ))
+            .expect_err("no asset is not an install");
+        assert!(error.contains("riscv64"), "the platform is named: {error}");
+        assert!(error.contains("nothing was installed"), "{error}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_vendors_newest_release_that_is_older_than_the_host_refuses() {
+        let dir = scratch("release-older");
+        let prefix = dir.join("data/harness");
+        let old = script("opencode v2.4.3");
+        seed_binary(&prefix, "opencode", &old);
+        let archive = tar_gz("opencode", &script("opencode v1.19.6"));
+        let digest = crate::update::sha256_hex(&archive);
+        // The repository's newest tag is an older line; installing it would be a downgrade.
+        let server = FakeRelease::start(vec![
+            (
+                "/api/repos/anomalyco/opencode/releases",
+                200,
+                feed("v1.19.6", "opencode-linux-x64-musl.tar.gz", Some(&digest)),
+            ),
+            (
+                "/dl/anomalyco/opencode/releases/download/v1.19.6/opencode-linux-x64-musl.tar.gz",
+                200,
+                archive,
+            ),
+        ]);
+        let path_env = path_with(&install_bin(&prefix));
+        let error = runtime()
+            .block_on(install_release(
+                find("opencode").unwrap(),
+                &prefix,
+                Some(&path_env),
+                "x86_64",
+                &server.endpoints(),
+                |_| {},
+            ))
+            .expect_err("a downgrade is not an update");
+        assert!(error.contains("older than the 2.4.3 installed here"), "{error}");
+        assert!(error.contains("nothing was changed"), "{error}");
+        assert_eq!(std::fs::read(install_bin(&prefix).join("opencode")).unwrap(), old);
+        let hits = server.requests();
+        assert!(!hits.iter().any(|path| path.ends_with(".tar.gz")), "{hits:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_release_feed_picks_the_newest_version_not_the_latest_marker() {
+        // GitHub's `latest` can point at an older maintenance line; the feed here wears the shape
+        // the owner's host really sees, side-project tags included.
+        let text = r#"[
+            {"tag_name":"v1.19.6","draft":false,"prerelease":false,"assets":[]},
+            {"tag_name":"process-daemon-v0.6.0","draft":false,"prerelease":false,"assets":[]},
+            {"tag_name":"v2.4.3","draft":false,"prerelease":false,"assets":[]},
+            {"tag_name":"v2.4.4","draft":false,"prerelease":false,"assets":[
+                {"name":"opencode-linux-x64-musl.tar.gz","digest":"sha256:2a22da39d0b69681272f4daeb51316244eda5c3d606d9e507d61bbf5c1b868a2"}]},
+            {"tag_name":"v2.5.0-rc.1","draft":false,"prerelease":true,"assets":[]}
+        ]"#;
+        let release = parse_vendor_releases(text).expect("a release");
+        assert_eq!(release.version, "2.4.4");
+        assert_eq!(release.tag, "v2.4.4");
+        assert_eq!(
+            release.assets[0].digest.as_deref(),
+            Some("2a22da39d0b69681272f4daeb51316244eda5c3d606d9e507d61bbf5c1b868a2")
+        );
+        // A digest in another algorithm, or a truncated one, is no digest at all.
+        let odd = r#"[{"tag_name":"v1.0.0","assets":[{"name":"x","digest":"md5:abc"}]}]"#;
+        assert_eq!(parse_vendor_releases(odd).unwrap().assets[0].digest, None);
+    }
+
+    #[test]
+    fn a_job_moves_from_the_old_version_to_the_new_one_and_names_its_prefix() {
+        let dir = scratch("release-job");
+        let prefix = dir.join("data/harness");
+        seed_binary(&prefix, "opencode", &script("opencode v2.4.3"));
+        let asset = host_opencode_asset();
+        let archive = tar_gz("opencode", &script("opencode v2.4.4"));
+        let digest = crate::update::sha256_hex(&archive);
+        let feed_path = "/api/repos/anomalyco/opencode/releases";
+        let asset_path = format!("/dl/anomalyco/opencode/releases/download/v2.4.4/{asset}");
+        let server = FakeRelease::start(vec![
+            (feed_path, 200, feed("v2.4.4", asset, Some(&digest))),
+            (&asset_path, 200, archive),
+        ]);
+        let path_env = path_with(&install_bin(&prefix));
+
+        runtime().block_on(async {
+            let job = start_at(
+                "opencode",
+                prefix.clone(),
+                Some(path_env.clone()),
+                server.endpoints(),
+            )
+            .expect("the press starts a job");
+            assert_eq!(job.state, RUNNING);
+            assert_eq!(job.from.as_deref(), Some("opencode v2.4.3"));
+            assert_eq!(job.install_prefix, prefix.to_string_lossy());
+
+            // Poll the id the way an app does, with a deadline so a hung job fails the test.
+            let deadline = Instant::now() + Duration::from_secs(30);
+            let finished = loop {
+                let current = job_of(&job.id).expect("the job is registered");
+                if current.state != RUNNING {
+                    break current;
+                }
+                if Instant::now() > deadline {
+                    panic!("the job never settled: {current:?}");
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            };
+            assert_eq!(finished.state, DONE, "{finished:?}");
+            assert_eq!(finished.to.as_deref(), Some("opencode v2.4.4"));
+            assert_eq!(finished.message, None);
+            assert_eq!(finished.warm_closed, 0, "no warm children on a test host");
+            assert!(finished.finished_at.is_some());
+        });
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

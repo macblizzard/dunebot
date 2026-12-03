@@ -8,8 +8,9 @@
 #     -e DUNEBOT_IMAGE_TAG=dunebot:full dunebot:full
 #
 # `DUNEBOT_IMAGE_TAG` is optional: Docker cannot tell a container its own tag, so the run command
-# says it. The harness board names that tag in the sentence explaining that opencode and omp come
-# with the image rather than from npm; without it the sentence says "this image" plainly.
+# says it. The harness board names that tag only in the sentence for a driver this host cannot
+# update (a vendor with no binary for its architecture); without it the sentence says "this image"
+# plainly.
 #
 # The build context is the repository root (the COPY paths are `duned/…`).
 #
@@ -45,9 +46,17 @@
 #
 # **An update target that outlives the container.** `/data/harness/bin` is on the volume and comes
 # first on `PATH`, so a harness installed there by `POST /v1/harness/{driver}/update` shadows the
-# image's copy for every later turn. That route needs `npm`, which this image deliberately does not
-# have: an update is an optional action that a host with a package manager can take, never a
-# requirement for the container to run.
+# image's copy for every later turn — and after `docker restart` or a container recreate with the
+# same volume. All four drivers update from Settings, and none of them needs a new image:
+#
+#   * `opencode` and `omp` download their vendor's newest **release binary**, verify it against the
+#     digest the vendor publishes, and write it into the volume. This image has no compiler, so a
+#     build from source is not an option; that is why the pins below are checksum-verified musl
+#     artifacts in the first place.
+#   * `codex` and `dsh` are npm packages: an update runs `npm install -g --prefix /data/harness`,
+#     which needs an `npm` this image deliberately does not ship. On this image that press is
+#     refused in one sentence; on a host with a package manager it lands on the same volume. An
+#     update is an optional action, never a requirement for the container to run.
 #
 # Still absent, on purpose: Python's build tools, a compiler, and npm itself. Node exists as a
 # runtime for the npm harnesses and for nothing else; `Dockerfile` (the slim image) still has no Node
@@ -104,6 +113,10 @@ RUN --mount=type=cache,target=/cargo/registry,sharing=locked \
 
 # --------------------------------------------------------------------------------------------------
 # The harness: fetched, checksum-pinned, unpacked in a stage that keeps curl out of the runtime.
+#
+# The pins here are **the version a fresh container starts with**, not a ceiling. Settings updates
+# `opencode` and `omp` from the vendors' release feeds into `/data/harness/bin`, which `PATH` puts
+# ahead of the copies below; the updated binary survives a restart because it is on the volume.
 # --------------------------------------------------------------------------------------------------
 FROM alpine:3.22 AS harness
 

@@ -270,16 +270,39 @@ the image publishes), `relation` (`in-step`, `behind-image`, `ahead-of-image`, `
 and `update_available`. It never asks GitHub or npm, so an offline host still answers, and it reads no
 credential — there is no field in a row a key could travel in.
 
-`POST /v1/harness/{driver}/update` installs the newest npm release into `/data/harness` on the
-volume, which `PATH` puts ahead of `/usr/local/bin`, so the update survives the next container. It
-answers `202` with a job (`GET /v1/harness/{driver}/update/{job}` polls it) rather than streaming:
-an `npm install` can take minutes, and a job id survives a dropped connection or an app relaunch.
-When it succeeds the old → new version is in the job and the driver's warm children are closed, so
-the next turn spawns the binary that was just installed. Two refusals are sentences, not errors in a
-log: a driver with no npm package (`opencode`, `omp` — both are baked as musl release binaries) says
-so, and a host with no `npm` says that instead. The image deliberately ships no package manager, so
-the second is the normal answer inside a container; an update is an optional action, never a
-requirement for the image to run.
+`POST /v1/harness/{driver}/update` installs the newest release into `/data/harness` on the volume,
+which `PATH` puts ahead of `/usr/local/bin`, so the update survives a container restart and a
+recreate with the same volume. It answers `202` with a job
+(`GET /v1/harness/{driver}/update/{job}` polls it) rather than streaming: an install can take
+minutes, and a job id survives a dropped connection or an app relaunch. When it succeeds the old →
+new version is in the job and the driver's warm children are closed, so the next turn spawns the
+binary that was just installed.
+
+**How a driver updates is a field of its table entry** (`Driver::update_source`), not an id a route
+matches on:
+
+| driver | source | what an update does |
+| --- | --- | --- |
+| `opencode` | `Release` | downloads `anomalyco/opencode`'s newest `opencode-linux-<arch>-musl.tar.gz`, verifies GitHub's published per-asset digest, unpacks `opencode` |
+| `omp` | `Release` | downloads `can1357/oh-my-pi`'s newest `omp-linux-musl-<arch>`, verifies its `SHA256SUMS.txt` |
+| `codex` | `Npm` | `npm install -g --prefix /data/harness @openai/codex@latest @agentclientprotocol/codex-acp@latest` |
+| `dsh` | `Npm` | `npm install -g --prefix /data/harness @deepseek-ai/dsh@latest` |
+
+A release update is a **download, never a build**: the runtime image has no compiler, so a `go`,
+`bun` or Rust build inside the container is not an option — the vendor's published musl artifact is
+the only thing that can be installed. Verification is mandatory and refusal is the default: the
+digest is fetched over HTTPS before the artifact is written anywhere, a missing digest or a
+mismatched one refuses with a sentence naming the asset, and a flaky network is never a reason to
+skip the check. A driver whose architecture has no asset is refused by name. The installed binary is
+written atomically (temporary file in the same directory, `fsync`, `0755`, rename) and the previous
+one is kept as `<name>.previous`, so a bad update can be rolled back by hand. If the vendor's newest
+release is *older* than what is installed, the update is refused rather than performed as a
+downgrade. The board then reads the installed binary's `--version`, as it always has.
+
+Two refusals are sentences, not errors in a log: a host with no `npm` says so for the npm drivers
+(the image deliberately ships no package manager, so this is the normal answer inside a container
+for `codex`/`dsh`), and a release driver with no binary for this architecture says which
+architecture. An update is an optional action, never a requirement for the image to run.
 
 **Adding a harness is one struct entry and no other code change.** There is no `match` on driver id
 anywhere in the gateway; `find()` scans the slice and every consumer reads the same fields. The test
@@ -449,7 +472,10 @@ a skill lives at `bots/<bot>/harness/.omp/agent/skills/<name>/SKILL.md`, which i
 ### On the image
 
 `Dockerfile.full` bakes the **standalone musl release binary** (`omp-linux-musl-x64`,
-checksum-pinned) exactly as it bakes `opencode`, and runs `omp --version` during the build. The npm
+checksum-pinned) exactly as it bakes `opencode`, and runs `omp --version` during the build. That pin
+is the version a fresh container starts with, not a ceiling: Settings → Harnesses installs the
+newest release binary from `can1357/oh-my-pi` into `/data/harness/bin`, verified against the
+release's `SHA256SUMS.txt`, and `PATH` puts that directory first for every later turn. The npm
 package is not used and could not be: its native addon (`@oh-my-pi/pi-natives-linux-x64`) is
 glibc-only with no musl build, so `npm i -g @oh-my-pi/pi-coding-agent` on alpine fails at load time
 with *"glibc-targeted native addons cannot be loaded on Alpine/musl even with gcompat"*. The release
