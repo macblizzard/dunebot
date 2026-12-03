@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.738
+
+- **The group chat is back, and the host no longer pretends to have an engine.** Rooms are the host's
+  own, with no branch and no probe: the wrong "an engine is here" answer is what made every room
+  vanish from both apps while its messages sat safely in the database.
+- **Any file in the Library opens in place.** Tap a row on the Mac or the iPhone and the file is
+  drawn in the app — images, text, Markdown, CSV, PDF — with Download beside it. The phone's Library
+  now lists the files at all; it was waiting on an empty workspace before it asked the host.
+- **Cards stop at a readable width.** A block card is capped at 720 pt instead of stretching with the
+  window, and tables scroll inside the card rather than widening it.
+
 ## 0.1.737
 
 - **A bot's shared files are in its Library.** Every bot's Library now lists the files it shared with
