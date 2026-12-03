@@ -77,6 +77,13 @@ pub struct Roster {
 }
 
 impl Roster {
+    /// The first bot this roster draws: the first row of the first group that has one, groups in
+    /// drawing order. `/app` lands here, so the landing page and the sidebar cannot disagree about
+    /// which bot is first — this is a read of the drawing, not a second sort.
+    pub fn first(&self) -> Option<&BotRow> {
+        self.groups.iter().flat_map(|group| group.bots.iter()).next()
+    }
+
     /// True when this host has no categories, and the page must say so rather than imply one group.
     pub fn fallback(&self) -> bool {
         self.source == Source::None
@@ -392,6 +399,22 @@ mod tests {
         let roster = Roster { groups, source: Source::None };
         assert!(roster.fallback());
         assert!(NO_CATEGORIES.contains("no categories yet"));
+    }
+
+    #[test]
+    fn the_first_row_is_the_first_bot_the_page_draws() {
+        // `work` is the owner's first category but has no bots, so the page's first drawn row is
+        // `lab`'s leader — the newest there — and never a second sort of the whole host.
+        let doc = document(&[("work", 0), ("lab", 1)], &[("zoe", "lab"), ("aria", "lab")]);
+        let groups = group(vec![row("aria", Some(1.0)), row("zoe", Some(9.0))], &doc, &none());
+        let roster = Roster { groups, source: Source::Host };
+        assert_eq!(roster.first().map(|row| row.id.as_str()), Some("zoe"));
+
+        let empty = Roster {
+            groups: group(Vec::new(), &Categories::default(), &none()),
+            source: Source::None,
+        };
+        assert!(empty.first().is_none(), "a host with no bots has no first row");
     }
 
     #[test]

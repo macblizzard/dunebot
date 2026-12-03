@@ -245,6 +245,7 @@ async fn anonymous_page_requests_are_sent_to_the_login_and_nothing_else_is_serve
     let (browser, _web, app, dir) = boot("anon").await;
     seed_user(&app);
     for path in [
+        "/app",
         "/app/bots",
         "/app/bots/aria",
         "/app/cards",
@@ -408,6 +409,104 @@ async fn every_page_renders_for_a_signed_in_browser_and_reaches_no_other_host() 
         browser.get("/app/assets/nope.txt").send().await.expect("missing").status(),
         reqwest::StatusCode::NOT_FOUND
     );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The first page after signing in is the first bot's conversation, the way the Mac opens it — not
+/// the create-a-bot form.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_first_page_after_signing_in_is_the_first_bot_s_conversation() {
+    let (mut browser, _web, app, dir) = boot("landing-chat").await;
+    seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
+    seed_row(&app, "aria", "assistant", "good morning");
+    browser.sign_in(&app).await;
+
+    let response = browser.get("/app").send().await.expect("app");
+    assert_eq!(response.status(), reqwest::StatusCode::SEE_OTHER);
+    let location = response.headers()["location"].to_str().expect("location").to_string();
+    assert_eq!(location, "/app/bots/aria", "the landing page is the bot, not the form");
+
+    // And the page it lands on is the conversation, with that bot's words on it.
+    let page = browser
+        .get(&location)
+        .send()
+        .await
+        .expect("conversation")
+        .text()
+        .await
+        .expect("body");
+    assert!(page.contains("good morning"), "{page}");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A host with no bots has nothing to open, so the first screen is still the page that makes one —
+/// and the rail's own add control keeps that page one tap away.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_host_with_no_bots_lands_on_the_create_page() {
+    let (mut browser, _web, app, dir) = boot("landing-empty").await;
+    browser.sign_in(&app).await;
+
+    let response = browser.get("/app").send().await.expect("app");
+    assert_eq!(response.status(), reqwest::StatusCode::SEE_OTHER);
+    assert_eq!(response.headers()["location"], "/app/bots");
+
+    let page = browser.get("/app/bots").send().await.expect("bots").text().await.expect("body");
+    assert!(page.contains("Create bot"), "the form is the page: {page}");
+    assert!(
+        page.contains("class=\"foot-btn add\" href=\"/app/bots\""),
+        "the rail's + still opens the create page: {page}"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// The landing page is not merely the alphabetically first bot: it is the row the rail draws first,
+/// pins and all. A pinned bot the rail lifts to the top is the one `/app` opens.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_landing_page_is_the_row_the_rail_draws_first() {
+    let (mut browser, _web, app, dir) = boot("landing-order").await;
+    seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
+    seed_bot(&dir, "cody", r#"{"harness":"opencode"}"#);
+    browser.sign_in(&app).await;
+    with_preference(&mut browser, "dunebot.pins=cody");
+
+    let response = browser.get("/app").send().await.expect("app");
+    assert_eq!(response.status(), reqwest::StatusCode::SEE_OTHER);
+    let location = response.headers()["location"].to_str().expect("location").to_string();
+    assert_eq!(location, "/app/bots/cody", "the pinned bot is the rail's first row");
+
+    // The rail on the page itself is the authority: read its first row and compare.
+    let body = browser.get("/app/bots").send().await.expect("bots").text().await.expect("body");
+    let rail = from(&body, "class=\"roster\"");
+    let marker = "data-bot=\"";
+    let at = rail.find(marker).expect("the rail draws a row") + marker.len();
+    let drawn = &rail[at..at + rail[at..].find('"').expect("the row id ends")];
+    assert_eq!(format!("/app/bots/{drawn}"), location, "the landing page is the rail's first row");
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A first bot the host cannot open must not become the landing page: the roster is drawn instead,
+/// carrying the host's own sentence, never a blank conversation.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_first_bot_that_cannot_be_opened_lands_on_the_roster_with_the_hosts_sentence() {
+    let (mut browser, _web, app, dir) = boot("landing-unreadable").await;
+    // The rail's first row (it sorts before `aria`): a binding naming a harness this host does not
+    // have, so the row is drawn but its conversation cannot be opened.
+    seed_bot(&dir, "aaa-broken", r#"{"harness":"not-a-harness"}"#);
+    seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
+    browser.sign_in(&app).await;
+
+    let response = browser.get("/app").send().await.expect("app");
+    assert_eq!(response.status(), reqwest::StatusCode::OK, "the roster, not a redirect");
+    assert!(
+        response.headers().get("location").is_none(),
+        "nothing is sent to a conversation that cannot be read"
+    );
+    let body = response.text().await.expect("body");
+    assert!(
+        body.contains("<div class=\"notice bad\">") && body.contains("is not in the driver table"),
+        "the host's own sentence is printed at the top: {body}"
+    );
+    assert!(body.contains("href=\"/app/bots/aaa-broken/delete\""), "the roster is drawn: {body}");
     std::fs::remove_dir_all(&dir).ok();
 }
 

@@ -7,7 +7,9 @@
 //!
 //! ## Shape
 //!
-//! * `/` redirects to `/app`; `/app` to `/app/bots`, or to the login page when there is no session.
+//! * `/` redirects to `/app`; `/app` to the first bot's conversation — the first row the rail draws,
+//!   which is where the Mac opens too — or to `/app/bots` (the create form) when this host has no
+//!   bots. A signed-out visitor still gets the login page.
 //! * A **session** is a cookie this process minted after a username + password sign-in
 //!   (`POST /v1/account/login`, the same handler the apps use). Pairing codes are gone: an old
 //!   `?code=` link lands on the sign-in page with a sentence saying so, and nothing redeems it.
@@ -571,6 +573,30 @@ struct EntryQuery {
     error: Option<String>,
 }
 
+/// Where a signed-in `GET /app` sends the browser.
+///
+/// The first page after signing in is the owner's work, so it is the first bot's conversation — the
+/// same row the rail draws first, because the rail's order is the product's order and a second sort
+/// here would land somewhere the sidebar does not point. Two states are still not a chat: a host
+/// with no bots belongs on the create form, and a first bot this host cannot open belongs on the
+/// roster, with the host's own sentence about why.
+enum Landing {
+    Chat(String),
+    Create,
+    /// The first bot's row carries the host's problem sentence; the roster page prints it.
+    Unreadable(String),
+}
+
+fn landing(roster: &roster::Roster) -> Landing {
+    match roster.first() {
+        None => Landing::Create,
+        Some(row) => match &row.problem {
+            Some(reason) => Landing::Unreadable(reason.clone()),
+            None => Landing::Chat(row.id.clone()),
+        },
+    }
+}
+
 /// `/app` — the one entry point. There is no code to redeem any more: a link that still carries one
 /// is sent to the sign-in page with the one sentence that says where the account comes from.
 async fn app_root(
@@ -579,7 +605,20 @@ async fn app_root(
     Query(query): Query<EntryQuery>,
 ) -> Response {
     match gate(&web, &headers) {
-        Gate::Ok(..) => return Redirect::to("/app/bots").into_response(),
+        Gate::Ok(_sid, session) => {
+            let roster = roster::read(&web).await;
+            return match landing(&roster) {
+                Landing::Chat(bot) => Redirect::to(&format!("/app/bots/{bot}")).into_response(),
+                // No bots at all: the create form is still the right first screen for an empty
+                // host, and the rail's + is one tap away on every page after this one.
+                Landing::Create => Redirect::to("/app/bots").into_response(),
+                // A bot whose conversation cannot be opened must not become the landing page: the
+                // roster is drawn instead, carrying the host's own sentence about the bot.
+                Landing::Unreadable(reason) => {
+                    bot_list_page(&web, &session, Some((StatusCode::OK, reason))).await
+                }
+            };
+        }
         // Nothing is set up: the wizard comes before any sentence about a retired link.
         Gate::Unset => return Redirect::to("/setup").into_response(),
         Gate::Anonymous => {}
