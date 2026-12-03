@@ -755,11 +755,13 @@ document.addEventListener("change", function (event) {
     // The fan-out finished: the composer takes another line. The stream stays open, because a member
     // that missed its slice may still write its answer into the log.
     source.addEventListener("idle", function () {
-      var box = document.querySelector("#composer textarea");
-      var button = document.querySelector("#composer .send");
+      // Single quotes on purpose: this script is a raw Rust string, which ends at a double quote
+      // followed by a hash — and a selector for the composer's id is exactly that pair.
+      var box = document.querySelector('#composer textarea');
+      var button = document.querySelector('#composer .send');
       if (box && box.disabled) {
         box.disabled = false;
-        box.placeholder = "Message the group\u2026";
+        box.placeholder = "Message the group…";
       }
       if (button) button.disabled = false;
     });

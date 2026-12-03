@@ -214,9 +214,10 @@ pub(super) struct StreamQuery {
 ///
 /// The bot conversation streams one turn over `/app/bots/{bot}/events/{turn}`. A room has no single
 /// turn: its answer is one turn per member, asked in order. So the stream follows the thing all of
-/// them write into — the log — and each new line is sent as the HTML the page would have drawn on a
-/// reload, built by the one renderer below. `id:` carries the sequence number so a reconnecting
-/// browser resumes where it stopped instead of redrawing the room.
+/// them write into — the log — one frame per line, carrying the line itself rather than drawn
+/// markup: the page builds a text node from it, and the host's markdown renderer draws the
+/// transcript on the next load. `id:` is the sequence number, so a reconnecting browser resumes
+/// where it stopped instead of redrawing the room.
 pub(super) async fn events(
     State(web): State<Arc<Web>>,
     Path(room): Path<String>,
@@ -927,9 +928,10 @@ pub(super) fn rail_section(
                               title=(if folded { room.name.as_str() } else { "" }) {
                                 // The folded rail is a strip of faces: a room wears its first
                                 // member's, which is the only face a room has.
-                                @match room.members.first() {
-                                    Some(member) => (face::markup(member, &face::for_bot(faces, member), "face")),
-                                    None => span class="face" {},
+                                @if let Some(member) = room.members.first() {
+                                    (face::markup(member, &face::for_bot(faces, member), "face"))
+                                } @else {
+                                    span class="face" {}
                                 }
                                 @if !folded {
                                     span class="row-main" {
