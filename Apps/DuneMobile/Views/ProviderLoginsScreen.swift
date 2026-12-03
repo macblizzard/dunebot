@@ -171,19 +171,6 @@ struct ProviderLoginsScreen: View {
                 }
             }
         } else if !driver.supported {
-            // The host's own sentences: the paths it reads, what is present, and the command — not
-            // this app's guess at them (`credentials::auth_lines`), and not one sentence that has to
-            // cover three harnesses. Fall back to the short form for a host that sent none.
-            if driver.lines.isEmpty {
-                Text("No app login: configure it with its own CLI on the host.")
-                    .font(TypeScale.font(TypeScale.caption))
-                    .foregroundStyle(Tokens.textMuted)
-            } else {
-                ForEach(driver.lines, id: \.self) { line in
-                    Text(line)
-                        .font(TypeScale.font(TypeScale.caption))
-                        .foregroundStyle(Tokens.textMuted)
-                }
             }
         } else {
             Text("Not signed in")

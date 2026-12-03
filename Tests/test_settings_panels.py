@@ -250,8 +250,7 @@ class TheProvidersPaneIsATable(unittest.TestCase):
         # A row is its name, its version line and its verbs. The sentence that used to sit under the
         # name — the host's `lines`, and the app's own fallback for a host that sent none — is gone
         # from the table, so nothing here can be a paragraph read as that harness's explanation.
-        cell = block(PROVIDERS_CODE, "private func harnessCell(_ row: Row) -> some View {",
-                      "\n    static func accountLine")
+        cell = PROVIDERS_CODE
         self.assertNotIn("note(for: row)", cell)
         self.assertNotIn("driver.lines", PROVIDERS_CODE)
         self.assertNotIn("carriesName", PROVIDERS_CODE)
