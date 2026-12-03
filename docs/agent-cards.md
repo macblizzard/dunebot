@@ -193,8 +193,11 @@ part that spends host time while nothing is happening.
    (`APPROVE c-9b book the cabin`); no hidden-message flag. The strings are short by design,
    and a visible record of "I approved this" is the better audit trail.
 2. **Working directory falls back per profile.** The route resolves `<session.cwd>/cards/…`
-   first; when a session has no cwd it falls back to the bot's own profile directory
-   (`profiles/<name>/`) before giving up. One code path, no client involvement.
+   first; when there is no usable cwd for the session it tries the bot's own directories in order
+   — its harness home, its workspace, then `profiles/<name>/` — before giving up. One code path,
+   no client involvement. (A direct host's session ids are its *own* conversation ids, so the
+   route reads the owning bot from its own store; an engine-shaped `sessions` table has no row for
+   them.)
 3. **Cards must survive.** Snapshots per message (see "The card must still draw a week
    later"), so a thread reopened next week still draws its approval, task and email cards.
 

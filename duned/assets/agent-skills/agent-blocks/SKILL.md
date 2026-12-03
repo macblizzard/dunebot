@@ -48,8 +48,8 @@ claim a period the data does not cover.
 
 ## Writing one
 
-1. Write `cards/<id>.json` in your own home, beside the conversation. The id is what the marker
-   will name: 1–40 characters of `A-Z a-z 0-9 _ -`.
+1. Write `cards/<id>.json` in your current working directory — the directory the turn runs in, which
+   is where the host looks first. The id is what the marker will name: 1–40 characters of `A-Z a-z 0-9 _ -`.
 2. Put one directive line in the reply, on a line of its own:
 
 ```
