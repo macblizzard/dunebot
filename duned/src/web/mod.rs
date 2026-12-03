@@ -2034,7 +2034,7 @@ fn card_slot(bot: &str, card: &CardRef) -> Markup {
     html! {
         div class="blocks" data-card=(card.id) data-kind=(card.kind) data-bot=(bot) aria-live="polite" {
             p class="meta" {
-                @if card.kind == "blocks" {
+                @if browser_draws(&card.kind) {
                     "Drawing the card…"
                 } @else {
                     // `blocks.js` has no renderer for this kind (the apps do). The marker is still
@@ -2044,6 +2044,18 @@ fn card_slot(bot: &str, card: &CardRef) -> Markup {
             }
         }
     }
+}
+
+/// The card kinds `blocks.js` draws: `blocks` itself, and the three `card.v1` kinds the apps draw.
+///
+/// One list, because two places need it — the slot's own line, and the test that keeps the script's
+/// renderer table from drifting away from the page's promise.
+const BROWSER_CARD_KINDS: [&str; 4] = ["blocks", "approval", "task", "draft-email"];
+
+/// Whether the page has a renderer for `kind`, so its slot can say "drawing" rather than "not
+/// available" while the fetch is in flight.
+fn browser_draws(kind: &str) -> bool {
+    BROWSER_CARD_KINDS.contains(&kind)
 }
 
 /// `::card{id="c-9b" kind="approval" file="cards/c-9b.json"}`, alone on its line and outside a

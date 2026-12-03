@@ -882,62 +882,52 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The app dials a socket when it reads `ws: true` and retries until it gives up. A host whose
-    /// engine address is configured but has nothing behind it — the direct install — must answer
-    /// `false`; otherwise every launch is a reconcile storm against a socket that cannot exist.
+    /// The app dials a socket when it reads `ws: true` and retries until it gives up. This host
+    /// serves no relay socket — it runs its own bots and owns its own rooms — so `health` answers
+    /// `false` every time, whatever address is left in the environment. The field stays because the
+    /// app's decoder treats a missing one as "maybe".
     #[tokio::test]
     async fn health_promises_no_socket_when_no_engine_answers() {
         let dir = scratch("health-no-engine");
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         drop(listener);
-        let st = state_with_engine(&dir, &format!("ws://{address}/api/ws"));
+        let _st = state_with_engine(&dir, &format!("ws://{address}/api/ws"));
 
-        let body = health(State(Arc::clone(&st))).await;
+        let body = health().await;
         assert_eq!(body.0.protocol_version, PROTOCOL_VERSION);
-        assert!(!body.0.ws, "a configured address with nothing on it is not a socket");
-        assert_eq!(
-            body.0.ws,
-            crate::rooms_host::engine_host(&st),
-            "health and the room routes must branch on the same boolean"
-        );
+        assert!(!body.0.ws, "this host serves no relay socket");
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// A loopback listener stands in for the engine: the promise is a TCP connect, so a listener
-    /// that accepts is exactly what the app would dial. Nothing else in the response changes.
+    /// A live loopback listener changes nothing: there is no engine path left to promise.
     #[tokio::test]
     async fn health_promises_a_socket_when_a_loopback_engine_answers() {
         let dir = scratch("health-engine");
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let st = state_with_engine(
+        let _st = state_with_engine(
             &dir,
             &format!("ws://{}/api/ws", listener.local_addr().unwrap()),
         );
 
-        let body = health(State(Arc::clone(&st))).await;
-        assert!(body.0.ws, "the listener is the socket the app is promised");
+        let body = health().await;
+        assert!(!body.0.ws, "a listener is not a socket this host serves");
         assert_eq!(body.0.status, "ok");
-        assert_eq!(
-            body.0.ws,
-            crate::rooms_host::engine_host(&st),
-            "health and the room routes must branch on the same boolean"
-        );
         drop(listener);
         let _ = std::fs::remove_dir_all(dir);
     }
 
-    /// "Set but refusing" is the state of every direct host at boot. The address resolves; the
-    /// connect is refused; the answer is `false`, not `unreachable` with a `true` beside it.
+    /// "Set but refusing" is the state of every direct host at boot, and it answers `false` — the
+    /// same `false` as every other state, because the answer no longer depends on the address.
     #[tokio::test]
     async fn health_refuses_to_promise_an_address_that_refuses_the_connection() {
         let dir = scratch("health-refused");
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         drop(listener);
-        let st = state_with_engine(&dir, &format!("ws://{address}/api/ws"));
+        let _st = state_with_engine(&dir, &format!("ws://{address}/api/ws"));
 
-        let body = health(State(Arc::clone(&st))).await;
+        let body = health().await;
         assert!(!body.0.ws, "refused is not a socket");
         let _ = std::fs::remove_dir_all(dir);
     }

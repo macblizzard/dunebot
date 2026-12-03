@@ -1,10 +1,12 @@
-/* Block cards, drawn in the page.
+/* The transcript's cards, drawn in the page.
  *
  * A bot's answer can carry a `::card{…}` line; the server strips it — every kind, exactly as the
  * apps' `CardMarker` does — and leaves an empty
- * `<div class="blocks" data-card="c-9b" data-kind="blocks" data-bot="aria">` where it stood. This
+ * `<div class="blocks" data-card="c-9b" data-kind="approval" data-bot="aria">` where it stood. This
  * file fetches that card from `/app/bots/<bot>/cards/<id>` (the same validated JSON
- * `GET /v1/cards/{id}` serves an app) and draws it. A marker of a kind this file has no renderer for
+ * `GET /v1/cards/{id}` serves an app) and draws it. Four kinds are drawn here — `blocks`, and the
+ * three `card.v1` kinds the Mac and the iPhone draw (`approval`, `task`, `draft-email`), so one
+ * message reads the same in all three clients. A marker of a kind this file has no renderer for
  * keeps the server's own "Card not available" line, so the grammar never reaches the reader either.
  *
  * Three rules hold everywhere below:
@@ -1848,8 +1850,8 @@
     return parent;
   }
 
-  /** A whole card: the block list, or the host's own sentence explaining why there is none. */
-  function draw(container, card) {
+  /** A whole block card: the block list, or the host's own sentence explaining why there is none. */
+  function drawBlocks(container, card) {
     container.textContent = "";
     var blocks = card && card.blocks;
     if (!Array.isArray(blocks) || !blocks.length) {
@@ -1859,6 +1861,351 @@
     var holder = el("div", "blk-card");
     drawInto(holder, blocks);
     container.appendChild(holder);
+  }
+
+  // ---------------------------------------------------------------------------------------------
+  // The native `card.v1` kinds: `approval`, `task`, `draft-email`.
+  //
+  // The contract is `Sources/DuneCards/CardModel.swift` (what a document means) and
+  // `CardView.swift` (the order it reads in): a heading, the one-line lead or else the body blocks,
+  // the resolved note, then the kind's own controls. A value is only ever drawn through
+  // `textContent`, and a field the file left out is not drawn at all rather than shown empty — the
+  // same two rules the apps keep.
+  // ---------------------------------------------------------------------------------------------
+
+  /** A string with its kinds of whitespace trimmed, or "": the apps' `Card.trimmed`. */
+  function word(value) {
+    return typeof value === "string" ? value.replace(/^\s+|\s+$/g, "") : "";
+  }
+
+  /** The card's shell: the block card's own column, border and padding, with one kind's class. */
+  function cardShell(kindClass) {
+    return el("div", "blk-card " + kindClass);
+  }
+
+  /** `Card.leadText`: exactly one text block, under 200 characters, on one line. */
+  function leadText(card) {
+    var body = card.body;
+    if (!Array.isArray(body) || body.length !== 1) return null;
+    var only = body[0];
+    if (!only || word(only.type).toLowerCase() !== "text") return null;
+    var line = word(only.text);
+    if (!line || line.length >= 200 || line.indexOf("\n") >= 0) return null;
+    return line;
+  }
+
+  /** One label/value row, drawn the way both an approval's `kv` and its `fields` draw it. */
+  function cardRow(label, value) {
+    var row = el("div", "card-row");
+    var name = el("span", "card-row-label");
+    name.textContent = label;
+    var body = el("span", "card-row-value");
+    body.textContent = value;
+    row.appendChild(name);
+    row.appendChild(body);
+    return row;
+  }
+
+  function cardRows(pairs) {
+    var box = el("div", "card-rows");
+    pairs.forEach(function (pair) { box.appendChild(cardRow(pair[0], pair[1])); });
+    return box;
+  }
+
+  /** The body blocks: `text` paragraphs, `kv` arrays and `fields` objects; anything else is
+   *  skipped, never fatal, exactly as `CardModel.bodyBlock` drops it. */
+  function cardBody(parent, card) {
+    var lead = leadText(card);
+    if (lead !== null) {
+      var line = el("p", "card-lead");
+      line.textContent = lead;
+      parent.appendChild(line);
+      return;
+    }
+    (card.body || []).forEach(function (block) {
+      if (!block || typeof block !== "object") return;
+      var type = word(block.type).toLowerCase();
+      if (type === "text") {
+        if (typeof block.text !== "string" || !word(block.text)) return;
+        var para = el("p", "card-text");
+        // A paragraph's own line breaks are content, so they are kept (`white-space: pre-wrap`).
+        para.textContent = block.text;
+        parent.appendChild(para);
+      } else if (type === "kv") {
+        var kv = [];
+        (block.rows || []).forEach(function (pair) {
+          if (!pair || pair.length < 2) return;
+          if (!word(pair[0])) return;
+          kv.push([word(pair[0]), typeof pair[1] === "string" ? word(pair[1]) : text(pair[1])]);
+        });
+        if (kv.length) parent.appendChild(cardRows(kv));
+      } else if (type === "fields") {
+        var fields = [];
+        (block.items || []).forEach(function (item) {
+          if (!item || typeof item !== "object") return;
+          if (!word(item.label)) return;
+          fields.push([word(item.label), typeof item.value === "string" ? word(item.value) : text(item.value)]);
+        });
+        if (fields.length) parent.appendChild(cardRows(fields));
+      }
+    });
+  }
+
+  /** The chip a `task` carries: the bot's own label when it wrote one, else the state's word. */
+  var STATUS_WORDS = {
+    pending: "Pending",
+    running: "Running",
+    done: "Done",
+    error: "Error",
+    "awaiting-approval": "Awaiting approval"
+  };
+  var STATUS_GLYPHS = {
+    pending: "clock",
+    running: "clock",
+    done: "check",
+    error: "alert",
+    "awaiting-approval": "clock"
+  };
+
+  function statusChip(card) {
+    var status = card.status;
+    if (!status || typeof status !== "object") return null;
+    var state = word(status.state).toLowerCase();
+    if (!state) return null;
+    var words = word(status.label) || STATUS_WORDS[state] || state;
+    var chip = el("span", "card-status " + state.replace(/[^a-z-]/g, ""));
+    chip.appendChild(icon(STATUS_GLYPHS[state] || "info"));
+    var label = el("span");
+    label.textContent = words;
+    chip.appendChild(label);
+    chip.setAttribute("title", "Status: " + words);
+    return chip;
+  }
+
+  /** `Card.resolvedLabel`: the label of the action the file says was chosen, or the verbatim one. */
+  function resolvedLabel(card) {
+    var resolved = card.resolved;
+    if (!resolved || typeof resolved !== "object") return "";
+    var chosen = word(resolved.action);
+    if (!chosen) return "";
+    var found = "";
+    (card.actions || []).forEach(function (action) {
+      if (found || !action) return;
+      var label = word(action.label);
+      var send = word(action.send);
+      if (chosen === label || chosen === send || chosen.split("\n")[0] === send) found = label;
+    });
+    return found || chosen;
+  }
+
+  function resolvedNote(label) {
+    var line = el("p", "card-resolved");
+    line.appendChild(icon("check"));
+    var words = el("span");
+    words.textContent = "Resolved: " + label;
+    line.appendChild(words);
+    return line;
+  }
+
+  /**
+   * One press of a card's button, sent as a chat message: the composer's own form, fed its own
+   * field — the same call `app.js` makes for Enter. The page does not answer a host-side card
+   * itself; the bot's `send` text is the whole of what it has to say.
+   */
+  function sendAsMessage(words) {
+    var composer = document.getElementById("composer");
+    if (!composer) return false;
+    var box = composer.querySelector("textarea");
+    if (!box || box.disabled) return false;
+    box.value = words;
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+    if (box.value.trim()) composer.requestSubmit();
+    return true;
+  }
+
+  /** The card's buttons: the file's own order, up to the three the host allows. A resolved card's
+   *  buttons are locked and the chosen one is ticked, so "answer once" reads on the page too. */
+  function actionRow(card) {
+    var actions = card.actions || [];
+    if (!Array.isArray(actions) || !actions.length) return null;
+    var answered = resolvedLabel(card);
+    var row = el("div", "card-actions");
+    actions.forEach(function (action) {
+      if (!action || typeof action !== "object") return;
+      var label = word(action.label);
+      var send = word(action.send);
+      if (!label || !send) return;
+      var style = word(action.style).toLowerCase();
+      var chosen = answered !== "" && (label === answered);
+      var button = el("button", "card-action" +
+        (style === "primary" || style === "danger" ? " " + style : "") +
+        (chosen ? " chosen" : ""));
+      button.type = "button";
+      if (chosen) button.appendChild(icon("check"));
+      var words = el("span");
+      words.textContent = label;
+      button.appendChild(words);
+      if (answered !== "") {
+        button.disabled = true;
+      } else {
+        button.addEventListener("click", function () { sendAsMessage(send); });
+      }
+      row.appendChild(button);
+    });
+    return row.children.length ? row : null;
+  }
+
+  /** The heading a draft draws: its subject when the file wrote one, else the card's title. */
+  function cardHeading(card) {
+    var email = card.email && typeof card.email === "object" ? card.email : {};
+    return word(email.subject) || word(card.title);
+  }
+
+  function headingNode(label) {
+    var heading = el("h3", "blk-heading");
+    heading.textContent = label;
+    return heading;
+  }
+
+  /** One native card into `container`, in the order `CardView` reads it. */
+  function drawNative(container, card, build) {
+    container.textContent = "";
+    container.appendChild(build(card));
+  }
+
+  function drawApproval(container, card) {
+    drawNative(container, card, function () {
+      // No status chip: an approval's buttons *are* its status, and the spec says not to repeat it.
+      var box = cardShell("card-approval");
+      var heading = word(card.title);
+      if (heading) box.appendChild(headingNode(heading));
+      cardBody(box, card);
+      var answered = resolvedLabel(card);
+      if (answered) box.appendChild(resolvedNote(answered));
+      var row = actionRow(card);
+      if (row) box.appendChild(row);
+      return box;
+    });
+  }
+
+  function drawTask(container, card) {
+    drawNative(container, card, function () {
+      var box = cardShell("card-task");
+      var chip = statusChip(card);
+      if (chip) box.appendChild(chip);
+      var heading = word(card.title);
+      if (heading) box.appendChild(headingNode(heading));
+      cardBody(box, card);
+      var answered = resolvedLabel(card);
+      if (answered) box.appendChild(resolvedNote(answered));
+      var row = actionRow(card);
+      if (row) box.appendChild(row);
+      return box;
+    });
+  }
+
+  /** What a draft puts on the clipboard: the same four values, as a mail you could paste. */
+  function draftText(card) {
+    var email = card.email && typeof card.email === "object" ? card.email : {};
+    var lines = [];
+    if (word(email.to)) lines.push("To: " + word(email.to));
+    if (word(email.cc)) lines.push("Cc: " + word(email.cc));
+    var subject = word(email.subject) || word(card.title);
+    if (subject) lines.push("Subject: " + subject);
+    var body = typeof email.bodyText === "string" ? email.bodyText : "";
+    return (lines.join("\n") + (lines.length ? "\n\n" : "") + body).replace(/\s+$/, "");
+  }
+
+  /** The platform's own copy command, for a page that is not a secure context. */
+  function legacyCopy(value) {
+    var area = document.createElement("textarea");
+    area.value = value;
+    area.setAttribute("readonly", "");
+    area.className = "copy-buffer";
+    document.body.appendChild(area);
+    area.select();
+    var copied = false;
+    try { copied = document.execCommand("copy"); } catch (error) { copied = false; }
+    document.body.removeChild(area);
+    return copied;
+  }
+
+  function putOnClipboard(value) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(value).then(function () { return true; }, function () {
+        return legacyCopy(value);
+      });
+    }
+    return Promise.resolve(legacyCopy(value));
+  }
+
+  function drawDraft(container, card) {
+    drawNative(container, card, function () {
+      var box = cardShell("card-draft");
+      var eyebrow = el("p", "card-eyebrow");
+      eyebrow.appendChild(icon("mail"));
+      add(eyebrow, "Draft email");
+      box.appendChild(eyebrow);
+      var heading = cardHeading(card);
+      if (heading) box.appendChild(headingNode(heading));
+      var email = card.email && typeof card.email === "object" ? card.email : null;
+      if (email) {
+        if (word(email.to)) box.appendChild(cardRow("To", word(email.to)));
+        if (word(email.cc)) box.appendChild(cardRow("Cc", word(email.cc)));
+        if (typeof email.bodyText === "string" && word(email.bodyText)) {
+          var body = el("div", "card-mail-body");
+          body.textContent = email.bodyText;
+          body.setAttribute("role", "region");
+          body.setAttribute("aria-label", "Email body");
+          box.appendChild(body);
+        }
+      }
+      var answered = resolvedLabel(card);
+      if (answered) box.appendChild(resolvedNote(answered));
+      // A draft is copied, never sent: the page cannot compose mail, and pretending to send one
+      // would tell the bot something the owner did not do.
+      var copy = el("button", "card-copy");
+      copy.type = "button";
+      copy.appendChild(icon("note"));
+      add(copy, "Copy");
+      copy.addEventListener("click", function () {
+        putOnClipboard(draftText(card)).then(function (copied) {
+          if (!copied) return;
+          var was = copy.textContent;
+          copy.textContent = "Copied";
+          copy.setAttribute("data-done", "1");
+          window.setTimeout(function () {
+            copy.textContent = was;
+            copy.removeAttribute("data-done");
+          }, 1400);
+        });
+      });
+      box.appendChild(copy);
+      return box;
+    });
+  }
+
+  /** Every kind this file draws, by the `kind` the document names. */
+  var CARD_RENDER = {
+    "blocks": drawBlocks,
+    "approval": drawApproval,
+    "task": drawTask,
+    "draft-email": drawDraft
+  };
+
+  /**
+   * One whole card, whichever kind it is. The document's own `kind` decides, because the card file
+   * is authoritative; a kind with no renderer is the host's one sentence, never a blank space and
+   * never the marker the bot wrote.
+   */
+  function draw(container, card) {
+    var kind = card && typeof card === "object" ? word(card.kind).toLowerCase() : "";
+    var render = CARD_RENDER[kind];
+    if (!render) {
+      drawFailure(container, "Card not available");
+      return;
+    }
+    render(container, card);
   }
 
   function drawFailure(container, message) {
@@ -1880,11 +2227,11 @@
     var slots = document.querySelectorAll("[data-card]");
     for (var i = 0; i < slots.length; i++) {
       (function (slot) {
-        // Only a block card has a renderer here. Another kind keeps the server's "Card not
-        // available" line: fetching a card this file cannot draw would only replace one wrong
-        // sentence with another.
-        var kind = slot.getAttribute("data-kind");
-        if (kind && kind !== "blocks") return;
+        // A slot names the kind its marker claimed. A kind with no renderer here keeps the server's
+        // "Card not available" line: fetching a card this file cannot draw would only replace one
+        // wrong sentence with another.
+        var kind = word(slot.getAttribute("data-kind")).toLowerCase();
+        if (!CARD_RENDER[kind]) return;
         var id = slot.getAttribute("data-card");
         var bot = slot.getAttribute("data-bot") || fallback;
         if (!id || !bot) return;
@@ -1906,5 +2253,10 @@
   else hydrate();
 
   // The page's own tabs and the tests reach them through this one name.
-  window.DuneBlocks = { draw: draw, evaluateFormula: evaluate, types: Object.keys(RENDER) };
+  window.DuneBlocks = {
+    draw: draw,
+    evaluateFormula: evaluate,
+    types: Object.keys(RENDER),
+    cards: Object.keys(CARD_RENDER)
+  };
 })();

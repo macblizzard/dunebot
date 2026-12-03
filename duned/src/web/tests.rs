@@ -2684,6 +2684,141 @@ async fn a_written_block_card_comes_back_to_the_page() {
     assert!(body["mtime"].as_str().unwrap_or_default().ends_with('Z'));
 }
 
+/// Each of the three `card.v1` kinds the apps draw gets its own slot, and its slot says the page is
+/// drawing it — not that the card is unavailable. The marker itself never reaches the page.
+#[test]
+fn every_native_card_kind_gets_its_own_slot() {
+    for kind in ["approval", "task", "draft-email"] {
+        let body = message_markup(
+            "aria",
+            "assistant",
+            31,
+            &format!(
+                "Here it is.\n\n::card{{id=\"c-native\" kind=\"{kind}\" file=\"cards/c-native.json\"}}"
+            ),
+            store::now(),
+            &[],
+            None,
+            "csrf",
+        )
+        .into_string();
+        assert!(body.contains(&format!(r#"data-kind="{kind}""#)), "`{kind}` is its own slot: {body}");
+        assert!(body.contains("Drawing the card…"), "`{kind}` is drawn by the page: {body}");
+        assert!(!body.contains("Card not available"), "`{kind}` is not refused before it is read: {body}");
+        assert!(!body.contains("::card{"), "`{kind}` leaves no marker: {body}");
+        assert!(body.contains(r#"data-bot="aria""#), "`{kind}` names the home of its file: {body}");
+    }
+}
+
+/// A room draws the same slot as the conversation — the card is not a bot-page privilege.
+#[test]
+fn a_room_draws_an_approval_the_same_way() {
+    let event = json!({
+        "kind": "message.member",
+        "text": "The cabin, then?\n\n::card{id=\"c-cabin\" kind=\"approval\" file=\"cards/c-cabin.json\"}",
+        "at": store::now(),
+        "actor": { "kind": "bot", "id": "aria", "profile": "aria", "label": "aria" },
+    });
+    let room = super::rooms::render_event(&event).into_string();
+    assert!(room.contains(r#"data-kind="approval""#), "the room draws the slot: {room}");
+    assert!(room.contains("Drawing the card…"), "the room promises the card: {room}");
+    assert!(!room.contains("Card not available"), "and does not refuse it: {room}");
+    assert!(!room.contains("::card{"), "the room draws no marker: {room}");
+}
+
+/// A kind with no renderer in the browser still says so, in one line, and never prints the grammar.
+#[test]
+fn a_kind_the_page_cannot_draw_still_says_so() {
+    for kind in ["infographic", "secure-entry"] {
+        let body = message_markup(
+            "aria",
+            "assistant",
+            32,
+            &format!("A glance.\n\n::card{{id=\"c-other\" kind=\"{kind}\" file=\"cards/c-other.json\"}}"),
+            store::now(),
+            &[],
+            None,
+            "csrf",
+        )
+        .into_string();
+        assert!(body.contains(&format!(r#"data-kind="{kind}""#)), "`{kind}` keeps its slot: {body}");
+        assert!(body.contains("Card not available"), "`{kind}` is not drawn here: {body}");
+        assert!(!body.contains("Drawing the card…"), "`{kind}` is not promised: {body}");
+        assert!(!body.contains("::card{"), "`{kind}` leaves no marker: {body}");
+    }
+}
+
+/// An approval reaches the page with its buttons' own `send` text, byte for byte: the page presses
+/// the button and sends that text as a message, so the host and the browser cannot disagree about
+/// what was said.
+#[tokio::test]
+async fn an_approval_card_reaches_the_page_with_its_actions_verbatim() {
+    let card = json!({
+        "schema": "card.v1",
+        "kind": "approval",
+        "title": "Book the cabin?",
+        "status": { "state": "awaiting-approval" },
+        "body": [{ "type": "text", "text": "Two nights, 240 €." }],
+        "actions": [
+            { "label": "Approve", "send": "APPROVE c-9b book the cabin", "style": "primary" },
+            { "label": "No", "send": "NO c-9b", "style": "danger" }
+        ],
+        "resolved": null
+    })
+    .to_string();
+    let (browser, _web, _app, _dir) = page_with_card("approval-ok", "c-9b", &card).await;
+    let response = browser
+        .get("/app/bots/aria/cards/c-9b")
+        .header("accept", "application/json")
+        .send()
+        .await
+        .expect("card");
+    assert_eq!(response.status(), 200, "an approval the host validated is served");
+    let body: Value = response.json().await.expect("json");
+    assert_eq!(body["card"]["kind"], "approval");
+    assert_eq!(body["card"]["title"], "Book the cabin?");
+    assert_eq!(body["card"]["actions"][0]["send"], "APPROVE c-9b book the cabin");
+    assert_eq!(body["card"]["actions"][1]["send"], "NO c-9b");
+    assert_eq!(body["card"]["actions"][0]["style"], "primary");
+    assert_eq!(body["card"]["body"][0]["text"], "Two nights, 240 €.");
+}
+
+/// A draft-email reaches the page with its subject, recipients and body — the three values the
+/// draft layout draws and the Copy control puts on the clipboard.
+#[tokio::test]
+async fn a_draft_email_card_reaches_the_page_as_its_fields() {
+    let card = json!({
+        "schema": "card.v1",
+        "kind": "draft-email",
+        "title": "To the landlord",
+        "status": { "state": "pending" },
+        "email": {
+            "to": "hausverwaltung@example.de",
+            "cc": "mo@example.de",
+            "subject": "Broken radiator",
+            "bodyText": "Guten Tag,\n\ndie Heizung ist kalt.\n\nMit freundlichen Grüßen"
+        }
+    })
+    .to_string();
+    let (browser, _web, _app, _dir) = page_with_card("draft-ok", "c-mail", &card).await;
+    let response = browser
+        .get("/app/bots/aria/cards/c-mail")
+        .header("accept", "application/json")
+        .send()
+        .await
+        .expect("card");
+    assert_eq!(response.status(), 200, "a draft the host validated is served");
+    let body: Value = response.json().await.expect("json");
+    assert_eq!(body["card"]["kind"], "draft-email");
+    assert_eq!(body["card"]["email"]["subject"], "Broken radiator");
+    assert_eq!(body["card"]["email"]["to"], "hausverwaltung@example.de");
+    assert_eq!(body["card"]["email"]["cc"], "mo@example.de");
+    assert_eq!(
+        body["card"]["email"]["bodyText"],
+        "Guten Tag,\n\ndie Heizung ist kalt.\n\nMit freundlichen Grüßen"
+    );
+}
+
 /// A broken card is refused where it is read, with the one sentence a bot can act on.
 #[tokio::test]
 async fn a_broken_block_card_is_a_sentence_on_the_page() {

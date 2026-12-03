@@ -170,8 +170,10 @@ difference from the Mac and iOS apps, not a styling gap.
    `duned/src/web/markdown.rs` — the apps' subset of headings, lists, quotes, fenced code (with its
    language and a Copy button) and pipe tables, plus bold/italic/inline code/links — escaped before
    it is structured, so a `<script>` in a message is text. Cards (`card.v1`) are drawn by
-   `blocks.js`; A2UI-only surfaces and inline attachments are still not here, and a message that is
-   still streaming is drawn as plain text until the turn's reload renders it.
+   `blocks.js`: `blocks`, and the `approval`, `task` and `draft-email` kinds the apps draw, so one
+   message reads the same here as in the Mac and on the phone. A kind it has no renderer for keeps
+   "Card not available" in one line. A2UI-only surfaces and inline attachments are still not here,
+   and a message that is still streaming is drawn as plain text until the turn's reload renders it.
 4. **No bot administration.** Create/rename/delete a bot, edit its persona or model, memory, notes,
    routines, icons, voice, local computers, display/takeover: all absent. The web app runs the bots
    that exist; it does not manage them. Categories are the exception in one direction only: the

@@ -1082,6 +1082,104 @@ mod tests {
         }
     }
 
+    /// The function body of `name` in the script, from its `function` declaration to its closing
+    /// brace. Counting braces is enough for a file whose strings name no brace, and it is the only
+    /// way to read one renderer without reading all 2 000 lines around it.
+    fn function_body<'a>(source: &'a str, name: &str) -> &'a str {
+        let start = source
+            .find(&format!("function {name}("))
+            .unwrap_or_else(|| panic!("blocks.js has no `{name}`"));
+        let open = start + source[start..].find('{').expect("a function opens a brace");
+        let mut depth = 0usize;
+        for (at, character) in source[open..].char_indices() {
+            match character {
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return &source[open..open + at];
+                    }
+                }
+                _ => {}
+            }
+        }
+        panic!("`{name}` never closes");
+    }
+
+    /// The three `card.v1` kinds the apps draw have a renderer on the page, each drawn in the shell
+    /// its layout is pinned by — and the server's list of those kinds is the script's own table, so
+    /// a slot cannot promise a card the page will not draw.
+    #[test]
+    fn every_native_card_kind_has_a_renderer_on_the_page() {
+        for (kind, function, class) in [
+            ("approval", "drawApproval", "card-approval"),
+            ("task", "drawTask", "card-task"),
+            ("draft-email", "drawDraft", "card-draft"),
+        ] {
+            assert!(
+                BLOCKS_JS.contains(&format!("\"{kind}\": {function}")),
+                "blocks.js has no `{kind}` in its card table — the host would accept a card the page cannot draw"
+            );
+            let body = function_body(BLOCKS_JS, function);
+            assert!(body.contains(class), "`{kind}` is not drawn with `{class}`");
+        }
+        for kind in crate::web::BROWSER_CARD_KINDS {
+            assert!(
+                BLOCKS_JS.contains(&format!("\"{kind}\":")),
+                "the slot promises `{kind}` and blocks.js has no renderer for it"
+            );
+        }
+        // A kind this build does not draw keeps the one sentence the server already wrote.
+        assert!(BLOCKS_JS.contains("\"Card not available\""), "an unknown kind keeps its line");
+    }
+
+    /// An approval's (and a task's) button sends the action's own `send` text as a chat message,
+    /// through the composer's form — the page never answers a host-side card itself.
+    #[test]
+    fn an_approval_action_is_sent_as_the_message_it_carries() {
+        let actions = function_body(BLOCKS_JS, "actionRow");
+        assert!(actions.contains("word(action.send)"), "a button reads its own `send` text");
+        assert!(actions.contains("sendAsMessage(send)"), "the press sends that exact text");
+        assert!(!actions.contains("fetch("), "the page does not answer the card itself");
+        let send = function_body(BLOCKS_JS, "sendAsMessage");
+        assert!(send.contains("box.value = words"), "the text goes into the composer's field");
+        assert!(
+            send.contains("composer.requestSubmit()"),
+            "and is sent by the composer's own form, not a second transport"
+        );
+    }
+
+    /// A draft-email shows its subject, recipients and message, and offers Copy — never a form that
+    /// posts and never a send.
+    #[test]
+    fn a_draft_email_is_copied_and_never_sent() {
+        let draft = function_body(BLOCKS_JS, "drawDraft");
+        for pinned in ["card-draft", "card-copy", "card-mail-body", "Draft email"] {
+            assert!(draft.contains(pinned), "a draft's layout is missing `{pinned}`");
+        }
+        // The subject is the heading and the two recipient rows are the card's own label/value
+        // row, so the page and the Mac name the same three values in the same order.
+        assert!(draft.contains("cardHeading(card)"), "a draft is headed by its subject");
+        for pinned in ["cardRow(\"To\"", "cardRow(\"Cc\""] {
+            assert!(draft.contains(pinned), "a draft is missing its `{pinned}` row");
+        }
+        assert!(
+            function_body(BLOCKS_JS, "cardRow").contains("card-row"),
+            "the label/value row is drawn with `card-row`"
+        );
+        for forbidden in ["el(\"form\"", "<form", "method", "action=", "submit", "sendAsMessage"] {
+            assert!(!draft.contains(forbidden), "a draft draws no form that posts: found {forbidden}");
+        }
+        assert!(
+            draft.contains("putOnClipboard(draftText(card))"),
+            "Copy puts the draft's own values on the clipboard"
+        );
+        let words = function_body(BLOCKS_JS, "draftText");
+        for pinned in ["\"To: \"", "\"Cc: \"", "\"Subject: \""] {
+            assert!(words.contains(pinned), "the copied draft is missing `{pinned}`");
+        }
+    }
+
     /// The composer's keyboard contract, and its two message verbs: Enter sends, Shift+Enter is a
     /// newline, and Copy/Reply are really run by the page — the guard `Tests/test_web_composer.py`
     /// repeats from the outside, kept here so a change to the script fails at the source too.
