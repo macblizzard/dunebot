@@ -170,8 +170,6 @@ struct ProviderLoginsScreen: View {
                         .foregroundStyle(Tokens.textDim)
                 }
             }
-        } else if !driver.supported {
-            }
         } else {
             Text("Not signed in")
                 .font(TypeScale.font(TypeScale.caption))
