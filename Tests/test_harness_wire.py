@@ -425,7 +425,9 @@ class TheHealthProbeTakesNoCredential(unittest.TestCase):
 
     def test_the_daemons_health_route_is_unauthenticated(self) -> None:
         self.assertIn('.route("/v1/health", get(routes::health))', ROUTES)
-        body = function(ROUTE_BODIES, "pub async fn health() -> Json<Health> {")
+        # The signature carries the state now (`ws` is answered from the host), so the anchor is
+        # the function name rather than its whole one-line signature.
+        body = function(ROUTE_BODIES, "pub async fn health(")
         self.assertTrue(body)
         self.assertNotIn("require_device", body, "the route takes no credential at all")
 

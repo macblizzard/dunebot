@@ -273,7 +273,7 @@ screen…". What the host needs, and what it says when it has nobody: [`APPS.md`
 | Export every bot's config as JSON | `Sources/DuneUI/BotSettingsPanes.swift` (`BackupPane`), `Apps/DuneMobile/Views/SettingsScreen.swift` | bridge HTTP | `GET /v1/backup` | host |
 | Export a zip to hand to another host | same pane — Export archive | bridge HTTP | `GET /v1/backup.zip` | host |
 | The import instructions (what another platform's export must look like) | same pane — Import | bridge HTTP | `GET /v1/backup/import-prompt` | host |
-| Preview an import, then apply it | `Sources/DuneKit/BotImport.swift`, both Settings screens | bridge HTTP | `POST /v1/backup/import` | host |
+| Preview an import, then apply it | `Sources/DuneKit/BotImport.swift`, both Settings screens | bridge HTTP | `POST /v1/backup/import` | host — a bot the import creates is bound and prepared exactly as `POST /v1/bots` would (first installed driver, no model, the imported soul), so it is in `GET /v1/bots` and can start a turn the moment the import answers; a bot that already exists keeps its own binding |
 | Restore a JSON backup | `Sources/DuneUI/BotSettingsPanes.swift` (`BackupPane`) | bridge HTTP | `POST /v1/backup/restore` | host — bots, personas and documents restore without an engine; a backup's routines need `cron.manage` and are skipped when it is absent |
 | The host has a newer version; install it | `Sources/DuneUI/HostUpdateRow.swift`, `Apps/DuneMac/Views/AboutSettingsTab.swift`, `Apps/DuneMobile/Views/UpdatePrompt.swift` | bridge HTTP | `GET /v1/update`, `POST /v1/update` | host |
 | Upload this device's log as a file on the host | `Sources/DuneUI/ClientLogView.swift`, `Sources/DuneKit/ClientLogUpload.swift` — Send log | bridge HTTP | `POST /v1/client-logs` | host |

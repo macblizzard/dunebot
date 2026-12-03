@@ -237,6 +237,20 @@ pub fn installed_driver(path_env: Option<&OsStr>) -> Option<&'static Driver> {
         .find(|driver| program_installed(driver.program, path_env))
 }
 
+/// The harness a bot is bound to when nothing names one: the first driver this host can actually
+/// run, and [`binding::DEFAULT_HARNESS`] when none is installed.
+///
+/// `POST /v1/bots` never needs the last case — a create with no installed driver is refused, so a
+/// bot the owner asked for is not born unable to answer. The backup import does need it: a bot that
+/// arrives by file must be one the roster can show even if the CLI lands tomorrow, and the binding
+/// written today is already the right one when it does. One function, so the create and the import
+/// cannot pick a driver differently.
+pub(crate) fn default_harness(path_env: Option<&OsStr>) -> &'static str {
+    installed_driver(path_env)
+        .map(|driver| driver.id)
+        .unwrap_or(binding::DEFAULT_HARNESS)
+}
+
 /// The driver a request names, or the first installed one when it names none.
 ///
 /// A named driver must be in the table (a typo must not boot a different harness with a different
@@ -443,37 +457,13 @@ pub fn create(
         effort: None,
         aux_model: None,
     };
-    let harness_home = binding::harness_home(home, &name);
-    std::fs::create_dir_all(&harness_home)
-        .map_err(|e| write_failed("create", &harness_home, e))?;
-    if let Err(error) = binding::write(home, &name, &binding_file) {
-        discard(home, &name);
-        return Err(BotError::new(StatusCode::INTERNAL_SERVER_ERROR, error.code, error.message));
-    }
-
-    // Load what was just written: the same validation a turn will apply, at the point the operator
-    // can still be told what is wrong. Then the two directories the turn needs, then the model into
-    // the driver's own config (merged, never clobbering — the file is empty here, but `apply_model`
-    // is the one code path that knows where a driver reads its model).
-    let bound = match binding::load(home, &name) {
+    let bound = match write_binding_and_prepare(home, &name, &binding_file) {
         Ok(bound) => bound,
         Err(error) => {
             discard(home, &name);
-            return Err(BotError::new(
-                StatusCode::UNPROCESSABLE_ENTITY,
-                error.code,
-                error.message,
-            ));
+            return Err(error);
         }
     };
-    if let Err(e) = bound.prepare() {
-        discard(home, &name);
-        return Err(write_failed("prepare the home of", &bound.harness_home, e));
-    }
-    if let Err(error) = bound.apply_model() {
-        discard(home, &name);
-        return Err(BotError::new(StatusCode::INTERNAL_SERVER_ERROR, error.code, error.message));
-    }
     // The instructions this bot needs to reach the owner's Mac, written for its own harness home
     // now rather than at the next restart. Best effort, like the boot pass: a skill that cannot be
     // written must not undo a bot that was created successfully.
@@ -501,6 +491,46 @@ pub fn create(
         }
     }
     view(home, &name)
+}
+
+/// Write a bot's binding and make it a bot a turn can start.
+///
+/// That is `bots/BOT/harness/`, the binding file, the two directories the turn needs, and the model
+/// in the driver's own config (merged, never clobbering — the file belongs to the owner). The roster
+/// reads only a bot with a binding, so this is the one step that turns a name into a bot the apps
+/// list; everything downstream assumes it has happened.
+///
+/// The one implementation, shared by `create` and the backup import: a bot that arrives by file must
+/// be set up exactly like one made by hand, or it is a directory with a binding and no workspace, and
+/// its first turn fails somewhere the owner cannot see. Failure is the caller's to undo: `create`
+/// discards the directory because the owner asked for nothing else, while the import keeps the
+/// documents it also wrote only when the bot is real.
+pub(crate) fn write_binding_and_prepare(
+    home: &FsPath,
+    name: &str,
+    binding_file: &Binding,
+) -> Result<binding::BoundBot, BotError> {
+    let harness_home = binding::harness_home(home, name);
+    std::fs::create_dir_all(&harness_home)
+        .map_err(|e| write_failed("create", &harness_home, e))?;
+    if let Err(error) = binding::write(home, name, binding_file) {
+        return Err(BotError::new(StatusCode::INTERNAL_SERVER_ERROR, error.code, error.message));
+    }
+
+    // Load what was just written: the same validation a turn will apply, at the point the operator
+    // can still be told what is wrong. Then the two directories the turn needs, then the model into
+    // the driver's own config (`apply_model` is the one code path that knows where a driver reads
+    // its model).
+    let bound = binding::load(home, name).map_err(|error| {
+        BotError::new(StatusCode::UNPROCESSABLE_ENTITY, error.code, error.message)
+    })?;
+    if let Err(e) = bound.prepare() {
+        return Err(write_failed("prepare the home of", &bound.harness_home, e));
+    }
+    if let Err(error) = bound.apply_model() {
+        return Err(BotError::new(StatusCode::INTERNAL_SERVER_ERROR, error.code, error.message));
+    }
+    Ok(bound)
 }
 
 /// Undo a half-made bot. A create that failed between the first `mkdir` and the last write must not
