@@ -644,7 +644,7 @@ mod tests {
         std::fs::create_dir_all(st.engine_home.join("profiles").join("aria"))
             .expect("engine profile");
 
-        let (_, saved) = put_mode(&st, json!({"mode": "off"})).await.expect("mode saved");
+        let saved = put_mode(&st, json!({"mode": "off"})).await.expect("mode saved").0;
         assert_eq!(saved["mode"], json!("off"));
         assert_eq!(saved["bots"], json!(3), "{saved}");
         for bot in ["aria", "cody", "jason"] {
@@ -690,7 +690,7 @@ mod tests {
                 .as_str()
                 .unwrap_or_default()
                 .contains("manual, smart, off"),
-            "{body}"
+            "{body:?}"
         );
         // Nothing was written: the host still runs the unset behaviour (the recommended fallback,
         // which asks), and the pane does not show a mode nobody can honour.

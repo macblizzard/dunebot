@@ -66,7 +66,7 @@ fn fake_opencode(shim_dir: &Path) -> bool {
     // dialects: `opencode acp`, `omp acp` and `dsh --profile acp` are the same child here.
     for name in ["opencode", "omp", "dsh"] {
         let script = format!(
-            "#!/bin/sh\n# fake `{name}`: the in-repo Perl ACP fixture\nexec perl '{}' \"$@"\n",
+            "#!/bin/sh\n# fake `{name}`: the in-repo Perl ACP fixture\nexec perl '{}' \\\"$@\\\"\n",
             fixture.display()
         );
         let path = shim_dir.join(name);
@@ -836,7 +836,7 @@ fn a_mode_of_ask_still_raises_the_card_on_the_harness() {
             "server_request" => {
                 let id = value["id"].as_str().expect("id").to_string();
                 if value["params"]["prompt"] == serde_json::json!("write note.txt") {
-                    card = Some((id, value["params"].clone()));
+                    card = Some((id.clone(), value["params"].clone()));
                     let (status, reply) = request(
                         server.addr,
                         "POST",
