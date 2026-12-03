@@ -185,6 +185,9 @@ fn version_core(text: &str) -> Option<Vec<u64>> {
         .last()
         .unwrap_or(text)
         .trim_start_matches('v');
+    // A pre-release or build suffix (`0.2.2-rc.5`) is not part of the ordering: its core is the
+    // release it leads to, so a pre-release of the pinned version is not "ahead" of the pin.
+    let token = token.split(['-', '+']).next().unwrap_or(token);
     let mut parts = Vec::new();
     for segment in token.split('.') {
         let digits: String = segment.chars().take_while(|c| c.is_ascii_digit()).collect();
@@ -229,6 +232,9 @@ pub fn relation(installed: Option<&str>, built: Option<&str>) -> Relation {
 pub struct Row {
     pub id: &'static str,
     pub display_name: &'static str,
+    /// Whether the driver is installed **in the table's sense**: the binary exists and answered its
+    /// version. A `PATH` hit that cannot say what it is fails a turn later with a worse error, so the
+    /// board does not call it installed.
     pub installed: bool,
     /// What the binary printed for `--version`, verbatim.
     pub version: Option<String>,
@@ -259,7 +265,7 @@ pub fn rows(path_env: Option<&OsStr>) -> Vec<Row> {
             Row {
                 id: driver.id,
                 display_name: driver.display_name,
-                installed: installed_path.is_some(),
+                installed: version.is_some(),
                 version,
                 version_source: "--version",
                 update_available: built.as_deref().map(|_| relation.update_available()),
@@ -579,6 +585,7 @@ pub async fn start_route(
     // the warm pool is async, and closing a child is a real `await`. A job id is the answer instead of
     // a stream because an install can take minutes and a dropped connection must not lose it.
     let driver_id = driver.id;
+    let task_job_id = id.clone();
     tokio::spawn(async move {
         let prefix = prefix.clone();
         let path_env = path_env.clone();
@@ -599,7 +606,7 @@ pub async fn start_route(
             Err(error) => (FAILED, None, Some(format!("the install task failed: {error}")), 0),
         };
         if let Ok(mut entries) = jobs().lock() {
-            if let Some(job) = entries.get_mut(&id) {
+            if let Some(job) = entries.get_mut(&task_job_id) {
                 job.state = state;
                 job.to = to;
                 job.message = message;
@@ -749,7 +756,10 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&stub, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
-        let path_env = std::ffi::OsString::from(npm.to_string_lossy().to_string());
+        let path_env = std::ffi::OsString::from(format!(
+            "{}:/bin:/usr/bin",
+            npm.to_string_lossy()
+        ));
 
         let version = install(find("dsh").unwrap(), &prefix, Some(&path_env), |_| {})
             .expect("the stub should install");
