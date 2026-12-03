@@ -20,11 +20,13 @@ def _health_body() -> str:
     return ROUTES[start:end]
 
 
-def test_the_socket_promise_is_not_a_constant():
+def test_the_socket_promise_is_a_plain_no():
     body = _health_body()
-    assert "ws: true" not in body, "health promises a socket on every host again"
-    assert "engine_host" in body, (
-        "the socket promise is not tied to whether this host actually has a relay"
+    assert "ws: false" in body, "health stopped answering `ws` with a plain false"
+    assert "ws: true" not in body, "health promises a socket again"
+    assert "engine" not in body, (
+        "health decides its socket answer from an engine again; this host runs its own bots and "
+        "serves no relay socket, so the answer cannot depend on one"
     )
 
 

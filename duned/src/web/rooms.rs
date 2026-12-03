@@ -94,9 +94,8 @@ pub(super) async fn with_rooms<T>(web: &Web, path: &str, next: impl std::future:
     CURRENT.scope(rows, next).await
 }
 
-/// The host's rooms as this app draws them. A host whose engine does not answer gets no section —
-/// the page still renders, and the next request tries again, which is the same trade the rail's
-/// categories already make.
+/// The host's rooms as this app draws them. A read that fails draws no section — the page still
+/// renders, and the next request tries again, which is the same trade the rail's categories make.
 pub(super) async fn rows(web: &Web) -> Vec<RoomRow> {
     match crate::rooms::list_value(&web.app).await {
         Ok(value) => parse(&value),
@@ -227,9 +226,8 @@ pub(super) async fn events(
     if !matches!(gate(&web, &headers), Gate::Ok(..)) {
         return super::forbidden("Sign in to follow a group chat.");
     }
-    // Where to start: the browser's own cursor, else the room's newest line. The newest line is
-    // asked of the same reader the stream uses — on an engine host the local store knows nothing
-    // about the room, so its own sequence number would be a wrong zero.
+    // Where to start: the browser's own cursor, else the room's newest line, asked of the same
+    // reader the stream uses so the two cannot disagree about what "now" is.
     let start = match headers
         .get("last-event-id")
         .and_then(|value| value.to_str().ok())
@@ -281,17 +279,14 @@ struct StreamState {
     stopped: bool,
 }
 
-/// The stream's own clock. A direct host answers from SQLite, so a fast tick is free; an engine host
-/// answers over its socket, so the tick is slower rather than flooding it with `groups.log`.
+/// The stream's own clock. Answers come from this host's SQLite store, so a fast tick is free.
 const POLL_LOCAL: Duration = Duration::from_millis(450);
-const POLL_ENGINE: Duration = Duration::from_millis(1_500);
 /// The longest a single page holds one stream open. Long enough for any room's answer; short enough
 /// that a forgotten tab does not hold a connection for a day. The page reloads on `end`.
 const STREAM_CEILING_POLLS: u32 = 1_200;
 
 impl StreamState {
     async fn next_event(&mut self) -> Option<Event> {
-        let engine = crate::rooms_host::engine_host(&self.web.app);
         loop {
             if self.stopped {
                 return None;
@@ -350,7 +345,7 @@ impl StreamState {
                 self.idle_sent = true;
                 return Some(Event::default().event("idle").data("{}"));
             }
-            tokio::time::sleep(if engine { POLL_ENGINE } else { POLL_LOCAL }).await;
+            tokio::time::sleep(POLL_LOCAL).await;
         }
     }
 }
@@ -549,13 +544,11 @@ pub(super) async fn send(
             crate::rooms::send_value(&spawned.app, &asking, &text, None).await
         {
             // A send that wrote nothing is a failure the owner must be able to read. The room's own
-            // log is the only place a browser is looking, so the sentence goes there — on a direct
-            // host, which is where the log is this process's to write.
+            // log is the only place a browser is looking, so the sentence goes there — the log is
+            // this process's to write.
             let detail = body["detail"].as_str().unwrap_or("the group could not be asked").to_string();
             eprintln!("web: room `{asking}` send failed: {detail}");
-            if !crate::rooms_host::engine_host(&spawned.app) {
-                crate::rooms_host::append_system(&spawned.app, &asking, &detail);
-            }
+            crate::rooms_host::append_system(&spawned.app, &asking, &detail);
         }
         spawned.room_sends.end(&asking);
     });

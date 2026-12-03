@@ -1,27 +1,23 @@
-"""Group chat works on a host with no engine.
+"""Group chat is the host's, with or without an engine anywhere near it.
 
 The owner's report: on a host installed from `dunebot.app/install` — a *direct* host, no engine —
 creating a group chat failed with
 
     the host refused the shared conversation (502): engine unreachable: IO error: Connection refused
 
-`duned/src/rooms.rs` was a pure translator: all six routes called `engine_client::rpc(…, "groups.…")`
-because the engine used to host rooms. A direct host has no engine, so every room verb dialled a
-socket that was not there.
+`duned/src/rooms.rs` used to be a translator: all six routes called `engine_client::rpc(…, "groups.…")`
+and picked a direct-host path only when a predicate said no engine lived on the box. The predicate
+read `<engine home>/profiles/`, so a directory left on disk sent every room route to a socket that
+was not there — the owner's group chat vanished from every app while its rows sat intact in
+`bridge.db`.
 
-The fix is a branch, not a second API: an engine host keeps translating, and a direct host answers
-from its own store (`rooms_host.rs`, `bridge.db`). Which one answers is `rooms_host::engine_host`
-— the same question `/v1/categories` asks with `categories::engine_owns`.
+Rooms are now the host's outright: `rooms.rs` has one path, it ends in `rooms_host.rs`, and no room
+route names a socket. These guards read the Rust sources (Swift and a live host are not available on
+every machine that runs this suite) and pin the three things that would silently undo it:
 
-These guards read the Rust sources (Swift and a live host are not available on every machine that
-runs this suite) and pin the three things that would silently undo the fix:
-
-* every room route consults `engine_host` **before** its first `rpc(` — a route that forgot is a
-  route that dials the engine on a direct host, which is the original bug;
-* the direct-host module has no engine client at all — if it can reach `rpc`, a direct host can be
-  dragged back onto a socket that is not there;
-* the six behaviours still exist on the direct side, so the branch cannot quietly become a route
-  that answers `{}`.
+* no room route names an engine, a `groups.*` verb or `rpc(` — there is no second answer to reach;
+* the host module has no engine client at all;
+* the six behaviours still exist, so the route cannot quietly become one that answers `{}`.
 """
 
 from __future__ import annotations
@@ -84,23 +80,38 @@ class DirectHostRoomsDoNotDialAnEngine(unittest.TestCase):
                 f"rooms_host.rs must not reach `{forbidden}` — it serves a host with no engine",
             )
 
-    def test_every_room_route_branches_before_it_dials_the_engine(self) -> None:
+    def test_every_room_route_answers_from_this_host(self) -> None:
         for route, direct in ROUTE_FUNCTIONS.items():
             with self.subTest(route=route):
                 body = body_of(self.rooms, route)
-                branch = "rooms_host::engine_host(&st)"
-                self.assertIn(branch, body, f"{route} must ask which host it is on")
-                if "rpc(" in body:
-                    self.assertLess(
-                        body.index(branch),
-                        body.index("rpc("),
-                        f"{route} must take the direct-host branch before it asks the engine",
-                    )
                 self.assertIn(
                     f"rooms_host::{direct}(",
                     body,
-                    f"{route}'s direct half `rooms_host::{direct}` is missing",
+                    f"{route}'s answer `rooms_host::{direct}` is missing",
                 )
+                # Nothing on a room route may name an engine: not a predicate, not a dial.
+                for forbidden in ("rpc(", "engine", "groups."):
+                    self.assertNotIn(
+                        forbidden,
+                        body,
+                        f"{route} still mentions `{forbidden}`; rooms are the host's, always",
+                    )
+
+    def test_the_rooms_module_names_no_socket(self) -> None:
+        # The structural half: no engine client, no socket field, no groups.* verb anywhere in
+        # rooms.rs — not just inside the handlers.
+        for forbidden in ("engine_client", "engine_ws", "engine_host", "engine_probe", "rpc("):
+            self.assertNotIn(
+                forbidden,
+                self.rooms,
+                f"rooms.rs still names `{forbidden}`; the host's rooms do not dial anything",
+            )
+
+    def test_the_engine_probe_module_is_gone(self) -> None:
+        sources = (ROOT / "duned" / "src")
+        for name in ("engine_probe.rs", "engine_host.rs"):
+            self.assertFalse((sources / name).exists(), f"{name} still exists")
+        self.assertNotIn("mod engine_probe;", MAIN.read_text(encoding="utf-8"))
 
     def test_the_direct_half_keeps_every_behaviour(self) -> None:
         for direct in ROUTE_FUNCTIONS.values():
@@ -130,17 +141,16 @@ if __name__ == "__main__":
     unittest.main()
 
 
-def test_the_routines_path_answers_from_the_host_when_it_has_no_engine():
+def test_the_routines_path_answers_from_the_host():
     """The apps ask `/v1/bots/{bot}/routines`; answering engine_only hid 33 rows on the owner's host."""
     routines = (ROOT / "duned" / "src" / "routines.rs").read_text(encoding="utf-8")
     start = routines.index("pub async fn list_routines")
-    body = routines[start:start + 2600]
-    assert "rooms_host::engine_host(&st)" in body, (
-        "the per-bot routines path never asks whether this host has an engine"
-    )
+    body = routines[start:start + 1200]
     assert "routines_host" in body and "snapshot()" in body, (
-        "a host with its own scheduler does not answer from it"
+        "the per-bot routines path does not answer from this host's own scheduler"
     )
+    assert "engine_host" not in body, "the routines path still asks whether an engine owns the host"
+    assert "cron.manage" not in body, "the routines list still asks the engine's cron store"
 
 
 def test_the_app_asks_for_rooms_on_a_host_with_no_engine():

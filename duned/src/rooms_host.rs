@@ -1,15 +1,9 @@
-//! Rooms this host owns, in process: the other half of `rooms.rs`.
+//! Rooms this host owns, in process: the implementation `rooms.rs` calls.
 //!
-//! `rooms.rs` is a translator. Every route in it asks the engine's `groups.*` verbs, because the
-//! engine used to be the only thing that hosted a room's roster and its log. A host installed from
-//! `dunebot.app/install` has no engine — it runs the bots itself, as harness children — so those
-//! routes answered `502 engine unreachable: … Connection refused` and group chat was dead there.
-//!
-//! This module is the room a **direct** host owns: the roster in `rooms`, the transcript in
-//! `room_events`, both in `bridge.db` (schema 5, `store.rs`), and a send that asks each member's
-//! harness for one turn. An engine host never reaches here: `rooms.rs` keeps translating for it,
-//! chosen by [`crate::categories::engine_owns`] — the same question `/v1/categories` asks before it
-//! answers `501 engine_only`.
+//! A host runs its own bots, as harness children, so it also owns a room's roster and its log:
+//! both in `bridge.db` (schema 5, `store.rs`), and a send that asks each member's harness for one
+//! turn. There is no engine here and no translator: `rooms.rs` has one path only, and it ends in
+//! this module.
 //!
 //! ## What is stored, and why
 //!
@@ -36,7 +30,6 @@
 //! the log is a failure the owner will meet again with no evidence.
 
 use crate::auth::random_token;
-use crate::categories::engine_owns;
 use crate::harness::binding;
 use crate::routes::AppState;
 use axum::http::StatusCode;
@@ -59,16 +52,6 @@ const PROMPT_LINES: i64 = 20;
 /// A refusal in the shape every other room route answers: `{"detail": one sentence}`.
 fn bad(status: StatusCode, msg: impl Into<String>) -> Fail {
     (status, Json(json!({ "detail": msg.into() })))
-}
-
-/// Whether the **engine** owns this host's rooms. One predicate, the one `/v1/categories` already
-/// uses: an engine home with at least one profile under `profiles/` is an engine host, and its rooms
-/// stay on the engine. A direct host has no such directory and gets this module's rooms instead.
-///
-/// Stated here rather than inline in six handlers so the six can only disagree with one function,
-/// not with each other.
-pub(crate) fn engine_host(st: &AppState) -> bool {
-    engine_owns(&st.engine_home)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -111,8 +94,8 @@ fn room_row(st: &AppState, room: &crate::store::Room) -> Value {
     row
 }
 
-/// One transcript line as a chat window draws it. `kind` is the engine's own vocabulary, kept so
-/// the apps' decoders do not have to learn a second one.
+/// One transcript line as a chat window draws it. `kind` is the wire vocabulary the apps already
+/// decode (`message.user`, `message.member`), kept so they do not have to learn a second one.
 fn event_row(event: &crate::store::RoomEvent) -> Value {
     let (actor_kind, profile) = match event.kind.as_str() {
         "message.user" => ("user", Value::Null),
@@ -197,12 +180,12 @@ pub(crate) fn append_system(st: &AppState, room_id: &str, text: &str) {
 // The routes' bodies
 // ---------------------------------------------------------------------------------------------
 
-/// `POST /v1/rooms` on a direct host. The count, the name and duplicate members are already
-/// validated by `rooms.rs` (shared with the engine path); the one check only a host that runs bots
-/// can make is that each named bot exists **here**.
+/// `POST /v1/rooms` on this host. The count, the name and duplicate members are already
+/// validated by `rooms.rs`; the one check only a host that runs bots can make is that each named
+/// bot exists **here**.
 pub async fn create(st: &Arc<AppState>, name: &str, profiles: &[String]) -> Result<Json<Value>, Fail> {
     // The route has already checked this (`rooms::validated_members`), but a room is the one shape
-    // both hosts must agree on: a caller that reaches this function directly must not be able to
+    // every caller must agree on: a caller that reaches this function directly must not be able to
     // build a roster no route would accept.
     if profiles.len() < crate::rooms::MIN_MEMBERS || profiles.len() > crate::rooms::MAX_MEMBERS {
         return Err(bad(
@@ -550,9 +533,9 @@ mod tests {
     use super::*;
     use crate::store::Store;
 
-    /// A host with no engine, and `bots` written as harness-backed bots so `create` accepts them.
-    /// The binding's contents are never read on this path — only its existence — so an empty file
-    /// is enough and no driver is spawned.
+    /// A host, and `bots` written as harness-backed bots so `create` accepts them. The binding's
+    /// contents are never read on this path — only its existence — so an empty file is enough and
+    /// no driver is spawned.
     fn host(tag: &str, bots: &[&str]) -> (Arc<AppState>, std::path::PathBuf) {
         let dir = crate::test_support::scratch(tag);
         let st = Arc::new(crate::test_support::state(&dir));
@@ -595,9 +578,9 @@ mod tests {
 
     #[tokio::test]
     async fn create_refuses_a_duplicate_member() {
-        // The duplicate check is shared with the engine path (`rooms::validated_members`); this
-        // pins that a local room cannot be born with one bot twice, which would make it answer
-        // its own line twice.
+        // The duplicate check is `rooms::validated_members`, which the route runs first; this
+        // pins that a room cannot be born with one bot twice, which would make it answer its own
+        // line twice.
         let (st, dir) = host("rooms-dupe", &["aria", "cody"]);
         let body = crate::rooms::CreateBody {
             name: "Twice".to_string(),
@@ -790,18 +773,6 @@ mod tests {
         let room = store.room_get(&room_id).expect("room survived");
         assert_eq!(room.name, "Durable");
         assert_eq!(store.room_events(&room_id, None, None, 10)[0].text, "before");
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    /// The engine host: the same directory, a profile under the engine's home, and the predicate
-    /// `rooms.rs` branches on flips. This is the seam the engine test in `rooms.rs` rides.
-    #[tokio::test]
-    async fn an_engine_home_with_a_profile_is_an_engine_host() {
-        let dir = crate::test_support::scratch("rooms-engine-host");
-        let st = crate::test_support::state(&dir);
-        assert!(!engine_host(&st), "a fresh host has no engine");
-        std::fs::create_dir_all(st.engine_home.join("profiles").join("cody")).unwrap();
-        assert!(engine_host(&st), "a profile under profiles/ means an engine owns the host");
         let _ = std::fs::remove_dir_all(dir);
     }
 

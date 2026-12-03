@@ -45,17 +45,14 @@ fn valid_profile(name: &str) -> bool {
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-/// Whether this host runs its own bots: `bots/` is the roster it serves, rather than an engine's
-/// `profiles/`. Named so the import's binding rule and [`profiles_root`] cannot disagree about which
-/// directory this host's bots are in.
-fn host_owns_bots(st: &AppState) -> bool {
-    !crate::rooms_host::engine_host(st)
+/// This host runs its own bots: `bots/` is the roster it serves. There is no other kind of host —
+/// the engine's `profiles/` was the old answer, and reading it here is what made an export come back
+/// with no bots.
+fn host_owns_bots(_st: &AppState) -> bool {
+    true
 }
 
-/// Where the bots of *this* host live. It used to be `<engine home>/profiles` unconditionally, which on
-/// a direct host (every install from `dunebot.app/install`) meant an export came back with no bots and an
-/// import "created" bots into a directory the roster never reads — the owner saw seventeen successes and
-/// an unchanged bot list. The same two-layout rule the rest of the host follows applies here.
+/// Where the bots of this host live.
 fn profiles_root(st: &AppState) -> PathBuf {
     if host_owns_bots(st) {
         st.home.join("bots")

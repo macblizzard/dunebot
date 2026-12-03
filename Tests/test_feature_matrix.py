@@ -445,10 +445,10 @@ class AnEngineHostedSubsystemIsNotCalledHost(unittest.TestCase):
 
     The escape is deliberately narrow and mechanical. `display.rs` left this list by growing
     `display_host.rs` — this process starts Xvfb and x11vnc itself on a host with no engine — and the
-    rows say `host` because that branch exists, not because the wording changed. `rooms.rs` left it
-    the same way: `rooms_host.rs` stores the roster and the log in `bridge.db` and fans a send out to
-    the members' harnesses, chosen by `rooms_host::engine_host`. Any module that dials the engine
-    without such a branch still turns its rows red.
+    rows say `host` because that branch exists, not because the wording changed. `rooms.rs` left by
+    dropping its engine half altogether: the roster and the log live in `bridge.db` and a send fans
+    out to the members' harnesses, so it no longer dials anything and needs no branch. Any module
+    that dials the engine without such a branch still turns its rows red.
     """
 
     SUBSYSTEMS = (
@@ -458,9 +458,8 @@ class AnEngineHostedSubsystemIsNotCalledHost(unittest.TestCase):
 
     #: The branch each subsystem grew, named as the source spells it. Adding a module here is a
     #: claim that it can serve its feature with no engine; the route's own test (`test_host_rooms.py`
-    #: for rooms) is what proves the branch runs before the dial.
+    #: for rooms) is what proves the feature runs without one.
     HOST_BRANCHES = {
-        "rooms.rs": ("rooms_host::engine_host(", "rooms_host::"),
         "display.rs": ("display_host::", "Backend::Host"),
     }
 
