@@ -56,9 +56,15 @@ class TheConnectionIsTheHostNotTheSocket(unittest.TestCase):
         health = block(CLIENT, "public func health() async throws -> Bool {", "public static func healthURL")
         self.assertIn("guard http.statusCode == 200 else {", health)
         self.assertIn('(object?["status"] as? String) == "ok"', health)
-        # The daemon's own route, unauthenticated, answers exactly that body.
+        # The daemon's own route, unauthenticated, answers exactly that body. (`health` now takes
+        # the state to answer `ws` from the host, so the body is matched rather than the one line.)
         self.assertIn('.route("/v1/health", get(routes::health))', ROUTES)
-        self.assertIn('Json(Health { status: "ok"', (ROOT / "duned" / "src" / "routes.rs").read_text(encoding="utf-8"))
+        health_body = block(
+            (ROOT / "duned" / "src" / "routes.rs").read_text(encoding="utf-8"),
+            "pub async fn health(",
+            "\n}",
+        )
+        self.assertIn('status: "ok"', health_body, "the health body no longer says ok")
 
     def test_start_asks_the_host_before_it_waits_for_ready(self):
         start = block(MODEL, "public func start() async {", "/// `GET /v1/health` through the HTTP client's own endpoint.")
