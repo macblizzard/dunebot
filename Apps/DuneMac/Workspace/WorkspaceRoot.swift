@@ -277,7 +277,7 @@ struct WorkspaceRoot: View {
     /// Settings → About put above the same lines.
     private var logHeader: String {
         let host = store.isPaired ? store.model.hostName : "not signed in"
-        return "Dunebot \(AppVersion.marketing) (build \(AppVersion.build))\nmacOS "
+        return "Dunebot \(AppVersion.marketing)\nmacOS "
             + "\(ProcessInfo.processInfo.operatingSystemVersionString) · host: \(host) · "
             + "\(store.model.connection.label)"
     }

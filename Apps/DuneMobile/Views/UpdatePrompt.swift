@@ -80,7 +80,7 @@ struct UpdatePrompt: View {
                         .font(TypeScale.font(TypeScale.xl, weight: .semibold))
                         .foregroundStyle(Tokens.textPrimary)
 
-                    Text("\(update.version) is ready. You're on \(currentVersion) (build \(currentBuild)).")
+                    Text("\(update.version) is ready. You're on \(currentVersion).")
                         .font(TypeScale.font(TypeScale.md))
                         .foregroundStyle(Tokens.textSecondary)
                         .fixedSize(horizontal: false, vertical: true)

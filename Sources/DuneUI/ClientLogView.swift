@@ -916,7 +916,7 @@ final class ClientLogFeed: ObservableObject {
 
 #if DEBUG
 #Preview("Log") {
-    ClientLogView(header: "Dunebot 0.1.442 (build 442)\niOS 18.2 · host: casa · direct")
+    ClientLogView(header: "Dunebot 0.1.442\niOS 18.2 · host: casa · direct")
         .preferredColorScheme(.dark)
 }
 #endif

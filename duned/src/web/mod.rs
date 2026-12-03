@@ -1244,12 +1244,6 @@ async fn conversation(
             // bot, not a second headline. The pill is the Mac's panel door: on the Mac the whole
             // capsule opens the bot's panel, and here it links to the page with the same rows.
             header class="chat-head" {
-                // On a phone the rail is a drawer, so the way back to the bot list has to live
-                // outside it: this button is drawn only where the drawer exists.
-                button type="button" class="foot-btn drawer-btn" data-action="drawer"
-                       aria-label="Bots" aria-expanded="false" title="Show the bot list" {
-                    (maud::PreEscaped(SIDEBAR))
-                }
                 // The pill is the Mac's panel door: the Mac's whole capsule opens the bot's panel,
                 // and here it is a link to the page that holds the same rows.
                 a class="bot-pill" href={ "/app/bots/" (bot) "/panel" } data-harness=(row.harness)
@@ -1536,6 +1530,13 @@ fn composer_markup(
             form id="composer" method="post" action={ "/app/bots/" (bot) "/send" } class="composer-form" {
                 input type="hidden" name="_csrf" value=(session.csrf);
                 div class="composer-row" {
+                    // The way back to the bot list on a phone, where the rail is a drawer with nothing
+                    // outside it to open it. One button, at the bottom beside the field — the header
+                    // carried a second copy of the same glyph and the owner asked for it gone.
+                    button type="button" class="foot-btn drawer-btn" data-action="drawer"
+                           aria-label="Bots" aria-expanded="false" title="Show the bot list" {
+                        (maud::PreEscaped(SIDEBAR))
+                    }
                     // A label, not a link: pressing it opens the system picker on this page.
                     label class="attach" for="attach-input"
                           aria-label=(if shelf.is_empty() { "Attach a file".to_string() } else { format!("Attach a file, {} already attached", shelf.len()) })

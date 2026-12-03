@@ -19,7 +19,9 @@ enum AppVersion {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
     }
 
-    static var label: String { "Version \(marketing) · build \(build)" }
+    /// Version only: the build is the version's last part now, and printing both invited the
+    /// question "why is the build above the version?".
+    static var label: String { "Version \(marketing)" }
 
     /// The system panel: AppKit draws it, it is the shape the About menu is expected to take, and
     /// the version it shows comes from the same bundle keys as the Settings tab.
@@ -27,7 +29,7 @@ enum AppVersion {
         NSApp.orderFrontStandardAboutPanel(options: [
             .applicationName: "Dunebot",
             .applicationVersion: marketing,
-            .version: "build \(build)",
+            .version: "version \(marketing)",
             .credits: NSAttributedString(string: "Dunebot — the native client for your own bot host, on macOS and iPhone."),
         ])
         NSApp.activate(ignoringOtherApps: true)
@@ -53,7 +55,7 @@ struct AboutSettingsTab: View {
 
     private var diagnostics: String {
         """
-        Dunebot \(AppVersion.marketing) (build \(AppVersion.build))
+        Dunebot \(AppVersion.marketing)
         macOS \(ProcessInfo.processInfo.operatingSystemVersionString)
         host: \(store.isPaired ? store.model.hostName : "not signed in")
         """
@@ -327,7 +329,7 @@ struct AboutSettingsTab: View {
     /// the same lines.
     private var logHeader: String {
         let host = store.isPaired ? store.model.hostName : "not signed in"
-        return "Dunebot \(AppVersion.marketing) (build \(AppVersion.build))\nmacOS \(ProcessInfo.processInfo.operatingSystemVersionString) · host: \(host) · \(store.model.connection.label)"
+        return "Dunebot \(AppVersion.marketing)\nmacOS \(ProcessInfo.processInfo.operatingSystemVersionString) · host: \(host) · \(store.model.connection.label)"
     }
 
     private func row(_ name: String, _ value: String) -> some View {

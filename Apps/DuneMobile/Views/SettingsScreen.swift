@@ -852,9 +852,10 @@ struct SettingsScreen: View {
     /// host, over which connection.
     private var logHeader: String {
         let version = bundleValue("CFBundleShortVersionString")
-        let build = bundleValue("CFBundleVersion")
         let system = UIDevice.current.systemName + " " + UIDevice.current.systemVersion
-        return "Dunebot \(version) (build \(build))\n\(system) · host: \(app.hostLabel) · \(app.visibleConnection.label)"
+        // One number, not two: the build IS the version's last part (0.1.732 = build 732), so a
+        // header that printed both read as two facts that disagreed.
+        return "Dunebot \(version)\n\(system) · host: \(app.hostLabel) · \(app.visibleConnection.label)"
     }
 
     // MARK: About
@@ -977,7 +978,7 @@ struct CheckForUpdatesRow: View {
     /// newest installable build is this one or older (see `UpdateChecker.CheckOutcome`).
     private var detail: String {
         if updates.isChecking { return "Checking…" }
-        let mine = "build \(updates.currentBuild)"
+        let mine = "this version (\(updates.currentBuild))"
         switch updates.outcome {
         case .offered(let available)?:
             return "\(available.version) available · \(mine)"

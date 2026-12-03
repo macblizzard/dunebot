@@ -2,6 +2,12 @@
 
 ## 0.1.732
 
+- **One number for a version.** Version and build no longer differ by one — 0.1.732 *is* build 732,
+  and the patch is the only counter anybody bumps. The About row and the log header show the
+  version alone, so nothing on screen disagrees with itself.
+- **The web app has one sidebar button, not two.** The chat header carried a second copy of the same
+  glyph beside the bot pill; the drawer opens from the composer row at the bottom now, which is the
+  one the owner was already using.
 - **A bot backup can be chosen even when it has no file extension.** Importing from Files greyed out
   any file that was not `.json` or `.zip`, so an export saved as a bare name could not be picked at
   all and the import never started — the picker accepted only those two types. It offers any file
