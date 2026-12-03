@@ -43,9 +43,11 @@ struct SidebarBotList: View {
 
     private var icons: [String: BotFaceChoice] { store.botFaces }
 
-    /// The row under the pointer. One value for the whole list, so exactly one row can be lit —
-    /// the panel's own convention (`MacBotPanel.hovered`). Bot rows take their hover from
-    /// `HoverRow`; this one is for the rows drawn outside it — rooms, findings, hidden bots.
+    /// The row under the pointer. **One value for the whole roster**, so exactly one row can ever be
+    /// lit. Rows report their crossings here (`hovering`) and read the answer back from it; none of
+    /// them keeps a flag of its own. It is cleared whenever it can no longer be true — the list
+    /// scrolled under a resting pointer, the selection moved, or the window stopped being key —
+    /// because SwiftUI sends no `onHover(false)` for any of those.
     @State private var hoveredRow: String?
 
     /// The row the keyboard is actually on — tab focus, not the search list's highlight — so the
@@ -195,6 +197,15 @@ struct SidebarBotList: View {
         .onChange(of: systemReduceMotion) { _, _ in syncFaceClock() }
         .onChange(of: appAllowsMotion) { _, _ in syncFaceClock() }
         .onChange(of: scenePhase) { _, _ in syncFaceClock() }
+        // Hover cannot outlive the row it was on: a new selection means the lit row is no longer
+        // the row under the pointer, and a window that is not key has no pointer over it at all
+        // (AppKit's tracking stops at that door without saying so). The scroll is handled inside
+        // the scroll content, where the scroll view can be found.
+        .onChange(of: model.selectedBotID) { _, _ in clearHover() }
+        .onChange(of: model.activeRoom?.id) { _, _ in clearHover() }
+        .onChange(of: controlActive) { _, state in
+            if state != .key { clearHover() }
+        }
         .sheet(item: $sheet) { sheet in
             switch sheet {
             case .sessions(let bot):
@@ -275,10 +286,7 @@ struct SidebarBotList: View {
                                 .buttonStyle(.plain)
                                 // The same fill a selected bot uses, so "which conversation is open" reads
                                 // the same whether it is a bot or a room.
-                                .onHover { inside in
-                                    if inside { hoveredRow = roomKey(room.id) }
-                                    else if hoveredRow == roomKey(room.id) { hoveredRow = nil }
-                                }
+                                .onHover { hovering(roomKey(room.id), inside: $0) }
                                 .contextMenu {
                                     Button { onRenameRoom?(room) } label: {
                                         Label("Rename group chat…", systemImage: "pencil")
@@ -305,20 +313,20 @@ struct SidebarBotList: View {
                     // so the row carries its category as a chip instead.
                     if isSearching {
                         ForEach(visibleBots) { bot in
-                            HoverRow { hovered in
-                                row(for: bot, isHovered: hovered,
-                                    isKeyboardSelected: highlighted == .bot(bot.id))
-                            }
+                            row(for: bot, isHovered: hoveredRow == botKey(bot.id),
+                                isKeyboardSelected: highlighted == .bot(bot.id))
                                 // The identity the keyboard scrolls to: a row and a finding share the
                                 // one namespace `SidebarSearchRow` defines.
                                 .id(SidebarSearchRow.bot(bot.id))
+                                .onHover { hovering(botKey(bot.id), inside: $0) }
                         }
                     } else {
                         ForEach(model.botGroups) { group in
                             groupCaption(group)
                             if !isCollapsed(group) {
                                 ForEach(group.bots) { bot in
-                                    HoverRow { hovered in row(for: bot, isHovered: hovered) }
+                                    row(for: bot, isHovered: hoveredRow == botKey(bot.id))
+                                        .onHover { hovering(botKey(bot.id), inside: $0) }
                                 }
                             }
                         }
@@ -340,6 +348,10 @@ struct SidebarBotList: View {
                 // the row is 16 pt clear of the edge now (reported twice, 2026-11-14).
                 .padding(.top, 16)
                 .keyboardScrollProbe(keyboardScroll)
+                // A scroll moves the rows under a resting pointer without sending any row an
+                // exit, so the hover is dropped here rather than left on the row that scrolled
+                // away. Inside the content, because `enclosingScrollView` is nil outside it.
+                .reportingScrollMovement { clearHover() }
             }
             .keyboardScrolling(keyboardScroll)
             // Up/Down must be able to reach every row, not only the ones already on screen: the
@@ -480,10 +492,7 @@ struct SidebarBotList: View {
                         )
                 }
                 .buttonStyle(.plain)
-                .onHover { inside in
-                    if inside { hoveredRow = hitKey(hit.id) }
-                    else if hoveredRow == hitKey(hit.id) { hoveredRow = nil }
-                }
+                .onHover { hovering(hitKey(hit.id), inside: $0) }
                 .clipShape(RoundedRectangle(cornerRadius: Tokens.radiusCard, style: .continuous))
                 .id(SidebarSearchRow.message(hit.id))
                 .accessibilityLabel("\(model.bots.first { $0.id == hit.profile }?.displayName ?? hit.profile): \(hit.snippet)")
@@ -506,8 +515,8 @@ struct SidebarBotList: View {
     }
 
     private func hitFill(_ hit: BotSearchHit) -> Color {
-        if highlighted == .message(hit.id) { return Tokens.controlActive }
-        return hoveredRow == hitKey(hit.id) ? Tokens.controlHover : .clear
+        rowFill(selected: highlighted == .message(hit.id),
+                hovered: hoveredRow == hitKey(hit.id))
     }
 
     private func hintRow(_ text: String) -> some View {
@@ -671,6 +680,9 @@ struct SidebarBotList: View {
     /// A minimised or backgrounded app stops the clock; the window's own focus and occlusion are the
     /// clock's business (it hears those notifications itself).
     @Environment(\.scenePhase) private var scenePhase
+    /// Whether this list's window is key. AppKit's tracking stops when it is not, without sending
+    /// an exit, so the hover is dropped on that edge (`clearHover`).
+    @Environment(\.controlActiveState) private var controlActive
     /// The app's own motion switch (Settings → Appearance), the same key every face reads.
     @AppStorage(BotAvatarMotion.defaultsKey) private var appAllowsMotion = true
 
@@ -681,21 +693,6 @@ struct SidebarBotList: View {
         faceClock.setMotionAllowed(!systemReduceMotion && appAllowsMotion && scenePhase == .active)
     }
 
-
-/// One row's hover, held by the row.
-///
-/// The list used to keep a single `hoveredRow` and every row read it, so one pointer crossing rows
-/// invalidated the whole list — and a scroll with the cursor over the sidebar crosses rows for as
-/// long as it lasts. The state belongs to the row that can be hovered.
-private struct HoverRow<Content: View>: View {
-    @ViewBuilder var content: (_ isHovered: Bool) -> Content
-    @State private var inside = false
-
-    var body: some View {
-        content(inside)
-            .onHover { inside = $0 }
-    }
-}
 
 /// The list's clock, held without being subscribed to.
 ///
@@ -760,10 +757,10 @@ private struct DriftingFace: View {
         // A room on screen owns the selection: the bot underneath is not the conversation the
         // pane is showing, and highlighting both made the sidebar look like two things were open.
         let isSelected = bot.id == model.selectedBotID && model.activeRoom == nil
-        // `isHovered` is the row's own now, handed down by `HoverRow`. It used to be
-        // `hoveredRow == bot.id`, read from one @State on the whole list — so every hover change
-        // rebuilt every visible row, and scrolling with the pointer over the list fires those
-        // transitions continuously. That is the sticky feel the conversation pane no longer has.
+        // `isHovered` is the list's answer, handed down by the row's `onHover` reporting up — the
+        // row keeps no flag of its own. A row that held one survived a scroll that moved it out
+        // from under the pointer, and drew its fill beside the row the pointer was actually on:
+        // that is the "two or three bots look selected" the list showed.
         let isPinned = model.isPinned(botID: bot.id)
 
         // Keyboard focus is a real affordance here (Tab reaches the row and Space opens it), so it
@@ -877,11 +874,14 @@ private struct DriftingFace: View {
             // The hover fill is the row's own background, drawn at a fixed size: nothing here is
             // padded, scaled or re-laid-out by the pointer, so a row never moves under it. Keyboard
             // focus gets the same fill — the row's own signal that it is the live one — because the
-            // system's focus ring is off (`duneFocusQuiet()`).
+            // system's focus ring is off (`duneFocusQuiet()`). One function decides the fill, and it
+            // answers selected before hovered, so the two are never drawn by two rules at once.
             .background(
                 RoundedRectangle(cornerRadius: Tokens.radiusCard, style: .continuous)
-                    .fill(isSelected || isKeyboardSelected ? Tokens.controlActive
-                          : (isHovered || holdsKeyboardFocus ? Tokens.controlHover : .clear))
+                    .fill(botFill(bot,
+                                  isHovered: isHovered,
+                                  isKeyboardSelected: isKeyboardSelected,
+                                  holdsKeyboardFocus: holdsKeyboardFocus))
             )
             // One hairline on hover, the chat header pill's own signal (a scale would move the hit
             // box, which is what made that pill feel like it ignored clicks). A keyboard-focused row
@@ -929,15 +929,12 @@ private struct DriftingFace: View {
             .frame(height: 34)
             .background(
                 RoundedRectangle(cornerRadius: Tokens.radiusControl, style: .continuous)
-                    .fill(isHovered ? Tokens.controlHover : .clear)
+                    .fill(rowFill(selected: false, hovered: isHovered))
             )
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .onHover { inside in
-            if inside { hoveredRow = hiddenKey(bot.id) }
-            else if hoveredRow == hiddenKey(bot.id) { hoveredRow = nil }
-        }
+        .onHover { hovering(hiddenKey(bot.id), inside: $0) }
         .clipShape(RoundedRectangle(cornerRadius: Tokens.radiusControl, style: .continuous))
         .contextMenu {
             Button { model.toggleHidden(botID: bot.id) } label: {
@@ -1183,10 +1180,49 @@ private struct DriftingFace: View {
     }
 
     private func roomFill(_ room: RoomSummary) -> Color {
-        if model.activeRoom?.id == room.id { return Tokens.controlActive }
-        return hoveredRow == roomKey(room.id) ? Tokens.controlHover : .clear
+        rowFill(selected: model.activeRoom?.id == room.id,
+                hovered: hoveredRow == roomKey(room.id))
     }
 
+    /// The one rule for a roster row's fill: selected, hovered, or neither — in that order, in one
+    /// place. Two rules drawing one row is how a list ends up looking like it has two selections.
+    private func rowFill(selected: Bool, hovered: Bool) -> Color {
+        if selected { return Tokens.controlActive }
+        return hovered ? Tokens.controlHover : .clear
+    }
+
+    /// A bot row's fill, from the list's two facts and never from anything the row holds.
+    ///
+    /// The search list's highlight (`isKeyboardSelected`) is a selection; tab focus
+    /// (`holdsKeyboardFocus`) is the row saying "this one is live" without a pointer, which the
+    /// list has always drawn in the hover colour and given the hairline. `isHovered` is the
+    /// parent's `hoveredRow` answer for this row, passed in — the row never keeps one.
+    private func botFill(_ bot: Bot, isHovered: Bool,
+                         isKeyboardSelected: Bool, holdsKeyboardFocus: Bool) -> Color {
+        let selected = bot.id == model.selectedBotID && model.activeRoom == nil
+        return rowFill(selected: selected || isKeyboardSelected,
+                       hovered: isHovered || holdsKeyboardFocus)
+    }
+
+    /// One row's pointer, said once for the whole list.
+    ///
+    /// The row does not keep the answer. Entering replaces whatever was lit, so a missing exit can
+    /// never leave two rows bright — the most it could do is leave the wrong single one, which is
+    /// what `clearHover()` is for.
+    private func hovering(_ key: String, inside: Bool) {
+        if inside { hoveredRow = key }
+        else if hoveredRow == key { hoveredRow = nil }
+    }
+
+    /// Drops the hover when the roster moves without the pointer: a scroll, a new selection, or a
+    /// window that is no longer key. None of those delivers `onHover(false)` to the row that was
+    /// under the cursor, and each of them means the row under the pointer is now a different row.
+    private func clearHover() {
+        guard hoveredRow != nil else { return }
+        hoveredRow = nil
+    }
+
+    private func botKey(_ id: String) -> String { "bot-\(id)" }
     private func roomKey(_ id: RoomSummary.ID) -> String { "room-\(id)" }
     private func hitKey(_ id: BotSearchHit.ID) -> String { "hit-\(id)" }
     private func hiddenKey(_ id: String) -> String { "hidden-\(id)" }

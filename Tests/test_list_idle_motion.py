@@ -232,9 +232,12 @@ class TheFloatIsAPoseTerm(unittest.TestCase):
     def test_the_hover_and_a_busy_row_still_win(self) -> None:
         row = swift_declaration(self.sidebar, "private func row(for bot: Bot,")
         self.assertIn("wakesOnHover: isHovered", row)
-        # Hover fill and hairline are the row's own, untouched.
-        self.assertIn("Tokens.controlHover", row)
+        # Hover fill and hairline still draw, through the roster's one fill rule (`botFill` →
+        # `rowFill`) rather than a second expression written inside the row.
+        self.assertIn(".fill(botFill(bot,", row)
         self.assertIn("Tokens.borderStrong", row)
+        fill = swift_declaration(self.sidebar, "private func rowFill(selected: Bool")
+        self.assertIn("Tokens.controlHover", fill)
         # A hovered face still runs at `BotAvatarWake.frameInterval` (the busy beat).
         drawn = swift_declaration(self.avatar, "private func drawnBody(")
         self.assertIn("minimumInterval: awake ? BotAvatarWake.frameInterval", drawn)
