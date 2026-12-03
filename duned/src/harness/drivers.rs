@@ -462,8 +462,9 @@ pub const OPENCODE: Driver = Driver {
 /// `promptCapabilities{image,embeddedContext}`, `loadSession: true`,
 /// `sessionCapabilities{list,fork,resume,close}`, `_meta.steering.supported: true` — and, as the
 /// table has always assumed, no `sessionCapabilities.systemPrompt`, so the persona is prepended to
-/// the prompt. Permission requests stay `false`: nothing has been observed asking for one, and a
-/// flag nobody has seen is how a turn waits forever for a request that never comes.
+/// the prompt. Permission requests are `true`: the owner's reports are the evidence that `omp` asks
+/// through `session/request_permission` (with its own `allow-once` / `allow-always` ids), and a
+/// `false` here made the table disagree with a turn the app was already answering.
 pub const OMP: Driver = Driver {
     id: "omp",
     display_name: "OhMyPi (omp)",
@@ -493,7 +494,7 @@ pub const OMP: Driver = Driver {
         session_cancel: true,
         // `_meta.steering.supported` in `initialize`: a second prompt on a busy session is queued.
         session_steer: true,
-        permission_requests: false,
+        permission_requests: true,
         // `loadSession: true`, and `sessionCapabilities.resume`.
         session_load: true,
         // `promptCapabilities.image: true`.
@@ -1423,9 +1424,9 @@ mod tests {
         assert!(driver.capabilities.session_load);
         assert!(driver.capabilities.session_steer);
         assert!(driver.capabilities.session_mcp_servers);
-        // Not advertised, so not claimed: no permission request was ever observed, and the
-        // systemPrompt capability is absent (the persona is prepended instead).
-        assert!(!driver.capabilities.permission_requests);
+        // The owner reports omp asking through `session/request_permission`; the systemPrompt
+        // capability is absent, so the persona is prepended instead.
+        assert!(driver.capabilities.permission_requests);
         assert!(!driver.capabilities.system_prompt);
         assert!(!driver.capabilities.audio);
     }

@@ -172,11 +172,13 @@ class ApprovalsWriteFeedback(unittest.TestCase):
 
     def test_the_write_answer_is_in_the_get_shape(self) -> None:
         # Retargeted from `dune_bridge/bot_admin.py` (deleted with the Python bridge): approvals
-        # are one document in `bridge_routes.rs`, and the PUT answers with that document.
+        # are one document in `bridge_routes.rs`, and the PUT answers with what the host now runs —
+        # the same view GET serves (every bot, its mode), not an echo of the written document.
         routes = (DAEMON / "src/bridge_routes.rs").read_text(encoding="utf-8")
         self.assertIn('"profiles": {}, "unset": [], "updated": [], "failed": {}', routes)
         put = routes.split("pub async fn put_approvals(", 1)[1]
         self.assertIn("st.store.set_doc(DOC_APPROVALS, &doc)", put)
-        self.assertIn("Ok(Json(doc))", put, "the write answers in the read's shape")
+        self.assertIn("Ok(Json(approvals_view(&st, true)))", put,
+                      "the write answers in the read's shape")
 
 from _daemon import DAEMON

@@ -156,6 +156,12 @@ pub struct TurnContext {
     /// the waiting call — for `ask_owner`, and for `session/request_permission` when no other
     /// [`Approver`] was supplied.
     pub owner: Option<Arc<owner::OwnerHub>>,
+    /// The host's saved approval policy: `true` when the owner chose "Allow always" (`off`).
+    /// A permission request is then answered by the host with an option the agent itself
+    /// advertised, before any card is emitted, so one host-wide setting is obeyed by every
+    /// driver. `false` — the default, and what `manual`, `smart` and an unset host mean — keeps
+    /// the historical behaviour and asks the owner through the turn's approver.
+    pub auto_approve: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -1419,6 +1425,32 @@ async fn drive(
                 }
                 Ok(acp::Event::Permission { id, request }) => {
                     permission_requests += 1;
+                    // The owner chose "Allow always" for the whole host: answer here, with a button
+                    // this very request advertised, and emit no card. That is what makes the
+                    // setting apply to every driver — omp and dsh name their buttons
+                    // `allow-always`/`approve`, and a mapped token would leave their prompt up.
+                    // A request that offered no allowance has nothing honest to answer with, so it
+                    // falls through to the owner; a headless turn keeps the narrowest allow.
+                    if ctx.auto_approve {
+                        if let Some(option) = request.always_option() {
+                            client.answer_permission(&id, Some(option.option_id.as_str()))?;
+                            emit(json!({
+                                "type": "permission",
+                                "sessionId": request.session_id,
+                                "toolCallId": request.tool_call.tool_call_id,
+                                "title": request.tool_call.title,
+                                "kind": request.tool_call.kind,
+                                "decision": option.option_id.clone(),
+                                "decidedBy": "settings",
+                            }));
+                            continue;
+                        }
+                        eprintln!(
+                            "duned harness: bot={} driver={} permission request offered no allow \
+                             option; asking the owner instead of inventing consent",
+                            bot.bot_id, bot.driver.id
+                        );
+                    }
                     // With a UI attached the request is the UI's to answer: it is emitted in full
                     // (options included) and the turn waits for that answer. Without one nobody is
                     // watching, so the gateway answers with the narrowest allow the agent offered.

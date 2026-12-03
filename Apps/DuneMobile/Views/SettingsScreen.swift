@@ -423,10 +423,14 @@ struct SettingsScreen: View {
         if !approvalSettings.failed.isEmpty {
             return "\(approvalSettings.failed.count) bot(s) could not be updated."
         }
+        // The count is the host's whole roster: one policy covers every bot, not only the bots
+        // that happened to have a saved row.
+        let bots = approvalSettings.coveredBots
+        if bots == 0 { return "No bots on this host yet." }
         if approvalSettings.mode == nil {
-            return "Bots have different modes on the host; choose one to make them match."
+            return "No approval mode is saved yet — choosing one applies it to all \(bots) bots on this host."
         }
-        return "Applies to \(approvalSettings.profiles.count) bots on this host."
+        return "Applies to all \(bots) bots on this host."
     }
 
     private func loadApprovals() async {

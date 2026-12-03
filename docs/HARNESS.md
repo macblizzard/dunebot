@@ -349,7 +349,8 @@ goes through `AcpClient` unchanged (`duned/src/harness/acp.rs`). Its `initialize
 That is where the table's flags come from: `images`, `embedded_context`, `session_load` and
 `session_steer` are `true` because the agent advertised them; `system_prompt` is `false` (no
 `sessionCapabilities.systemPrompt`), so the persona is prepended to the prompt exactly as it is for
-`opencode`; `permission_requests` stays `false` because nothing has been observed asking for one.
+`opencode`; `permission_requests` is `true` — the owner's report that `omp` prompts them is the
+evidence, and the flags must agree with what a turn actually shows the app.
 
 A pinned model rides the argv: `omp acp --model anthropic/claude-haiku-4-5`, and `session/new` then
 reports it back as the session's `model` config option, so the pin is a fact about the session rather

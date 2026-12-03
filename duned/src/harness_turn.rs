@@ -1078,6 +1078,9 @@ async fn run_turn(st: &Arc<AppState>, input: &TurnInput, bot: &str, turn_id: &st
         // `POST …/messages/{turn_id}/answer`. A headless routine turn has no app attached, so it
         // passes none and the harness answers a permission request itself.
         owner: (!input.headless).then(|| Arc::clone(&input.owner)),
+        // The host's one approval policy, read when the turn is claimed: `off` makes this turn
+        // answer a permission request itself, on any harness, without showing the owner a card.
+        auto_approve: crate::bridge_routes::auto_approve(&st.store),
     };
 
     let prompt = input.text.clone();

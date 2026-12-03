@@ -108,8 +108,9 @@ class TheDriverIsReal(unittest.TestCase):
         for flag in ("images: true", "embedded_context: true", "session_load: true",
                      "session_steer: true"):
             self.assertIn(flag, entry, f"`omp acp` advertised this in `initialize`: {flag}")
-        # Not advertised, so not claimed.
-        self.assertIn("permission_requests: false", entry)
+        # The owner's report is the evidence: omp asks through `session/request_permission`.
+        # Claiming otherwise made the table disagree with a prompt the app was already answering.
+        self.assertIn("permission_requests: true", entry)
         self.assertIn("system_prompt: false", entry)
 
 
