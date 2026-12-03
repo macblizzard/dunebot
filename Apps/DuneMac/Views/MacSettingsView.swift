@@ -63,6 +63,10 @@ struct MacSettingsView: View {
         // rows and the settings sheet it opens would otherwise draw the old shape face for a bot
         // that has an avatar. Same library, same source: the store the window already observes.
         .environment(\.botAvatars, BotAvatarLibrary(avatars: store.botAvatars))
+        // The version board is read once the window opens, beside the panes that read their own
+        // facts on arrival. Cheap by construction — `refreshHarnesses()` drops a second call while
+        // one is running — so opening Settings twice does not double the host's work.
+        .task { await store.model.refreshHarnesses() }
     }
 }
 
@@ -186,6 +190,12 @@ extension MacSettingsView {
                 Text(item.title)
                     .font(TypeScale.font(Tokens.textSM, weight: selected ? .semibold : .regular))
                     .lineLimit(1)
+                // The version board's one note at this level: how many harnesses the host says have
+                // an update, beside the pane that lists them. A person who never opens the pane
+                // still learns there is one waiting.
+                if item == .providers {
+                    HarnessUpdateBadge(model: store.model)
+                }
                 Spacer(minLength: 0)
             }
             .foregroundStyle(selected ? Tokens.accentText : Tokens.textSecondary)
@@ -712,6 +722,36 @@ private struct DesktopSettingsPane: View {
         .formStyle(.grouped)
         .scrollContentBackground(.hidden)
         .background(Tokens.canvas)
+    }
+}
+
+// MARK: - The version board's one note
+
+/// How many harnesses the host says have an update, beside the pane that lists them.
+///
+/// **Observes the model**, not the store: the board is the model's, and the store does not forward
+/// its model's changes, so a badge reading it through the store would show 0 for ever. Drawn only
+/// when there is something to say — a permanent "0" beside a pane name is noise.
+private struct HarnessUpdateBadge: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        if count > 0 {
+            Text("\(count)")
+                .font(.system(size: 10, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(Tokens.warning)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 1)
+                .background(Tokens.warningSoft, in: Capsule())
+                .accessibilityLabel(count == 1
+                                    ? "1 harness update available"
+                                    : "\(count) harness updates available")
+        }
+    }
+
+    private var count: Int {
+        model.harnessBoard.filter(\.hasUpdate).count
     }
 }
 
