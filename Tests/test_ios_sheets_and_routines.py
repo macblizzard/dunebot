@@ -277,7 +277,10 @@ class RoutinesSaysWhatItNeeds(unittest.TestCase):
         # socket error through the one function. The count is pinned because a fifth mapping added
         # quietly is a route answering two different sentences; the host's own five verbs live in
         # `routines_host.rs` and never reach this mapping at all.
-        self.assertEqual(DUNED_ROUTINES.count(".map_err(engine_failure)?;"), 4)
+        # Three now: `list_routines` always reads the host's own routines, so it takes no engine
+        # path to map. The remaining three (create, pause/resume, delete) still answer through the
+        # one sentence.
+        self.assertEqual(DUNED_ROUTINES.count(".map_err(engine_failure)?;"), 3)
         for verb in ("pub async fn list_routines(", "pub async fn create_routine(",
                      "pub async fn set_routine_state(", "pub async fn delete_routine("):
             with self.subTest(verb=verb):

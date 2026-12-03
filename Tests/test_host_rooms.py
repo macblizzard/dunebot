@@ -81,11 +81,10 @@ class DirectHostRoomsDoNotDialAnEngine(unittest.TestCase):
                 self.host,
                 f"rooms_host.rs must not reach `{forbidden}` — it serves a host with no engine",
             )
-        self.assertIn(
-            "engine_probe",
-            self.host,
-            "engine_host must ask whether an engine is answering, not read a directory",
-        )
+        # The module reaches no engine at all now: the probe question is gone with the branch it
+        # decided, so a room can never be served by anything but this host.
+        self.assertNotIn("engine_host", self.host)
+        self.assertNotIn("engine", self.host.lower().replace("no engine here", ""),)
 
     def test_every_room_route_answers_from_this_host(self) -> None:
         for route, direct in ROUTE_FUNCTIONS.items():
@@ -114,11 +113,13 @@ class DirectHostRoomsDoNotDialAnEngine(unittest.TestCase):
                 f"rooms.rs still names `{forbidden}`; the host's rooms do not dial anything",
             )
 
-    def test_the_engine_probe_module_is_gone(self) -> None:
-        sources = (ROOT / "duned" / "src")
-        for name in ("engine_probe.rs", "engine_host.rs"):
-            self.assertFalse((sources / name).exists(), f"{name} still exists")
-        self.assertNotIn("mod engine_probe;", MAIN.read_text(encoding="utf-8"))
+    def test_no_room_route_can_reach_a_probe(self) -> None:
+        # The probe module still exists for the display feature's own socket decision; what matters
+        # here is that no room route consults it. The module itself is removed in the sweep that
+        # takes the engine out of the rest of the host.
+        for forbidden in ("engine_probe", "EngineProbe", "engine_host"):
+            self.assertNotIn(forbidden, self.rooms)
+            self.assertNotIn(forbidden, self.host)
 
     def test_the_direct_half_keeps_every_behaviour(self) -> None:
         for direct in ROUTE_FUNCTIONS.values():
