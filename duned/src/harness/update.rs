@@ -177,19 +177,69 @@ impl Relation {
     }
 }
 
+/// The first version-shaped run in a `--version` line: digits and dots, with an optional
+/// `-rc.N` or `-beta` pre-release suffix.
+///
+/// `opencode v2.4.3` → `2.4.3`, `omp/19.4.0` → `19.4.0`, `codex-cli 0.172.0` → `0.172.0`. A CLI
+/// prints its own name beside the number in whatever shape it likes — a `v`, a `/`, a `-cli` — and
+/// a comparison that took the whole line as the version called a host that was in step *different*
+/// (`omp/19.4.0` against `19.4.0`), which drew an Update marker for an update that did not exist.
+/// Finding the number once, here, is what stops that; the raw line stays on the row for display.
+pub fn version_number(text: &str) -> Option<String> {
+    let bytes = text.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        // A run starts at a digit that does not continue the number before it, so `v2.4.3` and
+        // `omp/19.4.0` both start at their first digit while `2.4.3` is read whole.
+        if bytes[i].is_ascii_digit()
+            && (i == 0 || !(bytes[i - 1].is_ascii_digit() || bytes[i - 1] == b'.'))
+        {
+            let start = i;
+            let mut end = i;
+            let mut dots = 0;
+            while end < bytes.len() && (bytes[end].is_ascii_digit() || bytes[end] == b'.') {
+                if bytes[end] == b'.' {
+                    dots += 1;
+                }
+                end += 1;
+            }
+            while end > start && bytes[end - 1] == b'.' {
+                end -= 1;
+            }
+            if dots == 0 || end == start {
+                i = end.max(i + 1);
+                continue;
+            }
+            // A pre-release suffix belongs to the number: `0.2.2-rc.5` is one version, not a
+            // release followed by noise.
+            if end < bytes.len() && bytes[end] == b'-' {
+                let mut suffix = end + 1;
+                while suffix < bytes.len()
+                    && (bytes[suffix].is_ascii_alphanumeric()
+                        || bytes[suffix] == b'.'
+                        || bytes[suffix] == b'-')
+                {
+                    suffix += 1;
+                }
+                if suffix > end + 1 {
+                    end = suffix;
+                }
+            }
+            return Some(text[start..end].to_string());
+        }
+        i += 1;
+    }
+    None
+}
+
 /// The numeric core of a version, used only to order two strings. `0.2.2-rc.5` and `0.2.2` have the
 /// same core; a string with no leading number at all has no core.
-fn version_core(text: &str) -> Option<Vec<u64>> {
-    let token = text
-        .split_whitespace()
-        .last()
-        .unwrap_or(text)
-        .trim_start_matches('v');
+fn version_core(number: &str) -> Option<Vec<u64>> {
     // A pre-release or build suffix (`0.2.2-rc.5`) is not part of the ordering: its core is the
     // release it leads to, so a pre-release of the pinned version is not "ahead" of the pin.
-    let token = token.split(['-', '+']).next().unwrap_or(token);
+    let release = number.split(['-', '+']).next().unwrap_or(number);
     let mut parts = Vec::new();
-    for segment in token.split('.') {
+    for segment in release.split('.') {
         let digits: String = segment.chars().take_while(|c| c.is_ascii_digit()).collect();
         if digits.is_empty() {
             break;
@@ -203,9 +253,10 @@ fn version_core(text: &str) -> Option<Vec<u64>> {
     }
 }
 
-/// Order two versions by their numeric cores. Equal cores with different strings are in step for the
-/// purpose of "is the image's version newer"; a pre-release suffix is not a reason to call an install
-/// out of date.
+/// Order two versions by the numbers each side actually names. Both sides go through
+/// [`version_number`] first, so a tool-name prefix is not read as a difference; equal cores with
+/// different suffixes are in step for the purpose of "is the image's version newer", because a
+/// pre-release suffix is not a reason to call an install out of date.
 pub fn relation(installed: Option<&str>, built: Option<&str>) -> Relation {
     let (Some(installed), Some(built)) = (installed, built) else {
         return Relation::Unknown;
@@ -213,13 +264,18 @@ pub fn relation(installed: Option<&str>, built: Option<&str>) -> Relation {
     if installed.trim() == built.trim() {
         return Relation::InStep;
     }
-    let (Some(left), Some(right)) = (version_core(installed), version_core(built)) else {
+    let (Some(left), Some(right)) = (version_number(installed), version_number(built)) else {
         return Relation::Differs;
     };
     if left == right {
         return Relation::InStep;
     }
-    if left < right {
+    let (Some(left_core), Some(right_core)) = (version_core(&left), version_core(&right)) else {
+        return Relation::Differs;
+    };
+    if left_core == right_core {
+        Relation::InStep
+    } else if left_core < right_core {
         Relation::BehindImage
     } else {
         Relation::AheadOfImage
@@ -236,8 +292,11 @@ pub struct Row {
     /// version. A `PATH` hit that cannot say what it is fails a turn later with a worse error, so the
     /// board does not call it installed.
     pub installed: bool,
-    /// What the binary printed for `--version`, verbatim.
+    /// What the binary printed for `--version`, verbatim — the line a person recognises.
     pub version: Option<String>,
+    /// The number inside `version`, normalised (`opencode v2.4.3` → `2.4.3`). A client prints a
+    /// `v` before this, never before the raw line, so a row cannot read `vopencode v2.4.3`.
+    pub version_number: Option<String>,
     /// How the version was asked for. Every entry in the table answers `--version`; the field stays
     /// so a client never has to assume it.
     pub version_source: &'static str,
@@ -248,6 +307,11 @@ pub struct Row {
     pub update_available: Option<bool>,
     /// Whether this host can install a newer version of the driver at all (it is an npm package).
     pub updatable: bool,
+    /// One sentence for a row that has **no Update button** but is behind the image: the host's own
+    /// words saying where the driver comes from and why only a newer image moves it. `None` on a
+    /// row that is in step, unknown, or has a button — a reason beside a control that exists is
+    /// noise, and a reason beside a version that agrees is false.
+    pub note: Option<String>,
     pub install_path: Option<String>,
     pub package: Option<Vec<&'static str>>,
 }
@@ -262,16 +326,28 @@ pub fn rows(path_env: Option<&OsStr>) -> Vec<Row> {
             let built = built_version(driver);
             let relation = relation(version.as_deref(), built.as_deref());
             let packages = packages(driver.id);
+            let updatable = packages.is_some();
+            let version_number = version.as_deref().and_then(version_number);
+            // The note is drawn only where a marker would be and no button can be: the driver is
+            // behind the image, and the image bakes it. An npm driver that is behind gets a button
+            // instead, and a row that is in step gets neither.
+            let note = if !updatable && relation.update_available() {
+                Some(not_updatable(driver))
+            } else {
+                None
+            };
             Row {
                 id: driver.id,
                 display_name: driver.display_name,
                 installed: version.is_some(),
                 version,
+                version_number,
                 version_source: "--version",
                 update_available: built.as_deref().map(|_| relation.update_available()),
                 built_version: built,
                 relation: relation.label(),
-                updatable: packages.is_some(),
+                updatable,
+                note,
                 install_path: installed_path.map(|path| path.to_string_lossy().to_string()),
                 package: packages.map(|names| names.to_vec()),
             }
@@ -346,14 +422,44 @@ fn fail(status: StatusCode, code: &str, message: impl Into<String>) -> (StatusCo
     )
 }
 
-/// A one-sentence refusal for a driver with no npm package. Named separately so the sentence is
-/// asserted once, in the test, rather than paraphrased in three places.
-pub fn not_updatable(driver: &Driver) -> String {
+/// The image tag the deployment says it was started from, when it says one.
+///
+/// Docker cannot tell a container its own tag, so this is a variable the run command or compose
+/// file sets (`-e DUNEBOT_IMAGE_TAG=dunebot:full-0.11.3`). Absent is not an error: the note then
+/// says "this image" without naming a tag rather than inventing one.
+pub fn image_tag() -> Option<String> {
+    std::env::var("DUNEBOT_IMAGE_TAG")
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
+/// One sentence for a driver with no npm package, naming the tag when the host knows it.
+///
+/// `opencode` and `omp` are release binaries baked into the image, not npm installs, so the old
+/// sentence — "not installed from npm on this host" — described a package that never existed and
+/// left the owner guessing what would move them. The sentence says where the driver actually comes
+/// from and what a harness update can and cannot do. An npm driver keeps the npm words, though a
+/// row for one is never drawn with this note: it has a button instead.
+pub fn not_updatable_with_tag(driver: &Driver, tag: Option<&str>) -> String {
+    if packages(driver.id).is_some() {
+        return format!(
+            "{} is not installed from npm on this host, so an update has no package to install; a \
+             newer image is how it moves forward",
+            driver.display_name
+        );
+    }
+    let image = tag.map(|tag| format!(" (`{tag}`)")).unwrap_or_default();
     format!(
-        "{} is not installed from npm on this host, so an update has no package to install; a newer \
-         image is how it moves forward",
+        "{} comes with this image{image} rather than from npm; a harness update only installs npm \
+         packages, so a newer image is how it moves forward",
         driver.display_name
     )
+}
+
+/// [`not_updatable_with_tag`] with the tag this host can see.
+pub fn not_updatable(driver: &Driver) -> String {
+    not_updatable_with_tag(driver, image_tag().as_deref())
 }
 
 /// One sentence for a host with no package manager.
@@ -705,10 +811,30 @@ mod tests {
     }
 
     #[test]
+    fn a_version_line_is_compared_by_its_number_not_by_the_tools_name() {
+        // Each of these is what the CLI really printed on the owner's host.
+        assert_eq!(version_number("opencode v2.4.3").as_deref(), Some("2.4.3"));
+        assert_eq!(version_number("omp/19.4.0").as_deref(), Some("19.4.0"));
+        assert_eq!(version_number("codex-cli 0.172.0").as_deref(), Some("0.172.0"));
+        assert_eq!(version_number("0.2.2-rc.5").as_deref(), Some("0.2.2-rc.5"));
+        assert_eq!(version_number("nightly"), None);
+        // The raw line stays intact for display; only the comparison takes the number.
+        assert_eq!(version_number("opencode v2.4.3"), Some("2.4.3".to_string()));
+    }
+
+    #[test]
     fn a_version_exactly_behind_the_image_pin_is_the_only_update_available() {
         assert_eq!(relation(Some("2.4.3"), Some("2.4.3")), Relation::InStep);
         assert_eq!(relation(Some("2.4.2"), Some("2.4.3")), Relation::BehindImage);
         assert_eq!(relation(Some("2.5.0"), Some("2.4.3")), Relation::AheadOfImage);
+        // The lines the host actually prints, against the image's plain pins: in step, not
+        // "differs". This is the case that drew an Update marker for omp on a host that was current.
+        assert_eq!(relation(Some("omp/19.4.0"), Some("19.4.0")), Relation::InStep);
+        assert_eq!(relation(Some("opencode v2.4.3"), Some("2.4.3")), Relation::InStep);
+        assert_eq!(relation(Some("codex-cli 0.172.0"), Some("0.172.0")), Relation::InStep);
+        // A genuinely newer pin still reports an update.
+        assert_eq!(relation(Some("omp/19.4.0"), Some("19.5.0")), Relation::BehindImage);
+        assert_eq!(relation(Some("opencode v2.4.3"), Some("2.4.4")), Relation::BehindImage);
         // A pre-release of the pinned core is not "behind".
         assert_eq!(relation(Some("0.2.2-rc.5"), Some("0.2.2")), Relation::InStep);
         assert_eq!(relation(Some("nightly"), Some("1.0.0")), Relation::Differs);
@@ -719,6 +845,27 @@ mod tests {
         assert!(!Relation::InStep.update_available());
         assert!(!Relation::AheadOfImage.update_available());
         assert!(!Relation::Unknown.update_available());
+    }
+
+    #[test]
+    fn an_image_baked_driver_says_so_and_names_the_image_when_it_knows_it() {
+        let opencode = find("opencode").unwrap();
+        let named = not_updatable_with_tag(opencode, Some("dunebot:full-0.11.3"));
+        assert!(named.contains("comes with this image (`dunebot:full-0.11.3`)"), "{named}");
+        assert!(named.contains("only installs npm packages"), "{named}");
+        assert!(!named.contains("not installed from npm"), "{named}");
+        assert_eq!(named.lines().count(), 1, "one sentence: {named}");
+
+        let unnamed = not_updatable_with_tag(opencode, None);
+        assert!(unnamed.contains("comes with this image rather than from npm"), "{unnamed}");
+        assert!(!unnamed.contains("(`"), "no invented tag: {unnamed}");
+
+        // An npm driver keeps the npm words — though a board row for one draws a button instead.
+        let codex = find("codex").unwrap();
+        assert!(
+            not_updatable_with_tag(codex, None).contains("not installed from npm on this host"),
+            "the npm driver's words changed"
+        );
     }
 
     #[test]

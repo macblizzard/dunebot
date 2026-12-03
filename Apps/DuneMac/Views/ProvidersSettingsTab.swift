@@ -252,13 +252,12 @@ struct ProvidersSettingsTab: View {
         }
     }
 
-    /// `version · transport` when the host sent them, else the credential path an operator asks for
-    /// next. Not a secret either way.
+    /// `transport` when the host sent it, else the credential path an operator asks for next. The
+    /// version is **not** repeated here: `HarnessVersionCell` below is its one line, and printing
+    /// `vopencode v2.4.3 · acp` above `v2.4.3 · image 2.4.3` was the same fact twice, the first
+    /// time glued to a raw line that already carried the tool's name.
     private func detailLine(_ driver: ProviderDriver) -> String? {
-        var parts: [String] = []
-        if let version = driver.version { parts.append("v\(version)") }
-        if let transport = driver.transport { parts.append(transport) }
-        if !parts.isEmpty { return parts.joined(separator: " · ") }
+        if let transport = driver.transport { return transport }
         return driver.path.isEmpty ? nil : driver.path
     }
 
@@ -910,9 +909,10 @@ private struct HarnessVersionCell: View {
 
                 statusLine(harness)
 
-                // A driver the image bakes has no npm package to install, and the row says so
-                // rather than leaving a missing button unexplained.
-                if let sentence = harness.notUpdatableSentence {
+                // A driver the image bakes has no npm package to install, and — only when it is
+                // actually behind — the row says where it comes from rather than leaving a missing
+                // button unexplained. In step, there is nothing to explain.
+                if harness.hasUpdate, let sentence = harness.notUpdatableSentence {
                     Text(sentence)
                         .font(TypeScale.font(TypeScale.caption))
                         .foregroundStyle(Tokens.textDim)
@@ -932,10 +932,11 @@ private struct HarnessVersionCell: View {
         model.harnessBoard.first { $0.id == driver }
     }
 
-    /// `v0.4.1 · image 0.4.2` — the installed version first, the image's pin beside it only when
-    /// the image published one.
+    /// `v2.4.3 · image 2.4.3` — the host's normalised number first, the image's pin beside it only
+    /// when the image published one. The number already carries its single `v`; the raw
+    /// `--version` line never gets one bolted on.
     private func versionLine(_ harness: HostHarness) -> String {
-        var parts: [String] = [harness.version.map { "v\($0)" } ?? harness.installedVersion]
+        var parts: [String] = [harness.installedVersion]
         if let built = harness.builtVersion { parts.append("image \(built)") }
         return parts.joined(separator: " · ")
     }

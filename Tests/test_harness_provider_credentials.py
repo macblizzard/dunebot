@@ -368,18 +368,24 @@ class TheWebAppDrawsTheVersionBoard(unittest.TestCase):
         self.assertIn("update::read_job(&driver, &job)", HARNESS_UPDATE)
 
     def test_the_page_draws_the_version_pin_and_marker_and_gates_the_button(self) -> None:
-        versions = block(HARNESS_UPDATE, "pub(super) fn versions(", "fn not_updatable_sentence")
+        versions = block(HARNESS_UPDATE, "pub(super) fn versions(", "\n}\n")
         self.assertTrue(versions)
-        # The installed number and the image's pin share one line.
+        # The installed number and the image's pin share one line, and the number is the normalised
+        # one — a `v` is never prefixed to a raw line that already carries the tool's name.
         self.assertIn("image ", versions)
         self.assertIn("harness-installed", versions)
+        self.assertIn("row.version_number", versions)
+        self.assertNotIn('"v" (version)', versions)
         self.assertIn('"Update available"', versions)
         self.assertIn('"Up to date"', versions)
         self.assertIn('"No image version to compare against"', versions)
-        # Drawn only where the host says the driver can be updated; otherwise the host's sentence.
+        # Drawn only where an update really is available: a button for an npm driver, the host's
+        # sentence for an image-baked one, and nothing at all for a row in step.
+        self.assertIn("row.update_available == Some(true)", versions)
         self.assertIn("row.updatable", versions)
         self.assertIn("data-harness-update", versions)
-        self.assertIn("not_updatable_sentence(driver)", versions)
+        self.assertIn("row.note", versions)
+        self.assertNotIn("not_updatable_sentence", versions)
         # A row the board did not describe draws one sentence and no number.
         self.assertIn("did not report a version for this harness", versions)
 

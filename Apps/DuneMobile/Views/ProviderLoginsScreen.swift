@@ -86,11 +86,6 @@ struct ProviderLoginsScreen: View {
             HStack(spacing: 6) {
                 Text(driver.displayName)
                     .font(TypeScale.font(TypeScale.md, weight: .medium))
-                if let version = driver.version {
-                    Text("v\(version)")
-                        .font(.system(.caption2, design: .monospaced))
-                        .foregroundStyle(Tokens.textDim)
-                }
                 Spacer(minLength: 4)
                 statusWord(driver)
             }
@@ -287,7 +282,7 @@ struct ProviderLoginsScreen: View {
                     Spacer(minLength: 0)
                 }
 
-                if let sentence = harness.notUpdatableSentence {
+                if harness.hasUpdate, let sentence = harness.notUpdatableSentence {
                     Text(sentence)
                         .font(TypeScale.font(TypeScale.caption))
                         .foregroundStyle(Tokens.textDim)
@@ -308,9 +303,10 @@ struct ProviderLoginsScreen: View {
         model.harnessUpdate(for: driver.driver).isRunning
     }
 
-    /// `v0.4.1 · image 0.4.2`, with the image's pin only when it published one.
+    /// `v2.4.3 · image 2.4.3`, with the image's pin only when it published one. One `v`, on the
+    /// host's normalised number — never on a raw line that already carries the tool's name.
     private func versionLine(_ harness: HostHarness) -> String {
-        var parts: [String] = [harness.version.map { "v\($0)" } ?? harness.installedVersion]
+        var parts: [String] = [harness.installedVersion]
         if let built = harness.builtVersion { parts.append("image \(built)") }
         return parts.joined(separator: " · ")
     }

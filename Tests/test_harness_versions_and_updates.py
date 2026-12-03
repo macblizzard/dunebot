@@ -26,6 +26,8 @@ ROOT = Path(__file__).resolve().parents[1]
 DUNED = ROOT / "duned" / "src"
 DRIVERS = (DUNED / "harness" / "drivers.rs").read_text(encoding="utf-8")
 UPDATE = (DUNED / "harness" / "update.rs").read_text(encoding="utf-8")
+WEB_UPDATE = (DUNED / "web" / "harness_update.rs").read_text(encoding="utf-8")
+WEB_ASSETS = (DUNED / "web" / "assets.rs").read_text(encoding="utf-8")
 MAIN = (DUNED / "main.rs").read_text(encoding="utf-8")
 DOCKERFILE = (ROOT / "deploy" / "docker" / "Dockerfile.full").read_text(encoding="utf-8")
 
@@ -131,6 +133,77 @@ class TheRoutesAreWired(unittest.TestCase):
         self.assertIn("warm::Pool::shared().close_driver(driver_id).await", UPDATE)
         warm = (DUNED / "harness" / "warm.rs").read_text(encoding="utf-8")
         self.assertIn("pub async fn close_driver(&self, driver: &str) -> usize", warm)
+
+
+class TheBoardComparesTheNumberNotTheToolName(unittest.TestCase):
+    """A host in step must not be told it is behind.
+
+    Each CLI prints its own name beside the number (`opencode v2.4.3`, `omp/19.4.0`,
+    `codex-cli 0.172.0`). Comparing the raw line against the image's plain pin called two of them
+    "different" and drew an Update marker for an update that did not exist. These guards pin the
+    one normaliser both sides go through, the unit cases that prove it, and the words a row uses
+    when the image is the only way forward.
+    """
+
+    def test_the_normaliser_takes_the_first_version_shaped_run(self) -> None:
+        self.assertIn("pub fn version_number(text: &str) -> Option<String>", UPDATE)
+        for case in (
+            'version_number("opencode v2.4.3").as_deref(), Some("2.4.3")',
+            'version_number("omp/19.4.0").as_deref(), Some("19.4.0")',
+            'version_number("codex-cli 0.172.0").as_deref(), Some("0.172.0")',
+            'version_number("0.2.2-rc.5").as_deref(), Some("0.2.2-rc.5")',
+        ):
+            self.assertIn(case, UPDATE)
+
+    def test_both_sides_are_normalised_before_comparing(self) -> None:
+        body = UPDATE.split("pub fn relation(", 1)[1].split("/// One row of", 1)[0]
+        self.assertIn("version_number(installed)", body)
+        self.assertIn("version_number(built)", body)
+        # The three lines the owner's host really printed, against the image's pins.
+        for case in (
+            'relation(Some("omp/19.4.0"), Some("19.4.0")), Relation::InStep',
+            'relation(Some("opencode v2.4.3"), Some("2.4.3")), Relation::InStep',
+            'relation(Some("codex-cli 0.172.0"), Some("0.172.0")), Relation::InStep',
+            # A genuinely newer pin still reports an update.
+            'relation(Some("omp/19.4.0"), Some("19.5.0")), Relation::BehindImage',
+            'relation(Some("opencode v2.4.3"), Some("2.4.4")), Relation::BehindImage',
+        ):
+            self.assertIn(case, UPDATE)
+
+    def test_an_image_baked_driver_names_the_image_and_never_claims_npm(self) -> None:
+        self.assertIn("pub fn image_tag() -> Option<String>", UPDATE)
+        self.assertIn("pub fn not_updatable_with_tag(driver: &Driver, tag: Option<&str>) -> String", UPDATE)
+        self.assertIn("comes with this image{image} rather than from npm", UPDATE)
+        self.assertIn("only installs npm", UPDATE)
+        self.assertIn("packages, so a newer image is how it moves forward", UPDATE)
+        # The image tag is only claimed when the host was told it.
+        self.assertIn("pub fn image_tag()", UPDATE)
+        self.assertIn('std::env::var("DUNEBOT_IMAGE_TAG")', UPDATE)
+        self.assertIn("not_updatable_with_tag(driver, image_tag().as_deref())", UPDATE)
+        # The unit cases: named when known, unnamed otherwise, and an npm driver keeps its words.
+        self.assertIn('not_updatable_with_tag(opencode, Some("dunebot:full-0.11.3"))', UPDATE)
+        self.assertIn('not_updatable_with_tag(opencode, None)', UPDATE)
+        # The board carries the sentence, so the page and both apps print one copy of it.
+        self.assertIn("pub note: Option<String>", UPDATE)
+        self.assertIn("if !updatable && relation.update_available()", UPDATE)
+
+    def test_the_page_prints_the_number_once_and_never_prefixes_the_raw_line(self) -> None:
+        # The installed line is built from `version_number`; the raw `--version` line never takes a
+        # `v`. The old shape was `"v" (version)`, which printed `vopencode v2.4.3`.
+        self.assertIn("row.version_number", WEB_UPDATE)
+        self.assertNotIn('"v" (version)', WEB_UPDATE)
+        # The script's post-install refresh follows the same rule.
+        self.assertIn("rows[i].version_number", WEB_ASSETS)
+        self.assertNotIn('rows[i].version ? "v" + rows[i].version', WEB_ASSETS)
+
+    def test_a_row_in_step_draws_no_marker_no_note_and_no_button(self) -> None:
+        block = WEB_UPDATE.split("pub(super) fn versions", 1)[1]
+        # Both the note and the button live under the one "behind" guard, so a row that agrees
+        # cannot carry either.
+        self.assertIn("@if row.update_available == Some(true) {", block)
+        self.assertIn("@if row.updatable {", block)
+        self.assertIn("@else if let Some(note) = &row.note", block)
+        self.assertNotIn("@if row.updatable {", block.split("@if row.update_available == Some(true) {", 1)[0])
 
 
 if __name__ == "__main__":

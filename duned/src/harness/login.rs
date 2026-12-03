@@ -396,15 +396,11 @@ pub fn install_state(driver: &Driver, path_env: Option<&OsStr>) -> (bool, Option
     (true, version)
 }
 
-/// A JSON line-safe version string: `codex-cli 0.172.0` → `0.172.0`, and anything else verbatim.
+/// A JSON line-safe version string, normalised the one way the whole host normalises one:
+/// `codex-cli 0.172.0` → `0.172.0`, `omp/19.4.0` → `19.4.0`, `opencode v2.4.3` → `2.4.3`. A line
+/// with no number in it is shown as the CLI printed it, because there is nothing to take.
 pub fn version_of_line(line: &str) -> String {
-    let trimmed = line.trim();
-    let last = trimmed.split_whitespace().last().unwrap_or(trimmed);
-    if last.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false) {
-        last.to_string()
-    } else {
-        trimmed.to_string()
-    }
+    super::update::version_number(line).unwrap_or_else(|| line.trim().to_string())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1655,9 +1651,12 @@ mod tests {
     #[test]
     fn the_version_line_is_the_version_not_the_program() {
         assert_eq!(version_of_line("codex-cli 0.172.0"), "0.172.0");
-        // A line with no separate version word is shown as the CLI printed it.
-        assert_eq!(version_of_line("omp/19.4.0"), "omp/19.4.0");
+        // The three shapes the CLIs really print, all reduced to the number.
+        assert_eq!(version_of_line("omp/19.4.0"), "19.4.0");
+        assert_eq!(version_of_line("opencode v2.4.3"), "2.4.3");
         assert_eq!(version_of_line("2.4.3"), "2.4.3");
+        // A line with no number is still shown as the CLI printed it.
+        assert_eq!(version_of_line("nightly"), "nightly");
     }
 
     #[test]

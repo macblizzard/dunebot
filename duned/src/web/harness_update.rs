@@ -116,13 +116,23 @@ pub(super) async fn job(
 /// `None` is a host that did not list the driver: one sentence, and no number it cannot stand
 /// behind. A null `update_available` is drawn as *unknown*, never as *up to date* — the host says
 /// there is no image pin to compare against, and this line says exactly that.
+///
+/// The installed number is printed **once**, from `version_number`. `version` is the raw
+/// `--version` line and can carry the tool's name (`opencode v2.4.3`, `omp/19.4.0`), so it is the
+/// normalised number that gets a `v` — never the raw line, which used to read `vopencode v2.4.3`.
 pub(super) fn versions(row: Option<&update::Row>, driver: &str, csrf: &str) -> Markup {
     html! {
         div class="harness-version" data-harness-version=(driver) {
             @if let Some(row) = row {
                 p class="harness-numbers" {
                     span class="harness-installed" data-harness-installed=(driver) {
-                        @if let Some(version) = &row.version { "v" (version) } @else { "no version" }
+                        @if let Some(number) = &row.version_number {
+                            "v" (number)
+                        } @else if let Some(raw) = &row.version {
+                            (raw)
+                        } @else {
+                            "no version"
+                        }
                     }
                     " · "
                     @if let Some(built) = &row.built_version {
@@ -143,17 +153,19 @@ pub(super) fn versions(row: Option<&update::Row>, driver: &str, csrf: &str) -> M
                         "No image version to compare against"
                     }
                 }
-                @if row.updatable {
-                    div class="harness-actions" {
-                        button type="button" class="button small" data-harness-update
-                               data-driver=(row.id) data-csrf=(csrf) { "Update" }
-                        p class="harness-progress meta" data-harness-progress=(driver) hidden {}
-                    }
-                } @else {
-                    // The same sentence the host would refuse a press with, so a missing button and a
-                    // refused press cannot say different things.
-                    p class="harness-note meta" data-harness-note=(driver) {
-                        (not_updatable_sentence(driver))
+                // A control is drawn only where there is something to press: a driver in step has
+                // no marker, no note and no button. An update that is available is either an npm
+                // install (button) or image-baked (the host's sentence and no button) — never a
+                // button the host would refuse.
+                @if row.update_available == Some(true) {
+                    @if row.updatable {
+                        div class="harness-actions" {
+                            button type="button" class="button small" data-harness-update
+                                   data-driver=(row.id) data-csrf=(csrf) { "Update" }
+                            p class="harness-progress meta" data-harness-progress=(driver) hidden {}
+                        }
+                    } @else if let Some(note) = &row.note {
+                        p class="harness-note meta" data-harness-note=(driver) { (note) }
                     }
                 }
             } @else {
@@ -163,12 +175,4 @@ pub(super) fn versions(row: Option<&update::Row>, driver: &str, csrf: &str) -> M
             }
         }
     }
-}
-
-/// The host's own reason a driver cannot be updated. It lives in `update::not_updatable`; this only
-/// looks the driver up so the sentence is not retyped in the browser layer.
-fn not_updatable_sentence(driver: &str) -> String {
-    crate::harness::drivers::find(driver)
-        .map(update::not_updatable)
-        .unwrap_or_else(|| format!("{driver} is not installed from npm on this host."))
 }

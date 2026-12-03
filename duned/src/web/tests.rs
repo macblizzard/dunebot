@@ -2241,18 +2241,26 @@ mod providers_page {
             },
             installed: version.is_some(),
             version: version.map(str::to_string),
+            version_number: version.and_then(crate::harness::update::version_number),
             version_source: "--version",
             built_version: built.map(str::to_string),
             relation: "unknown",
             update_available: update,
             updatable,
+            note: if update == Some(true) && !updatable {
+                crate::harness::drivers::find(id).map(|driver| {
+                    crate::harness::update::not_updatable_with_tag(driver, Some("dunebot:full-test"))
+                })
+            } else {
+                None
+            },
             install_path: None,
             package: None,
         }
     }
 
     /// The version block draws the installed number, the image's pin and the host's marker — and the
-    /// Update verb only where the host says the driver can be updated.
+    /// Update verb only where the host says the driver can be updated *and* is actually behind.
     #[test]
     fn the_version_block_marks_an_available_update_and_gates_the_button_on_the_host() {
         let row = board_row("codex", Some("0.171.0"), Some("0.172.0"), Some(true), true);
@@ -2264,6 +2272,44 @@ mod providers_page {
         assert!(block.contains("data-harness-update"), "an updatable row draws the verb: {block}");
         assert!(block.contains("data-driver=\"codex\""), "{block}");
         assert!(block.contains("data-csrf=\"csrf-token\""), "{block}");
+        // An npm driver's row never carries the npm-missing sentence: it has a button instead.
+        assert!(!block.contains("not installed from npm"), "{block}");
+        assert!(!block.contains("comes with this image"), "{block}");
+    }
+
+    /// The owner's page printed `vopencode v2.4.3` because the raw `--version` line was prefixed
+    /// with another `v`. The normalised number is printed once, and the raw line is never prefixed.
+    #[test]
+    fn the_version_is_printed_once_and_only_the_number_gets_a_v() {
+        let row = board_row("opencode", Some("opencode v2.4.3"), Some("2.4.3"), Some(false), false);
+        let block = super::super::harness_update::versions(Some(&row), "opencode", "csrf").into_string();
+        assert!(block.contains("v2.4.3"), "{block}");
+        assert_eq!(block.matches("2.4.3").count(), 2, "installed once and the image pin once: {block}");
+        assert!(!block.contains("vopencode"), "{block}");
+        assert!(!block.contains("vomp/"), "{block}");
+    }
+
+    /// A host in step draws no marker, no sentence and no button: there is nothing to press, and a
+    /// button that exists only to install the same version is the dead click the owner reported.
+    #[test]
+    fn a_row_in_step_draws_no_update_marker_and_no_button() {
+        let row = board_row("omp", Some("omp/19.4.0"), Some("19.4.0"), Some(false), false);
+        let block = super::super::harness_update::versions(Some(&row), "omp", "csrf").into_string();
+        assert!(block.contains("Up to date"), "{block}");
+        assert!(block.contains("v19.4.0"), "{block}");
+        assert!(!block.contains("Update available"), "{block}");
+        assert!(!block.contains("data-harness-update"), "no button in step: {block}");
+        assert!(!block.contains("data-harness-note"), "no reason where there is no marker: {block}");
+    }
+
+    /// A driver in step that npm could install also draws no button: `updatable` alone is not a
+    /// reason to offer a press.
+    #[test]
+    fn an_updatable_row_in_step_draws_no_button() {
+        let row = board_row("codex", Some("0.172.0"), Some("0.172.0"), Some(false), true);
+        let block = super::super::harness_update::versions(Some(&row), "codex", "csrf").into_string();
+        assert!(block.contains("Up to date"), "{block}");
+        assert!(!block.contains("data-harness-update"), "{block}");
     }
 
     /// A null answer is *unknown*: the host published no pin, and the page says so rather than
@@ -2275,15 +2321,19 @@ mod providers_page {
         assert!(block.contains("No image version to compare against"), "{block}");
         assert!(!block.contains("Up to date"), "{block}");
         assert!(block.contains("no image version"), "{block}");
+        assert!(!block.contains("data-harness-update"), "nothing to compare, nothing to press: {block}");
     }
 
-    /// A driver the image bakes has no npm package: no button, and the host's own sentence says why.
+    /// A driver the image bakes has no npm package: no button, and the host's own sentence says
+    /// where it comes from (naming the image when the host knows the tag) and what an update does.
     #[test]
     fn a_driver_that_cannot_be_updated_says_so_in_the_hosts_words() {
         let row = board_row("opencode", Some("2.4.3"), Some("2.4.4"), Some(true), false);
         let block = super::super::harness_update::versions(Some(&row), "opencode", "csrf").into_string();
-        assert!(block.contains("not installed from npm on this host"), "{block}");
+        assert!(block.contains("comes with this image (`dunebot:full-test`)"), "{block}");
+        assert!(block.contains("a harness update only installs npm packages"), "{block}");
         assert!(block.contains("a newer image is how it moves forward"), "{block}");
+        assert!(!block.contains("not installed from npm"), "{block}");
         assert!(!block.contains("data-harness-update"), "no verb the host would refuse: {block}");
     }
 
@@ -2298,12 +2348,13 @@ mod providers_page {
             assert!(body.contains(&format!("data-harness-version=\"{driver}\"")), "{driver}: {body}");
         }
         // No pin is published in this test process, so every row says there is nothing to compare —
-        // never "up to date".
+        // never "up to date", and nothing to press.
         assert!(body.contains("No image version to compare against"), "{body}");
         assert!(!body.contains("Up to date"), "{body}");
-        // opencode has no npm package, so its row has no Update verb and carries the host's reason.
-        assert!(!body.contains("data-driver=\"opencode\""), "{body}");
-        assert!(body.contains("data-driver=\"codex\""), "{body}");
+        assert!(!body.contains("data-harness-update"), "nothing to compare, nothing to press: {body}");
+        // No row is behind, so no row carries an origin sentence either — npm or image.
+        assert!(!body.contains("not installed from npm"), "{body}");
+        assert!(!body.contains("comes with this image"), "{body}");
         // Nothing that looks like a stored key appears in the page.
         assert!(!body.contains("sk-ant-"), "{body}");
         std::fs::remove_dir_all(&dir).ok();

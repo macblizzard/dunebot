@@ -141,12 +141,30 @@ class ThePanesDrawTheVersionAndOneVerb(unittest.TestCase):
             self.assertIn("model.startHarnessUpdate(driver", source, name)
 
     def test_a_driver_that_cannot_be_updated_says_why_in_one_sentence(self) -> None:
-        # The sentence is the host's own copy (`update::not_updatable`), written once in DuneKit so
-        # the reason a button is missing and the reason a press would be refused cannot drift.
-        self.assertIn("public var notUpdatableSentence: String?", VALUES)
-        self.assertIn("not installed from npm on this host", VALUES)
+        # The sentence is the host's own copy (`update::not_updatable`), carried to the panes as
+        # `note` so the reason a button is missing and the reason a press would be refused cannot
+        # drift — and so the image tag only the host knows appears in it.
+        self.assertIn("public var notUpdatableSentence: String? {", VALUES)
+        self.assertIn("comes with this image rather than from npm", VALUES)
+        self.assertIn("installs npm packages, so a newer image is how it moves forward", VALUES)
+        self.assertNotIn("not installed from npm on this host", VALUES)
+        self.assertIn("public let note: String?", VALUES)
+        self.assertIn('row["note"] as? String', VALUES)
         for name, source in (("ProvidersSettingsTab", MAC_PANE), ("ProviderLoginsScreen", PHONE_PANE)):
-            self.assertIn("harness.notUpdatableSentence", source, name)
+            self.assertIn("harness.hasUpdate, let sentence = harness.notUpdatableSentence", source, name)
+
+    def test_the_version_is_printed_once_from_the_normalised_number(self) -> None:
+        # `v{versionNumber}`, decoded from the host, is the one version line. The raw `--version`
+        # line is never prefixed with `v`, and the Mac row's detail line no longer repeats it.
+        self.assertIn("public let versionNumber: String?", VALUES)
+        self.assertIn('row["version_number"] as? String', VALUES)
+        self.assertIn(r'if let versionNumber { return "v\(versionNumber)" }', VALUES)
+        for name, source in (("ProvidersSettingsTab", MAC_PANE), ("ProviderLoginsScreen", PHONE_PANE)):
+            self.assertIn("harness.installedVersion", source, name)
+            self.assertNotIn('harness.version.map { "v\\($0)" }', source, name)
+        detail = block(MAC_PANE, "private func detailLine(", "\n    }")
+        self.assertNotIn("driver.version", detail, "the row printed the version twice")
+        self.assertIn("driver.transport", detail)
 
     def test_a_null_update_answer_is_unknown_and_never_up_to_date(self) -> None:
         self.assertIn("public var isUpToDate: Bool { updateAvailable == false }", VALUES)
