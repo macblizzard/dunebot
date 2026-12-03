@@ -36,6 +36,8 @@ CLI = (DUNED / "cli.rs").read_text(encoding="utf-8")
 BINDING = (DUNED / "harness" / "binding.rs").read_text(encoding="utf-8")
 DRIVERS = (DUNED / "harness" / "drivers.rs").read_text(encoding="utf-8")
 WEB = (DUNED / "web" / "mod.rs").read_text(encoding="utf-8")
+HARNESS_UPDATE = (DUNED / "web" / "harness_update.rs").read_text(encoding="utf-8")
+ASSETS = (DUNED / "web" / "assets.rs").read_text(encoding="utf-8")
 
 CLIENT = (ROOT / "Sources" / "DuneKit" / "BotEventsClient.swift").read_text(encoding="utf-8")
 MODELS = (ROOT / "Sources" / "DuneKit" / "ProviderCredentials.swift").read_text(encoding="utf-8")
@@ -348,6 +350,64 @@ class TheDocsSayWhereItLives(unittest.TestCase):
         self.assertIn("duned auth set", section)
         # What a host owner can and cannot recover: the file is theirs, and a mask is not enough.
         self.assertIn("What a host owner", section)
+
+
+class TheWebAppDrawsTheVersionBoard(unittest.TestCase):
+    """The same board the apps read, on the harness-login page, with one update verb per row."""
+
+    def test_the_three_browser_routes_exist_and_are_the_hosts_work(self) -> None:
+        routes = flat(WEB)
+        self.assertIn('.route("/app/harness", get(harness_update::board))', routes)
+        self.assertIn('"/app/harness/{driver}/update"', routes)
+        self.assertIn("post(harness_update::start)", routes)
+        self.assertIn('"/app/harness/{driver}/update/{job}"', routes)
+        self.assertIn("get(harness_update::job)", routes)
+        # The board's rows and the install are the host's own functions, not a second copy.
+        self.assertIn("crate::harness::update::rows(", WEB)
+        self.assertIn("update::start(&driver)", HARNESS_UPDATE)
+        self.assertIn("update::read_job(&driver, &job)", HARNESS_UPDATE)
+
+    def test_the_page_draws_the_version_pin_and_marker_and_gates_the_button(self) -> None:
+        versions = block(HARNESS_UPDATE, "pub(super) fn versions(", "fn not_updatable_sentence")
+        self.assertTrue(versions)
+        # The installed number and the image's pin share one line.
+        self.assertIn("image ", versions)
+        self.assertIn("harness-installed", versions)
+        self.assertIn('"Update available"', versions)
+        self.assertIn('"Up to date"', versions)
+        self.assertIn('"No image version to compare against"', versions)
+        # Drawn only where the host says the driver can be updated; otherwise the host's sentence.
+        self.assertIn("row.updatable", versions)
+        self.assertIn("data-harness-update", versions)
+        self.assertIn("not_updatable_sentence(driver)", versions)
+        # A row the board did not describe draws one sentence and no number.
+        self.assertIn("did not report a version for this harness", versions)
+
+    def test_the_script_names_all_three_routes_and_polls_every_two_seconds(self) -> None:
+        script = block(ASSETS, "The harness version board on the harness-login page.", '\\n"#;')
+        self.assertTrue(script)
+        self.assertIn('return "/app/harness"', script)
+        self.assertIn('"/update"', script)
+        self.assertIn("return updateURL(driver) + \"/\" + encodeURIComponent(job)", script)
+        self.assertIn("POLL_MS = 2000", script)
+        # Stops on done, on failure, on its deadline and on leaving the page.
+        self.assertIn('next.state === "done"', script)
+        self.assertIn('next.state === "failed"', script)
+        self.assertIn("DEADLINE_MS", script)
+        self.assertIn('addEventListener("beforeunload", stopPolls)', script)
+        # A refusal is the host's sentence in `detail`, printed as it was written.
+        self.assertIn("body.detail", script)
+        self.assertIn("error.message", script)
+
+    def test_the_update_route_takes_no_credential(self) -> None:
+        start = block(HARNESS_UPDATE, "pub(super) async fn start(", "pub(super) async fn job(")
+        self.assertTrue(start)
+        self.assertIn("csrf_ok(&session, &form)", start)
+        self.assertIn("update::start(&driver)", start)
+        for banned in ("credential", "auth.json", "api_key", "DEEPSEEK_API_KEY", "sk-"):
+            self.assertNotIn(banned, start, banned)
+        # The JSON route refuses a stale form with a sentence, never a bare code.
+        self.assertIn("did not carry the page's session token", start)
 
 
 if __name__ == "__main__":

@@ -505,15 +505,17 @@ pub fn install(
     Ok(version)
 }
 
-/// `POST /v1/harness/{driver}/update` — start an install and answer its job.
-pub async fn start_route(
-    State(st): State<Arc<AppState>>,
-    headers: HeaderMap,
-    AxumPath(driver_id): AxumPath<String>,
-) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
-    require_device(&st, &headers)?;
+/// Start an install for one driver and answer the job it created.
+///
+/// The gate is the caller's: `start_route` has already run `require_device`, and the web app's
+/// `/app/harness/.../update` has already run its own session and CSRF checks. Keeping the work here
+/// means the browser and the apps start an install through the same checks, the same one-install-per-
+/// driver lock and the same sentences — a second copy in `web/` would be a second chance to drift.
+/// No credential is read: a driver id and the process `PATH` are the whole input.
+pub fn start(driver_id: &str) -> Result<Job, (StatusCode, &'static str, String)> {
+    let refusal = |status: StatusCode, code: &'static str, message: String| (status, code, message);
     let driver = drivers::find(driver_id.trim()).ok_or_else(|| {
-        fail(
+        refusal(
             StatusCode::UNPROCESSABLE_ENTITY,
             "unknown_driver",
             format!(
@@ -523,17 +525,19 @@ pub async fn start_route(
         )
     })?;
     if packages(driver.id).is_none() {
-        return Err(fail(
+        return Err(refusal(
             StatusCode::UNPROCESSABLE_ENTITY,
             "not_updatable",
             not_updatable(driver),
         ));
     }
     let prefix = install_prefix();
-    check_prefix(&prefix).map_err(|message| fail(StatusCode::CONFLICT, "bad_install_prefix", message))?;
+    check_prefix(&prefix).map_err(|message| {
+        refusal(StatusCode::CONFLICT, "bad_install_prefix", message)
+    })?;
     let path_env = std::env::var_os("PATH");
     if !package_manager_installed(path_env.as_deref()) {
-        return Err(fail(
+        return Err(refusal(
             StatusCode::CONFLICT,
             "no_package_manager",
             no_package_manager(&prefix),
@@ -548,7 +552,7 @@ pub async fn start_route(
             .values()
             .find(|job| job.driver == driver.id && job.state == RUNNING)
         {
-            return Err(fail(
+            return Err(refusal(
                 StatusCode::CONFLICT,
                 "update_running",
                 format!(
@@ -578,7 +582,7 @@ pub async fn start_route(
         install_prefix: prefix.to_string_lossy().to_string(),
     };
     if let Ok(mut entries) = jobs().lock() {
-        entries.insert(id.clone(), job);
+        entries.insert(id.clone(), job.clone());
     }
 
     // The install runs on a blocking thread and the two follow-up actions are awaited on the runtime:
@@ -616,7 +620,41 @@ pub async fn start_route(
         }
     });
 
-    Ok((StatusCode::ACCEPTED, Json(json!({ "job": job_of(&id) }))))
+    Ok(job)
+}
+
+/// `POST /v1/harness/{driver}/update` — start an install and answer its job.
+pub async fn start_route(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    AxumPath(driver_id): AxumPath<String>,
+) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
+    require_device(&st, &headers)?;
+    let job = start(&driver_id).map_err(|(status, code, message)| fail(status, code, message))?;
+    Ok((StatusCode::ACCEPTED, Json(json!({ "job": job }))))
+}
+
+/// Read one job for one driver. Shared with the browser, whose gate is its own session; the driver
+/// and job must agree, so a job id from another driver is not found rather than borrowed.
+pub fn read_job(driver_id: &str, job_id: &str) -> Result<Job, (StatusCode, &'static str, String)> {
+    let driver = drivers::find(driver_id.trim()).ok_or_else(|| {
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "unknown_driver",
+            format!(
+                "that is not a harness this host knows (known: {}).",
+                drivers::ids().join(", ")
+            ),
+        )
+    })?;
+    match job_of(job_id) {
+        Some(job) if job.driver == driver.id => Ok(job),
+        _ => Err((
+            StatusCode::NOT_FOUND,
+            "unknown_job",
+            format!("there is no update job `{job_id}` for {}", driver.display_name),
+        )),
+    }
 }
 
 /// `GET /v1/harness/{driver}/update/{job}` — poll one job.
@@ -626,24 +664,8 @@ pub async fn job_route(
     AxumPath((driver_id, job_id)): AxumPath<(String, String)>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     require_device(&st, &headers)?;
-    let driver = drivers::find(driver_id.trim()).ok_or_else(|| {
-        fail(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "unknown_driver",
-            format!(
-                "that is not a harness this host knows (known: {}).",
-                drivers::ids().join(", ")
-            ),
-        )
-    })?;
-    match job_of(&job_id) {
-        Some(job) if job.driver == driver.id => Ok(Json(json!({ "job": job }))),
-        _ => Err(fail(
-            StatusCode::NOT_FOUND,
-            "unknown_job",
-            format!("there is no update job `{job_id}` for {}", driver.display_name),
-        )),
-    }
+    let job = read_job(&driver_id, &job_id).map_err(|(status, code, message)| fail(status, code, message))?;
+    Ok(Json(json!({ "job": job })))
 }
 
 fn job_of(id: &str) -> Option<Job> {

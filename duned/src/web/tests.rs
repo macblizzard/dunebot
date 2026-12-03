@@ -2222,6 +2222,92 @@ mod providers_page {
         assert!(!path.exists(), "the file is gone");
         std::fs::remove_dir_all(&dir).ok();
     }
+
+    /// One board row, shaped exactly as `GET /v1/harness` serialises it on this host.
+    fn board_row(
+        id: &'static str,
+        version: Option<&str>,
+        built: Option<&str>,
+        update: Option<bool>,
+        updatable: bool,
+    ) -> crate::harness::update::Row {
+        crate::harness::update::Row {
+            id,
+            display_name: match id {
+                "opencode" => "OpenCode",
+                "omp" => "OhMyPi (omp)",
+                "codex" => "Codex",
+                _ => "DeepSeek Harness",
+            },
+            installed: version.is_some(),
+            version: version.map(str::to_string),
+            version_source: "--version",
+            built_version: built.map(str::to_string),
+            relation: "unknown",
+            update_available: update,
+            updatable,
+            install_path: None,
+            package: None,
+        }
+    }
+
+    /// The version block draws the installed number, the image's pin and the host's marker — and the
+    /// Update verb only where the host says the driver can be updated.
+    #[test]
+    fn the_version_block_marks_an_available_update_and_gates_the_button_on_the_host() {
+        let row = board_row("codex", Some("0.171.0"), Some("0.172.0"), Some(true), true);
+        let block = super::super::harness_update::versions(Some(&row), "codex", "csrf-token").into_string();
+        assert!(block.contains("v0.171.0"), "{block}");
+        assert!(block.contains("image"), "the built version sits beside the installed one: {block}");
+        assert!(block.contains("0.172.0"), "the target version is named: {block}");
+        assert!(block.contains("Update available"), "{block}");
+        assert!(block.contains("data-harness-update"), "an updatable row draws the verb: {block}");
+        assert!(block.contains("data-driver=\"codex\""), "{block}");
+        assert!(block.contains("data-csrf=\"csrf-token\""), "{block}");
+    }
+
+    /// A null answer is *unknown*: the host published no pin, and the page says so rather than
+    /// calling a version it never compared "up to date".
+    #[test]
+    fn a_null_update_answer_is_unknown_and_never_up_to_date() {
+        let row = board_row("codex", Some("0.171.0"), None, None, true);
+        let block = super::super::harness_update::versions(Some(&row), "codex", "csrf").into_string();
+        assert!(block.contains("No image version to compare against"), "{block}");
+        assert!(!block.contains("Up to date"), "{block}");
+        assert!(block.contains("no image version"), "{block}");
+    }
+
+    /// A driver the image bakes has no npm package: no button, and the host's own sentence says why.
+    #[test]
+    fn a_driver_that_cannot_be_updated_says_so_in_the_hosts_words() {
+        let row = board_row("opencode", Some("2.4.3"), Some("2.4.4"), Some(true), false);
+        let block = super::super::harness_update::versions(Some(&row), "opencode", "csrf").into_string();
+        assert!(block.contains("not installed from npm on this host"), "{block}");
+        assert!(block.contains("a newer image is how it moves forward"), "{block}");
+        assert!(!block.contains("data-harness-update"), "no verb the host would refuse: {block}");
+    }
+
+    /// The page itself carries the board for every driver and still shows no credential value: the
+    /// update path reads a driver id, a job id and a CSRF token, and nothing else.
+    #[tokio::test]
+    async fn the_harness_login_page_draws_the_board_and_still_shows_no_credential() {
+        let (mut browser, _web, app, dir) = boot("providers-board").await;
+        browser.sign_in(&app).await;
+        let body = browser.get("/app/providers").send().await.expect("page").text().await.expect("body");
+        for driver in ["opencode", "omp", "codex", "dsh"] {
+            assert!(body.contains(&format!("data-harness-version=\"{driver}\"")), "{driver}: {body}");
+        }
+        // No pin is published in this test process, so every row says there is nothing to compare —
+        // never "up to date".
+        assert!(body.contains("No image version to compare against"), "{body}");
+        assert!(!body.contains("Up to date"), "{body}");
+        // opencode has no npm package, so its row has no Update verb and carries the host's reason.
+        assert!(!body.contains("data-driver=\"opencode\""), "{body}");
+        assert!(body.contains("data-driver=\"codex\""), "{body}");
+        // Nothing that looks like a stored key appears in the page.
+        assert!(!body.contains("sk-ant-"), "{body}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

@@ -979,6 +979,20 @@ button.danger:hover { background: var(--db-danger-soft); }
 .card p { margin: 0 0 10px; }
 .card .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 
+/* The harness version block on the harness-login cards: the installed number, the image's pin, the
+   host's own answer, and the one verb that can move it. The marker keeps its colour when the text
+   is read without it — "Update available" is the claim, the tint is the glance. */
+.harness-version { margin: 2px 0 10px; }
+.harness-numbers { margin: 0 0 4px; font-variant-numeric: tabular-nums; }
+.harness-marker { margin: 0 0 8px; font-size: var(--text-md); color: var(--db-text-muted); }
+.harness-marker.available { color: var(--db-warning); }
+.harness-marker.current { color: var(--db-success); }
+.harness-marker.unknown { color: var(--db-text-dim); }
+.harness-actions { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.harness-progress { margin: 0; }
+.harness-progress.bad { color: var(--db-danger); }
+.harness-note { margin: 0 0 8px; }
+
 label.field { display: block; margin: 0 0 10px; }
 label.field span { display: block; font-size: var(--text-md); color: var(--db-text-muted); margin-bottom: 4px; }
 input[type="text"], input[type="password"], input[type="url"] {
