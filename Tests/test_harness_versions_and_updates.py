@@ -214,6 +214,25 @@ class TheBoardComparesTheNumberNotTheToolName(unittest.TestCase):
         self.assertIn("@else if let Some(note) = &row.note", block)
         self.assertNotIn("@if row.updatable {", block.split("@if row.update_available == Some(true) {", 1)[0])
 
+    def test_the_board_names_the_vendors_newest_version_as_a_third_fact(self) -> None:
+        # The whole point: a current image is not the same answer as a current harness. The board
+        # carries the vendor's newest version and says `behind-upstream` when the binary is older
+        # than it, so Settings offers an update the image pin would have hidden.
+        self.assertIn("pub upstream_version: Option<String>", UPDATE)
+        self.assertIn("pub fn board_relation(", UPDATE)
+        self.assertIn("pub async fn fetch_upstream_version(", UPDATE)
+        self.assertIn('Relation::BehindUpstream => "behind-upstream"', UPDATE)
+        # One lookup per driver per TTL, and an npm package answers from dist-tags.latest.
+        self.assertIn("pub const UPSTREAM_TTL", UPDATE)
+        self.assertIn("pub fn upstream_cache()", UPDATE)
+        self.assertIn("dist-tags", UPDATE)
+        # A failed lookup is null downstream, never a made-up version.
+        self.assertIn("pub fn parse_npm_latest", UPDATE)
+        self.assertIn("never invent a version", UPDATE)
+        # The page prints `→ <upstream>` beside the image pin, and the script keeps it fresh.
+        self.assertIn("data-harness-upstream", WEB_UPDATE)
+        self.assertIn("upstream_version", WEB_ASSETS)
+
 
 class EveryDriverUpdatesFromTheTable(unittest.TestCase):
     """All four harnesses move forward from Settings, and no route knows a driver id.
