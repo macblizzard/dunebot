@@ -966,6 +966,11 @@ async fn run_turn(st: &Arc<AppState>, input: &TurnInput, bot: &str, turn_id: &st
                         "title": event.get("title").and_then(Value::as_str).unwrap_or(""),
                         "kind": event.get("kind").and_then(Value::as_str).unwrap_or(""),
                         "decision": event.get("decision").cloned().unwrap_or(Value::Null),
+                        // Who took the decision is app-visible too: `settings` is the host's saved
+                        // Allow-always answering on the owner's behalf, `owner` a card they
+                        // answered, `default` the narrowest allow a headless turn took. Dropping
+                        // this here would leave every decision looking the same to the app.
+                        "decidedBy": event.get("decidedBy").cloned().unwrap_or(Value::Null),
                     }),
                 );
             }

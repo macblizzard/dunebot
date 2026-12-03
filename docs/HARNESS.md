@@ -50,7 +50,7 @@ negotiated capabilities, exit non-zero if that fails. Run it before trusting `ru
 | `session` | after the session exists (loaded or new) | `sessionId`, `bot`, `resumed` (`true` when `session/load` produced it), `contextChars` (only when transcript rows were injected into a fresh session) |
 | `attachments` | when the turn carries attachments, before the prompt is sent | `route` (`image_blocks` or `text_fallback`), `reason` (the sentence the route decision made), `negotiatedImage`, `tableImages`, `items[{name,path,mime,bytes,outcome,reason}]` |
 | `update` | every `session/update` | `sessionId`, `kind` (e.g. `agent_message_chunk`), `text` when it is the assistant's text, `thought` when it is `agent_thought_chunk`, `update` (the raw object) |
-| `permission` | every `session/request_permission` | `sessionId`, `toolCallId`, `title`, `kind`, `decision` (option id, or `null` = cancelled), `decidedBy` (`default` when nobody is watching, `owner` when an `Approver` answered) |
+| `permission` | every `session/request_permission` | `sessionId`, `toolCallId`, `title`, `kind`, `decision` (option id, or `null` = cancelled), `decidedBy` (`default` when nobody is watching, `owner` when an `Approver` answered, `settings` when the host's saved Allow-always answered with an option the request itself advertised) |
 | `server_request` | every owner question (`ask_owner`, and permissions when an owner is attached) | `jsonrpc`, `id` (`srq-…`), `method` (the card kind), `params` — the exact JSON-RPC request frame the apps answer |
 | `request.cancel` | an owner request that expired or was withdrawn | `id`, `method`, `reason` — no payload |
 | `cancel` | the caller's cancel switch was seen, once | `sessionId`, `reason` (`requested`) |
