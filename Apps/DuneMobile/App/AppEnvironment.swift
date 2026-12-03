@@ -62,6 +62,12 @@ final class AppEnvironment: ObservableObject {
     @Published private(set) var devicesLoading = false
     @Published private(set) var devicesError: String?
     @Published private(set) var removingDevice = false
+    /// Why removing *this* row was refused, keyed by device id — the host's own sentence.
+    ///
+    /// Beside the row, not above the list: a refusal is about one device, and a banner at the top
+    /// of eleven rows reads as if the list failed rather than as if that press did. The row stays
+    /// because the list is the host's; a refusal never edits it.
+    @Published private(set) var removeErrors: [String: String] = [:]
     @Published private(set) var botFaces: [String: BotFaceChoice] = [:]
     /// The bots' own generated avatars, by bot id, from the same `bot_icons` document. A bot with one
     /// draws it instead of its picture in the list and the chat header.
@@ -719,10 +725,16 @@ final class AppEnvironment: ObservableObject {
         }
         devicesLoading = true
         devicesError = nil
+        // A fresh read of the host's list retires every refusal the last one produced: they were
+        // about rows as they stood then.
+        removeErrors = [:]
         defer { devicesLoading = false }
         do {
             switch source {
             case .device(let pair):
+                // **Assign, never merge.** The host's answer is the whole list. A pane that merged
+                // its rows kept devices the host had forgotten — eleven on the phone, four on the
+                // host — and then every Remove pressed a row that no longer existed anywhere.
                 devices = try await bridge.devices(for: host, refreshToken: pair.refreshToken)
             case .account(let account):
                 // A signed-in phone has no `devices` row; the host's device list is the sessions
@@ -782,34 +794,40 @@ final class AppEnvironment: ObservableObject {
         }
     }
 
+    /// Forget a revoked device — the second step, after Revoke.
+    ///
+    /// Both kinds of row go to the host now: a paired device to `DELETE /v1/devices/{id}/revoked`,
+    /// a signed-in phone to the sessions twin of that route. This used to refuse locally for an
+    /// account ("there is nothing to remove"), which was true only because the host had no route —
+    /// so the row stayed for ever and the button was a lie.
+    ///
+    /// A refusal is printed beside the row and the row stays: the list is the host's, and only its
+    /// answer may change it. After a success the list is re-read, not edited.
     func removeRevoked(_ device: PairedDevice) async {
         guard !removingDevice else { return }
-        guard let current = devices.first(where: { $0.deviceID == device.deviceID }), current.revoked else {
-            devicesError = "Only revoked devices can be removed. Refresh the list and try again."
-            return
-        }
         guard let host = store.host, let source = store.credentialSource else {
             devicesError = "Cannot remove the device: this phone is not signed in."
             return
         }
-        guard case .device(let pair) = source else {
-            // `DELETE /v1/account/sessions/{id}/revoked` does not exist: a revoked session is a
-            // tombstone the sessions list already shows, not a row to purge.
-            devicesError = "A revoked sign-in stays in the host's list; there is nothing to remove."
-            return
-        }
         removingDevice = true
+        removeErrors[device.deviceID] = nil
         defer { removingDevice = false }
-        devicesError = nil
         do {
-            try await bridge.removeRevoked(deviceID: current.deviceID, on: host, refreshToken: pair.refreshToken)
+            switch source {
+            case .device(let pair):
+                try await bridge.removeRevoked(deviceID: device.deviceID, on: host,
+                                               refreshToken: pair.refreshToken)
+            case .account(let account):
+                try await AccountSignInClient(origin: host.baseURL)
+                    .purge(sessionID: device.deviceID, account: account)
+            }
+            Haptics.success()
             await loadDevices()
             if let error = devicesError {
                 devicesError = "Device removed, but the list could not refresh: \(error)"
             }
-            Haptics.success()
         } catch {
-            devicesError = "Could not remove \(current.name): \(message(for: error))"
+            removeErrors[device.deviceID] = message(for: error)
             Haptics.error()
         }
     }

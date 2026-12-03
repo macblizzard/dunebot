@@ -10,6 +10,8 @@ struct MacDevicesView: View {
     @State private var error: String?
     @State private var notice: String?
     @State private var pending: MacPairedDevice?
+    /// The host's refusal, per device: printed beside the row it was pressed on, which then stays.
+    @State private var rowErrors: [String: String] = [:]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -67,6 +69,13 @@ struct MacDevicesView: View {
                                     .font(TypeScale.font(TypeScale.micro))
                                     .foregroundStyle(Tokens.textDim)
                                     .textSelection(.enabled)
+                                if let refusal = rowErrors[device.deviceID] {
+                                    Text(refusal)
+                                        .font(TypeScale.font(TypeScale.caption))
+                                        .foregroundStyle(Tokens.danger)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .textSelection(.enabled)
+                                }
                             }
                             Spacer()
                             DuneButton(device.revoked ? "Remove…" : "Revoke…",
@@ -121,7 +130,10 @@ struct MacDevicesView: View {
         do {
             let result = try await MacDeviceService(address: address).devices()
             guard !Task.isCancelled, store.pairing == address else { return }
+            // Replaced, never merged: the host's answer is the whole list. Merging kept rows the
+            // host had forgotten, which is how eleven rows outlived a wipe.
             devices = result
+            rowErrors = [:]
         } catch {
             guard !Task.isCancelled, store.pairing == address else { return }
             devices = []; self.error = "Could not load devices: \(error.localizedDescription)"
@@ -153,7 +165,9 @@ struct MacDevicesView: View {
         } catch {
             guard store.pairing == address else { busy = false; return }
             busy = false
-            self.error = "Could not \(device.revoked ? "remove" : "revoke") device: \(error.localizedDescription)"
+            // Beside the row, and the row keeps its place: the host still lists this device, so a
+            // failed remove must not look like a successful one.
+            rowErrors[device.deviceID] = error.localizedDescription
         }
     }
 }

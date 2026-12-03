@@ -212,7 +212,15 @@ reconnects with a fresh ticket. No device has to re-pair.
 
 **Revoke a device:** `DELETE /v1/devices/{id}` (or the app's device list). Kills the refresh token, any
 unused ticket, **and every live socket of that device** (`4401`) — the relay map is closed from this
-side rather than waiting for the phone to reconnect.
+side rather than waiting for the phone to reconnect. A revoke is the way to cut a device off; it
+answers 404 for an id this host does not have, rather than the 200 it used to give a typo.
+
+**Forget a revoked device:** `DELETE /v1/devices/{id}/revoked` (or `DELETE
+/v1/account/sessions/{id}/revoked` for a signed-in phone, whose device list is the sessions list).
+This is the second step and only the second step: the row, its session, its uploaded files and its
+banner target go in one transaction, and any access token still in memory for it goes too. A device
+that still has access is refused — revoke it first — so a mis-tap cannot lock a device out and erase
+the evidence in one go.
 
 **Read the audit log:** one JSON object per line, written beside `bridge.db` in the state directory.
 Fields: `ts, event, device, method, bytes, duration_ms, direction, outcome, reason, close_code`. Event

@@ -1198,6 +1198,17 @@ struct DevicesScreen: View {
                     .font(TypeScale.font(TypeScale.label))
                     .foregroundStyle(Tokens.textGroupedSecondary)
                     .lineLimit(1)
+
+                // A refused Remove says why here, under the row it was pressed on, and the row
+                // stays: the host still lists this device, so the screen must not pretend
+                // otherwise.
+                if let refusal = app.removeErrors[device.deviceID] {
+                    Text(refusal)
+                        .font(TypeScale.font(TypeScale.label))
+                        .foregroundStyle(Tokens.danger)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("devices.removeError.\(device.deviceID)")
+                }
             }
 
             Spacer(minLength: 8)

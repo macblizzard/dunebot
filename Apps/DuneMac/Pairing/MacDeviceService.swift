@@ -72,7 +72,14 @@ struct MacDeviceService {
         _ = try await request(components: ["v1", "devices", id], method: "DELETE")
     }
 
+    /// Forget a revoked row. The list a signed-in Mac draws is the **sessions** list, so its rows
+    /// have no `devices` record behind them: asking the device route for one answered 404 and the
+    /// row stayed. Each kind of row has its own second step, and both answer alike.
     func removeRevoked(_ id: String) async throws {
+        if address.isAccount {
+            _ = try await request(components: ["v1", "account", "sessions", id, "revoked"], method: "DELETE")
+            return
+        }
         _ = try await request(components: ["v1", "devices", id, "revoked"], method: "DELETE")
     }
 

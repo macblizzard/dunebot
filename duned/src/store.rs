@@ -678,24 +678,118 @@ impl Store {
         .unwrap_or(false)
     }
 
-    /// Purge a revoked device's row, exactly as the bridge's `registry.delete_revoked` does:
-    /// one atomic statement, and "active" and "missing" are distinct answers.
-    pub fn delete_revoked(&self, device_id: &str) -> &'static str {
+    /// `Some(true)` when this host has a revoked `devices` row for the id, `Some(false)` when the
+    /// row is live, and `None` when there is no `devices` row at all — an account sign-in has only
+    /// a `sessions` row.
+    ///
+    /// The three answers are what let a route say "I do not know this id" instead of the cheerful
+    /// `revoked: false` this host used to return for a typo, and what lets a purge refusal be
+    /// about the *device* rather than about a missing table.
+    pub fn device_revoked(&self, device_id: &str) -> Option<bool> {
         let conn = self.conn.lock().unwrap();
-        let deleted = conn
-            .execute("DELETE FROM devices WHERE device_id = ?1 AND revoked = 1", params![device_id])
-            .map(|n| n > 0)
-            .unwrap_or(false);
-        if deleted {
-            return "deleted";
-        }
-        let exists = conn
-            .query_row("SELECT 1 FROM devices WHERE device_id = ?1", params![device_id], |_| Ok(()))
+        conn.query_row(
+            "SELECT revoked FROM devices WHERE device_id = ?1",
+            params![device_id],
+            |r| r.get::<_, i64>(0),
+        )
+        .optional()
+        .ok()
+        .flatten()
+        .map(|revoked| revoked != 0)
+    }
+
+    /// Is this id anything at all on this host — a `devices` row, a `sessions` row, or both?
+    ///
+    /// A paired device has both, a password sign-in only a session, and a stale id from an app's
+    /// list neither. `require_device` cannot answer this: it accepts the local CLI principal, which
+    /// is not a row, and it answers 401 (a credential question) where a delete route needs 404 (an
+    /// address question).
+    pub fn knows(&self, id: &str) -> bool {
+        let conn = self.conn.lock().unwrap();
+        let found = conn
+            .query_row("SELECT 1 FROM devices WHERE device_id = ?1", params![id], |_| Ok(()))
             .optional()
             .ok()
             .flatten()
             .is_some();
-        if exists { "active" } else { "missing" }
+        if found {
+            return true;
+        }
+        conn.query_row("SELECT 1 FROM sessions WHERE id = ?1", params![id], |_| Ok(()))
+            .optional()
+            .ok()
+            .flatten()
+            .is_some()
+    }
+
+    /// The attachment files (`<id>-<name>`, as `upload_attachment` wrote them) a device uploaded.
+    ///
+    /// Read **before** [`Store::purge`]: the `attachments` rows are the only index to the bytes, so
+    /// a caller that wants to delete both has to hold the names first or leave files behind that
+    /// nothing can ever name again.
+    pub fn attachment_files(&self, device_id: &str) -> Vec<String> {
+        let conn = self.conn.lock().unwrap();
+        let mut stmt = match conn.prepare(
+            "SELECT attachment_id || '-' || name FROM attachments WHERE device_id = ?1",
+        ) {
+            Ok(s) => s,
+            Err(_) => return Vec::new(),
+        };
+        let rows = stmt.query_map(params![device_id], |r| r.get::<_, String>(0));
+        match rows {
+            Ok(iter) => iter.filter_map(|r| r.ok()).collect(),
+            Err(_) => Vec::new(),
+        }
+    }
+
+    /// Forget a revoked id, in one transaction: the `devices` row, its `sessions` row, the
+    /// attachments it uploaded and its banner target. One of four words comes back:
+    ///
+    /// * `"removed"` — nothing on this host answers to that id any more;
+    /// * `"live"` — the id still has access, so there is nothing to forget. Revoking is the step
+    ///   that cuts a device off, and this function must not be a second way to do it: a removal
+    ///   that also revokes would let a mis-tap on a live row lock a device out and erase the
+    ///   evidence in one go;
+    /// * `"missing"` — no row anywhere, so the caller holds an id this host never had (a stale
+    ///   list, or their typo). That is a 404, not a success;
+    /// * `"failed"` — the write was refused, which the route reports as a 500 rather than as any
+    ///   of the three above.
+    ///
+    /// One transaction because a half-purged device is worse than none: a `devices` row gone with
+    /// its session left standing would leave a bearer working against a record that no screen can
+    /// show.
+    pub fn purge(&self, id: &str) -> &'static str {
+        let mut conn = self.conn.lock().unwrap();
+        let tx = match conn.transaction() {
+            Ok(tx) => tx,
+            Err(_) => return "failed",
+        };
+        let device: Option<i64> = tx
+            .query_row("SELECT revoked FROM devices WHERE device_id = ?1", params![id], |r| r.get(0))
+            .optional()
+            .ok()
+            .flatten();
+        let session: Option<Option<f64>> = tx
+            .query_row("SELECT revoked_at FROM sessions WHERE id = ?1", params![id], |r| r.get(0))
+            .optional()
+            .ok()
+            .flatten();
+        if device.is_none() && session.is_none() {
+            return "missing";
+        }
+        let device_live = device == Some(0);
+        let session_live = matches!(session, Some(None));
+        if device_live || session_live {
+            return "live";
+        }
+        let _ = tx.execute("DELETE FROM devices WHERE device_id = ?1", params![id]);
+        let _ = tx.execute("DELETE FROM sessions WHERE id = ?1", params![id]);
+        let _ = tx.execute("DELETE FROM attachments WHERE device_id = ?1", params![id]);
+        let _ = tx.execute("DELETE FROM push_targets WHERE device_id = ?1", params![id]);
+        match tx.commit() {
+            Ok(_) => "removed",
+            Err(_) => "failed",
+        }
     }
 
     pub fn add_attachment(&self, a: &Attachment) {

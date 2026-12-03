@@ -371,6 +371,33 @@ public struct AccountSignInClient: Sendable {
         }
     }
 
+    /// `DELETE /v1/account/sessions/{id}/revoked` — forget a session that is already revoked.
+    ///
+    /// The device list is the sessions list, so this is the phone's Remove: without it a revoked
+    /// sign-in stayed in the list for ever and the button could only ever answer "there is nothing
+    /// to remove". The host refuses a live session and an unknown id, and its sentence is what the
+    /// screen prints.
+    public func purge(sessionID: String, account: AccountSession, timeout: TimeInterval = 15) async throws {
+        var request = URLRequest(url: origin
+            .appendingPathComponent("v1/account/sessions")
+            .appendingPathComponent(sessionID)
+            .appendingPathComponent("revoked"))
+        request.httpMethod = "DELETE"
+        request.timeoutInterval = timeout
+        request.setValue("Bearer \(account.token)", forHTTPHeaderField: "Authorization")
+        let data: Data
+        let response: URLResponse
+        do {
+            (data, response) = try await session.data(for: request)
+        } catch {
+            throw Failure.unreachable(error.localizedDescription)
+        }
+        guard let http = response as? HTTPURLResponse else { throw Failure.malformed("not HTTP") }
+        guard (200..<300).contains(http.statusCode) else {
+            throw Failure.refused(status: http.statusCode, detail: Self.detail(from: data))
+        }
+    }
+
     private func get(_ path: String, account: AccountSession, timeout: TimeInterval) async throws -> Data {
         var request = URLRequest(url: origin.appendingPathComponent(path))
         request.httpMethod = "GET"
