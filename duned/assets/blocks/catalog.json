@@ -872,8 +872,8 @@
     {
       "kind": "file",
       "for": "A file the host holds: its name, its size and a Download button.",
-      "use_when": "A bot saved a file with the host's store (share_file, POST /v1/files) and the host answered with a signed link. Use that link exactly as answered — this card is for a file the host holds, never an invented link, and never bytes the host does not have.",
-      "fields": "name: the stored file name, required. url: the signed link the host answered, required (http or https — a tailnet or localhost host is a real host). size: bytes, optional. mime: optional. title: an optional caption.",
+      "use_when": "A bot saved a file with the host's store (share_file, POST /v1/files) and the host answered with a signed link. Use that link exactly as answered — this card is for a file the host holds, never an invented link, and never bytes the host does not have. If the host answered `\"url\": null` there is no link and no card; say the host's `reason` instead.",
+      "fields": "name: the stored file name, required. url: the signed link the host answered, required (http or https, exactly as answered — never a loopback address the bot invented). size: bytes, optional. mime: optional. title: an optional caption.",
       "requires": [
         "name",
         "url"

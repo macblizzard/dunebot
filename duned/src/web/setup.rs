@@ -82,6 +82,10 @@ fn stale_form() -> Response {
 struct Draft {
     username: String,
     host_name: String,
+    /// The address a phone can open. Prefilled from the origin the wizard was reached on when that
+    /// is a real origin; empty when the wizard was opened on loopback, because copying `127.0.0.1`
+    /// into the public setting is the bug this field exists to prevent.
+    public_url: String,
     exposure: Exposure,
     refusal: Option<setup::Refusal>,
 }
@@ -103,6 +107,12 @@ pub(super) async fn page(State(web): State<Arc<Web>>, headers: HeaderMap) -> Res
     let draft = Draft {
         username: String::new(),
         host_name: setup::default_host_name(),
+        // The origin the wizard was actually reached on — but only when it is one a phone could
+        // open. `resolve_origin` returns no base for loopback, so the common localhost setup leaves
+        // this empty rather than writing the one address that cannot work off the host.
+        public_url: crate::files::resolve_origin(&headers, None)
+            .base
+            .unwrap_or_default(),
         exposure: web.tailnet.observed(),
         refusal: None,
     };
@@ -173,6 +183,21 @@ fn render(web: &Web, cookie: &str, draft: &Draft) -> String {
                     span { "Display name" }
                     input type="text" name="host_name" value=(draft.host_name)
                           maxlength=(setup::MAX_HOST_NAME_CHARS) placeholder="e.g. studio-mac";
+                }
+
+                h2 { "The address your phone can open" }
+                p class="meta" {
+                    "Links a bot shares are built on this address. It is the name or LAN address \
+                     you reach this host on from another device, not this machine's own \
+                     localhost. Leave it empty if you are not sure yet: a bot will then save the \
+                     file without a link rather than hand out one that only opens here, and you \
+                     can set it later under Settings."
+                }
+                label class="field" {
+                    span { "Public address" }
+                    input type="text" name="public_url" value=(draft.public_url)
+                          placeholder="studio.tail1234.ts.net"
+                          autocapitalize="none" spellcheck="false";
                 }
 
                 button type="submit" { "Create the account" }
@@ -268,9 +293,11 @@ pub(super) async fn submit(
 
     let field = |name: &str| form.get(name).map(|v| v.trim().to_string()).unwrap_or_default();
     let username = field("username");
+    let public_url_raw = field("public_url");
     let mut draft = Draft {
         username: username.clone(),
         host_name: field("host_name"),
+        public_url: public_url_raw.clone(),
         exposure: Exposure::parse(&field("exposure")).unwrap_or_else(|| web.tailnet.observed()),
         refusal: None,
     };
@@ -288,6 +315,26 @@ pub(super) async fn submit(
         )
             .into_response();
     }
+    // Validate before creating anything: a bad public address must not leave the owner with an
+    // account and no way to fix the field on the wizard they can never see again.
+    let public_url = if public_url_raw.is_empty() {
+        None
+    } else {
+        match crate::files::validate_public_url(&public_url_raw) {
+            Ok(cleaned) => Some(cleaned),
+            Err(message) => {
+                draft.refusal = Some(setup::Refusal {
+                    field: "public_url",
+                    message,
+                });
+                return (
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    Html(render(&web, &cookie, &draft)),
+                )
+                    .into_response();
+            }
+        }
+    };
 
     // One writer at a time: two tabs pressing Create must not both find zero users.
     let _one_at_a_time = web.first_boot.lock().unwrap();
@@ -322,6 +369,13 @@ pub(super) async fn submit(
         // The account exists and setup is therefore over; only the record is missing, and saying so
         // is better than a page that claims a write that did not land.
         eprintln!("setup: the account was created but the setup record could not be written");
+    }
+    if let Some(value) = &public_url {
+        // Setup is already over, so a failure here must not undo the account; it is a setting, and
+        // the owner can set it on the Settings page. Say so in the log rather than in the wizard.
+        if let Err(message) = crate::files::set_public_url(&web.app.store, Some(value.as_str())) {
+            eprintln!("setup: the public address was not recorded: {message}");
+        }
     }
 
     let issued = crate::accounts::issue(&web.app.store, Some(&user_id), "Web (first boot)");
@@ -546,6 +600,10 @@ async fn settings_body(web: &Web, session: &Session, notice: Option<(StatusCode,
     // The machine-derived id, which the rail no longer shows: it is how two hosts on one tailnet are
     // told apart, so it belongs here, next to the name the owner chose.
     let generated_id = setup::default_host_name();
+    // The one address bots' links are minted on when their request arrives over loopback. The
+    // environment wins, so the page shows both what is stored and what is actually in force.
+    let public_url_stored = crate::files::stored_public_url(&web.app.store);
+    let public_url_env = crate::files::env_public_url();
     let body = Html(shell(
         web,
         session,
@@ -602,6 +660,45 @@ async fn settings_body(web: &Web, session: &Session, notice: Option<(StatusCode,
                         div class="settings-card" {
                             (settings_link("Providers", "", "/app/providers", "Providers"))
                             (settings_link("Integrations", "", "/app/providers", "Integrations"))
+                            // The address a bot's file link is minted on when the request came from
+                            // inside the box. This is the setting that stops a phone receiving
+                            // `127.0.0.1`; it belongs beside Connection, not hidden in a config file.
+                            div class="settings-row" {
+                                div class="settings-text" {
+                                    span class="settings-label" { "Public address" }
+                                    span class="settings-note" {
+                                        @if let Some(env) = &public_url_env {
+                                            "Set by " code { "DUNED_PUBLIC_URL" } " to " code { (env) }
+                                            ". The environment wins over this page."
+                                        } @else if let Some(stored) = &public_url_stored {
+                                            "Bot file links use " code { (stored) } "."
+                                        } @else {
+                                            "Not set. A bot saving a file from inside this host gets no link \
+                                             rather than one that only opens here."
+                                        }
+                                    }
+                                }
+                                div class="settings-control" {
+                                    details {
+                                        summary class="button ghost small" { "Change" }
+                                        form method="post" action="/app/settings/public-url" autocomplete="off" {
+                                            input type="hidden" name="_csrf" value=(session.csrf);
+                                            label class="field" {
+                                                span { "Public address" }
+                                                input type="text" name="public_url"
+                                                      value=(public_url_stored.clone().unwrap_or_default())
+                                                      placeholder="https://studio.tail1234.ts.net"
+                                                      autocapitalize="none" spellcheck="false";
+                                            }
+                                            p class="settings-note" {
+                                                "The name or LAN address another device reaches this host \
+                                                 on, with no path. Leave it empty and save to clear it."
+                                            }
+                                            button type="submit" class="ghost" { "Save the address" }
+                                        }
+                                    }
+                                }
+                            }
                             // The Mac's Desktop pane, as a group of its own: the state and the
                             // command, from the same `desktop_report` payload the apps read.
                             section class="settings-group" aria-labelledby="settings-desktop" {
@@ -882,6 +979,69 @@ pub(super) async fn save_exposure(
             format!("Recorded: {}. That is what this host is running.", wanted.label()),
         )),
     ).await
+}
+
+/// `POST /app/settings/public-url` — the one address file links may be minted on.
+///
+/// Empty clears the setting; a bad value is refused with the reason and nothing is written. If
+/// `DUNED_PUBLIC_URL` is set the page says so, because the environment wins and pretending
+/// otherwise would make the form look broken.
+pub(super) async fn save_public_url(
+    State(web): State<Arc<Web>>,
+    headers: HeaderMap,
+    Form(form): Form<HashMap<String, String>>,
+) -> Response {
+    let session = match super::gate(&web, &headers) {
+        super::Gate::Ok(_, session) => session,
+        super::Gate::Unset => return Redirect::to("/setup").into_response(),
+        super::Gate::Anonymous => return Redirect::to("/app/login").into_response(),
+    };
+    if !super::csrf_ok(&session, &form) {
+        return super::csrf_failure();
+    }
+    let raw = form.get("public_url").map(|v| v.trim()).unwrap_or("");
+    match crate::files::set_public_url(&web.app.store, Some(raw)) {
+        Ok(Some(saved)) => {
+            web.audit(&session, "setup.public_url", "", "recorded", &saved);
+            let suffix = if crate::files::env_public_url().is_some() {
+                " DUNED_PUBLIC_URL is also set and takes precedence until it is removed."
+            } else {
+                ""
+            };
+            settings_body(
+                &web,
+                &session,
+                Some((
+                    StatusCode::OK,
+                    format!("Saved. Bot file links now use {saved}.{suffix}"),
+                )),
+            )
+            .await
+        }
+        Ok(None) => {
+            web.audit(&session, "setup.public_url", "", "cleared", "");
+            settings_body(
+                &web,
+                &session,
+                Some((
+                    StatusCode::OK,
+                    "Cleared. Until an address is set, a bot saving a file from inside this host \
+                     gets no link rather than a 127.0.0.1 one."
+                        .to_string(),
+                )),
+            )
+            .await
+        }
+        Err(message) => {
+            web.audit(&session, "setup.public_url", "", "refused", &message);
+            settings_body(
+                &web,
+                &session,
+                Some((StatusCode::UNPROCESSABLE_ENTITY, message)),
+            )
+            .await
+        }
+    }
 }
 
 pub(super) async fn save_name(

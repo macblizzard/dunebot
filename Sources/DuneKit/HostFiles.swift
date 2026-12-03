@@ -2,9 +2,10 @@ import Foundation
 
 /// One file in the host's own store (`docs/FILES.md`).
 ///
-/// The `url` is the host's signed link, minted for the origin the listing was asked from. The app
-/// never builds one: a missing `url` means the host answered with no link, and the row says so
-/// rather than opening a guessed address.
+/// The `url` is the host's signed link, minted for the origin the listing was asked from (or the
+/// host's configured public address when that request arrived over loopback). The app never builds
+/// one: a missing `url` means the host answered with no link, and the row says so rather than
+/// opening a guessed address.
 public struct HostFile: Identifiable, Sendable, Equatable, Decodable {
     public let bot: String
     public let name: String

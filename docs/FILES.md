@@ -57,12 +57,27 @@ The response carries `Content-Disposition: attachment`, the stored content type,
 `206` with `Content-Range`, an unsatisfiable one `416` with `bytes */<total>`. That is what lets a
 large video resume on a phone that lost the network.
 
-### The origin comes from the request
+### The origin comes from the request — unless that origin is loopback
 
-Links are built from the request's own `Host` header and `X-Forwarded-Proto` (when a trusted proxy
-set one), never from a configured hostname. A host reached as `dune.tailnet.ts.net` produces tailnet
-links; a browser on `127.0.0.1:8788` gets localhost links. Both are links the device that asked can
-actually open, which a single configured address cannot be.
+A link is built from the request's own origin: `X-Forwarded-Host` then `Host`, with
+`X-Forwarded-Proto` when a trusted proxy set one. A host reached as `dune.tailnet.ts.net` produces
+tailnet links, and a request from a browser on the LAN keeps that LAN address.
+
+A bot runs inside the container and calls the API over `127.0.0.1:8788`, so its next request's
+origin is the one address that cannot work anywhere else. When the resolved host is loopback
+(`127.0.0.1`, any `127.x` address, `localhost`, `::1`, `0.0.0.0`, or the container's own name), the
+host uses its **Public address** instead: `DUNED_PUBLIC_URL` when set, otherwise the setting on the
+Settings page (stored as the `files.public_url` document).
+
+With neither, the host does **not** invent one. `POST /v1/files` still saves the bytes, and answers
+`"url": null` with a `reason` sentence telling the owner to set the public address; `GET /v1/files`
+returns the same pair on every row. That refusal is deliberate: the alternative, picking the first
+non-loopback interface, can choose a Docker bridge address the owner's phone cannot reach either,
+and a confident wrong link is worse than an honest gap. Once the address is set, the next listing
+mints the link for the file that is already saved.
+
+The public address must be an `http(s)` base with no path, query or fragment. A loopback address is
+refused there too — setting `http://127.0.0.1:8788` as the public address would restore the bug.
 
 ## The `file` card in chat
 
@@ -75,9 +90,11 @@ A shared file arrives as a card, not a bare URL. The block catalogue
  "size": 184320, "mime": "application/pdf", "title": "The printer fix"}
 ```
 
-`name` and `url` are required; the host accepts `http` as well as `https` for `url` because a
-tailnet or loopback host is a real host. The Mac and iOS block renderers (`BlocksFileView`) and the
-web renderer (`duned/assets/web/blocks.js`) draw a file glyph, the name, a human size and a Download
+`name` and `url` are required; the host accepts `http` as well as `https` for `url` because a LAN
+address is a real origin. It is always the origin the host answered with — never one the bot built,
+and never `127.0.0.1`. When the host answered no `url`, the skill says so with the host's `reason`
+and draws no card. The Mac and iOS block renderers (`BlocksFileView`) and the web renderer
+(`duned/assets/web/blocks.js`) draw a file glyph, the name, a human size and a Download
 button that opens the link. The card never fetches the bytes itself: the platform's download is the
 download, with the host's headers and range support.
 
@@ -96,7 +113,8 @@ share_file --delete NAME           # remove one; its link stops working
 The helper reads the host token from the harness environment (`$DUNED_LOCAL_TOKEN`, then
 `$DUNED_LOCAL_TOKEN_FILE`, then `local.token` beside the script) and takes the bot name from
 `--bot`, `$DUNED_BOT`, or the `bots/<bot>/harness` shape of `$HOME`. It never builds a link: it
-prints what the host answered, and if the host answers none it says so and exits non-zero.
+prints what the host answered; if the host answers `"url": null`, it prints the host's `reason`
+sentence and exits non-zero rather than inventing an address.
 
 The default soul's file bullet points at that skill in one line. It no longer names a directory.
 
