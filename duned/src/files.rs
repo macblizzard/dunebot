@@ -1357,7 +1357,6 @@ mod tests {
         let dir = scratch("public-setting");
         let st = state(&dir);
         for bad in [
-            "",
             "dune.example.ts.net",
             "ftp://dune.example.ts.net",
             "https://dune.example.ts.net/files",
@@ -1371,6 +1370,11 @@ mod tests {
                 "{bad:?} must be refused"
             );
         }
+        assert!(crate::files::stored_public_url(&st.store).is_none());
+        // An empty field is how the settings form says "forget it": the wizard posts whatever the
+        // input held, so `""` clears the setting instead of being a refused address.
+        assert_eq!(crate::files::set_public_url(&st.store, Some("")).unwrap(), None);
+        assert_eq!(crate::files::set_public_url(&st.store, Some("  ")).unwrap(), None);
         assert!(crate::files::stored_public_url(&st.store).is_none());
         assert_eq!(
             crate::files::set_public_url(&st.store, Some("https://dune.example.ts.net/"))

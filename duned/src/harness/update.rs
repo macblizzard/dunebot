@@ -377,9 +377,11 @@ pub fn board_relation(
 /// True when the binary is older than either authority. When neither authority named a version and
 /// the driver has an update path, the press is still worth offering: it installs the newest, which
 /// is the only way to learn the answer on a host built without pins. A failed upstream lookup never
-/// invents a version — it removes that half of the comparison and leaves the image's answer. A
-/// driver whose binary did not answer is not offered an update, because there is nothing installed
-/// to move forward.
+/// invents a version — it removes that half of the comparison and leaves the image's answer.
+///
+/// A driver whose binary did not answer is `None`, not `false`: `false` is drawn as "Up to date" by
+/// the page and both apps, and calling a harness that is not installed current is a claim no one
+/// made. `None` is the unknown the renderer already has a sentence for.
 pub fn update_available(
     installed: Option<&str>,
     built: Option<&str>,
@@ -387,7 +389,7 @@ pub fn update_available(
     updatable: bool,
 ) -> Option<bool> {
     if installed.is_none() {
-        return Some(false);
+        return None;
     }
     let behind_upstream = upstream
         .map(|upstream| relation(installed, Some(upstream)) == Relation::BehindImage)
@@ -428,8 +430,9 @@ pub struct Row {
     pub upstream_version: Option<String>,
     pub relation: &'static str,
     /// The host's answer to "is a newer version available". A driver whose binary did not answer is
-    /// `false`. When neither the image nor the vendor supplied a version, an updatable driver is
-    /// still offered one: the press installs the newest, which is the only way to learn the answer.
+    /// `null` — unknown, never "up to date". When neither the image nor the vendor supplied a
+    /// version, an updatable driver is still offered one: the press installs the newest, which is
+    /// the only way to learn the answer.
     pub update_available: Option<bool>,
     /// Whether this host can install a newer version of the driver at all: an npm install, or a
     /// vendor release binary for this architecture.

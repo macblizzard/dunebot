@@ -680,6 +680,7 @@ mod tests {
             size: 47_104,
             created: "2026-12-03 09:25".to_string(),
             url: Some("https://dune.example/files/aria/report.pdf?sig=ab&exp=1".to_string()),
+            reason: None,
         };
         let page = markup("aria", &query, &[], &[], false, None, &[], &Ok(vec![row]))
             .into_string();
@@ -696,10 +697,27 @@ mod tests {
             size: 12,
             created: "2026-12-03 09:25".to_string(),
             url: None,
+            reason: None,
         };
         let page = markup("aria", &query, &[], &[], false, None, &[], &Ok(vec![no_link]))
             .into_string();
         assert!(page.contains("The host answered no link"), "{page}");
+        assert!(!page.contains("data-copy-url="), "{page}");
+
+        // When the host says *why* there is no link, its own sentence is drawn — never a second
+        // paraphrase and never a link the phone cannot open.
+        let refused = crate::web::files::Row {
+            bot: "aria".to_string(),
+            name: "kept.bin".to_string(),
+            size: 12,
+            created: "2026-12-03 09:25".to_string(),
+            url: None,
+            reason: Some("Set a public address in Settings to get a link.".to_string()),
+        };
+        let page = markup("aria", &query, &[], &[], false, None, &[], &Ok(vec![refused]))
+            .into_string();
+        assert!(page.contains("Set a public address in Settings to get a link."), "{page}");
+        assert!(!page.contains("The host answered no link"), "the host's sentence, not the fallback: {page}");
         assert!(!page.contains("data-copy-url="), "{page}");
 
         let empty = markup("aria", &query, &[], &[], false, None, &[], &Ok(Vec::new()))
