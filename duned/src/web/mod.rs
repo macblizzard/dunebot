@@ -2874,7 +2874,7 @@ async fn providers_page_body(web: &Web, session: &Session, notice: Option<(Statu
                         h2 { (driver.display_name) }
                         (harness_update::versions(
                             board.iter().find(|row| row.id == driver.driver),
-                            driver.driver,
+                            &driver.driver,
                             &session.csrf,
                         ))
                         p class="meta" {
