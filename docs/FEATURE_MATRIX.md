@@ -302,7 +302,7 @@ screen…". What the host needs, and what it says when it has nobody: [`APPS.md`
 | --- | --- | --- | --- | --- |
 | Sign in from a browser (code, `?code=` link, paired device, host token) | `duned/src/web/mod.rs` (`login_page`, `login`, `claim`) | web (server-rendered) | `GET /app/login`, `POST /app/login`, `GET /` | host |
 | Sign out | `duned/src/web/mod.rs` (`logout`) | web (server-rendered) | `POST /app/logout` | host |
-| The bot list | `duned/src/web/mod.rs` (`bot_list`) | web (server-rendered) | `GET /app/bots`, `GET /app` | host |
+| The bot list — where `/app` lands when the host has no bots, and the rail's + on every page | `duned/src/web/mod.rs` (`bot_list`, `app_root`) | web (server-rendered) | `GET /app/bots`, `GET /app` | host — `/app` signs in to the first bot's conversation, the first row the rail draws (as the Mac opens); an empty host lands on the create form, and a first bot whose binding cannot be read lands on this page with the host's own sentence. The form is otherwise unchanged and the rail's + still opens it |
 | The two host keys (Composio, Tailscale) from the page | `duned/src/web/mod.rs` (`integrations_page`) | web (server-rendered) | `POST /app/integrations/{page}`, `POST /app/integrations/{page}/delete` | host |
 | Set the host up the first time | `duned/src/web/setup.rs` (`setup_page`, `setup_submit`) | web (server-rendered) | `GET /setup`, `POST /setup` | host |
 | See and change how the host is reached | `duned/src/web/setup.rs` (`settings_page`) | web (server-rendered) | `GET /app/settings`, `POST /app/settings/exposure` | host |
