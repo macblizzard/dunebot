@@ -949,8 +949,9 @@ fn the_composer_row_is_attach_pill_field_gauge_and_send() {
 }
 
 /// The pill carries the current model — `provider/model`, the same string the Mac's
-/// `SessionLine.model` prints — and the model form is still a plain post to the unchanged route,
-/// with the `<select>` as the control and `Use` as its one submit.
+/// `SessionLine.model` prints — and the model form is still a plain post to the unchanged route.
+/// The picker is one dense radio row per model, the current one checked, and `Use` is its one
+/// submit — no `<select>`, no full-width slab.
 #[test]
 fn the_pill_carries_the_current_model_and_the_model_form_still_posts() {
     let catalogue = stub_catalogue("opencode-go/deepseek-v4.1-flash");
@@ -963,8 +964,14 @@ fn the_pill_carries_the_current_model_and_the_model_form_still_posts() {
 
     // The route is the one that already existed, and it is a plain form post.
     assert!(body.contains("action=\"/app/bots/aria/model\""), "{body}");
-    assert!(body.contains("id=\"model-select\" name=\"model\" form=\"model-form\""), "{body}");
-    assert!(body.contains("type=\"submit\" form=\"model-form\""), "Use submits the model form: {body}");
+    assert!(body.contains("class=\"model-option\""), "one row per model: {body}");
+    assert!(body.contains("type=\"radio\" name=\"model\" value=\"opencode-go/deepseek-v4.1-flash\" form=\"model-form\""),
+            "the radio is the control and it posts the model form: {body}");
+    assert!(body.contains("checked"), "the current model's radio is checked: {body}");
+    assert!(body.contains("class=\"model-option-note\""), "each row has its one-line note: {body}");
+    assert!(!body.contains("<select"), "no listbox beside the rows: {body}");
+    assert!(body.contains("type=\"submit\" form=\"model-form\" class=\"button small\""),
+            "Use is a normal-size primary button: {body}");
     assert!(body.contains(">Use<"), "{body}");
     // Nothing on the page decides a model client-side.
     assert!(!body.contains("onchange="), "{body}");
@@ -974,6 +981,30 @@ fn the_pill_carries_the_current_model_and_the_model_form_still_posts() {
     let bare = composer_row(&stub_catalogue("opencode-go/deepseek-v4.1-flash"), None, &spent);
     assert!(bare.contains("class=\"model-name\">opencode-go/deepseek-v4.1-flash<"),
             "the driver's default names the pill when nothing is pinned: {bare}");
+}
+
+/// The search field is a help in a long catalogue and clutter in a short one: eight models is the
+/// breakpoint, and the rows themselves are the list either way.
+#[test]
+fn the_model_search_appears_only_when_the_list_is_long() {
+    let spent = PageUsage { used: 0, window: Some(1_048_576), total: 0, input: 0, output: 0 };
+    let short = composer_row(&stub_catalogue("opencode-go/deepseek-v4.1-flash"),
+                             Some("opencode-go/deepseek-v4.1-flash"), &spent);
+    assert!(!short.contains("data-model-search"), "four models need no filter: {short}");
+
+    let mut catalogue = stub_catalogue("opencode-go/deepseek-v4.1-flash");
+    for n in 1..=8 {
+        catalogue.models.push(crate::model_catalogue::Model {
+            provider: "opencode-go".to_string(),
+            model: format!("model-{n}"),
+        });
+    }
+    let long = composer_row(&catalogue, Some("opencode-go/deepseek-v4.1-flash"), &spent);
+    assert!(long.contains("data-model-search"), "nine models get a search field: {long}");
+    assert!(long.contains("type=\"search\""), "{long}");
+    assert_eq!(long.matches("class=\"model-option\"").count(), 9,
+               "one dense row per model, no duplicates: {long}");
+    assert_eq!(long.matches("type=\"radio\"").count(), 9, "one radio per row: {long}");
 }
 
 /// The counter inside the composer is `used/window` — the host's own numbers, `0/1M` before a turn

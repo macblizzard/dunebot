@@ -125,10 +125,11 @@ class ThePillCarriesTheModel(unittest.TestCase):
         self.assertIn('class="model-name" { (selected_label) }', COMPOSER)
         self.assertIn("data-model=(selected_label.clone())", COMPOSER)
 
-    def test_the_model_form_is_still_a_plain_post_and_the_select_is_the_control(self) -> None:
+    def test_the_model_form_is_still_a_plain_post_and_the_rows_are_the_control(self) -> None:
         self.assertIn('form id="model-form" method="post" action={ "/app/bots/" (bot) "/model" }', COMPOSER)
-        self.assertIn('select id="model-select" name="model" form="model-form"', COMPOSER)
-        self.assertIn('button type="submit" form="model-form"', COMPOSER)
+        self.assertIn('type="radio" name="model" value=(id) form="model-form"', COMPOSER)
+        self.assertIn('checked[*current]', COMPOSER)
+        self.assertIn('button type="submit" form="model-form" class="button small"', COMPOSER)
         self.assertIn('"Use"', COMPOSER)
         # The two forms are siblings: HTML forbids one form inside another, so the controls name the
         # model form with `form=` and the message form owns its own field and arrow.
@@ -139,7 +140,7 @@ class ThePillCarriesTheModel(unittest.TestCase):
     def test_the_pill_opens_the_choice_without_script(self) -> None:
         self.assertIn('details class="model-pill"', COMPOSER)
         self.assertIn("summary title=", COMPOSER)
-        self.assertIn("form=\"model-form\"", COMPOSER, "the select and Use post the model form")
+        self.assertIn('form="model-form"', COMPOSER, "the radios and Use post the model form")
 
 
 class EnterSendsAndShiftEnterIsANewline(unittest.TestCase):
