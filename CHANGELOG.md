@@ -5,6 +5,8 @@
 - **One number for a version.** Version and build no longer differ by one — 0.1.732 *is* build 732,
   and the patch is the only counter anybody bumps. The About row and the log header show the
   version alone, so nothing on screen disagrees with itself.
+- **The folded sidebar's floor fits.** Three controls across a 72 pt strip pushed the unfold button
+  past the rail's edge, where half of it was clipped; the floor stacks in the folded strip now.
 - **The web app has one sidebar button, not two.** The chat header carried a second copy of the same
   glyph beside the bot pill; the drawer opens from the composer row at the bottom now, which is the
   one the owner was already using.

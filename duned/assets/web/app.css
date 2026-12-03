@@ -486,6 +486,15 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
 .rail.is-folded .row-item { justify-content: center; }
 .rail.is-folded .row { justify-content: center; padding: var(--roster-pad) 0; }
 
+/* The floor of the strip: three controls do not fit across 72 pt, and the third — the toggle that
+   unfolds it again — was clipped by the rail's own edge. Stacked, each one has the whole width. */
+.shell[data-rail="folded"] .railfoot {
+  flex-direction: column; align-items: stretch; gap: 2px;
+  padding: 6px calc(var(--sidebar-inset) / 2);
+}
+.shell[data-rail="folded"] .railfoot .foot-btn { width: 100%; }
+.shell[data-rail="folded"] .railfoot .foot-btn.spacer { margin-left: 0; }
+
 /* One row and its pin: the pin is a sibling of the link, because a button inside an anchor is not
    HTML a browser will honour. It stays quiet until the row is read, and a pinned row keeps it lit in
    the accent the apps use for a chosen thing. */

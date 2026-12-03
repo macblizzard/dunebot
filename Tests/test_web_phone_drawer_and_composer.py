@@ -75,3 +75,12 @@ class TheComposerIsAColumnOnAPhone(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_the_folded_rail_stacks_its_floor():
+    """Three controls across a 72 pt strip : the toggle was clipped by the rail's own edge."""
+    css = (ROOT / "duned" / "assets" / "web" / "app.css").read_text(encoding="utf-8")
+    start = css.index('.shell[data-rail="folded"] .railfoot {')
+    block = css[start:css.index("}", start)]
+    assert "flex-direction: column" in block, "the folded floor is still a row, so the third control clips"
+    assert ".foot-btn.spacer { margin-left: 0; }" in css, "the spacer still pushes the toggle out of the strip"
