@@ -49,13 +49,18 @@ const USER_AGENT: &str = "duned/1.0";
 ///
 /// The last two are the key-based pair: their only Composio scheme is an API key, so they are the
 /// rows `key_based` is true for and the ones `key-fields`/`key-connect` serve below.
-const CATALOG: [(&str, &str, &str); 8] = [
+const CATALOG: [(&str, &str, &str); 9] = [
     ("gmail", "Gmail", "Read, search and send mail"),
     ("googlecalendar", "Google Calendar", "See and change your calendar"),
     ("googledrive", "Google Drive", "Find and open files"),
     ("googledocs", "Google Docs", "Read and write documents"),
     ("googlesheets", "Google Sheets", "Read and edit spreadsheets"),
     ("googlemaps", "Google Maps", "Places, directions and distance"),
+    // GitHub joins the OAuth toolkits rather than getting a key field: Composio holds the OAuth
+    // app, so one Connect press opens GitHub's own consent page and the token lives at Composio,
+    // never here. Adding it to this table is the whole change — `services` below turns every row
+    // into the same card the Google toolkits get.
+    ("github", "GitHub", "Repos, issues and pull requests"),
     ("cloudflare", "Cloudflare", "DNS, cache and Workers"),
     ("vercel", "Vercel", "Deployments, domains and projects"),
 ];
@@ -393,7 +398,7 @@ pub async fn list(
 /// The Integrations screen's payload, from one account read — or from the reason there was none.
 ///
 /// `available` means "this host could ask", so a Composio that is unreachable or refusing the key
-/// renders as unavailable with the cause in `error`, not as eight services the owner has simply not
+/// renders as unavailable with the cause in `error`, not as nine services the owner has simply not
 /// connected. Everything else about the shape is unchanged, because the apps already decode it.
 fn services(rows: Result<Vec<Value>, String>, configured: bool, user: &str) -> Value {
     let (all, error) = match rows {
@@ -914,5 +919,36 @@ mod tests {
         assert_eq!(body["configured"], false);
         assert_eq!(body["error"], "no Composio key on this host");
         assert_eq!(service(&body, "gmail")["available"], false);
+    }
+
+    /// GitHub is one of the toolkit rows, not a field of its own: the Integrations panel draws the
+    /// same Connect/Disconnect card the Google toolkits get, and nothing in the answer is a token.
+    #[test]
+    fn github_is_offered_from_the_toolkit_table_and_never_renders_a_token() {
+        let rows = vec![json!({
+            "id": "acc-gh",
+            "status": "ACTIVE",
+            "alias": "work",
+            "toolkit": {"slug": "github"},
+        })];
+        let body = services(Ok(rows), true, "dune-owner");
+        let github = service(&body, "github");
+        assert_eq!(github["name"], "GitHub");
+        assert_eq!(github["blurb"], "Repos, issues and pull requests");
+        assert_eq!(github["connected"], true);
+        assert_eq!(github["account_id"], "acc-gh");
+        assert_eq!(github["accounts"][0]["label"], "work");
+        // OAuth through Composio, not the typed-key form Cloudflare and Vercel use.
+        assert_eq!(github["key_based"], false);
+
+        // The payload carries the account's label and id, never a credential. A key or token that
+        // reached this document would be the leak the card exists to avoid.
+        let rendered = body.to_string();
+        for forbidden in ["token", "access_token", "client_secret", "api_key", "DUNE_COMPOSIO"] {
+            assert!(
+                !rendered.contains(forbidden),
+                "the integrations answer must never carry `{forbidden}`: {rendered}"
+            );
+        }
     }
 }

@@ -16,22 +16,129 @@
 //! **A host that cannot run a screen says so once and draws no controls.** `display_host::refusal`
 //! names what is missing and what to install; a Start button beside it would be a promise this
 //! host cannot keep.
+//!
+//! **Take over is the Mac's lease, not a second lock.** The switch posts the same
+//! `POST /v1/display/lease` the apps' pane takes, with one viewer id kept in an HttpOnly cookie, so
+//! the host records one holder and both surfaces read the same `holder`/`viewerHash`. While this
+//! browser holds it the picture forwards presses and keys to `POST /v1/display/input`, gated here
+//! against that lease; without it the page answers one sentence instead of dropping the press. The
+//! page hands the lease back on Hand back and on unload, and renews it while it is held, because the
+//! host expires an abandoned human lease (see `display_host::LEASE_TTL`).
 
 use super::{csrf_failure, csrf_ok, find_bot, gate, Gate, Section, Session, Web};
 use crate::display_host::{self, Backend};
 use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Redirect, Response};
-use axum::Form;
+use axum::{Form, Json};
 use maud::{html, Markup};
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 /// The sentence this page shows when a start or a stop succeeded: short, and in the past tense.
 const STARTED: &str = "Started. The screen is this bot's own; nothing else on this host was touched.";
 const STOPPED: &str = "Stopped. Whatever was on the screen is gone with it.";
+const TOOK: &str = "This browser has the screen. Press the picture to focus it, then click or type.";
+const HANDED_BACK: &str = "Handed back. The screen is free for the next viewer.";
+
+/// This browser's viewer identity, as a cookie.
+///
+/// The lease names a viewer by a hash of an id, and the Mac mints a fresh id per socket. A browser
+/// has no socket, so its id is one cookie: stable across reloads (the page can still say whether it
+/// holds the lease) and HttpOnly (nothing on the page can read or forge it). Without a stable id a
+/// reload would look at a human lease it cannot recognise as its own and offer Take over on top of
+/// itself.
+const VIEWER_COOKIE: &str = "dunebot.computer";
+
+/// Whose turn the screen is on, from this browser's point of view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Turn {
+    /// The single-holder lease names this browser's viewer hash.
+    ThisBrowser,
+    /// A human holds it, and that human is somewhere else (the Mac, or another browser).
+    Elsewhere,
+    /// No human holds it: free, whether or not a bot row remains.
+    Free,
+}
+
+impl Turn {
+    fn of(status: &Value, viewer_hash: &str) -> Self {
+        let lease = status.get("lease").filter(|lease| !lease.is_null());
+        let holder = lease
+            .and_then(|lease| lease.get("holder"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if holder != "human" {
+            return Turn::Free;
+        }
+        let held_by = lease
+            .and_then(|lease| lease.get("viewerHash"))
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if !held_by.is_empty() && held_by == viewer_hash {
+            Turn::ThisBrowser
+        } else {
+            Turn::Elsewhere
+        }
+    }
+
+    fn sentence(self) -> &'static str {
+        match self {
+            Turn::ThisBrowser => "This browser has the screen.",
+            Turn::Elsewhere => "The Mac has it.",
+            Turn::Free => "Free — nobody is holding the screen.",
+        }
+    }
+}
+
+/// The refusal a press gets when this browser is not the holder: one sentence, never a silent drop.
+///
+/// Tested as a value rather than through a display, because the point is the answer a person reads
+/// and not the RFB write that follows an allowed press.
+fn input_refusal(status: &Value, viewer_hash: &str) -> Option<String> {
+    match Turn::of(status, viewer_hash) {
+        Turn::ThisBrowser => None,
+        Turn::Elsewhere => Some(
+            "Another viewer has the screen. Press Take over here first, then try again.".to_string(),
+        ),
+        Turn::Free => Some("This browser does not have the screen. Press Take over, then try again.".to_string()),
+    }
+}
+
+/// This browser's viewer id and whether the page has to mint one. Minting is a cookie write on the
+/// response, so the caller knows to set the header rather than only using the value.
+fn viewer_for(headers: &HeaderMap) -> (String, bool) {
+    match super::cookie_value(headers, VIEWER_COOKIE) {
+        Some(id) => (id, false),
+        None => (crate::auth::random_token(18), true),
+    }
+}
+
+fn viewer_cookie_header(id: &str) -> String {
+    format!(
+        "{VIEWER_COOKIE}={id}; Path=/app; HttpOnly; SameSite=Strict; Max-Age={}",
+        super::SESSION_TTL_SECONDS as u64
+    )
+}
+
+/// Add the viewer cookie to a response when this request had to mint one.
+fn with_viewer(mut response: Response, id: &str, minted: bool) -> Response {
+    if minted {
+        if let Ok(value) = header::HeaderValue::from_str(&viewer_cookie_header(id)) {
+            response.headers_mut().append(header::SET_COOKIE, value);
+        }
+    }
+    response
+}
+
+/// The real screen size out of the status's `1440x900`, for turning a scaled press into a screen
+/// point. `None` means the page falls back to the frame's own pixel size.
+fn geometry_size(geometry: &str) -> Option<(u32, u32)> {
+    let (width, height) = geometry.split_once('x')?;
+    Some((width.trim().parse().ok()?, height.trim().parse().ok()?))
+}
 
 #[derive(Deserialize)]
 pub(super) struct ComputerQuery {
@@ -231,22 +338,28 @@ pub(super) async fn page(
     // The same call the apps' pane makes, behind the same gate, with the same answer.
     let snapshot = display_status(&web, &bot).await.unwrap_or_default();
     let screen = Screen::from_status(&snapshot, web.app.display_backend);
+    // The lease names a viewer by hash; this browser's identity is the cookie, so it can tell
+    // "mine" from "the Mac's" without ever holding the id on the page.
+    let (viewer, minted) = viewer_for(&headers);
+    let viewer_hash = display_host::viewer_hash(&viewer);
+    let turn = Turn::of(&snapshot, &viewer_hash);
     // One capture, only to answer "is there a picture yet". The `<img>` then fetches its own copy
     // from `…/computer/frame`, which is the copy the script swaps: embedding this one would need a
     // `data:` URL the page's CSP refuses.
     let drawn = screen.running && has_frame(&web, &bot).await;
-
     let roster = super::roster::read(&web).await;
-    Html(super::shell(
+
+    let response = Html(super::shell(
         &web,
         &session,
         &roster,
         "Computer",
         Some(&bot),
         Section::Computer,
-        body(&session, &bot, &screen, drawn, &query),
+        body(&session, &bot, &screen, drawn, turn, &query),
     ))
-    .into_response()
+    .into_response();
+    with_viewer(response, &viewer, minted)
 }
 
 /// The page, given what the host answered. Separate from the handler so a test can draw both the
@@ -256,8 +369,21 @@ fn body(
     bot: &str,
     screen: &Screen,
     has_frame: bool,
+    turn: Turn,
     query: &ComputerQuery,
 ) -> Markup {
+    // The real screen size, when the status named one. The script uses it to turn a press on the
+    // scaled picture into a point on the screen; an absent size falls back to the frame's own pixels.
+    let (screen_width, screen_height) = match geometry_size(&screen.geometry) {
+        Some((width, height)) => (width.to_string(), height.to_string()),
+        None => (String::new(), String::new()),
+    };
+    let held = turn == Turn::ThisBrowser;
+    let input_hint = match turn {
+        Turn::ThisBrowser => "This browser has the screen. Click or type on the picture.",
+        Turn::Elsewhere => "The Mac has it. Input from this browser is refused until you press Take over.",
+        Turn::Free => "Free. Press Take over to drive the screen from this browser.",
+    };
     html! {
         div class="topbar" {
             a class="button ghost" href={ "/app/bots/" (bot) } { "Chat" }
@@ -310,12 +436,63 @@ fn body(
             }
             section class="card screen-card" {
                 h2 { "The screen" }
+                // The take-over switch is the same single-holder lease the Mac's pane takes: one
+                // `POST /v1/display/lease`, this browser's viewer id, no second lock. It is drawn
+                // only when input can actually reach this screen from this host — a switch beside a
+                // screen that belongs to an engine would promise input this page cannot send.
+                @if screen.input {
+                    div class="row screen-turn" {
+                        p class="meta" { (turn.sentence()) }
+                        span class="spacer" {}
+                        @if held {
+                            form method="post" action={ "/app/bots/" (bot) "/computer/lease" } {
+                                input type="hidden" name="_csrf" value=(session.csrf);
+                                input type="hidden" name="action" value="release";
+                                button type="submit" { "Hand back" }
+                            }
+                        } @else {
+                            form method="post" action={ "/app/bots/" (bot) "/computer/lease" } {
+                                input type="hidden" name="_csrf" value=(session.csrf);
+                                input type="hidden" name="action" value="acquire";
+                                button type="submit" { "Take over" }
+                            }
+                        }
+                    }
+                }
                 @if let Some(blocker) = &screen.blocker {
                     div class="screen-note" { (capitalised(blocker)) }
                 } @else if !screen.running {
                     div class="screen-note" {
                         "Not running. Press Start — the picture appears here once the screen is up."
                     }
+                } @else if screen.input {
+                    // One wrapper for both "starting…" and the picture: the frame swap replaces the
+                    // note *inside* it, so the keyboard and pointer listeners bound to the wrapper
+                    // survive the first frame instead of needing a reload.
+                    div class="screen-input" id="screen-input"
+                        data-input-url={ "/app/bots/" (bot) "/computer/input" }
+                        data-lease-url={ "/app/bots/" (bot) "/computer/lease" }
+                        data-csrf=(session.csrf)
+                        data-holds=(if held { "1" } else { "0" })
+                        data-width=(screen_width)
+                        data-height=(screen_height)
+                        tabindex="0" {
+                        @if has_frame {
+                            img class="screen" src={ "/app/bots/" (bot) "/computer/frame" }
+                                data-screen={ "/app/bots/" (bot) "/computer/frame" }
+                                alt="The bot's screen. Press it to focus, then click or type.";
+                        } @else {
+                            div class="screen-note" data-screen-wait={ "/app/bots/" (bot) "/computer/frame" } {
+                                "starting… the screen is up and has not drawn its first frame yet."
+                            }
+                        }
+                        // The script writes the refusal here; with script off this is the honest
+                        // starting line.
+                        p class="meta" id="screen-input-state" { (input_hint) }
+                    }
+                    // The script writes here when a frame cannot be fetched; with script off the
+                    // line stays empty and the picture above is the one that was rendered.
+                    p class="meta" id="screen-state" {}
                 } @else if has_frame {
                     img class="screen" src={ "/app/bots/" (bot) "/computer/frame" }
                         data-screen={ "/app/bots/" (bot) "/computer/frame" }
@@ -428,6 +605,138 @@ fn back_to(bot: &str, outcome: Result<String, String>) -> Response {
 }
 
 // ---------------------------------------------------------------------------------------------
+// POST …/computer/lease — take over, hand back, or renew
+// ---------------------------------------------------------------------------------------------
+
+/// The same `POST /v1/display/lease` the Mac's pane calls, with this browser's cookie as the viewer.
+///
+/// A form press and the page's own heartbeat use the same route: `acquire` takes or renews the
+/// single-holder lease, `release` hands it back. Nothing here invents a second lock — the host's
+/// lease record is the one the apps read, so "whose turn" cannot differ between them.
+pub(super) async fn lease(
+    State(web): State<Arc<Web>>,
+    Path(bot): Path<String>,
+    headers: HeaderMap,
+    Form(form): Form<HashMap<String, String>>,
+) -> Response {
+    let session = match gate(&web, &headers) {
+        Gate::Ok(_, session) => session,
+        Gate::Unset => return Redirect::to("/setup").into_response(),
+        Gate::Anonymous => return Redirect::to("/app/login").into_response(),
+    };
+    if !csrf_ok(&session, &form) {
+        return csrf_failure();
+    }
+    if find_bot(&web, &bot).is_none() {
+        return super::not_found(&format!("There is no bot called `{bot}` on this host."));
+    }
+    let action = form.get("action").map(String::as_str).unwrap_or("");
+    let acquire = match action {
+        "acquire" => true,
+        "release" => false,
+        _ => {
+            return back_to(
+                &bot,
+                Err("That control did not say whether to take over or hand back.".to_string()),
+            )
+        }
+    };
+    let (viewer, minted) = viewer_for(&headers);
+    let answer = crate::display::lease(
+        State(Arc::clone(&web.app)),
+        caller(&web),
+        Json(crate::display::LeaseBody {
+            profile: bot.clone(),
+            action: Some(action.to_string()),
+            acquire: None,
+            viewer_id: Some(viewer.clone()),
+        }),
+    )
+    .await;
+    let outcome = match answer {
+        Ok(Json(value)) => {
+            if !acquire {
+                Ok(HANDED_BACK.to_string())
+            } else {
+                // Believe the host's answer, not the press: a lease that landed on another viewer
+                // is not this browser's to claim.
+                let holder = value.pointer("/lease/holder").and_then(Value::as_str).unwrap_or("");
+                let held_by = value
+                    .pointer("/lease/viewerHash")
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                if holder == "human" && held_by == display_host::viewer_hash(&viewer) {
+                    Ok(TOOK.to_string())
+                } else {
+                    Err("The host did not hand over the screen.".to_string())
+                }
+            }
+        }
+        Err((_, Json(value))) => Err(detail(&value)),
+    };
+    web.audit(
+        &session,
+        if acquire { "display.lease.acquire" } else { "display.lease.release" },
+        "web",
+        if outcome.is_ok() { "accepted" } else { "refused" },
+        &bot,
+    );
+    with_viewer(back_to(&bot, outcome), &viewer, minted)
+}
+
+/// `POST …/computer/input` — one pointer or key event from a browser that holds the lease.
+///
+/// The check is the point: the host's own `POST /v1/display/input` does not arbitrate, because the
+/// apps' input rides the viewer socket and a bot's script is allowed to press its own screen. A
+/// browser page is a *second* discrete caller, so the page gates it here against the same lease the
+/// switch shows. Not holding it answers one sentence, never a silent drop: a click that did nothing
+/// is indistinguishable from a broken screen.
+pub(super) async fn input(
+    State(web): State<Arc<Web>>,
+    Path(bot): Path<String>,
+    headers: HeaderMap,
+    Json(mut body): Json<Value>,
+) -> Response {
+    let session = match gate(&web, &headers) {
+        Gate::Ok(_, session) => session,
+        Gate::Unset => return json_refusal(StatusCode::CONFLICT, "This host is not set up yet."),
+        Gate::Anonymous => return json_refusal(StatusCode::UNAUTHORIZED, "Sign in first."),
+    };
+    if find_bot(&web, &bot).is_none() {
+        return json_refusal(
+            StatusCode::NOT_FOUND,
+            format!("There is no bot called `{bot}` on this host."),
+        );
+    }
+    let token = body.get("_csrf").and_then(Value::as_str).unwrap_or("");
+    if !super::same_token(token, &session.csrf) {
+        return json_refusal(
+            StatusCode::FORBIDDEN,
+            "This press did not carry the page's session token. Reload the page and try again.",
+        );
+    }
+    let (viewer, _) = viewer_for(&headers);
+    let viewer_hash = display_host::viewer_hash(&viewer);
+    let snapshot = display_status(&web, &bot).await.unwrap_or_default();
+    if let Some(sentence) = input_refusal(&snapshot, &viewer_hash) {
+        return json_refusal(StatusCode::CONFLICT, sentence);
+    }
+    if let Some(map) = body.as_object_mut() {
+        map.remove("_csrf");
+        map.insert("profile".to_string(), json!(bot));
+    }
+    match crate::display::input(State(Arc::clone(&web.app)), caller(&web), Json(body)).await {
+        Ok(Json(value)) => (StatusCode::OK, Json(value)).into_response(),
+        Err((status, Json(value))) => (status, Json(value)).into_response(),
+    }
+}
+
+/// A refusal a script can read: one sentence under `detail`, the same shape the host routes answer.
+fn json_refusal(status: StatusCode, message: impl Into<String>) -> Response {
+    (status, Json(json!({ "detail": message.into() }))).into_response()
+}
+
+// ---------------------------------------------------------------------------------------------
 // GET …/computer/frame — the newest frame, as the `<img>`'s source
 // ---------------------------------------------------------------------------------------------
 
@@ -518,7 +827,7 @@ mod tests {
         assert!(screen.running);
         assert!(screen.input);
         assert_eq!(screen.blocker, None);
-        let markup = body(&session(), "aria", &screen, true, &ComputerQuery { notice: None, error: None })
+        let markup = body(&session(), "aria", &screen, true, Turn::Free, &ComputerQuery { notice: None, error: None })
             .into_string();
         assert!(markup.contains("Running on :90"), "{markup}");
         assert!(markup.contains("1440x900"), "{markup}");
@@ -527,6 +836,89 @@ mod tests {
         assert!(!markup.contains("action=\"/app/bots/aria/computer/start\""), "{markup}");
         assert!(markup.contains("data-screen=\"/app/bots/aria/computer/frame\""), "{markup}");
         assert!(markup.contains("value=\"token\""), "the form carries the CSRF token: {markup}");
+        // Free is a Take over button, not a Hand back: nobody holds the lease yet.
+        assert!(markup.contains(">Take over</button>"), "{markup}");
+        assert!(!markup.contains(">Hand back</button>"), "{markup}");
+        assert!(markup.contains("data-input-url=\"/app/bots/aria/computer/input\""), "{markup}");
+        assert!(markup.contains("data-width=\"1440\""), "the real geometry rides the picture: {markup}");
+    }
+
+    /// The page draws the take-over switch, and a press that is not the holder's is refused with a
+    /// sentence before it ever reaches the display.
+    #[test]
+    fn a_free_screen_draws_take_over_and_a_click_without_the_lease_is_refused() {
+        let status = json!({
+            "profile": "aria",
+            "running": true,
+            "installed": true,
+            "display": ":90",
+            "geometry": "1440x900",
+            "input": true,
+            "lease": null,
+        });
+        let screen = Screen::from_status(&status, Backend::Host);
+        let markup = body(&session(), "aria", &screen, true, Turn::Free, &ComputerQuery { notice: None, error: None })
+            .into_string();
+        assert!(markup.contains(">Take over</button>"), "the control is on the page: {markup}");
+
+        let viewer = display_host::viewer_hash("this-browser");
+        let refusal = input_refusal(&status, &viewer).expect("a press without the lease is refused");
+        assert!(
+            refusal.contains("Press Take over"),
+            "the refusal says what to do next, not just no: {refusal}"
+        );
+        assert!(
+            !refusal.contains('\n'),
+            "the refusal is one sentence, not a paragraph: {refusal}"
+        );
+    }
+
+    /// A lease this browser holds turns the switch into Hand back and enables input.
+    #[test]
+    fn a_lease_this_browser_holds_is_hand_back_and_input_is_allowed() {
+        let viewer = "this-browser";
+        let status = json!({
+            "profile": "aria",
+            "running": true,
+            "installed": true,
+            "display": ":90",
+            "geometry": "1440x900",
+            "input": true,
+            "lease": {"holder": "human", "viewerHash": display_host::viewer_hash(viewer)},
+        });
+        let screen = Screen::from_status(&status, Backend::Host);
+        let turn = Turn::of(&status, &display_host::viewer_hash(viewer));
+        assert_eq!(turn, Turn::ThisBrowser);
+        assert!(input_refusal(&status, &display_host::viewer_hash(viewer)).is_none());
+        let markup = body(&session(), "aria", &screen, true, turn, &ComputerQuery { notice: None, error: None })
+            .into_string();
+        assert!(markup.contains(">Hand back</button>"), "{markup}");
+        assert!(!markup.contains(">Take over</button>"), "{markup}");
+        assert!(markup.contains("This browser has the screen."), "{markup}");
+        assert!(markup.contains("data-holds=\"1\""), "the picture knows it may send input: {markup}");
+    }
+
+    /// Someone else's human lease is named, and this browser may not type into it.
+    #[test]
+    fn another_viewers_lease_says_the_mac_has_it_and_refuses_input() {
+        let status = json!({
+            "profile": "aria",
+            "running": true,
+            "installed": true,
+            "display": ":90",
+            "geometry": "1440x900",
+            "input": true,
+            "lease": {"holder": "human", "viewerHash": display_host::viewer_hash("the-mac")},
+        });
+        let screen = Screen::from_status(&status, Backend::Host);
+        let ours = display_host::viewer_hash("this-browser");
+        assert_eq!(Turn::of(&status, &ours), Turn::Elsewhere);
+        assert!(input_refusal(&status, &ours).expect("refused").contains("Another viewer"));
+        let markup = body(&session(), "aria", &screen, true, Turn::Elsewhere, &ComputerQuery { notice: None, error: None })
+            .into_string();
+        assert!(markup.contains("The Mac has it."), "{markup}");
+        assert!(markup.contains(">Take over</button>"), "{markup}");
+        assert!(markup.contains("data-holds=\"0\""), "{markup}");
     }
 
     /// A host with no X: one sentence, and no control that could only fail.
@@ -542,7 +934,7 @@ mod tests {
             "blocker": blocker,
         });
         let screen = Screen::from_status(&status, Backend::Host);
-        let markup = body(&session(), "aria", &screen, false, &ComputerQuery { notice: None, error: None })
+        let markup = body(&session(), "aria", &screen, false, Turn::Free, &ComputerQuery { notice: None, error: None })
             .into_string();
         assert!(markup.contains("no display"), "{markup}");
         assert!(markup.contains("Xvfb"), "the refusal names what to install: {markup}");
@@ -565,7 +957,7 @@ mod tests {
             "input": true,
         });
         let screen = Screen::from_status(&status, Backend::Host);
-        let markup = body(&session(), "aria", &screen, false, &ComputerQuery { notice: None, error: None })
+        let markup = body(&session(), "aria", &screen, false, Turn::Free, &ComputerQuery { notice: None, error: None })
             .into_string();
         assert!(markup.contains("starting…"), "{markup}");
         assert!(markup.contains("data-screen-wait=\"/app/bots/aria/computer/frame\""), "{markup}");
@@ -585,7 +977,7 @@ mod tests {
         });
         let screen = Screen::from_status(&status, Backend::Engine);
         assert!(!screen.input);
-        let markup = body(&session(), "aria", &screen, true, &ComputerQuery { notice: None, error: None })
+        let markup = body(&session(), "aria", &screen, true, Turn::Free, &ComputerQuery { notice: None, error: None })
             .into_string();
         assert!(markup.contains("no input from this host"), "{markup}");
     }

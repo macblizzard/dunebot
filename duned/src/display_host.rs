@@ -45,6 +45,14 @@ const RFB_PORT_SPAN: u16 = 60;
 const DISPLAY_BASE: u16 = 90;
 const DISPLAY_SPAN: u16 = 50;
 const TICKET_TTL: Duration = Duration::from_secs(60);
+/// How long a human take-over holds without a sign of life.
+///
+/// The Mac hands the lease back when its pane closes, and the web page hands it back on unload, but
+/// a tab that is killed or a laptop that sleeps sends neither. A lease with no expiry then locks the
+/// owner out of their own screen for ever. Fifteen minutes is far longer than any pause in a real
+/// session and short enough to be an answer rather than a lock; a holder that is still there renews
+/// by acquiring again (the web page does this while it holds).
+const LEASE_TTL: Duration = Duration::from_secs(15 * 60);
 const START_TIMEOUT: Duration = Duration::from_secs(25);
 
 /// The path of one of `REQUIRED`, or `None`.
@@ -602,11 +610,27 @@ struct Lease {
     epoch: u64,
     since: u64,
     viewer_hash: String,
+    /// When a *human* lease stops counting. A bot-held row is not a lock, so it never lapses: the
+    /// field is only consulted for `holder == "human"`.
+    expires: Instant,
 }
 
 fn leases() -> &'static Mutex<HashMap<String, Lease>> {
     static LEASES: OnceLock<Mutex<HashMap<String, Lease>>> = OnceLock::new();
     LEASES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// What a viewer id looks like in the lease: a hash, never the id, so the record says *who* without
+/// keeping a credential. The web page hashes its cookie the same way to ask "is this me?".
+pub(crate) fn viewer_hash(viewer_id: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut digest = Sha256::new();
+    digest.update(viewer_id.as_bytes());
+    digest.finalize().iter().take(8).map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn lease_view(lease: Option<&Lease>) -> Value {
@@ -627,29 +651,62 @@ fn lease_view(lease: Option<&Lease>) -> Value {
 /// nothing in this host's input path is gated on who holds control. So the answer is the truthful
 /// one — the holder is recorded, and the pane's switch says whose turn it is — but no call is ever
 /// refused for "not the holder", because refusing would be the pretense, not the safety.
+///
+/// A human lease carries an expiry (see `LEASE_TTL`) so an abandoned tab cannot hold the screen for
+/// ever; acquiring again while already holding renews it, which is how a page that is still open
+/// keeps it.
 pub fn lease(profile: &str, acquire: bool, viewer_id: &str) -> Value {
     let holder = if acquire { "human" } else { "bot" };
+    let hash = viewer_hash(viewer_id);
     let mut map = leases().lock().unwrap();
     let previous = map.get(profile).cloned();
+    // A renewal by the same viewer is the same hold: keeping its epoch and start time means a
+    // page's heartbeat does not look like a new takeover to anything reading the record.
+    let continuing = acquire
+        && previous
+            .as_ref()
+            .is_some_and(|l| l.holder == "human" && l.viewer_hash == hash && Instant::now() < l.expires);
     let entry = Lease {
         holder,
-        epoch: previous.as_ref().map(|l| l.epoch + 1).unwrap_or(1),
-        since: SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0),
+        epoch: match (&continuing, &previous) {
+            (true, Some(l)) => l.epoch,
+            _ => previous.as_ref().map(|l| l.epoch + 1).unwrap_or(1),
+        },
+        since: match (&continuing, &previous) {
+            (true, Some(l)) => l.since,
+            _ => now_secs(),
+        },
         // A hash, never the id: the store keeps who is driving, not a credential. The engine's own
         // snapshot uses `viewer_hash` for the same reason, and the pane only compares them.
-        viewer_hash: {
-            use sha2::{Digest, Sha256};
-            let mut digest = Sha256::new();
-            digest.update(viewer_id.as_bytes());
-            digest.finalize().iter().take(8).map(|byte| format!("{byte:02x}")).collect()
-        },
+        viewer_hash: hash,
+        expires: if acquire { Instant::now() + LEASE_TTL } else { Instant::now() },
     };
     map.insert(profile.to_string(), entry.clone());
     json!({ "lease": lease_view(Some(&entry)) })
 }
 
+/// The holder, after expiry has been applied.
+///
+/// An expired human lease becomes a bot lease rather than vanishing: the apps clear their "you are
+/// in control" chip on `holder == "bot"` (a null lease would leave it lit), and "the bot has it" is
+/// the truth a lapse means.
 fn lease_state(profile: &str) -> Value {
-    let map = leases().lock().unwrap();
+    let mut map = leases().lock().unwrap();
+    let lapsed = match map.get(profile) {
+        Some(entry) if entry.holder == "human" && Instant::now() >= entry.expires => {
+            Some(Lease {
+                holder: "bot",
+                epoch: entry.epoch + 1,
+                since: now_secs(),
+                viewer_hash: entry.viewer_hash.clone(),
+                expires: Instant::now(),
+            })
+        }
+        _ => None,
+    };
+    if let Some(entry) = lapsed {
+        map.insert(profile.to_string(), entry);
+    }
     lease_view(map.get(profile))
 }
 
@@ -858,6 +915,24 @@ pub(crate) mod tests {
         assert_eq!(socket_address("wss://dune.ts.net:8443/api/ws"), Some(("dune.ts.net".into(), 8443)));
         assert_eq!(socket_address("ws://[::1]:9121/api/ws"), Some(("::1".into(), 9121)));
         assert_eq!(socket_address("ws://127.0.0.1:9121"), Some(("127.0.0.1".into(), 9121)));
+    }
+
+    /// A human take-over lapses to the bot after `LEASE_TTL`, so a tab that was killed without a
+    /// hand-back cannot hold the whole host's screen for ever.
+    #[test]
+    fn a_human_lease_expires_and_becomes_the_bots() {
+        use super::{lease, lease_state, leases};
+        let profile = format!("lease-expiry-{}", std::process::id());
+        let acquired = lease(&profile, true, "viewer-1");
+        assert_eq!(acquired["lease"]["holder"], "human");
+        {
+            let mut map = leases().lock().unwrap();
+            map.get_mut(&profile).expect("the acquired lease").expires = std::time::Instant::now();
+        }
+        let lapsed = lease_state(&profile);
+        assert_eq!(lapsed["holder"], "bot", "an expired human hold is the bot's again: {lapsed}");
+        assert_eq!(lapsed["epoch"], 2, "the lapse is a new epoch, so a stale chip can clear: {lapsed}");
+        leases().lock().unwrap().remove(&profile);
     }
 
     /// The state the owner's host was in: nothing on the engine socket. `auto` must pick the host

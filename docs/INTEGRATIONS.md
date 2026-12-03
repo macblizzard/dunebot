@@ -3,8 +3,9 @@
 Dunebot's Integrations screen connects your own Google account to the agent, so a bot can read your mail,
 check a calendar or look something up on a map without you copying anything into the chat.
 
-Eight services: the six Google ones — Gmail, Calendar, Drive, Docs, Sheets, Maps — plus Cloudflare and
-Vercel, which connect with an API key. The connection is yours: it runs through
+Nine services: the six Google ones — Gmail, Calendar, Drive, Docs, Sheets, Maps — plus GitHub, Cloudflare
+and Vercel. GitHub joins the OAuth group, so its Connect is the same press as Google's; Cloudflare and
+Vercel connect with an API key. The connection is yours: it runs through
 [Composio](https://composio.dev) with **your** project key, and the tokens stay on Composio's side. Your
 host holds only the key. No account, no relay, no service of ours in the path.
 
@@ -59,10 +60,11 @@ failing (`Tools/site/check_drift.py`, `catalog`). Adding a service to `CATALOG` 
 | Google Docs | `googledocs` | Read and write documents |
 | Google Sheets | `googlesheets` | Read and edit spreadsheets |
 | Google Maps | `googlemaps` | Places, directions and distance |
+| GitHub | `github` | Repos, issues and pull requests |
 | Cloudflare | `cloudflare` | DNS, cache and Workers |
 | Vercel | `vercel` | Deployments, domains and projects |
 
-The screen offers only these eight: a card for anything else would promise a connection no host can
+The screen offers only these nine: a card for anything else would promise a connection no host can
 make. A toolkit Composio does not support on your plan is reported as unavailable instead of pretending
 to connect.
 

@@ -365,6 +365,10 @@ pub(crate) fn router_with(web: Arc<Web>) -> Router {
         .route("/app/bots/{bot}/computer", get(computer::page))
         .route("/app/bots/{bot}/computer/start", post(computer::start))
         .route("/app/bots/{bot}/computer/stop", post(computer::stop))
+        // The take-over switch and the presses it forwards: the same `POST /v1/display/lease`
+        // the Mac's pane calls, so one holder record serves both. See `web/computer.rs`.
+        .route("/app/bots/{bot}/computer/lease", post(computer::lease))
+        .route("/app/bots/{bot}/computer/input", post(computer::input))
         // The newest frame as an `<img>` source: the page's CSP allows no `data:` URL, so the PNG
         // `display_host::thumbnail` returns is decoded and answered from this origin.
         .route("/app/bots/{bot}/computer/frame", get(computer::frame))
