@@ -7,8 +7,10 @@ import UniformTypeIdentifiers
 
 /// The default soul: one text, on the host, with Dunebot's own as the fallback.
 public struct DefaultSoulPane: View {
+    private let current: String
     private let builtIn: String?
     private let present: Bool
+    private let readFailed: Bool
     private let isBusy: Bool
     private let showsHeading: Bool
     private let save: (String) async -> String?
@@ -17,6 +19,9 @@ public struct DefaultSoulPane: View {
     @State private var text: String
     @State private var status: String?
     @State private var working = false
+    /// The built-in text this pane has seen, kept so Clear can show it again on a host whose answer
+    /// after the clear does not repeat it. Nil until the host has served one.
+    @State private var seenBuiltIn: String?
 
     /// The editor's height: six to eight lines at the body size.
     ///
@@ -30,6 +35,14 @@ public struct DefaultSoulPane: View {
     private static let editorHeight: CGFloat = 148
 
     /// - Parameters:
+    ///   - current: the text `GET /v1/bot-defaults` serves in `soul.text` — the owner's saved
+    ///     default, or the built-in the host is serving while nothing is saved.
+    ///   - builtIn: the host's own default, when it names one. Used when `current` is empty, so a
+    ///     fresh host still shows the instructions a new bot will get.
+    ///   - present: whether the owner has saved a default of their own. This is what the line above
+    ///     the box reports, not whether there is text to show.
+    ///   - readFailed: whether the last read of the defaults failed. The box then stays empty
+    ///     rather than showing a stale or invented paragraph.
     ///   - showsHeading: whether this pane draws its own "What a new bot starts from" title. The
     ///     phone's Settings row has no header of its own, so it keeps one; the Mac's Bots list
     ///     names the section in the list header instead, so passing `false` there is what stops the
@@ -37,17 +50,22 @@ public struct DefaultSoulPane: View {
     public init(current: String,
                 builtIn: String?,
                 present: Bool,
+                readFailed: Bool = false,
                 isBusy: Bool = false,
                 showsHeading: Bool = true,
                 save: @escaping (String) async -> String?,
                 onChange: @escaping () async -> Void) {
+        self.current = current
         self.builtIn = builtIn
         self.present = present
+        self.readFailed = readFailed
         self.isBusy = isBusy
         self.showsHeading = showsHeading
         self.save = save
         self.onChange = onChange
-        _text = State(initialValue: current)
+        _text = State(initialValue: Self.shownText(saved: current,
+                                                  builtIn: builtIn,
+                                                  readFailed: readFailed))
     }
 
     public var body: some View {
@@ -57,9 +75,7 @@ public struct DefaultSoulPane: View {
                     .font(TypeScale.font(TypeScale.md, weight: .semibold))
                     .foregroundStyle(Tokens.textPrimary)
             }
-            Text(present
-                 ? "Every bot you create begins with this. Existing bots keep their own soul."
-                 : "Nothing set, so a new bot begins with Dunebot's default instructions.")
+            Text(provenance)
                 .font(TypeScale.font(TypeScale.caption))
                 .foregroundStyle(Tokens.textMuted)
                 .fixedSize(horizontal: false, vertical: true)
@@ -76,8 +92,7 @@ public struct DefaultSoulPane: View {
                     .stroke(Tokens.border, lineWidth: 1))
                 .overlay(alignment: .topLeading) {
                     if text.isEmpty {
-                        Text(builtIn.map { "Dunebot's default:\n\($0.prefix(160))…" }
-                             ?? "Type the instructions a new bot should start with.")
+                        Text("Type the instructions a new bot should start with.")
                             .font(TypeScale.font(TypeScale.caption))
                             .foregroundStyle(Tokens.textDim)
                             .padding(.horizontal, 12)
@@ -125,6 +140,13 @@ public struct DefaultSoulPane: View {
             }
         }
         .padding(.vertical, 4)
+        // The text arrives after the pane is first built — `loadBotDefaults()` runs in the screen's
+        // `.task`, which starts after the first render. A `State(initialValue:)` is read once, so
+        // the box stayed empty with the host's text sitting in `botDefaults` (reported with a
+        // screenshot, 2026-12-03). Following the host's text by identity is what fills it whenever
+        // the answer lands, whichever provenance it has; `initial: true` also covers a pane built
+        // after the answer was already in the model.
+        .onChange(of: hostText, initial: true) { followHostText() }
         // The pane's own vertical size, not the row's.
         //
         // This is the half a fixed editor height cannot do. In the Mac's Bots list this pane is the
@@ -137,6 +159,51 @@ public struct DefaultSoulPane: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
+    /// What the host is serving, with the built-in as the fallback when the saved text is empty.
+    ///
+    /// A failed read is different from an empty answer: the box must not keep text from before a
+    /// failed read, and it must not fill itself with a paragraph the app made up.
+    private var hostText: String {
+        Self.shownText(saved: current, builtIn: builtIn, readFailed: readFailed)
+    }
+
+    /// Whether the owner has written this default, rather than the host serving its built-in.
+    private var hasSavedDefault: Bool {
+        present && !current.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// The one line that tells the owner where the text in the box came from.
+    private var provenance: String {
+        if readFailed { return "The defaults could not be read." }
+        if hasSavedDefault { return "Your default — new bots start from this" }
+        if !hostText.isEmpty { return "Built into this host — edit it and Save to make it yours" }
+        // The host answered with no text at all: say that plainly rather than claim a built-in
+        // paragraph the app does not have.
+        return "No default yet — type the instructions a new bot should start with."
+    }
+
+    private static func shownText(saved: String, builtIn: String?, readFailed: Bool) -> String {
+        if readFailed { return "" }
+        let hasSaved = !saved.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        if hasSaved { return saved }
+        return builtIn ?? ""
+    }
+
+    /// Put the host's answer in the box, and remember the built-in so a clear can restore it.
+    private func followHostText() {
+        if let builtIn, !builtIn.isEmpty { seenBuiltIn = builtIn }
+        if !hasSavedDefault, !hostText.isEmpty { seenBuiltIn = hostText }
+        if readFailed {
+            text = ""
+        } else if hostText.isEmpty {
+            // A clear makes the host answer with no saved text. The built-in a new bot would still
+            // get is the one this pane saw before the clear, not a blank box.
+            text = seenBuiltIn ?? ""
+        } else {
+            text = hostText
+        }
+    }
+
     private func commit(reset: Bool) async {
         working = true
         defer { working = false }
@@ -145,9 +212,12 @@ public struct DefaultSoulPane: View {
             status = failure
             return
         }
-        if reset { text = "" }
-        status = reset ? "Back to Dunebot's default." : "Saved. New bots start from this."
+        // A clear removes the owner's text, so the box has to read the host again to learn what a
+        // new bot now starts from.
         await onChange()
+        status = reset
+            ? "Cleared. New bots start from this host's built-in again, and the box shows it above."
+            : "Saved. New bots start from this."
     }
 }
 

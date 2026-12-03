@@ -42,6 +42,7 @@ struct SettingsScreen: View {
             DefaultSoulPane(current: model.botDefaults.soul.text,
                             builtIn: model.botDefaults.builtIn,
                             present: model.botDefaults.soul.present,
+                            readFailed: model.botDefaultsReadFailed,
                             isBusy: model.rosterBusy,
                             save: { await model.saveDefaultSoul($0) },
                             onChange: { await model.loadBotDefaults() })

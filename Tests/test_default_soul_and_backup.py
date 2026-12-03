@@ -166,6 +166,12 @@ class BothAppsEditTheSameThing(unittest.TestCase):
         self.assertIn("public struct BotDefaults", KIT)
         self.assertIn("public struct BackupRestoreResult", KIT)
         self.assertIn('case builtIn = "built_in"', KIT)
+        # The keys are named explicitly, so the decoder must not rewrite them first: with
+        # `.convertFromSnakeCase`, `built_in` and `updated_at` never match their CodingKeys.
+        self.assertIn('case updatedAt = "updated_at"', KIT)
+        defaults_block = KIT[KIT.index("public struct BotDefaults"):
+                            KIT.index("public struct BackupRestoreResult")]
+        self.assertNotIn("keyDecodingStrategy = .convertFromSnakeCase", defaults_block)
 
     def test_a_restore_rereads_the_roster(self) -> None:
         self.assertIn("await loadBots()", MODEL)
@@ -186,6 +192,55 @@ class BothAppsEditTheSameThing(unittest.TestCase):
     def test_the_routine_restart_is_not_hidden(self) -> None:
         self.assertIn("restartRequired", KIT)
         self.assertIn("restart the host for the restored routines to run", PANES)
+
+
+class TheBoxStartsWithTheTextTheHostServes(unittest.TestCase):
+    """The owner's screenshot: an empty box while the host was answering with a default soul.
+
+    The pane was seeded once in `init`, before `loadBotDefaults()` had answered, and a `@State`
+    initial value is never read again — so the text sat in the model and never reached the editor.
+    These pin the two properties that stop it: the box follows the decoded `soul.text`, and the
+    line above it says where that text came from.
+    """
+
+    def test_the_editor_follows_the_hosts_text_after_it_lands(self) -> None:
+        # Both apps hand the pane the decoded text, not a flag saying a default was saved.
+        self.assertIn("DefaultSoulPane(current: model.botDefaults.soul.text", IOS)
+        self.assertIn("DefaultSoulPane(current: model.botDefaults.soul.text", MAC)
+        self.assertIn("private let current: String", PANES)
+        self.assertIn("readFailed: model.botDefaultsReadFailed", IOS)
+        self.assertIn("readFailed: model.botDefaultsReadFailed", MAC)
+        # The Mac pane sits in a tab that reaches the model through the store; it must observe the
+        # model itself or the answer that arrives after the first render never redraws the box.
+        self.assertIn("@ObservedObject var model: AppModel", MAC)
+        self.assertIn("model: store.model", MAC)
+        # The host's answer can arrive after the first render, so the editor follows it by identity.
+        self.assertIn(".onChange(of: hostText, initial: true)", PANES)
+        self.assertIn("text = hostText", PANES)
+        self.assertIn("_text = State(initialValue: Self.shownText(saved: current,", PANES)
+        self.assertNotIn("_text = State(initialValue: current)", PANES,
+                         "a one-shot seed leaves the box empty when the answer lands later")
+        self.assertIn("return builtIn ?? \"\"", PANES,
+                      "an empty saved text must fall back to the host's built-in, not a blank box")
+
+    def test_the_line_above_the_box_names_both_provenances(self) -> None:
+        self.assertIn("Built into this host — edit it and Save to make it yours", PANES)
+        self.assertIn("Your default — new bots start from this", PANES)
+        self.assertIn("The defaults could not be read.", PANES)
+        self.assertIn("Text(provenance)", PANES)
+
+    def test_a_clear_rereads_and_shows_the_builtin_again(self) -> None:
+        commit = PANES[PANES.index("private func commit(reset: Bool) async"):]
+        self.assertIn("await onChange()", commit,
+                      "a clear must re-read the defaults instead of assuming an empty box")
+        self.assertIn("Cleared. New bots start from this host's built-in again", commit)
+        self.assertIn("seenBuiltIn", PANES,
+                      "the built-in the host served before the clear is kept for the box")
+
+    def test_a_failed_read_says_so_and_does_not_invent_text(self) -> None:
+        self.assertIn("botDefaultsReadFailed", MODEL)
+        self.assertIn("botDefaultsReadFailed = true", MODEL)
+        self.assertIn("if readFailed { return \"\" }", PANES)
 
 
 if __name__ == "__main__":

@@ -15,6 +15,11 @@ public struct BotDefaultSoul: Codable, Sendable, Equatable {
         self.updatedAt = updatedAt
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case text, chars, present
+        case updatedAt = "updated_at"
+    }
+
     /// What a new bot starts from when the owner has not written anything here.
     public static let none = BotDefaultSoul()
 }
@@ -22,8 +27,8 @@ public struct BotDefaultSoul: Codable, Sendable, Equatable {
 /// `GET /v1/bot-defaults`: the owner's text, and the one Dunebot itself would use.
 public struct BotDefaults: Codable, Sendable, Equatable {
     public var soul: BotDefaultSoul
-    /// Nil when the host could not read Dunebot's own default — the screen then says "Dunebot's
-    /// default" instead of inventing a paragraph.
+    /// The host's own default text, when it sends one. The pane falls back to it when the saved
+    /// default is empty, and never invents a paragraph when it is nil.
     public var builtIn: String?
 
     public init(soul: BotDefaultSoul = .none, builtIn: String? = nil) {
@@ -40,7 +45,9 @@ public struct BotDefaults: Codable, Sendable, Equatable {
 
     public static func decode(_ data: Data) throws -> BotDefaults {
         let decoder = JSONDecoder()
-        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        // No `.convertFromSnakeCase` here: `built_in` and `updated_at` are named in each type's
+        // `CodingKeys`, and the strategy would rewrite those keys before matching them, leaving
+        // `builtIn` nil even when the host sent a built-in paragraph.
         decoder.dateDecodingStrategy = .iso8601
         return try decoder.decode(BotDefaults.self, from: data)
     }
