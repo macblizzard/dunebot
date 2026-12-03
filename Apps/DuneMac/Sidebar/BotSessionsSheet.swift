@@ -21,6 +21,11 @@ struct BotSessionsSheet: View {
     var onOpen: (SessionSummary) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    /// Whether this sheet's window is key. AppKit's tracking stops when it is not, without sending
+    /// an exit, so the hover is dropped on that edge.
+    @Environment(\.controlActiveState) private var controlActive
+    /// The row under the pointer — one value for the sheet, the same way the roster keeps its own.
+    /// The rows report their crossings here; none holds a flag of its own.
     @State private var hoveredID: String?
 
     private var rows: [SessionSummary] { model.sessions }
@@ -51,6 +56,15 @@ struct BotSessionsSheet: View {
         .padding(16)
         .frame(width: 560, height: 470)
         .background(Tokens.canvas)
+        // The hover cannot outlive the row it was on: a resume changes the row marked OPEN, the
+        // filter rebuilds the list under the pointer, and a window that is not key has no pointer
+        // over the sheet at all. None of those sends the row an exit. The scroll is handled inside
+        // the scroll content, where the scroll view can be found.
+        .onChange(of: model.selectedSessionID) { _, _ in clearHover() }
+        .onChange(of: query) { _, _ in clearHover() }
+        .onChange(of: controlActive) { _, state in
+            if state != .key { clearHover() }
+        }
         // Re-read on every open: a session started on the phone while this Mac was asleep is not
         // in the list this host sent an hour ago.
         .task(id: bot.id) { await model.loadSessions() }
@@ -93,6 +107,10 @@ struct BotSessionsSheet: View {
                 }
             }
             .padding(.vertical, 4)
+            // A scroll moves the rows under a resting pointer without sending any row an exit, so
+            // the hover is dropped here rather than left on the row that scrolled away. Inside the
+            // content, because `enclosingScrollView` is nil outside it.
+            .reportingScrollMovement { clearHover() }
         }
         .background(
             RoundedRectangle(cornerRadius: Tokens.radiusCard, style: .continuous)
@@ -179,18 +197,35 @@ struct BotSessionsSheet: View {
             .contentShape(Rectangle())
             .background(
                 RoundedRectangle(cornerRadius: Tokens.radiusControl, style: .continuous)
-                    .fill(isCurrent ? Tokens.controlActive
-                          : (isHovered ? Tokens.controlHover : .clear))
+                    .fill(rowFill(selected: isCurrent, hovered: isHovered))
             )
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 4)
-        .onHover { inside in
-            if inside { hoveredID = session.id }
-            else if hoveredID == session.id { hoveredID = nil }
-        }
+        .onHover { hovering(session.id, inside: $0) }
         .help(session.preview ?? session.displayTitle)
         .duneFocusQuiet()
+    }
+
+    /// The one rule for a row's fill: selected, hovered, or neither — in that order, in one place.
+    /// Two rules drawing one row is how a list ends up looking like it has two selections.
+    private func rowFill(selected: Bool, hovered: Bool) -> Color {
+        if selected { return Tokens.controlActive }
+        return hovered ? Tokens.controlHover : .clear
+    }
+
+    /// One row's pointer, said once for the sheet. Entering replaces whatever was lit, so a missing
+    /// exit can never leave two rows bright.
+    private func hovering(_ id: String, inside: Bool) {
+        if inside { hoveredID = id }
+        else if hoveredID == id { hoveredID = nil }
+    }
+
+    /// Drops the hover when the list moves without the pointer: a scroll, a resume, a new filter,
+    /// or a window that is no longer key. None of those delivers `onHover(false)`.
+    private func clearHover() {
+        guard hoveredID != nil else { return }
+        hoveredID = nil
     }
 
     private var loading: some View {

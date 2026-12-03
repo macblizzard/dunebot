@@ -324,12 +324,14 @@ class KeyboardStopsKeepTheirOwnAffordance(unittest.TestCase):
     def test_the_bot_row_draws_its_own_focus(self) -> None:
         # The ring is replaced by the row's existing "live" state: the hover fill and its hairline,
         # on the focus the row already tracks. The ⋯ it used to reveal is gone (2026-11-25), so the
-        # row's own focus is the only focus state left on it.
+        # row's own focus is the only focus state left on it. The fill is one function
+        # (`botFill` → `rowFill`) so the row can only be drawn one way.
         self.assertIn("let holdsKeyboardFocus = focusedRow == bot.id", self.rows)
-        self.assertIn("isHovered || holdsKeyboardFocus ? Tokens.controlHover", self.rows)
+        self.assertIn(".fill(botFill(bot,", self.rows)
+        self.assertIn("hovered: isHovered || holdsKeyboardFocus", self.rows)
         self.assertIn("(isHovered || holdsKeyboardFocus) && !isSelected ? 1 : 0", self.rows)
         # And not the accent: a focused row is not a selected one.
-        focus_lines = [l for l in self.rows.splitlines() if "holdsKeyboardFocus ?" in l]
+        focus_lines = [l for l in self.rows.splitlines() if "holdsKeyboardFocus" in l]
         self.assertTrue(focus_lines)
         for line in focus_lines:
             self.assertNotIn("accent", line)

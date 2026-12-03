@@ -372,8 +372,12 @@ class TheBotRowHasNoOverflowButton(unittest.TestCase):
 
     def test_the_hover_state_itself_is_kept(self) -> None:
         row = self.mac_row()
-        # The fill is what says a row is live; only the ⋯ goes.
-        self.assertIn("isHovered || holdsKeyboardFocus ? Tokens.controlHover", row)
+        # The fill is what says a row is live; only the ⋯ goes. The rule itself is one function
+        # now (`botFill` → `rowFill`), so the row names that function instead of spelling a second
+        # copy of the fill — which is how a row's hover outlived its row (2026-12-03).
+        self.assertIn(".fill(botFill(bot,", row)
+        self.assertIn("hovered: isHovered || holdsKeyboardFocus", self.MAC_SOURCE)
+        self.assertIn("Tokens.controlHover", self.MAC_SOURCE)
         self.assertIn("(isHovered || holdsKeyboardFocus) && !isSelected ? 1 : 0", row)
         self.assertIn("wakesOnHover: isHovered", row)
         # Keyboard focus still lights the row — there is no system focus ring on it.
