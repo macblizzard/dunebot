@@ -217,7 +217,9 @@ extension MacSettingsView {
         case .chat:
             ChatSettingsTab(store: store)
         case .bots:
-            BotsSettingsTab(store: store, botForSettings: $botForSettings)
+            BotsSettingsTab(store: store,
+                            model: store.model,
+                            botForSettings: $botForSettings)
         case .approvals:
             // One switch for every bot's approval policy: about what the bots may *do*.
             ApprovalSettingsTab(store: store)
@@ -359,9 +361,13 @@ private struct ChatSettingsTab: View {
 /// in front of you, plus the pin/hide switches that shape the panel's order.
 private struct BotsSettingsTab: View {
     @ObservedObject var store: WorkspaceStore
+    /// The model is observed in its own right, not reached through `store.model`.
+    ///
+    /// The host's default soul is loaded in this tab's `.task`, after the first render. A view
+    /// that only observed the store would never be told the answer arrived, so the box stayed
+    /// empty even though `botDefaults` had the text (reported with a screenshot, 2026-12-03).
+    @ObservedObject var model: AppModel
     @Binding var botForSettings: Bot?
-
-    private var model: AppModel { store.model }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -390,6 +396,7 @@ private struct BotsSettingsTab: View {
                         DefaultSoulPane(current: model.botDefaults.soul.text,
                                         builtIn: model.botDefaults.builtIn,
                                         present: model.botDefaults.soul.present,
+                                        readFailed: model.botDefaultsReadFailed,
                                         isBusy: model.rosterBusy,
                                         showsHeading: false,
                                         save: { await model.saveDefaultSoul($0) },

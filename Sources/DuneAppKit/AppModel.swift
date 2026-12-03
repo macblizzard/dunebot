@@ -7538,11 +7538,21 @@ public final class AppModel: ObservableObject {
 
     /// The soul a new bot starts from, and the one Dunebot itself would use.
     @Published public private(set) var botDefaults: BotDefaults = .empty
+    /// Whether the last read of the defaults failed. The pane keeps its box empty and says so
+    /// rather than leaving the owner to wonder whether the default is genuinely blank.
+    @Published public private(set) var botDefaultsReadFailed = false
     /// One switch for both panes: a save in flight must not be doubled by a second tap.
     @Published public private(set) var rosterBusy = false
 
     public func loadBotDefaults() async {
-        if let defaults = try? await client.botDefaults() { botDefaults = defaults }
+        do {
+            botDefaults = try await client.botDefaults()
+            botDefaultsReadFailed = false
+        } catch {
+            botDefaultsReadFailed = true
+            ClientLog.note("defaults could not be read: \(error.localizedDescription)",
+                           level: .warning, category: "roster")
+        }
     }
 
     /// `nil` on success, or the sentence to show. An empty text is the reset, not an error.
@@ -7551,6 +7561,7 @@ public final class AppModel: ObservableObject {
         defer { rosterBusy = false }
         do {
             botDefaults = try await client.setDefaultSoul(text)
+            botDefaultsReadFailed = false
             return nil
         } catch {
             ClientLog.note("default soul refused: \(error.localizedDescription)",
