@@ -337,8 +337,10 @@ class EngineOnlyRoutesAreSkippedOnce(unittest.TestCase):
                         "the engine is only reached through the host's own refusal")
 
     def test_each_engine_read_is_gated(self) -> None:
+        # `refreshRooms` is deliberately absent: a direct host answers its rooms over HTTP now, so
+        # there is nothing to gate. `test_a_refusal_teaches_the_app_and_the_next_call_is_skipped`
+        # still holds it to the teach-once rule for a genuine refusal.
         for signature, call in (
-            ("public func refreshRooms() async {", "try await client.rooms()"),
             ("public func loadSessions() async {", "try await client.listSessions(limit: 50, profile: bot, includeHidden: true)"),
             ("public func loadBots() async {", "engine = try await client.listBots()"),
         ):
@@ -355,7 +357,7 @@ class EngineOnlyRoutesAreSkippedOnce(unittest.TestCase):
                             f"{call} is reached only after the gate")
 
     def test_a_refusal_teaches_the_app_and_the_next_call_is_skipped(self) -> None:
-        for signature in ("public func loadBotCategories() async {", "public func refreshRooms() async {"):
+        for signature in ("public func loadBotCategories() async {",):
             body = function(MODEL, signature)
             self.assertIn("await noteEngineUnavailable(error.localizedDescription)", body)
         # The noisy lines were the owner's "rooms.list failed" / "bots.categories failed" pair. They
