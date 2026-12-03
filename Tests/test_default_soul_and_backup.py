@@ -212,3 +212,11 @@ def test_an_imported_bot_gets_the_binding_the_roster_reads():
     assert "crate::bots_index::list_bots(" in source, (
         "no test reads the roster after an import, so this cannot fail again where it failed before"
     )
+
+
+def test_the_picker_lets_a_file_without_an_extension_through():
+    """An export saved as a bare name is greyed out in the picker and cannot be chosen at all."""
+    panes = (ROOT / "Sources" / "DuneUI" / "BotSettingsPanes.swift").read_text(encoding="utf-8")
+    assert "allowedContentTypes: [.json, .zip, .item]" in panes, (
+        "the picker only accepts json and zip, so any other file it is handed cannot be selected"
+    )

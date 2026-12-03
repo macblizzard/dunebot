@@ -248,8 +248,12 @@ public struct BackupPane: View {
                 status = "Saved."
             }
         }
+        // `.item` as well as json and zip: a file that reached the owner's Files app without an
+        // extension (an export saved as a bare name, a copy that lost its suffix) is otherwise greyed
+        // out in the picker and cannot be chosen at all. The host still decides whether the bytes are
+        // a backup, and says so when they are not — a locked picker tells the owner nothing.
         .fileImporter(isPresented: $importing,
-                      allowedContentTypes: [.json, .zip]) { result in
+                      allowedContentTypes: [.json, .zip, .item]) { result in
             Task { await runImport(result) }
         }
         // The plan is shown before anything is written: an import that silently created, replaced or skipped
