@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.736
+
+- **Bots can hand you files, and the link actually downloads.** A bot saves a file on the host and
+  replies with a file card plus a signed link that opens on your phone or Mac without a login. Links
+  last seven days, resume if the connection drops, and the card shows the name and size.
+- **A revoked device can be removed for good.** Remove now deletes the device's record, its sessions,
+  its uploads and its push targets instead of quietly doing nothing, a live device is refused until
+  you revoke it, and the list shows what the host actually has rather than piling up old rows.
+- **Settings says what happened, not how the host works.** The long explanatory paragraphs are gone
+  from the bot, harness, provider and computer panes; errors, warnings and "Saved" stay.
+- **Harness rows state their version once and offer an update where one exists.** A harness that is
+  in step with the host no longer claims an update; every harness can be updated from here, binaries
+  included.
+
 ## 0.1.734
 
 - **The bots say what they are doing.** The state word beside a bot is now earned from the work in
