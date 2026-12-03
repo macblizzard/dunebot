@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.733
+
+- **A launch no longer spends five retries on a socket that cannot exist.** The host already answers
+  `ws: false` on `/v1/health` when it runs its own bots, but the app dialled the relay anyway and
+  walked the whole backoff ladder before falling back to HTTP — the reconnect storm in the log, and
+  part of why the first screen took a while to arrive. It asks first now, and a `false` stops the
+  ladder before it starts.
+
 ## 0.1.732
 
 - **One number for a version.** Version and build no longer differ by one — 0.1.732 *is* build 732,

@@ -1748,6 +1748,32 @@ extension BotEventsClient {
         return (object?["status"] as? String) == "ok"
     }
 
+    /// Whether this host says it serves a relay socket.
+    ///
+    /// `/v1/health` answers `"ws": false` on a host that runs its own bots (the default install) —
+    /// there is no engine behind it, so there is no socket to open. The apps used to dial anyway and
+    /// spend five backoff attempts on a channel that cannot exist, which is both a reconnect storm in
+    /// the log and the slow first screen the owner reported. `nil` means the field was absent (an
+    /// older host): not a "no", so the caller may still try.
+    public func healthSocket() async throws -> Bool? {
+        let base: URL
+        if let known = await origin() {
+            base = known
+        } else {
+            base = try await endpoint().baseURL
+        }
+        var request = URLRequest(url: Self.healthURL(base: base))
+        request.httpMethod = "GET"
+        request.timeoutInterval = timeout
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            return nil
+        }
+        return object["ws"] as? Bool
+    }
+
     public static func healthURL(base: URL) -> URL {
         base.appendingPathComponent("v1").appendingPathComponent("health")
     }

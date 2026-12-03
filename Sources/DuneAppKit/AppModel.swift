@@ -1443,6 +1443,12 @@ public final class AppModel: ObservableObject {
         // harness-only host never completes — so the roster sat behind a call that could not answer
         // and the launch audit printed `bots=0` over a host that had a bot.
         await loadHarnessRoster()
+        // Ask the host whether it has a socket at all before dialling one. A direct host answers
+        // `"ws": false`, and dialling anyway cost five backoff attempts on every launch — the
+        // reconnect storm in the log and the slow first screen that came with it.
+        if let client = botEvents, let socket = try? await client.healthSocket(), socket == false {
+            await noteEngineUnavailable("this host has no relay: /v1/health answered ws: false")
+        }
         // The relay stays for engine bots: their sessions, transcripts and prompts are the socket's.
         // Its failure is a fact about that channel, not about the host — and on a host that has told
         // us it has no engine, it is not dialled at all.

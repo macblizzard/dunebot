@@ -33,3 +33,16 @@ def test_health_still_says_nothing_about_the_host():
     body = _health_body()
     for leak in ("devices", "version\"", "bot_count"):
         assert leak not in body, f"health gives away {leak} without asking who is calling"
+
+
+def test_the_app_asks_before_it_dials():
+    """A direct host answers ws:false; dialling anyway is a five-attempt storm on every launch."""
+    model = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
+    client = (ROOT / "Sources" / "DuneKit" / "BotEventsClient.swift").read_text(encoding="utf-8")
+    assert "func healthSocket()" in client, "nothing reads the ws field the host sends"
+    start = model.index("await loadHarnessRoster()")
+    window = model[start:start + 1600]
+    assert "healthSocket()" in window, (
+        "the app dials the relay without asking whether this host has one"
+    )
+    assert "noteEngineUnavailable" in window, "a ws:false answer does not silence the relay ladder"
