@@ -386,7 +386,8 @@ final class LiveActivityCoordinator: ObservableObject {
             return "Running \(name.isEmpty ? "a tool" : name)"
         }
         switch activity {
-        case .thinking, .reading, .computer, .waiting, .blocked, .done:
+        case .thinking, .reading, .writing, .running, .searching, .analysing,
+             .computer, .waiting, .blocked, .done:
             return activity.label
         case .idle, .working:
             break

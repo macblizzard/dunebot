@@ -27,7 +27,8 @@ public struct BotStateBadge: View {
         case .waiting: return Tokens.warning
         case .blocked: return Tokens.danger
         case .done: return Tokens.textMuted
-        case .idle, .thinking, .reading, .working, .computer: return Tokens.accent
+        case .idle, .thinking, .reading, .writing, .running, .searching, .analysing,
+             .working, .computer: return Tokens.accent
         }
     }
 

@@ -390,11 +390,19 @@ final class BotAvatarActivityParityTests: XCTestCase {
             XCTAssertEqual(BotAvatarActivity.from(status: "running", toolNames: [tool]), .reading, tool)
         }
         for tool in BotAvatarActivity.writingTools {
-            // `write_file` is a working tool: the state no longer has a pose of its own.
-            XCTAssertEqual(BotAvatarActivity.from(status: "running", toolNames: [tool]), .working, tool)
+            XCTAssertEqual(BotAvatarActivity.from(status: "running", toolNames: [tool]), .writing, tool)
         }
         for tool in BotAvatarActivity.computerTools {
-            XCTAssertEqual(BotAvatarActivity.from(status: "running", toolNames: [tool]), .computer, tool)
+            // `shell` is in this set and in the running one; the running one is asked first, so a
+            // command says what it does rather than that it is on the machine.
+            let expected: BotAvatarActivity = BotAvatarActivity.runningTools.contains(tool) ? .running : .computer
+            XCTAssertEqual(BotAvatarActivity.from(status: "running", toolNames: [tool]), expected, tool)
+        }
+        for tool in BotAvatarActivity.runningTools {
+            XCTAssertEqual(BotAvatarActivity.from(status: "running", toolNames: [tool]), .running, tool)
+        }
+        for (tool, expected) in BotAvatarActivity.toolWords {
+            XCTAssertEqual(BotAvatarActivity.from(status: "running", toolNames: [tool]), expected, tool)
         }
     }
 

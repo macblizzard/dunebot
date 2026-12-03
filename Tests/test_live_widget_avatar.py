@@ -54,6 +54,11 @@ PROJECT = (ROOT / "project.yml").read_text(encoding="utf-8")
 
 STATES = ["idle", "thinking", "reading", "working", "computer", "waiting", "blocked", "done"]
 
+# The words the card may print: `BotStateWord`'s list, which is wider than the renderer's eight poses
+# (a `writing` bot wears the reading pose). The card carries the word, not the pose.
+WORD_CASES = ["idle", "thinking", "reading", "writing", "running", "searching", "analysing",
+              "working", "computer", "waiting", "blocked", "done"]
+
 
 def code(source: str) -> str:
     """A Swift source with its `//` comments stripped: prose may name what the code may not do."""
@@ -231,12 +236,12 @@ class TheCardWearsTheBotsState(unittest.TestCase):
         for phase, word in ((".working", "working"), (".needsYou", "waiting"), (".done", "done")):
             self.assertIn(f"case {phase}: return BotStateWord.{word}.rawValue", normaliser)
 
-    def test_the_eight_words_are_the_one_table(self) -> None:
+    def test_the_words_are_the_one_table(self) -> None:
         # Nothing in the extension spells a label; it asks `BotStateWord` (compiled in, see project.yml).
-        self.assertEqual(re.findall(r"^    case (\w+)$", WORDS, re.M), STATES)
+        self.assertEqual(re.findall(r"^    case (\w+)$", WORDS, re.M), WORD_CASES)
         rendered = code(FACE) + code(WIDGET)
-        labels = ["Idle", "Thinking", "Reading", "Working", "Using the computer",
-                  "Waiting for you", "Blocked", "Done"]
+        labels = ["Idle", "Thinking", "Reading", "Writing", "Running code", "Searching", "Analysing",
+                  "Working", "Using the computer", "Waiting for you", "Blocked", "Done"]
         for label in labels:
             self.assertNotIn(f'"{label}"', rendered, f"the extension spells {label!r} itself")
         self.assertIn("- path: Sources/DuneKit/BotStateWord.swift", PROJECT)
