@@ -47,6 +47,9 @@ public enum BotEventsError: Error, Sendable, Equatable, LocalizedError {
     /// `404`/`405` on the provider-credential routes: this host is older than the feature. Said as
     /// "update the host" rather than as a failure, because nothing the person did was wrong.
     case providersUnavailable
+    /// `404`/`405` on the harness version board and its update verbs: this host is older than the
+    /// routes. Said as "update the host", because nothing the person did was wrong.
+    case harnessesUnavailable
     /// A refusal from the bot lifecycle routes (`POST`/`PATCH`/`DELETE /v1/bots…`) that the person
     /// has to act on: `409` a bot with that name exists, `422` a name the host will not take, an
     /// unknown driver, a bad model, a turn still running.
@@ -78,6 +81,8 @@ public enum BotEventsError: Error, Sendable, Equatable, LocalizedError {
             return "the host's turn answer was not readable"
         case .providersUnavailable:
             return "this host does not take harness logins from an app yet — update it, or run `duned auth set` on the host"
+        case .harnessesUnavailable:
+            return "this host does not report harness versions yet — update it to see them here"
         case .hostRefused(let status, let detail):
             // The route's own words, verbatim. A host that answered nothing readable still gets a
             // sentence, because silence is not an explanation.
@@ -2781,6 +2786,123 @@ extension BotEventsClient {
         default:
             throw BotEventsError.rejected(status: http.statusCode, detail: Self.detail(from: data))
         }
+    }
+
+    /// `GET /v1/harness` — every driver's version, and whether the image's pin has moved past it.
+    ///
+    /// `nil` is the host saying it has no such route (`404`/`405`): an older `duned` is not a
+    /// failure the person can fix in this window, so the pane says one sentence and draws no
+    /// numbers rather than an empty table that reads as "no harnesses".
+    public func harnessBoard() async throws -> [HostHarness]? {
+        let endpoint = try await endpoint()
+        var request = URLRequest(url: Self.harnessBoardURL(base: endpoint.baseURL))
+        request.httpMethod = "GET"
+        request.timeoutInterval = timeout
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let (data, response) = try await perform(request, via: endpoint)
+        guard let http = response as? HTTPURLResponse else { throw BotEventsError.notHTTP }
+        switch http.statusCode {
+        case 200..<300:
+            guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let rows = object["drivers"] as? [[String: Any]]
+            else { throw BotEventsError.malformedResponse }
+            return rows.compactMap(HostHarness.decode)
+        case 404, 405:
+            return nil
+        default:
+            throw BotEventsError.rejected(status: http.statusCode, detail: Self.detail(from: data))
+        }
+    }
+
+    /// `POST /v1/harness/{driver}/update` — start one install, `202` with its job.
+    ///
+    /// Every refusal here is the host's own sentence and surfaces as `.hostRefused`: a driver with
+    /// no npm package (`422 not_updatable`), a host with no `npm` (`409 no_package_manager`), and
+    /// one already running (`409 update_running`, naming the job). The app prints those words; it
+    /// does not paraphrase a rule the host wrote for the person.
+    public func startHarnessUpdate(driver: String) async throws -> HarnessUpdateJob {
+        let name = driver.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { throw BotEventsError.malformedResponse }
+        let endpoint = try await endpoint()
+        var request = URLRequest(url: Self.harnessUpdateURL(driver: name, base: endpoint.baseURL))
+        request.httpMethod = "POST"
+        // The route answers at once with a job id; the install runs behind it.
+        request.timeoutInterval = max(timeout, 30)
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = Data("{}".utf8)
+        let (data, response) = try await perform(request, via: endpoint)
+        guard let http = response as? HTTPURLResponse else { throw BotEventsError.notHTTP }
+        switch http.statusCode {
+        case 200..<300:
+            return try Self.job(from: data)
+        case 404, 405:
+            throw BotEventsError.harnessesUnavailable
+        default:
+            throw BotEventsError.hostRefused(status: http.statusCode,
+                                             detail: Self.detail(from: data) ?? "")
+        }
+    }
+
+    /// `GET /v1/harness/{driver}/update/{job}` — one poll of a running install.
+    ///
+    /// The host keeps the job after the connection that started it has gone, which is the whole
+    /// reason this is a job and not a stream.
+    public func harnessUpdateJob(driver: String, job: String) async throws -> HarnessUpdateJob {
+        let name = driver.trimmingCharacters(in: .whitespacesAndNewlines)
+        let id = job.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, !id.isEmpty else { throw BotEventsError.malformedResponse }
+        let endpoint = try await endpoint()
+        var request = URLRequest(url: Self.harnessUpdateJobURL(driver: name, job: id,
+                                                               base: endpoint.baseURL))
+        request.httpMethod = "GET"
+        request.timeoutInterval = timeout
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        let (data, response) = try await perform(request, via: endpoint)
+        guard let http = response as? HTTPURLResponse else { throw BotEventsError.notHTTP }
+        switch http.statusCode {
+        case 200..<300:
+            return try Self.job(from: data)
+        case 404, 405:
+            // A job id this host gave us, now missing: it restarted mid-install. The host's own
+            // sentence when it sent one, and never a code.
+            throw BotEventsError.hostRefused(
+                status: http.statusCode,
+                detail: Self.detail(from: data)
+                    ?? "the host no longer has that update job — it may have restarted while the install ran")
+        default:
+            throw BotEventsError.hostRefused(status: http.statusCode,
+                                             detail: Self.detail(from: data) ?? "")
+        }
+    }
+
+    /// Both update routes wrap the job in `{"job": …}` (`update::start_route`, `update::job_route`).
+    private static func job(from data: Data) throws -> HarnessUpdateJob {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let job = object["job"] as? [String: Any],
+              let decoded = HarnessUpdateJob.decode(job)
+        else { throw BotEventsError.malformedResponse }
+        return decoded
+    }
+
+    /// The three harness-version routes, as URLs, so a pane or a test can check them without a host.
+    ///
+    /// An update is a **job**: `202` with an id that is polled, because an `npm install` outlives a
+    /// connection and an app that is backgrounded must be able to pick the same id up again.
+    public static func harnessBoardURL(base: URL) -> URL {
+        base.appendingPathComponent("v1").appendingPathComponent("harness")
+    }
+
+    /// `POST /v1/harness/{driver}/update` — install the newest npm release into the volume.
+    public static func harnessUpdateURL(driver: String, base: URL) -> URL {
+        harnessBoardURL(base: base)
+            .appendingPathComponent(driver)
+            .appendingPathComponent("update")
+    }
+
+    /// `GET /v1/harness/{driver}/update/{job}` — how far that install has got.
+    public static func harnessUpdateJobURL(driver: String, job: String, base: URL) -> URL {
+        harnessUpdateURL(driver: driver, base: base).appendingPathComponent(job)
     }
 
     // MARK: Attachments

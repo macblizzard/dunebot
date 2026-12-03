@@ -42,6 +42,16 @@ struct ProviderLoginsScreen: View {
                     .listRowBackground(Tokens.surface)
                     .accessibilityIdentifier("providersFailure")
             }
+            // The version board's own read: one line when it failed, and no numbers, because there
+            // are none to stand behind.
+            if let boardError = model.harnessBoardError {
+                Text(boardError)
+                    .font(TypeScale.font(TypeScale.caption))
+                    .foregroundStyle(Tokens.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .listRowBackground(Tokens.surface)
+                    .accessibilityIdentifier("harnessBoardFailure")
+            }
         }
         .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
@@ -55,6 +65,11 @@ struct ProviderLoginsScreen: View {
             }
         }
         .task { await reload() }
+        // The version board is its own read: `GET /v1/providers` carries no version.
+        .task { await model.refreshHarnesses() }
+        // A job id survives this screen; its polling does not. Reopening asks the host again, which
+        // names a job still running in its own sentence.
+        .onDisappear { model.stopHarnessUpdatePolls() }
         .task(id: stateSignature) { await pollWhilePending() }
         .sheet(item: $sheetDriver) { driver in
             HarnessSignInSheet(model: model, driver: driver) {
@@ -87,6 +102,8 @@ struct ProviderLoginsScreen: View {
             }
 
             loginLine(driver)
+
+            versionBlock(driver)
 
             actionLine(driver)
         }
@@ -184,6 +201,20 @@ struct ProviderLoginsScreen: View {
     @ViewBuilder
     private func actionLine(_ driver: ProviderDriver) -> some View {
         HStack(spacing: 10) {
+            // The version verb first: it is about the binary, the rest are about a login. Drawn only
+            // where the host says it can install a package for this driver.
+            if let harness = harnessRow(driver), harness.hasUpdate, harness.updatable {
+                Button(updateIsRunning(driver) ? "Updating" : "Update") {
+                    Task { await model.startHarnessUpdate(driver: driver.driver) }
+                }
+                .buttonStyle(.borderless)
+                .font(TypeScale.font(TypeScale.caption, weight: .semibold))
+                .foregroundStyle(Tokens.accentText)
+                .disabled(updateIsRunning(driver))
+                .duneFocusQuiet()
+                .accessibilityIdentifier("harnessUpdateButton.\(driver.driver)")
+            }
+
             if driver.login.isPending {
                 Button("Continue") { sheetDriver = driver }
                     .buttonStyle(.borderless)
@@ -216,6 +247,104 @@ struct ProviderLoginsScreen: View {
                     .duneFocusQuiet()
             }
             Spacer(minLength: 0)
+        }
+    }
+
+    // MARK: The version board
+
+    /// What the host says this binary is, and whether the image's pin has moved past it — the same
+    /// facts the Mac row draws, in the phone's two-line shape. A driver the board does not list
+    /// (an older host) draws nothing, because nothing here may invent a version.
+    @ViewBuilder
+    private func versionBlock(_ driver: ProviderDriver) -> some View {
+        if let harness = harnessRow(driver) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(versionLine(harness))
+                        .font(.system(.caption2, design: .monospaced))
+                        .foregroundStyle(Tokens.textDim)
+                        .lineLimit(1)
+                    if harness.hasUpdate {
+                        HStack(spacing: 3) {
+                            Image(systemName: "arrow.up.circle.fill")
+                                .font(.system(size: 9))
+                            Text("Update available")
+                                .font(TypeScale.font(TypeScale.caption, weight: .semibold))
+                        }
+                        .foregroundStyle(Tokens.warning)
+                        .accessibilityIdentifier("harnessUpdateAvailable.\(driver.driver)")
+                    } else if harness.isUpToDate {
+                        Text("Up to date")
+                            .font(TypeScale.font(TypeScale.caption))
+                            .foregroundStyle(Tokens.success)
+                    } else {
+                        // `update_available` was null: the image published no pin. Unknown, not
+                        // up to date.
+                        Text("No image version to compare against")
+                            .font(TypeScale.font(TypeScale.caption))
+                            .foregroundStyle(Tokens.textDim)
+                    }
+                    Spacer(minLength: 0)
+                }
+
+                if let sentence = harness.notUpdatableSentence {
+                    Text(sentence)
+                        .font(TypeScale.font(TypeScale.caption))
+                        .foregroundStyle(Tokens.textDim)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
+                updateLine(driver)
+            }
+            .accessibilityIdentifier("harnessVersion.\(driver.driver)")
+        }
+    }
+
+    private func harnessRow(_ driver: ProviderDriver) -> HostHarness? {
+        model.harnessBoard.first { $0.id == driver.driver }
+    }
+
+    private func updateIsRunning(_ driver: ProviderDriver) -> Bool {
+        model.harnessUpdate(for: driver.driver).isRunning
+    }
+
+    /// `v0.4.1 · image 0.4.2`, with the image's pin only when it published one.
+    private func versionLine(_ harness: HostHarness) -> String {
+        var parts: [String] = [harness.version.map { "v\($0)" } ?? harness.installedVersion]
+        if let built = harness.builtVersion { parts.append("image \(built)") }
+        return parts.joined(separator: " · ")
+    }
+
+    /// The install, in place of the button that started it: progress while it runs, `from → to`
+    /// when it lands, the host's own sentence when it is refused.
+    @ViewBuilder
+    private func updateLine(_ driver: ProviderDriver) -> some View {
+        let state = model.harnessUpdate(for: driver.driver)
+        switch state {
+        case .idle:
+            EmptyView()
+        case .running(let progress):
+            HStack(spacing: 5) {
+                ProgressView()
+                    .controlSize(.small)
+                Text(progress.line)
+                    .font(TypeScale.font(TypeScale.caption))
+                    .foregroundStyle(Tokens.textSecondary)
+            }
+            .accessibilityIdentifier("harnessUpdateRunning.\(driver.driver)")
+        case .done:
+            Text(state.finishedSentence ?? "Updated.")
+                .font(TypeScale.font(TypeScale.caption))
+                .foregroundStyle(Tokens.success)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("harnessUpdateDone.\(driver.driver)")
+        case .refused(let sentence):
+            // The host's sentence, verbatim — a code here would be a puzzle, not an answer.
+            Text(sentence)
+                .font(TypeScale.font(TypeScale.caption))
+                .foregroundStyle(Tokens.danger)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("harnessUpdateRefused.\(driver.driver)")
         }
     }
 

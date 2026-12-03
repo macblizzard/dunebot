@@ -121,6 +121,22 @@ public final class AppModel: ObservableObject {
     /// replace it, so a mixed host shows both and a bot the route lists is sent to over HTTP
     /// (`turnRoutes[bot] = .harness`).
     @Published public private(set) var harnessRoster: [HarnessBot] = []
+    /// `GET /v1/harness` as last read: one row per driver, with the version it reports and whether
+    /// the image's pin has moved past it.
+    ///
+    /// **Empty is not "no harnesses".** A host that could not be read leaves this empty *and*
+    /// `harnessBoardError` set, and the pane draws that sentence instead of numbers: a version
+    /// under a fresh heading is a claim, and an invented claim is worse than no board.
+    @Published public private(set) var harnessBoard: [HostHarness] = []
+    /// Why the board could not be read, in one line — or `nil` when it was read.
+    @Published public private(set) var harnessBoardError: String?
+    /// A read is in flight. The guard that makes `refreshHarnesses()` cheap to spam.
+    @Published public private(set) var harnessBoardLoading = false
+    /// Per driver, what the row is doing about its version. Absent is `idle`, so the ordinary state
+    /// costs nothing to hold.
+    @Published public private(set) var harnessUpdates: [String: HarnessUpdateState] = [:]
+    /// The poll behind each running install, kept so closing the pane can stop it.
+    private var harnessPollTasks: [String: Task<Void, Never>] = [:]
     /// Whether the host answered `GET /v1/health` — the connection's own question now.
     ///
     /// The relay socket is a channel, not the gate: a host with no engine never sends
@@ -7178,6 +7194,141 @@ public final class AppModel: ObservableObject {
     public func harnessModels(driver: String) async throws -> ModelCatalog {
         guard let botEvents else { throw BotEventsError.providersUnavailable }
         return try await botEvents.harnessModels(driver: driver)
+    }
+
+    // MARK: - Harness versions and the one update verb
+
+    /// How often a running install is asked about. Two seconds is the pace a person watching an
+    /// install reads, and it is one GET on the host — cheap enough to leave running.
+    public static let harnessPollInterval: UInt64 = 2_000_000_000
+
+    /// How long an update may run before the row stops claiming it is still going. The host's own
+    /// install deadline is 15 minutes; this is that, plus room for the job to be read back.
+    public static let harnessUpdateDeadline: TimeInterval = 20 * 60
+
+    /// Read `GET /v1/harness`.
+    ///
+    /// Cheap and safe to spam: one GET, one read in flight at a time, and a second call while one
+    /// is running is dropped rather than queued. Every failure clears the board and sets one
+    /// sentence — a pane must never draw a version it could not read.
+    public func refreshHarnesses() async {
+        guard !harnessBoardLoading else { return }
+        harnessBoardLoading = true
+        defer { harnessBoardLoading = false }
+        guard let botEvents else {
+            harnessBoard = []
+            harnessBoardError = "Not signed in to a host, so there are no harness versions to read."
+            return
+        }
+        do {
+            guard let board = try await botEvents.harnessBoard() else {
+                harnessBoard = []
+                harnessBoardError = BotEventsError.harnessesUnavailable.message
+                return
+            }
+            harnessBoard = board
+            harnessBoardError = nil
+        } catch {
+            harnessBoard = []
+            harnessBoardError = error.localizedDescription
+        }
+    }
+
+    /// What one driver's row is doing about its version. Absent from the map is `idle`.
+    public func harnessUpdate(for driver: String) -> HarnessUpdateState {
+        harnessUpdates[driver] ?? .idle
+    }
+
+    /// `POST /v1/harness/{driver}/update`, then poll its job until it settles.
+    ///
+    /// A press while one is already running is ignored here, because the row cannot draw two. A
+    /// refusal — no npm package, no `npm` on the host, a job already running — is stored as the
+    /// **host's** sentence, which is what the row then prints.
+    public func startHarnessUpdate(driver: String) async {
+        let name = driver.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, !harnessUpdate(for: name).isRunning else { return }
+        guard let botEvents else {
+            harnessUpdates[name] = .refused("Not signed in to a host, so there is nothing to update.")
+            return
+        }
+        harnessUpdates[name] = .running(HarnessUpdateProgress(note: "starting", elapsed: 0))
+        do {
+            let job = try await botEvents.startHarnessUpdate(driver: name)
+            harnessUpdates[name] = .running(HarnessUpdateProgress(note: job.message, elapsed: 0))
+            harnessPollTasks[name]?.cancel()
+            harnessPollTasks[name] = Task { [weak self] in
+                await self?.runHarnessPoll(driver: name, job: job, startedAt: Date())
+            }
+        } catch {
+            // Verbatim: `.hostRefused` carries the route's own sentence, and `.harnessesUnavailable`
+            // its own. A refusal is written for the person reading it.
+            harnessUpdates[name] = .refused(error.localizedDescription)
+        }
+    }
+
+    /// Stop asking about running jobs. The host keeps installing — the job id survives this app —
+    /// but a pane nobody has open should not poll. A press after reopening asks the host again,
+    /// which answers `409 update_running` and names the job still going.
+    public func stopHarnessUpdatePolls() {
+        for task in harnessPollTasks.values { task.cancel() }
+        harnessPollTasks.removeAll()
+        for (driver, state) in harnessUpdates where state.isRunning {
+            harnessUpdates[driver] = .idle
+        }
+    }
+
+    /// The poll itself: ask, settle, stop. It ends on completion, on failure, on its deadline, or
+    /// when the task is cancelled because the pane went away.
+    private func runHarnessPoll(driver: String, job: HarnessUpdateJob, startedAt: Date) async {
+        var current = job
+        while !Task.isCancelled {
+            switch current.state {
+            case .some(.done):
+                settleHarnessUpdate(driver, current)
+                return
+            case .some(.failed):
+                harnessUpdates[driver] = .refused(
+                    current.message ?? "the host stopped the update without saying why")
+                harnessPollTasks[driver] = nil
+                return
+            case .some(.running), .none:
+                // `.none` is a state this build does not know — a newer host's word. Keep asking
+                // until the deadline rather than inventing an ending.
+                break
+            }
+            let elapsed = Date().timeIntervalSince(startedAt)
+            if elapsed > Self.harnessUpdateDeadline {
+                harnessUpdates[driver] = .refused(
+                    "the update did not finish within 20 minutes; it may still be running on the host")
+                harnessPollTasks[driver] = nil
+                return
+            }
+            harnessUpdates[driver] = .running(HarnessUpdateProgress(note: current.message,
+                                                                   elapsed: elapsed))
+            try? await Task.sleep(nanoseconds: Self.harnessPollInterval)
+            if Task.isCancelled { return }
+            do {
+                current = try await readHarnessJob(driver: driver, job: job.id)
+            } catch {
+                harnessUpdates[driver] = .refused(error.localizedDescription)
+                harnessPollTasks[driver] = nil
+                return
+            }
+        }
+    }
+
+    /// The install finished: say what it moved from and to, then re-read the board so the version
+    /// beside the name is the host's answer and not the job's memory of it.
+    private func settleHarnessUpdate(_ driver: String, _ job: HarnessUpdateJob) {
+        harnessUpdates[driver] = .done(from: job.from, to: job.to,
+                                      closedWarmSessions: job.warmClosed)
+        harnessPollTasks[driver] = nil
+        Task { await refreshHarnesses() }
+    }
+
+    private func readHarnessJob(driver: String, job: String) async throws -> HarnessUpdateJob {
+        guard let botEvents else { throw BotEventsError.harnessesUnavailable }
+        return try await botEvents.harnessUpdateJob(driver: driver, job: job)
     }
 
     /// Which harness a bot runs, from the host's own roster row.

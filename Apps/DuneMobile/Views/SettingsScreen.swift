@@ -70,12 +70,26 @@ struct SettingsScreen: View {
 
     /// The harness logins: one per driver for the whole host. Reachable from settings rather than
     /// from a bot's page because the login is not a bot's — every bot that runs that driver uses it.
+    ///
+    /// The row also carries the version board's one note at this level: how many harnesses the host
+    /// says have an update. The pane behind it draws each version and its one update verb.
     private var providersSection: some View {
         Section {
             NavigationLink {
                 ProviderLoginsScreen(model: model)
             } label: {
-                Label("Providers", systemImage: "key.horizontal")
+                HStack(spacing: 8) {
+                    Label("Providers", systemImage: "key.horizontal")
+                    Spacer(minLength: 8)
+                    if harnessUpdateCount > 0 {
+                        Text(harnessUpdateCount == 1 ? "1 update" : "\(harnessUpdateCount) updates")
+                            .font(TypeScale.font(TypeScale.caption, weight: .semibold))
+                            .foregroundStyle(Tokens.warning)
+                            .accessibilityLabel(harnessUpdateCount == 1
+                                                ? "1 harness update available"
+                                                : "\(harnessUpdateCount) harness updates available")
+                    }
+                }
             }
             .listRowBackground(Tokens.surface)
             .duneFocusQuiet()
@@ -86,9 +100,16 @@ struct SettingsScreen: View {
                 .textCase(nil)
         } footer: {
             Text("The one OpenCode login this host gives every bot. Written owner-only where the CLI "
-                 + "reads it; never shown again.")
+                 + "reads it; never shown again. Each harness's version comes from the host too: one "
+                 + "that can move forward says so, and an update installs beside the image's copy.")
                 .font(TypeScale.font(TypeScale.label))
         }
+    }
+
+    /// How many harnesses the host says have an update — read from `GET /v1/harness`, never counted
+    /// by this app.
+    private var harnessUpdateCount: Int {
+        model.harnessBoard.filter(\.hasUpdate).count
     }
 
     /// The host's vault: one row, one tap, the same as Integrations above — the pane itself is
@@ -298,6 +319,9 @@ struct SettingsScreen: View {
         .task { await model.loadBotDefaults() }
         .task { await model.loadCacheState() }
         .task { await loadApprovals() }
+        // The version board, read beside the other panes' facts so the Providers row can say
+        // whether anything is waiting before the pane behind it is opened.
+        .task { await model.refreshHarnesses() }
         .sheet(isPresented: $showLog) {
             ClientLogView(title: "Log", header: logHeader, uploader: model.clientLogUploader)
             .duneSheetChrome()

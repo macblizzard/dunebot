@@ -122,6 +122,11 @@ struct ProvidersSettingsTab: View {
                     .padding(.top, 12)
                     .accessibilityIdentifier("providersFailure")
             }
+
+            // The version board's own read, in one line when it failed — and no numbers, because
+            // there are none to stand behind. An observing subview, because this pane's body
+            // follows the store and the board is the model's.
+            HarnessBoardNote(model: store.model)
         }
         // The one padding container: every cell, every divider and the footer are inset by this,
         // and nothing inside adds a horizontal inset of its own.
@@ -131,6 +136,13 @@ struct ProvidersSettingsTab: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Tokens.canvas)
         .task { await reload() }
+        // The version board is its own read; the logins route does not carry a version. Asking on
+        // arrival keeps a row that was updated on another device honest the moment it is opened.
+        .task { await store.model.refreshHarnesses() }
+        // A job's id survives this pane; the polling does not. A window nobody has open should not
+        // keep a host answering — and reopening asks again, which the host answers with its own
+        // registration of a job still running.
+        .onDisappear { store.model.stopHarnessUpdatePolls() }
         // The pending row keeps asking until it is not pending — and the loop is restarted whenever
         // a state changes, so a flow that finishes while this pane is open is seen here first.
         .task(id: stateSignature) { await pollWhilePending() }
@@ -232,6 +244,11 @@ struct ProvidersSettingsTab: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: Self.noteMaxWidth, alignment: .leading)
             }
+
+            // What the host says the binary is, and what it says about moving it on. A row that
+            // the board does not list draws nothing here: an older host never lashes a guessed
+            // version onto a harness it did not describe.
+            HarnessVersionCell(model: store.model, driver: row.driver.driver)
         }
     }
 
@@ -340,6 +357,15 @@ struct ProvidersSettingsTab: View {
     /// why instead.
     @ViewBuilder
     private func actionCell(_ row: Row) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            // The version verb comes first: it is about the binary, and the rest are about a login.
+            HarnessUpdateButton(model: store.model, driver: row.driver.driver)
+            loginActions(row)
+        }
+    }
+
+    @ViewBuilder
+    private func loginActions(_ row: Row) -> some View {
         if row.driver.login.isPending {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Button("Continue") { sheetDriver = row.driver }
@@ -853,5 +879,174 @@ struct ProviderSignInSheet: View {
         dismiss()
         guard stillWaiting else { return }
         Task { try? await model.cancelHarnessLogin(driver: driver.driver) }
+    }
+}
+
+// MARK: - The version board, one row at a time
+
+/// One harness's version facts, under its name: what the binary says it is, how that stands against
+/// the pin the image was built with, and what this row is doing about an update.
+///
+/// **Observes the model, not the store.** The board and the update states are the model's, and the
+/// store does not forward its model's changes — a cell reading them through the store would draw
+/// its first answer and never the install that followed. A harness the board does not list (an
+/// older host) draws nothing: no invented version, ever.
+private struct HarnessVersionCell: View {
+    @ObservedObject var model: AppModel
+    let driver: String
+
+    /// The measure for a sentence under a name: past ~460 pt one line runs the panel's whole width
+    /// and stops being readable.
+    private static let measure: CGFloat = 460
+
+    @ViewBuilder
+    var body: some View {
+        if let harness = boardRow {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(versionLine(harness))
+                    .font(.system(.caption2, design: .monospaced))
+                    .foregroundStyle(Tokens.textMuted)
+                    .lineLimit(1)
+
+                statusLine(harness)
+
+                // A driver the image bakes has no npm package to install, and the row says so
+                // rather than leaving a missing button unexplained.
+                if let sentence = harness.notUpdatableSentence {
+                    Text(sentence)
+                        .font(TypeScale.font(TypeScale.caption))
+                        .foregroundStyle(Tokens.textDim)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: Self.measure, alignment: .leading)
+                }
+
+                updateLine
+            }
+            .padding(.top, 2)
+            .accessibilityIdentifier("harnessVersion.\(driver)")
+        }
+    }
+
+    private var boardRow: HostHarness? {
+        model.harnessBoard.first { $0.id == driver }
+    }
+
+    /// `v0.4.1 · image 0.4.2` — the installed version first, the image's pin beside it only when
+    /// the image published one.
+    private func versionLine(_ harness: HostHarness) -> String {
+        var parts: [String] = [harness.version.map { "v\($0)" } ?? harness.installedVersion]
+        if let built = harness.builtVersion { parts.append("image \(built)") }
+        return parts.joined(separator: " · ")
+    }
+
+    @ViewBuilder
+    private func statusLine(_ harness: HostHarness) -> some View {
+        if harness.hasUpdate {
+            HStack(spacing: 4) {
+                Image(systemName: "arrow.up.circle.fill")
+                    .font(.system(size: 9))
+                Text("Update available")
+                    .font(TypeScale.font(TypeScale.caption, weight: .semibold))
+            }
+            .foregroundStyle(Tokens.warning)
+            .accessibilityIdentifier("harnessUpdateAvailable.\(driver)")
+        } else if harness.isUpToDate {
+            Text("Up to date")
+                .font(TypeScale.font(TypeScale.caption))
+                .foregroundStyle(Tokens.success)
+        } else {
+            // `update_available` was null: the image published no pin. Unknown, not up to date.
+            Text("No image version to compare against")
+                .font(TypeScale.font(TypeScale.caption))
+                .foregroundStyle(Tokens.textDim)
+        }
+    }
+
+    /// The update itself, in place of the button that started it: progress while it runs, the two
+    /// versions when it lands, the host's own sentence when it is refused.
+    @ViewBuilder
+    private var updateLine: some View {
+        let state = model.harnessUpdate(for: driver)
+        switch state {
+        case .idle:
+            EmptyView()
+        case .running(let progress):
+            HStack(spacing: 5) {
+                ProgressView()
+                    .controlSize(.small)
+                Text(progress.line)
+                    .font(TypeScale.font(TypeScale.caption))
+                    .foregroundStyle(Tokens.textSecondary)
+                    .lineLimit(1)
+            }
+            .accessibilityIdentifier("harnessUpdateRunning.\(driver)")
+        case .done:
+            Text(state.finishedSentence ?? "Updated.")
+                .font(TypeScale.font(TypeScale.caption))
+                .foregroundStyle(Tokens.success)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("harnessUpdateDone.\(driver)")
+        case .refused(let sentence):
+            // The host's sentence, verbatim. A status code here would be a puzzle, not an answer.
+            Text(sentence)
+                .font(TypeScale.font(TypeScale.caption))
+                .foregroundStyle(Tokens.danger)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("harnessUpdateRefused.\(driver)")
+        }
+    }
+}
+
+/// The row's one version verb. Drawn only where the host says it can install a package for this
+/// driver — a button that exists to be refused is a worse answer than the sentence beside it.
+private struct HarnessUpdateButton: View {
+    @ObservedObject var model: AppModel
+    let driver: String
+
+    var body: some View {
+        if draws {
+            Button {
+                Task { await model.startHarnessUpdate(driver: driver) }
+            } label: {
+                Text(running ? "Updating" : "Update")
+            }
+            .controlSize(.small)
+            .buttonStyle(.borderedProminent)
+            .tint(Tokens.accent)
+            .disabled(running)
+            .duneFocusQuiet()
+            .accessibilityIdentifier("harnessUpdateButton.\(driver)")
+        }
+    }
+
+    /// `updatable`, `hasUpdate` and no dismiss in flight — the three facts that decide the button,
+    /// in one place so the drawn control and the refused press cannot disagree.
+    private var draws: Bool {
+        guard let harness = model.harnessBoard.first(where: { $0.id == driver }) else { return false }
+        return harness.hasUpdate && harness.updatable
+    }
+
+    private var running: Bool {
+        model.harnessUpdate(for: driver).isRunning
+    }
+}
+
+/// One line when the version board could not be read — and nothing else.
+///
+/// A failed read must not look like a set of harnesses with no versions: the sentence names the
+/// reason (an older host, a refused route, no host at all), and no number is drawn beside it.
+private struct HarnessBoardNote: View {
+    @ObservedObject var model: AppModel
+
+    var body: some View {
+        if let sentence = model.harnessBoardError {
+            Text(sentence)
+                .font(TypeScale.font(TypeScale.caption))
+                .foregroundStyle(Tokens.textMuted)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.top, 10)
+                .accessibilityIdentifier("harnessBoardFailure")
+        }
     }
 }
