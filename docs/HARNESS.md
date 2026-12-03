@@ -566,8 +566,11 @@ means "anything outside this list cannot run". A `PATCH` model is accepted when 
 command has not printed. A bare id (no `/`) is accepted too: it names no provider, so the driver
 decides what it means. The one remaining refusal is an explicit `provider/model` whose provider is in
 neither `auth.json` nor the catalogue (`422 unknown_provider`), with a sentence naming the model, the
-provider, the driver and the providers it does know. A stub catalogue (`"authoritative": false`) still
-refuses nothing beyond the name's shape.
+provider, the driver and the providers it does know. A stub catalogue has no such providers, so it
+refuses a `provider/model` that is not one of its own entries — an `opencode-go/…` id is refused for
+`dsh`, whose model is chosen in its own profile, and nothing is refused for an id that names no
+provider. `dsh` and `codex` no longer fall back to OpenCode's four-entry stub: a list belongs to the
+driver it describes.
 
 ### What a non-authoritative catalogue means
 
@@ -582,10 +585,12 @@ consequences, and the apps honour all three:
   "opencode-go/deepseek-v4.1-flash"` and a `note` — so a client that reads only `current` shows no
   model on a host that is running one. The composer's pill therefore names the pin, else `default`,
   else `driver`, and the picker ticks the same entry; `current` is never the only field read.
-- **The list is a menu, not an authority.** The host refuses nothing picked from a stub
-  (`if !catalogue.source.authoritative() || catalogue.contains(model)`), so a name outside it is
-  written and the next turn either runs or the driver's own login says no. Offering a menu the host
-  would reject is the bug this field prevents.
+- **The list is a menu, not an authority.** OpenCode's stub refuses nothing on the strength of its
+  four rows: a model picked from it is written even when the four entries do not name it (the CLI's
+  real list arrives later, and the owner may know one), so the host does not refuse a well-formed name
+  a four-entry list has simply not seen yet. What a stub does decide is whether the id could belong to
+  that driver at all: OpenCode's four are OpenCode's, so a `dsh` bot is not offered them and an
+  `opencode-go/…` id is refused for it.
 - **The `note` is the host's sentence, and it is shown.** It says why the list is short and what to do
   about it ("… sign the driver in and reopen this sheet."). Both sheets print it as a line above the
   options, which they still list in full; a caveat that folded the menu away would trade a wrong answer
@@ -629,6 +634,30 @@ $DUNE_HOME/bots/BOTID/harness/binding.json
 * `model` is written into the driver's own config file *merged*, never clobbering it: that file also
   holds the provider login. A file that exists but is not a JSON object is left exactly as it is and
   the turn fails with a message saying so.
+* **`model` belongs to the driver beside it.** The id is a `provider/model` the *harness* runs, so a
+  `PATCH` that changes `harness` drops a model the new driver does not offer — it is cleared, not
+  carried, and the answer says so in `model_note` ("the model was cleared because it belongs to the
+  previous harness"). The previous driver's config file in the same home loses its `model` key too, so
+  a later switch back cannot read it as a pin nobody chose. A change with no `model` and no `harness`
+  never touches it. The same rule holds wherever a model is written: `create`, the web form and the
+  model picker (`POST /app/bots/{bot}/model`) all validate against the driver before storing, an
+  import writes its binding with no model at all, and a persona save cannot carry a foreign id back
+  over a repair that has already cleared it. An import of a bot that already exists never rewrites
+  its binding at all.
+* **A read never reports a model from another driver.** `GET /v1/bots`, `GET /v1/bots/{bot}` and the
+  model sheet (`GET /v1/models?bot=…`) report `model: null` when the stored id is not one that driver's
+  catalogue offers, and the two bot reads add a `model_note` sentence — the pill then shows the
+  driver's own default instead of a provider that is not going to answer, and the web app's list and
+  composer follow the same rule. The daemon logs it once per bot (`model: BOT carried ID from another
+  driver; showing the driver default`) so the stale file is still visible to an operator.
+* **A wrong binding is repaired once, at boot.** After the catalogues are warmed, `duned` clears a stored
+  `model` that its driver's catalogue positively does not offer (the driver is its own evidence: a list
+  it answered, or the empty answer of a driver that keeps its model in its own profile) and writes
+  `bots.model_cleared` to the audit log, naming the bot (`profile`) and the cleared id (slugged, in
+  `reason`). It never guesses a replacement — the bot runs the driver's own model afterwards, which is
+  what a binding with no `model` has always meant. The pass is idempotent, and it leaves alone anything
+  the host has no evidence about: a bare id, a provider this host is signed in to, or OpenCode's short
+  built-in stub.
 * `persona` is capped at 32 KiB — it is re-sent with every turn.
 * `effort` and `aux_model` are the model sheet's two other answers, in the same file: `effort` is one of
   `minimal`/`low`/`medium`/`high`/`xhigh`/`max`/`ultra`/`none` (absent is the driver's default), and

@@ -1143,8 +1143,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // through to the four-entry stub. Off the request path, on a blocking thread, best effort: a
     // driver that is missing or slow leaves the routes exactly as they were.
     let warm_home = home.clone();
+    let repair_home = home.clone();
+    let repair_audit = Arc::clone(&state.audit);
     tokio::spawn(async move {
-        let _ = tokio::task::spawn_blocking(move || crate::model_catalogue::warm(&warm_home)).await;
+        let _ = tokio::task::spawn_blocking(move || {
+            crate::model_catalogue::warm(&warm_home);
+            // Now that the catalogues are warm, clear any binding that still carries a model from a
+            // harness it no longer runs. Once per boot, on this thread, and never a replacement: the
+            // bot runs its driver's own model afterwards. See `bot_admin::repair_foreign_models`.
+            crate::bot_admin::repair_foreign_models(&repair_home, &repair_audit);
+        })
+        .await;
     });
 
     // The trial period of a build installed by `POST /v1/update`. Sixty seconds after the

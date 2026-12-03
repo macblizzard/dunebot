@@ -129,8 +129,13 @@ class ChoosingAModelPatchesTheBot(unittest.TestCase):
         self.assertIn("crate::model_catalogue::check_model(home, &current.harness,", (ROOT / "duned" / "src" / "bot_admin.rs").read_text(encoding="utf-8"))
         self.assertIn("pub fn check_model(", CATALOGUE)
         self.assertIn("unknown_provider", CATALOGUE)
-        # An authoritative catalogue refuses only an unknown provider; a stub does not pretend to know better.
-        self.assertIn("if !catalogue.source.authoritative() || catalogue.contains(model)", CATALOGUE)
+        # An authoritative catalogue refuses only an unknown provider. Acceptance runs through the
+        # tenancy judge, which is what keeps OpenCode's short stub lenient while a model from another
+        # driver — an `opencode-go/…` id on a `dsh` bot — is refused rather than stored.
+        self.assertIn("match tenancy_of(dune_home, driver, &catalogue, model)", CATALOGUE)
+        self.assertIn(
+            "Tenancy::Offered | Tenancy::Unknown => return Ok(Some(model.to_string()))", CATALOGUE
+        )
 
     def test_a_refusal_is_a_sentence_the_surface_shows_and_the_pin_survives(self) -> None:
         # Native: the sheet's `catch` writes the error text, and nothing clears the model first.

@@ -379,11 +379,19 @@ pub fn view(home: &FsPath, bot: &str) -> Result<Value, BotError> {
     let bound = binding::load(home, bot).map_err(|e| {
         BotError::new(StatusCode::UNPROCESSABLE_ENTITY, e.code, e.message)
     })?;
-    Ok(json!({
+    // The model only when it belongs to the driver this bot runs: a stored id from a previous
+    // harness is not what answers, and echoing it is the report this module exists to stop. The
+    // note is the same one the roster carries, so the settings sheet and the list agree.
+    let model = crate::model_catalogue::reported_model(
+        home,
+        bound.driver.id,
+        bound.binding.model.as_deref(),
+    );
+    let mut body = json!({
         "bot": bot,
         "name": bot,
         "harness": bound.driver.id,
-        "model": bound.binding.model,
+        "model": model,
         // The reasoning effort the binding carries, when the sheet set one. `null` means the
         // driver's own default, which is what the sheet draws as "provider default".
         "effort": bound.binding.effort,
@@ -403,7 +411,12 @@ pub fn view(home: &FsPath, bot: &str) -> Result<Value, BotError> {
         "live": crate::harness_turn::is_running(bot),
         "home": bound.harness_home.to_string_lossy(),
         "config": bound.config_path.to_string_lossy(),
-    }))
+    });
+    if bound.binding.model.is_some() && body["model"].is_null() {
+        body["model_note"] =
+            json!(crate::model_catalogue::FOREIGN_MODEL_NOTE);
+    }
+    Ok(body)
 }
 
 fn no_such_bot(bot: &str) -> BotError {
@@ -566,6 +579,7 @@ pub fn edit(home: &FsPath, bot: &str, changes: &BotEdit) -> Result<Value, BotErr
         .map_err(|e| BotError::new(StatusCode::UNPROCESSABLE_ENTITY, e.code, e.message))?
         .ok_or_else(|| no_such_bot(bot))?;
 
+    let previous_harness = current.harness.clone();
     let driver_changed = match changes.harness.as_deref().map(str::trim).filter(|id| !id.is_empty()) {
         Some(id) => {
             let driver = resolve_driver(Some(id), None)?;
@@ -604,6 +618,20 @@ pub fn edit(home: &FsPath, bot: &str, changes: &BotEdit) -> Result<Value, BotErr
             changed
         }
     };
+    // A model the previous harness left is not a preference any more. A PATCH that changes only the
+    // driver used to carry the old id into the new binding, so `opencode-go/…` answered for a `dsh`
+    // bot on every surface that reads the file. Only a *carried* model is judged here: an explicit
+    // one was just checked against the new driver above, and the host must accept what the owner
+    // names. A model the new driver's catalogue does not offer is dropped, never replaced.
+    let mut model_note: Option<&'static str> = None;
+    if driver_changed && changes.model.is_none() {
+        if let Some(carried) = current.model.clone() {
+            if crate::model_catalogue::tenancy(home, &current.harness, &carried).foreign() {
+                current.model = None;
+                model_note = Some(crate::model_catalogue::FOREIGN_MODEL_CLEARED);
+            }
+        }
+    }
 
     if let Err(error) = binding::write(home, bot, &current) {
         return Err(BotError::new(StatusCode::INTERNAL_SERVER_ERROR, error.code, error.message));
@@ -634,7 +662,24 @@ pub fn edit(home: &FsPath, bot: &str, changes: &BotEdit) -> Result<Value, BotErr
             ));
         }
     }
-    view(home, bot)
+    // The home a bot carries across a harness change still holds the *previous* driver's config,
+    // model key and all. Left there, a later switch back would read it as a pin nobody chose, so it
+    // goes with the model. Best effort: no two drivers share a config path, so this can never undo
+    // the write above.
+    if driver_changed {
+        if let Some(previous) = drivers::find(&previous_harness) {
+            if previous.model_config_path(&bound.harness_home)
+                != bound.driver.model_config_path(&bound.harness_home)
+            {
+                let _ = bound.clear_model_for(previous);
+            }
+        }
+    }
+    let mut answer = view(home, bot)?;
+    if let Some(note) = model_note {
+        answer["model_note"] = json!(note);
+    }
+    Ok(answer)
 }
 
 /// Delete one harness bot and everything this host holds for it.
@@ -691,6 +736,70 @@ pub fn delete(home: &FsPath, store: &Store, bot: &str) -> Result<Value, BotError
         "home": root.to_string_lossy(),
         "messages_removed": messages,
     }))
+}
+
+/// Clear every binding whose stored model belongs to a different harness, once, at boot.
+///
+/// A binding is `{harness, model}` and the two can disagree: a bot whose harness was switched, a
+/// binding copied by hand, or an import that carried OpenCode's model onto a driver that cannot run
+/// it. [`crate::model_catalogue::tenancy`] is the judge, and it only clears what the driver's own
+/// catalogue positively does not offer — never a model it has no evidence about, and never a
+/// guessed replacement: the bot runs the driver's own model afterwards, which is what a binding with
+/// no `model` has always meant.
+///
+/// Idempotent by construction: the second pass reads no `model`, so it clears nothing and logs
+/// nothing. Returns the `(bot, model)` pairs it cleared, in roster order, for the tests and for the
+/// boot line a caller may want to print.
+pub fn repair_foreign_models(
+    home: &FsPath,
+    audit: &crate::audit::AuditLog,
+) -> Vec<(String, String)> {
+    let mut cleared: Vec<(String, String)> = Vec::new();
+    for bot in binding::bound_bots(home) {
+        let Ok(Some(mut stored)) = binding::read(home, &bot) else {
+            continue;
+        };
+        let Some(model) = stored
+            .model
+            .as_deref()
+            .map(str::trim)
+            .filter(|model| !model.is_empty())
+            .map(str::to_string)
+        else {
+            continue;
+        };
+        if !crate::model_catalogue::tenancy(home, &stored.harness, &model).foreign() {
+            continue;
+        }
+        stored.model = None;
+        if binding::write(home, &bot, &stored).is_err() {
+            continue;
+        }
+        // The driver's own config can hold the same id — `opencode` keeps its model in
+        // `opencode.json` — and a repaired binding whose config still names it would keep answering
+        // with the model that was just cleared. Best effort, like every write into the owner's file.
+        if let Ok(bound) = binding::load(home, &bot) {
+            let _ = bound.clear_model();
+        }
+        eprintln!(
+            "model: {bot} carried {model} from another driver; cleared it, so the driver's own \
+             model answers"
+        );
+        audit.emit(
+            "bots.model_cleared",
+            crate::audit::Event {
+                profile: Some(bot.as_str()),
+                // A model id is not an audit token (`/` is not in the set), so the cleared id
+                // travels slugged: `opencode-go_deepseek-v4.1-flash`. The bot it was on is
+                // `profile`, and the exact id is on the line above.
+                reason: Some(&crate::audit::slug(&model)),
+                outcome: Some("cleared"),
+                ..crate::audit::Event::default()
+            },
+        );
+        cleared.push((bot, model));
+    }
+    cleared
 }
 
 // ---- the routes ------------------------------------------------------------------------------
@@ -1548,6 +1657,191 @@ mod tests {
         )
         .expect("a configured provider's model is accepted");
         assert_eq!(ok["aux_model"], "opencode-go/some-new-model");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The driver's own registry, listing one `opencode-go` model — the shape the live host has.
+    fn opencode_registry(dir: &FsPath) {
+        let driver = dir.join("harness/opencode");
+        std::fs::create_dir_all(driver.join(".cache/opencode")).expect("cache dir");
+        std::fs::write(
+            driver.join(".cache/opencode/models.json"),
+            r#"{"opencode-go": {"id": "opencode-go", "models": {"deepseek-v4.1-flash": {}}}}"#,
+        )
+        .expect("registry");
+    }
+
+    /// A binding written by hand — the state an older build left behind, before this rule existed.
+    fn hand_written(dir: &FsPath, bot: &str, json: &str) {
+        let home = binding::harness_home(dir, bot);
+        std::fs::create_dir_all(&home).expect("harness home");
+        std::fs::write(home.join(binding::BINDING_FILE), json).expect("binding");
+    }
+
+    /// **The report this exists to fix.** Switching a bot from OpenCode to `dsh` used to keep the old
+    /// model, so the binding said `opencode-go/deepseek-v4.1-flash` while `dsh` answered with its own
+    /// model. The carried id is cleared (never replaced), the answer says why, and the previous
+    /// driver's config loses the key so a switch back cannot resurrect it.
+    #[test]
+    fn changing_the_harness_drops_a_model_the_new_driver_does_not_offer() {
+        let dir = scratch("harness-drops-model");
+        let engine = dir.join("engine");
+        opencode_registry(&dir);
+        let new = NewBot {
+            name: "jason".to_string(),
+            harness: Some("opencode".to_string()),
+            model: Some("opencode-go/deepseek-v4.1-flash".to_string()),
+            ..Default::default()
+        };
+        create(&dir, &engine, None, &new).expect("create");
+        let config = dir.join("bots/jason/harness/.config/opencode/opencode.json");
+        assert!(config.is_file(), "the model was written into the driver's config");
+
+        let answer = edit(
+            &dir,
+            "jason",
+            &BotEdit { harness: Some("dsh".to_string()), ..Default::default() },
+        )
+        .expect("the harness change is allowed");
+        assert_eq!(answer["harness"], "dsh");
+        assert!(answer["model"].is_null(), "a dsh bot cannot run an opencode-go model: {answer}");
+        let note = answer["model_note"].as_str().expect("the answer says what it did");
+        assert!(
+            note.contains("cleared") && note.contains("previous harness"),
+            "the app can show this sentence: {note}"
+        );
+
+        // The file, not just the answer: the model is gone from the binding…
+        let stored: Value = serde_json::from_str(
+            &std::fs::read_to_string(binding::harness_home(&dir, "jason").join(binding::BINDING_FILE))
+                .expect("binding"),
+        )
+        .expect("json");
+        assert_eq!(stored["harness"], "dsh");
+        assert!(stored.get("model").is_none(), "{stored}");
+        // …and from the config file the previous driver read.
+        let config: Value =
+            serde_json::from_str(&std::fs::read_to_string(&config).expect("config")).expect("json");
+        assert!(config.get("model").is_none(), "the old driver's config still pins it: {config}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The other half: a model the new driver *does* offer is kept. The bot arrives on `dsh` (by
+    /// hand, as an old build would have left it) carrying a model OpenCode's registry lists, and a
+    /// switch to OpenCode keeps it.
+    #[test]
+    fn changing_the_harness_keeps_a_model_the_new_driver_offers() {
+        let dir = scratch("harness-keeps-model");
+        opencode_registry(&dir);
+        hand_written(
+            &dir,
+            "aria",
+            r#"{"harness":"dsh","model":"opencode-go/deepseek-v4.1-flash"}"#,
+        );
+
+        let answer = edit(
+            &dir,
+            "aria",
+            &BotEdit { harness: Some("opencode".to_string()), ..Default::default() },
+        )
+        .expect("the harness change is allowed");
+        assert_eq!(answer["harness"], "opencode");
+        assert_eq!(answer["model"], "opencode-go/deepseek-v4.1-flash", "{answer}");
+        assert!(answer.get("model_note").is_none(), "nothing was cleared: {answer}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A model is stored only for the driver it was validated against, whichever door it came in
+    /// through: `create` with an OpenCode id on a `dsh` bot is a refusal, not a binding.
+    #[test]
+    fn create_refuses_a_model_another_driver_owns() {
+        let dir = scratch("create-foreign");
+        let engine = dir.join("engine");
+        let new = NewBot {
+            name: "jason".to_string(),
+            harness: Some("dsh".to_string()),
+            model: Some("opencode-go/deepseek-v4.1-flash".to_string()),
+            ..Default::default()
+        };
+        let error = create(&dir, &engine, None, &new).expect_err("dsh cannot run it");
+        assert_eq!(error.status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(error.code, "unknown_provider");
+        assert!(error.detail.contains("dsh"), "{}", error.detail);
+        assert!(
+            !binding::bot_root(&dir, "jason").exists(),
+            "a refused create leaves no half-made bot"
+        );
+
+        // The same name on a driver that may hold it: a bare id names no provider, so `dsh` stores
+        // what its owner wrote while OpenCode's model is refused.
+        let ok = NewBot {
+            name: "jason".to_string(),
+            harness: Some("dsh".to_string()),
+            model: Some("deepseek-v4-flash".to_string()),
+            ..Default::default()
+        };
+        let answer = create(&dir, &engine, None, &ok).expect("a bare id is not another driver's");
+        assert_eq!(answer["model"], "deepseek-v4-flash");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The repair: a binding that already carries another harness's model is cleared once, audited by
+    /// name, and left alone on the next pass.
+    #[test]
+    fn the_boot_repair_clears_a_foreign_model_once_and_is_idempotent() {
+        let dir = scratch("repair");
+        opencode_registry(&dir);
+        hand_written(
+            &dir,
+            "jason",
+            r#"{"harness":"dsh","model":"opencode-go/deepseek-v4.1-flash"}"#,
+        );
+        hand_written(
+            &dir,
+            "cody",
+            r#"{"harness":"opencode","model":"opencode-go/deepseek-v4.1-flash"}"#,
+        );
+        let audit = crate::audit::AuditLog::at(dir.join("audit.jsonl"), 1_000_000);
+
+        let first = repair_foreign_models(&dir, &audit);
+        assert_eq!(
+            first,
+            vec![(
+                "jason".to_string(),
+                "opencode-go/deepseek-v4.1-flash".to_string()
+            )],
+            "only the bot whose driver cannot run it is touched"
+        );
+        let jason: Value = serde_json::from_str(
+            &std::fs::read_to_string(binding::harness_home(&dir, "jason").join(binding::BINDING_FILE))
+                .expect("binding"),
+        )
+        .expect("json");
+        assert!(jason.get("model").is_none(), "{jason}");
+        assert_eq!(jason["harness"], "dsh", "the driver is not touched");
+        let cody: Value = serde_json::from_str(
+            &std::fs::read_to_string(binding::harness_home(&dir, "cody").join(binding::BINDING_FILE))
+                .expect("binding"),
+        )
+        .expect("json");
+        assert_eq!(cody["model"], "opencode-go/deepseek-v4.1-flash", "a model its driver offers stays");
+
+        let log = std::fs::read_to_string(dir.join("audit.jsonl")).expect("audit log");
+        assert!(log.contains("bots.model_cleared"), "{log}");
+        assert!(log.contains("\"profile\":\"jason\""), "the record names the bot: {log}");
+        assert!(
+            log.contains("opencode-go_deepseek-v4.1-flash"),
+            "…and the id it cleared, in the log's own token alphabet: {log}"
+        );
+
+        // Second pass: nothing left to clear, nothing written, no new line.
+        let before = std::fs::read_to_string(dir.join("audit.jsonl")).expect("audit log");
+        assert!(repair_foreign_models(&dir, &audit).is_empty(), "the repair is idempotent");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("audit.jsonl")).expect("audit log"),
+            before,
+            "a pass that clears nothing logs nothing"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
