@@ -365,10 +365,19 @@ pub struct Health {
     pub ws: bool,
 }
 
-pub async fn health() -> Json<Health> {
+pub async fn health(State(st): State<Arc<AppState>>) -> Json<Health> {
     // Unauthenticated: says only that the service is alive. No device count, no versions of anything
     // installed — that was a free fingerprint on the production bridge.
-    Json(Health { status: "ok", protocol_version: PROTOCOL_VERSION, ws: true })
+    //
+    // `ws` is a promise, not a decoration: the app dials a socket when it reads `true` and retries it
+    // for as long as the dial fails. It used to be hard-coded, so every direct host (the default
+    // install, no engine) told the app a socket existed and the app spent the evening reconnecting to
+    // nothing. Answered from the same question the rest of the host asks: is there an engine here?
+    Json(Health {
+        status: "ok",
+        protocol_version: PROTOCOL_VERSION,
+        ws: crate::rooms_host::engine_host(&st),
+    })
 }
 
 pub(crate) fn is_loopback(addr: &SocketAddr) -> bool {
