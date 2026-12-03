@@ -479,12 +479,13 @@ pub fn create(
         }
     }
     // A new bot starts from the soul the owner saved for new bots (`PUT /v1/bot-defaults/soul`),
-    // written as this bot's own `soul.md` through the instruction path — the same file and the same
-    // ceiling `PUT /v1/bots/{bot}/instructions/soul` writes, so the Soul pane lists it and the next
-    // turn replays it. Nothing is written when no default was saved: the pane then says "Not written
-    // yet" rather than showing a document that reads as saved. Best effort, like the skills above:
-    // a default that cannot be written must not undo a bot that was created, and an existing bot's
-    // soul is never touched — the default is read at create time only.
+    // or from the built-in baseline when nothing was saved, written as this bot's own `soul.md`
+    // through the instruction path — the same file and the same ceiling
+    // `PUT /v1/bots/{bot}/instructions/soul` writes, so the Soul pane lists it and the next turn
+    // replays it. `default_soul` always answers a document now, so a fresh host's first bot is never
+    // born without instructions. Best effort, like the skills above: a default that cannot be
+    // written must not undo a bot that was created, and an existing bot's soul is never touched —
+    // the default is read at create time only.
     if let Some(soul) = crate::bridge_routes::default_soul(home) {
         if let Err(why) = crate::instructions::seed_soul(home, &name, &soul) {
             eprintln!("soul: could not seed the default soul for bot {name}: {why}");
@@ -1095,9 +1096,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_bot_created_with_no_default_soul_gets_no_soul_document() {
+    async fn a_fresh_host_births_a_bot_with_the_builtin_soul() {
         for (tag, saved) in [("unset", None), ("blank", Some("   \n  "))] {
-            let dir = scratch(&format!("no-default-soul-{tag}"));
+            let dir = scratch(&format!("builtin-soul-{tag}"));
             let engine = dir.join("engine");
             if let Some(text) = saved {
                 save_default_soul(&dir, text).await;
@@ -1105,18 +1106,25 @@ mod tests {
 
             create(&dir, &engine, None, &new_bot("aria")).expect("create");
 
-            // No file at all: an empty one would read as a soul that was written and then blanked,
-            // and the pane has to keep saying "Not written yet".
-            assert!(!soul_path(&dir, "aria").exists(), "{tag}: nothing was saved, so nothing is seeded");
-            let listed = listed_documents(&dir, "aria").await;
+            // Nothing saved, or only whitespace: the built-in baseline is the soul, never an empty
+            // document. This is the owner's report — a fresh host used to create a bot with nothing
+            // to follow.
+            let written = std::fs::read_to_string(soul_path(&dir, "aria"))
+                .expect("a fresh host seeds the built-in soul");
+            assert_eq!(written, crate::bridge_routes::BUILTIN_SOUL.trim_end(), "{tag}");
             assert!(
-                listed["documents"]
-                    .as_array()
-                    .expect("documents")
-                    .iter()
-                    .all(|doc| doc["name"] != crate::instructions::SOUL),
-                "{tag}: the pane must not list a soul it never wrote: {listed}"
+                written.contains("Never work silently"),
+                "{tag}: the owner's opening promise is in the seeded text"
             );
+            let listed = listed_documents(&dir, "aria").await;
+            let soul = listed["documents"]
+                .as_array()
+                .expect("documents")
+                .iter()
+                .find(|doc| doc["name"] == crate::instructions::SOUL)
+                .expect("the built-in soul is a document the pane lists");
+            assert_eq!(soul["present"], true, "{tag}: {listed}");
+            assert_eq!(soul["text"], written, "{tag}: the pane shows the same bytes");
             let _ = std::fs::remove_dir_all(&dir);
         }
     }

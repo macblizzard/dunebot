@@ -2539,6 +2539,45 @@ async fn the_bots_computer_is_a_page_with_a_status_and_a_switch() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// A press from a browser that is not the lease holder is refused with one sentence the page can
+/// show. The refusal happens before any display call, so this is the same answer a host with no
+/// screen gives — and never a silent no-op.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_web_press_without_the_lease_is_refused_with_a_sentence() {
+    let (mut browser, _web, app, dir) = boot("bot-computer-input").await;
+    seed_bot(&dir, "aria", r#"{"harness":"opencode"}"#);
+    let csrf = browser.sign_in(&app).await;
+
+    let response = browser
+        .post("/app/bots/aria/computer/input")
+        .header("content-type", "application/json")
+        .body(
+            serde_json::json!({ "_csrf": csrf, "kind": "pointer", "x": 10, "y": 12, "click": true })
+                .to_string(),
+        )
+        .send()
+        .await
+        .expect("a press");
+    assert_eq!(response.status(), reqwest::StatusCode::CONFLICT);
+    let body: Value = response.json().await.expect("the refusal is JSON");
+    let detail = body["detail"].as_str().expect("a sentence");
+    assert!(
+        detail.contains("Press Take over"),
+        "the refusal says what to do next: {detail}"
+    );
+
+    // …and the CSRF token is still the gate in front of it.
+    let stale = browser
+        .post("/app/bots/aria/computer/input")
+        .header("content-type", "application/json")
+        .body(r#"{"_csrf":"wrong","kind":"pointer","x":1,"y":1}"#)
+        .send()
+        .await
+        .expect("a stale press");
+    assert_eq!(stale.status(), reqwest::StatusCode::FORBIDDEN);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// The library lists the bot's harness home, shows a small text file, lists a binary without showing
 /// it, and refuses a path that climbs out — with a sentence, not a quiet normalisation.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2723,7 +2762,11 @@ async fn the_defaults_page_saves_the_soul_a_new_bot_starts_from() {
         .await
         .expect("clear");
     assert_eq!(cleared.status(), reqwest::StatusCode::SEE_OTHER);
-    assert_eq!(crate::bridge_routes::default_soul(&dir), None, "a blank soul is no soul");
+    assert_eq!(
+        crate::bridge_routes::default_soul(&dir).as_deref(),
+        Some(crate::bridge_routes::BUILTIN_SOUL.trim_end()),
+        "a blank save clears the owner's default, so the built-in baseline answers"
+    );
 
     // The ceiling `seed_soul` applies is refused here, where the owner can still see the text.
     let huge = "x".repeat(crate::instructions::MAX_DOCUMENT_BYTES + 1);
@@ -2737,9 +2780,9 @@ async fn the_defaults_page_saves_the_soul_a_new_bot_starts_from() {
     let location = refused.headers()["location"].to_str().unwrap().to_string();
     assert!(location.contains("error="), "an oversized soul is a sentence: {location}");
     assert_eq!(
-        crate::bridge_routes::default_soul(&dir),
-        None,
-        "an oversized soul was stored, and a new bot would have started without one"
+        crate::bridge_routes::default_soul(&dir).as_deref(),
+        Some(crate::bridge_routes::BUILTIN_SOUL.trim_end()),
+        "an oversized soul was not stored, so the built-in baseline still answers"
     );
     std::fs::remove_dir_all(&dir).ok();
 }
@@ -3117,8 +3160,12 @@ async fn the_bots_settings_pages_refuse_a_form_without_the_token() {
         let response = browser.post(path).form(&wrong).send().await.expect(path);
         assert_eq!(response.status(), reqwest::StatusCode::FORBIDDEN, "{path} with a wrong _csrf");
     }
-    // Nothing was written by any of them.
-    assert_eq!(crate::bridge_routes::default_soul(&dir), None);
+    // Nothing was written by any of them. `default_soul` still answers the built-in baseline, but
+    // no form saved an owner default (the text would instead be the one typed above).
+    assert_eq!(
+        crate::bridge_routes::default_soul(&dir).as_deref(),
+        Some(crate::bridge_routes::BUILTIN_SOUL.trim_end())
+    );
     assert!(!crate::categories::path(&dir).exists());
     assert!(app.routines_host.snapshot().is_empty());
     assert!(!crate::skills::harness_skills_root(&dir, "aria").join(crate::skills::SKILL_NAME).exists());

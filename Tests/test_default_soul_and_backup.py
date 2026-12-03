@@ -131,10 +131,18 @@ class ANewBotStartsFromTheSavedDefaultSoul(unittest.TestCase):
                       self.INSTRUCTIONS)
         self.assertIn("fn a_seeded_soul_is_not_written_through_a_symlink()", self.INSTRUCTIONS)
 
-    def test_an_empty_default_seeds_nothing(self) -> None:
-        # A blank file would read as a soul that was written and then emptied; the pane promises
-        # "Not written yet" instead, so nothing is written at all.
-        self.assertIn("Some(text.to_string()).filter(|saved| !saved.trim().is_empty())", DEFAULTS)
+    def test_a_fresh_host_falls_back_to_the_builtin_soul(self) -> None:
+        # Nothing saved (or only whitespace) is the built-in baseline, compiled into the binary,
+        # never an empty soul. The empty soul a fresh host used to create is the report this closes.
+        self.assertIn('include_str!("../assets/default-soul.md")', DEFAULTS)
+        self.assertIn("Some(saved.unwrap_or_else(|| BUILTIN_SOUL.trim_end().to_string()))", DEFAULTS)
+        self.assertIn(".filter(|text| !text.trim().is_empty())", DEFAULTS)
+        # The shipped text is the owner's, verbatim, in the asset the constant reads.
+        soul = (DAEMON / "assets" / "default-soul.md").read_text(encoding="utf-8")
+        self.assertTrue(soul.startswith("Shared baseline, identical for every bot."), soul[:60])
+        self.assertIn("**Never work silently.**", soul)
+        self.assertIn("never substitute plausible-looking invented output for real results", soul)
+        # An explicit empty write still writes nothing through the instruction path.
         self.assertIn("if text.trim().is_empty() {\n        return Seed::Nothing;", self.INSTRUCTIONS)
 
     def test_both_create_paths_are_the_one_create(self) -> None:

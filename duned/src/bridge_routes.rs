@@ -38,19 +38,33 @@ fn defaults_doc(st: &AppState) -> Value {
     defaults_doc_in(&st.store)
 }
 
-/// The soul the settings screen saved for **new** bots, or `None` when nothing (or nothing but
-/// whitespace) has been saved.
+/// The baseline every new bot is born with when the owner has saved nothing of their own.
+///
+/// Compiled in rather than read from the install: a fresh host has no file to read, and the owner
+/// who reported an empty soul was on exactly such a host. `include_str!` means the text ships in
+/// the binary, so "the default is missing" cannot be a state this host is in.
+pub(crate) const BUILTIN_SOUL: &str = include_str!("../assets/default-soul.md");
+
+/// The soul a new bot starts from: the one the settings screen saved, else [`BUILTIN_SOUL`].
 ///
 /// Read from the same document `GET /v1/bot-defaults` serves, opening the state directory's own
 /// store rather than taking an [`AppState`]: `bot_admin::create` runs without one — the web form's
-/// create does too — and both must seed exactly the bytes the pane shows. A read failure is `None`
-/// for the same reason a fresh host is: nothing was saved, so a new bot starts with no soul and the
-/// pane says "not written yet" instead of claiming a document nobody wrote.
+/// create does too — and both must seed exactly the bytes the pane shows. A saved default wins, so
+/// an owner who writes their own baseline keeps it. Nothing saved (or only whitespace) means the
+/// built-in baseline, never an empty soul: a new bot with no instructions was the bug that prompted
+/// this. A store that cannot be read falls back to the built-in for the same reason.
 pub(crate) fn default_soul(home: &FsPath) -> Option<String> {
-    let store = Store::open(&home.join("bridge.db")).ok()?;
-    let doc = defaults_doc_in(&store);
-    let text = doc.get("soul")?.get("text")?.as_str()?;
-    Some(text.to_string()).filter(|saved| !saved.trim().is_empty())
+    let saved = Store::open(&home.join("bridge.db"))
+        .ok()
+        .and_then(|store| {
+            let doc = defaults_doc_in(&store);
+            doc.get("soul")
+                .and_then(|soul| soul.get("text"))
+                .and_then(|text| text.as_str())
+                .map(str::to_string)
+        })
+        .filter(|text| !text.trim().is_empty());
+    Some(saved.unwrap_or_else(|| BUILTIN_SOUL.trim_end().to_string()))
 }
 
 pub async fn get_defaults(

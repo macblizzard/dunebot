@@ -512,6 +512,137 @@ document.addEventListener("change", function (event) {
     window.setInterval(pollScreen, 2000);
   }
 
+  // Take-over input, on the same page. The server draws the picture only when the host can take
+  // input, and puts the lease cookie's owner beside it as `data-holds`. A press is refused before it
+  // is sent unless this browser holds the lease — and the host checks again, so a page that lies
+  // about `data-holds` still gets one refusal sentence rather than a silent drop.
+  var screenInput = document.getElementById("screen-input");
+  if (screenInput) {
+    var inputState = document.getElementById("screen-input-state");
+    var inputUrl = screenInput.getAttribute("data-input-url");
+    var leaseUrl = screenInput.getAttribute("data-lease-url");
+    var csrf = screenInput.getAttribute("data-csrf") || "";
+    var holdsScreen = screenInput.getAttribute("data-holds") === "1";
+    var screenWidth = parseInt(screenInput.getAttribute("data-width"), 10) || 0;
+    var screenHeight = parseInt(screenInput.getAttribute("data-height"), 10) || 0;
+    var picture = function () {
+      return screenInput.querySelector("img.screen");
+    };
+    var sayInput = function (text) {
+      if (inputState) inputState.textContent = text;
+    };
+    var sendPress = function (event) {
+      if (!holdsScreen) {
+        sayInput("This browser does not have the screen. Press Take over first, then try again.");
+        return false;
+      }
+      event._csrf = csrf;
+      fetch(inputUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(event)
+      })
+        .then(function (response) {
+          return response.json().then(function (payload) {
+            return { ok: response.ok, detail: payload && payload.detail };
+          });
+        })
+        .then(function (result) {
+          if (!result.ok) sayInput(result.detail || "The host refused that press.");
+          else if (inputState) inputState.textContent = "This browser has the screen. Click or type on the picture.";
+        })
+        .catch(function () {
+          sayInput("The host did not answer, so the press was not sent.");
+        });
+      return true;
+    };
+    // The picture is scaled to the page, so a press is turned back into the screen's own pixels:
+    // the frame's displayed rectangle against the real geometry the status named (the frame's own
+    // size when the status did not name one).
+    var screenPoint = function (event) {
+      var image = picture();
+      var rect = image ? image.getBoundingClientRect() : null;
+      var width = screenWidth || (image ? image.naturalWidth : 0);
+      var height = screenHeight || (image ? image.naturalHeight : 0);
+      if (!rect || !rect.width || !rect.height || !width || !height) return null;
+      var x = Math.round(((event.clientX - rect.left) / rect.width) * width);
+      var y = Math.round(((event.clientY - rect.top) / rect.height) * height);
+      if (x < 0 || y < 0 || x >= width || y >= height) return null;
+      return { x: x, y: y };
+    };
+    // Listeners live on the wrapper, not the picture: while the screen is starting there is no
+    // picture yet, and the first frame replaces the note inside the wrapper without rebinding.
+    screenInput.addEventListener("mousedown", function (event) {
+      event.preventDefault();
+      screenInput.focus();
+      if (!picture()) {
+        sayInput("The screen has not drawn its first frame yet.");
+        return;
+      }
+      var point = screenPoint(event);
+      if (!point) {
+        sayInput("That press was outside the picture, so nothing was sent.");
+        return;
+      }
+      var button = event.button === 2 ? 3 : event.button === 1 ? 2 : 1;
+      sendPress({ kind: "pointer", x: point.x, y: point.y, button: button, click: true });
+    });
+    // A right press is a button-3 event, not the browser's menu.
+    screenInput.addEventListener("contextmenu", function (event) {
+      if (event.target.closest && event.target.closest("img.screen")) event.preventDefault();
+    });
+    // Non-printable keys the screen can act on. A printable key travels as its own character, so
+    // the host's `keysym_for` does the mapping and a letter is the letter the reader pressed.
+    var namedKeys = {
+      Enter: 0xff0d, Backspace: 0xff08, Tab: 0xff09, Escape: 0xff1b,
+      ArrowLeft: 0xff51, ArrowUp: 0xff52, ArrowRight: 0xff53, ArrowDown: 0xff54,
+      Delete: 0xffff, Home: 0xff50, End: 0xff57
+    };
+    screenInput.addEventListener("keydown", function (event) {
+      if (event.ctrlKey || event.metaKey || event.altKey) return;
+      if (event.key.length === 1) {
+        event.preventDefault();
+        sendPress({ kind: "key", text: event.key });
+        return;
+      }
+      if (namedKeys[event.key] !== undefined) {
+        event.preventDefault();
+        sendPress({ kind: "key", keysym: namedKeys[event.key] });
+      }
+    });
+    var handBack = function () {
+      if (!holdsScreen) return;
+      // Give it up before the page goes, so a closed tab cannot sit on the lease until it expires.
+      holdsScreen = false;
+      var form = "_csrf=" + encodeURIComponent(csrf) + "&action=release";
+      if (navigator.sendBeacon) {
+        navigator.sendBeacon(leaseUrl, new Blob([form], { type: "application/x-www-form-urlencoded" }));
+      } else {
+        fetch(leaseUrl, {
+          method: "POST",
+          keepalive: true,
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: form
+        });
+      }
+    };
+    window.addEventListener("pagehide", handBack);
+    window.addEventListener("beforeunload", handBack);
+    // A long session keeps the lease by renewing it. The host expires an abandoned one, so silence
+    // here is a hand-back that nobody had to press.
+    if (holdsScreen) {
+      window.setInterval(function () {
+        if (document.visibilityState === "hidden") return;
+        fetch(leaseUrl, {
+          method: "POST",
+          keepalive: true,
+          headers: { "Content-Type": "application/x-www-form-urlencoded" },
+          body: "_csrf=" + encodeURIComponent(csrf) + "&action=acquire"
+        });
+      }, 60000);
+    }
+  }
+
   // Read aloud is only a control where the browser can actually speak: the server renders it
   // `hidden`, and this is the one place that reveals it. A browser without `speechSynthesis` never
   // shows the button, so it is absent rather than dead.
