@@ -272,15 +272,95 @@ pub async fn post_bot_state(
 
 // ---- approvals --------------------------------------------------------------------
 
+/// The host's three spellings — the same ones `dune_cli.approval_mode` and the apps use. A mode
+/// outside this list is not guessed at; it is treated as unset, which asks the owner.
+const APPROVAL_MODES: [&str; 3] = ["manual", "smart", "off"];
+
+/// What an unset host runs. It is the pane's recommended mode and the app pre-fills it on first
+/// load, so the fleet report can say what the host will do rather than leaving the answer blank.
+const APPROVAL_FALLBACK: &str = "smart";
+
+fn approvals_doc_in(store: &Store) -> Value {
+    store.doc_or(
+        DOC_APPROVALS,
+        json!({"mode": null, "profiles": {}, "unset": [], "updated": [], "failed": {}}),
+    )
+}
+
+/// The approval mode saved for the whole host, or `None` when nobody has chosen one. This is what
+/// the turn path reads: one document, one answer, for every bot and every driver.
+pub(crate) fn saved_mode(store: &Store) -> Option<String> {
+    approvals_doc_in(store)
+        .get("mode")
+        .and_then(Value::as_str)
+        .filter(|mode| APPROVAL_MODES.contains(mode))
+        .map(str::to_string)
+}
+
+/// Whether this host has been told to answer permission requests itself. `off` is the pane's
+/// "Allow always"; `manual`, `smart` and an unset host all ask the owner, which is the historical
+/// rule. Read when a turn is claimed, so a mode chosen mid-turn applies to the next one.
+pub(crate) fn auto_approve(store: &Store) -> bool {
+    saved_mode(store).as_deref() == Some("off")
+}
+
+/// Every bot this host can run: a harness binding under `$DUNE_HOME/bots/<id>` plus the engine's
+/// own `profiles/<id>`, deduped and sorted — the same union the bot list draws. Names that are not
+/// valid bot ids are skipped: they would become a path segment anywhere else.
+fn host_bots(home: &FsPath, engine_home: &FsPath) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    let push = |dir: &FsPath, ids: &mut Vec<String>| {
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                if !entry.path().is_dir() {
+                    continue;
+                }
+                if let Some(name) = entry.file_name().to_str() {
+                    if crate::harness::binding::valid_bot_id(name) && !ids.iter().any(|id| id == name) {
+                        ids.push(name.to_string());
+                    }
+                }
+            }
+        }
+    };
+    push(&home.join("bots"), &mut ids);
+    push(&engine_home.join("profiles"), &mut ids);
+    ids.sort();
+    ids
+}
+
+/// The shape both approvals routes answer with. The setting is host-wide, so `profiles` names
+/// every bot on the host and the mode it runs under — the effective mode, which is the saved one
+/// or the recommended fallback while nothing is saved. `unset` is the bots with no saved mode, so
+/// the apps can apply the recommended default once. Counting `profiles` is therefore counting
+/// bots: an empty document can no longer read as "applies to 0".
+fn approvals_view(st: &AppState, updated: bool) -> Value {
+    let saved = saved_mode(&st.store);
+    let effective = saved.clone().unwrap_or_else(|| APPROVAL_FALLBACK.to_string());
+    let bots = host_bots(&st.home, &st.engine_home);
+    let mut profiles = serde_json::Map::new();
+    for bot in &bots {
+        profiles.insert(bot.clone(), json!(effective));
+    }
+    let unset = if saved.is_none() { bots.clone() } else { Vec::new() };
+    json!({
+        "mode": saved,
+        "profiles": profiles,
+        "unset": unset,
+        "updated": if updated { json!(bots) } else { json!([]) },
+        "failed": {},
+        // Named separately from `profiles` so the sentence can say what it counts even before a
+        // mode is chosen, and so a host with no bots is distinguishable from a broken document.
+        "bots": bots.len(),
+    })
+}
+
 pub async fn get_approvals(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, AuthFail> {
     require_device(&st, &headers)?;
-    Ok(Json(st.store.doc_or(
-        DOC_APPROVALS,
-        json!({"mode": null, "profiles": {}, "unset": [], "updated": [], "failed": {}}),
-    )))
+    Ok(Json(approvals_view(&st, false)))
 }
 
 pub async fn put_approvals(
@@ -289,17 +369,22 @@ pub async fn put_approvals(
     Json(body): Json<Value>,
 ) -> Result<Json<Value>, AuthFail> {
     require_device(&st, &headers)?;
-    let mut doc = st.store.doc_or(
-        DOC_APPROVALS,
-        json!({"mode": null, "profiles": {}, "unset": [], "updated": [], "failed": {}}),
-    );
-    if let Some(mode) = body.get("mode") {
-        doc["mode"] = mode.clone();
+    let mode = body.get("mode").and_then(Value::as_str).unwrap_or("");
+    if !APPROVAL_MODES.contains(&mode) {
+        return Err((
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({"detail": format!(
+                "`mode` must be one of {} — got `{mode}`",
+                APPROVAL_MODES.join(", ")
+            )})),
+        ));
     }
-    doc["updated"] = json!([]);
-    doc["failed"] = json!({});
+    let mut doc = approvals_doc_in(&st.store);
+    doc["mode"] = json!(mode);
     st.store.set_doc(DOC_APPROVALS, &doc);
-    Ok(Json(doc))
+    // The answer is the same shape as GET: what the host will now do, for every bot, not an echo
+    // of what was written.
+    Ok(Json(approvals_view(&st, true)))
 }
 
 // ---- rooms / push / previews ------------------------------------------------------
@@ -530,5 +615,99 @@ mod tests {
         // A material describes how to paint a definition; with the definition gone it is a setting
         // for a face that does not exist, and the whole entry goes.
         assert_eq!(get(&st).await["faces"].as_object().map(|f| f.len()), Some(0));
+    }
+
+    // ---- approvals ----------------------------------------------------------------
+
+    async fn put_mode(st: &Arc<AppState>, body: Value) -> Result<Json<Value>, AuthFail> {
+        put_approvals(State(Arc::clone(st)), auth(), Json(body)).await
+    }
+
+    async fn get_mode(st: &Arc<AppState>) -> Value {
+        get_approvals(State(Arc::clone(st)), auth()).await.expect("approvals").0
+    }
+
+    fn bot_dirs(st: &Arc<AppState>, bots: &[&str]) {
+        for bot in bots {
+            std::fs::create_dir_all(st.home.join("bots").join(bot).join("harness"))
+                .expect("binding dir");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_host_wide_mode_is_reported_for_every_bot_on_the_host() {
+        let dir = crate::test_support::scratch("approvals-fleet");
+        let st = Arc::new(crate::test_support::state(&dir));
+        bot_dirs(&st, &["aria", "cody", "jason"]);
+        // The engine knows a profile the bindings do not, and one bot both sources know: the
+        // union is counted once, which is what the bot list draws.
+        std::fs::create_dir_all(st.engine_home.join("profiles").join("aria"))
+            .expect("engine profile");
+
+        let (_, saved) = put_mode(&st, json!({"mode": "off"})).await.expect("mode saved");
+        assert_eq!(saved["mode"], json!("off"));
+        assert_eq!(saved["bots"], json!(3), "{saved}");
+        for bot in ["aria", "cody", "jason"] {
+            assert_eq!(saved["profiles"][bot], json!("off"), "{saved}");
+        }
+        assert_eq!(saved["unset"], json!([]));
+        assert_eq!(saved["updated"].as_array().map(|a| a.len()), Some(3));
+
+        // A paired device reads the same answer back through GET, from SQLite.
+        let again = get_mode(&st).await;
+        assert_eq!(again["mode"], json!("off"));
+        assert_eq!(again["profiles"]["cody"], json!("off"));
+        assert_eq!(again["bots"], json!(3));
+    }
+
+    #[tokio::test]
+    async fn with_no_mode_saved_the_recommended_mode_is_what_the_host_runs() {
+        let dir = crate::test_support::scratch("approvals-unset");
+        let st = Arc::new(crate::test_support::state(&dir));
+        bot_dirs(&st, &["aria"]);
+
+        let view = get_mode(&st).await;
+        assert_eq!(view["mode"], Value::Null);
+        // The fallback is the pane's recommended Auto, and the app applies it once — so the fleet
+        // report says what the host will do, not a blank.
+        assert_eq!(view["profiles"]["aria"], json!("smart"));
+        assert_eq!(view["unset"], json!(["aria"]));
+        assert_eq!(view["bots"], json!(1));
+    }
+
+    #[tokio::test]
+    async fn a_mode_outside_the_three_spellings_is_refused_not_stored() {
+        let dir = crate::test_support::scratch("approvals-refusal");
+        let st = Arc::new(crate::test_support::state(&dir));
+        bot_dirs(&st, &["aria"]);
+
+        let (status, body) = put_mode(&st, json!({"mode": "allow-everything"}))
+            .await
+            .expect_err("a mode the turn path does not know is not guessed at");
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(
+            body.0["detail"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("manual, smart, off"),
+            "{body}"
+        );
+        // Nothing was written: the host still runs the unset behaviour (the recommended fallback,
+        // which asks), and the pane does not show a mode nobody can honour.
+        let view = get_mode(&st).await;
+        assert_eq!(view["mode"], Value::Null);
+        assert_eq!(view["profiles"]["aria"], json!("smart"));
+    }
+
+    #[tokio::test]
+    async fn the_turn_path_reads_the_same_document() {
+        let dir = crate::test_support::scratch("approvals-turn-path");
+        let st = Arc::new(crate::test_support::state(&dir));
+
+        assert!(!auto_approve(&st.store), "an unset host asks");
+        let _ = put_mode(&st, json!({"mode": "manual"})).await.expect("saved");
+        assert!(!auto_approve(&st.store), "manual asks");
+        let _ = put_mode(&st, json!({"mode": "off"})).await.expect("saved");
+        assert!(auto_approve(&st.store), "off is Allow always");
     }
 }

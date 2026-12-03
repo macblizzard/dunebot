@@ -46,8 +46,8 @@ fn free_port() -> u16 {
     port
 }
 
-/// A directory holding an executable `opencode` that runs the Python fixture (the same trick
-/// `tests/harness.rs` uses, so no real harness is ever needed).
+/// A directory holding executables for `opencode`, `omp` and `dsh` that all run the Perl fixture
+/// (the same trick `tests/harness.rs` uses, so no real harness is ever needed).
 fn fake_opencode(shim_dir: &Path) -> bool {
     // The fixture is Perl, not Python: this suite has to run in the Rust builder image, which
     // carries /bin/sh, perl and rustc and no python at all. Both modules are core Perl.
@@ -62,18 +62,22 @@ fn fake_opencode(shim_dir: &Path) -> bool {
         return false;
     }
     std::fs::create_dir_all(shim_dir).expect("shim dir");
-    let script = format!(
-        "#!/bin/sh\n# fake `opencode acp`: the in-repo Perl ACP fixture\nexec perl '{}' \"$@\"\n",
-        fixture.display()
-    );
-    let path = shim_dir.join("opencode");
-    std::fs::write(&path, script).expect("write shim");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let mut perms = std::fs::metadata(&path).expect("shim metadata").permissions();
-        perms.set_mode(0o755);
-        std::fs::set_permissions(&path, perms).expect("chmod shim");
+    // The fixture ignores argv, so one script under three names stands in for all three ACP
+    // dialects: `opencode acp`, `omp acp` and `dsh --profile acp` are the same child here.
+    for name in ["opencode", "omp", "dsh"] {
+        let script = format!(
+            "#!/bin/sh\n# fake `{name}`: the in-repo Perl ACP fixture\nexec perl '{}' \"$@"\n",
+            fixture.display()
+        );
+        let path = shim_dir.join(name);
+        std::fs::write(&path, script).expect("write shim");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mut perms = std::fs::metadata(&path).expect("shim metadata").permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&path, perms).expect("chmod shim");
+        }
     }
     true
 }
@@ -691,9 +695,241 @@ fn an_owner_request_crosses_http_and_the_answer_reaches_the_harness() {
     assert_eq!(status, 409, "a stale answer is refused: {reply}");
 }
 
-// ---------------------------------------------------------------------------------------------
+// ---------------------------------------------------------------------------------------
+// The host's approval setting is one setting for every harness
+// ---------------------------------------------------------------------------------------
+
+/// A signed-in harness root for a driver the fixture stands in for. The daemon refuses a turn on a
+/// harness with no login, which this suite is not about.
+fn sign_in_harness(home: &Path, driver: &str) {
+    let root = home.join("harness").join(driver);
+    std::fs::create_dir_all(&root).expect("harness dir");
+    match driver {
+        "omp" => {
+            // omp keeps an encrypted agent store; the host's providers index is what says a login
+            // exists, so a file that parses and a row are enough here.
+            std::fs::write(root.join("agent.db"), "fake omp store").expect("omp store");
+            std::fs::write(
+                root.join("providers.json"),
+                r#"{"providers":{"deepseek":{"mask":"sk-…","updated_at":0.0}}}"#,
+            )
+            .expect("providers index");
+        }
+        "dsh" => {
+            std::fs::write(
+                root.join(".credentials.yaml"),
+                "DEEPSEEK_API_KEY: test-only\n",
+            )
+            .expect("dsh credentials");
+        }
+        "opencode" => {} // already written by `serve`
+        other => panic!("no sign-in shape for {other}"),
+    }
+}
+
+#[test]
+fn allow_always_answers_the_permission_request_itself_on_every_harness() {
+    for (driver, dialect, allowed) in [("omp", "omp", "allow-always"), ("dsh", "dsh", "approve-always")] {
+        let (server, home) = serve_with(
+            &format!("allow-always-{driver}"),
+            "turn",
+            &[("FAKE_ACP_PERMISSION", dialect)],
+        );
+        let server = server;
+        write_binding(&home, "aria", &format!(r#"{{"harness":"{driver}","persona":"be brief","model":null}}"#));
+        sign_in_harness(&home, driver);
+        let (status, saved) = request(
+            server.addr,
+            "PUT",
+            "/v1/bots/approvals",
+            &server.token,
+            Some(&serde_json::json!({"mode": "off"})),
+        );
+        assert_eq!(status, 200, "{driver}: {saved}");
+        let (status, view) = request(server.addr, "GET", "/v1/bots/approvals", &server.token, None);
+        assert_eq!(status, 200);
+        assert_eq!(view["mode"], "off", "{driver}: {view}");
+        assert_eq!(view["profiles"]["aria"], "off", "{driver}: {view}");
+        assert_eq!(view["bots"], 1, "{driver}: {view}");
+
+        let rx = open_stream(server.addr, "aria", &server.token);
+        let (status, accepted) = request(
+            server.addr,
+            "POST",
+            "/v1/bots/aria/messages",
+            &server.token,
+            Some(&serde_json::json!({"text": "allow everything please"})),
+        );
+        assert_eq!(status, 200, "{driver}: {accepted}");
+        let mut text = String::new();
+        let mut decision: Option<Value> = None;
+        loop {
+            let Sse(name, value) = rx.recv_timeout(Duration::from_secs(45)).expect("an event");
+            match name.as_str() {
+                "message.delta" => {
+                    if let Some(chunk) = value["text"].as_str() {
+                        text.push_str(chunk);
+                    }
+                }
+                "server_request" => {
+                    panic!("{driver}: the owner was shown a card with Allow always set: {value}")
+                }
+                "approval" => decision = Some(value.clone()),
+                "error" => panic!("{driver}: the turn failed: {value}"),
+                "turn.idle" => break,
+                _ => {}
+            }
+        }
+        // The child received the option id its own request advertised — omp's `allow-always`, dsh's
+        // `approve-always` — never a token the host guessed, which is what left their prompts up.
+        assert!(
+            text.contains(&format!("permission: {allowed}")),
+            "{driver}: {text}"
+        );
+        // And the app saw the decision, taken by the setting, with no card to answer.
+        let decision = decision.unwrap_or_else(|| panic!("{driver}: the decision is app-visible"));
+        assert_eq!(decision["decision"], serde_json::json!(allowed), "{decision}");
+        assert_eq!(decision["decidedBy"], serde_json::json!("settings"), "{decision}");
+    }
+}
+
+#[test]
+fn a_mode_of_ask_still_raises_the_card_on_the_harness() {
+    let (server, home) = serve_with(
+        "ask-omp",
+        "turn",
+        &[("FAKE_ACP_PERMISSION", "omp")],
+    );
+    let server = server;
+    write_binding(&home, "aria", r#"{"harness":"omp","persona":"be brief","model":null}"#);
+    sign_in_harness(&home, "omp");
+    let (status, saved) = request(
+        server.addr,
+        "PUT",
+        "/v1/bots/approvals",
+        &server.token,
+        Some(&serde_json::json!({"mode": "manual"})),
+    );
+    assert_eq!(status, 200, "{saved}");
+
+    let rx = open_stream(server.addr, "aria", &server.token);
+    let (status, accepted) = request(
+        server.addr,
+        "POST",
+        "/v1/bots/aria/messages",
+        &server.token,
+        Some(&serde_json::json!({"text": "ask me please"})),
+    );
+    assert_eq!(status, 200, "{accepted}");
+    let turn_id = accepted["turn_id"].as_str().expect("turn_id").to_string();
+
+    let mut text = String::new();
+    let mut card: Option<(String, Value)> = None;
+    loop {
+        let Sse(name, value) = rx.recv_timeout(Duration::from_secs(45)).expect("an event");
+        match name.as_str() {
+            "message.delta" => {
+                if let Some(chunk) = value["text"].as_str() {
+                    text.push_str(chunk);
+                }
+            }
+            "server_request" => {
+                let id = value["id"].as_str().expect("id").to_string();
+                if value["params"]["prompt"] == serde_json::json!("write note.txt") {
+                    card = Some((id, value["params"].clone()));
+                    let (status, reply) = request(
+                        server.addr,
+                        "POST",
+                        &format!("/v1/bots/aria/messages/{turn_id}/answer"),
+                        &server.token,
+                        Some(&serde_json::json!({"id": id, "result": {"choice": "always"}})),
+                    );
+                    assert_eq!(status, 200, "{reply}");
+                }
+            }
+            "error" => panic!("the turn failed: {value}"),
+            "turn.idle" => break,
+            _ => {}
+        }
+    }
+    // The card carried the omp dialect's own buttons, and the owner's `always` was mapped back to
+    // the advertised id — not onto a token omp never offered.
+    let (id, params) = card.expect("the permission card reached the app in ask mode");
+    assert!(id.starts_with("srq-"), "{id}");
+    let options = params["acp_options"].as_array().expect("options");
+    assert!(options
+        .iter()
+        .any(|o| o["optionId"] == serde_json::json!("allow-always")), "{params}");
+    assert!(text.contains("permission: allow-always"), "{text}");
+}
+
+#[test]
+fn a_request_with_no_allow_option_falls_back_to_asking_the_owner() {
+    let (server, home) = serve_with(
+        "allow-fallback",
+        "turn",
+        &[("FAKE_ACP_PERMISSION", "reject-only")],
+    );
+    let server = server;
+    write_binding(&home, "aria", r#"{"harness":"opencode","persona":"be brief","model":null}"#);
+    let (status, _) = request(
+        server.addr,
+        "PUT",
+        "/v1/bots/approvals",
+        &server.token,
+        Some(&serde_json::json!({"mode": "off"})),
+    );
+    assert_eq!(status, 200);
+
+    let rx = open_stream(server.addr, "aria", &server.token);
+    let (status, accepted) = request(
+        server.addr,
+        "POST",
+        "/v1/bots/aria/messages",
+        &server.token,
+        Some(&serde_json::json!({"text": "nothing to allow here"})),
+    );
+    assert_eq!(status, 200, "{accepted}");
+    let turn_id = accepted["turn_id"].as_str().expect("turn_id").to_string();
+
+    let mut text = String::new();
+    let mut card_seen = false;
+    loop {
+        let Sse(name, value) = rx.recv_timeout(Duration::from_secs(45)).expect("an event");
+        match name.as_str() {
+            "message.delta" => {
+                if let Some(chunk) = value["text"].as_str() {
+                    text.push_str(chunk);
+                }
+            }
+            "server_request" => {
+                // The request offered no allowance, so the setting cannot answer it honestly:
+                // the owner is asked, and their `deny` is carried to the agent.
+                card_seen = true;
+                let id = value["id"].as_str().expect("id").to_string();
+                let (status, reply) = request(
+                    server.addr,
+                    "POST",
+                    &format!("/v1/bots/aria/messages/{turn_id}/answer"),
+                    &server.token,
+                    Some(&serde_json::json!({"id": id, "result": {"choice": "deny"}})),
+                );
+                assert_eq!(status, 200, "{reply}");
+            }
+            "error" => panic!("the turn failed: {value}"),
+            "turn.idle" => break,
+            _ => {}
+        }
+    }
+    assert!(card_seen, "a request the setting cannot answer must ask the owner");
+    assert!(text.contains("permission: deny"), "{text}");
+    let log = std::fs::read_to_string(home.join("duned.log")).expect("duned log");
+    assert!(log.contains("offered no allow"), "{log}");
+}
+
+// ---------------------------------------------------------------------------------------
 // Reasoning is a stream of its own
-// ---------------------------------------------------------------------------------------------
+// ---------------------------------------------------------------------------------------
 
 /// The fake child's own marker for a thought chunk. A reply that contains it is a reply carrying
 /// the model's reasoning, which is the leak this suite exists to catch.

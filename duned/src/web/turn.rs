@@ -473,15 +473,20 @@ async fn run(
     // What this path actually has, and nothing invented: the browser sends a prompt and nothing
     // else, so the attachment list is empty (any `@image:` reference the prompt itself names is
     // still parsed by `drive`), and the engine home is derived from the web home because `serve`
-    // does not hand this slice one. The turn context is the default — one turn, one session, no
-    // resume id, no cancel switch — and the approver is the browser: a permission request becomes
-    // the form below instead of a policy choice nobody saw.
+    // does not hand this slice one. The turn context is the default apart from the host's saved
+    // approval policy — one turn, one session, no resume id, no cancel switch — and the approver
+    // is the browser: a permission request becomes the form below instead of a policy choice
+    // nobody saw.
+    let ctx = harness::TurnContext {
+        auto_approve: crate::bridge_routes::auto_approve(&registry.app.store),
+        ..harness::TurnContext::default()
+    };
     match harness::run_turn_with(
         &bound,
         &prompt,
         &[],
         &registry.home.join("engine"),
-        &harness::TurnContext::default(),
+        &ctx,
         &mut emit,
         Some(&approver),
     )

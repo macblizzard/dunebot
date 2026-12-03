@@ -41,15 +41,25 @@ public struct ApprovalSettings: Equatable, Sendable {
     public let unset: [String]
     public let updated: [String]
     public let failed: [String: String]
+    /// How many bots on the host this one policy covers. A host-wide setting covers every bot, so
+    /// this is the host's whole roster — named on the wire rather than inferred from `profiles`,
+    /// which was empty on hosts that had never written a per-bot row and so read as "applies to 0".
+    /// `nil` on a host that predates the field.
+    public let bots: Int?
 
     public init(mode: ApprovalMode?, profiles: [String: ApprovalMode], unset: [String] = [],
-                updated: [String] = [], failed: [String: String] = [:]) {
+                updated: [String] = [], failed: [String: String] = [:], bots: Int? = nil) {
         self.mode = mode
         self.profiles = profiles
         self.unset = unset
         self.updated = updated
         self.failed = failed
+        self.bots = bots
     }
+
+    /// The number the pane's sentence counts: the host's whole roster when it says so, else the
+    /// profiles it did send (an older daemon).
+    public var coveredBots: Int { bots ?? profiles.count }
 
     static func decode(_ data: Data) -> ApprovalSettings? {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -69,6 +79,7 @@ public struct ApprovalSettings: Equatable, Sendable {
                                 profiles: profiles,
                                 unset: object["unset"] as? [String] ?? [],
                                 updated: object["updated"] as? [String] ?? [],
-                                failed: failed)
+                                failed: failed,
+                                bots: object["bots"] as? Int)
     }
 }

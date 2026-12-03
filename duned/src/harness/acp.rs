@@ -374,6 +374,20 @@ impl PermissionRequest {
             .find(|o| o.kind == "allow_once")
             .or_else(|| self.options.iter().find(|o| o.allows()))
     }
+
+    /// The option to answer with when the owner has set the host to allow everything: the request's
+    /// own `allow_always` first, then `allow_once`, then any allow it offered. Every id here came
+    /// from the request itself — a harness that names its buttons `allow-always` or `approve` is
+    /// answered with that name, never with a token this host guessed. `None` means the agent offered
+    /// no allowance at all, and the caller must fall back to asking the owner rather than inventing
+    /// consent.
+    pub fn always_option(&self) -> Option<&PermissionOption> {
+        self.options
+            .iter()
+            .find(|o| o.kind == "allow_always")
+            .or_else(|| self.options.iter().find(|o| o.kind == "allow_once"))
+            .or_else(|| self.options.iter().find(|o| o.allows()))
+    }
 }
 
 /// What a client sees from the agent. `Permission` carries the request's own JSON-RPC id so a UI can
@@ -1105,6 +1119,50 @@ mod tests {
             ..Default::default()
         };
         assert!(deny_only.default_option().is_none());
+    }
+
+    #[test]
+    fn the_always_answer_is_the_option_the_request_itself_advertised() {
+        // omp's dialect: its own ids, its own order. The allow-always button is what the host's
+        // "Allow always" answers with, and it is answered *by its name*, not by a host token.
+        let omp = PermissionRequest {
+            options: vec![
+                PermissionOption { option_id: "allow-once".into(), name: "Allow once".into(), kind: "allow_once".into() },
+                PermissionOption { option_id: "allow-always".into(), name: "Always allow".into(), kind: "allow_always".into() },
+                PermissionOption { option_id: "deny".into(), name: "Reject".into(), kind: "reject_once".into() },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(omp.always_option().map(|o| o.option_id.as_str()), Some("allow-always"));
+        // dsh's dialect: the same rule.
+        let dsh = PermissionRequest {
+            options: vec![
+                PermissionOption { option_id: "approve".into(), name: "Approve".into(), kind: "allow_once".into() },
+                PermissionOption { option_id: "approve-always".into(), name: "Always approve".into(), kind: "allow_always".into() },
+                PermissionOption { option_id: "reject".into(), name: "Reject".into(), kind: "reject_once".into() },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(dsh.always_option().map(|o| o.option_id.as_str()), Some("approve-always"));
+        // A dialect that offers only `allow_once`: the once button is the honest answer.
+        let once = PermissionRequest {
+            options: vec![
+                PermissionOption { option_id: "once".into(), name: "Once".into(), kind: "allow_once".into() },
+                PermissionOption { option_id: "no".into(), name: "No".into(), kind: "reject_once".into() },
+            ],
+            ..Default::default()
+        };
+        assert_eq!(once.always_option().map(|o| o.option_id.as_str()), Some("once"));
+        // Nothing to allow: `None`, so the caller asks the owner instead of inventing consent.
+        let deny_only = PermissionRequest {
+            options: vec![PermissionOption {
+                option_id: "deny".into(),
+                name: "Reject".into(),
+                kind: "reject_once".into(),
+            }],
+            ..Default::default()
+        };
+        assert!(deny_only.always_option().is_none());
     }
 
     /// The real pipe: two requests in flight, replies in reverse order, each waiter gets its own.

@@ -47,6 +47,34 @@ my $USAGE = (($ENV{FAKE_ACP_USAGE} // '0') eq '1') ? 1 : 0;
 # driver that negotiates image blocks.
 my $IMAGE = (($ENV{FAKE_ACP_IMAGE} // '0') eq '1') ? 1 : 0;
 
+# Which harness's permission dialect `session/request_permission` is written in. Each names its own
+# buttons — opencode/codex say `once`/`always`, omp says `allow-once`/`allow-always`, dsh says
+# `approve`/`approve-always` — and a host that answers with a guessed token leaves the real prompt
+# up. `reject-only` offers no allowance at all, so the host must ask instead of inventing consent.
+my $PERMISSION = defined $ENV{FAKE_ACP_PERMISSION} ? lc($ENV{FAKE_ACP_PERMISSION}) : 'opencode';
+$PERMISSION =~ s/^\s+|\s+$//g;
+
+sub permission_options {
+    return (
+        { optionId => 'allow-once', name => 'Allow once', kind => 'allow_once' },
+        { optionId => 'allow-always', name => 'Always allow', kind => 'allow_always' },
+        { optionId => 'deny', name => 'Reject', kind => 'reject_once' },
+    ) if $PERMISSION eq 'omp';
+    return (
+        { optionId => 'approve', name => 'Approve', kind => 'allow_once' },
+        { optionId => 'approve-always', name => 'Always approve', kind => 'allow_always' },
+        { optionId => 'reject', name => 'Reject', kind => 'reject_once' },
+    ) if $PERMISSION eq 'dsh';
+    return (
+        { optionId => 'deny', name => 'Reject', kind => 'reject_once' },
+    ) if $PERMISSION eq 'reject-only';
+    return (
+        { optionId => 'always', name => 'Always allow', kind => 'allow_always' },
+        { optionId => 'once',   name => 'Allow once',   kind => 'allow_once' },
+        { optionId => 'never',  name => 'Reject',       kind => 'reject_once' },
+    );
+}
+
 # The env var name a test reads from: one *process* per line, when a test asked for it
 # (`FAKE_ACP_SPAWN_LOG`). This is how "a warm turn must not spawn a second child" is proved from the
 # outside: the file has one line per child the gateway started, so a test counts processes instead of
@@ -484,11 +512,7 @@ sub handle_prompt {
                 title      => 'write note.txt',
                 kind       => 'edit',
             },
-            options => [
-                { optionId => 'always', name => 'Always allow', kind => 'allow_always' },
-                { optionId => 'once',   name => 'Allow once',   kind => 'allow_once' },
-                { optionId => 'never',  name => 'Reject',       kind => 'reject_once' },
-            ],
+            options => [ permission_options() ],
         },
     });
     my $answer = wait_for_response(900);
