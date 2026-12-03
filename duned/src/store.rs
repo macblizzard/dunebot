@@ -1267,6 +1267,22 @@ impl Store {
         );
     }
 
+    /// Move a row to the turn that actually answered it.
+    ///
+    /// A message the owner sent while a turn was running on a driver that cannot take one mid-turn
+    /// is written as a row **at once**, under the turn it interrupted. When the queue fires it, its
+    /// words are spoken as the next turn — so the row must belong to that turn, or the transcript
+    /// would show a message filed under one turn answered by another. The words and the timestamp
+    /// never change; only the turn that claims them. The row already exists, so nothing is written
+    /// twice.
+    pub fn restamp_harness_message(&self, bot: &str, id: i64, turn_id: &str) {
+        let conn = self.conn.lock().unwrap();
+        let _ = conn.execute(
+            "UPDATE harness_messages SET turn_id = ?3 WHERE bot = ?1 AND id = ?2",
+            params![bot, id, turn_id],
+        );
+    }
+
     /// A page of one bot's transcript, oldest first, bounded to a limit and (optionally) to rows
     /// older than `before_id` — the same cursor arithmetic `session.history` uses, so a client that
     /// pages one can page the other.

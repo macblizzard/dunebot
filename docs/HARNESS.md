@@ -1065,9 +1065,12 @@ POST /v1/bots/BOTID/messages {"text": …}
 * `POST /v1/bots/{bot}/messages/{turn_id}/cancel` — end the running turn: `session/cancel`, then
   the kill ladder (SIGTERM, 5 s, SIGKILL) if the agent does not settle. Cancelling a bot that is
   not answering is 404, not a fiction of success.
-* `POST /v1/bots/{bot}/messages/{turn_id}/steer` — a correction into the running turn: a `user` row at
-  the point it was sent, plus a second `session/prompt` on the live session. `501` when the driver's
-  table entry does not claim `session_steer` (ACP has no steering notification), never a silent drop.
+* `POST /v1/bots/{bot}/messages/{turn_id}/steer` — the owner's words while a turn is running. A
+  driver that queues a second prompt takes them **mid-turn** (`202 {steered: true}`); every other
+  driver keeps them on the **host's queue** (`202 {steered: false, queued: true, position: n}`), as a
+  `user` row at once, fired as the next turn in the same conversation when this one ends. `429
+  queue_full` past the bound, and `501 steer_unsupported` only for a slot with no app behind it (a
+  routine's, a room's or a compaction's turn). See [Mid-turn messages](#mid-turn-messages-steer-or-queue).
 * The conversation's own verbs — reset, rename/hide, archive, list the archive, compact — and the bot's
   instructions (persona + named documents) are listed, with what each does to history and to context,
   in [`CONVERSATIONS.md`](CONVERSATIONS.md).
@@ -1088,6 +1091,45 @@ POST /v1/bots/BOTID/messages {"text": …}
 
 Events are published while a subscriber is attached; the transcript is the durable copy, so a
 stream attached late re-reads `GET …/messages`.
+
+## Mid-turn messages: steer, or queue
+
+ACP v1 has **no** steering notification: `session/prompt` is one request and its reply ends the turn.
+The only mid-turn channel is a **second** `session/prompt` on the live session, which a driver may
+queue instead of refusing — a property of the CLI, not of the protocol, so it is a column in the
+driver table (`drivers::Capabilities::session_steer`) and only a driver that has been *seen* to queue
+one claims it.
+
+That column used to decide whether the owner could say anything mid-turn at all: a driver without it
+answered `501` and the words went nowhere. It now decides only **where the words go** — into the
+running turn, or onto the host's queue — because "this CLI refuses a second prompt" is not a reason to
+refuse the owner. Every driver answers; none refuses for want of a steering primitive.
+
+| Driver | `session_steer` | What `POST …/steer` answers | Where the words go |
+|---|---|---|---|
+| `omp` | `true` | `202 {steered: true, text, at}` | a second `session/prompt` on the live session and a `user` row at the point they were sent; the answer open at that moment is closed and a fresh segment opened after it |
+| `opencode` | `false` | `202 {steered: false, queued: true, position: n, text, at}` | the host's queue: a `user` row at once, marked `queued` by `GET …/messages` until it fires |
+| `codex` | `false` | `202 {steered: false, queued: true, position: n, text, at}` | the same queue as `opencode` |
+| `dsh` | `false` | `202 {steered: false, queued: true, position: n, text, at}` | the same queue as `opencode` — its ACP profile permits one in-flight prompt per session, so the **CLI** refuses a second; the host does not refuse the owner |
+
+The queue is **one per conversation**, in the order the owner sent the messages, and it is drained at
+the end of the turn that was running — answered, failed or cancelled, all three alike. The message
+becomes the next turn in the same conversation: a fresh `message.start`, its row restamped to that
+turn so the transcript reads "message, then the answer to it", and an answer of its own. `MAX_QUEUED`
+(8) is the bound; past it the route answers `429 queue_full` with a sentence naming the bound and the
+position the message would have taken — a refusal the owner can act on, not a message that looks sent.
+
+What the queue is **not**: persisted. Like the running turn itself it is live state in the daemon, so
+a restart loses a message that was waiting; its row stays in the transcript, unanswered, and nothing
+pretends otherwise. Nor does it apply to a slot with no app behind it — a routine's turn, a room turn
+and a compaction are not queueable, because nothing would ever fire the queue or draw it, so a
+correction aimed at one still gets the `501` sentence.
+
+The wire is additive, deliberately. `steered` keeps its old meaning (`true` = the words are in the
+running turn), so a client that has never heard of `queued` gets a `202` it already knows how to show,
+the owner's row in the transcript at `at`, and no new event name. `queued` and `position` exist for a
+client that wants to draw "waiting behind this answer"; the transcript route's `queued` field on a row
+is the same fact, read from the same live queue, so the mark disappears exactly when the message fires.
 
 ### What a turn cost
 

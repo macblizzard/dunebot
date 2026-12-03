@@ -149,9 +149,11 @@ pub struct DriverView {
     pub installed: bool,
     /// The driver has a credential file this host can write at all.
     pub supported: bool,
-    /// Whether this driver queues a second prompt mid-turn — `Capabilities::session_steer`. The
-    /// apps read it to decide between offering a correction and offering cancel-and-send, instead
-    /// of offering a correction this driver can only refuse with `501`.
+    /// Whether this driver queues a second prompt mid-turn — `Capabilities::session_steer`. It says
+    /// **where** a mid-turn message goes, not whether one may be sent: a driver with `false` still
+    /// takes it, on the host's queue, as the next turn in the same conversation. So this flag is for
+    /// a client that wants to say "sent into the turn" or "waiting behind it" — never a reason to
+    /// disable the composer or offer cancel-and-send in place of sending.
     pub steer: bool,
     /// The real path the driver reads a login from: its credential file when this host writes one,
     /// else its agent directory's config file. Never a path nothing reads.

@@ -21,7 +21,7 @@ harness-bound bot in the path. A bot without a binding runs on the engine, and i
 | `session.set_hidden` — hide a conversation | `PATCH /v1/bots/{bot}/conversation` with `{"hidden": true}` | Nothing. | Nothing. The flag is on the conversation, and the roster reports it. |
 | `session.archive` / `session.close` — put a conversation away | `POST /v1/bots/{bot}/conversation/archive` | Archives the current conversation and starts an empty one, exactly like a reset. Refused (`409 empty_conversation`) when there is nothing to keep. | Empty, as a reset. |
 | — list the archive | `GET /v1/bots/{bot}/conversation/archived` | Reads only: title, hidden flag, message count, first/last timestamps, archived-at, newest first. | Nothing. |
-| `session.steer` — correct a running turn | `POST /v1/bots/{bot}/messages/{turn}/steer` | Appends the correction as the owner's own `user` row **at the point it was sent**, inside the turn: the row that was streaming is finished, the correction is written, a fresh assistant row opens for the rest. | None: the correction is a second `session/prompt` on the live session, so the model sees it mid-turn. |
+| `session.steer` — correct a running turn | `POST /v1/bots/{bot}/messages/{turn}/steer` | On a driver that takes a mid-turn prompt: the correction is the owner's own `user` row **at the point it was sent**, inside the turn — the row that was streaming is finished, the correction is written, a fresh assistant row opens for the rest. On every other driver the row is written at once and the words wait in a host-side queue, firing as the next turn in the same conversation. | None: either a second `session/prompt` on the live session, so the model sees it mid-turn, or a turn of its own straight after. |
 | `session.compress` — compact a long conversation | `POST /v1/bots/{bot}/conversation/compress` | **Keeps every row.** Rows older than the newest four are marked `folded = 1`; the transcript route still pages all of them. | Replaced. The driver summarises the unfolded transcript, the summary becomes the conversation's base context, and the resume id is cleared so the next turn starts a fresh session injected with *summary + the newest unfolded rows* instead of the whole history. |
 | `skills.manage` — read/edit the bot's instructions | `GET\|PUT /v1/bots/{bot}/instructions`, `GET\|PUT /v1/bots/{bot}/instructions/{name}` | Nothing. Instructions are never transcript rows. | The persona is `binding.json`'s own `persona` field (so a PUT is what the **next** turn reads); a named document is one 0600 file under `bots/{bot}/harness/instructions/`, injected into the turn's context after the summary and before the recent rows. |
 
@@ -53,9 +53,11 @@ POST  /v1/bots/{bot}/conversation/compress
   502  compress_failed / compress_empty (the driver refused or said nothing)
 
 POST  /v1/bots/{bot}/messages/{turn_id}/steer      {"text": "…"}
-  202 {bot, turn_id, steered:true, text, at}
+  202 {bot, turn_id, steered:true, text, at}                    -- into the running turn
+  202 {bot, turn_id, steered:false, queued:true, position:n, text, at}   -- waiting behind it
   404 no_running_turn · 409 turn_mismatch · 409 turn_ended · 504 steer_timeout
-  501 steer_unsupported (this driver cannot be steered — see below)
+  429 queue_full (the bound and the position, in the sentence)
+  501 steer_unsupported (no app behind this turn to queue for — see below)
   502 steer_failed (the driver's pipe refused the frame)
 
 GET   /v1/bots/{bot}/instructions                  -> {bot, persona, documents, count}
@@ -75,19 +77,31 @@ re-prompting is not a correction — it throws the answer away.
 
 So the only honest mechanism is a **second `session/prompt` on the same session while the first is in
 flight**, which a driver may queue instead of refusing. That is a property of the CLI, not of the
-protocol, so it is a column in the driver table (`drivers::Capabilities::session_steer`) and nobody has
-observed either shipped driver doing it:
+protocol, so it is a column in the driver table (`drivers::Capabilities::session_steer`) and only a
+driver that has been *seen* to queue one claims it:
 
 | Driver | `session_steer` | What `POST …/steer` answers |
 | --- | --- | --- |
-| `opencode` | `false` | `501 steer_unsupported`, with a sentence naming the driver and saying the correction was **not** dropped into the conversation |
-| `omp` | `false` | the same |
+| `omp` | `true` | `202 {steered: true}` — said into the running turn, a `user` row at the point it was sent |
+| `opencode` | `false` | `202 {steered: false, queued: true, position: n}` — the host keeps the words and fires them as the next turn |
+| `codex` | `false` | the same as `opencode` |
+| `dsh` | `false` | the same as `opencode` |
+
+The flag decides **where the words go**, not whether the owner may speak. On a driver without it the
+message is queued on the host: the row is written at once (marked `queued` by `GET …/messages`), the
+answer carries its `position`, and it fires as the next turn in the same conversation when the running
+one ends — answered, failed or cancelled. Eight waiting messages is the bound; past it the route
+answers `429 queue_full` naming the bound and the position it refused. See
+[`HARNESS.md`](HARNESS.md#mid-turn-messages-steer-or-queue).
+
+`501 steer_unsupported` is still the answer, but only for a slot with **no app behind it** — a
+routine's turn, a room turn, a compaction — where nothing would fire the queue or draw it. A driver
+that cannot take a mid-turn prompt always takes the message.
 
 When a driver is observed queueing one, set the flag on its table entry; the route then hands the text to
 the running turn, the turn loop writes `session_prompt_queued` (a request with an id nobody waits on — the
 agent's reply is dropped) and emits the `steer` event, the row is written, and **only then** does the
-route answer `202`. A `202` therefore means "said and recorded", never "accepted, maybe later". A driver
-that cannot be steered is never silently ignored: the owner gets a `501` they can act on.
+route answer `202`. A `202` therefore means "said and recorded", never "accepted, maybe later".
 
 ## The store
 
