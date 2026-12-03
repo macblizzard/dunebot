@@ -967,6 +967,52 @@ document.addEventListener("change", function (event) {
     });
   }
 })();
+// The model picker is a `<details>` popover: Escape and a press outside close it, the way the Mac's
+// sheet does, and a long catalogue gets a filter field that hides rows by their name and note. Both
+// are enhancement only — the list and Use still post with the script refused.
+(function () {
+  document.addEventListener("click", function (event) {
+    var open = document.querySelectorAll("details[open]");
+    for (var i = 0; i < open.length; i++) {
+      if (!open[i].contains(event.target)) open[i].removeAttribute("open");
+    }
+  });
+  document.addEventListener("keydown", function (event) {
+    var field = event.target;
+    if (field && field.hasAttribute && field.hasAttribute("data-model-search") && event.key === "Enter") {
+      // Enter in the filter is "I have found it", not "post the message form": submit nothing from
+      // here. The row's own `Use` is the one action, and the radio keeps the choice.
+      event.preventDefault();
+      return;
+    }
+    if (event.key !== "Escape") return;
+    var open = document.querySelectorAll("details[open]");
+    for (var i = 0; i < open.length; i++) open[i].removeAttribute("open");
+  });
+  document.addEventListener("input", function (event) {
+    var field = event.target;
+    if (!field || !field.hasAttribute || !field.hasAttribute("data-model-search")) return;
+    var menu = field.closest(".model-menu");
+    if (!menu) return;
+    var query = field.value.trim().toLowerCase();
+    var rows = menu.querySelectorAll("[data-model-option]");
+    for (var i = 0; i < rows.length; i++) {
+      var words = (rows[i].getAttribute("data-search") || "").toLowerCase();
+      rows[i].hidden = query !== "" && words.indexOf(query) < 0;
+    }
+  });
+  // A settings editor starts at its nine-line floor and grows with what is typed; the stylesheet's
+  // min-height is the same floor where there is no script.
+  var editors = document.querySelectorAll(".settings-row textarea");
+  for (var e = 0; e < editors.length; e++) {
+    (function (area) {
+      area.addEventListener("input", function () {
+        area.style.height = "auto";
+        area.style.height = Math.max(area.scrollHeight + 2, 180) + "px";
+      });
+    })(editors[e]);
+  }
+})();
 "#;
 
 /// `(bytes, content-type)` for one asset name, or `None` for anything not in the table.

@@ -960,46 +960,91 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
   color: var(--db-accent); border-color: var(--db-accent); background: var(--db-accent-soft);
 }
 
-/* The model, as the Mac's pill: a chip glyph, the current model's name, a chevron. It is the
-   visible choice; the `<select>` behind it is the control, because a browser cannot post a form
-   from a listbox without script and this page has none of its own. */
-.model-pill { position: relative; flex: 0 1 auto; min-width: 0; align-self: flex-end; }
+/* The model, as the Mac's pill: a chip glyph, the current model's name, a chevron. It is a compact
+   chip, not a banner: never wider than 180 px, no taller than the send arrow, no outline, and muted
+   until the pointer or the keyboard is on it. The name truncates inside that width so a long
+   `provider/model` changes the text, never the row. */
+.model-pill { position: relative; flex: 0 0 auto; min-width: 0; max-width: 180px; align-self: flex-end; }
 .model-pill > summary {
   list-style: none; cursor: pointer;
-  display: inline-flex; align-items: center; gap: 5px;
-  height: var(--composer-button); padding: 0 12px;
-  border-radius: 999px;
-  background: var(--db-surface-raised); color: var(--db-text-primary);
-  font-size: var(--text-md); font-weight: 600;
-  max-width: 26ch;
-  transition: background var(--motion) var(--ease);
+  display: inline-flex; align-items: center; gap: 6px;
+  height: var(--composer-button); max-width: 100%; padding: 0 10px;
+  border: 0; border-radius: 999px;
+  background: transparent; color: var(--db-text-muted);
+  font-size: var(--text-roster-meta); font-weight: 600;
+  transition: background var(--motion) var(--ease), color var(--motion) var(--ease);
 }
 .model-pill > summary::-webkit-details-marker { display: none; }
-.model-pill > summary:hover, .model-pill[open] > summary { background: var(--db-border); }
-.model-pill .model-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-pill > summary:hover,
+.model-pill > summary:focus-visible,
+.model-pill[open] > summary { background: var(--db-surface-raised); color: var(--db-text-primary); }
+.model-pill > summary:focus-visible { outline: 1px solid var(--db-accent); outline-offset: 1px; }
+.model-pill .model-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .model-glyph {
-  flex: none; width: 16px; height: 16px; border-radius: 50%;
+  flex: none; width: 14px; height: 14px; border-radius: 50%;
   display: inline-flex; align-items: center; justify-content: center;
   background: var(--db-accent-soft); color: var(--db-accent);
 }
-.model-glyph svg { width: 9px; height: 9px; display: block; }
+.model-glyph svg { width: 8px; height: 8px; display: block; }
 .model-pill .chevron { flex: none; width: 7px; height: 7px; color: var(--db-text-muted); display: block; }
+
+/* The picker: a popover anchored above the pill, one dense row per model — radio, name, one-line
+   note — with the current row checked and tinted. It is bounded by the viewport in both directions
+   (`width`/`max-height`, and the list scrolls), so a phone can never clip its right edge; the phone
+   block below pins it to the viewport outright. The action is an ordinary primary button in the
+   footer, not a full-width slab. */
 .model-menu {
   position: absolute; left: 0; bottom: calc(100% + 8px); z-index: 30;
-  display: flex; flex-direction: column; gap: 8px;
-  width: min(320px, 72vw); padding: 10px;
+  display: flex; flex-direction: column;
+  width: min(360px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
+  max-height: min(60vh, 420px);
+  padding: 6px;
   background: var(--db-surface-raised); border: 1px solid var(--db-border);
   border-radius: var(--radius-picker);
+  box-shadow: 0 12px 32px rgb(0 0 0 / 0.35);
+  overflow: hidden;
 }
-.model-menu select {
-  width: 100%;
+.model-menu-head { flex: none; display: flex; flex-direction: column; gap: 4px; padding: 2px 4px 4px; }
+.model-menu-label {
+  font-size: var(--text-caption); font-weight: 600; letter-spacing: 0.06em;
+  text-transform: uppercase; color: var(--db-text-muted);
+}
+.model-search {
+  width: 100%; padding: 6px 8px;
   background: var(--db-surface); color: var(--db-text-primary);
   border: 1px solid var(--db-border); border-radius: var(--radius-control);
-  padding: 8px 10px; font: inherit; font-size: var(--text-md);
+  font: inherit; font-size: var(--text-md);
 }
-.model-menu select:disabled { opacity: 0.55; }
-.model-menu button { width: 100%; }
-.model-source { font-size: var(--text-caption); color: var(--db-text-muted); }
+.model-search:focus { outline: none; border-color: var(--db-accent); }
+.model-search::placeholder { color: var(--db-text-placeholder); }
+.model-list { display: flex; flex-direction: column; gap: 1px; flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.model-option {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center; gap: 8px;
+  padding: 6px 8px; border-radius: var(--radius-small);
+  cursor: pointer;
+}
+.model-option:hover, .model-option:focus-within { background: var(--db-control-hover); }
+.model-option:has(input:checked) { background: var(--db-accent-soft); }
+.model-option input { margin: 0; width: 13px; height: 13px; accent-color: var(--db-accent); }
+.model-option-name {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: var(--text-md); color: var(--db-text-primary);
+}
+.model-option:has(input:checked) .model-option-name { color: var(--db-accent-text); font-weight: 600; }
+.model-option-note {
+  min-width: 0; max-width: 22ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: var(--text-caption); color: var(--db-text-muted); text-align: right;
+}
+.model-option-current { margin-right: 4px; color: var(--db-accent-text); font-weight: 600; }
+.model-menu-foot {
+  flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  margin-top: 4px; padding: 6px 4px 2px;
+  border-top: 1px solid var(--db-border-grouped);
+}
+.model-menu-foot .button { width: auto; padding: 6px 12px; font-size: var(--text-md); }
+.model-source { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-caption); color: var(--db-text-muted); }
 
 /* The gauge: `used/window`, inside the card at its right edge, tabular digits in a box wide
    enough for the widest plausible pair — a landing number changes the digits, not the row. */
@@ -1157,6 +1202,26 @@ td.meta { color: var(--db-text-muted); }
 
 /* ---- the bot panel --------------------------------------------------------- */
 
+/* A settings row that edits text is not a label with a little box in the right-hand column. The
+   sentence takes its own line, then the editor is the row's wide element: the full content column,
+   capped at the same 46 rem the block cards use, nine lines tall at rest, and taller when it is
+   dragged or typed into. One shape (`:has(textarea)`), so every Settings page that draws an editor
+   — the bot panel's notes, soul and instruction documents, memory, and the default soul — agrees
+   instead of each row inventing its own width. */
+.settings-row:has(textarea) {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+.settings-row:has(textarea) .settings-text { flex: 0 0 auto; }
+.settings-row:has(textarea) .settings-control,
+.settings-row:has(textarea) .settings-control.wide {
+  flex: 1 1 auto; width: 100%; max-width: 46rem;
+  align-items: stretch; justify-content: flex-start;
+}
+.settings-row:has(textarea) .panel-form { width: 100%; }
+.settings-row:has(textarea) .panel-form .button { align-self: flex-start; width: auto; }
+
 /* A row's control may be a little form (a note, a memory, a persona). The row still reads as the
    Mac's: a label and a sentence on the left, the control that changes it on the right — but the
    control takes the width it needs and the textarea scrolls inside its own bound. */
@@ -1169,7 +1234,11 @@ td.meta { color: var(--db-text-muted); }
   padding: 8px 10px; font: inherit; font-size: var(--text-md);
   resize: vertical;
 }
-.panel-form textarea { max-height: calc(var(--composer-text-max) * 2); line-height: 1.4; }
+.panel-form textarea {
+  min-height: 180px;    /* about nine lines at 13 px / 1.4, the floor the owner asked for */
+  max-height: none;     /* it grows with what is in it; the row is the bound, not a 200 px cap */
+  line-height: 1.4;
+}
 .panel-form .button.small { align-self: flex-start; }
 .panel-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .panel-item {
@@ -1646,6 +1715,14 @@ mark { background: var(--db-accent-soft); color: var(--db-text-primary); border-
     justify-content: center; gap: 0;
   }
   .composer-row .model-pill .model-glyph { margin: 0; }
+  /* The picker is pinned to the viewport rather than the pill: a 32 px chip near the left edge
+     cannot anchor a 360 px popover without pushing its right edge off a 390 pt screen. Fixed, with
+     both margins on the viewport, is the popover the phone can actually hold. */
+  .model-menu {
+    position: fixed; left: 12px; right: 12px; width: auto;
+    bottom: calc(var(--composer-h) + 64px + env(safe-area-inset-bottom));
+    max-height: min(55vh, 380px);
+  }
   .composer-row .attach, .composer-row .dictate { order: 1; }
   .composer-row .send { order: 3; flex: none; margin-left: auto; }
 }

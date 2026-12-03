@@ -1598,14 +1598,37 @@ fn composer_markup(
         }
     }
     // **The pill says which model, not the word "model".** The owner picked a provider and a model
-    // and the composer kept reading `Model` — a caption where the answer belongs. The select is the
-    // control; the pill carries the current choice (`provider/model`), and when the host states none
-    // it names the driver instead of nothing.
+    // and the composer kept reading `Model` — a caption where the answer belongs. The pill carries
+    // the current choice (`provider/model`), and when the host states none it names the driver
+    // instead of nothing.
     let selected_label = selected
         .as_ref()
         .and_then(|id| options.iter().find(|(option, _)| option == id).map(|(_, label)| label.clone()))
         .or_else(|| selected.clone())
         .unwrap_or_else(|| catalogue.driver.clone());
+    // The picker is a list of choices, one dense row each: what the model is called, and one line
+    // that says something the name does not (whether it is the driver's default, and how much it can
+    // hold). A row is marked current by its radio and its tint, so the menu answers "which one am I
+    // on" without a second `select` widget.
+    let rows: Vec<(String, String, String, bool)> = options
+        .iter()
+        .map(|(id, label)| {
+            let context = catalogue.context_window(id).map(|tokens| count_short(tokens as i64));
+            let note = match (catalogue.default.as_deref() == Some(id.as_str()), context) {
+                (true, Some(context)) => format!("default · {context}"),
+                (true, None) => "driver default".to_string(),
+                (false, Some(context)) => format!("{context} context"),
+                (false, None) => id
+                    .split_once('/')
+                    .map(|(provider, _)| format!("from {provider}"))
+                    .unwrap_or_else(|| "offered by the driver".to_string()),
+            };
+            (id.clone(), label.clone(), note, selected.as_deref() == Some(id.as_str()))
+        })
+        .collect();
+    // A search field is clutter in a list of four and a help in a list of forty. Eight is the
+    // breakpoint: at that size the eye can still take the list in, above it finding wins.
+    let searchable = rows.len() > 8;
     let PageUsage { used, window, total, input, output } = *spent;
     // `0/1M` before any turn, `14k/1M` after one: the gauge, not the conversation's lifetime sum.
     // `window` missing is not a zero — the count is printed alone, with no made-up denominator.
@@ -1668,18 +1691,44 @@ fn composer_markup(
                             span class="model-name" { (selected_label) }
                             (maud::PreEscaped(CHEVRON))
                         }
-                        div class="model-menu" {
-                            label class="meta" for="model-select" { "Model" }
-                            select id="model-select" name="model" form="model-form" disabled[busy] {
-                                @for (id, label) in &options {
-                                    option value=(id) selected[selected.as_deref() == Some(id.as_str())] { (label) }
+                        // A popover, not a modal: it opens from the pill and is the pill's own size
+                        // language — one dense row per model, the current one checked, and one
+                        // normal-size primary action in the footer. It never takes the page over.
+                        div class="model-menu" role="dialog" aria-label="Choose a model" {
+                            div class="model-menu-head" {
+                                span class="model-menu-label" { "Model" }
+                                @if searchable {
+                                    input type="search" class="model-search" id="model-search"
+                                          placeholder="Find a model" aria-label="Find a model"
+                                          autocomplete="off" spellcheck="false" data-model-search;
                                 }
                             }
-                            button type="submit" form="model-form" disabled[busy] { "Use" }
-                            @if !catalogue.source.authoritative() {
-                                // Honest about a stub: the list is not the driver's own answer, and the
-                                // sentence says why, so nobody reads it as "this host can run only four".
-                                span class="model-source" title=(crate::model_catalogue::BUILTIN_NOTE) { "built-in list" }
+                            div class="model-list" role="radiogroup" aria-label="Model" {
+                                @for (id, label, note, current) in &rows {
+                                    label class="model-option" data-model-option
+                                          data-search=(format!("{} {note}", label)) {
+                                        input type="radio" name="model" value=(id) form="model-form"
+                                              checked[*current] disabled[busy];
+                                        span class="model-option-name" { (label) }
+                                        span class="model-option-note" {
+                                            @if *current {
+                                                span class="model-option-current" { "Current" }
+                                            }
+                                            (note)
+                                        }
+                                    }
+                                }
+                            }
+                            div class="model-menu-foot" {
+                                @if !catalogue.source.authoritative() {
+                                    // Honest about a stub: the list is not the driver's own answer, and
+                                    // the sentence says why, so nobody reads it as "this host can run
+                                    // only four".
+                                    span class="model-source" title=(crate::model_catalogue::BUILTIN_NOTE) { "built-in list" }
+                                } @else {
+                                    span class="model-source" {}
+                                }
+                                button type="submit" form="model-form" class="button small" disabled[busy] { "Use" }
                             }
                         }
                     }
