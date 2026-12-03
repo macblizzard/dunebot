@@ -178,12 +178,18 @@ difference from the Mac and iOS apps, not a styling gap.
    sidebar **reads** the host's own groups and files every bot under them (`duned/src/web/roster.rs`),
    so a move made in an app shows up here on the next page load — but nothing here creates, renames,
    reorders or assigns a group.
-5. **Reactions are wired; edit/delete, search, rooms, transfers, backup and update are not.** The
-   six reactions post through `POST /app/bots/{bot}/react` into the host's own registry, and Read
-   aloud / dictation use the browser's `speechSynthesis` / `SpeechRecognition`. The remaining verbs
-   exist on `/v1` and have no web surface.
-6. **No push, no notification, no unread state.** A tab that is closed learns nothing until it is
-   opened again.
+5. **Reactions and group chats are wired; message edit/delete, transfers, backup and update are
+   not.** The six reactions post through `POST /app/bots/{bot}/react` into the host's own registry,
+   and Read aloud / dictation use the browser's `speechSynthesis` / `SpeechRecognition`. A **group
+   chat** is a real surface: the rail lists the host's rooms under the bots, a room has the same
+   conversation view as a bot (the owner's line on the right, every answer naming its speaker), and
+   its log is tailed while it is read (`web/rooms.rs`, `GET /app/rooms/{room}/events`). Creating a
+   room, renaming it and disbanding it all go through the bodies of the `/v1/rooms` routes, so the
+   browser cannot make a room the apps would refuse. The remaining verbs exist on `/v1` and have no
+   web surface.
+6. **No push and no notification. Unread is per browser, and only for group chats.** A room whose
+   newest line is past what this browser recorded in `localStorage` is marked in the rail, and
+   opening it clears the mark; a closed tab still learns nothing, and a bot has no unread state.
 7. **One harness turn, no session continuity.** This slice calls `harness::run_turn_with` with
    `TurnContext::default()`: no resume id, no cancel switch, no attachments. Each send is a fresh
    child and a fresh session, and the child remembers the previous turn only through the context the

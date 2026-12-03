@@ -205,14 +205,26 @@ fn room_row(room: &Value) -> Value {
     })
 }
 
-pub async fn list_rooms(
-    State(st): State<Arc<AppState>>,
-    headers: HeaderMap,
-) -> Result<Json<Value>, Fail> {
-    require_device(&st, &headers)?;
-    if !crate::rooms_host::engine_host(&st) {
-        return crate::rooms_host::list(&st).await;
+/// `GET /v1/rooms` as a value rather than a response.
+///
+/// Two surfaces read this list: the route below, and the browser's rail, which draws a Group chats
+/// section on every page. Which host answers is still decided in one place
+/// (`rooms_host::engine_host`), so the page cannot be shown a different set of rooms from the one
+/// `GET /v1/rooms` as a value rather than a response.
+///
+/// Two surfaces read this list: the route below, and the browser's rail, which draws a Group chats
+/// section on every page. Which host answers is still decided in one place
+/// (`rooms_host::engine_host`), so the page cannot be shown a different set of rooms from the one
+/// the Mac and the phone see.
+pub(crate) async fn list_value(st: &Arc<AppState>) -> Result<Value, Fail> {
+    if !crate::rooms_host::engine_host(st) {
+        return crate::rooms_host::list(st).await.map(|Json(value)| value);
     }
+    engine_list(st).await
+}
+
+/// The engine's own `groups.list`, as the row shape the apps' decoders were written against.
+async fn engine_list(st: &Arc<AppState>) -> Result<Value, Fail> {
     let result = rpc(&st.engine_ws, st.engine_token(), "groups.list", json!({"limit": 50}))
         .await
         .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))?;
@@ -221,28 +233,39 @@ pub async fn list_rooms(
     let mut out = Vec::with_capacity(rooms.len());
     for room in rooms {
         let mut row = room_row(room);
-        if let (Some(row_obj), Value::Object(extra)) = (row.as_object_mut(), last_spoken(&st, room).await) {
+        if let (Some(row_obj), Value::Object(extra)) = (row.as_object_mut(), last_spoken(st, room).await) {
             for (k, v) in extra {
                 row_obj.insert(k, v);
             }
         }
         out.push(row);
     }
-    Ok(Json(json!({"rooms": out})))
+    Ok(json!({ "rooms": out }))
 }
 
-pub async fn create_room(
-    State(st): State<Arc<AppState>>,
-    headers: HeaderMap,
-    Json(body): Json<CreateBody>,
-) -> Result<Json<Value>, Fail> {
-    require_device(&st, &headers)?;
-    let (name, profiles) = validated_members(&body)?;
-    if !crate::rooms_host::engine_host(&st) {
-        return crate::rooms_host::create(&st, &name, &profiles).await;
+/// `POST /v1/rooms`: make a room. The name and the roster are already validated by
+/// [`validated_members`] — both surfaces call it before they get here, so a browser cannot create a
+/// room the apps would refuse.
+pub(crate) async fn create_value(
+    st: &Arc<AppState>,
+    name: &str,
+    profiles: &[String],
+) -> Result<Value, Fail> {
+    if !crate::rooms_host::engine_host(st) {
+        return crate::rooms_host::create(st, name, profiles)
+            .await
+            .map(|Json(value)| value);
     }
+    engine_create(st, name, profiles).await
+}
+
+async fn engine_create(
+    st: &Arc<AppState>,
+    name: &str,
+    profiles: &[String],
+) -> Result<Value, Fail> {
     let mut members = Vec::with_capacity(profiles.len());
-    for profile in &profiles {
+    for profile in profiles {
         // `member_id` is required by the engine (code 5111 without it); the bridge uses the profile
         // name as the member id, and the handle without a leading '@'.
         members.push(json!({
@@ -261,7 +284,7 @@ pub async fn create_room(
         .take(8)
         .collect::<String>()
         .to_lowercase();
-    let room_id = format!("{}-{}", slug(&name), if suffix.is_empty() { "id".to_string() } else { suffix });
+    let room_id = format!("{}-{}", slug(name), if suffix.is_empty() { "id".to_string() } else { suffix });
     let result = rpc(
         &st.engine_ws,
         st.engine_token(),
@@ -272,25 +295,38 @@ pub async fn create_room(
     .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))?;
 
     let room = result.get("room").cloned().unwrap_or(json!({}));
-    Ok(Json(json!({"room": {
+    Ok(json!({"room": {
         "room_id": room.get("room_id").and_then(|v| v.as_str()).unwrap_or(&room_id),
-        "name": room.get("name").and_then(|v| v.as_str()).unwrap_or(&name),
+        "name": room.get("name").and_then(|v| v.as_str()).unwrap_or(name),
         "members": members,
-    }})))
+    }}))
 }
 
-pub async fn room_log(
-    State(st): State<Arc<AppState>>,
-    headers: HeaderMap,
-    Path(room_id): Path<String>,
-    Query(q): Query<LogQuery>,
-) -> Result<Json<Value>, Fail> {
-    require_device(&st, &headers)?;
-    if !crate::rooms_host::engine_host(&st) {
-        return crate::rooms_host::log(&st, &room_id, q.since_seq, q.before, q.limit).await;
+/// `GET /v1/rooms/{room_id}/log` as a value: the transcript, and the sequence number a poller
+/// resumes from. Shared by the route and the browser's room page.
+pub(crate) async fn log_value(
+    st: &Arc<AppState>,
+    room_id: &str,
+    since_seq: Option<i64>,
+    before: Option<i64>,
+    limit: Option<i64>,
+) -> Result<Value, Fail> {
+    if !crate::rooms_host::engine_host(st) {
+        return crate::rooms_host::log(st, room_id, since_seq, before, limit)
+            .await
+            .map(|Json(value)| value);
     }
-    let mut params = json!({"room_id": room_id, "limit": q.limit.unwrap_or(200).clamp(1, 200)});
-    if let Some(since) = q.since_seq {
+    engine_log(st, room_id, since_seq, limit).await
+}
+
+async fn engine_log(
+    st: &Arc<AppState>,
+    room_id: &str,
+    since_seq: Option<i64>,
+    limit: Option<i64>,
+) -> Result<Value, Fail> {
+    let mut params = json!({"room_id": room_id, "limit": limit.unwrap_or(200).clamp(1, 200)});
+    if let Some(since) = since_seq {
         params["since_seq"] = json!(since);
     }
     let result = rpc(&st.engine_ws, st.engine_token(), "groups.log", params)
@@ -340,7 +376,133 @@ pub async fn room_log(
                 .collect()
         })
         .unwrap_or_default();
-    Ok(Json(json!({"events": views, "latest_seq": latest})))
+    Ok(json!({"events": views, "latest_seq": latest}))
+}
+
+/// `POST /v1/rooms/{room_id}/send`: the owner's line, then each member's answer. Shared by the route
+/// and the browser's composer.
+pub(crate) async fn send_value(
+    st: &Arc<AppState>,
+    room_id: &str,
+    text: &str,
+    event_id: Option<String>,
+) -> Result<Value, Fail> {
+    if !crate::rooms_host::engine_host(st) {
+        return crate::rooms_host::send(st, room_id, text, event_id)
+            .await
+            .map(|Json(value)| value);
+    }
+    engine_send(st, room_id, text, event_id).await
+}
+
+async fn engine_send(
+    st: &Arc<AppState>,
+    room_id: &str,
+    text: &str,
+    event_id: Option<String>,
+) -> Result<Value, Fail> {
+    let event_id = event_id
+        .filter(|e| !e.trim().is_empty())
+        .unwrap_or_else(|| format!("app-{}", random_token(8)));
+    let result = rpc(
+        &st.engine_ws,
+        st.engine_token(),
+        "groups.send",
+        json!({"room_id": room_id, "event_id": event_id, "payload": {"thread_id": "main", "text": text}}),
+    )
+    .await
+    .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))?;
+    Ok(json!({
+        "event": result.get("event").cloned().unwrap_or(json!({})),
+        "event_id": result.get("client_event_id").and_then(|v| v.as_str()).unwrap_or(&event_id),
+        "at": crate::pairing::now(),
+    }))
+}
+
+/// `POST /v1/rooms/{room_id}/rename`.
+pub(crate) async fn rename_value(st: &Arc<AppState>, room_id: &str, name: &str) -> Result<Value, Fail> {
+    if !crate::rooms_host::engine_host(st) {
+        return crate::rooms_host::rename(st, room_id, name)
+            .await
+            .map(|Json(value)| value);
+    }
+    engine_rename(st, room_id, name).await
+}
+
+async fn engine_rename(st: &Arc<AppState>, room_id: &str, name: &str) -> Result<Value, Fail> {
+    // `groups.rename` writes an event, and the gateway requires an event_id for it.
+    rpc(
+        &st.engine_ws,
+        st.engine_token(),
+        "groups.rename",
+        json!({"room_id": room_id, "name": name, "event_id": format!("rename-{}", random_token(8))}),
+    )
+    .await
+    .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))?;
+    Ok(json!({"room_id": room_id, "name": name}))
+}
+
+/// `POST /v1/rooms/{room_id}/disband` — a delete that keeps the log.
+pub(crate) async fn disband_value(st: &Arc<AppState>, room_id: &str) -> Result<Value, Fail> {
+    if !crate::rooms_host::engine_host(st) {
+        return crate::rooms_host::disband(st, room_id)
+            .await
+            .map(|Json(value)| value);
+    }
+    engine_disband(st, room_id).await
+}
+
+async fn engine_disband(st: &Arc<AppState>, room_id: &str) -> Result<Value, Fail> {
+    rpc(
+        &st.engine_ws,
+        st.engine_token(),
+        "groups.disband",
+        json!({"room_id": room_id, "event_id": format!("disband-{}", random_token(8))}),
+    )
+    .await
+    .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))?;
+    Ok(json!({"room_id": room_id, "disbanded": true}))
+}
+
+// The routes. Each one asks which host it is on **before** it touches the socket: a direct host has
+// no engine to ask, so a route that dialled first would answer `502` on the host the apps install
+// into. The browser reaches the same two halves through the `*_value` functions above.
+
+pub async fn list_rooms(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, Fail> {
+    require_device(&st, &headers)?;
+    if !crate::rooms_host::engine_host(&st) {
+        return crate::rooms_host::list(&st).await;
+    }
+    Ok(Json(engine_list(&st).await?))
+}
+
+pub async fn create_room(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(body): Json<CreateBody>,
+) -> Result<Json<Value>, Fail> {
+    require_device(&st, &headers)?;
+    let (name, profiles) = validated_members(&body)?;
+    if !crate::rooms_host::engine_host(&st) {
+        return crate::rooms_host::create(&st, &name, &profiles).await;
+    }
+    Ok(Json(engine_create(&st, &name, &profiles).await?))
+}
+
+pub async fn room_log(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(room_id): Path<String>,
+    Query(q): Query<LogQuery>,
+) -> Result<Json<Value>, Fail> {
+    require_device(&st, &headers)?;
+    if !crate::rooms_host::engine_host(&st) {
+        return crate::rooms_host::log(&st, &room_id, q.since_seq, q.before, q.limit).await;
+    }
+    Ok(Json(engine_log(&st, &room_id, q.since_seq, q.limit).await?))
 }
 
 pub async fn send_room(
@@ -357,23 +519,7 @@ pub async fn send_room(
     if !crate::rooms_host::engine_host(&st) {
         return crate::rooms_host::send(&st, &room_id, &text, body.event_id).await;
     }
-    let event_id = body
-        .event_id
-        .filter(|e| !e.trim().is_empty())
-        .unwrap_or_else(|| format!("app-{}", random_token(8)));
-    let result = rpc(
-        &st.engine_ws,
-        st.engine_token(),
-        "groups.send",
-        json!({"room_id": room_id, "event_id": event_id, "payload": {"thread_id": "main", "text": text}}),
-    )
-    .await
-    .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))?;
-    Ok(Json(json!({
-        "event": result.get("event").cloned().unwrap_or(json!({})),
-        "event_id": result.get("client_event_id").and_then(|v| v.as_str()).unwrap_or(&event_id),
-        "at": crate::pairing::now(),
-    })))
+    Ok(Json(engine_send(&st, &room_id, &text, body.event_id).await?))
 }
 
 pub async fn rename_room(
@@ -393,16 +539,7 @@ pub async fn rename_room(
     if !crate::rooms_host::engine_host(&st) {
         return crate::rooms_host::rename(&st, &room_id, &name).await;
     }
-    // `groups.rename` writes an event, and the gateway requires an event_id for it.
-    rpc(
-        &st.engine_ws,
-        st.engine_token(),
-        "groups.rename",
-        json!({"room_id": room_id, "name": name, "event_id": format!("rename-{}", random_token(8))}),
-    )
-    .await
-    .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))?;
-    Ok(Json(json!({"room_id": room_id, "name": name})))
+    Ok(Json(engine_rename(&st, &room_id, &name).await?))
 }
 
 pub async fn disband_room(
@@ -414,17 +551,8 @@ pub async fn disband_room(
     if !crate::rooms_host::engine_host(&st) {
         return crate::rooms_host::disband(&st, &room_id).await;
     }
-    rpc(
-        &st.engine_ws,
-        st.engine_token(),
-        "groups.disband",
-        json!({"room_id": room_id, "event_id": format!("disband-{}", random_token(8))}),
-    )
-    .await
-    .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))?;
-    Ok(Json(json!({"room_id": room_id, "disbanded": true})))
+    Ok(Json(engine_disband(&st, &room_id).await?))
 }
-
 // ---------------------------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------------------------

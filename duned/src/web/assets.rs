@@ -654,6 +654,131 @@ document.addEventListener("change", function (event) {
       node.parentNode && node.parentNode.removeChild(node);
     });
   }
+
+  // Group chats. Two jobs: the rail's unread marks, and a room's log arriving while it is read.
+  //
+  // Unread is this browser's fact, not the host's: the newest sequence number a room has is on its
+  // row, and what this browser has seen is in `localStorage` under the host and the room — the same
+  // device-local rule the palette and the pins follow. The dot is drawn `hidden` by the server, so a
+  // browser with the script refused shows no mark rather than a mark that is always on.
+  (function () {
+    var host = window.location.host || "host";
+
+    function key(room) {
+      return "dunebot.room.seen." + host + "." + room;
+    }
+
+    function seen(room) {
+      try { return parseInt(window.localStorage.getItem(key(room)) || "0", 10) || 0; }
+      catch (error) { return 0; }
+    }
+
+    function clearRow(room) {
+      var rows = document.querySelectorAll(".rail [data-room]");
+      for (var i = 0; i < rows.length; i++) {
+        if (rows[i].getAttribute("data-room") !== room) continue;
+        rows[i].removeAttribute("data-unread");
+        var dot = rows[i].querySelector(".row-unread");
+        if (dot) dot.hidden = true;
+      }
+    }
+
+    function markSeen(room, seq) {
+      if (!room || !seq || seq <= seen(room)) return;
+      try { window.localStorage.setItem(key(room), String(seq)); } catch (error) {}
+      clearRow(room);
+    }
+
+    // Every rail row: unread when the room has moved past what this browser has seen. Runs on every
+    // page, because the rail is on every page.
+    var rows = document.querySelectorAll(".rail [data-latest-seq]");
+    for (var r = 0; r < rows.length; r++) {
+      var id = rows[r].getAttribute("data-room");
+      var latest = parseInt(rows[r].getAttribute("data-latest-seq") || "0", 10) || 0;
+      if (!id || latest <= seen(id)) continue;
+      rows[r].setAttribute("data-unread", "1");
+      var dot = rows[r].querySelector(".row-unread");
+      if (dot) dot.hidden = false;
+    }
+
+    // A room's page. Opening it is reading it: the newest line the server drew is marked seen at
+    // once, and the stream keeps marking as lines arrive, so a line said while the page is open is
+    // never left unread behind it.
+    var thread = document.querySelector("[data-room-id]");
+    if (!thread) return;
+    var room = thread.getAttribute("data-room-id");
+    var since = parseInt(thread.getAttribute("data-room-latest") || "0", 10) || 0;
+    markSeen(room, since);
+
+    // One line, built from elements and **text nodes**. The words are never handed to the HTML
+    // parser here: the host's markdown renderer draws the transcript, and a line that arrives while
+    // the page is open is drawn plainly until the next load renders it — the same rule the Mac
+    // follows for a message still being streamed.
+    function appendLine(line) {
+      var mine = line.kind === "message.user";
+      var system = line.kind === "message.system";
+      var row = el("div", system ? "failure" : mine ? "msg user" : "msg assistant");
+      row.setAttribute("data-role", system ? "system" : mine ? "user" : "bot");
+      row.setAttribute("data-text", line.text || "");
+      var head = el("div", system ? "failure-head" : "msg-head");
+      var who = el("span", system ? "failure-label" : "who");
+      who.textContent = system
+        ? "No answer"
+        : mine
+          ? "you"
+          : (line.actor && line.actor.label) || "Room";
+      head.appendChild(who);
+      row.appendChild(head);
+      var body = el(system ? "p" : "div", system ? "md-p" : mine ? "bubble live" : "body live");
+      body.textContent = line.text || "";
+      row.appendChild(body);
+      thread.appendChild(row);
+    }
+
+    var source = new EventSource(
+      "/app/rooms/" + encodeURIComponent(room) + "/events?since=" + since,
+      { withCredentials: true }
+    );
+
+    source.addEventListener("room", function (message) {
+      var line;
+      try { line = JSON.parse(message.data); } catch (error) { return; }
+      if (!line || !line.kind) return;
+      var keep = atBottom();
+      var empty = thread.querySelector(".empty");
+      if (empty && empty.parentNode) empty.parentNode.removeChild(empty);
+      appendLine(line);
+      if (line.seq) markSeen(room, line.seq);
+      if (keep) scrollToEnd(true);
+    });
+
+    // The fan-out finished: the composer takes another line. The stream stays open, because a member
+    // that missed its slice may still write its answer into the log.
+    source.addEventListener("idle", function () {
+      // Single quotes on purpose: this script is a raw Rust string, which ends at a double quote
+      // followed by a hash — and a selector for the composer's id is exactly that pair.
+      var box = document.querySelector('#composer textarea');
+      var button = document.querySelector('#composer .send');
+      if (box && box.disabled) {
+        box.disabled = false;
+        box.placeholder = "Message the group…";
+      }
+      if (button) button.disabled = false;
+    });
+
+    source.addEventListener("problem", function (message) {
+      var payload;
+      try { payload = JSON.parse(message.data); } catch (error) { return; }
+      notice(payload && payload.detail ? payload.detail : "The room could not be read.", true);
+    });
+
+    // The stream's own ceiling, or a host that went away: a reload takes a fresh page and a fresh
+    // cursor, which is cheaper to get right than resuming a connection that lost its place.
+    source.addEventListener("end", function () {
+      source.close();
+      window.location.reload();
+    });
+  })();
 })();
 
 // The harness version board on the harness-login page. Each Update button starts one job and then
