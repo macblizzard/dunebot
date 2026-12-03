@@ -201,59 +201,22 @@ class AChipFeedsThePreviewAndNothingElse(unittest.TestCase):
 
 
 class TheMaterialRowTellsTheTruth(unittest.TestCase):
-    """Glass on this device, as this device will draw it."""
+    """Glass on this device, as this device will draw it — the preview, not a caption."""
 
-    def test_the_row_asks_the_route(self):
-        note = block(code(read(EDITOR)), "private var glassSurfaceNote: String {")
-        self.assertIn("BotAvatarGlassRoute.drawn(material: material,", note)
-        self.assertIn("side: Self.previewSide,", note)
-        self.assertIn("reduceTransparency: reduceTransparency", note)
-        # …through the environment the preview itself reads, so the two cannot disagree.
-        self.assertIn("@Environment(\\.accessibilityReduceTransparency) private var reduceTransparency",
-                      code(read(EDITOR)))
-
-    def test_the_row_asks_the_one_decision_and_does_not_make_its_own(self):
-        # `drawn` is `decide` under a name for a caller with no view; the editor never re-implements
-        # the four guards and never calls `decide` itself (that would be a second call site).
-        self.assertNotIn("BotAvatarGlassRoute.decide(", code(read(EDITOR)))
-        self.assertNotIn("BotAvatarGlassShader", code(read(EDITOR)),
-                         "the editor reads neither the floor nor the process probe for itself")
-        drawn = block(code(read(ROUTE)), "public static func drawn(")
-        self.assertEqual(re.findall(r"decide\(", drawn), ["decide("],
-                         "the wrapper must be one delegation to the one decision")
-
-    def test_each_answer_has_its_own_sentence(self):
-        note = block(code(read(EDITOR)), "private var glassSurfaceNote: String {")
-        # One branch per route, and only the two routes there are.
-        self.assertEqual(re.findall(r"case \.(\w+):", note), ["metal", "canvas"])
-        metal = note.split("case .metal:")[1].split("case .canvas:")[0]
-        canvas = note.split("case .canvas:")[1]
-        self.assertIn('"Drawn as a lit, refracting surface on this device."', metal)
-        self.assertIn('"Drawn as a painted surface on this device.', canvas)
-        self.assertNotIn("refract", canvas, "the painter does not refract")
-        # Reduce Transparency is a reason a person can act on, so it is named.
-        self.assertIn("Reduce Transparency is on", canvas)
+    def test_the_row_is_the_picker_and_its_own_summary(self):
+        # The material's own table supplies the one sentence (`spec.summary`); the row does not add
+        # a second one saying which drawing the device will use, because the preview above it
+        # already draws that.
+        row = block(code(read(EDITOR)), "private var materialRow: some View {")
+        self.assertEqual(re.findall(r"Text\(([\w.]+)", row), ["spec.name", "current.summary"])
+        self.assertNotIn("glassSurfaceNote", row)
+        self.assertNotIn("previewSide", code(read(EDITOR)),
+                         "the size constant existed for a sentence that is gone")
 
     def test_the_row_never_promises_more_than_the_platform_can_do(self):
         source = code(read(EDITOR))
         for claim in ("3D", "3-D", "three-dimensional", "raytraced", "raymarched", "always drawn by"):
             self.assertNotIn(claim, source, f"the editor claims {claim}")
-
-    def test_the_note_is_asked_about_the_size_the_preview_draws(self):
-        # `previewSide` and the `size:` the view is drawn at are two spellings of one number; if they
-        # drift, the row answers about a body that is not on screen.
-        side = re.search(r"static let previewSide: Double = (\d+)", code(read(EDITOR)))
-        self.assertIsNotNone(side)
-        drawn_at = re.search(r"size: (\d+)", editor_preview())
-        self.assertIsNotNone(drawn_at)
-        self.assertEqual(side.group(1), drawn_at.group(1))
-
-    def test_the_note_appears_only_under_glass(self):
-        # Solid, Matte and Metal have one drawing each; a sentence about the shader under them would
-        # be about someone else's material.
-        row = block(code(read(EDITOR)), "private var materialRow: some View {")
-        self.assertIn("if material == .glass {", row)
-        self.assertLess(row.index("if material == .glass {"), row.index("Text(glassSurfaceNote)"))
 
 
 class TheStripCannotSlowTheSheet(unittest.TestCase):

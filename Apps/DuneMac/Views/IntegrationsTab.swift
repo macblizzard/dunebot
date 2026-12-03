@@ -42,17 +42,12 @@ struct IntegrationsTab: View {
         let name: String
         let title: String
         let icon: String
-        let blurb: String
         var id: String { name }
     }
 
     private static let keyEntries = [
-        KeyEntry(name: "composio", title: "Composio key", icon: "puzzlepiece.extension",
-                 blurb: "One project key for this host — it powers the services below (Gmail, "
-                      + "Calendar, Drive, Cloudflare, Vercel)."),
-        KeyEntry(name: "tailscale", title: "Tailscale API key", icon: "network",
-                 blurb: "Lets this host read and manage your tailnet's devices for the network "
-                      + "features that come later. Stored now; nothing uses it yet."),
+        KeyEntry(name: "composio", title: "Composio key", icon: "puzzlepiece.extension"),
+        KeyEntry(name: "tailscale", title: "Tailscale API key", icon: "network"),
     ]
 
     var body: some View {
@@ -103,11 +98,6 @@ struct IntegrationsTab: View {
                     .disabled(busy != nil)
                     .duneFocusQuiet()
                 Spacer()
-                if let state, state.services.contains(where: \.connected) {
-                    Text("Connections are held by Composio, never by this app.")
-                        .font(.caption2)
-                        .foregroundStyle(Tokens.textMuted)
-                }
             }
         }
         .padding(Geometry.settingsPaneInset)
@@ -122,15 +112,8 @@ struct IntegrationsTab: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Integrations")
-                .font(.title3.weight(.semibold))
-            Text("Let your bots read and act in your own accounts. The connection is made on Composio's page — "
-                 + "this app and your bots never see a password or a token.")
-                .font(.callout)
-                .foregroundStyle(Tokens.textMuted)
-                .fixedSize(horizontal: false, vertical: true)
-        }
+        Text("Integrations")
+            .font(.title3.weight(.semibold))
     }
 
     // MARK: - The two keys
@@ -163,11 +146,6 @@ struct IntegrationsTab: View {
                         .foregroundStyle(Tokens.textMuted)
                 }
             }
-
-            Text(entry.blurb)
-                .font(.caption)
-                .foregroundStyle(Tokens.textMuted)
-                .fixedSize(horizontal: false, vertical: true)
 
             if let state, state.configured {
                 Text(state.sourceSentence)
@@ -411,10 +389,6 @@ struct IntegrationsTab: View {
     private func keySheet(_ service: IntegrationService) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Connect \(service.name)").font(.headline)
-            Text("The key goes to Composio through this host. It is not kept by the app and never appears in a "
-                 + "chat or a log.")
-                .font(.caption)
-                .foregroundStyle(Tokens.textMuted)
             if keyFields.isEmpty {
                 HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Asking the host…").font(.caption) }
             }

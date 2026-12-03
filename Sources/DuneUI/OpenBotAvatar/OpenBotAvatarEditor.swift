@@ -17,10 +17,9 @@ import SwiftUI
 ///   scrolling sideways, so it fits a phone at the default text size and cannot push the sheet
 ///   around when the selection changes (a chip's width depends on its word, never on being chosen);
 /// * a **material** choice — the rows of `BotAvatarMaterialSpec.all`, so the list grows with the
-///   table and this view never hard-codes two cases — and, under Glass, one line saying which of
-///   glass's two drawings *this* device will really use, asked of `BotAvatarGlassRoute` rather than
-///   promised by the copy. Glass on a phone and glass in a preview process are not the same surface,
-///   and a row that called both "3D" would be lying about one of them;
+///   table and this view never hard-codes two cases. Glass is two drawings — Metal on a device
+///   that can carry the shader, the painter everywhere else — and the preview above is what says
+///   which one this device got;
 /// * **twelve presets** to start from (a blob, a box, a mug, a sprout, a cat, an egg, a bottle, a
 ///   star, a droplet, an hourglass, an open book and a mushroom) and a **Random** button beside
 ///   them that applies a shape, a material and a colour at once — all three read from the tables
@@ -65,11 +64,6 @@ public struct OpenBotAvatarEditor: View {
     /// what is on screen, it never writes a store, and a caller that ignores it loses nothing.
     public var onFaceChange: ((BotAvatarSelection) -> Void)?
 
-    /// The side the preview is drawn at, in points. It is the number `facePreview` passes as `size:`
-    /// — the material row asks the glass route about it, because "will this device draw glass as a
-    /// lit surface" is a question about the size it is drawn at. A guard keeps the two equal.
-    static let previewSide: Double = 200
-
     /// Which family the draft is in. The preview, the Save button and the dirty check all follow
     /// it, so "what will this bot wear" has one answer on this screen.
     @State private var family: BotAvatarSelection.Family
@@ -90,11 +84,6 @@ public struct OpenBotAvatarEditor: View {
     /// The last pick the Random button applied, as `OpenBotAvatarRandomPick.combination`, so the
     /// next press cannot land on the same shape + material + colour.
     @State private var lastRandomPick: String?
-
-    /// A person who has asked for less transparency gets the painted glass. Read here so the material
-    /// row can say what the preview above it will really draw — the same environment
-    /// `OpenBotAvatarView` reads for itself.
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     private enum JSONStatus: Equatable {
         case ok
@@ -286,9 +275,9 @@ public struct OpenBotAvatarEditor: View {
     private var previewNote: String {
         switch family {
         case .custom:
-            return "Preview shows the state you pick. Every state edits the same definition — the avatar is one drawing, not eight."
+            return "Preview shows the state you pick."
         case .classic:
-            return "Classic face: one of the bodies and palette colours this app already ships. Saving it clears any drawn avatar this bot has."
+            return "Saving clears any drawn avatar this bot has."
         }
     }
 
@@ -378,37 +367,6 @@ public struct OpenBotAvatarEditor: View {
                 .font(TypeScale.font(TypeScale.sm))
                 .foregroundStyle(Tokens.textMuted)
                 .fixedSize(horizontal: false, vertical: true)
-            // Glass is two drawings — the Metal surface on an app surface above the shader's floor,
-            // the painted material everywhere else — and the row says which one *this* device will
-            // use rather than promising the better of the two. Asked of the route, never assumed:
-            // the answer depends on the process (a Metal device, a bundle carrying `default.metallib`,
-            // not a preview), on Reduce Transparency, and on the size the preview is drawn at.
-            if material == .glass {
-                Text(glassSurfaceNote)
-                    .font(TypeScale.font(TypeScale.sm))
-                    .foregroundStyle(Tokens.textMuted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-    }
-
-    /// What Glass really is here, at the size the preview draws it — one short line, and the honest
-    /// one. It asks `BotAvatarGlassRoute` (through `drawn`, which is `decide`) so this row cannot
-    /// drift from what the preview above is doing: when the view falls back to the painter, so does
-    /// this sentence, and the copy never promises refraction a phone cannot draw.
-    private var glassSurfaceNote: String {
-        let route = BotAvatarGlassRoute.drawn(material: material,
-                                              side: Self.previewSide,
-                                              reduceTransparency: reduceTransparency)
-        switch route {
-        case .metal:
-            return "Drawn as a lit, refracting surface on this device."
-        case .canvas:
-            // Two reasons reach the painter, and they read differently to a person: a setting they
-            // chose, or simply what this process can do. Both are said, neither is dressed up.
-            return reduceTransparency
-                ? "Drawn as a painted surface on this device — Reduce Transparency is on."
-                : "Drawn as a painted surface on this device."
         }
     }
 
@@ -527,9 +485,9 @@ public struct OpenBotAvatarEditor: View {
     private var familyNote: String {
         switch family {
         case .classic:
-            return "\(botName) wears a Classic face — a shipped body and a palette colour."
+            return "\(botName) wears a Classic face."
         case .custom:
-            return "\(botName) wears its own drawn avatar. Picking a face here replaces it, and Save clears the drawing."
+            return "\(botName) wears its own drawn avatar. Picking a face replaces it; Save clears the drawing."
         }
     }
 
@@ -558,10 +516,7 @@ public struct OpenBotAvatarEditor: View {
                 .onChange(of: jsonText) { _, _ in validateJSONPreview() }
             switch jsonStatus {
             case .ok:
-                Text("One path in a 0 0 100 100 box plus the eye pair. A definition from open-bot-avatar's editor pastes in unchanged.")
-                    .font(TypeScale.font(TypeScale.sm))
-                    .foregroundStyle(Tokens.textMuted)
-                    .fixedSize(horizontal: false, vertical: true)
+                EmptyView()
             case .failed(let errors):
                 VStack(alignment: .leading, spacing: 2) {
                     ForEach(errors, id: \.self) { message in

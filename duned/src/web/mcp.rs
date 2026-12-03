@@ -158,10 +158,7 @@ fn body(
             section class="card" {
                 h2 { "What this bot's sessions are given" }
                 p class="meta" {
-                    "An MCP server is a tool source the bot's harness can call. The list is this host's own file in the bot's home, and it is what the next session is handed — a switch takes effect then, not in a turn that is already running."
-                }
-                p class="meta" {
-                    "A value in " code { "env" } " or " code { "headers" } " is written to that file (owner-only) and is never shown again: a row names the keys it holds, never the credential."
+                    "A value in " code { "env" } " or " code { "headers" } " is written owner-only and never shown again."
                 }
             }
             section class="card" {

@@ -123,7 +123,7 @@ class EveryRowEitherWorksOrSaysWhy(unittest.TestCase):
             ("Categories", '"/app/categories"'),
             ("Routines", '"/app/routines"'),
         ):
-            self.assertIn(f'settings_link(\n                                "{row}",', PAGE,
+            self.assertIn(f'settings_link("{row}"', PAGE,
                           f"the `{row}` row is still a dead badge")
             self.assertIn(href, PAGE, f"the `{row}` row links nowhere")
         self.assertIn("fn bot_level_rows(", PAGE, "the two bot-scoped rows have no helper")
@@ -139,7 +139,8 @@ class EveryRowEitherWorksOrSaysWhy(unittest.TestCase):
         self.assertIn("fn settings_row(", PAGE)
         self.assertIn("fn settings_disabled(", PAGE)
         self.assertIn("fn settings_link(", PAGE)
-        # A row is a label, a sentence, and one control — not a bare link in the prose.
+        # A row is a label and one control — not a bare link in the prose. Its sentence is
+        # optional: a row with nothing to add prints its label alone.
         self.assertIn('div class="settings-row"', PAGE)
         self.assertIn('span class="settings-label"', PAGE)
         self.assertIn('span class="settings-note"', PAGE)

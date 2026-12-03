@@ -148,7 +148,7 @@ class TheProvidersPaneIsATable(unittest.TestCase):
     per harness" note, and that the host-wide note was indented under the last harness — the same
     screenshot, read again (2026-12-01). These guards hold the table that replaced it: four named
     columns in a header over a hairline, one baseline per row, verbs derived from what the row
-    holds, and the note in a footer of its own.
+    holds, and no sentence under a name: the table states, it does not explain.
     """
 
     STOPS = (("statusColumn", "leading"), ("loginColumn", "leading"), ("actionColumn", "trailing"))
@@ -166,7 +166,7 @@ class TheProvidersPaneIsATable(unittest.TestCase):
 
     def actions(self) -> str:
         text = block(PROVIDERS_CODE, "private func actionCell(_ row: Row) -> some View {",
-                     "\n    private func note(for row: Row)")
+                     "\n    private func reload")
         self.assertTrue(text, "the action cell is gone")
         return text
 
@@ -189,9 +189,9 @@ class TheProvidersPaneIsATable(unittest.TestCase):
         self.assertIn("headerRow\n", table)
         self.assertIn("hairline", block(table, "headerRow", "ForEach"),
                       "no rule between the header and the first row")
-        loop = block(table, "ForEach(", "footerNote")
-        self.assertIn("rowView(row)", loop, loop)
-        self.assertIn("hairline", loop, "a row is not separated from the one below it")
+        self.assertIn("rowView(row)", table)
+        self.assertGreaterEqual(table.count("hairline"), 2,
+                                "a row is not separated from the one below it")
         rule = block(PROVIDERS_CODE, "private var hairline: some View {",
                      "\n    private func rowView(_ row: Row)")
         self.assertIn("Rectangle()", rule)
@@ -246,33 +246,18 @@ class TheProvidersPaneIsATable(unittest.TestCase):
         self.assertIn("label != credential.provider", line)
         self.assertIn("label != driver.displayName", line)
 
-    def test_a_refusal_explains_its_own_row_and_is_clamped(self) -> None:
+    def test_a_row_carries_no_explanation_and_invents_none(self) -> None:
+        # A row is its name, its version line and its verbs. The sentence that used to sit under the
+        # name — the host's `lines`, and the app's own fallback for a host that sent none — is gone
+        # from the table, so nothing here can be a paragraph read as that harness's explanation.
         cell = block(PROVIDERS_CODE, "private func harnessCell(_ row: Row) -> some View {",
                       "\n    static func accountLine")
-        self.assertIn("note(for: row)", cell, "the row's own sentence belongs in its row")
-        self.assertIn(".lineLimit(2)", cell, "an explanation longer than two lines is a paragraph")
-        self.assertIn(".frame(maxWidth: Self.noteMaxWidth, alignment: .leading)", cell,
-                      "the sentence must not run the panel's width")
-        # The words are the host's (`lines`), never a paragraph baked into the app: the copy this
-        # replaced told the owner `omp` had nowhere to put a login, which was not true.
-        self.assertIn("row.driver.lines", PROVIDERS_CODE)
-        self.assertNotIn("This harness reads no credential file", PROVIDERS_CODE)
-        self.assertIn("guard row.carriesName else { return nil }", PROVIDERS_CODE,
-                      "only the driver's own line explains itself")
-        # One sentence is still the app's: the config-file harness, for a host that sent no `lines`.
-        # It is reached only when the host said the driver cannot take a login — never printed beside
-        # a harness that could — so the ordering is what this pins.
-        note = block(PROVIDERS_CODE, "private func note(for row: Row) -> String? {",
-                     "\n    /// The pane's one host-wide fact")
-        self.assertIn("This harness reads its own config file", note)
-        self.assertIn("guard !row.driver.supported else {", note,
-                      "only a harness that cannot take a login explains itself")
-        self.assertLess(note.index("guard !row.driver.supported else {"),
-                        note.index("This harness reads its own config file"),
-                        "the config-file sentence must sit behind the supported guard")
-        self.assertLess(note.index("row.driver.lines"),
-                        note.index("guard !row.driver.supported else {"),
-                        "the host's own lines come first, and silence the app's copy")
+        self.assertNotIn("note(for: row)", cell)
+        self.assertNotIn("driver.lines", PROVIDERS_CODE)
+        self.assertNotIn("carriesName", PROVIDERS_CODE)
+        self.assertNotIn("This harness reads its own config file", PROVIDERS_CODE)
+        self.assertIn("Text(row.driver.displayName)", cell)
+        self.assertIn("detailLine(row.driver)", cell)
 
     def test_sign_in_stands_alone_when_there_is_no_login(self) -> None:
         verbs = self.actions()
@@ -316,20 +301,16 @@ class TheProvidersPaneIsATable(unittest.TestCase):
         self.assertIn("row.driver.installed ? Tokens.success : Tokens.textDim", status)
         self.assertIn('row.driver.installed ? "installed" : "not installed"', status)
 
-    def test_the_host_wide_note_is_a_footer_outside_every_row(self) -> None:
-        # Not a `Section` footer (it spans the grouped row and printed under the buttons), and not
-        # a cell: indented under the last harness it read as that harness's explanation.
+    def test_the_table_ends_at_its_last_row(self) -> None:
+        # The host-wide sentence (one login per harness, a key never shown again) is gone: a second
+        # paragraph under the table was the pane explaining the product to itself. The table's body
+        # is the header, the rows and their rules, and the hairline that closes the last one.
         self.assertNotIn("} footer: {", PROVIDERS_CODE)
-        self.assertNotIn("footerNote", self.row(), "the note is being drawn inside a row")
+        self.assertNotIn("footerNote", PROVIDERS_CODE)
         table = block(PROVIDERS_CODE, "ScrollView(.vertical) {",
                       "\n            }\n\n            if let failure")
-        self.assertGreater(table.index("footerNote"), table.index("ForEach("),
-                           "the note belongs below the last row")
-        # The hairline that closes the last row is its rule; a second one here would double it.
-        footer = block(PROVIDERS_CODE, "private var footerNote: some View {",
-                       "\n    private func reload")
-        self.assertIn(".frame(maxWidth: Self.noteMaxWidth, alignment: .leading)", footer)
-        self.assertIn(".fixedSize(horizontal: false, vertical: true)", footer)
+        self.assertIn("ForEach(rows)", table)
+        self.assertTrue(table.rstrip().endswith("}"), "the table does not close after the rows")
 
 
 class TheProvidersPaneIsInsetLikeItsNeighbours(unittest.TestCase):
@@ -434,11 +415,9 @@ class TheConnectionPaneHasThreeActions(unittest.TestCase):
         self.assertIn("Avatar(host, size: .small, presence: presence)", CONNECTION)
         self.assertIn("store.model.connection.label", CONNECTION)
         self.assertIn("rtt ", CONNECTION)
-        footer = 'Text("Connect a server takes an address and an account' + block(
-            CONNECTION, 'Text("Connect a server takes an address and an account',
-            '.font(TypeScale.font(TypeScale.caption))')
-        for action in ("Connect a server", "Manage Devices", "Signing out"):
-            self.assertIn(action, footer, f"the footer no longer describes {action}")
+        footer = block(CONNECTION, 'Text(store.isPaired', ".font(TypeScale.font(TypeScale.caption))")
+        self.assertIn("Signed in with an account.", footer)
+        self.assertIn("Not signed in. Enter the host's address", footer)
         self.assertNotIn("Connect a new server adds a second host", CONNECTION)
 
     def test_setting_up_a_host_is_still_there_and_is_not_an_action(self) -> None:

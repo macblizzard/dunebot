@@ -358,7 +358,7 @@ class ThePaneExistsOnBothShellsAndSavesOnce(unittest.TestCase):
         self.assertIn("Err(_) => shape(\"\", false, None)", body)
         self.assertIn("fn a_bot_with_no_file_yet_reads_empty_and_is_created_on_first_save", BOT_DOCS_RAW)
         # …and the pane says so, rather than drawing a fault.
-        self.assertIn("No file yet — opened empty; the first save creates it.", PANE)
+        self.assertIn("No file yet — the first save creates it.", PANE)
 
     def test_the_editor_is_plain_text_and_shows_the_line_count(self) -> None:
         self.assertIn("TextEditor(text: $text)", EDITOR)

@@ -8292,9 +8292,8 @@ public final class AppModel: ObservableObject {
             return [SoulField(
                 id: "soul",
                 title: "Soul",
-                caption: "The prompt this bot's profile is built on, saved on the engine. A turn "
-                    + "already running keeps the soul it started with.",
-                empty: "Not written yet — this bot's profile has no instructions of its own.",
+                caption: "",
+                empty: "Not written yet.",
                 load: { try await self.soul(for: bot) },
                 save: { try await self.saveSoul($0, for: bot) })]
         }
@@ -8302,19 +8301,15 @@ public final class AppModel: ObservableObject {
             SoulField(
                 id: "persona",
                 title: "Persona",
-                caption: "What this bot is told to be, read at the top of every turn. Stored in the "
-                    + "bot's own binding on the host — `PUT /v1/bots/{bot}/instructions`.",
-                empty: "Not written yet — this bot has no persona, so nothing says who it is beyond "
-                    + "its harness's own instructions.",
+                caption: "",
+                empty: "Not written yet.",
                 load: { try await self.soul(for: bot) },
                 save: { try await self.saveSoul($0, for: bot) }),
             SoulField(
                 id: "soul",
                 title: "Soul",
-                caption: "The SOUL.md this bot reads on every turn, beside its persona — "
-                    + "`PUT /v1/bots/{bot}/instructions/soul`.",
-                empty: "Not written yet — no SOUL.md, so this bot's persona is the only thing that "
-                    + "says who it is.",
+                caption: "",
+                empty: "Not written yet.",
                 load: { try await self.instructionDocument(named: "soul", for: bot) },
                 save: { text in
                     let document = try await self.saveInstruction(text, name: "soul", for: bot)
@@ -8343,9 +8338,8 @@ public final class AppModel: ObservableObject {
                 SoulField(
                     id: document.name,
                     title: document.name,
-                    caption: "A document this bot reads on every turn — "
-                        + "`PUT /v1/bots/{bot}/instructions/\(document.name)`.",
-                    empty: "Not written yet — this document is empty.",
+                    caption: "",
+                    empty: "Not written yet.",
                     load: { try await self.instructionDocument(named: document.name, for: bot) },
                     save: { text in
                         let saved = try await self.saveInstruction(text, name: document.name,

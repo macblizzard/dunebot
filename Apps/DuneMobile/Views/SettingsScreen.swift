@@ -99,11 +99,6 @@ struct SettingsScreen: View {
                 .font(TypeScale.font(TypeScale.label))
                 .foregroundStyle(Tokens.textGroupedSecondary)
                 .textCase(nil)
-        } footer: {
-            Text("The one OpenCode login this host gives every bot. Written owner-only where the CLI "
-                 + "reads it; never shown again. Each harness's version comes from the host too: one "
-                 + "that can move forward says so, and an update installs beside the image's copy.")
-                .font(TypeScale.font(TypeScale.label))
         }
     }
 
@@ -126,9 +121,6 @@ struct SettingsScreen: View {
             .duneFocusQuiet()
         } header: {
             sectionHeader("Secrets")
-        } footer: {
-            Text("What the host holds for your bots, by name. Values are written once and never shown again.")
-                .font(TypeScale.font(TypeScale.label))
         }
     }
 
@@ -189,9 +181,6 @@ struct SettingsScreen: View {
             .duneFocusQuiet()
         } header: {
             sectionHeader("Storage")
-        } footer: {
-            Text("What this phone keeps so bot lists, chats and files open without the host. Nothing here is the only copy — the host always has the original.")
-                .font(TypeScale.font(TypeScale.label))
         }
     }
 
@@ -262,8 +251,6 @@ struct SettingsScreen: View {
             }
         } header: {
             Text("Replies")
-        } footer: {
-            Text("A banner and a badge when a bot replies in a chat you are not reading. iOS delivers these promptly while the app is running; once the phone has put the app away it checks in the background, on a schedule iOS decides — so a banner can arrive a few minutes late unless a relay address is registered in this section, which delivers with the app closed. A chat on screen never notifies.")
         }
     }
 
@@ -520,8 +507,8 @@ struct SettingsScreen: View {
             sectionHeader("Connection")
         } footer: {
             Text(app.isPaired
-                 ? "Connect a server takes an address and an account, or the password for a host already in the list that is signed out. Manage Devices lists the devices the host still trusts, so one can be revoked. Signing out ends this phone's pairing and forgets the credential here."
-                 : "Connect a server takes the host's address, an account and a password — the account `duned user add` created. Manage Devices and Sign out appear once this phone is signed in.")
+                 ? "Signing out ends this phone's pairing."
+                 : "Connect a server takes the host's address, an account and a password.")
                 .font(TypeScale.font(TypeScale.label))
         }
     }
@@ -614,9 +601,6 @@ struct SettingsScreen: View {
                 }
             } header: {
                 sectionHeader("Saved hosts")
-            } footer: {
-                Text("Each host keeps its own credential, its own conversations and the bot it had open. Signing in to one does not sign out of the others.")
-                    .font(TypeScale.font(TypeScale.label))
             }
         }
     }
@@ -765,12 +749,6 @@ struct SettingsScreen: View {
             .duneFocusQuiet()
         } header: {
             sectionHeader("Chat")
-        } footer: {
-            // Compaction is the host's job, at its own `compression.threshold` — it compacts at the
-            // start of a turn when the context crosses it. An app-side threshold was a second
-            // opinion nobody asked for, and it could compact a thread the host was about to.
-            Text("The host compacts a conversation on its own when it nears the model's window. The header still shows how full the context is. Never leaves the conversation whole; it only pages faster.")
-                .font(TypeScale.font(TypeScale.label))
         }
     }
 
@@ -868,7 +846,7 @@ struct SettingsScreen: View {
         } header: {
             sectionHeader("Diagnostics")
         } footer: {
-            Text("A timestamped record of this phone's connections, retries and failures. When something goes wrong, open this and copy the line at the time it happened.")
+            Text("When something goes wrong, copy the line at the time it happened.")
                 .font(TypeScale.font(TypeScale.label))
         }
     }
@@ -895,9 +873,6 @@ struct SettingsScreen: View {
                 .listRowBackground(Tokens.surface)
         } header: {
             sectionHeader("Updates")
-        } footer: {
-            Text("Download opens the install link in Safari; AltStore, if it is installed, can take it from there. This app never installs anything by itself.")
-                .font(TypeScale.font(TypeScale.label))
         }
     }
 
@@ -928,9 +903,6 @@ struct SettingsScreen: View {
             }
         } header: {
             sectionHeader("About")
-        } footer: {
-            Text("Version and build come from this app's bundle; the protocol version is the one this phone claimed when it paired.")
-                .font(TypeScale.font(TypeScale.label))
         }
     }
 
@@ -1360,8 +1332,6 @@ struct QuietBotsScreen: View {
                     .listRowBackground(Tokens.surface)
                     .duneFocusQuiet()
                 }
-            } footer: {
-                Text("Off means this bot never buzzes. Its replies still count on its row and in the badge.")
             }
         }
         .listStyle(.insetGrouped)

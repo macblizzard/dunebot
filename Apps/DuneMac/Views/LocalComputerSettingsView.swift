@@ -103,10 +103,6 @@ struct LocalComputerSettingsView: View {
                 }
             } header: {
                 Text("Computers")
-            } footer: {
-                Text("Local execution runs commands under your macOS account from this app. No SSH or Remote Login is needed, and the app must be running. Commands run only while this switch is on.")
-                    .font(TypeScale.font(TypeScale.caption))
-                    .foregroundStyle(Tokens.textMuted)
             }
 
             Section {
@@ -153,10 +149,6 @@ struct LocalComputerSettingsView: View {
                 }
             } header: {
                 Text("Permissions")
-            } footer: {
-                Text("Dunebot is ad-hoc signed, so macOS may ask again after an app update. Accessibility has a system prompt; the other three are switches in System Settings › Privacy & Security.")
-                    .font(TypeScale.font(TypeScale.caption))
-                    .foregroundStyle(Tokens.textMuted)
             }
 
             Section {
@@ -226,10 +218,6 @@ struct LocalComputerSettingsView: View {
                 }
             } header: {
                 Text("Agents")
-            } footer: {
-                Text("Every agent on the host gets a mac-local-computer skill, so it knows how to reach this Mac without being told. The host writes it on each start; this button only re-runs that.")
-                    .font(TypeScale.font(TypeScale.caption))
-                    .foregroundStyle(Tokens.textMuted)
             }
 
             Section {
@@ -257,10 +245,6 @@ struct LocalComputerSettingsView: View {
                 }
             } header: {
                 Text("Startup")
-            } footer: {
-                Text("A login item starts the app after a restart so computer use comes back without you opening it. It cannot wake a sleeping Mac: launchd runs nothing while macOS is asleep, and the wake has to come from a Wake-on-LAN packet or a Bonjour sleep proxy on your network — neither of which an app can arrange for itself.")
-                    .font(TypeScale.font(TypeScale.caption))
-                    .foregroundStyle(Tokens.textMuted)
             }
 
             Section("Activity") {

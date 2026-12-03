@@ -196,10 +196,12 @@ class SkillsAndMCPSwitchOff(unittest.TestCase):
         self.assertIn("crate::bot_mcp::session_entries(&bound.harness_home)",
                       read("duned/src/harness/prewarm.rs"))
 
-    def test_the_switch_applies_to_the_next_session_and_says_so(self) -> None:
-        # ACP hands a session its servers once; the footer must not imply otherwise.
+    def test_the_switch_footer_is_the_count_and_no_claim(self) -> None:
+        # ACP hands a session its servers once. The footer says how many are on and nothing about
+        # when a change lands, so it cannot imply the change reaches a turn already running.
         footer = block(TOOLS, "private var serversFooter: String {", "private func setHostServer")
-        self.assertIn("next session", footer)
+        self.assertIn('"\(on) of \(hostServers.count) on."', footer)
+        self.assertNotIn("next session", footer)
 
 
 class AddASkill(unittest.TestCase):

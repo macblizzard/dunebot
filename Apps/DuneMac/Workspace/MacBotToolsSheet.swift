@@ -32,15 +32,6 @@ struct MacBotToolsSheet: View {
 
         var title: String { self == .skills ? "Skills" : "MCP" }
         var symbol: String { self == .skills ? "book.closed" : "puzzlepiece.extension" }
-
-        var explanation: String {
-            switch self {
-            case .skills:
-                return "Skills are what this bot can do: each one is a folder its harness loads, with a SKILL.md saying when to use it. Turning one off removes it from this bot's own index, so it cannot be reached by name either. Other bots keep theirs."
-            case .mcp:
-                return "MCP servers give this bot tools from outside Dunebot. Turning one off stops it being started for this bot; the tools it provided disappear on the next turn."
-            }
-        }
     }
 
     let bot: Bot
@@ -353,10 +344,12 @@ struct MacBotToolsSheet: View {
                     .textCase(.uppercase)
                     .tracking(0.6)
                     .foregroundStyle(Tokens.textSecondary)
-                Text(footer)
-                    .font(TypeScale.font(TypeScale.sm))
-                    .foregroundStyle(Tokens.textMuted)
-                    .fixedSize(horizontal: false, vertical: true)
+                if !footer.isEmpty {
+                    Text(footer)
+                        .font(TypeScale.font(TypeScale.sm))
+                        .foregroundStyle(Tokens.textMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -539,15 +532,11 @@ struct MacBotToolsSheet: View {
         return "\(bot.displayName) has no MCP servers recorded on this host yet."
     }
 
-    /// The footer says the thing ACP makes true: a server is given to a session once.
+    /// The count, and no claim about when a change lands: a session is given its servers once.
     private var serversFooter: String {
-        guard !hostServers.isEmpty else {
-            return "This host keeps a bot's MCP servers beside its binding, and hands them to the "
-                 + "agent when it opens a session."
-        }
+        guard !hostServers.isEmpty else { return "" }
         let on = hostServers.filter(\.enabled).count
-        return "\(on) of \(hostServers.count) on. A change is picked up when the bot's next session "
-             + "opens — an agent is given its servers once, at the start of a session."
+        return "\(on) of \(hostServers.count) on."
     }
 
     private func setHostServer(_ server: HostMCPServer, enabled: Bool) async {
@@ -631,14 +620,6 @@ struct MacBotToolsSheet: View {
 
     private var list: some View {
         VStack(spacing: 0) {
-            Text(kind.explanation)
-                .font(TypeScale.font(TypeScale.sm))
-                .foregroundStyle(Tokens.textSecondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-
             if let failure {
                 Label(failure, systemImage: "exclamationmark.triangle")
                     .font(TypeScale.font(TypeScale.sm))

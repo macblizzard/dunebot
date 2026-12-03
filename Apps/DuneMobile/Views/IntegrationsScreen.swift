@@ -37,12 +37,6 @@ struct IntegrationsScreen: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                Text("Let your bots read and act in your own accounts. The connection is made on Composio's "
-                     + "page — this app and your bots never see a password or a token.")
-                    .font(.callout)
-                    .foregroundStyle(Tokens.textMuted)
-                    .fixedSize(horizontal: false, vertical: true)
-
                 // The two keys the app itself can set, above the services they enable.
                 keysSection
 
@@ -136,17 +130,12 @@ struct IntegrationsScreen: View {
         let name: String
         let title: String
         let icon: String
-        let blurb: String
         var id: String { name }
     }
 
     private static let keyEntries = [
-        KeyEntry(name: "composio", title: "Composio key", icon: "puzzlepiece.extension",
-                 blurb: "One project key for this host — it powers the services below (Gmail, "
-                      + "Calendar, Drive, Cloudflare, Vercel)."),
-        KeyEntry(name: "tailscale", title: "Tailscale API key", icon: "network",
-                 blurb: "Lets this host read and manage your tailnet's devices for the network "
-                      + "features that come later. Stored now; nothing uses it yet."),
+        KeyEntry(name: "composio", title: "Composio key", icon: "puzzlepiece.extension"),
+        KeyEntry(name: "tailscale", title: "Tailscale API key", icon: "network"),
     ]
 
     private func keyCard(_ entry: KeyEntry) -> some View {
@@ -166,11 +155,6 @@ struct IntegrationsScreen: View {
                         .foregroundStyle(Tokens.textMuted)
                 }
             }
-
-            Text(entry.blurb)
-                .font(TypeScale.font(TypeScale.label))
-                .foregroundStyle(Tokens.textMuted)
-                .fixedSize(horizontal: false, vertical: true)
 
             if let state, state.configured {
                 Text(state.sourceSentence)
@@ -262,12 +246,6 @@ struct IntegrationsScreen: View {
     private func keySheet(_ service: IntegrationService) -> some View {
         NavigationStack {
             Form {
-                Section {
-                    Text("The key goes to Composio through your host. It is not kept by the app and never appears "
-                         + "in a chat or a log.")
-                        .font(.caption)
-                        .foregroundStyle(Tokens.textMuted)
-                }
                 Section {
                     ForEach(keyFields) { field in
                         if field.secret {

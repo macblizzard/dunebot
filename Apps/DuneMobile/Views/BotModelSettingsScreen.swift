@@ -263,10 +263,6 @@ struct BotModelSettingsScreen: View {
                 }
             } header: {
                 Text("Identity")
-            } footer: {
-                Text("The prompt this bot is built on and the notes it carries into every turn. "
-                     + "Both are stored on the host; a conversation already open keeps the soul it "
-                     + "started with until it is reset.")
             }
         }
     }
@@ -306,9 +302,6 @@ struct BotModelSettingsScreen: View {
                 }
             } header: {
                 Text("Harness")
-            } footer: {
-                Text("The agent that answers as this bot. Changing it keeps the conversation; the "
-                     + "Model row then lists this harness's own models.")
             }
         }
     }
@@ -355,11 +348,6 @@ struct BotModelSettingsScreen: View {
                 .listRowInsets(EdgeInsets(top: 12, leading: 12, bottom: 12, trailing: 12))
         } header: {
             Text("Avatar")
-        } footer: {
-            Text("A generated avatar replaces this bot's picture. It is drawn on every device from "
-                 + "the definition, so it costs no storage and stays sharp at any size. A Classic face "
-                 + "is one of the bodies this app already ships, in a palette colour. Saving either "
-                 + "changes nothing about how the bot thinks.")
         }
     }
 
@@ -390,8 +378,6 @@ struct BotModelSettingsScreen: View {
                 }
             } header: {
                 Text("Description")
-            } footer: {
-                Text("Shown under this bot's name in the list. Stored on the host, so it follows the bot to every device.")
             }
         }
     }

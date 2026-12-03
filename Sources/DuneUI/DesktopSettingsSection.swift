@@ -51,9 +51,6 @@ public struct DesktopSettingsSection: View {
                 }
         } header: {
             Text("Desktop")
-        } footer: {
-            Text("The command is run on the host, in a shell — not in this app. This app only reports what the host says about itself.")
-                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -102,7 +99,7 @@ public struct DesktopSettingsSection: View {
             if !report.botComputer.installed, !report.commands.upgrade.isEmpty {
                 // Without the image there is nothing for the sidecar to sit beside, so the upgrade
                 // line is the only command that would change anything.
-                Text("On the host, to bring the image up to one with a screen:")
+                Text("To add a screen, run this on the host:")
                     .font(TypeScale.font(TypeScale.caption))
                     .foregroundStyle(Tokens.textMuted)
                     .fixedSize(horizontal: false, vertical: true)
@@ -124,10 +121,12 @@ public struct DesktopSettingsSection: View {
                     .font(TypeScale.font(TypeScale.md, weight: .medium))
                     .foregroundStyle(computer.installed ? Tokens.success : Tokens.warning)
             }
-            Text(botComputerDetail(computer))
-                .font(TypeScale.font(TypeScale.caption))
-                .foregroundStyle(Tokens.textMuted)
-                .fixedSize(horizontal: false, vertical: true)
+            if let detail = botComputerDetail(computer) {
+                Text(detail)
+                    .font(TypeScale.font(TypeScale.caption))
+                    .foregroundStyle(Tokens.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(.vertical, 2)
     }
@@ -143,12 +142,6 @@ public struct DesktopSettingsSection: View {
                     .font(TypeScale.font(TypeScale.md, weight: .medium))
                     .foregroundStyle(desktop.enabled ? Tokens.success : Tokens.textMuted)
             }
-            // What it buys, in the one sentence that separates the two ways a bot can press
-            // something: a name it can ask for, or a place on a picture.
-            Text("A bot can drive native apps by element instead of by pixel.")
-                .font(TypeScale.font(TypeScale.caption))
-                .foregroundStyle(Tokens.textMuted)
-                .fixedSize(horizontal: false, vertical: true)
             if desktop.enabled, let address = desktop.address {
                 Text(address)
                     .font(TypeScale.mono(TypeScale.caption))
@@ -259,14 +252,12 @@ public struct DesktopSettingsSection: View {
 
     // MARK: Words
 
-    private func botComputerDetail(_ computer: DesktopReport.BotComputer) -> String {
-        if !computer.installed {
-            return "This host's image has no screen. Xvfb, x11vnc and Chromium are installed by the image, not by a bot."
-        }
+    /// Only a half-built image has anything left to say: the installed case is the row's own
+    /// "Installed" word, and repeating the package list under it is noise.
+    private func botComputerDetail(_ computer: DesktopReport.BotComputer) -> String? {
+        guard computer.installed else { return nil }
         let missing = computer.missingComponents
-        guard !missing.isEmpty else {
-            return "Xvfb, x11vnc and Chromium are in this image."
-        }
+        guard !missing.isEmpty else { return nil }
         return "Missing from this image: \(Self.list(missing))."
     }
 

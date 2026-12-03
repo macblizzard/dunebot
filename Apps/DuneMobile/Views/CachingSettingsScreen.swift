@@ -106,9 +106,6 @@ struct CachingSettingsScreen: View {
             .duneFocusQuiet()
         } header: {
             header(CacheCopy.limitTitle)
-        } footer: {
-            Text(CacheCopy.limitFooter)
-                .font(TypeScale.font(TypeScale.label))
         }
     }
 
@@ -124,9 +121,6 @@ struct CachingSettingsScreen: View {
             }
         } header: {
             header(CacheCopy.usageHeader)
-        } footer: {
-            Text(CacheCopy.usageFooter)
-                .font(TypeScale.font(TypeScale.label))
         }
     }
 

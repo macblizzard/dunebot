@@ -370,7 +370,8 @@ class TheShellsDrawTheVerbs(unittest.TestCase):
         for forbidden in ("TextEditor", "onSend", "TextField", "post("):
             self.assertNotIn(forbidden, record,
                              "the archived conversation's view must stay read-only")
-        self.assertIn("not readable from here", record)
+        # The record says what it is in one line — a summary, not the conversation.
+        self.assertIn("not a reopened chat", record)
 
 
 class TheDocsMatchTheTable(unittest.TestCase):

@@ -337,13 +337,12 @@ class ThePreviewDrawsTheDraftBody(unittest.TestCase):
         self.assertNotIn("stored", preview)
         self.assertNotIn("document:", preview)
 
-    def test_the_preview_is_drawn_at_the_size_the_material_row_asked_about(self) -> None:
+    def test_both_faces_are_drawn_at_one_size(self) -> None:
         editor = code(EDITOR)
         preview = editor.split("private var facePreview")[1].split("private var previewTitle")[0]
-        self.assertIn("size: 200,", preview)
-        self.assertIn("static let previewSide: Double = 200", editor)
-        # The material row's answer about glass is about this size, not a guess at one.
-        self.assertIn("side: Self.previewSide", editor)
+        # The classic face and the drawn one are the same size: a preview that changed size with the
+        # family would read as a different bot, not a different drawing.
+        self.assertEqual(preview.count("size: 200,"), 2)
 
     def test_the_header_is_handed_the_same_draft(self) -> None:
         for sheet in (code(MAC_SHEET), code(PHONE_SCREEN)):

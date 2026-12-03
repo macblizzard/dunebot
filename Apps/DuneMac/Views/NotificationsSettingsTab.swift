@@ -21,11 +21,6 @@ struct NotificationsSettingsTab: View {
                 Toggle("Notify me about replies", isOn: enabledBinding)
                     .tint(Tokens.success)
                     .duneFocusQuiet()
-                Text("A banner and a Dock badge whenever a bot replies in a chat you are not reading. A chat that is on screen never notifies — its own transcript has already said it.")
-                    .font(TypeScale.font(TypeScale.caption))
-                    .foregroundStyle(Tokens.textMuted)
-                    .fixedSize(horizontal: false, vertical: true)
-
                 permissionRow
             } header: {
                 Text("Replies")
@@ -37,8 +32,7 @@ struct NotificationsSettingsTab: View {
             } header: {
                 Text("While the app is closed")
             } footer: {
-                Text("Sideloaded builds have no Apple push credential of their own, so banners are "
-                     + "delivered through Bark. Nothing is sent unless a URL is registered here.")
+                Text("Nothing is sent unless a URL is registered here.")
                     .font(TypeScale.font(TypeScale.caption))
             }
 
@@ -52,11 +46,6 @@ struct NotificationsSettingsTab: View {
                     }
                 } header: {
                     Text("Quiet these bots")
-                } footer: {
-                    Text("A quieted bot still counts on its row and in the badge; it just never raises a banner.")
-                        .font(TypeScale.font(TypeScale.caption))
-                        .foregroundStyle(Tokens.textMuted)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }

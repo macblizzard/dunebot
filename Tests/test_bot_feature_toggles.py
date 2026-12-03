@@ -101,13 +101,20 @@ class TheSheetIsHonest(unittest.TestCase):
         self.assertIn("failure = error.localizedDescription", sheet)
 
     def test_it_says_what_off_means(self) -> None:
+        # One word on the row, and the true one: off is off, not hidden-but-callable. The essay that
+        # used to explain it is gone with the rest of the ambient text.
         sheet = read(SHEET)
-        self.assertIn("cannot be reached by name either", sheet)
-        self.assertIn("disappear on the next turn", sheet)
+        self.assertIn('Text("off")', sheet)
+        self.assertNotIn("hidden and still callable", sheet)
+        self.assertNotIn("cannot be reached by name either", sheet)
 
     def test_the_scope_is_named(self) -> None:
+        # The sheet is one bot's: its two headings say which bot-level list is on screen, and the
+        # sentence about the other bots keeping theirs is not coming back.
         sheet = read(SHEET)
-        self.assertIn("Other bots keep theirs", sheet)
+        self.assertIn('Text("Skills")', sheet)
+        self.assertIn('Text("MCP servers")', sheet)
+        self.assertNotIn("Other bots keep theirs", sheet)
 
     def test_counts_are_shown_not_guessed(self) -> None:
         sheet = read(SHEET)

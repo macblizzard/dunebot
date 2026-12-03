@@ -62,9 +62,6 @@ public struct BotPairSheet: View {
                         Text("Nothing between these two yet")
                             .font(TypeScale.font(TypeScale.md, weight: .medium))
                             .foregroundStyle(Tokens.textPrimary)
-                        Text("Messages one bot sends the other are recorded here from now on.")
-                            .font(TypeScale.font(TypeScale.caption))
-                            .foregroundStyle(Tokens.textMuted)
                             .multilineTextAlignment(.center)
                             .padding(.horizontal, 28)
                     }

@@ -255,9 +255,7 @@ public struct ArchivedConversationRecord: View {
                 if let archived = row.archivedAt { detail("Archived", Self.stamp(archived)) }
             }
 
-            Text("This conversation's words stay on the host. Its transcript is not readable from here — "
-                 + "the host only pages the conversation it is currently having — so this is the record "
-                 + "the archive keeps, not a reopened chat.")
+            Text("This is the archive's record, not a reopened chat.")
                 .font(TypeScale.font(TypeScale.sm))
                 .foregroundStyle(Tokens.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)

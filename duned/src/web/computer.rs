@@ -405,8 +405,7 @@ fn body(
                     // Nothing to press: a Start button on a host with no X is a button that can
                     // only fail, and the sentence above already says what to install.
                     p class="meta" {
-                        "The apps' Computer pane shows the same sentence; this page cannot offer a \
-                         screen this host does not have."
+                        "This page cannot offer a screen this host does not have."
                     }
                 } @else {
                     div class="row" {

@@ -838,15 +838,6 @@ final class WorkspaceStore: ObservableObject {
             + trailingExtra
     }
 
-    /// One sentence about where the pairing lives, for Settings.
-    var pairingStorageDescription: String? {
-        guard pairing != nil else { return nil }
-        guard let storage = pairingStorage else {
-            return "This session only — nothing could be stored, so a relaunch will ask you to sign in again."
-        }
-        return "Stored in \(storage.description)."
-    }
-
     /// Unpair a device, or sign out of an account. One verb, because both mean "forget the host's
     /// credential"; the account case also tells the host first (`POST /v1/account/logout`), which is
     /// what removes its row from the device list.

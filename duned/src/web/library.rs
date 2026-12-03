@@ -382,9 +382,7 @@ fn markup(
             section class="card" {
                 h2 { "This bot's files" }
                 p class="meta" {
-                    "The bot's harness home: what it writes, and what it is configured with. \
-                     Read-only here — this page lists, opens and shows. It cannot upload, rename or \
-                     delete anything; those are the apps' Library."
+                    "Read-only here: this page lists, opens and shows."
                 }
                 nav class="crumbs" aria-label="Path" {
                     a href={ "/app/bots/" (bot) "/library" } { "home" }

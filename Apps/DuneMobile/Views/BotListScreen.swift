@@ -236,7 +236,7 @@ struct BotListScreen: View {
             Button("Cancel", role: .cancel) { newCategoryName = "" }
             .duneFocusQuiet()
         } message: {
-            Text("Groups live on the host, so the Mac shows the same ones. A bot with no group sits in Uncategorized.")
+            Text("A bot with no group sits in Uncategorized.")
         }
         // First fill: one `session.list` per bot, bounded and cached, so the rows get their third
         // line without a pull.

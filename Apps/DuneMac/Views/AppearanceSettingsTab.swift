@@ -26,11 +26,6 @@ struct AppearanceSettingsTab: View {
                 .font(TypeScale.font(Tokens.textLG, weight: .semibold))
                 .foregroundStyle(Tokens.textPrimary)
 
-            Text("Colours for the whole app. The same list is in the ⌘K palette.")
-                .font(TypeScale.font(TypeScale.caption))
-                .foregroundStyle(Tokens.textMuted)
-                .fixedSize(horizontal: false, vertical: true)
-
             ThemePicker()
 
             Divider().padding(.vertical, 2)
@@ -45,23 +40,18 @@ struct AppearanceSettingsTab: View {
                 .accessibilityIdentifier("appearanceAnimateFaces")
                 .duneFocusQuiet()
 
-            Text(reduceMotion
-                 ? "Breathe, blink, squint and turn. macOS's Reduce Motion is **on** — this app's own switch overrides it while it is on."
-                 : "Breathe, blink, squint and turn. Faces smaller than 18 pt stay still either way.")
-                .font(TypeScale.font(TypeScale.caption))
-                .foregroundStyle(Tokens.textMuted)
-                .fixedSize(horizontal: false, vertical: true)
+            if reduceMotion {
+                Text("Reduce Motion is on; this switch overrides it.")
+                    .font(TypeScale.font(TypeScale.caption))
+                    .foregroundStyle(Tokens.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             Divider().padding(.vertical, 2)
 
             Text("Window")
                 .font(TypeScale.font(Tokens.textLG, weight: .semibold))
                 .foregroundStyle(Tokens.textPrimary)
-
-            Text("How opaque the window is. Lower values let the desktop show through.")
-                .font(TypeScale.font(TypeScale.caption))
-                .foregroundStyle(Tokens.textMuted)
-                .fixedSize(horizontal: false, vertical: true)
 
             HStack(spacing: 10) {
                 Image(systemName: "circle.lefthalf.filled")
@@ -92,11 +82,6 @@ struct AppearanceSettingsTab: View {
             Text("Bot list")
                 .font(TypeScale.font(Tokens.textLG, weight: .semibold))
                 .foregroundStyle(Tokens.textPrimary)
-
-            Text("How big a row in the bot list is: the face, the name and the line under it move together. The middle is the size the list shipped with.")
-                .font(TypeScale.font(TypeScale.caption))
-                .foregroundStyle(Tokens.textMuted)
-                .fixedSize(horizontal: false, vertical: true)
 
             HStack(spacing: 10) {
                 Image(systemName: "textformat.size")

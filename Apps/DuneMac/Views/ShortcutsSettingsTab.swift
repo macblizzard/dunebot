@@ -175,10 +175,9 @@ struct ShortcutsSettingsTab: View {
                 .disabled(!center.hasCustomisations)
                 .duneFocusQuiet()
             }
-            // The reserved list is read from the registry rather than written out again: the row
-            // that refuses ⌘Q and this sentence cannot disagree about what "reserved" means.
-            Text("Two actions cannot share a combination — the row that tries says which one already has it. "
-                 + "macOS keeps \(ShortcutRegistry.reserved.map(\.label).joined(separator: ", ")) and will not give them up.")
+            // The rule, not the reserved list: the row that refuses ⌘Q says which one already has
+            // it, and the registry is the only place the list is written down.
+            Text("Two actions cannot share a combination.")
                 .font(TypeScale.font(TypeScale.caption))
                 .foregroundStyle(Tokens.textDim)
                 .fixedSize(horizontal: false, vertical: true)

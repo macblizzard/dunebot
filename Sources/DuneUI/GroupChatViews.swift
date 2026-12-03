@@ -181,12 +181,6 @@ public struct GroupChatsSheet: View {
                         Text("No group chats yet")
                             .font(TypeScale.font(TypeScale.lg, weight: .medium))
                             .foregroundStyle(Tokens.textPrimary)
-                        Text("Put two or more bots in one room and they can read and answer each other.")
-                            .font(TypeScale.font(TypeScale.sm))
-                            .foregroundStyle(Tokens.textMuted)
-                            .multilineTextAlignment(.center)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .padding(.horizontal, 30)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {

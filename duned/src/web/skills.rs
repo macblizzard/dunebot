@@ -150,10 +150,7 @@ fn body(
             section class="card" {
                 h2 { "What this bot can load" }
                 p class="meta" {
-                    "A skill is a folder holding a " code { "SKILL.md" } ", in the directory this bot's harness reads. The rows below are on disk: a skill listed here is one the next turn loads."
-                }
-                p class="meta" {
-                    "A skill bundled with this host is written from the binary at every boot, so it is read-only on this page — editing or deleting one would be undone by the next restart. A skill you added is yours to switch off or remove."
+                    "A skill bundled with this host is read-only here. A skill you added can be switched off or removed."
                 }
             }
             section class="card" {
@@ -218,7 +215,7 @@ fn body(
                     p class="meta" { "Every bundled skill is installed for this bot." }
                 } @else {
                     p class="meta" {
-                        "These ship inside duned. Installing one writes it into this bot's own folder now, rather than at the next restart."
+                        "Installing one writes it into this bot's own folder now."
                     }
                     ul class="panel-list" {
                         @for (name, description) in &missing {

@@ -118,11 +118,6 @@ struct AboutSettingsTab: View {
                     .duneFocusQuiet()
 
                 Spacer()
-
-                Text("Checked in the app; the disk image comes from the published feed.")
-                    .font(TypeScale.font(TypeScale.micro))
-                    .foregroundStyle(Tokens.textDim)
-                    .lineLimit(1)
             }
             .padding(.horizontal, 20)
             .padding(.bottom, 16)

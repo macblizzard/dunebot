@@ -289,10 +289,6 @@ struct MacBotSettingsSheet: View {
             DuneButton("Memory…", kind: .secondary, size: .small) {
                 showingMemory = true
             }
-            Text("Who this bot is: the persona and the SOUL.md it reads on every turn. Saved to the host; a conversation already open keeps what it started with until it is reset.")
-                .font(TypeScale.font(TypeScale.caption))
-                .foregroundStyle(Tokens.textDim)
-                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -333,11 +329,6 @@ struct MacBotSettingsSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            Text("The agent that answers as this bot. Changing it keeps the conversation; the model "
-                 + "menu then lists this harness's own models.")
-                .font(TypeScale.font(TypeScale.caption))
-                .foregroundStyle(Tokens.textDim)
-                .fixedSize(horizontal: false, vertical: true)
         }
         .task { await readHarnesses() }
     }
@@ -392,11 +383,6 @@ struct MacBotSettingsSheet: View {
                 petEnabled = PetSettings.isEnabled(bot.id)
             }
 
-            Text("A small \(bot.displayName) that floats above your windows and answers a click. "
-                 + "Which pets are out is this Mac's own choice — nothing about it is stored on the host.")
-                .font(TypeScale.font(TypeScale.caption))
-                .foregroundStyle(Tokens.textDim)
-                .fixedSize(horizontal: false, vertical: true)
         }
         // Closed from the pet's own menu while this sheet is open: the toggle follows.
         .onReceive(NotificationCenter.default.publisher(for: PetSettings.changedNotification)) { note in
@@ -457,10 +443,6 @@ struct MacBotSettingsSheet: View {
                 }
             }
 
-            Text("Shown under this bot's name in the list. Stored on the host, so it follows the bot to every device.")
-                .font(TypeScale.font(TypeScale.caption))
-                .foregroundStyle(Tokens.textDim)
-                .fixedSize(horizontal: false, vertical: true)
         }
     }
 

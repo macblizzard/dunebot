@@ -45,9 +45,13 @@ class TheSoulPaneFillsItsSheet(unittest.TestCase):
         self.assertIn(".frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)",
                       self.pane, "the section stack no longer fills the pane")
 
-    def test_the_footer_still_says_which_turn_reads_it(self) -> None:
-        # The pane's promise, unchanged by the layout: a running turn keeps what it started with.
-        self.assertIn("A turn already running keeps the text it started with", self.pane)
+    def test_the_footer_says_what_was_saved(self) -> None:
+        # The footer is an outcome now — which document the bot reads on its next turn — and it is
+        # drawn only after a save. The sentence about a turn already running is gone with the rest
+        # of the ambient copy.
+        self.assertIn("Saved — this is the text", self.pane)
+        self.assertIn("if saved {", self.pane)
+        self.assertNotIn("A turn already running keeps the text it started with", self.pane)
 
 
 if __name__ == "__main__":

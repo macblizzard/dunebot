@@ -24,7 +24,7 @@ struct HostPickerScreen: View {
                     Text("Choose a host")
                         .font(TypeScale.font(TypeScale.xl, weight: .semibold))
                         .foregroundStyle(Tokens.textPrimary)
-                    Text("You have \(rows.count) saved. Pick the one to open; the others keep their credentials and their place.")
+                    Text("You have \(rows.count) saved.")
                         .font(TypeScale.font(TypeScale.label))
                         .foregroundStyle(Tokens.textMuted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -68,10 +68,6 @@ struct HostPickerScreen: View {
                 .buttonStyle(.plain)
                 .duneFocusQuiet()
 
-                Text("Each host keeps its own credential, its own conversations and the bot it had open. Signing in to one does not sign out of the others.")
-                    .font(TypeScale.font(TypeScale.label))
-                    .foregroundStyle(Tokens.textDim)
-                    .fixedSize(horizontal: false, vertical: true)
             }
             .padding(.horizontal, 18)
             .padding(.top, 24)

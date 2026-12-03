@@ -260,12 +260,7 @@ pub(super) async fn page(
                             &format!("/app/bots/{bot}/computer"),
                             "Open",
                         ))
-                        (settings_link(
-                            "Library",
-                            "This bot's files in its harness home, with their sizes and times.",
-                            &format!("/app/bots/{bot}/library"),
-                            "Open",
-                        ))
+                        (settings_link("Library", "", &format!("/app/bots/{bot}/library"), "Open"))
                         // ---- Model -----------------------------------------------------------
                         div class="settings-row" {
                             div class="settings-text" {
@@ -273,7 +268,7 @@ pub(super) async fn page(
                                 span class="settings-note" {
                                     "What answers this bot's turns: "
                                     strong { (row.model.as_deref().unwrap_or("the driver's default")) }
-                                    ". Changing it takes effect on the next turn; a running conversation keeps the one it opened with."
+                                    "."
                                 }
                             }
                             div class="settings-control" {
@@ -285,7 +280,7 @@ pub(super) async fn page(
                             div class="settings-text" {
                                 span class="settings-label" { "Notes" }
                                 span class="settings-note" {
-                                    "Your own plan for this bot. Never injected into a turn."
+                                    "Your own plan for this bot; never sent to it."
                                 }
                             }
                             div class="settings-control wide" {
@@ -300,9 +295,6 @@ pub(super) async fn page(
                         div class="settings-row" {
                             div class="settings-text" {
                                 span class="settings-label" { "Soul" }
-                                span class="settings-note" {
-                                    "Persona — who this bot is, the text it is told to be on every turn."
-                                }
                             }
                             div class="settings-control wide" {
                                 form class="panel-form" method="post" action={ "/app/bots/" (bot) "/panel/persona" } {
@@ -316,7 +308,6 @@ pub(super) async fn page(
                             div class="settings-row" {
                                 div class="settings-text" {
                                     span class="settings-label" { "Soul — " (name) }
-                                    span class="settings-note" { "An instruction document replayed into every turn." }
                                 }
                                 div class="settings-control wide" {
                                     form class="panel-form" method="post"
@@ -331,7 +322,7 @@ pub(super) async fn page(
                         // ---- Memory -----------------------------------------------------------
                         @if memory_missing {
                             (read_only("Memory",
-                                "What the bot remembers in MEMORY.md and USER.md.",
+                                "",
                                 "This bot has no memory documents on this host yet."))
                         } @else {
                             @for (file, label, text) in &memory_rows {
@@ -359,7 +350,7 @@ pub(super) async fn page(
                                     @if skill_rows.is_empty() {
                                         "This bot has no skills of its own."
                                     } @else {
-                                        "The skills this bot's harness loads. Off is reversible: the file is renamed, not deleted."
+                                        "Off is reversible: the file is renamed, not deleted."
                                     }
                                 }
                             }
@@ -397,7 +388,7 @@ pub(super) async fn page(
                                     @if server_rows.is_empty() {
                                         "No MCP servers are configured for this bot."
                                     } @else {
-                                        "The servers this bot's next session is given. Removing one deletes its entry from the host's file."
+                                        ""
                                     }
                                 }
                             }
@@ -439,7 +430,7 @@ pub(super) async fn page(
                             div class="settings-text" {
                                 span class="settings-label" { "Routines" }
                                 span class="settings-note" {
-                                    "Scheduled prompts for this bot. The host serves the list; editing a schedule is the apps' sheet."
+                                    "Editing a schedule is in the apps."
                                 }
                             }
                             div class="settings-control wide" {
@@ -471,9 +462,6 @@ pub(super) async fn page(
                         div class="settings-row" {
                             div class="settings-text" {
                                 span class="settings-label" { "Category" }
-                                span class="settings-note" {
-                                    "Which heading this bot is filed under in the sidebar. The roster reads the host's file on every page load."
-                                }
                             }
                             div class="settings-control" {
                                 form class="panel-form" method="post" action={ "/app/bots/" (bot) "/panel/category" } {
@@ -501,7 +489,7 @@ pub(super) async fn page(
                             div class="settings-text" {
                                 span class="settings-label" { "Delete" }
                                 span class="settings-note" {
-                                    "Removes the binding, the harness home and the conversation from this host. It is a question first, and a press second."
+                                    "Removes the binding, the harness home and the conversation from this host."
                                 }
                             }
                             div class="settings-control" {

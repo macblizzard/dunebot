@@ -167,12 +167,6 @@ fn body(
             }
             section class="card" {
                 h2 { "A routine only fires while this host is up" }
-                p class="meta" {
-                    "The scheduler is a task inside duned. While the host is off, stopped or crashed, nothing fires; a window that passed while it was down runs once, late, when it comes back — never once per missed hour."
-                }
-                p class="meta" {
-                    "A routine runs one turn at that bot's harness with the prompt below, in the bot's own conversation. It is not a reminder: the bot answers, and the answer lands in its transcript like any other."
-                }
             }
             @if bots.is_empty() {
                 section class="card" {

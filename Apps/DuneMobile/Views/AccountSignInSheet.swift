@@ -213,7 +213,7 @@ struct AccountSignInSheet: View {
     }
 
     private var footnote: some View {
-        Text("Your password is sent to the host once and never stored on this phone. The host answers with a session, kept in the Keychain, which appears in its device list and can be revoked there.")
+        Text("Sent once, and never stored on this phone.")
             .font(TypeScale.font(TypeScale.label))
             .foregroundStyle(Tokens.textDim)
             .fixedSize(horizontal: false, vertical: true)

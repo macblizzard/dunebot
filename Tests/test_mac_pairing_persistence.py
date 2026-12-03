@@ -59,9 +59,13 @@ class PairingPersistenceGuards(unittest.TestCase):
             self.assertNotIn("store.unpair()", text.replace("await store.unpair()", ""),
                              f"{path.name} calls unpair outside the explicit verb")
 
-    def test_settings_say_where_the_pairing_is_kept(self) -> None:
+    def test_settings_say_how_this_mac_is_signed_in(self) -> None:
+        # The footer's one line is the *state* — an account, or a device credential saved before
+        # pairing was removed — not an essay about which file the credential landed in.
         settings = (MAC / "Views" / "MacSettingsView.swift").read_text(encoding="utf-8")
-        self.assertIn("pairingStorageDescription", settings)
+        self.assertIn("Signed in with an account.", settings)
+        self.assertIn("device credential saved before pairing was removed", settings)
+        self.assertNotIn("pairingStorageDescription", settings)
 
 
 if __name__ == "__main__":

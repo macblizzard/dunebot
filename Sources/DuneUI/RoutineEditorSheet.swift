@@ -51,9 +51,6 @@ public struct RoutineEditorSheet: View {
                         .accessibilityIdentifier("routine.summary")
                 } header: {
                     Text("When")
-                } footer: {
-                    Text("Times are this phone's clock; the host resolves them in the profile's timezone.")
-                        .font(TypeScale.font(TypeScale.sm))
                 }
 
                 Section("What should it do?") {
@@ -85,9 +82,6 @@ public struct RoutineEditorSheet: View {
                     .font(TypeScale.font(TypeScale.md))
                     .accessibilityIdentifier("routine.deliver")
                     .duneFocusQuiet()
-                } footer: {
-                    Text("Results are always kept in the routine's history too.")
-                        .font(TypeScale.font(TypeScale.sm))
                 }
 
                 Section("Advanced") {

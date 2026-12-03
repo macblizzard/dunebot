@@ -465,15 +465,15 @@ public struct SoulEditorSheet: View {
                     }
                     .padding(16)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    Text(saved
-                         ? "Saved — this is the text \(botName) reads on its next turn."
-                         : "A turn already running keeps the text it started with; the next turn reads this.")
-                        .font(TypeScale.font(TypeScale.micro))
-                        .foregroundStyle(Tokens.textDim)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(Tokens.surface)
+                    if saved {
+                        Text("Saved — this is the text \(botName) reads on its next turn.")
+                            .font(TypeScale.font(TypeScale.micro))
+                            .foregroundStyle(Tokens.textDim)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Tokens.surface)
+                    }
                 }
                 if let failure {
                     Text(failure)
@@ -508,8 +508,8 @@ public struct SoulEditorSheet: View {
         }
     }
 
-    /// One document: its name, what it is, its text — and, while it holds nothing, the sentence that
-    /// names the document instead of leaving a blank box that reads as "nothing to see".
+    /// One document: its name, its text — and, while it holds nothing, the sentence that names the
+    /// document instead of leaving a blank box that reads as "nothing to see".
     private func section(_ field: SoulField) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(field.title)
@@ -517,10 +517,12 @@ public struct SoulEditorSheet: View {
                 .foregroundStyle(Tokens.textPrimary)
                 .accessibilityIdentifier("soul.title.\(field.id)")
 
-            Text(field.caption)
-                .font(TypeScale.font(TypeScale.caption))
-                .foregroundStyle(Tokens.textMuted)
-                .fixedSize(horizontal: false, vertical: true)
+            if !field.caption.isEmpty {
+                Text(field.caption)
+                    .font(TypeScale.font(TypeScale.caption))
+                    .foregroundStyle(Tokens.textMuted)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             // **One box grows.** Two fixed-height editors left the sheet's own height as dead space
             // under them — a hole the owner could see and nothing could use. The soul document is
