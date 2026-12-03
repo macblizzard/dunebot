@@ -5,8 +5,10 @@
 //! is built from two authorities and says which is which — the **binary** answers
 //! `<driver> --version` (the args the table's `version_args` names for every entry), and the
 //! **image** supplies its own pin through a `DUNEBOT_HARNESS_<ID>_VERSION` variable the Dockerfile
-//! sets. Nothing here asks GitHub or npm, so an offline host still answers, and no token or
-//! credential is read, echoed or embedded in the JSON.
+//! sets. The **vendor** supplies a third fact, its newest published version, on a short cache: a
+//! security fix upstream has to be visible from the board without waiting for a new image, which was
+//! the whole reason the update path exists. The board still answers when the vendor cannot be
+//! reached; the upstream half is then `null` and the image's pin is the only comparison.
 //!
 //! `POST /v1/harness/{driver}/update` installs the newest release into the **volume**
 //! (`/data/harness`), never into the read-only image tree, and answers with a job rather than a
@@ -79,6 +81,20 @@ pub const PACKAGE_MANAGER: &str = "npm";
 /// How long `npm install` may take. A cold install of a deep tree on a small box is minutes, not
 /// seconds; a hung one must still end with an error rather than a job that never settles.
 pub const INSTALL_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+
+/// How long one vendor lookup may take. The board is answered from a cache, but the first read that
+/// has to fill it waits for this at most: a registry that is slow is not a reason to hold Settings
+/// closed, and the next read picks up whichever drivers this round did not reach.
+pub const UPSTREAM_TIMEOUT: Duration = Duration::from_secs(4);
+
+/// How long an upstream answer is trusted. A vendor release moves at release cadence, not per read;
+/// four lookups per board read would be wasteful and would make the network a dependency of a page
+/// that has to answer offline. Half an hour is short enough that a fix published this morning is
+/// offered the same morning, and long enough that a dozen refreshes cost one request per driver.
+pub const UPSTREAM_TTL: Duration = Duration::from_secs(30 * 60);
+
+/// The public npm registry. A test points [`Endpoints::registry`] at a loopback server instead.
+pub const NPM_REGISTRY: &str = "https://registry.npmjs.org";
 
 /// The largest artifact this route will download. `omp`'s self-contained binary is ~273 MB and
 /// opencode's tarball ~80 MB; a response far past that is not the asset the release named, and
@@ -187,6 +203,9 @@ pub enum Relation {
     InStep,
     /// The running binary is older than the image's pin.
     BehindImage,
+    /// The running binary is older than the newest version the vendor publishes. This is the case
+    /// the board existed to miss: the image's pin can be current while upstream has already moved.
+    BehindUpstream,
     /// The running binary is newer — an update already happened on the volume.
     AheadOfImage,
     /// Both named a version and they cannot be ordered (a pre-release suffix, a vendor prefix).
@@ -200,16 +219,21 @@ impl Relation {
         match self {
             Relation::InStep => "in-step",
             Relation::BehindImage => "behind-image",
+            Relation::BehindUpstream => "behind-upstream",
             Relation::AheadOfImage => "ahead-of-image",
             Relation::Differs => "differs",
             Relation::Unknown => "unknown",
         }
     }
 
-    /// Whether a newer version could be installed **against the image's pin**. An update that has
-    /// already happened on the volume is not "available" again just because it is newer.
+    /// Whether a newer version could be installed. This is about being **behind** either authority,
+    /// never about being ahead of one: an update that already happened on the volume, or a binary
+    /// newer than the vendor's newest, is not "available" again.
     pub fn update_available(self) -> bool {
-        matches!(self, Relation::BehindImage | Relation::Differs)
+        matches!(
+            self,
+            Relation::BehindImage | Relation::BehindUpstream | Relation::Differs
+        )
     }
 }
 
@@ -318,6 +342,65 @@ pub fn relation(installed: Option<&str>, built: Option<&str>) -> Relation {
     }
 }
 
+/// How the installed version stands against **both** authorities: the newest version the vendor
+/// publishes, and the pin the image was built with.
+///
+/// Upstream is the newer fact, so it wins when it says there is something to install. When it
+/// agrees with the binary the row is in step even if the image's pin is older — that is what an
+/// update on the volume means, and calling it ahead would draw a marker for nothing. An upstream
+/// answer of `None` (the vendor could not be asked, or the answer did not parse) falls back to
+/// [`relation`] against the image alone, which is the whole truth on a host with no network.
+pub fn board_relation(
+    installed: Option<&str>,
+    built: Option<&str>,
+    upstream: Option<&str>,
+) -> Relation {
+    let image = relation(installed, built);
+    let Some(upstream) = upstream else {
+        return image;
+    };
+    let vendor = relation(installed, Some(upstream));
+    if vendor == Relation::BehindImage {
+        return Relation::BehindUpstream;
+    }
+    if image.update_available() {
+        return image;
+    }
+    match vendor {
+        Relation::InStep | Relation::AheadOfImage => Relation::InStep,
+        _ => image,
+    }
+}
+
+/// Whether an update is worth offering, from both comparisons.
+///
+/// True when the binary is older than either authority. When neither authority named a version and
+/// the driver has an update path, the press is still worth offering: it installs the newest, which
+/// is the only way to learn the answer on a host built without pins. A failed upstream lookup never
+/// invents a version — it removes that half of the comparison and leaves the image's answer. A
+/// driver whose binary did not answer is not offered an update, because there is nothing installed
+/// to move forward.
+pub fn update_available(
+    installed: Option<&str>,
+    built: Option<&str>,
+    upstream: Option<&str>,
+    updatable: bool,
+) -> Option<bool> {
+    if installed.is_none() {
+        return Some(false);
+    }
+    let behind_upstream = upstream
+        .map(|upstream| relation(installed, Some(upstream)) == Relation::BehindImage)
+        .unwrap_or(false);
+    if relation(installed, built).update_available() || behind_upstream {
+        return Some(true);
+    }
+    if built.is_none() && upstream.is_none() {
+        return Some(updatable);
+    }
+    Some(false)
+}
+
 /// One row of `GET /v1/harness`. Deliberately has no field a key could travel in: an installed
 /// version is a number, and a path is a path.
 #[derive(Debug, Clone, Serialize)]
@@ -338,8 +421,15 @@ pub struct Row {
     pub version_source: &'static str,
     /// The pin the image was built with, from `DUNEBOT_HARNESS_<ID>_VERSION`.
     pub built_version: Option<String>,
+    /// The newest version the vendor publishes, when the host has learned it: the release the
+    /// installed binary would move to, or the npm package's `dist-tags.latest`. `null` is **not
+    /// known** — a failed or not-yet-made lookup — never "the same as installed". A row with a null
+    /// here still compares against the image's pin.
+    pub upstream_version: Option<String>,
     pub relation: &'static str,
-    /// `null` when the image supplied no pin — "unknown", not "up to date".
+    /// The host's answer to "is a newer version available". A driver whose binary did not answer is
+    /// `false`. When neither the image nor the vendor supplied a version, an updatable driver is
+    /// still offered one: the press installs the newest, which is the only way to learn the answer.
     pub update_available: Option<bool>,
     /// Whether this host can install a newer version of the driver at all: an npm install, or a
     /// vendor release binary for this architecture.
@@ -354,22 +444,51 @@ pub struct Row {
     pub package: Option<Vec<&'static str>>,
 }
 
-/// Build the board. `path_env` is the caller's `PATH`, so a test can point at a scratch directory.
+/// Build the board from the process environment and the shared upstream cache.
+///
+/// `path_env` is the caller's `PATH`, so a test can point at a scratch directory. Upstream answers
+/// are read from [`upstream_cache`] and never fetched here: this function is synchronous because the
+/// page renders it inside a handler that may not have awaited a refresh, and a board must not block
+/// on a vendor's server. [`refresh_upstream`] is the one place that fills the cache.
 pub fn rows(path_env: Option<&OsStr>) -> Vec<Row> {
+    rows_with(path_env, built_version, upstream_cache())
+}
+
+/// [`rows`] with the image pin and the upstream cache supplied.
+///
+/// The seam exists so a test can prove the comparisons without setting four environment variables
+/// (which are process-wide and racy between tests) or reaching GitHub. Production passes
+/// [`built_version`] and [`upstream_cache`]; no other caller has a reason to pass anything else.
+pub fn rows_with(
+    path_env: Option<&OsStr>,
+    built_of: impl Fn(&Driver) -> Option<String>,
+    upstream: &UpstreamCache,
+) -> Vec<Row> {
     drivers::DRIVERS
         .iter()
         .map(|driver| {
             let installed_path = drivers::locate(driver, path_env);
             let version = drivers::installed_version(driver, path_env);
-            let built = built_version(driver);
-            let relation = relation(version.as_deref(), built.as_deref());
-            let packages = npm_packages(driver);
+            let built = built_of(driver);
+            let upstream_version = upstream.known(driver.id);
             let updatable = can_update(driver, std::env::consts::ARCH);
+            let relation = board_relation(
+                version.as_deref(),
+                built.as_deref(),
+                upstream_version.as_deref(),
+            );
+            let update_available = update_available(
+                version.as_deref(),
+                built.as_deref(),
+                upstream_version.as_deref(),
+                updatable,
+            );
+            let packages = npm_packages(driver);
             let version_number = version.as_deref().and_then(version_number);
             // The note is drawn only where a marker would be and no button can be: the driver is
-            // behind the image, and this host has no way to install it (a vendor with no binary for
-            // this architecture). A driver with a source gets a button instead, and a row that is in
-            // step gets neither.
+            // behind either authority, and this host has no way to install it (a vendor with no
+            // binary for this architecture). A driver with a source gets a button instead, and a
+            // row that is in step gets neither.
             let note = if !updatable && relation.update_available() {
                 Some(not_updatable(driver))
             } else {
@@ -382,8 +501,9 @@ pub fn rows(path_env: Option<&OsStr>) -> Vec<Row> {
                 version,
                 version_number,
                 version_source: "--version",
-                update_available: built.as_deref().map(|_| relation.update_available()),
+                update_available,
                 built_version: built,
+                upstream_version,
                 relation: relation.label(),
                 updatable,
                 note,
@@ -400,6 +520,9 @@ pub async fn list_route(
     headers: HeaderMap,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     require_device(&st, &headers)?;
+    // The board's upstream half is refreshed here, not inside `rows`: this is the only place with a
+    // runtime to await on, and the cache keeps the wait to the first read in a TTL.
+    refresh_upstream().await;
     let path_env = std::env::var_os("PATH");
     let drivers = rows(path_env.as_deref());
     Ok(Json(json!({
@@ -684,6 +807,9 @@ pub struct Endpoints {
     pub api: String,
     /// `https://github.com`, where `/{owner}/{repo}/releases/download/{tag}/{asset}` lives.
     pub download: String,
+    /// `https://registry.npmjs.org`, which answers `/{package}` with `dist-tags.latest`. A driver
+    /// installed from npm has no GitHub release to read, so this is its half of the upstream fact.
+    pub registry: String,
 }
 
 impl Endpoints {
@@ -691,6 +817,7 @@ impl Endpoints {
         Endpoints {
             api: "https://api.github.com".to_string(),
             download: "https://github.com".to_string(),
+            registry: NPM_REGISTRY.to_string(),
         }
     }
 }
@@ -833,6 +960,215 @@ pub async fn fetch_release(
         .await
         .map_err(|error| format!("{}/{}'s release feed stopped answering ({error})", spec.owner, spec.repo))?;
     parse_vendor_releases(&text)
+}
+
+/// `dist-tags.latest` from an npm registry document.
+///
+/// The registry answers a full packument; only the tag matters here. A document without it is a
+/// failure, not an empty version: inventing `0.0.0` would draw an Update marker for every driver,
+/// and the board's null is the honest answer.
+pub fn parse_npm_latest(text: &str) -> Result<String, String> {
+    let doc: Value = serde_json::from_str(text)
+        .map_err(|_| "the npm registry did not answer with JSON".to_string())?;
+    doc.get("dist-tags")
+        .and_then(|tags| tags.get("latest"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|version| !version.is_empty())
+        .map(str::to_string)
+        .ok_or_else(|| "the npm registry has no dist-tags.latest for this package".to_string())
+}
+
+/// Ask the vendor for its newest published version of one driver.
+///
+/// The answer is the version string only: the board compares versions, it does not install. A
+/// release driver takes the newest non-prerelease `v<number>` from its GitHub feed (the same parser
+/// an install uses, so the two cannot disagree about what "newest" means). An npm driver takes the
+/// registry's `dist-tags.latest` for the **first** package in its entry — that is the package the
+/// driver's program comes from; any further packages travel with it and are not a second version.
+pub async fn fetch_upstream_version(
+    client: &reqwest::Client,
+    endpoints: &Endpoints,
+    driver: &Driver,
+) -> Result<String, String> {
+    match &driver.update_source {
+        UpdateSource::Release(spec) => fetch_release(client, endpoints, spec)
+            .await
+            .map(|release| release.version),
+        UpdateSource::Npm(packages) => {
+            let package = packages
+                .first()
+                .ok_or_else(|| format!("{} names no npm package to ask", driver.display_name))?;
+            let url = format!("{}/{}", endpoints.registry.trim_end_matches('/'), package);
+            let response = client
+                .get(&url)
+                .header(reqwest::header::USER_AGENT, user_agent())
+                .header(reqwest::header::ACCEPT, "application/json")
+                .send()
+                .await
+                .map_err(|error| format!("the npm registry for {package} is unreachable ({error})"))?;
+            let status = response.status();
+            if !status.is_success() {
+                return Err(format!(
+                    "the npm registry for {package} answered {}",
+                    status.as_u16()
+                ));
+            }
+            let text = response
+                .text()
+                .await
+                .map_err(|error| format!("the npm registry for {package} stopped answering ({error})"))?;
+            parse_npm_latest(&text)
+        }
+    }
+}
+
+/// A client for vendor lookups, with the short deadline the board needs.
+///
+/// Deliberately not [`http_client`]: that one allows five minutes for a 273 MB artifact. A version
+/// lookup that has not answered in seconds is not worth holding a page for, and the cache keeps the
+/// failure for the TTL so the next read does not try again.
+fn upstream_client() -> reqwest::Client {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .timeout(UPSTREAM_TIMEOUT)
+                .redirect(reqwest::redirect::Policy::limited(5))
+                .build()
+                .unwrap_or_else(|_| reqwest::Client::new())
+        })
+        .clone()
+}
+
+/// One remembered vendor answer. A failure is an entry too: `version: None` with a timestamp says
+/// "we asked recently and got nothing", which is what keeps a dead link to one log line per TTL
+/// rather than one per board read.
+#[derive(Clone, Debug)]
+struct UpstreamEntry {
+    version: Option<String>,
+    checked: Instant,
+}
+
+/// The vendor's newest version per driver, remembered for a short while.
+///
+/// The board is read on every Settings open and every page load; asking GitHub and npm each time
+/// would be four network calls per look and would let a slow vendor decide how fast the page opens.
+/// One lookup per driver per TTL is enough for a fact that moves at release cadence. The mutex is
+/// held only to read or replace an entry, never across an await — a lookup cannot stall another
+/// reader.
+pub struct UpstreamCache {
+    ttl: Duration,
+    entries: Mutex<HashMap<&'static str, UpstreamEntry>>,
+}
+
+impl UpstreamCache {
+    pub fn new(ttl: Duration) -> Self {
+        UpstreamCache {
+            ttl,
+            entries: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// The vendor's answer for `id` when it is still fresh, otherwise `None`.
+    pub fn known(&self, id: &str) -> Option<String> {
+        let entries = self.entries.lock().ok()?;
+        let entry = entries.get(id)?;
+        if entry.checked.elapsed() > self.ttl {
+            return None;
+        }
+        entry.version.clone()
+    }
+
+    /// Whether this driver has no fresh answer — never asked, or asked longer ago than the TTL.
+    pub fn is_stale(&self, id: &str) -> bool {
+        match self.entries.lock() {
+            Ok(entries) => entries
+                .get(id)
+                .map(|entry| entry.checked.elapsed() > self.ttl)
+                .unwrap_or(true),
+            Err(_) => true,
+        }
+    }
+
+    /// Ask the vendor about every driver in the table whose answer is stale. Returns how many
+    /// drivers were asked, which is what a test counts to prove the cache is used.
+    pub async fn refresh(&self, endpoints: &Endpoints) -> usize {
+        self.refresh_drivers(drivers::DRIVERS, endpoints).await
+    }
+
+    /// [`refresh`](Self::refresh) over a chosen slice, for a test that wants one driver's stub calls
+    /// without starting a server for the other three.
+    pub async fn refresh_drivers(&self, list: &[Driver], endpoints: &Endpoints) -> usize {
+        let client = upstream_client();
+        let mut asked = 0;
+        for driver in list {
+            if !self.is_stale(driver.id) {
+                continue;
+            }
+            asked += 1;
+            let version = match tokio::time::timeout(
+                UPSTREAM_TIMEOUT,
+                fetch_upstream_version(&client, endpoints, driver),
+            )
+            .await
+            {
+                Ok(Ok(version)) => Some(version),
+                Ok(Err(reason)) => {
+                    eprintln!(
+                        "duned harness: no upstream version for {} ({reason}); using the image pin until the next check",
+                        driver.id
+                    );
+                    None
+                }
+                Err(_) => {
+                    eprintln!(
+                        "duned harness: {}'s upstream version lookup did not answer within {} s; using the image pin until the next check",
+                        driver.id,
+                        UPSTREAM_TIMEOUT.as_secs()
+                    );
+                    None
+                }
+            };
+            if let Ok(mut entries) = self.entries.lock() {
+                entries.insert(
+                    driver.id,
+                    UpstreamEntry {
+                        version,
+                        checked: Instant::now(),
+                    },
+                );
+            }
+        }
+        asked
+    }
+}
+
+/// The process-wide cache the board reads.
+pub fn upstream_cache() -> &'static UpstreamCache {
+    static CACHE: OnceLock<UpstreamCache> = OnceLock::new();
+    CACHE.get_or_init(|| UpstreamCache::new(UPSTREAM_TTL))
+}
+
+/// Fill the shared cache when it has gone stale, bounded so the first read of a page waits only a
+/// few seconds.
+///
+/// Handlers call this before building a board. It is intentionally best-effort: a timeout leaves the
+/// entries it did not reach stale, and the next read tries again; nothing about the board's answer
+/// depends on this call succeeding. The deadline is one lookup allowance plus a second, so a host
+/// with four dead vendors still answers.
+pub async fn refresh_upstream() {
+    // The crate's tests drive `UpstreamCache::refresh_drivers` against a loopback stub; a test run
+    // must never reach a real vendor. Production is compiled without this cfg and does the lookup.
+    if cfg!(test) {
+        return;
+    }
+    let cache = upstream_cache();
+    if !drivers::DRIVERS.iter().any(|driver| cache.is_stale(driver.id)) {
+        return;
+    }
+    let budget = UPSTREAM_TIMEOUT + Duration::from_secs(1);
+    let _ = tokio::time::timeout(budget, cache.refresh(&Endpoints::vendor())).await;
 }
 
 async fn fetch_bytes(client: &reqwest::Client, url: &str) -> Result<Vec<u8>, String> {
@@ -1419,6 +1755,7 @@ mod tests {
             Endpoints {
                 api: format!("{}/api", self.base),
                 download: format!("{}/dl", self.base),
+                registry: format!("{}/npm", self.base),
             }
         }
 
@@ -1581,10 +1918,168 @@ mod tests {
         assert_eq!(relation(None, Some("1.0.0")), Relation::Unknown);
 
         assert!(Relation::BehindImage.update_available());
+        assert!(Relation::BehindUpstream.update_available());
         assert!(Relation::Differs.update_available());
         assert!(!Relation::InStep.update_available());
         assert!(!Relation::AheadOfImage.update_available());
         assert!(!Relation::Unknown.update_available());
+    }
+
+    // ---- the vendor's newest version ---------------------------------------------------
+
+    #[test]
+    fn an_upstream_newer_than_the_binary_is_an_update_even_when_the_image_pin_is_current() {
+        let dir = scratch("upstream-newer");
+        let prefix = dir.join("data/harness");
+        seed_binary(&prefix, "opencode", &script("opencode v2.4.3"));
+        let server = FakeRelease::start(vec![(
+            "/api/repos/anomalyco/opencode/releases",
+            200,
+            feed("v2.4.4", "opencode-linux-x64-musl.tar.gz", None),
+        )]);
+        let cache = UpstreamCache::new(UPSTREAM_TTL);
+        let opencode = find("opencode").unwrap();
+        let asked = runtime()
+            .block_on(cache.refresh_drivers(std::slice::from_ref(opencode), &server.endpoints()));
+        assert_eq!(asked, 1, "one driver, one lookup");
+        assert_eq!(cache.known("opencode").as_deref(), Some("2.4.4"));
+
+        let path_env = path_with(&install_bin(&prefix));
+        let board = rows_with(
+            Some(path_env.as_os_str()),
+            |driver| (driver.id == "opencode").then(|| "2.4.3".to_string()),
+            &cache,
+        );
+        let row = board.iter().find(|row| row.id == "opencode").unwrap();
+        assert_eq!(row.version_number.as_deref(), Some("2.4.3"));
+        assert_eq!(row.built_version.as_deref(), Some("2.4.3"));
+        assert_eq!(row.upstream_version.as_deref(), Some("2.4.4"));
+        assert_eq!(row.relation, "behind-upstream");
+        assert_eq!(row.update_available, Some(true));
+        // The image and the vendor each got one request, and the row did not make a second.
+        assert_eq!(server.requests().len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_upstream_that_matches_the_binary_offers_nothing_and_the_cache_answers_the_second_read() {
+        let dir = scratch("upstream-equal");
+        let prefix = dir.join("data/harness");
+        seed_binary(&prefix, "opencode", &script("opencode v2.4.3"));
+        let server = FakeRelease::start(vec![(
+            "/api/repos/anomalyco/opencode/releases",
+            200,
+            feed("v2.4.3", "opencode-linux-x64-musl.tar.gz", None),
+        )]);
+        let cache = UpstreamCache::new(UPSTREAM_TTL);
+        let opencode = find("opencode").unwrap();
+        runtime().block_on(cache.refresh_drivers(std::slice::from_ref(opencode), &server.endpoints()));
+        assert_eq!(cache.known("opencode").as_deref(), Some("2.4.3"));
+
+        // A second refresh inside the TTL is a cache hit: the vendor is not asked again.
+        let asked = runtime()
+            .block_on(cache.refresh_drivers(std::slice::from_ref(opencode), &server.endpoints()));
+        assert_eq!(asked, 0);
+        assert_eq!(server.requests().len(), 1, "one request, two reads");
+        assert!(!cache.is_stale("opencode"));
+
+        let path_env = path_with(&install_bin(&prefix));
+        let board = rows_with(
+            Some(path_env.as_os_str()),
+            |driver| (driver.id == "opencode").then(|| "2.4.3".to_string()),
+            &cache,
+        );
+        let row = board.iter().find(|row| row.id == "opencode").unwrap();
+        assert_eq!(row.upstream_version.as_deref(), Some("2.4.3"));
+        assert_eq!(row.relation, "in-step");
+        assert_eq!(row.update_available, Some(false));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_failed_upstream_lookup_is_null_and_falls_back_to_the_image_without_a_false_offer() {
+        let dir = scratch("upstream-failure");
+        let prefix = dir.join("data/harness");
+        seed_binary(&prefix, "opencode", &script("opencode v2.4.3"));
+        let server = FakeRelease::start(vec![(
+            "/api/repos/anomalyco/opencode/releases",
+            500,
+            b"upstream is down".to_vec(),
+        )]);
+        let cache = UpstreamCache::new(UPSTREAM_TTL);
+        let opencode = find("opencode").unwrap();
+        runtime().block_on(cache.refresh_drivers(std::slice::from_ref(opencode), &server.endpoints()));
+        assert_eq!(cache.known("opencode"), None, "a failure is not a version");
+
+        let path_env = path_with(&install_bin(&prefix));
+        let board = rows_with(
+            Some(path_env.as_os_str()),
+            |driver| (driver.id == "opencode").then(|| "2.4.3".to_string()),
+            &cache,
+        );
+        let row = board.iter().find(|row| row.id == "opencode").unwrap();
+        assert_eq!(row.upstream_version, None, "never invent a version");
+        assert_eq!(row.relation, "in-step", "the image pin still answers");
+        assert_eq!(row.update_available, Some(false), "no false offer");
+
+        // The failure is cached for the TTL: a second read does not ask (and does not log) again.
+        let asked = runtime()
+            .block_on(cache.refresh_drivers(std::slice::from_ref(opencode), &server.endpoints()));
+        assert_eq!(asked, 0);
+        assert_eq!(server.requests().len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_install_ahead_of_the_image_pin_is_in_step_when_upstream_matches_it() {
+        let dir = scratch("upstream-ahead");
+        let prefix = dir.join("data/harness");
+        seed_binary(&prefix, "opencode", &script("opencode v2.4.4"));
+        // The volume already carries a newer binary than the image baked. The vendor agrees with
+        // the binary, so there is nothing to install and the row must not cry "ahead" at anyone.
+        let cache = UpstreamCache::new(UPSTREAM_TTL);
+        {
+            let mut entries = cache.entries.lock().unwrap();
+            entries.insert(
+                "opencode",
+                UpstreamEntry {
+                    version: Some("2.4.4".to_string()),
+                    checked: Instant::now(),
+                },
+            );
+        }
+        let path_env = path_with(&install_bin(&prefix));
+        let board = rows_with(
+            Some(path_env.as_os_str()),
+            |driver| (driver.id == "opencode").then(|| "2.4.3".to_string()),
+            &cache,
+        );
+        let row = board.iter().find(|row| row.id == "opencode").unwrap();
+        assert_eq!(row.upstream_version.as_deref(), Some("2.4.4"));
+        assert_eq!(row.relation, "in-step");
+        assert_eq!(row.update_available, Some(false));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_npm_driver_reads_dist_tags_latest_from_the_registry() {
+        let server = FakeRelease::start(vec![(
+            "/npm/@openai/codex",
+            200,
+            br#"{"dist-tags":{"latest":"0.173.0"},"versions":{}}"#.to_vec(),
+        )]);
+        let cache = UpstreamCache::new(UPSTREAM_TTL);
+        let codex = find("codex").unwrap();
+        let asked = runtime()
+            .block_on(cache.refresh_drivers(std::slice::from_ref(codex), &server.endpoints()));
+        assert_eq!(asked, 1);
+        assert_eq!(cache.known("codex").as_deref(), Some("0.173.0"));
+        assert_eq!(server.requests(), vec!["/npm/@openai/codex".to_string()]);
+
+        // A document without the tag is a failure, not a made-up version.
+        assert_eq!(parse_npm_latest(r#"{"dist-tags":{"latest":"0.173.0"}}"#).unwrap(), "0.173.0");
+        assert!(parse_npm_latest(r#"{"versions":{}}"#).is_err());
+        assert!(parse_npm_latest("not json").is_err());
     }
 
     #[test]
@@ -1935,6 +2430,7 @@ mod tests {
         let endpoints = Endpoints {
             api: "http://127.0.0.1:9".to_string(),
             download: "http://127.0.0.1:9".to_string(),
+            registry: "http://127.0.0.1:9".to_string(),
         };
         let path_env = path_with(&install_bin(&prefix));
         let error = runtime()

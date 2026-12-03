@@ -166,6 +166,18 @@ class ThePanesDrawTheVersionAndOneVerb(unittest.TestCase):
         self.assertNotIn("driver.version", detail, "the row printed the version twice")
         self.assertIn("driver.transport", detail)
 
+    def test_the_vendor_version_is_a_field_and_is_drawn_only_when_it_moves_the_pin(self) -> None:
+        # The image's pin can be current while upstream has moved. The client carries the host's
+        # `upstream_version`, and both panes append `→ <upstream>` only when it differs from the
+        # image's pin — the same number twice is noise, and an unknown upstream is nothing.
+        self.assertIn("public let upstreamVersion: String?", VALUES)
+        self.assertIn('row["upstream_version"] as? String', VALUES)
+        self.assertIn("public var newerUpstream: String? {", VALUES)
+        self.assertIn("upstreamVersion != builtVersion", VALUES)
+        for name, source in (("ProvidersSettingsTab", MAC_PANE), ("ProviderLoginsScreen", PHONE_PANE)):
+            self.assertIn("harness.newerUpstream", source, name)
+            self.assertIn('parts.append("image \\(built)")', source, name)
+
     def test_a_null_update_answer_is_unknown_and_never_up_to_date(self) -> None:
         self.assertIn("public var isUpToDate: Bool { updateAvailable == false }", VALUES)
         self.assertIn("public var hasUpdate: Bool { updateAvailable == true }", VALUES)

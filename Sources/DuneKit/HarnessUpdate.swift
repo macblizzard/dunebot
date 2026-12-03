@@ -28,11 +28,16 @@ public struct HostHarness: Sendable, Equatable, Identifiable {
     public let versionSource: String
     /// The pin the image was built with, from `DUNEBOT_HARNESS_<ID>_VERSION`.
     public let builtVersion: String?
-    /// The host's own word for the comparison: `in-step`, `behind-image`, `ahead-of-image`,
-    /// `differs` or `unknown`.
+    /// The newest version the vendor publishes, learned by the host and kept for half an hour.
+    /// `nil` is **unknown** — the lookup failed or has not happened yet — never "the same as
+    /// installed". A row with a nil here still compares against the image's pin.
+    public let upstreamVersion: String?
+    /// The host's own word for the comparison: `in-step`, `behind-image`, `behind-upstream`,
+    /// `ahead-of-image`, `differs` or `unknown`.
     public let relation: String
-    /// The host's answer to "is a newer version available". `nil` when the image published no pin —
-    /// unknown, and never drawn as "up to date".
+    /// The host's answer to "is a newer version available": true when the binary is older than the
+    /// image's pin **or** the vendor's newest release. `nil` is an older host that did not answer,
+    /// and is never drawn as "up to date".
     public let updateAvailable: Bool?
     /// Whether this host can install a newer version at all: the driver is an npm package.
     public let updatable: Bool
@@ -48,7 +53,8 @@ public struct HostHarness: Sendable, Equatable, Identifiable {
     public init(id: String, displayName: String? = nil, installed: Bool = false,
                 version: String? = nil, versionNumber: String? = nil,
                 versionSource: String = "--version",
-                builtVersion: String? = nil, relation: String = "unknown",
+                builtVersion: String? = nil, upstreamVersion: String? = nil,
+                relation: String = "unknown",
                 updateAvailable: Bool? = nil, updatable: Bool = false,
                 installPath: String? = nil, packages: [String] = [], note: String? = nil) {
         self.id = id
@@ -58,6 +64,7 @@ public struct HostHarness: Sendable, Equatable, Identifiable {
         self.versionNumber = versionNumber.flatMap { $0.isEmpty ? nil : $0 }
         self.versionSource = versionSource
         self.builtVersion = builtVersion.flatMap { $0.isEmpty ? nil : $0 }
+        self.upstreamVersion = upstreamVersion.flatMap { $0.isEmpty ? nil : $0 }
         self.relation = relation
         self.updateAvailable = updateAvailable
         self.updatable = updatable
@@ -71,6 +78,13 @@ public struct HostHarness: Sendable, Equatable, Identifiable {
     public var installedVersion: String {
         if let versionNumber { return "v\(versionNumber)" }
         return version ?? "no version"
+    }
+
+    /// The vendor's newest version as `→ 19.4.2`, only when it differs from the image's pin. An
+    /// upstream that matches the pin is the same number twice; an unknown one prints nothing.
+    public var newerUpstream: String? {
+        guard let upstreamVersion, upstreamVersion != builtVersion else { return nil }
+        return "→ \(upstreamVersion)"
     }
 
     /// A newer version the image knows about is waiting.
@@ -103,6 +117,7 @@ public struct HostHarness: Sendable, Equatable, Identifiable {
                            versionNumber: row["version_number"] as? String,
                            versionSource: (row["version_source"] as? String) ?? "--version",
                            builtVersion: row["built_version"] as? String,
+                           upstreamVersion: row["upstream_version"] as? String,
                            relation: (row["relation"] as? String) ?? "unknown",
                            updateAvailable: updateAvailable,
                            // A host older than the field answers nothing; `false` is the safe

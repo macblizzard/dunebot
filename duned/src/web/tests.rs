@@ -2244,6 +2244,7 @@ mod providers_page {
             version_number: version.and_then(crate::harness::update::version_number),
             version_source: "--version",
             built_version: built.map(str::to_string),
+            upstream_version: None,
             relation: "unknown",
             update_available: update,
             updatable,

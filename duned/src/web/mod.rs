@@ -2783,7 +2783,9 @@ async fn providers_page_body(web: &Web, session: &Session, notice: Option<(Statu
     let drivers = crate::harness::credentials::list(&web.home, path_env.as_deref()).unwrap_or_default();
     // The version board is the host's own (`update::rows`) — the same one the apps read. It is read
     // here, beside the logins, because the two facts belong on one card: what a harness is, and
-    // whether the image's pin is ahead of it. No credential is touched on this path.
+    // whether the image's pin — or the vendor's newest release — is ahead of it. No credential is
+    // touched on this path.
+    crate::harness::update::refresh_upstream().await;
     let board = crate::harness::update::rows(path_env.as_deref());
     let writable: Vec<_> = drivers.iter().filter(|d| d.supported).collect();
     let status = notice.as_ref().map(|(status, _)| *status).unwrap_or(StatusCode::OK);

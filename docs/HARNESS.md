@@ -266,9 +266,15 @@ error instead of a turn. `probe` prints what the agent *actually* negotiates nex
 **Seeing and moving a harness version from the apps.** `GET /v1/harness` (device-authenticated)
 answers one row per driver: `id`, `display_name`, `installed`, `version` (what the binary printed for
 `--version`, with `version_source` naming that), `built_version` (the `DUNEBOT_HARNESS_<ID>_VERSION`
-the image publishes), `relation` (`in-step`, `behind-image`, `ahead-of-image`, `differs`, `unknown`)
-and `update_available`. It never asks GitHub or npm, so an offline host still answers, and it reads no
-credential — there is no field in a row a key could travel in.
+the image publishes), `upstream_version` (the newest version the vendor publishes, or `null` when it
+could not be learned), `relation` (`in-step`, `behind-image`, `behind-upstream`, `ahead-of-image`,
+`differs`, `unknown`) and `update_available`. The upstream half is fetched once per driver per half
+hour — the GitHub release feed for a `Release` driver, the npm registry's `dist-tags.latest` for an
+`Npm` driver — so current image plus moved upstream is `behind-upstream` and gets an Update marker.
+A failed lookup leaves the field `null` and the image pin is still compared; the board never invents
+a version, and it reads no credential — there is no field in a row a key could travel in. The web
+page and both app panes draw the vendor's number as `→ <version>` beside the image pin only when it
+differs from it.
 
 `POST /v1/harness/{driver}/update` installs the newest release into `/data/harness` on the volume,
 which `PATH` puts ahead of `/usr/local/bin`, so the update survives a container restart and a
