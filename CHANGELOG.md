@@ -2,6 +2,20 @@
 
 ## 0.1.737
 
+- **A bot's shared files are in its Library.** Every bot's Library now lists the files it shared with
+  you — name, size, date, Download, Copy link and a confirmed Delete — on the Mac, the iPhone and the
+  browser. The separate Files screen is gone; there is one place for them.
+- **Cards render again.** A card the bot wrote resolved to "Card not available" on any host that runs
+  its own bots, because the host looked the conversation up in the wrong database. Fixed, so approval,
+  task, draft-email and infographic cards draw as they should.
+- **File links work from any device.** A link is now built on the host's own public address instead of
+  the loopback address a bot calls the host on. If no public address is set, the host says so instead
+  of handing you a link your phone cannot open.
+- **One approval mode for every harness.** Asking always, or approving always, now applies host-wide:
+  the mode was saved but never read by a turn. The pane says "Applies to all N bots on this host".
+
+## 0.1.737
+
 - **Shared files live in the bot's Library now.** The Library pane each app already opens from a bot
   carries a "Files <bot> shared with you" section — name, size, date, Download, Copy link, and Delete
   behind a confirm — read from `GET /v1/files?bot=`. Settings no longer carries a second list of the
