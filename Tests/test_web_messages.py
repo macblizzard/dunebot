@@ -39,7 +39,7 @@ def code(text: str) -> str:
 
 RAW = read(MOD)
 MODULE = code(RAW)
-MESSAGE = code(RAW[RAW.index("fn message_markup("):RAW.index("/// What a reply's block markers reduce to")])
+MESSAGE = code(RAW[RAW.index("fn message_markup("):RAW.index("/// What a reply's card markers reduce to")])
 COMPOSER = code(RAW[RAW.index("fn composer_markup("):RAW.index("fn message_markup(")])
 _ASSETS = read(ASSETS)
 #: The client script alone, between the Rust constant's opening `r#"` and its closing `"#;` — the

@@ -793,14 +793,34 @@ pub(super) fn render_event(event: &Value) -> Markup {
     let user = kind == "message.user";
     let who = if user { "you" } else { label };
     let shape = if user { "bubble" } else { "body" };
+    // A member's answer is scanned by the conversation's own `scan_cards`: a card marker leaves the
+    // words and becomes the slot `blocks.js` hydrates, exactly as on the bot page. The owner's line
+    // and the room's own system lines are never card sources — there is no bot home to resolve them
+    // against, so they are drawn as typed.
+    let bot = event
+        .get("actor")
+        .and_then(|actor| actor.get("id"))
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty());
+    let scan = if kind == "message.member" {
+        Some(super::scan_cards(text))
+    } else {
+        None
+    };
+    let prose = scan.as_ref().map(|scan| scan.prose.as_str()).unwrap_or(text);
     html! {
         div class=(if user { "msg user" } else { "msg assistant" }) data-role=(if user { "user" } else { "bot" })
-            data-text=(text) {
+            data-text=(prose) {
             div class="msg-head" {
                 span class="who" { (who) }
                 (super::stamp_markup(at))
             }
-            div class=(shape) { (super::markdown::render(text)) }
+            div class=(shape) { (super::markdown::render(prose)) }
+            @if let (Some(scan), Some(bot)) = (&scan, bot) {
+                @for card in &scan.cards {
+                    (super::card_slot(bot, card))
+                }
+            }
             // Copy, Reply and Read: the verbs that mean the same thing in a room. React is left to
             // the bot conversation — a reaction is stored against one conversation, and a room's
             // messages belong to the room.

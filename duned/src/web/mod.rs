@@ -916,10 +916,10 @@ pub fn bots(web: &Web) -> Vec<BotRow> {
 fn latest(store: &crate::store::Store, bot: &str) -> (Option<String>, Option<f64>) {
     let rows = store.harness_page(bot, None, 8);
     for row in rows.iter().rev() {
-        // The prose the bubble would draw, not the raw row: a reply that carries a block card has a
+        // The prose the bubble would draw, not the raw row: a reply that carries a card has a
         // `::card{…}` line in it, and a row preview is not the place to read that grammar. A message
         // that is only cards has nothing to preview, so the line before it stands.
-        let prose = scan_blocks(&row.content);
+        let prose = scan_cards(&row.content);
         let line = one_line(prose.prose.trim());
         if line.is_empty() {
             continue;
@@ -1762,10 +1762,11 @@ fn message_markup(
         };
     }
     let who = if role == "user" { "you" } else { bot };
-    // A reply that carries block cards loses their directive lines and gains an empty slot for each:
-    // `blocks.js` fetches the validated card from the host and draws it. An approval or task card is
-    // a different surface (`/app/cards`), so its marker stays in the prose exactly as it always was.
-    let scan = scan_blocks(text);
+    // A reply's card markers leave the prose and gain one slot each, exactly as the apps draw them:
+    // `scan_cards` is the browser's copy of `CardMarker`, so a marker of any kind is taken out once
+    // it names a card. `blocks.js` fetches and draws a `blocks` card; a kind the browser has no
+    // renderer for keeps its card's "not available" line rather than the grammar the bot wrote.
+    let scan = scan_cards(text);
     // The owner's words are a bubble; the answer is text on the page. That is the *only* shape the
     // two roles differ in — the type, the head line, and the actions are the same.
     let shape = if role == "user" { "bubble" } else { "body" };
@@ -1794,11 +1795,7 @@ fn message_markup(
                 }
             }
             @for card in &scan.cards {
-                // No bot-supplied string reaches an attribute that is parsed as anything but text:
-                // the id is what the marker's own grammar allows, and the card is JSON.
-                div class="blocks" data-card=(card) aria-live="polite" {
-                    p class="meta" { "Drawing the card…" }
-                }
+                (card_slot(bot, card))
             }
             @if !attachments.is_empty() {
                 div class="chips" {
@@ -1962,69 +1959,132 @@ fn inline_code_spans(text: &str) -> usize {
     runs / 2
 }
 
-/// What a reply's block markers reduce to: the prose without them, and the card ids in order.
-struct BlocksScan {
-    prose: String,
-    cards: Vec<String>,
+/// One card a reply names: the id the page's route accepts, and the kind the marker claims.
+///
+/// The kind stays text: the card file is authoritative, and a kind the browser has no renderer for
+/// is drawn as the card's own "not available" line instead of putting the marker back in the prose.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CardRef {
+    id: String,
+    kind: String,
 }
 
-/// `::card{id="c-9b" kind="blocks" file="cards/c-9b.json"}`, alone on its line and outside a fenced
-/// code block, for the `blocks` kind only.
-///
-/// The rules are `Sources/DuneCards/CardMarker.swift`'s, deliberately: a surface that disagreed
-/// about which lines are markers would either eat a sentence (`Here: ::card{…}`) or draw nothing
-/// where the reply said there was a card. Everything this does not recognise is left untouched.
-fn scan_blocks(text: &str) -> BlocksScan {
-    let mut prose: Vec<&str> = Vec::new();
-    let mut cards: Vec<String> = Vec::new();
-    let mut fenced = false;
-    for line in text.split('\n') {
-        let trimmed = line.trim();
-        if trimmed.starts_with("```") {
-            fenced = !fenced;
-            prose.push(line);
-            continue;
-        }
-        if !fenced {
-            if let Some(body) = trimmed
-                .strip_prefix("::card{")
-                .and_then(|rest| rest.strip_suffix('}'))
-            {
-                // A brace inside the attributes would be a second marker or nested data; the
-                // marker grammar has none, so it is prose.
-                if !body.contains('{') && !body.contains('}') {
-                    let attributes = marker_attributes(body);
-                    let kind = attributes
-                        .iter()
-                        .find(|(name, _)| name == "kind")
-                        .map(|(_, value)| value.as_str());
-                    let id = attributes
-                        .iter()
-                        .find(|(name, _)| name == "id")
-                        .map(|(_, value)| value.clone());
-                    if let (Some("blocks"), Some(id)) = (kind, id) {
-                        if crate::cards::valid_card_id(&id) {
-                            cards.push(id);
-                            // The blank line that spaced the marker out goes with it, so the prose
-                            // does not end in a gap where the card now stands.
-                            while prose.last().map(|last| last.trim().is_empty()).unwrap_or(false) {
-                                prose.pop();
-                            }
-                            continue;
-                        }
-                    }
+/// What a reply's card markers reduce to: the prose without them, and the cards in order.
+struct CardsScan {
+    prose: String,
+    cards: Vec<CardRef>,
+}
+
+/// One card's slot in the transcript: the same markup on a bot conversation and in a room, so two
+/// surfaces cannot disagree about where a card stands or what its empty state says.
+fn card_slot(bot: &str, card: &CardRef) -> Markup {
+    // No bot-supplied string reaches an attribute that is parsed as anything but text: the id and
+    // the kind are what the marker's own grammar allows, and the card itself is JSON the host
+    // validated. `data-bot` is the home the card's file lives beside — a room has no single bot, so
+    // the slot carries the speaker rather than reading it off the page's thread.
+    html! {
+        div class="blocks" data-card=(card.id) data-kind=(card.kind) data-bot=(bot) aria-live="polite" {
+            p class="meta" {
+                @if card.kind == "blocks" {
+                    "Drawing the card…"
+                } @else {
+                    // `blocks.js` has no renderer for this kind (the apps do). The marker is still
+                    // gone and the card's own sentence stands where it was, never the raw grammar.
+                    "Card not available"
                 }
             }
         }
+    }
+}
+
+/// `::card{id="c-9b" kind="approval" file="cards/c-9b.json"}`, alone on its line and outside a
+/// fenced code block, for **every** kind a bot may write.
+///
+/// The rules are `Sources/DuneCards/CardMarker.swift`'s, deliberately: a surface that disagreed
+/// about which lines are markers would either eat a sentence (`Here: ::card{…}`) or leave the
+/// grammar in a message that does have a card. Only the marker's own line is dropped — every other
+/// line is kept byte for byte, so a CRLF reply keeps its endings and a blank line around a marker is
+/// left exactly where the apps leave it. A line that does not name an id, a kind and a file is not a
+/// card and stays as it was typed.
+fn scan_cards(text: &str) -> CardsScan {
+    let mut prose: Vec<&str> = Vec::new();
+    let mut cards: Vec<CardRef> = Vec::new();
+    let mut fence: Option<(char, usize)> = None;
+    for line in text.split('\n') {
+        let trimmed = line.trim();
+        if let Some((marker, count)) = fence {
+            prose.push(line);
+            if fence_closes(trimmed, marker, count) {
+                fence = None;
+            }
+            continue;
+        }
+        if let Some(open) = fence_opens(trimmed) {
+            fence = Some(open);
+            prose.push(line);
+            continue;
+        }
+        if let Some(card) = card_marker(trimmed) {
+            cards.push(card);
+            continue;
+        }
         prose.push(line);
     }
-    while prose.last().map(|last| last.trim().is_empty()).unwrap_or(false) {
-        prose.pop();
-    }
-    BlocksScan {
+    CardsScan {
         prose: prose.join("\n"),
         cards,
     }
+}
+
+/// A fence opens with at least three backticks or tildes at the start of a trimmed line; the rest of
+/// the line is an info string and does not matter here.
+fn fence_opens(trimmed: &str) -> Option<(char, usize)> {
+    let first = trimmed.chars().next()?;
+    if first != '`' && first != '~' {
+        return None;
+    }
+    let count = trimmed.chars().take_while(|character| *character == first).count();
+    (count >= 3).then_some((first, count))
+}
+
+/// A closing fence is only its marker character, at least as long as the one that opened it.
+fn fence_closes(trimmed: &str, marker: char, count: usize) -> bool {
+    !trimmed.is_empty()
+        && trimmed.chars().all(|character| character == marker)
+        && trimmed.chars().count() >= count
+}
+
+/// The card one trimmed line names, or `None` when the line is prose.
+fn card_marker(trimmed: &str) -> Option<CardRef> {
+    let body = trimmed
+        .strip_prefix("::card{")
+        .and_then(|rest| rest.strip_suffix('}'))?;
+    // A brace inside the attributes would be a second marker or nested data; the marker grammar has
+    // none, so the line is prose.
+    if body.contains('{') || body.contains('}') {
+        return None;
+    }
+    let attributes = marker_attributes(body);
+    let field = |name: &str| {
+        attributes
+            .iter()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.trim())
+            .filter(|value| !value.is_empty())
+    };
+    let id = field("id")?;
+    let kind = field("kind")?;
+    // `file` is part of the marker the apps share; one without it never names a card.
+    field("file")?;
+    // A marker whose id the route would refuse is left as text — stripping it would hide a line and
+    // draw nothing, which is the one mistake worse than showing the syntax.
+    if !crate::cards::valid_card_id(id) {
+        return None;
+    }
+    Some(CardRef {
+        id: id.to_string(),
+        kind: kind.to_string(),
+    })
 }
 
 /// `name="value"` pairs inside a marker's braces, in the order they were written.
@@ -2043,7 +2103,11 @@ fn marker_attributes(body: &str) -> Vec<(String, String)> {
         if at == start {
             break;
         }
-        let name: String = chars[start..at].iter().collect();
+        // The apps lowercase the name before they look it up, so `ID=` is the same attribute.
+        let name: String = chars[start..at]
+            .iter()
+            .collect::<String>()
+            .to_ascii_lowercase();
         while at < chars.len() && chars[at].is_whitespace() {
             at += 1;
         }
