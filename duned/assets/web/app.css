@@ -58,6 +58,8 @@
   --ease:                  cubic-bezier(0.22, 0.61, 0.36, 1);   /* brand tokens.json motion.ease */
   --motion:                0.18s;   /* brand tokens.json motion.duration */
   --rail:                  var(--sidebar-w);   /* local · the rail's column, kept as its own name for the media query */
+  --composer-space:        0px;   /* local · the room the composer takes from the transcript, measured by app.js */
+  --chat-pad:              20px;   /* local · the transcript's own bottom breath, under the last row */
 }
 
 html, [data-theme="midnight"] {
@@ -670,13 +672,23 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
 
 /* The transcript is the scroller; the header and the composer are its fixed ends. The gutter is
    reserved on both sides so a scrollbar cannot shift the message column away from the composer
-   below it. */
+   below it.
+
+   The bar is the transcript's floor, never a layer over it. `--composer-space` is the room the bar
+   really takes from the rows, measured on the page (`app.js` — the bar's own height where it settles
+   over the port, and `0px` where the port already ends above it) because it is not a constant: a
+   draft that wraps to four lines makes the bar taller, the phone's safe-area inset adds its own
+   strip, and the rail folding changes the column. It is added to the port's bottom padding *and* to
+   its scroll padding, so a row can never be painted under the bar and a jump to a row — a send, a
+   stream, a resize — lands fully above it. `--chat-pad` is the reading column's own bottom breath. */
 .chat-body {
   flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
   scrollbar-gutter: stable both-edges;
+  padding-bottom: var(--composer-space);
+  scroll-padding-bottom: calc(var(--composer-space) + var(--chat-pad));
 }
 
-.chat-inner { max-width: var(--measure); margin: 0 auto; padding: 10px var(--reading-inset) 20px; }
+.chat-inner { max-width: var(--measure); margin: 0 auto; padding: 10px var(--reading-inset) var(--chat-pad); }
 
 /* One message per row, spaced by the Mac's own gap; the column itself is a plain stack. */
 .thread { display: flex; flex-direction: column; gap: 18px; }
@@ -910,7 +922,9 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
 .composer {
   flex: none;
   background: var(--db-canvas);
-  padding: 10px var(--composer-inset) 14px;
+  /* The bar's own floor, including the phone's home-indicator strip: `viewport-fit=cover` means the
+     page really does reach the screen's edge, so the inset is the bar's to hold, at every width. */
+  padding: 10px var(--composer-inset) max(14px, env(safe-area-inset-bottom));
 }
 .composer-form { position: relative; max-width: var(--measure); margin: 0 auto; }
 .composer-row {
