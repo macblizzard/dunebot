@@ -435,10 +435,16 @@ document.addEventListener("change", function (event) {
 
   // The counter is a gauge — `used/window` — not a session total. The window is the model's own,
   // written onto the element by the server; a turn updates the numerator and leaves the denominator.
+  // A numerator past the window is drawn at limit (`over 1M`) rather than as an impossible pair: a
+  // driver that reports a running session total must not make the row read `9.5M/1M`.
   function setContext(used, window) {
     var node = document.getElementById("session-tokens");
     if (!node) return;
     var limit = window > 0 ? window : parseInt(node.getAttribute("data-window") || "0", 10);
+    if (limit > 0 && used > limit) {
+      node.textContent = "over " + shortCount(limit);
+      return;
+    }
     node.textContent = limit > 0 ? shortCount(used) + "/" + shortCount(limit) : shortCount(used);
   }
 

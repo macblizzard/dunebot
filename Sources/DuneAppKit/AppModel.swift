@@ -9034,10 +9034,14 @@ public final class AppModel: ObservableObject {
 
     /// How full the context is, `0…1`, or `nil` until the host has reported both numbers.
     /// The conversation header draws its gauge from this, so an unreported context is an absent
-    /// gauge rather than an empty one.
+    /// gauge rather than an empty one. A numerator past the window is **at limit**, not 700%: the
+    /// host's figure can exceed the window (a driver that reports a running session total, or a
+    /// window the registry under-states), and a bar that overflows its track is a drawing fault
+    /// rather than news. The exact numbers stay in `contextUsed`/`contextMax`, which the row's
+    /// tooltip and accessibility label spell out.
     public var contextFraction: Double? {
         guard let contextUsed, let contextMax, contextMax > 0 else { return nil }
-        return Double(contextUsed) / Double(contextMax)
+        return min(1, Double(contextUsed) / Double(contextMax))
     }
 
     public func clearSendError() { lastSendError = nil }

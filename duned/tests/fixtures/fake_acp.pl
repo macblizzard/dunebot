@@ -23,6 +23,7 @@ use warnings;
 use JSON::PP ();
 use IO::Socket::INET;
 use POSIX ();
+use Time::HiRes ();
 
 my $PROTOCOL_VERSION = 1;
 my $JSON = JSON::PP->new->utf8->canonical(0);
@@ -32,7 +33,9 @@ STDERR->autoflush(1);
 
 # The integration tests drive one child three ways: a normal turn (the default), one that answers
 # `session/cancel` (FAKE_ACP_MODE=hang), and one that dies mid-turn (FAKE_ACP_MODE=die). Two more
-# exercise the reasoning stream: `thought` and `thought-only`.
+# exercise the reasoning stream: `thought` and `thought-only`. `busy` and `chatty` are the two long
+# turns: `busy` keeps saying something for a while and then ends, `chatty` never stops. They exist to
+# prove the host's clock measures **silence**, not the length of a turn.
 my $MODE = defined $ENV{FAKE_ACP_MODE} ? lc($ENV{FAKE_ACP_MODE}) : 'turn';
 $MODE =~ s/^\s+|\s+$//g;
 
@@ -352,6 +355,27 @@ sub handle_prompt {
     }
     $state->{answered}{$session_id} = 1;
     $state->{prompts}++;
+
+    # A long turn that keeps working. `busy` says something every FAKE_ACP_TICK seconds (default
+    # 0.25) for FAKE_ACP_BUSY_SECS seconds (default 4) and then ends normally; `chatty` never stops.
+    # The point is the *intervals*, not the total: the host's clock must restart on every frame, so
+    # `busy` outlives a silence window several times over and still finishes, while `chatty` is what
+    # the whole-turn ceiling exists for. (The real numbers this stands in for are a 600 s window and
+    # a 25-minute turn; the test compresses the same rule into seconds so it can run in the suite.)
+    if ($MODE eq 'busy' || $MODE eq 'chatty') {
+        my $tick = defined $ENV{FAKE_ACP_TICK} ? $ENV{FAKE_ACP_TICK} + 0 : 0.25;
+        my $run_for = $MODE eq 'chatty'
+            ? 86_400
+            : (defined $ENV{FAKE_ACP_BUSY_SECS} ? $ENV{FAKE_ACP_BUSY_SECS} + 0 : 4);
+        my $started = Time::HiRes::time();
+        my $ticks = 0;
+        while (Time::HiRes::time() - $started < $run_for) {
+            chunk($session_id, 'tick ' . (++$ticks));
+            Time::HiRes::sleep($tick);
+        }
+        send_frame({ jsonrpc => '2.0', id => $message_id, result => prompt_result() });
+        return;
+    }
 
     # Reasoning and nothing else, then a normal end to the turn. A gateway that treats a text chunk
     # as the answer by default would publish this as the bot's reply.

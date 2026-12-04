@@ -468,3 +468,114 @@ fn a_real_opencode_negotiates_if_one_is_installed() {
     assert!(stdout.contains("protocol:      1"), "{stdout}");
     fs::remove_dir_all(&home).ok();
 }
+
+/// One error event from a failed CLI turn, by code. Panics with the whole stream if the turn did not
+/// fail, which is the interesting case: a `busy` turn that was cancelled would look like a bug here.
+fn failed_turn_code(out: &Output) -> (String, String) {
+    let events = json_lines(&out.stdout);
+    let errors = of_type(&events, "error");
+    assert_eq!(errors.len(), 1, "expected one error event, got: {events:?}");
+    (
+        errors[0]["code"].as_str().unwrap_or_default().to_string(),
+        errors[0]["message"].as_str().unwrap_or_default().to_string(),
+    )
+}
+
+/// **The clock measures silence, not length.** A turn that keeps producing updates runs for as long
+/// as it needs, however long that is relative to the silence window: this child says something every
+/// 200 ms for 5 s while the window is 1 s, so a whole-turn timer would have cancelled it five times
+/// over. (The live shape of the same rule is a 25-minute turn under a 600 s window.)
+#[test]
+fn a_turn_that_keeps_saying_something_is_never_cancelled() {
+    let home = scratch("idle-busy");
+    let shim = home.join("shim");
+    if !fake_opencode(&shim) {
+        eprintln!("skipping: perl (or the fixture) is not available for the fake ACP child");
+        fs::remove_dir_all(&home).ok();
+        return;
+    }
+    write_binding(&home, "aria", r#"{"harness":"opencode","model":null}"#);
+    let out = duned_env(
+        &home,
+        &path_with(&shim),
+        &["harness", "run", "aria", "--prompt", "count slowly"],
+        &[
+            ("FAKE_ACP_MODE", "busy"),
+            ("FAKE_ACP_BUSY_SECS", "5"),
+            ("FAKE_ACP_TICK", "0.2"),
+            // The silence window, an order of magnitude below the turn's length.
+            ("DUNE_HARNESS_TURN_TIMEOUT", "1"),
+        ],
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
+    let stderr = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert_eq!(out.status.code(), Some(0), "stdout:\n{stdout}\nstderr:\n{stderr}");
+    let events = json_lines(&out.stdout);
+    assert!(of_type(&events, "error").is_empty(), "a working turn was cancelled: {events:?}");
+    let done = of_type(&events, "turn_done");
+    assert_eq!(done.len(), 1, "{events:?}");
+    let ticks = of_type(&events, "update")
+        .iter()
+        .filter(|e| e["text"].as_str().is_some_and(|t| t.starts_with("tick ")))
+        .count();
+    assert!(ticks >= 15, "the child should have spoken throughout the turn, saw {ticks}");
+    fs::remove_dir_all(&home).ok();
+}
+
+/// A child that goes quiet is cancelled at the window, and the sentence says what happened: **no
+/// output for N seconds**, not "the turn did not finish within N seconds".
+#[test]
+fn a_silent_turn_is_cancelled_and_says_so() {
+    let home = scratch("idle-hang");
+    let shim = home.join("shim");
+    if !fake_opencode(&shim) {
+        eprintln!("skipping: perl (or the fixture) is not available for the fake ACP child");
+        fs::remove_dir_all(&home).ok();
+        return;
+    }
+    write_binding(&home, "aria", r#"{"harness":"opencode","model":null}"#);
+    let out = duned_env(
+        &home,
+        &path_with(&shim),
+        &["harness", "run", "aria", "--prompt", "this one hangs"],
+        &[("FAKE_ACP_MODE", "hang"), ("DUNE_HARNESS_TURN_TIMEOUT", "1")],
+    );
+    let (code, message) = failed_turn_code(&out);
+    assert_eq!(code, "harness_stalled", "{message}");
+    assert_eq!(message, "no output for 1s; sent `session/cancel`", "{message}");
+    fs::remove_dir_all(&home).ok();
+}
+
+/// A turn that never stops talking still ends: the ceiling is the backstop, and its message names it
+/// as a ceiling rather than pretending the agent timed out.
+#[test]
+fn a_turn_that_never_stops_is_ended_by_the_ceiling() {
+    let home = scratch("idle-chatty");
+    let shim = home.join("shim");
+    if !fake_opencode(&shim) {
+        eprintln!("skipping: perl (or the fixture) is not available for the fake ACP child");
+        fs::remove_dir_all(&home).ok();
+        return;
+    }
+    write_binding(&home, "aria", r#"{"harness":"opencode","model":null}"#);
+    let out = duned_env(
+        &home,
+        &path_with(&shim),
+        &["harness", "run", "aria", "--prompt", "never stop"],
+        &[
+            ("FAKE_ACP_MODE", "chatty"),
+            ("FAKE_ACP_TICK", "0.2"),
+            // Never silent, so only the ceiling can end it.
+            ("DUNE_HARNESS_TURN_TIMEOUT", "1"),
+            ("DUNE_TURN_CEILING_SECS", "3"),
+        ],
+    );
+    let (code, message) = failed_turn_code(&out);
+    assert_eq!(code, "harness_ceiling", "{message}");
+    assert!(
+        message.contains("3-second whole-turn ceiling") && message.contains("DUNE_TURN_CEILING_SECS"),
+        "the message must name the ceiling, not a timeout: {message}"
+    );
+    assert!(!message.contains("did not finish within"), "{message}");
+    fs::remove_dir_all(&home).ok();
+}

@@ -40,8 +40,9 @@ use tokio::sync::{broadcast, mpsc, oneshot};
 pub const PROTOCOL_VERSION: u32 = 1;
 
 // Timeouts are passed in, never defaulted here: `initialize` and `session/new` get 30 s at the call
-// site, and `session/prompt` gets `DUNE_HARNESS_TURN_TIMEOUT` (600 s by default). A constant here would
-// only be a second place to change the rule.
+// site, and `session/prompt` gets **no clock at all** — the turn loop ends it on a silence window
+// (600 s by default) or the whole-turn ceiling, so a turn that keeps talking is never cut off. A
+// constant here would only be a second place to change the rule.
 /// How long SIGTERM gets before SIGKILL.
 pub const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 /// How long SIGKILL gets to be observed before the ladder stops waiting. A killed process is gone
@@ -734,19 +735,45 @@ impl AcpClient {
         params: Value,
         timeout: Duration,
     ) -> Result<Value, AcpError> {
+        self.call_maybe(method, params, Some(timeout)).await
+    }
+
+    /// The same request with **no clock of its own**: the caller ends the wait.
+    ///
+    /// This is what `session/prompt` uses. ACP has no server-side deadline, and the only honest
+    /// measure of a long turn is whether the agent is still saying something — a number chosen for
+    /// chat replies cancels real work (a build, a research pass) at ten minutes. The turn loop holds
+    /// an idle window and a whole-turn ceiling and can cancel through `session/cancel`; a timeout
+    /// buried in the request cannot tell "working" from "stuck".
+    pub async fn call_unbounded(&self, method: &str, params: Value) -> Result<Value, AcpError> {
+        self.call_maybe(method, params, None).await
+    }
+
+    async fn call_maybe(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Option<Duration>,
+    ) -> Result<Value, AcpError> {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = oneshot::channel();
         self.pending.lock().unwrap().insert(id, tx);
         self.send(json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))?;
-        match tokio::time::timeout(timeout, rx).await {
-            Ok(Ok(Ok(value))) => Ok(value),
-            Ok(Ok(Err(error))) => Err(AcpError::Rpc { method: method.to_string(), error }),
+        let reply = match timeout {
+            Some(after) => match tokio::time::timeout(after, rx).await {
+                Ok(reply) => reply,
+                Err(_) => {
+                    self.pending.lock().unwrap().remove(&id);
+                    return Err(AcpError::Timeout { method: method.to_string(), after });
+                }
+            },
+            None => rx.await,
+        };
+        match reply {
+            Ok(Ok(value)) => Ok(value),
+            Ok(Err(error)) => Err(AcpError::Rpc { method: method.to_string(), error }),
             // The sender was dropped: the reader task gave up on the whole connection.
-            Ok(Err(_)) => Err(AcpError::Closed),
-            Err(_) => {
-                self.pending.lock().unwrap().remove(&id);
-                Err(AcpError::Timeout { method: method.to_string(), after: timeout })
-            }
+            Err(_) => Err(AcpError::Closed),
         }
     }
 
@@ -853,7 +880,7 @@ impl AcpClient {
         prompt: &[Value],
         timeout: Duration,
     ) -> Result<String, AcpError> {
-        self.session_prompt_with_usage(session_id, prompt, timeout)
+        self.session_prompt_with_usage(session_id, prompt, Some(timeout))
             .await
             .map(|reply| reply.stop_reason)
     }
@@ -864,22 +891,23 @@ impl AcpClient {
     /// names have moved between agents (`inputTokens` / `input_tokens` / `promptTokens`), so it is
     /// handed back as the raw object and normalised once in `harness::usage_from_reply`, where the
     /// rules live in one place. `None` means the agent said nothing about cost — never zero.
+    ///
+    /// `timeout: None` waits until the turn settles: the caller owns the clock (see
+    /// [`Self::call_unbounded`]), which is what a turn loop with an idle window needs.
     pub async fn session_prompt_with_usage(
         &self,
         session_id: &str,
         prompt: &[Value],
-        timeout: Duration,
+        timeout: Option<Duration>,
     ) -> Result<PromptReply, AcpError> {
-        let value = self
-            .call(
-                "session/prompt",
-                json!({
-                    "sessionId": session_id,
-                    "prompt": prompt,
-                }),
-                timeout,
-            )
-            .await?;
+        let params = json!({
+            "sessionId": session_id,
+            "prompt": prompt,
+        });
+        let value = match timeout {
+            Some(after) => self.call("session/prompt", params, after).await?,
+            None => self.call_unbounded("session/prompt", params).await?,
+        };
         Ok(PromptReply {
             stop_reason: value
                 .get("stopReason")

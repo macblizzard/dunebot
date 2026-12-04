@@ -145,7 +145,9 @@ ENVIRONMENT
   DUNED_ENGINE_HOME                Engine home whose profiles, skills and cron store are used.
   DUNED_ENGINE_WS                  Engine WebSocket API (default ws://127.0.0.1:9121/api/ws).
   DUNED_LOCAL_TOKEN_FILE           Override the local CLI token path.
-  DUNE_HARNESS_TURN_TIMEOUT        (harness run) Seconds one turn may take (default 600).
+  DUNE_HARNESS_TURN_TIMEOUT        (harness run) Seconds a turn may be silent before it is cancelled
+                                     (default 600). Updates restart the clock, so a working turn is
+                                     never cut off; `DUNE_TURN_CEILING_SECS` is the whole-turn backstop.
 
 EXAMPLES
   duned user add mo                # then type the password twice — the first account
@@ -260,7 +262,8 @@ BINDING
 
 ENVIRONMENT
   DUNED_HOME / DUNE_HOME       State directory; bots live under <home>/bots/BOTID/harness.
-  DUNE_HARNESS_TURN_TIMEOUT    Seconds one turn may run (default 600).
+  DUNE_HARNESS_TURN_TIMEOUT    Seconds a turn may be silent, then cancelled (default 600).
+  DUNE_TURN_CEILING_SECS       Whole-turn backstop, however busy the agent is (default 7200).
 "
     .to_string()
 }

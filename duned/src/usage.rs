@@ -82,7 +82,13 @@ fn totals_body(bot: &str, conversation_id: Option<&str>, conversation: UsageTota
 /// The live frame is better than this snapshot when the engine cooperates: a `usage_update` during
 /// the turn carries the agent's own `used` of `size`, and `message.done` publishes that. This route
 /// is what a reader that arrives later sees, and it answers the same question from the stored row.
-fn context_block(home: &std::path::Path, bot: &str, last: Option<&Value>) -> Value {
+/// [`gauge_for`] is the one place both numbers are read, so the REST block and the web page cannot
+/// disagree about what the composer shows.
+pub fn gauge_for(
+    home: &std::path::Path,
+    bot: &str,
+    last: Option<&Value>,
+) -> (Option<i64>, Option<u64>) {
     // `null`, never a stand-in `0` when nothing was reported: a driver that does not publish usage
     // (dsh's ACP profile returns no `usage` on `session/prompt`) used to answer `used: 0` beside the
     // catalogue's window, and the composer drew `0/1M` for a conversation that plainly had turns in
@@ -91,9 +97,16 @@ fn context_block(home: &std::path::Path, bot: &str, last: Option<&Value>) -> Val
     let used = used.map(|n| n.max(0));
     let bound = crate::harness::binding::load(home, bot).ok();
     let model = bound.as_ref().and_then(|b| b.binding.model.clone());
-    let window = bound
-        .as_ref()
-        .and_then(|b| crate::model_catalogue::context_window(home, b.driver.id, model.as_deref()));
+    let window = bound.as_ref().and_then(|b| {
+        crate::model_catalogue::context_window(home, b.driver.id, model.as_deref())
+    });
+    (used, window)
+}
+
+fn context_block(home: &std::path::Path, bot: &str, last: Option<&Value>) -> Value {
+    let (used, window) = gauge_for(home, bot, last);
+    let bound = crate::harness::binding::load(home, bot).ok();
+    let model = bound.as_ref().and_then(|b| b.binding.model.clone());
     json!({
         "used": used,
         "window": window,
