@@ -1300,6 +1300,42 @@ closed child, which is the `error` event. A turn that ends having sent no `agent
 has no answer to report, so it ends as `error` (`harness_no_reply`) with the empty assistant row
 withdrawn, rather than writing a blank bubble.
 
+### Progress notes ride inside the turn
+
+**The turn boundary is `stopReason`, not a message.** Text the agent emits while it works
+(`agent_message_chunk`) streams into the *same* assistant message, and every delta is the reply in
+progress. A bot therefore can — and must — narrate as it works: "read the config, now editing the
+route" is part of the answer it is already writing, and it does not end anything.
+
+The habit this replaces is the bug the owner reported: a bot that says "I'll now start the build" as
+a whole reply has ended its turn, and the build never runs. Three places state the rule:
+
+* the default soul's "A progress note never ends a turn" bullet (what a new bot is seeded with);
+* the `progress-notes` bundled skill, installed for every bot like `file-share`;
+* `instructions::TURN_RULE`, the host's own line prepended to **every** turn ahead of the owner's
+  documents — so a bot whose soul the owner replaced wholesale still reads it.
+
+**The continuation guard.** The host does not rely on wording alone. When a turn ends cleanly
+(`stopReason: end_turn`, no error, no Stop, no permission request) and its final lines still promise
+work — `I'll now`, `Next, I will`, `Let me`, `I'm going to`, `Next step`, `then I'll` — with no
+completed-work claim (`done`, `finished`, `here is`, `all set`…), the host sends **one** continuation
+prompt inside the same turn budget:
+
+```
+Continue: finish the task you were doing. Do not report progress as a separate reply.
+```
+
+The continuation is the same turn: same `turn_id`, same assistant row, same `message.done`, and its
+tokens are summed into that turn's usage. Each one writes an audit record `turn_auto_continued` with
+the bot (`profile`), which attempt it was, and the promise that fired — the reply's text is never
+recorded. It never fires on a cancelled turn, an error, `max_tokens`, a question to the owner, a
+permission request, or a reply that already claims completion.
+
+* **Cap:** 2 continuations per turn by default; `DUNE_AUTO_CONTINUE_MAX` changes it (`0` disables,
+  values above 4 are clamped to 4 so a typo cannot buy a model loop).
+* **Per bot:** `"auto_continue": false` in `harness/binding.json` (or `PATCH /v1/bots/{bot}` with
+  `{"auto_continue": false}`) switches the guard off for that bot only. Absent means on.
+
 ### The transcript is the daemon's
 
 The harness child holds no database. Every row — the user's words, the assistant's own words — is

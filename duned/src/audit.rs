@@ -114,6 +114,9 @@ pub const EVENTS: &[&str] = &[
     "pair.invite",
     "bots.routine_create",
     "bots.routine_state",
+    // The host continued a turn that ended on a promise instead of on finished work: one record per
+    // continuation, naming the bot and which attempt it was. The reply's text is never recorded.
+    "turn_auto_continued",
     // A scheduled fire the bot could not take at its window: queued behind the turn it was
     // already answering (`outcome: queued`), or skipped because that window closed first
     // (`outcome: skipped`). `detail` carries the sentence a person sees.
