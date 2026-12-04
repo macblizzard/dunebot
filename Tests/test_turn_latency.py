@@ -102,7 +102,8 @@ class ReplayAnswersWhatWasMissed(unittest.TestCase):
         self.assertIn("None => log.turn_start.unwrap_or(log.next_id),", replay)
         # A finished turn never replays itself into a fresh stream.
         self.assertNotIn("last_turn", TURN)
-        self.assertIn('"turn.idle" => self.turn_start = None,', TURN)
+        self.assertIn('"turn.idle" => {', TURN)
+        self.assertIn("self.turn_start = None;", TURN)
 
     def test_a_rolled_over_buffer_says_what_it_lost(self) -> None:
         replay = block(TURN, "fn replay(&self, bot: &str, last_event_id: Option<u64>) -> Replay {",

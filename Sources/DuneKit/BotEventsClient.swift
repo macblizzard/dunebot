@@ -957,9 +957,16 @@ public actor BotEventsClient {
         // drops believe a turn is still open and publish a completion over a finished bubble.
         if frame.event == "message.done" || frame.event == "error" || frame.event == "turn.idle",
            let bot = subscribed {
-            liveTurnIDs.removeValue(forKey: bot)
+            let wasLive = liveTurnIDs.removeValue(forKey: bot) != nil
             turnStartedAt = nil
             firstDeltaAt = nil
+            // `turn.idle` is the frame that says the turn is over even when `message.done` was the
+            // one that rolled out of the ring. It does not draw a row by itself, but a client that
+            // saw this turn start must finish its bubble — otherwise a reconnect would leave the
+            // spinner up with the answer already in the host's transcript.
+            if frame.event == "turn.idle", wasLive {
+                hub.yield(.messageComplete(session: attribution, text: ""))
+            }
         }
         // A gap means frames this client was owed are gone. The one that matters for the spinner is
         // `turn.idle`; ask the turn route once, exactly as a dropped stream does, so a client that

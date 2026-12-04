@@ -157,7 +157,7 @@ class ChoosingAModelPatchesTheBot(unittest.TestCase):
 class TheCounterShowsTurnAndSession(unittest.TestCase):
     def test_the_daemon_puts_usage_on_the_final_frame(self) -> None:
         call = HARNESS_TURN[HARNESS_TURN.index("let usage_frame = match outcome.usage"):
-                            HARNESS_TURN.index("hub().publish(&bot, \"turn.idle\"")]
+                            HARNESS_TURN.index("publish_turn_idle(&bot, turn_id)")]
         self.assertIn("st.store.record_turn_usage(", call,
                       "the row is written before the frame: the total already includes it")
         self.assertIn("st.store.usage_for_conversation(&session)", call)

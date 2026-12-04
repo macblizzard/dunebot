@@ -159,6 +159,11 @@ class TheClientsFollowTheTurnRoute(unittest.TestCase):
         gap = block(CLIENT, 'if frame.event == "replay.gap", let bot = subscribed {',
                     "guard let events = BotEventDecoder.events")
         self.assertIn("settleTurnIfEnded", gap, "a gap is answered by asking the turn route")
+        terminal = block(CLIENT, 'if frame.event == "message.done" || frame.event == "error"',
+                         "// A gap means frames this client was owed are gone.")
+        self.assertIn('if frame.event == "turn.idle", wasLive', terminal,
+                      "turn.idle finishes a bubble whose message.done rolled out")
+        self.assertIn('.messageComplete(session: attribution, text: "")', terminal)
 
     def test_a_send_that_already_ended_does_not_wait_for_a_frame(self):
         submit = block(MODEL, "private func submitTurn(", "/// Ask the host which path serves")

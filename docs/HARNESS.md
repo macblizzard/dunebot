@@ -1447,7 +1447,7 @@ apps already apply — no second vocabulary, no second set of switches:
 | `server_request` | `.request(ServerRequest)` | the approval / clarify / secure-entry card that method draws |
 | `request.cancel` | `.requestCancelled` | the card is **dismissed** — a withdrawal is not a deny |
 | `error` | `.error` **then** `.messageComplete` | the reason, then the partial text is kept as a row and the turn is finished |
-| `turn.idle` | (nothing) | the turn is over; the transcript is the durable copy. This is also the frame that clears a client's working state, and the ring's terminal state below is what a reconnect past it is owed |
+| `turn.idle` | (nothing) — but it **finishes** a bubble this client saw start | the turn is over; the transcript is the durable copy. This is also the frame that clears a client's working state, and the ring's terminal state below is what a reconnect past it is owed |
 
 The stream is attributed to the conversation the app has open for the bot (`start(bot:session:)`),
 because the pane is keyed by the id its `session.resume` returned while the daemon writes

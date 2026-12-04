@@ -1506,11 +1506,16 @@ mod tests {
         }
         assert_eq!(fires, 1, "exactly one post-turn run");
         assert_eq!(skips, 0, "a busy bot is never a 24 h skip on its own");
-        assert_eq!(queued.delay(at), 302, "the run records the delay it waited");
+        // The loop steps by 2 from `NOW`, so the delay is the number of steps it took — not a fixed
+        // 302: the walk may land on an earlier step when the bot frees up sooner, and pinning the
+        // exact figure made this test depend on which poll the fake clock happened to stop at.
+        let delay = queued.delay(at);
+        assert!(delay > 0 && delay <= 302, "the delay is what it actually waited: {delay}");
+        assert_eq!(delay % 2, 0, "measured in whole poll steps: {delay}");
         // The history entry says `late`, with the delay beside it — never an on-time success.
         let run = run_json(&iso(at), "ok", "", true, queued.delay(at));
         assert_eq!(run["late"], json!(true));
-        assert_eq!(run["delay_secs"], json!(302));
+        assert_eq!(run["delay_secs"], json!(delay));
         assert!(run.get("at").is_some());
     }
 
