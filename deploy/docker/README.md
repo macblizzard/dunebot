@@ -77,7 +77,7 @@ docker run -d --name duned \
   --restart unless-stopped \
   -p 127.0.0.1:8788:8788 \
   -v duned-data:/data \
-  -e DUNED_PUBLIC_HOST=my-host.tailnet-name.ts.net \
+  -e DUNED_PUBLIC_HOST=my-host.example.ts.net \
   -e DUNED_ENGINE_WS=ws://host.docker.internal:9121/api/ws \
   --add-host host.docker.internal:host-gateway \
   ghcr.io/macblizzard/dunebot:slim
@@ -316,7 +316,7 @@ CI; see "Building"). "On disk" is what `docker images` reports; "to pull" is the
 
 | Tag | Base (on disk) | `docker images` size | Compressed (pull) | Notes |
 |---|---|---|---|---|
-| `slim` | `gcr.io/distroless/static-debian12:nonroot` (6.2 MB) | **19 MB** | **4.8 MB** | one static binary: `duned` 0.11.5, 8.5 MB stripped |
+| `slim` | `gcr.io/distroless/static-debian12:nonroot` (6.2 MB) | **19 MB** | **4.8 MB** | one static binary: `duned` 0.11.6, 8.5 MB stripped |
 | `full` | `docker.io/library/alpine:3.22` (12.9 MB) | **461 MB** | **120 MB** | + `opencode` 2.4.3 (musl, 262 MB single binary) + `bash`, `git`, `libstdc++`, `tini` |
 | sidecar (tailnet profile, not an image of this repo) | `tailscale/tailscale:v1.104.7` (alpine) | **64 MB** | **~60 MB** | official Tailscale image, added as a second container by `compose.tailnet.yaml`; userspace networking (no `NET_ADMIN`, no `/dev/net/tun`, no kernel changes); ~30 MB idle RSS |
 
