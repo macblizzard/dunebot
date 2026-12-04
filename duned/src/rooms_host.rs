@@ -489,7 +489,9 @@ async fn ask_member(
         .ok_or_else(|| {
             format!("{bot} has no conversation for this room, so its turn was not asked")
         })?;
-    let fire = crate::harness_turn::fire_room_turn(st, &bot, &prompt, &conversation).await?;
+    let fire = crate::harness_turn::fire_room_turn(st, &bot, &prompt, &conversation)
+        .await
+        .map_err(|refusal| refusal.sentence().to_string())?;
     let (status, detail, said) = fire.outcome_with_text().await;
     match (status.as_str(), said) {
         ("ok", Some(text)) if !text.trim().is_empty() => Ok(text),

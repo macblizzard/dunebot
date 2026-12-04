@@ -114,6 +114,10 @@ pub const EVENTS: &[&str] = &[
     "pair.invite",
     "bots.routine_create",
     "bots.routine_state",
+    // A scheduled fire the bot could not take at its window: queued behind the turn it was
+    // already answering (`outcome: queued`), or skipped because that window closed first
+    // (`outcome: skipped`). `detail` carries the sentence a person sees.
+    "routines_refused",
     "rooms.list",
     "rooms.create",
     "rooms.send",
@@ -178,6 +182,14 @@ fn is_id(value: &str) -> bool {
         && bytes
             .iter()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+}
+
+/// A host-written sentence: printable ASCII, bounded, no newlines. This is deliberately narrower
+/// than "a string" — a stray prompt or a pasted credential is not printable-ASCII-by-accident in the
+/// same way, and the closed charset keeps one record on one line.
+fn is_detail(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    !bytes.is_empty() && bytes.len() <= 160 && bytes.iter().all(|b| (0x20..=0x7e).contains(b))
 }
 
 fn token_or<'a>(value: Option<&'a str>, fallback: &'a str) -> &'a str {
@@ -255,6 +267,11 @@ pub struct Event<'a> {
     pub profile: Option<&'a str>,
     pub error_code: Option<i64>,
     pub error_kind: Option<&'a str>,
+    /// One host-written sentence, for an event whose outcome a person must be able to read back
+    /// (`routines_refused`: a queued fire that later expired). Never caller text: see [`is_detail`],
+    /// which permits printable ASCII up to 160 bytes, and the module rule that no field may carry a
+    /// prompt.
+    pub detail: Option<&'a str>,
 }
 
 /// The open file and how much this process has written to it. `None` after a failed open/write, so
@@ -343,6 +360,7 @@ impl AuditLog {
             "profile",
             "error_code",
             "error_kind",
+            "detail",
         ];
         ORDER
             .iter()
@@ -421,6 +439,16 @@ impl AuditLog {
                     }
                     .to_string(),
                 ),
+            );
+        }
+        if let Some(detail) = e.detail {
+            record.insert(
+                "detail".to_string(),
+                Value::String(if is_detail(detail) {
+                    detail.to_string()
+                } else {
+                    "other".to_string()
+                }),
             );
         }
         Value::Object(record)

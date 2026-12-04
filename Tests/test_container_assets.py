@@ -73,6 +73,19 @@ class TheHostCanReachTheOwnerLab(unittest.TestCase):
         for package in ("openssh-client-default", "rsync", "curl"):
             self.assertIn(package, install, f"{package} belongs in the runtime stage")
 
+    def test_the_runtime_carries_the_timezone_database(self) -> None:
+        """A named routine timezone needs `/usr/share/zoneinfo`.
+
+        Without it a name like `Europe/Berlin` has no transitions to read, and the scheduler
+        would silently run the job at the wrong UTC hour — the defect this image change closes.
+        """
+        text = FULLFILE.read_text(encoding="utf-8")
+        install = text[text.index("RUN apk add --no-cache tini bash"):]
+        install = install[:install.index("\n\n")]
+        self.assertIn("tzdata", install, "tzdata belongs in the runtime stage")
+        self.assertIn("cp /usr/share/zoneinfo/UTC /etc/localtime", install,
+                      "the image's own clock is UTC, not the build host's")
+
     def test_no_key_is_baked_into_the_image(self) -> None:
         for name in ("id_rsa", "id_ed25519", "known_hosts", "/.ssh"):
             self.assertNotIn(name, FULLFILE.read_text(encoding="utf-8"),

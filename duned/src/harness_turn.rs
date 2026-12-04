@@ -2336,6 +2336,30 @@ pub fn running_turn(bot: &str) -> Option<String> {
 // A routine's turn: the same turn a send makes, fired by the scheduler
 // ---------------------------------------------------------------------------------------------
 
+/// Why a routine's (or a room's) fire was refused.
+///
+/// `Busy` is the bot's turn slot already taken: the caller may queue the fire for when that turn
+/// ends, which is what the routines scheduler does. `Refused` is everything else — a disabled bot,
+/// no harness binding — and is final.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum FireRefusal {
+    Busy(String),
+    Refused(String),
+}
+
+impl FireRefusal {
+    /// The one sentence a caller records or prints.
+    pub(crate) fn sentence(&self) -> &str {
+        match self {
+            Self::Busy(sentence) | Self::Refused(sentence) => sentence,
+        }
+    }
+
+    pub(crate) fn is_busy(&self) -> bool {
+        matches!(self, Self::Busy(_))
+    }
+}
+
 /// Fire one turn at a bot's harness with the routine's prompt — exactly the turn
 /// `POST /v1/bots/{bot}/messages` spawns, minus the HTTP surface: the same slot claim (so a
 /// routine never stacks a second turn on a bot that is answering), the same owner channel, the
@@ -2346,23 +2370,28 @@ pub fn running_turn(bot: &str) -> Option<String> {
 /// the room): [`fire_room_turn`] is the same turn in a conversation of the room's own.
 ///
 /// `Ok` is the turn id to watch (`turn_outcome`); `Err` is the sentence the caller records in the
-/// routine's history — a bot that is disabled, not harness-backed, or already answering.
+/// routine's history — a bot that is disabled, not harness-backed, or already answering (the last
+/// one is [`FireRefusal::Busy`], which the scheduler queues instead of losing the window).
 pub(crate) async fn fire_routine_turn(
     st: Arc<AppState>,
     bot: &str,
     prompt: &str,
-) -> Result<RoutineFire, String> {
+) -> Result<RoutineFire, FireRefusal> {
     if !valid_bot(bot) {
-        return Err(format!("`{bot}` is not a bot name this host can use"));
+        return Err(FireRefusal::Refused(format!(
+            "`{bot}` is not a bot name this host can use"
+        )));
     }
     if disabled(&st, bot) {
-        return Err(format!("{bot} is disabled — its routines are paused"));
+        return Err(FireRefusal::Refused(format!(
+            "{bot} is disabled — its routines are paused"
+        )));
     }
     if !binding::has_binding_file(&st.home, bot) {
-        return Err(format!(
+        return Err(FireRefusal::Refused(format!(
             "{bot} does not run on this host's harness: a host routine can only fire at a bot \
              the host itself runs"
-        ));
+        )));
     }
     let conversation = st.store.conversation_ensure(bot);
     claim_and_spawn(
@@ -2370,7 +2399,7 @@ pub(crate) async fn fire_routine_turn(
         bot,
         prompt,
         &conversation.id,
-        format!("{bot} is already answering a turn — the routine waits for the next window"),
+        format!("{bot} is already answering a turn"),
     )
 }
 
@@ -2389,18 +2418,22 @@ pub(crate) async fn fire_room_turn(
     bot: &str,
     prompt: &str,
     conversation: &Conversation,
-) -> Result<RoutineFire, String> {
+) -> Result<RoutineFire, FireRefusal> {
     if !valid_bot(bot) {
-        return Err(format!("`{bot}` is not a bot name this host can use"));
+        return Err(FireRefusal::Refused(format!(
+            "`{bot}` is not a bot name this host can use"
+        )));
     }
     if disabled(&st, bot) {
-        return Err(format!("{bot} is disabled, so it cannot answer in a room"));
+        return Err(FireRefusal::Refused(format!(
+            "{bot} is disabled, so it cannot answer in a room"
+        )));
     }
     if !binding::has_binding_file(&st.home, bot) {
-        return Err(format!(
+        return Err(FireRefusal::Refused(format!(
             "{bot} does not run on this host's harness: a room can only ask a bot the host \
              itself runs"
-        ));
+        )));
     }
     claim_and_spawn(
         st,
@@ -2423,7 +2456,7 @@ fn claim_and_spawn(
     prompt: &str,
     conversation_id: &str,
     busy: String,
-) -> Result<RoutineFire, String> {
+) -> Result<RoutineFire, FireRefusal> {
     // Before the claim and the spawn: see `RoutineFire` — a frame published before this receiver
     // exists is a frame this watcher will never see.
     let receiver = hub().channel(bot).subscribe();
@@ -2431,7 +2464,7 @@ fn claim_and_spawn(
     // Not queueable: a routine's or a room's turn has no app watching it, so a correction aimed at it
     // is answered with the 501 sentence rather than parked where nothing would fire it.
     let Some(claimed) = hub().claim(bot, &turn_id, false, false, conversation_id) else {
-        return Err(busy);
+        return Err(FireRefusal::Busy(busy));
     };
     // No owner stream: these turns fire with nobody watching, so an approval request must not wait
     // for an app that is not there. `headless` is what tells the harness to answer it itself.

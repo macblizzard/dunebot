@@ -275,12 +275,17 @@ LABEL org.opencontainers.image.title="duned + opencode + omp + codex + dsh" \
 # to reach them. Keys are not baked in: they live on the volume at `/data/ssh` (0600, mounted by the
 # operator), and a tailnet-only host is reached through the Tailscale sidecar rather than by
 # bundling tailscaled here. `curl` is here for the same reason — harnesses shell out to it.
+# `tzdata` is the host's clock rules: a routine's named timezone (`Europe/Berlin`) is resolved
+# against `/usr/share/zoneinfo`, and without it a named zone would silently schedule as UTC. The
+# `/etc/localtime` copy makes "no zone given" mean UTC in the image, matching `TZ` being unset.
 RUN apk add --no-cache tini bash git ca-certificates libstdc++ \
     openssh-client-default rsync curl \
     python3 py3-pip \
     xvfb x11vnc \
     openbox tint2 pcmanfm lxterminal xwallpaper font-dejavu xprop xwininfo xdotool \
     chromium \
+    tzdata \
+ && cp /usr/share/zoneinfo/UTC /etc/localtime \
  && addgroup -g 65532 -S duned \
  && adduser -u 65532 -G duned -S -H -h /data duned
 
