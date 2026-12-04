@@ -329,17 +329,16 @@ class TheLogSaysWhichPathRan(unittest.TestCase):
             self.assertIn(fact, joined, f"{fact} belongs on the correction line")
         self.assertIn('category: "paging"', body)
 
-    def test_a_size_change_with_no_hold_is_recorded_so_the_keeper_can_be_ruled_out(self) -> None:
-        body = block(KEEPER, "private func noteChangeWithNoHold", "\n        }")
-        self.assertIn("anchor not involved", body)
-        self.assertIn('category: "paging"', body)
-        self.assertIn("timeIntervalSince(lastIdleNote)", body,
-                      "throttled: a streaming reply grows the document once per token, and the ring "
-                      "holds 400 lines")
+    def test_a_page_growing_with_no_hold_writes_nothing(self) -> None:
+        # The page growing under the reader is the normal case, not a fault: a streaming reply adds
+        # height once per token, and this box's log ring holds 400 lines, so a line here buried
+        # everything worth reading. The correction line above is the one that says what moved.
+        self.assertNotIn("noteChangeWithNoHold", KEEPER)
+        self.assertNotIn("anchor not involved", KEEPER)
         called = block(KEEPER, "private func contentChanged() {", "\n        }")
-        idle = called.split("hold.isLive", 1)[1]
-        self.assertIn("noteChangeWithNoHold(", idle.split("let growth", 1)[0],
-                      "the no-hold path is where it is written, before any arithmetic")
+        idle = called.split("hold.isLive", 1)[1].split("let growth", 1)[0]
+        self.assertNotIn("ClientLog.note", idle,
+                         "the no-hold path must not log: nobody asked for a hold, so nothing is wrong")
 
 
 if __name__ == "__main__":
