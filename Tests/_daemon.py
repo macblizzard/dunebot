@@ -9,8 +9,7 @@ a file the rename has not reached yet skips instead of failing to import.
 from __future__ import annotations
 
 import pathlib
-
-import pytest
+import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -27,9 +26,12 @@ DAEMON = daemon_root()
 
 
 def require(path: pathlib.Path) -> None:
-    """Skip the module when a file it reads at import time has not been renamed yet."""
+    """Skip the module when a file it reads at import time has not been renamed yet.
+
+    Raised at import time, which `unittest` discovery turns into a skipped module — and which needs
+    no third-party runner. The source-guard job runs the standard library's discovery on a machine
+    that has no `pytest` installed, and one missing import there cost 44 modules their run.
+    """
     if not path.exists():
-        pytest.skip(
-            f"{path.relative_to(ROOT)} does not exist yet: it moves with the daemon rename",
-            allow_module_level=True,
-        )
+        raise unittest.SkipTest(
+            f"{path.relative_to(ROOT)} does not exist yet: it moves with the daemon rename")
