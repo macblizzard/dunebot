@@ -28,6 +28,9 @@
 //! requests never reach it, because it is not on the relay.
 
 mod assets;
+/// The stylesheet and scripts an operator may replace from `<home>/web/` on a running host.
+/// See `overrides.rs`.
+mod overrides;
 /// The bot's computer in the browser. See `computer.rs`.
 mod computer;
 /// What a new bot starts from — the host's one default. See `defaults.rs`.
@@ -100,6 +103,10 @@ pub struct Web {
     sessions: Mutex<HashMap<String, Session>>,
     pub turns: Arc<turn::Registry>,
     pub shelf: store::Shelf,
+    /// The stylesheet and the two scripts as this host serves them: the compiled copy unless an
+    /// operator put a replacement under `<home>/web/`. Read per request, so replacing the file and
+    /// refreshing the page is the whole workflow. See `overrides.rs`.
+    pub overrides: overrides::Overrides,
     /// The rooms a send is being fanned out for right now, so the page follows the log instead of
     /// waiting on a request that can take most of a minute. See `rooms.rs`.
     pub room_sends: rooms::RoomSends,
@@ -125,9 +132,14 @@ impl Web {
         home: PathBuf,
         tailnet: crate::setup::Tailnet,
     ) -> Arc<Self> {
+        // What the volume offers for the stylesheet and the scripts, read once here. A host with no
+        // `<home>/web` answers exactly the compiled bytes it always did (`overrides.rs`).
+        let overrides = overrides::Overrides::in_home(home.clone());
+        overrides.warm();
         Arc::new(Self {
             turns: Arc::new(turn::Registry::new(Arc::clone(&app), home.clone())),
             shelf: store::Shelf::in_home(&home),
+            overrides,
             room_sends: rooms::RoomSends::default(),
             home,
             app,
@@ -435,6 +447,9 @@ pub(crate) fn router_with(web: Arc<Web>) -> Router {
         .route("/app/pins", post(set_pin))
         .route("/app/rail", post(set_rail))
         .route("/app/assets/{file}", get(asset))
+        // Re-stat the volume overrides and say what is in force, for a deploy script that wants a
+        // confirmation instead of a guess. Writes nothing. See `overrides.rs`.
+        .route("/v1/web/assets/reload", post(reload_asset_overrides))
         // The layer carries the `Web` itself: the rail's group chats are resolved per page render,
         // and that read belongs beside the palette and the fold, not inside twenty handlers.
         .layer(axum::middleware::from_fn_with_state(Arc::clone(&web), headers_layer))
@@ -3452,7 +3467,22 @@ async fn delete_provider(
     }
 }
 
-async fn asset(Path(file): Path<String>) -> Response {
+/// `GET /app/assets/{file}` — one compiled web asset, or an operator's replacement from
+/// `<home>/web/`.
+///
+/// The stylesheet and the two scripts go through `overrides::answer`, which stats the volume copy
+/// per request (two small files), answers it when it is there, and otherwise answers the compiled
+/// bytes. Either way it carries an `ETag` and `Cache-Control: no-cache`, so a replaced file is
+/// picked up by a page refresh and `X-Dunebot-Asset` says which copy answered. The brand marks are
+/// not overridable and keep the immutable rule below.
+async fn asset(
+    State(web): State<Arc<Web>>,
+    Path(file): Path<String>,
+    headers: HeaderMap,
+) -> Response {
+    if let Some(answer) = web.overrides.answer(&file) {
+        return answer.into_response(&headers);
+    }
     let (body, mime) = match assets::get(&file) {
         Some(found) => found,
         None => return (StatusCode::NOT_FOUND, "no such asset").into_response(),
@@ -3467,6 +3497,35 @@ async fn asset(Path(file): Path<String>) -> Response {
         body,
     )
         .into_response()
+}
+
+/// `POST /v1/web/assets/reload` — re-stat `<home>/web/` and answer what is being served.
+///
+/// The deploy script's confirmation: `{"reloaded": ["app.css"], "source": "volume"}`. It writes
+/// nothing and creates nothing; it only reads files an operator already put there.
+///
+/// A device credential is required, but a request from this machine's own loopback is allowed
+/// without one: the route changes no state, and a script inside the container should not have to
+/// find the local token to confirm a file it just copied. A proxied request is not loopback —
+/// `tailscale serve` makes every tailnet peer arrive on 127.0.0.1 — so behind the sidecar the
+/// bearer is required, exactly as on every other `/v1` route (`routes::proxied`).
+async fn reload_asset_overrides(
+    State(web): State<Arc<Web>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+) -> Response {
+    let on_host = crate::routes::is_loopback(&peer) && !crate::routes::proxied(&headers);
+    if !on_host {
+        if let Err((status, body)) = crate::routes::require_device(&web.app, &headers) {
+            return (status, body).into_response();
+        }
+    }
+    let reloaded = web.overrides.reload();
+    Json(json!({
+        "reloaded": reloaded.names,
+        "source": reloaded.source,
+    }))
+    .into_response()
 }
 
 // ---------------------------------------------------------------------------------------------

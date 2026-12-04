@@ -266,16 +266,157 @@ document.addEventListener("change", function (event) {
     document.scrollingElement ||
     document.documentElement;
 
-  function atBottom() {
-    return scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 160;
+  // ---- the bar's floor ------------------------------------------------------
+  // The transcript must never be painted under the composer. The bar's real height is measured —
+  // it is not a constant: a draft that wraps to four lines makes it taller, the phone's safe-area
+  // inset adds a strip, the rail folding narrows the column and wraps the row — and handed to the
+  // stylesheet as `--composer-space`, which the scroll port adds to its own bottom padding and
+  // scroll padding. Where the layout already ends the port above the bar the measurement is 0 and
+  // nothing is wasted; where a bar settles over the rows it is the bar's own height, so the newest
+  // row can always be brought fully above it.
+  var composerBox = document.querySelector(".composer");
+
+  function reserveComposer() {
+    // Only a page whose transcript has its own port has room to reserve; a page that scrolls as a
+    // document is not this app's shape (`body`/`html` are a `100dvh` frame).
+    if (!composerBox || scroller === document.documentElement) return;
+    var bar = composerBox.getBoundingClientRect();
+    var port = scroller.getBoundingClientRect();
+    var space = Math.max(0, Math.round(port.bottom - bar.top));
+    document.documentElement.style.setProperty("--composer-space", space + "px");
   }
 
-  function scrollToEnd(smooth) {
-    if (smooth) {
-      scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" });
-    } else {
-      scroller.scrollTop = scroller.scrollHeight;
+  // Whether the reader is at the newest row. Follows growth only while this is true: someone who
+  // scrolled up to read is never yanked back down by an answer arriving behind them.
+  var pinned = true;
+  // One follow in flight, and a chunk that arrives during one is swallowed rather than queued —
+  // the Mac's `TranscriptTailFollow`, in the browser. Without it a streaming reply asks for a
+  // smooth scroll per token and the transcript never settles.
+  var following = false;
+  var owedFollow = false;
+  // A scroll this script asked for; its own scroll events are not the reader's.
+  var oursUntil = 0;
+
+  function distanceFromEnd() {
+    return Math.max(0, scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop);
+  }
+
+  function atBottom() {
+    return distanceFromEnd() < 48;
+  }
+
+  // One smooth scroll to the newest row, and one catch-up if content grew while it was running.
+  // `false` is a landing or a resize: those move at once, because an animation there reads as a
+  // scroll the reader did not ask for.
+  function followToEnd(smooth) {
+    pinned = true;
+    if (following) {
+      owedFollow = true;
+      return;
     }
+    var target = scroller.scrollHeight - scroller.clientHeight;
+    if (Math.abs(target - scroller.scrollTop) < 1) return;
+    following = true;
+    owedFollow = false;
+    oursUntil = Date.now() + 120;
+    if (!smooth) {
+      scroller.scrollTop = target;
+      following = false;
+      pinned = true;
+      return;
+    }
+    var settled = false;
+    var settle = function () {
+      if (settled) return;
+      settled = true;
+      scroller.removeEventListener("scrollend", settle);
+      following = false;
+      if (owedFollow) {
+        owedFollow = false;
+        followToEnd(true);
+      }
+    };
+    // `scrollend` where the browser has it; a timer is the fallback so a follow can never be left
+    // in flight forever and swallow every later chunk.
+    scroller.addEventListener("scrollend", settle);
+    scroller.scrollTo({ top: target, behavior: "smooth" });
+    window.setTimeout(settle, 700);
+  }
+
+  // The reader took the position back: a wheel, a finger, an arrow key. The follow in flight (if
+  // any) is abandoned and nothing queues from it.
+  function releaseScroll() {
+    following = false;
+    owedFollow = false;
+    oursUntil = 0;
+  }
+
+  scroller.addEventListener("scroll", function () {
+    if (following || Date.now() < oursUntil) return;
+    pinned = atBottom();
+  }, { passive: true });
+  scroller.addEventListener("wheel", releaseScroll, { passive: true });
+  scroller.addEventListener("touchstart", releaseScroll, { passive: true });
+  scroller.addEventListener("pointerdown", releaseScroll, { passive: true });
+  window.addEventListener("keydown", function (event) {
+    if (event.key === "PageUp" || event.key === "PageDown" || event.key === "Home"
+        || event.key === "End" || event.key === "ArrowUp" || event.key === "ArrowDown") {
+      releaseScroll();
+    }
+  });
+
+  // A landing: the transcript moves to its newest row at once, then refines once the bar and the
+  // rows have their real heights. Images, faces and `blocks.js` cards that land after that are
+  // followed by the observer below, and `load` takes one more look for a layout that settled late.
+  function landOnNewest() {
+    reserveComposer();
+    // The first move is synchronous: a deferred script runs with the document parsed, and a frame
+    // showing the top of a long conversation before the jump is the flash the owner would read as
+    // "my message is somewhere far below". The frames after it are the refinement — they move once
+    // the bar and the rows have their real heights.
+    scroller.scrollTop = scroller.scrollHeight;
+    pinned = true;
+    var jump = function () {
+      reserveComposer();
+      scroller.scrollTop = scroller.scrollHeight;
+      pinned = true;
+    };
+    window.requestAnimationFrame(function () { window.requestAnimationFrame(jump); });
+  }
+
+  // Content grew: a streaming chunk, a card drawn after the load, a face that decoded late.
+  function contentGrew() {
+    if (!pinned) return;
+    followToEnd(true);
+  }
+
+  // Every way the room the bar takes can change. A phone turning, the window dragged, the rail
+  // folded, the keyboard opening, a draft wrapped to another line: re-measure, and a reader who was
+  // at the newest row stays there — but do not leave a stale padding behind.
+  function watch(node, onResize) {
+    if (!node || typeof window.ResizeObserver !== "function") return;
+    new window.ResizeObserver(onResize).observe(node);
+  }
+  watch(composerBox, function () {
+    reserveComposer();
+    if (pinned) followToEnd(false);
+  });
+  watch(document.querySelector(".chat-inner"), function () { contentGrew(); });
+  window.addEventListener("resize", function () {
+    reserveComposer();
+    if (pinned) followToEnd(false);
+  });
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", function () {
+      reserveComposer();
+      if (pinned) followToEnd(false);
+    });
+  }
+
+  // The browser's own scroll restoration would put a Back press back where the reader *was* — a
+  // position that predates the newest row. Where this page opens is the script's to decide.
+  if (window.history && "scrollRestoration" in window.history) {
+    window.history.scrollRestoration = "manual";
   }
 
   // `1.2k` — the server prints the same thing (`count_short`), so a reload cannot change the number
@@ -337,7 +478,12 @@ document.addEventListener("change", function (event) {
   if (thread) {
     var bot = thread.getAttribute("data-bot");
     var turn = thread.getAttribute("data-turn");
-    scrollToEnd(false);
+    // Opening a conversation lands on its newest row — the owner's message after a send, whose
+    // reply then starts directly beneath it. `load` is the second look: a face, an image or a
+    // block card that arrives after the first pass would otherwise push the newest row down
+    // again, which is the scroll the owner was doing by hand after every message.
+    landOnNewest();
+    window.addEventListener("load", function () { if (pinned) followToEnd(false); });
 
     var bubble = document.getElementById("stream-bubble");
     if (turn) {
@@ -359,7 +505,7 @@ document.addEventListener("change", function (event) {
 
         if (event.type === "update" && event.kind === "agent_message_chunk" && event.text && bubble) {
           bubble.appendChild(document.createTextNode(event.text));
-          if (keep) scrollToEnd(true);
+          if (keep) followToEnd(true);
         } else if (event.type === "approval") {
           approvalCard(bot, event.key);
         } else if (event.type === "approval_expired") {
@@ -736,6 +882,10 @@ document.addEventListener("change", function (event) {
     var room = thread.getAttribute("data-room-id");
     var since = parseInt(thread.getAttribute("data-room-latest") || "0", 10) || 0;
     markSeen(room, since);
+    // A room opens on its newest line, the same landing a bot's conversation gets: without it the
+    // log opens at its oldest line and the reply that is streaming is at the far end of a scroll.
+    landOnNewest();
+    window.addEventListener("load", function () { if (pinned) followToEnd(false); });
 
     // One line, built from elements and **text nodes**. The words are never handed to the HTML
     // parser here: the host's markdown renderer draws the transcript, and a line that arrives while
@@ -776,7 +926,7 @@ document.addEventListener("change", function (event) {
       if (empty && empty.parentNode) empty.parentNode.removeChild(empty);
       appendLine(line);
       if (line.seq) markSeen(room, line.seq);
-      if (keep) scrollToEnd(true);
+      if (keep) followToEnd(true);
     });
 
     // The fan-out finished: the composer takes another line. The stream stays open, because a member
@@ -1035,6 +1185,26 @@ pub fn get(name: &str) -> Option<(&'static str, &'static str)> {
         "mark-blink.svg" => Some((MARK_BLINK, "image/svg+xml")),
         _ => None,
     }
+}
+
+/// The assets an operator may replace from `<home>/web/` on a running host (see `overrides.rs`):
+/// the stylesheet and the two scripts — the files a UI fix touches. The brand marks are not here
+/// on purpose: an SVG is not a fix lane, and the favicon must keep matching the build.
+pub const OVERRIDABLE: [(&str, &str, &str); 3] = [
+    ("app.css", CSS, "text/css; charset=utf-8"),
+    ("app.js", JS, "text/javascript; charset=utf-8"),
+    ("blocks.js", BLOCKS_JS, "text/javascript; charset=utf-8"),
+];
+
+/// `(name, compiled bytes, content-type)` for one overridable asset, or `None`.
+///
+/// The name is returned too so a caller can key a cache on the table's own `&'static str` instead
+/// of on a request string it would have to leak.
+pub fn overridable(name: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    OVERRIDABLE
+        .iter()
+        .find(|(asset, _, _)| *asset == name)
+        .copied()
 }
 
 #[cfg(test)]

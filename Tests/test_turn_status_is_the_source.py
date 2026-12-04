@@ -128,7 +128,8 @@ class TheRingKeepsTheTerminalState(unittest.TestCase):
 
 class TheClientsFollowTheTurnRoute(unittest.TestCase):
     def test_appmodel_asks_turn_and_clears_the_spinner(self):
-        refresh = block(MODEL, "private func refreshHarnessTurnState(_ bot: BotID) async {",
+        refresh = block(MODEL,
+                        "private func refreshHarnessTurnState(_ bot: BotID, evenWhileSending: Bool = false) async {",
                         "/// Retry a dropped connection")
         self.assertIn("await events.turnStatus(bot: bot)", refresh)
         self.assertIn("!status.running", refresh, "only the host's idle answer clears the flag")
@@ -168,7 +169,7 @@ class TheClientsFollowTheTurnRoute(unittest.TestCase):
     def test_a_send_that_already_ended_does_not_wait_for_a_frame(self):
         submit = block(MODEL, "private func submitTurn(", "/// Ask the host which path serves")
         self.assertIn("_ = try await events.send(bot: bot, text: text)", submit)
-        self.assertIn("await refreshHarnessTurnState(bot)", submit,
+        self.assertIn("await refreshHarnessTurnState(bot, evenWhileSending: true)", submit,
                       "the spinner follows /turn from the accepted send, not a timestamp")
 
     def test_a_web_stream_that_closed_without_a_terminal_frame_reloads(self):

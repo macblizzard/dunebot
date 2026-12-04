@@ -49,6 +49,47 @@ default-src 'none'; img-src 'self'; style-src 'self'; script-src 'self';
 connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'
 ```
 
+## Fixing the stylesheet or a script without a rebuild
+
+The CSS and the two scripts are compiled into the binary, which is right for a shipped image and slow
+for a one-line fix: a colour used to cost an image build and a container swap. So each of those names
+is also looked for on the volume, at `<DUNE_HOME>/web/<name>` — `/data/web/` on the container:
+
+| compiled asset | served at | volume override |
+|---|---|---|
+| `app.css` | `/app/assets/app.css` | `<home>/web/app.css` — `/data/web/app.css` |
+| `app.js` (the client script) | `/app/assets/app.js` | `<home>/web/app.js` |
+| `blocks.js` (the block renderer) | `/app/assets/blocks.js` | `<home>/web/blocks.js` |
+
+An override wins; a name with no file falls back to the compiled copy, so a host with no `web/`
+directory behaves exactly as it did before. **Nothing here writes.** The directory is never created,
+no override is ever copied back into the image, and an empty `web/` changes no byte served.
+
+A page load revalidates: these assets answer `Cache-Control: no-cache` and an `ETag` built from the
+file's mtime and size, so **replace the file and refresh the page** — no restart, no container swap.
+`X-Dunebot-Asset: volume` or `X-Dunebot-Asset: compiled` says which copy answered. A file caught
+mid-write is never served: the previous whole copy (or the compiled one) answers until the write
+settles. Nothing is watched — one `stat` per asset per request is the whole mechanism.
+
+To confirm from a deploy script, ask the host:
+
+```sh
+curl -sS -X POST http://127.0.0.1:8788/v1/web/assets/reload \
+  -H "Authorization: Bearer $(cat /data/local.token)"
+# {"reloaded":["app.css"],"source":"volume"}
+```
+
+`POST /v1/web/assets/reload` re-stats every override and answers `reloaded` (the names now in force)
+and `source` (`volume` when at least one is, else `compiled`). It requires a device credential — the
+local token above, a device's bearer — and also answers a request from this machine's own loopback,
+because it writes nothing and reads only files an operator already put there. A request that a proxy
+forwarded is not loopback (`routes::proxied`), so behind `tailscale serve` the bearer is required,
+exactly as on every other `/v1` route.
+
+**This is a fast lane for a fix, not a release.** An override is for a host that is already serving
+and cannot wait for a build; the same change still belongs in the repo, in `duned/assets/web/`, and
+in the next image, or the next container swap silently undoes it.
+
 ## Signing in
 
 A browser becomes a session with a **username and a password** — the same account the apps use. There

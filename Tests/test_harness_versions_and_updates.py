@@ -198,7 +198,7 @@ class TheBoardComparesTheNumberNotTheToolName(unittest.TestCase):
         self.assertIn("not_updatable_with_tag(driver, image_tag().as_deref())", UPDATE)
         # The unit cases: named when known, unnamed otherwise, and the architecture is a parameter
         # so the refusal can be proved without pretending to be another machine.
-        self.assertIn('not_updatable_for(opencode, Some("dunebot:full-0.11.3"), "riscv64")', UPDATE)
+        self.assertIn('not_updatable_for(opencode, Some("dunebot:full-0.11.4"), "riscv64")', UPDATE)
         self.assertIn('not_updatable_for(opencode, None, "riscv64")', UPDATE)
         # The board carries the sentence, so the page and both apps print one copy of it.
         self.assertIn("pub note: Option<String>", UPDATE)

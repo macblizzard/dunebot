@@ -2325,8 +2325,13 @@ public final class AppModel: ObservableObject {
     ///
     /// Only `running: false` clears anything. A live turn is left exactly as it is (it may not have
     /// produced a delta yet), and a refused read leaves the last state rather than inventing idle.
-    private func refreshHarnessTurnState(_ bot: BotID) async {
+    private func refreshHarnessTurnState(_ bot: BotID, evenWhileSending: Bool = false) async {
         guard harnessOwns(bot), let events = botEvents else { return }
+        // A submit in flight has set `isStreaming` but has not necessarily claimed its turn on the
+        // host yet: asking now can answer `running: false` about the *previous* turn and clear a
+        // spinner that belongs to the message being posted. The after-send call passes
+        // `evenWhileSending` because by then the POST has answered (a claim, or a refusal).
+        guard evenWhileSending || !sending else { return }
         guard let status = try? await events.turnStatus(bot: bot) else { return }
         guard selectedBotID == bot, !status.running else { return }
         guard isStreaming || !runningSessions.isEmpty else { return }
@@ -4314,7 +4319,7 @@ public final class AppModel: ObservableObject {
         // spinner follows the host's registry from the first moment, not a local timer: if `/turn`
         // already says it is over, this clears it now instead of waiting for a terminal frame that
         // may have been published before the stream attached.
-        await refreshHarnessTurnState(bot)
+        await refreshHarnessTurnState(bot, evenWhileSending: true)
         return .unknown
     }
 
