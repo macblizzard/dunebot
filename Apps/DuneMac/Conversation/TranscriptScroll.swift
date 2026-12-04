@@ -242,6 +242,18 @@ struct TranscriptScroll: View {
                 // should not — a resume's merge that grows the transcript without prepending
                 // anything, because `TranscriptPaging.merge` replaces the whole thing when the two
                 // pages do not overlap. Older rows arriving is named by the two doors below.
+                //
+                // A send is the exception, and it is the owner's own row appearing that names it:
+                // their words and the answer under them are the one growth nobody wants to hunt
+                // for with a scroll. The growth follower in the probe only moves a transcript that
+                // is already within its 28 pt slack of the end, so a reader who was a little above
+                // it — or one whose last frame landed a hair short — got their own message drawn
+                // under the floating composer with nothing to bring it up. Re-arm and jump here.
+                if !search.ownsScrollPosition,
+                   model.visibleTranscript.last?.role == .user {
+                    followsBottom = true
+                    scrollRequest += 1
+                }
                 follow(proxy)
             }
             // The model's own counter, which the one path that prepends today

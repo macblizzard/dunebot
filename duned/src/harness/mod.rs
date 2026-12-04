@@ -1533,6 +1533,14 @@ async fn drive(
     // the default is `turn_ceiling()`, two hours, which no real turn reaches.
     let ceiling = ctx.hard_deadline.unwrap_or_else(turn_ceiling);
     let ceiling_at = tokio::time::Instant::from_std(timing.started) + ceiling;
+    // One ticker for the whole turn, created **outside** the select. A `sleep(CANCEL_POLL)` built
+    // inside the loop restarts on every finished branch, so a turn that streams events faster than
+    // the poll interval never reaches the timeout and every control check in that arm — Stop, the
+    // silence window, and the owner's mid-turn correction — is starved for as long as the stream is
+    // chatty. That starvation is what refused a steer after 5 s on a turn that was plainly alive.
+    let mut poll_tick = tokio::time::interval(CANCEL_POLL);
+    poll_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    poll_tick.tick().await;
     // The loop ends with either the agent's stop reason or the first error. Both paths fall through
     // to the same drain below: a child that says something and then dies (or is cancelled) has
     // already put those words on the event queue, and dropping them would lose the partial answer
@@ -1543,7 +1551,7 @@ async fn drive(
                 Ok(reply) => break Ok(reply),
                 Err(other) => break Err(other.into()),
             },
-            _ = tokio::time::sleep(CANCEL_POLL) => {
+            _ = poll_tick.tick() => {
                 if let Some(deadline) = cancel_deadline {
                     if tokio::time::Instant::now() >= deadline {
                         break Err(HarnessError::new(
@@ -1584,6 +1592,14 @@ async fn drive(
                 if let Some(steer) = ctx.steer.as_ref() {
                     if let Ok(mut pending) = steer.try_lock() {
                         while let Ok(Steer { text, ack }) = pending.try_recv() {
+                            // The route gives up at 5 s and answers "not recorded", so a waiter
+                            // that has already gone must not have its words forwarded anyway: that
+                            // would put a correction in the session the app never drew, and the
+                            // owner's resend would land twice. A closed ack receiver is the only
+                            // signal that the sender stopped listening.
+                            if ack.is_closed() {
+                                continue;
+                            }
                             let blocks = [json!({"type": "text", "text": text})];
                             match client.session_prompt_queued(&session_id, &blocks) {
                                 Ok(()) => {

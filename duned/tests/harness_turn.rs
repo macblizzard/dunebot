@@ -2132,3 +2132,61 @@ fn a_turn_with_no_reported_usage_carries_null_and_records_nothing() {
     assert!(body["total"]["cost_usd"].is_null(), "{body}");
     assert!(body["last"].is_null(), "{body}");
 }
+
+/// A steer must reach a turn that is **busy**, not only an idle one.
+///
+/// The turn's control arm used to be a `sleep(CANCEL_POLL)` built *inside* the `select!`, so every
+/// finished branch restarted it: a driver that emits faster than the poll interval kept the timer
+/// from ever elapsing, and every check in that arm — Stop, the silence window and the owner's
+/// mid-turn correction — was skipped for as long as the stream was chatty. The route then answered
+/// `504 steer_timeout` ("did not take the correction within 5s") about a turn that was plainly
+/// alive and streaming, which the app showed as *steer refused*.
+///
+/// `FAKE_ACP_TICK=0.02` is deliberately faster than the 200 ms poll: with a rebuilt sleep the tick
+/// never fires, with one ticker for the whole turn it fires every 200 ms whatever the driver does.
+#[test]
+fn a_steer_lands_in_a_turn_that_streams_faster_than_the_control_tick() {
+    let (server, home) = serve_with("steer-chatty", "chatty", &[("FAKE_ACP_TICK", "0.02")]);
+    let server = server;
+    write_binding(&home, "aria", r#"{"harness":"opencode"}"#);
+
+    let (status, accepted) = request(
+        server.addr,
+        "POST",
+        "/v1/bots/aria/messages",
+        &server.token,
+        Some(&serde_json::json!({"text": "go"})),
+    );
+    assert_eq!(status, 200, "{accepted}");
+    let turn_id = accepted["turn_id"].as_str().expect("turn_id").to_string();
+    assert_eq!(accepted["steerable"], true, "a turn that can be corrected says so: {accepted}");
+
+    // Long enough that a starved tick would be several poll intervals behind: 50 chunks at 20 ms.
+    std::thread::sleep(Duration::from_millis(1000));
+
+    let started = std::time::Instant::now();
+    let (status, steered) = request(
+        server.addr,
+        "POST",
+        &format!("/v1/bots/aria/messages/{turn_id}/steer"),
+        &server.token,
+        Some(&serde_json::json!({"text": "use the other file"})),
+    );
+    let took = started.elapsed();
+    assert_eq!(status, 202, "a streaming turn takes the correction: {steered}");
+    assert_eq!(steered["steered"], true, "{steered}");
+    assert!(
+        took < Duration::from_secs(3),
+        "it was taken on the next poll, not after the 5 s timeout: {took:?}"
+    );
+
+    // `chatty` never ends on its own, so the turn is stopped rather than waited out.
+    let (status, cancelled) = request(
+        server.addr,
+        "POST",
+        &format!("/v1/bots/aria/messages/{turn_id}/cancel"),
+        &server.token,
+        None,
+    );
+    assert_eq!(status, 200, "{cancelled}");
+}

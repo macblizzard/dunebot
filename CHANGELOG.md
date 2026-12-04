@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.1.743
+
+- **Your own message now scrolls into view when you send it.** A new message could be drawn under
+  the floating composer with nothing to bring it up: the transcript only followed content when it was
+  already within a hair of the bottom, and the send-time jump was switched off. Sending a message now
+  always lands the conversation on it, and the answer under it, whatever the reading position was.
+- **A steer lands in a turn that is busy, not only an idle one.** The turn's control tick was rebuilt
+  on every loop pass, so a turn that was streaming faster than the tick starved every check in it:
+  the correction timed out after 5 s ("it was not recorded"), and Stop and the silence window were
+  just as starved. One ticker per turn now runs whatever the driver is doing. A control tick measured
+  against a driver that streams every 20 ms pins it.
+- **A refused send into a running turn becomes a correction.** When the panel forgot a turn was
+  running (a pane re-open, a restored conversation), the words went out as a second prompt and came
+  back `the bot is already answering a turn`. The client now asks the host which turn it is answering
+  and hands the words to the steer route, so the message lands instead of an error.
+
 ## 0.1.742
 
 - **A routine in a named timezone now fires at the right hour.** `0 9` with `Europe/Berlin` is 08:00

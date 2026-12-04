@@ -4263,6 +4263,22 @@ public final class AppModel: ObservableObject {
                     }
                 }
             }
+            // A turn the host is already answering is not a dead end — it is the correction path.
+            // The fast path above decides by *local* state (`isStreaming`), and a pane re-open or a
+            // restored cache drops that flag, so the send left as a second prompt and came back
+            // `409 turn_running`: the composer showed "the bot is already answering a turn" and the
+            // owner's words went nowhere. Ask the host which turn it is answering and hand the words
+            // to the steer route — same composer, same words, and the message lands.
+            if Self.isTurnAlreadyRunning(error), let bot = selectedBotID,
+               let turn = await liveHostTurn(for: bot) {
+                transcript.removeAll { $0.id == optimisticID }
+                if !isMidTurn { isStreaming = true }
+                draft = ""
+                ClientLog.note("prompt.submit answered 409 turn_running; steering \(turn) instead",
+                               level: .info, category: "send")
+                await steer(text, turnID: turn)
+                return
+            }
             if !isMidTurn { isStreaming = false }
             lastSendError = error.localizedDescription
             ClientLog.note("prompt.submit failed: \(error.localizedDescription)",
@@ -5746,6 +5762,21 @@ public final class AppModel: ObservableObject {
             announceNote(why)
             draft = text
             ClientLog.note("steer refused: \(why)", level: .warning, category: "send")
+        }
+    }
+
+    /// `409 turn_running` — the bot is answering, so these words belong to that turn and not to a
+    /// new one. Caught by the route's typed refusal and by a raw status, because the two reaches of
+    /// the client raise it in different shapes.
+    static func isTurnAlreadyRunning(_ error: Error) -> Bool {
+        guard let refusal = error as? BotEventsError else { return false }
+        switch refusal {
+        case .turnRunning:
+            return true
+        case .rejected(let status, _), .hostRefused(let status, _):
+            return status == 409
+        default:
+            return false
         }
     }
 
