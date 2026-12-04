@@ -35,18 +35,13 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # One matrix over the four published targets. Linux and macOS differ only in the runner and the
-  # cross linker, so they share every step that matters.
-  #
-  # Why not `cross` or `cargo-zigbuild`: both are third-party toolchains in a job that compiles the
-  # code guarding a host's credentials, and both need Docker (unavailable on macOS runners). The
-  # aarch64 Linux build is a plain rustup cross target plus Ubuntu's `gcc-aarch64-linux-gnu`; the
-  # bundled SQLite compiles through the `cc` crate, which picks up `aarch64-linux-gnu-gcc` from the
-  # target's default prefix. The macOS x86_64 build is `rustup target add x86_64-apple-darwin` on
-  # the arm64 runner, which Apple's SDK supports natively.
+  # One matrix over the four published targets. The Linux targets build **natively** on the
+  # self-hosted runners: amd64 on `hermes` (the host that runs this stack, label `X64`) and arm64 on
+  # `cloudhome` (label `ARM64`). The darwin targets need Apple's SDK, which no Linux host has, so
+  # they still use GitHub's macOS image until a self-hosted Mac runner exists.
   build:
     name: duned (${{ matrix.asset }})
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.runs_on }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -54,17 +49,16 @@ jobs:
         include:
           - asset: linux-x86_64
             target: x86_64-unknown-linux-gnu
-            os: ubuntu-latest
+            runs_on: [self-hosted, Linux, X64]
           - asset: linux-aarch64
             target: aarch64-unknown-linux-gnu
-            os: ubuntu-latest
-            cross_cc: aarch64-linux-gnu-gcc
+            runs_on: [self-hosted, Linux, ARM64]
           - asset: darwin-arm64
             target: aarch64-apple-darwin
-            os: macos-latest
+            runs_on: [macos-latest]
           - asset: darwin-x86_64
             target: x86_64-apple-darwin
-            os: macos-latest
+            runs_on: [macos-latest]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       # rustup ships on both runner images. No marketplace toolchain action: a compiler fetched by a
@@ -75,17 +69,9 @@ jobs:
           rustup default stable
           rustup target add "${{ matrix.target }}"
           cargo --version
-      - name: Cross C toolchain (aarch64 Linux)
-        if: matrix.cross_cc != ''
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y gcc-aarch64-linux-gnu
       - name: Build
         # `--locked` on purpose: a release must be built from the dependency graph that was tested,
         # not from whatever the resolver picks on the day of the tag.
-        env:
-          CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: ${{ matrix.cross_cc }}
-          CC_aarch64_unknown_linux_gnu: ${{ matrix.cross_cc }}
         run: cargo build --release --locked --target "${{ matrix.target }}"
         working-directory: duned
       # The binary is published under the installer's own name, so the download is one file with no
@@ -104,7 +90,7 @@ jobs:
   publish:
     name: Release assets
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64]
     permissions:
       contents: write
     steps:
