@@ -294,7 +294,9 @@ jobs:
             --base "$BASE_SHA" \
             --head HEAD
       - name: Test
-        run: cargo test
+        # One failing test binary used to stop the others from running at all: a stale assertion in
+        # `blocks` hid every integration suite behind it. Report all of them instead.
+        run: cargo test --no-fail-fast
         working-directory: duned
       - name: Build the release binary
         # A test build and a release build are not the same program: this is the artifact an

@@ -645,10 +645,14 @@ class TheReleaseWorkflowPublishesThoseAssets(unittest.TestCase):
         ):
             self.assertIn(target, WORKFLOW)
 
-    def test_linux_aarch64_gets_a_real_cross_toolchain(self) -> None:
-        # No `cross`/`zigbuild`: the aarch64 build is a rustup target plus Ubuntu's GNU cross gcc.
-        self.assertIn("gcc-aarch64-linux-gnu", WORKFLOW)
-        self.assertIn("CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER", WORKFLOW)
+    def test_linux_aarch64_builds_natively_on_its_own_runner(self) -> None:
+        # The aarch64 artifact is compiled on the ARM64 self-hosted runner (`cloudhome`), and
+        # x86_64 on the X64 one (`hermes`): no cross gcc and no linker override, so the C in the
+        # bundled SQLite is built by the architecture that runs it. Still no `cross`/`zigbuild`.
+        self.assertIn("runs_on: [self-hosted, Linux, ARM64]", WORKFLOW)
+        self.assertIn("runs_on: [self-hosted, Linux, X64]", WORKFLOW)
+        self.assertNotIn("gcc-aarch64-linux-gnu", WORKFLOW)
+        self.assertNotIn("CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER", WORKFLOW)
         self.assertNotIn("cargo install cargo-zigbuild", WORKFLOW)
         self.assertNotIn("cargo install cross", WORKFLOW)
 
