@@ -96,8 +96,9 @@ class TheFrameCountsTheRequestNotTheSpend(unittest.TestCase):
         # continued turn carries it forward (`last_context = joined.context`) so the gauge is the
         # newest attempt's occupancy, not the sum of what the continuation spent.
         self.assertIn("last_context = joined.context;", HARNESS_TURN)
-        self.assertIn("                            last_context,\n", HARNESS_TURN,
-                      "the frame is handed the recorded context, not a re-read of the usage block")
+        self.assertRegex(HARNESS_TURN,
+                         r"usage_frame\(\s*usage,\s*&totals,\s*last_context,\s*window,",
+                         "the frame is handed the recorded context, not a re-read of the usage block")
         self.assertIn("outcome.context,", WEB_TURN)
 
     def test_the_fallback_is_the_prompt_alone(self) -> None:
@@ -151,7 +152,8 @@ class TheEngineGaugeIsModelled(unittest.TestCase):
         # …and the stream has exactly one source: the answer chunk. Every other kind — the usage
         # update included — falls to the arm that publishes nothing.
         shipped = HARNESS_TURN.split("#[cfg(test)]", 1)[0]
-        self.assertEqual(shipped.count('"message.delta"'), 1,
+        producers = re.findall(r'hub\(\)\.publish\(\s*&emit_bot,\s*"message\.delta"', shipped)
+        self.assertEqual(len(producers), 1,
                          "a second producer of `message.delta` is a second definition of the answer")
         answer_arm = HARNESS_TURN.split("SessionUpdate::ASSISTANT_TEXT => {", 1)[1].split(
             "SessionUpdate::THOUGHT", 1)[0]

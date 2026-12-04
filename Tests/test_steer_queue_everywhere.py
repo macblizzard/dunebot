@@ -101,11 +101,12 @@ class TheQueueIsHandedOnAndNeverSwallowed(unittest.TestCase):
         )
         # And it is *after* the turn's own work returns, not on one arm of it: `run_turn` returns
         # however it ended — including a binding that will not load — and the wrapper always drains.
-        self.assertIn("run_turn(&st, &input, &bot, &turn_id).await", DRIVE)
+        self.assertIn("run_turn(&st, &input, &bot, &turn_id, &activity).await", DRIVE)
         self.assertLess(DRIVE.index("run_turn("), DRIVE.index("settle_or_drain("))
         self.assertTrue(RUN, "`run_turn` is gone")
         binding_error = RUN[RUN.index("Err(e) => {"):]
-        self.assertIn("return;", binding_error[: binding_error.index("}") + 1],
+        arm = binding_error[: binding_error.index("\n        }\n") + 1]
+        self.assertIn("return;", arm,
                       "a binding that will not load returns rather than skipping the drain")
 
     def test_the_queue_is_live_state_and_not_persisted(self):

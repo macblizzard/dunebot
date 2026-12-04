@@ -1164,6 +1164,7 @@ POST /v1/bots/BOTID/messages {"text": …}
 | `tool.update` | every `tool_call` / `tool_call_update` | `bot`, `turn_id`, `tool_call_id`, `title`, `kind`, `status` |
 | `approval` | every permission request (auto-answered with the narrowest allow) | `bot`, `turn_id`, `tool_call_id`, `title`, `kind`, `decision` |
 | `cancel` | the switch was pulled | `bot`, `turn_id`, `reason` |
+| `turn.heartbeat` | every 15 s while a turn is running (`DUNE_TURN_HEARTBEAT_SECS` overrides) | `bot`, `turn_id`, `elapsed` (seconds), `last` (last event kind) |
 | `message.done` | the turn ended | `bot`, `turn_id`, `session_id`, `message_id` (the last row this turn answered in), `text` (its last segment), `segments`, `stop_reason`, `usage` |
 | `error` | the turn failed (including `harness_no_reply`: it ended without an answer) | `bot`, `turn_id`, `code`, `message` |
 | `turn.idle` | the bot is free again | `bot`, `turn_id` |
@@ -1209,6 +1210,16 @@ running turn), so a client that has never heard of `queued` gets a `202` it alre
 the owner's row in the transcript at `at`, and no new event name. `queued` and `position` exist for a
 client that wants to draw "waiting behind this answer"; the transcript route's `queued` field on a row
 is the same fact, read from the same live queue, so the mark disappears exactly when the message fires.
+
+### A turn that ends badly still says so
+
+A stall, a ceiling/timeout, a cancel and a harness error all finish the assistant row the turn opened
+with whatever text it had, then a single one-line reason: what ended it, how long the turn ran, and the
+last event kind the harness was seen producing. The line is capped at 140 characters so it fits a pane.
+No bad ending withdraws the row or leaves the transcript empty, and no ending writes a second empty
+bubble: there is exactly one row, and the reason rides after the partial answer when there is one.
+`turn.heartbeat` is the other half of that promise — a client never has to guess whether a quiet turn
+is working or gone, and the heartbeat stops the moment the turn ends and the slot is released.
 
 ### What a turn cost
 

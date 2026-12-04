@@ -468,6 +468,15 @@ fn a_second_send_while_a_turn_runs_is_refused() {
     let (_, done) = wait_turn_done(&rx);
     assert_eq!(done["stop_reason"], "cancelled", "the agent ended the turn: {done}");
 
+    // A cancel is never silence: the transcript carries the owner's line and one reason row.
+    let (_, page) = request(server.addr, "GET", "/v1/bots/aria/messages", &server.token, None);
+    assert_eq!(page["total"], 2, "user row + reason row: {page}");
+    let reason = page["messages"][1]["text"].as_str().unwrap_or_default();
+    assert!(
+        reason.contains("Cancelled after") && reason.contains("Last seen"),
+        "a cancelled turn says why: {reason}"
+    );
+
     // And the next send is accepted (the slot was released).
     let (status, again) = request(
         server.addr,
@@ -588,9 +597,14 @@ fn a_dead_harness_reports_an_error_and_the_next_send_respawns() {
         .iter()
         .find(|m| m["role"] == "assistant")
         .expect("the partial answer");
+    let kept = assistant["text"].as_str().unwrap_or_default();
     assert!(
-        !assistant["text"].as_str().unwrap_or_default().is_empty(),
+        !kept.is_empty(),
         "the words spoken before the death were kept: {assistant}"
+    );
+    assert!(
+        kept.contains("Failed after") && kept.contains("Last seen"),
+        "the dead turn's row says why and what it last saw: {assistant}"
     );
 
     // The bot is idle again: the next send respawns a fresh child and completes. The stream is
@@ -615,6 +629,60 @@ fn a_dead_harness_reports_an_error_and_the_next_send_respawns() {
     let names: Vec<&str> = after.iter().map(|(name, _)| name.as_str()).collect();
     assert!(names.contains(&"message.done"), "the respawned child finished: {names:?}");
     assert_eq!(done["stop_reason"], "end_turn", "{done}");
+}
+
+/// A silent turn is not a mute spinner: the stream carries `turn.heartbeat` while it waits, and when
+/// the idle window ends it the transcript keeps one row that says why and what was last seen.
+#[test]
+fn a_stalled_turn_heartbeats_then_leaves_one_reason_row() {
+    let (server, home) = serve_with(
+        "stall-row",
+        "hang",
+        &[
+            ("DUNE_HARNESS_TURN_TIMEOUT", "2"),
+            ("DUNE_TURN_HEARTBEAT_SECS", "1"),
+        ],
+    );
+    let server = server;
+    write_binding(&home, "aria", r#"{"harness":"opencode"}"#);
+    let rx = open_stream(server.addr, "aria", &server.token);
+
+    let (status, accepted) = request(
+        server.addr,
+        "POST",
+        "/v1/bots/aria/messages",
+        &server.token,
+        Some(&serde_json::json!({"text": "this one hangs"})),
+    );
+    assert_eq!(status, 200, "{accepted}");
+
+    let (seen, done) = wait_turn_done(&rx);
+    assert_eq!(done["code"], "harness_stalled", "{done}");
+    let beats: Vec<&Value> = seen
+        .iter()
+        .filter(|(name, _)| name == "turn.heartbeat")
+        .map(|(_, value)| value)
+        .collect();
+    assert!(
+        !beats.is_empty(),
+        "a two-second quiet turn published a heartbeat: {seen:?}"
+    );
+    assert_eq!(beats[0]["turn_id"], accepted["turn_id"], "{beats:?}");
+    assert!(beats[0]["elapsed"].as_u64().is_some(), "{beats:?}");
+    assert!(
+        beats[0]["last"].as_str().is_some(),
+        "a heartbeat names the last event kind: {beats:?}"
+    );
+
+    let (_, page) = request(server.addr, "GET", "/v1/bots/aria/messages", &server.token, None);
+    assert_eq!(page["total"], 2, "user row + reason row: {page}");
+    let reason = page["messages"][1]["text"].as_str().unwrap_or_default();
+    assert!(
+        reason.contains("Stopped after")
+            && reason.contains("no output")
+            && reason.contains("Last seen"),
+        "a stalled turn says why in the transcript: {reason}"
+    );
 }
 
 /// The engine path must answer exactly as it did: a bot with no binding is proxied to the engine,
@@ -1091,8 +1159,8 @@ fn reasoning_streams_beside_the_answer_and_never_into_it() {
 }
 
 /// A turn that only thinks: no `agent_message_chunk` at all before `end_turn`. There is no answer to
-/// report, so the turn says so (an `error`), the empty assistant row is withdrawn, and the reasoning
-/// is never promoted into a reply.
+/// report, so the turn says so (an `error`) and leaves a one-line reason row in place of the empty
+/// assistant bubble; the reasoning is never promoted into a reply.
 #[test]
 fn a_thought_only_turn_is_reported_as_no_reply_not_as_an_answer() {
     let (server, home) = serve("thought-only", "thought-only");
@@ -1124,17 +1192,31 @@ fn a_thought_only_turn_is_reported_as_no_reply_not_as_an_answer() {
         "reasoning was reported as the answer's error text: {done}"
     );
 
-    // 4. No empty assistant row survives: the transcript is the user's message and nothing else.
+    // 4. The empty assistant bubble is gone, but the turn is not silent: the row that was opened is
+    //    finished with a one-line reason, so the transcript says what happened.
     let (status, page) = request(server.addr, "GET", "/v1/bots/aria/messages", &server.token, None);
     assert_eq!(status, 200, "{page}");
-    assert_eq!(page["total"], 1, "the empty answer was withdrawn: {page}");
+    assert_eq!(page["total"], 2, "the reason row replaced the empty answer: {page}");
     assert_eq!(page["messages"][0]["role"], "user");
+    assert_eq!(page["messages"][1]["role"], "assistant");
+    let reason = page["messages"][1]["text"].as_str().unwrap_or_default();
+    assert!(
+        reason.contains("Failed after") && reason.contains("Last seen"),
+        "the no-reply turn says why: {reason}"
+    );
     assert!(!page.to_string().contains(THOUGHT_MARKER), "{page}");
 
-    // 5. The roster's `last` falls back to the user's own line, never to the reasoning.
+    // 5. The roster's `last` is the reason row, never the reasoning.
     let (status, previews) = request(server.addr, "GET", "/v1/bots/previews", &server.token, None);
     assert_eq!(status, 200, "{previews}");
-    assert_eq!(previews["previews"]["aria"]["role"], "user", "{previews}");
+    assert_eq!(previews["previews"]["aria"]["role"], "assistant", "{previews}");
+    assert!(
+        previews["previews"]["aria"]["text"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("Failed after"),
+        "the roster shows the reason, not a silent turn: {previews}"
+    );
     assert!(
         !previews.to_string().contains(THOUGHT_MARKER),
         "reasoning reached the roster preview: {previews}"

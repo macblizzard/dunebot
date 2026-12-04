@@ -157,15 +157,15 @@ class ChoosingAModelPatchesTheBot(unittest.TestCase):
 class TheCounterShowsTurnAndSession(unittest.TestCase):
     def test_the_daemon_puts_usage_on_the_final_frame(self) -> None:
         # A continued turn sums its attempts for the spend, and carries the newest attempt's own
-        # context forward as `last_context` — so the slice starts at the merged total.
-        call = HARNESS_TURN[HARNESS_TURN.index("let usage_frame = match total_usage"):
-                            HARNESS_TURN.index("publish_turn_idle(&bot, turn_id)")]
+        # context forward as `last_context` — so the builder starts at the merged total.
+        call = HARNESS_TURN[HARNESS_TURN.index("let usage_for_turn = |session_id: &str|"):
+                            HARNESS_TURN.index("match outcome {")]
         self.assertIn("st.store.record_turn_usage(", call,
                       "the row is written before the frame: the total already includes it")
-        self.assertIn("st.store.usage_for_conversation(&session)", call)
+        self.assertIn("st.store.usage_for_conversation(session_id)", call)
         # The shape lives in the one builder, and the call site hands it the engine's own gauge.
-        self.assertIn("                            last_context,\n", call,
-                      "the composer's row is the engine's `usage_update`, not this turn's spend")
+        self.assertRegex(call, r"usage_frame\(\s*usage,\s*&totals,\s*last_context,\s*window,",
+                         "the composer's row is the engine's `usage_update`, not this turn's spend")
         frame = HARNESS_TURN[HARNESS_TURN.index("fn usage_frame("):HARNESS_TURN.index("\nfn fail(")]
         for key in ("input_tokens", "output_tokens", "total_tokens", "cost_usd",
                     "session_total_tokens", "session_turns", "context_used", "context_max"):
