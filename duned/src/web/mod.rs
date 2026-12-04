@@ -1659,11 +1659,8 @@ fn composer_markup(
     let searchable = rows.len() > 8;
     let PageUsage { used, window, total, input, output } = *spent;
     // `0/1M` before any turn, `14k/1M` after one: the gauge, not the conversation's lifetime sum.
-    // `window` missing is not a zero — the count is printed alone, with no made-up denominator.
-    //
-    // A number past the window is drawn **at limit**, with the word `over`: `9.5M/1M` is not a
-    // measurement any window can have, and printing it invites the reader to distrust the row. The
-    // true figure is still one hover away, in the title, word for word.
+    // `window` missing is not a zero — the count is printed alone, with no made-up denominator. A
+    // number past the window is drawn at limit (`over 1M`); the exact pair stays in the title.
     let gauge = match window {
         Some(limit) if used > limit as i64 => format!("over {}", count_short(limit as i64)),
         Some(limit) => format!("{}/{}", count_short(used), count_short(limit as i64)),
