@@ -125,7 +125,7 @@ class TheRoutesAreMounted(unittest.TestCase):
     def test_the_store_is_on_the_data_volume_and_in_the_database(self) -> None:
         self.assertIn('home.join("files")', FILES)
         self.assertIn("CREATE TABLE IF NOT EXISTS host_files", STORE)
-        self.assertIn("SCHEMA_VERSION: i32 = 7", STORE)
+        self.assertIn("SCHEMA_VERSION: i32 = 8", STORE)
 
     def test_the_rust_guards_exist_for_every_refusal(self) -> None:
         for guard in (

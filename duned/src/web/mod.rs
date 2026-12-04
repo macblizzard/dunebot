@@ -1392,16 +1392,20 @@ async fn conversation(
                             div class="empty" { p { "No messages yet. Say something." } }
                         }
                         @for row in shown.iter().copied() {
-                            (message_markup(
-                                &bot,
-                                &row.role,
-                                row.id,
-                                &row.content,
-                                row.timestamp,
-                                labels.get(&row.id).map(Vec::as_slice).unwrap_or(&[]),
-                                reactions.get(&format!("row:{}", row.id)).map(String::as_str),
-                                &session.csrf,
-                            ))
+                            @if row.kind == crate::store::KIND_BOT_MESSAGE {
+                                (bot_message_markup(&row, &faces))
+                            } @else {
+                                (message_markup(
+                                    &bot,
+                                    &row.role,
+                                    row.id,
+                                    &row.content,
+                                    row.timestamp,
+                                    labels.get(&row.id).map(Vec::as_slice).unwrap_or(&[]),
+                                    reactions.get(&format!("row:{}", row.id)).map(String::as_str),
+                                    &session.csrf,
+                                ))
+                            }
                         }
                         @if active.is_some() {
                             // The answer being written is the same shape as an answer already in
@@ -1760,6 +1764,44 @@ fn composer_markup(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+/// One bot-to-bot message, as both chats draw it: the *other* bot's face, its name, the direction
+/// it travelled, and the words without the label the agent reads.
+///
+/// The other bot is the receiver of an outgoing row and the sender of an incoming one — the chat
+/// you are looking at always speaks for itself, and the row always shows the other end. It is a
+/// message, not a card: the same reading column, the same head line and stamp as everything else,
+/// and the reply (when the exchange had one) under the words in a quieter body.
+fn bot_message_markup(row: &crate::store::HarnessRow, faces: &HashMap<String, String>) -> Markup {
+    let outgoing = row.bot_direction.as_deref() == Some("out");
+    let from = row.bot_from.clone().unwrap_or_default();
+    let to = row.bot_to.clone().unwrap_or_default();
+    // The bot this row is *about*: the one that is not this transcript's owner.
+    let other = if outgoing { to.clone() } else { from.clone() };
+    let text = row.bot_text.clone().unwrap_or_default();
+    let reply = row.bot_reply.clone().unwrap_or_default();
+    html! {
+        div class={ "msg bot-msg " (row.bot_direction.as_deref().unwrap_or("in")) }
+            data-role="bot-message"
+            data-direction=(row.bot_direction.as_deref().unwrap_or("in"))
+            data-text=(text.as_str()) {
+            div class="msg-head" {
+                (face::markup(&other, &face::for_bot(faces, &other), "face mini"))
+                span class="who" { (other) }
+                span class="bot-route" { (from) " → " (to) }
+                span class="bot-tag" { "bot message" }
+                (stamp_markup(row.timestamp))
+            }
+            div class="body bot-body" { (markdown::render(&text)) }
+            @if !reply.trim().is_empty() {
+                div class="bot-reply" {
+                    span class="bot-reply-label" { (to) " answered" }
+                    div class="body" { (markdown::render(&reply)) }
                 }
             }
         }

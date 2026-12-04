@@ -261,6 +261,10 @@ struct TranscriptScroll: View {
             // keeps their place, the anchor holds it if the rows above them changed, and only a
             // reader who was already at the end follows the new rows.
             .onChange(of: model.transcriptReloads) { _, _ in
+                // A re-read while a reply is being written re-reads the row being written: the
+                // growth that follows it is the live tail's, and holding the position for it would
+                // move the reader by the height of the answer once per chunk.
+                guard !model.isStreaming else { return }
                 anchorHold.hold(pinnedToBottom: followsBottom, reason: "the transcript was re-read")
             }
             .onChange(of: search.query) { _, _ in

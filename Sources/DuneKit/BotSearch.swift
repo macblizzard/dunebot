@@ -124,6 +124,44 @@ public struct BotMessageLabel: Hashable, Sendable {
     /// The host's own relay stamp is `Message from 🤖 name (@handle):` (and `Message to …` for the
     /// other side). Those are headers, not prose — the apps draw them above the bubble.
     public let isOutgoing: Bool
+    /// The answer, when this row is the sender's copy of an exchange the target answered.
+    ///
+    /// Only the host-stored kind carries it: a row parsed out of a `Message from …` sentence never
+    /// knows what came back, and drawing an empty reply block there would be inventing one.
+    public let reply: String?
+    /// The *other* bot's profile id, which is whose face the header draws. On the receiver's chat
+    /// that is the sender; on the sender's chat it is the target — a row that drew its own bot's face
+    /// on the outgoing side would look like the owner's message.
+    public let peerProfile: String?
+
+    public init(senderLabel: String,
+                senderProfile: String?,
+                targetLabel: String,
+                body: String,
+                isOutgoing: Bool,
+                reply: String? = nil,
+                peerProfile: String? = nil) {
+        self.senderLabel = senderLabel
+        self.senderProfile = senderProfile
+        self.targetLabel = targetLabel
+        self.body = body
+        self.isOutgoing = isOutgoing
+        self.reply = reply
+        self.peerProfile = peerProfile
+    }
+
+    /// `Aria → Cody` — the one line that says which way the message went, on both chats.
+    ///
+    /// Always sender-then-receiver, whichever side of the exchange is being drawn: the arrow is the
+    /// fact the row carries, and reversing it on the sender's chat would make the same exchange read
+    /// two different ways on two screens.
+    public var route: String {
+        let name: (String) -> String = { id in
+            guard let first = id.first else { return id }
+            return first.uppercased() + id.dropFirst()
+        }
+        return "\(name(senderProfile ?? senderLabel)) → \(name(targetLabel))"
+    }
 
     /// Prefix → the parsed label, or `nil` when this row was not written by another bot.
     public static func parse(_ text: String) -> BotMessageLabel? {

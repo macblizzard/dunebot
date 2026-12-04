@@ -1768,6 +1768,41 @@ pub struct PageQuery {
     pub limit: Option<i64>,
 }
 
+/// One stored row, as both the transcript route and the event stream answer it.
+///
+/// The two shapes are one function so an open chat cannot draw a row from the stream that differs
+/// from the same row after a re-read: `kind` says whether this is an ordinary chat row or one bot
+/// addressing another, and a bot row carries the participants beside it. `queued` is the owner's
+/// mid-turn message and is only ever added, never repeated.
+pub(crate) fn message_json(row: &HarnessRow, queued: Option<&usize>) -> Value {
+    let mut out = json!({
+        "id": row.id, "role": row.role, "text": row.content,
+        "at": row.timestamp, "session_id": row.session_id, "turn_id": row.turn_id,
+        "kind": row.kind,
+    });
+    if row.kind == crate::store::KIND_BOT_MESSAGE {
+        out["bot_message"] = json!({
+            "from": row.bot_from, "to": row.bot_to,
+            "direction": row.bot_direction, "text": row.bot_text, "reply": row.bot_reply,
+        });
+    }
+    if let Some(position) = queued {
+        // Additive: a reader that has never heard of `queued` draws an ordinary message.
+        out["queued"] = json!(position);
+    }
+    out
+}
+
+/// Publish a stored bot-message row on its bot's stream.
+///
+/// A bot message is not a turn: there is no `message.start`, no delta and no completion, because
+/// nothing is being generated. One frame, named `bot.message`, carrying the row exactly as
+/// `GET …/messages` would answer it — a chat that is open appends it where it belongs, and one that
+/// is closed reads it with the transcript on the next open.
+pub(crate) fn publish_bot_message(bot: &str, row: &HarnessRow) {
+    hub().publish(bot, "bot.message", &message_json(row, None));
+}
+
 pub async fn get_messages(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -1799,20 +1834,7 @@ pub async fn get_messages(
     // already a row here. The queue is what says it has not been said to the model yet, and where it
     // stands; the mark disappears the moment it fires, so it cannot outlive the wait it describes.
     let waiting = hub().queued_positions(&bot);
-    let messages: Vec<Value> = rows
-        .into_iter()
-        .map(|r| {
-            let mut row = json!({
-                "id": r.id, "role": r.role, "text": r.content,
-                "at": r.timestamp, "session_id": r.session_id, "turn_id": r.turn_id,
-            });
-            if let Some(position) = waiting.get(&r.id) {
-                // Additive: a reader that has never heard of `queued` draws an ordinary message.
-                row["queued"] = json!(position);
-            }
-            row
-        })
-        .collect();
+    let messages: Vec<Value> = rows.into_iter().map(|r| message_json(&r, waiting.get(&r.id))).collect();
     Ok(Json(json!({
         "bot": bot,
         "session_id": session_id,

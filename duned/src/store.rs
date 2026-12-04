@@ -49,6 +49,13 @@ pub struct Store {
 
 /// One row of a harness transcript (`harness_messages`), as any reader of this bot's conversation
 /// sees it.
+///
+/// `kind` is `chat` for everything a person or the agent said, and `bot-message` for one bot
+/// speaking to another. A bot-message row carries its participants (`bot_from`/`bot_to`), which
+/// way it travelled (`bot_direction`, `in` on the receiver's transcript and `out` on the sender's)
+/// and — on the sender's row, once the target has answered — the reply's own words in `bot_reply`.
+/// The row's `content` stays the labelled sentence the agent reads (`Assistant (cody) → Ops: …`),
+/// so nothing that consumes a transcript as a prompt has to learn a second shape.
 #[derive(Clone, Debug, Serialize)]
 pub struct HarnessRow {
     pub id: i64,
@@ -57,6 +64,13 @@ pub struct HarnessRow {
     pub role: String,
     pub content: String,
     pub timestamp: f64,
+    pub kind: String,
+    pub bot_from: Option<String>,
+    pub bot_to: Option<String>,
+    pub bot_direction: Option<String>,
+    /// The bare words, with no label: what the human-facing row draws.
+    pub bot_text: Option<String>,
+    pub bot_reply: Option<String>,
 }
 
 /// One search hit: the row and the bot whose conversation it belongs to. The transcript row itself has
@@ -187,7 +201,10 @@ const CARD_SNAPSHOT_RETENTION_SECONDS: f64 = 180.0 * 86_400.0;
 /// 7 — `host_files`: the files a bot saved to the data volume and the owner downloaded from a signed
 ///     link (`docs/FILES.md`). The bytes are on disk; this is the one row that knows what a name
 ///     means, so a listing and a download agree after a restart.
-pub(crate) const SCHEMA_VERSION: i32 = 7;
+/// 8 — the bot-message kind on `harness_messages`: `kind`, the two participants, the direction and
+///     the reply. One bot speaking to another is a row in *both* transcripts (`bot_message.rs`), and
+///     five nullable columns are the whole shape; the labelled sentence stays in `content`.
+pub(crate) const SCHEMA_VERSION: i32 = 8;
 
 impl Store {
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
@@ -217,6 +234,9 @@ impl Store {
         }
         if from < 7 {
             conn.execute_batch(SCHEMA_V7)?;
+        }
+        if from < 8 {
+            conn.execute_batch(SCHEMA_V8)?;
         }
         if from < SCHEMA_VERSION {
             // A const integer formatted into a pragma: there is no bound-parameter form for this one.
@@ -519,6 +539,56 @@ const SCHEMA_V7: &str = "
     );
     CREATE INDEX IF NOT EXISTS idx_host_files_created ON host_files(created_at DESC);
 ";
+
+/// Schema 8 — one bot's words in another bot's transcript.
+///
+/// Five columns on the transcript table rather than a table beside it: a bot message *is* a
+/// transcript row, it belongs in the same ordering, paging, search and archive as everything else,
+/// and a reader that joins it in from a second table would have to re-sort the conversation to
+/// place it. The participant columns are null on every row a person or the agent wrote, which is
+/// why `kind` defaults to `chat`: an older reader sees an ordinary user row and nothing breaks.
+const SCHEMA_V8: &str = "
+    ALTER TABLE harness_messages ADD COLUMN kind TEXT NOT NULL DEFAULT 'chat';
+    ALTER TABLE harness_messages ADD COLUMN bot_from TEXT;
+    ALTER TABLE harness_messages ADD COLUMN bot_to TEXT;
+    ALTER TABLE harness_messages ADD COLUMN bot_direction TEXT;
+    ALTER TABLE harness_messages ADD COLUMN bot_text TEXT;
+    ALTER TABLE harness_messages ADD COLUMN bot_reply TEXT;
+    CREATE INDEX IF NOT EXISTS idx_harness_messages_kind ON harness_messages(bot, kind);
+";
+
+/// The `kind` on every transcript row a person or the agent wrote: the column's default, so a row
+/// from an older release and a row from this one read the same.
+pub const KIND_CHAT: &str = "chat";
+
+/// The `kind` on a row one bot addressed to another. The participants and the direction ride in
+/// the columns beside it; see `Store::append_bot_message`.
+pub const KIND_BOT_MESSAGE: &str = "bot-message";
+
+/// The columns every `HarnessRow` reader selects, in the order `harness_row_from` reads them.
+/// One list, so the paged transcript, the single-row read and the search cannot disagree about
+/// which column is which when one of them gains a field.
+const HARNESS_COLUMNS: &str = "m.id, m.session_id, m.turn_id, m.role, m.content, m.timestamp, \
+                               m.kind, m.bot_from, m.bot_to, m.bot_direction, m.bot_text, m.bot_reply";
+
+/// Read one `HarnessRow` from `HARNESS_COLUMNS`, starting at `base` — 0 for a plain select, 1 when
+/// a caller (the search) put `m.bot` in front of them.
+fn harness_row_from(r: &rusqlite::Row<'_>, base: usize) -> rusqlite::Result<HarnessRow> {
+    Ok(HarnessRow {
+        id: r.get(base)?,
+        session_id: r.get(base + 1)?,
+        turn_id: r.get(base + 2)?,
+        role: r.get(base + 3)?,
+        content: r.get(base + 4)?,
+        timestamp: r.get(base + 5)?,
+        kind: r.get(base + 6)?,
+        bot_from: r.get(base + 7)?,
+        bot_to: r.get(base + 8)?,
+        bot_direction: r.get(base + 9)?,
+        bot_text: r.get(base + 10)?,
+        bot_reply: r.get(base + 11)?,
+    })
+}
 
 /// One `host_files` row. Shared by the single-row read and the listing, so the two cannot disagree
 /// about which column is the content type.
@@ -1389,24 +1459,16 @@ impl Store {
     /// exactly the part of the transcript the summary has to stand in for.
     pub fn conversation_unfolded(&self, bot: &str, id: &str) -> Vec<HarnessRow> {
         let conn = self.conn.lock().unwrap();
-        let sql = "SELECT id, session_id, turn_id, role, content, timestamp
-                   FROM harness_messages
-                   WHERE bot = ?1 AND conversation_id = ?2 AND folded = 0
-                     AND length(trim(content)) > 0
-                   ORDER BY id ASC";
-        conn.prepare(sql)
+        let sql = format!(
+            "SELECT {HARNESS_COLUMNS} FROM harness_messages m
+             WHERE m.bot = ?1 AND m.conversation_id = ?2 AND m.folded = 0
+               AND length(trim(m.content)) > 0
+             ORDER BY m.id ASC"
+        );
+        conn.prepare(&sql)
             .and_then(|mut stmt| {
                 let rows = stmt
-                    .query_map(params![bot, id], |r| {
-                        Ok(HarnessRow {
-                            id: r.get(0)?,
-                            session_id: r.get(1)?,
-                            turn_id: r.get(2)?,
-                            role: r.get(3)?,
-                            content: r.get(4)?,
-                            timestamp: r.get(5)?,
-                        })
-                    })?
+                    .query_map(params![bot, id], |r| harness_row_from(r, 0))?
                     .filter_map(|r| r.ok())
                     .collect();
                 Ok(rows)
@@ -1449,6 +1511,69 @@ impl Store {
         )
         .ok();
         conn.last_insert_rowid()
+    }
+
+    /// One bot's words in another bot's transcript — the row `bot_message.rs` writes after a
+    /// delivery, and the one both apps draw without the label.
+    ///
+    /// `direction` is `in` on the receiver's transcript and `out` on the sender's, so a reader never
+    /// has to work out which side it is looking at from the names: the same exchange is two rows,
+    /// each saying who spoke to whom and which end of it this chat holds. `content` is the labelled
+    /// sentence the agent reads (`Assistant (cody) → Ops: …`) — the human-facing row ignores it and
+    /// draws the bare words from the participant columns.
+    ///
+    /// The role is the honest one per side: a message that arrived is a `user` row in the
+    /// receiver's transcript (that is what the receiver's agent saw), and one that left is an
+    /// `assistant` row in the sender's. Nothing else about the row differs from a chat row, which
+    /// is what keeps paging, search and the archive working without a second query.
+    pub fn append_bot_message(
+        &self,
+        bot: &str,
+        session_id: &str,
+        from: &str,
+        to: &str,
+        direction: &str,
+        content: &str,
+        text: &str,
+        reply: Option<&str>,
+    ) -> i64 {
+        let conversation = self.conversation_ensure(bot);
+        let role = if direction == "out" { "assistant" } else { "user" };
+        let conn = self.conn.lock().unwrap();
+        conn.execute(
+            "INSERT INTO harness_messages
+                (bot, session_id, turn_id, role, content, timestamp, conversation_id,
+                 kind, bot_from, bot_to, bot_direction, bot_text, bot_reply)
+             VALUES (?1, ?2, '', ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+            params![
+                bot,
+                session_id,
+                role,
+                content,
+                now(),
+                conversation.id,
+                KIND_BOT_MESSAGE,
+                from,
+                to,
+                direction,
+                text,
+                reply
+            ],
+        )
+        .ok();
+        conn.last_insert_rowid()
+    }
+
+    /// One row by its id, in the same shape `harness_page` answers — what a bot-message write
+    /// hands the event stream so an open chat draws the row it just stored.
+    pub fn harness_row(&self, bot: &str, id: i64) -> Option<HarnessRow> {
+        let conn = self.conn.lock().unwrap();
+        conn.query_row(
+            &format!("SELECT {HARNESS_COLUMNS} FROM harness_messages m WHERE m.bot = ?1 AND m.id = ?2"),
+            params![bot, id],
+            |r| harness_row_from(r, 0),
+        )
+        .ok()
     }
 
     /// Append a row to a **named** conversation, for the one caller that knows which one it means: a
@@ -1523,36 +1648,27 @@ impl Store {
     ) -> Vec<HarnessRow> {
         let conn = self.conn.lock().unwrap();
         let limit = limit.clamp(1, 200);
+        // One column list, one mapper: the paged read, the single-row read and the search all ask
+        // for a `HarnessRow`, and three copies of eleven indices is three places to forget a column.
         let sql = match before_id {
-            Some(_) => {
-                "SELECT m.id, m.session_id, m.turn_id, m.role, m.content, m.timestamp
-                 FROM harness_messages m
+            Some(_) => format!(
+                "SELECT {HARNESS_COLUMNS} FROM harness_messages m
                  JOIN conversations c
                    ON c.id = m.conversation_id AND c.bot = m.bot AND c.archived = 0
                  WHERE m.bot = ?1 AND m.id < ?2
                  ORDER BY m.id DESC LIMIT ?3"
-            }
-            None => {
-                "SELECT m.id, m.session_id, m.turn_id, m.role, m.content, m.timestamp
-                 FROM harness_messages m
+            ),
+            None => format!(
+                "SELECT {HARNESS_COLUMNS} FROM harness_messages m
                  JOIN conversations c
                    ON c.id = m.conversation_id AND c.bot = m.bot AND c.archived = 0
                  WHERE m.bot = ?1
                  ORDER BY m.id DESC LIMIT ?2"
-            }
+            ),
         };
         let rows = || -> rusqlite::Result<Vec<HarnessRow>> {
-            let mut stmt = conn.prepare(sql)?;
-            let map = |r: &rusqlite::Row<'_>| -> rusqlite::Result<HarnessRow> {
-                Ok(HarnessRow {
-                    id: r.get(0)?,
-                    session_id: r.get(1)?,
-                    turn_id: r.get(2)?,
-                    role: r.get(3)?,
-                    content: r.get(4)?,
-                    timestamp: r.get(5)?,
-                })
-            };
+            let mut stmt = conn.prepare(&sql)?;
+            let map = |r: &rusqlite::Row<'_>| -> rusqlite::Result<HarnessRow> { harness_row_from(r, 0) };
             let mut rows: Vec<HarnessRow> = match before_id {
                 Some(before) => stmt.query_map(params![bot, before, limit], map)?.filter_map(|r| r.ok()).collect(),
                 None => stmt.query_map(params![bot, limit], map)?.filter_map(|r| r.ok()).collect(),
@@ -1577,28 +1693,23 @@ impl Store {
             .replace('%', "\\%")
             .replace('_', "\\_");
         let pattern = format!("%{escaped}%");
-        let sql = "SELECT m.bot, m.id, m.session_id, m.turn_id, m.role, m.content, m.timestamp
-                   FROM harness_messages m
-                   JOIN conversations c
-                     ON c.id = m.conversation_id AND c.bot = m.bot AND c.archived = 0
-                   WHERE m.role IN ('user', 'assistant')
-                     AND m.content IS NOT NULL AND length(trim(m.content)) > 0
-                     AND m.content LIKE ?1 ESCAPE '\\'
-                   ORDER BY m.timestamp DESC, m.id DESC LIMIT ?2";
-        conn.prepare(sql)
+        let sql = format!(
+            "SELECT m.bot, {HARNESS_COLUMNS}
+             FROM harness_messages m
+             JOIN conversations c
+               ON c.id = m.conversation_id AND c.bot = m.bot AND c.archived = 0
+             WHERE m.role IN ('user', 'assistant')
+               AND m.content IS NOT NULL AND length(trim(m.content)) > 0
+               AND m.content LIKE ?1 ESCAPE '\\'
+             ORDER BY m.timestamp DESC, m.id DESC LIMIT ?2"
+        );
+        conn.prepare(&sql)
             .and_then(|mut stmt| {
                 let rows = stmt
                     .query_map(params![pattern, limit.clamp(1, 200)], |r| {
                         Ok(HarnessHit {
                             bot: r.get(0)?,
-                            row: HarnessRow {
-                                id: r.get(1)?,
-                                session_id: r.get(2)?,
-                                turn_id: r.get(3)?,
-                                role: r.get(4)?,
-                                content: r.get(5)?,
-                                timestamp: r.get(6)?,
-                            },
+                            row: harness_row_from(r, 1)?,
                         })
                     })?
                     .filter_map(|r| r.ok())
@@ -1646,27 +1757,23 @@ impl Store {
         count: i64,
     ) -> Vec<HarnessRow> {
         let conn = self.conn.lock().unwrap();
-        let sql = "SELECT id, session_id, turn_id, role, content, timestamp
-                   FROM (SELECT m.id, m.session_id, m.turn_id, m.role, m.content, m.timestamp
-                         FROM harness_messages m
-                         JOIN conversations c
-                           ON c.id = m.conversation_id AND c.bot = m.bot
-                         WHERE m.bot = ?1 AND m.conversation_id = ?2 AND m.folded = 0
-                           AND length(trim(m.content)) > 0
-                         ORDER BY m.id DESC LIMIT ?3)
-                   ORDER BY id ASC";
-        conn.prepare(sql)
+        let sql = format!(
+            "SELECT {HARNESS_COLUMNS}
+             FROM (SELECT m.id, m.session_id, m.turn_id, m.role, m.content, m.timestamp,
+                          m.kind, m.bot_from, m.bot_to, m.bot_direction, m.bot_reply
+                   FROM harness_messages m
+                   JOIN conversations c
+                     ON c.id = m.conversation_id AND c.bot = m.bot
+                   WHERE m.bot = ?1 AND m.conversation_id = ?2 AND m.folded = 0
+                     AND length(trim(m.content)) > 0
+                   ORDER BY m.id DESC LIMIT ?3) m
+             ORDER BY m.id ASC"
+        );
+        conn.prepare(&sql)
             .and_then(|mut stmt| {
                 let rows = stmt
                     .query_map(params![bot, conversation_id, count.clamp(0, 64)], |r| {
-                        Ok(HarnessRow {
-                            id: r.get(0)?,
-                            session_id: r.get(1)?,
-                            turn_id: r.get(2)?,
-                            role: r.get(3)?,
-                            content: r.get(4)?,
-                            timestamp: r.get(5)?,
-                        })
+                        harness_row_from(r, 0)
                     })?
                     .filter_map(|r| r.ok())
                     .collect();
@@ -1699,27 +1806,17 @@ impl Store {
     /// the conversation the owner just put away.
     pub fn harness_preview(&self, bot: &str) -> Option<HarnessRow> {
         let conn = self.conn.lock().unwrap();
-        conn.query_row(
-            "SELECT m.id, m.session_id, m.turn_id, m.role, m.content, m.timestamp
+        let sql = format!(
+            "SELECT {HARNESS_COLUMNS}
              FROM harness_messages m
              JOIN conversations c
                ON c.id = m.conversation_id AND c.bot = m.bot AND c.archived = 0
              WHERE m.bot = ?1 AND length(trim(m.content)) > 0
                AND m.role IN ('user','assistant')
-             ORDER BY m.id DESC LIMIT 1",
-            params![bot],
-            |r| {
-                Ok(HarnessRow {
-                    id: r.get(0)?,
-                    session_id: r.get(1)?,
-                    turn_id: r.get(2)?,
-                    role: r.get(3)?,
-                    content: r.get(4)?,
-                    timestamp: r.get(5)?,
-                })
-            },
-        )
-        .ok()
+             ORDER BY m.id DESC LIMIT 1"
+        );
+        conn.query_row(&sql, params![bot], |r| harness_row_from(r, 0))
+            .ok()
     }
 
     /// The bot whose transcript was written to most recently — the bot the owner last spoke to.

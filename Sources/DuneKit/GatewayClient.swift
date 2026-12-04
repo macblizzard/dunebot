@@ -1315,6 +1315,60 @@ public struct TranscriptEntry: Identifiable, Hashable, Sendable {
         }
     }
 
+    /// One bot speaking to another, as the host stores it.
+    ///
+    /// A bot message is a transcript row with participants: the words arrived in the receiver's chat
+    /// as a `user` row and left the sender's as an `assistant` row, and the *same* exchange is drawn
+    /// in both. `from`/`to` are profile ids (a sender with no profile carries its own name), so each
+    /// side can draw the other bot's face from the roster.
+    public struct BotMessage: Hashable, Sendable {
+        public let from: String
+        public let to: String
+        /// `in` on the receiver's transcript, `out` on the sender's — which end of the exchange this
+        /// chat holds, never inferred from the names.
+        public let direction: String
+        /// The bare words, with the host's label already taken off.
+        public let text: String
+        /// The answer, on the sender's row only, when the exchange had one.
+        public let reply: String?
+
+        public init(from: String, to: String, direction: String, text: String, reply: String?) {
+            self.from = from
+            self.to = to
+            self.direction = direction
+            self.text = text
+            self.reply = reply
+        }
+
+        public var isOutgoing: Bool { direction == "out" }
+
+        /// The bot this row is *about*: the other end of the exchange. On the receiver's chat that is
+        /// the sender; on the sender's it is the receiver.
+        public var peer: String { isOutgoing ? to : from }
+
+        /// `Aria → Cody`, in the roster's own spelling of a name.
+        public var route: String { "\(BotMessage.displayName(from)) → \(BotMessage.displayName(to))" }
+
+        /// A profile id as a name: `cody` → `Cody`. A sender that had no profile arrives with its
+        /// name already title-cased by the host, so this is a no-op for it.
+        public static func displayName(_ id: String) -> String {
+            guard let first = id.first else { return id }
+            return first.uppercased() + id.dropFirst()
+        }
+
+        /// The label the row's header machinery already knows how to draw — the shared
+        /// `BotMessageLabel` keeps both shells' headers identical to the ones a parsed label produced.
+        public var label: BotMessageLabel {
+            BotMessageLabel(senderLabel: BotMessage.displayName(from),
+                            senderProfile: from,
+                            targetLabel: BotMessage.displayName(to),
+                            body: text,
+                            isOutgoing: isOutgoing,
+                            reply: reply,
+                            peerProfile: peer)
+        }
+    }
+
     public let id: String
     public let rowID: Int64?
     public let role: Role
@@ -1322,6 +1376,9 @@ public struct TranscriptEntry: Identifiable, Hashable, Sendable {
     public let at: Date?
     /// Present on `role: "tool"` rows that came from the host's projection.
     public let tool: ToolDetail?
+    /// Present when this row is one bot addressing another (`kind: "bot-message"`). The row's `text`
+    /// is then the bare words; the header, the face and the direction come from here.
+    public let botMessage: BotMessage?
     /// The message as the user wrote it: the host's `@image:` reference lines are bookkeeping, not
     /// part of the sentence, and a bubble that prints them shows an absolute path where the picture
     /// (or its name) belongs.
@@ -1350,7 +1407,8 @@ public struct TranscriptEntry: Identifiable, Hashable, Sendable {
                 text: String,
                 at: Date? = nil,
                 tool: ToolDetail? = nil,
-                attachments: [SentAttachment] = []) {
+                attachments: [SentAttachment] = [],
+                botMessage: BotMessage? = nil) {
         self.id = id
         self.rowID = rowID
         self.role = role
@@ -1358,6 +1416,7 @@ public struct TranscriptEntry: Identifiable, Hashable, Sendable {
         self.at = at
         self.tool = tool
         self.attachments = attachments
+        self.botMessage = botMessage
     }
 }
 
@@ -1657,6 +1716,12 @@ public enum ClientEvent: Sendable {
     /// composer's counter. `sessionTotal` is the conversation's running total *including* this turn,
     /// so a reader adds nothing to it.
     case turnUsage(session: SessionID, input: Int, output: Int, total: Int, sessionTotal: Int)
+    /// One bot speaking to another: the row the host stored, pushed under `bot.message`.
+    ///
+    /// Not a turn — there is no start, no delta and no completion, because nothing is generated.
+    /// `entry.id` is `harness-<row id>`, the same id the transcript route gives that row, so a row
+    /// that arrives here and again in a later re-read replaces itself instead of doubling.
+    case botMessage(session: SessionID, entry: TranscriptEntry)
     case request(ServerRequest)
     case requestCancelled(id: ServerRequestID, reason: String?)
     case sessionUpdated(SessionID)
