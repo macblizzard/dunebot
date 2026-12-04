@@ -92,8 +92,12 @@ class TheFrameCountsTheRequestNotTheSpend(unittest.TestCase):
         self.assertIn("harness::context_gauge(Some(&usage), engine_context, window)", HARNESS_TURN)
         self.assertIn("crate::harness::context_gauge(Some(&usage), outcome.context, window)",
                       WEB_TURN)
-        # …and the engine's number is what the turn recorded, not a field read off the frame.
-        self.assertIn("outcome.context,", HARNESS_TURN)
+        # …and the engine's number is what the turn recorded, not a field read off the frame. A
+        # continued turn carries it forward (`last_context = joined.context`) so the gauge is the
+        # newest attempt's occupancy, not the sum of what the continuation spent.
+        self.assertIn("last_context = joined.context;", HARNESS_TURN)
+        self.assertIn("                            last_context,\n", HARNESS_TURN,
+                      "the frame is handed the recorded context, not a re-read of the usage block")
         self.assertIn("outcome.context,", WEB_TURN)
 
     def test_the_fallback_is_the_prompt_alone(self) -> None:

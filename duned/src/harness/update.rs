@@ -604,7 +604,7 @@ fn fail(status: StatusCode, code: &str, message: impl Into<String>) -> (StatusCo
 /// The image tag the deployment says it was started from, when it says one.
 ///
 /// Docker cannot tell a container its own tag, so this is a variable the run command or compose
-/// file sets (`-e DUNEBOT_IMAGE_TAG=dunebot:full-0.11.4`). Absent is not an error: the note then
+/// file sets (`-e DUNEBOT_IMAGE_TAG=dunebot:full-0.11.5`). Absent is not an error: the note then
 /// says "this image" without naming a tag rather than inventing one.
 pub fn image_tag() -> Option<String> {
     std::env::var("DUNEBOT_IMAGE_TAG")
@@ -2091,9 +2091,9 @@ mod tests {
     #[test]
     fn a_driver_with_no_asset_for_the_platform_names_the_platform_and_the_image() {
         let opencode = find("opencode").unwrap();
-        let named = not_updatable_for(opencode, Some("dunebot:full-0.11.4"), "riscv64");
+        let named = not_updatable_for(opencode, Some("dunebot:full-0.11.5"), "riscv64");
         assert!(named.contains("riscv64"), "{named}");
-        assert!(named.contains("(`dunebot:full-0.11.4`)"), "{named}");
+        assert!(named.contains("(`dunebot:full-0.11.5`)"), "{named}");
         assert_eq!(named.lines().count(), 1, "one sentence: {named}");
 
         let unnamed = not_updatable_for(opencode, None, "riscv64");

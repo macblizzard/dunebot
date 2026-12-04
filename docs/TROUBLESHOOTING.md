@@ -114,7 +114,7 @@ are parked. A host whose log shows `child=cold` on turns a couple of minutes apa
 whose idle window was shorter than the pause between two messages — the 0.11.x default was 60 s, and
 that is the fault this section exists for.
 
-Measured on `dune-live` (`dunebot:full-0.11.4`, duned 0.11.4, opencode 2.4.3, one bot pinned to
+Measured on `dune-live` (`dunebot:full-0.11.5`, duned 0.11.5, opencode 2.4.3, one bot pinned to
 `opencode-go/deepseek-v4.1-flash`), the same four numbers for the same conversation:
 
 | case | `to_prompt_ms` | first token | first answer word |
