@@ -29,7 +29,7 @@ case there, with:
 | `botDelete` | `DELETE /v1/bots/{bot}` | — (bridge purge) | `host` |
 | `transcript` | `GET /v1/bots/{bot}/messages` | `session.resume`, `session.history` | `host` |
 | `send` | `POST /v1/bots/{bot}/messages` | `prompt.submit` | `host` |
-| `cancel` | `POST /v1/bots/{bot}/messages/{turn}/cancel` | `session.interrupt` | `host` |
+| `cancel` | `POST /v1/bots/{bot}/stop` | `session.interrupt` | `host` |
 | `answer` | `POST /v1/bots/{bot}/messages/{turn}/answer` | — (JSON-RPC response) | `host` |
 | `attach` | `POST /v1/bots/{bot}/attachments` | `file.attach`, `image.attach_bytes` | `host` |
 | `botSoul` | `GET`+`PUT` `/v1/bots/{bot}/instructions` | `profiles.configure` | `host` |

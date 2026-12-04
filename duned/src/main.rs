@@ -681,6 +681,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             post(harness_turn::cancel_turn),
         )
         .route(
+            "/v1/bots/{profile}/stop",
+            // Addressed to the bot, never to a turn id: Stop ends whatever this bot is running, so
+            // an app with a stale or absent turn id cannot turn the button into a no-op. 200 with
+            // `stopped:false` when nothing runs — never a 404. See harness_turn.rs.
+            post(harness_turn::stop_turn),
+        )
+        .route(
             "/v1/bots/{profile}/messages/{turn_id}/steer",
             // A correction delivered into the *running* turn: a `user` row at the point it was sent,
             // and a second `session/prompt` on the live session. 501 when the driver cannot be steered

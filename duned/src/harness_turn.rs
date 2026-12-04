@@ -208,9 +208,16 @@ struct Queued {
 /// which is a refusal an owner can act on, not a dropped message.
 pub const MAX_QUEUED: usize = 8;
 
+/// How long a Stop waits for a just-claimed turn to publish its child pid before answering. The
+/// window is between the claim (the route's 202) and `AcpClient::spawn` returning, which is
+/// milliseconds; this is a floor for a loaded host, not a wait for a cold `initialize`.
+const STOP_HANDLE_WAIT_MS: u64 = 2_000;
+
 /// One turn in flight.
 struct RunningTurn {
     cancel: harness::CancelFlag,
+    /// The live child, so Stop can kill it without waiting for the turn loop.
+    handle: harness::TurnHandle,
     turn_id: String,
     started: f64,
     /// The turn's owner channel. The app's answer arrives by request id on
@@ -264,6 +271,8 @@ enum SteerHand {
 /// steer channel.
 struct Claimed {
     cancel: harness::CancelFlag,
+    /// The live child behind this turn; `run_turn` fills it from the real process.
+    handle: harness::TurnHandle,
     owner: Arc<OwnerHub>,
     /// The receiving end of the steer channel. The *sending* end stays in the hub's `RunningTurn`, which
     /// is what the steer route reads — one owner for "who can be steered right now".
@@ -278,6 +287,7 @@ struct QueuedTurn {
     /// The transcript row the owner's words were already written to when they were queued.
     row: i64,
     cancel: harness::CancelFlag,
+    handle: harness::TurnHandle,
     owner: Arc<OwnerHub>,
     steered: harness::SteerReceiver,
     conversation_id: String,
@@ -461,6 +471,7 @@ impl TurnHub {
             return None;
         }
         let cancel = harness::CancelFlag::default();
+        let handle = harness::TurnHandle::default();
         let owner = OwnerHub::new();
         let (steer, steered) = tokio::sync::mpsc::unbounded_channel::<harness::Steer>();
         // `steer` is moved into the running entry below; `steered` goes back to the spawned turn.
@@ -468,6 +479,7 @@ impl TurnHub {
             bot.to_string(),
             RunningTurn {
                 cancel: cancel.clone(),
+                handle: handle.clone(),
                 turn_id: turn_id.to_string(),
                 started: unix_now(),
                 owner: Arc::clone(&owner),
@@ -479,6 +491,7 @@ impl TurnHub {
         );
         Some(Claimed {
             cancel,
+            handle,
             owner,
             steered: Arc::new(tokio::sync::Mutex::new(steered)),
         })
@@ -575,9 +588,11 @@ impl TurnHub {
         };
         let turn_id = format!("turn-{}", crate::auth::random_token(12));
         let cancel = harness::CancelFlag::default();
+        let handle = harness::TurnHandle::default();
         let owner = OwnerHub::new();
         let (steer, steered) = tokio::sync::mpsc::unbounded_channel::<harness::Steer>();
         turn.cancel = cancel.clone();
+        turn.handle = handle.clone();
         turn.turn_id = turn_id.clone();
         turn.started = unix_now();
         turn.owner = Arc::clone(&owner);
@@ -589,6 +604,7 @@ impl TurnHub {
             text: next.text,
             row: next.row,
             cancel,
+            handle,
             owner,
             steered: Arc::new(tokio::sync::Mutex::new(steered)),
             conversation_id,
@@ -644,6 +660,76 @@ impl TurnHub {
     fn running_turn(&self, bot: &str) -> Option<(String, harness::CancelFlag, f64)> {
         let running = self.running.lock().ok()?;
         running.get(bot).map(|t| (t.turn_id.clone(), t.cancel.clone(), t.started))
+    }
+
+    /// The turn id and the two things Stop needs, read under one lock so the id and the handle
+    /// cannot describe two different turns.
+    fn live_turn(
+        &self,
+        bot: &str,
+    ) -> Option<(String, harness::CancelFlag, harness::TurnHandle)> {
+        let running = self.running.lock().ok()?;
+        running
+            .get(bot)
+            .map(|t| (t.turn_id.clone(), t.cancel.clone(), t.handle.clone()))
+    }
+
+    /// Stop whatever this bot is running — addressed to the **bot**, not to a turn id.
+    ///
+    /// `expect` is only what a legacy client still names. When it is `Some` and does not match the
+    /// turn actually running, the stop is refused rather than killing a turn the caller never saw;
+    /// the bot-addressed route passes `None` and never depends on an id at all.
+    ///
+    /// The flag is set first (so the loop stops taking steps and will not reuse the session), then
+    /// the handle's ladder runs: `session/cancel`, SIGTERM the process group, [`CANCEL_GRACE`], then
+    /// SIGKILL. The ladder is awaited here and its result returned — "stopped" is only claimed when
+    /// a process was actually signalled.
+    async fn stop(&self, bot: &str, expect: Option<&str>) -> StopOutcome {
+        let Some((turn_id, cancel, handle)) = self.live_turn(bot) else {
+            return StopOutcome::Idle;
+        };
+        if let Some(expected) = expect {
+            if expected != turn_id {
+                return StopOutcome::WrongTurn(turn_id);
+            }
+        }
+        // The turn loop's own poll: a cooperative agent ends within one tick and the transcript is
+        // finished by the normal path.
+        cancel.trigger();
+        // A Stop can land in the window between "turn claimed" and "child spawned". The flag is
+        // already set, so the runner will end the turn before its prompt; wait briefly for the pid
+        // to be published so the ladder can signal it, and answer from what actually happened.
+        let deadline = tokio::time::Instant::now()
+            + std::time::Duration::from_millis(STOP_HANDLE_WAIT_MS);
+        while !handle.attached() && self.still_running(bot, &turn_id) {
+            if tokio::time::Instant::now() >= deadline {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        let mut report = handle.stop(harness::CANCEL_GRACE).await;
+        if !report.was_running && !self.still_running(bot, &turn_id) {
+            // The turn ended on the flag before it ever had a child to signal (or it finished
+            // between the read and the ladder). The turn is stopped; no process was killed.
+            report = harness::StopReport {
+                was_running: true,
+                signalled: false,
+                forced: false,
+                exited: true,
+                pid: None,
+            };
+        }
+        StopOutcome::Stopped { turn_id, report }
+    }
+
+    /// Whether the named turn still holds this bot's slot. A Stop uses it to tell "the child is
+    /// not spawned yet" from "the turn has already ended".
+    fn still_running(&self, bot: &str, turn_id: &str) -> bool {
+        self.running
+            .lock()
+            .ok()
+            .and_then(|running| running.get(bot).map(|turn| turn.turn_id == turn_id))
+            .unwrap_or(false)
     }
 
     /// The bot's live fan-out. Every subscriber — and the sender — for one bot's event stream.
@@ -716,6 +802,16 @@ impl TurnHub {
     }
 }
 
+/// What [`TurnHub::stop`] found. `Idle` is an answer, not an error: the turn had already ended.
+enum StopOutcome {
+    Idle,
+    WrongTurn(String),
+    Stopped {
+        turn_id: String,
+        report: harness::StopReport,
+    },
+}
+
 fn hub() -> &'static TurnHub {
     static HUB: OnceLock<TurnHub> = OnceLock::new();
     HUB.get_or_init(TurnHub::new)
@@ -745,6 +841,8 @@ struct TurnInput {
     turn_id: String,
     text: String,
     cancel: harness::CancelFlag,
+    /// The live child, filled by the runner; the hub keeps a clone so Stop can signal it.
+    handle: harness::TurnHandle,
     /// The turn's owner channel, built and wired by `TurnHub::claim`. `ctx.owner` carries it to the
     /// MCP host (`ask_owner`) and, because no separate approver is passed, to the ACP permission
     /// bridge — one store answers both.
@@ -1070,6 +1168,7 @@ async fn run_turn(st: &Arc<AppState>, input: &TurnInput, bot: &str, turn_id: &st
             .then_some(resume_candidate)
             .filter(|s| !s.is_empty()),
         cancel: input.cancel.clone(),
+        handle: input.handle.clone(),
         // A correction is offered to the loop only when this driver queues a mid-turn prompt; the
         // route refuses otherwise, and `drive` has no steer arm to run.
         steer: bound
@@ -1202,7 +1301,29 @@ async fn run_turn(st: &Arc<AppState>, input: &TurnInput, bot: &str, turn_id: &st
             } else {
                 st.store.finish_harness_message(&bot, assistant_id, &text);
             }
-            fail(&bot, &turn_id, error.code, &error.message);
+            if input.cancel.cancelled() {
+                // Stop killed a process the agent did not end politely. That is still the owner's
+                // decision, not a harness failure: report the turn as cancelled (the state word the
+                // apps already draw), keep whatever it said, and go idle. Reporting `error` here
+                // would put "the harness died" on screen for a button the owner pressed.
+                hub().publish(
+                    &bot,
+                    "message.done",
+                    &json!({
+                        "bot": bot, "turn_id": turn_id, "session_id": session,
+                        "message_id": if text.is_empty() { Value::Null } else { json!(assistant_id) },
+                        "text": text,
+                        "segments": 0,
+                        "stop_reason": "cancelled",
+                        "updates": 0,
+                        "permission_requests": 0,
+                        "usage": Value::Null,
+                    }),
+                );
+                hub().publish(&bot, "turn.idle", &json!({"bot": bot, "turn_id": turn_id}));
+            } else {
+                fail(&bot, &turn_id, error.code, &error.message);
+            }
         }
     }
 }
@@ -1231,6 +1352,7 @@ fn settle_or_drain(st: &Arc<AppState>, bot: &str, turn_id: &str) {
             turn_id: next.turn_id,
             text: next.text,
             cancel: next.cancel,
+            handle: next.handle,
             owner: next.owner,
             // The owner is waiting for this answer as much as for the first: the app that queued
             // the message answers its cards.
@@ -1374,6 +1496,7 @@ pub async fn post_message(
             turn_id: turn_id.clone(),
             text,
             cancel: claimed.cancel,
+            handle: claimed.handle,
             owner: claimed.owner,
             headless: false,
             steered: claimed.steered,
@@ -1529,29 +1652,138 @@ pub(crate) fn prewarm_in_background(st: &Arc<AppState>, bot: &str) {
     });
 }
 
-/// `POST /v1/bots/{bot}/messages/{turn_id}/cancel` — end the running turn.
+/// `POST /v1/bots/{bot}/stop` — end **whatever this bot is running**, addressed to the bot.
 ///
-/// Stage one is ACP's own `session/cancel`; if the agent does not answer the in-flight prompt
-/// within [`harness::CANCEL_GRACE`], the kill ladder (SIGTERM → 5 s → SIGKILL) closes it.
-/// Cancelling a bot that is not answering is a 404, not a fiction of success.
+/// This is the route every client's Stop button calls. It does not take a turn id: the hub stops
+/// whatever turn this bot holds, so a stale or absent id in an app can never turn Stop into a
+/// no-op. Nothing running is a `200` with `stopped: false` and a sentence — never a `404` that a
+/// person reads as "my press failed".
+///
+/// The ladder is [`harness::TurnHandle::stop`]: `session/cancel`, the cancel flag, SIGTERM to the
+/// whole process group, [`harness::CANCEL_GRACE`], SIGKILL. The answer is built from what the
+/// ladder observed, so `stopped: true` always means a process was signalled.
+pub async fn stop_turn(
+    State(st): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Path(bot): Path<String>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    require_device(&st, &headers)?;
+    if !valid_bot(&bot) {
+        return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "invalid bot"));
+    }
+    if !binding::has_binding_file(&st.home, &bot) {
+        // An engine bot is not a failure of the press: this host has no harness turn to kill, and
+        // saying so in one sentence is more useful than a 404 that looks like a broken app.
+        return Ok(Json(json!({
+            "bot": bot,
+            "turn_id": Value::Null,
+            "stopped": false,
+            "reason": "not_a_harness_bot",
+            "message": format!("{bot} does not run on this host's harness — there is no turn here to stop"),
+        })));
+    }
+    stop_reply(&bot, None).await
+}
+
+/// `POST /v1/bots/{bot}/messages/{turn_id}/cancel` — the pre-Stop route, kept for old clients.
+///
+/// It now goes through the same ladder as [`stop_turn`]; a turn id that does not match the one
+/// running is still refused (an old client naming a different turn must not kill it), but a bot
+/// with nothing running answers `200 {cancelled:false}` with a sentence instead of the `404` that
+/// made Stop look broken.
 pub async fn cancel_turn(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
     Path((bot, turn_id)): Path<(String, String)>,
 ) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     require_device(&st, &headers)?;
+    if !valid_bot(&bot) {
+        return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "invalid bot"));
+    }
     if !binding::has_binding_file(&st.home, &bot) {
-        return Err(bad(StatusCode::NOT_FOUND, "not found"));
+        return Ok(Json(json!({
+            "bot": bot,
+            "turn_id": Value::Null,
+            "cancelled": false,
+            "stopped": false,
+            "reason": "not_a_harness_bot",
+            "message": format!("{bot} does not run on this host's harness — there is no turn here to stop"),
+        })));
     }
-    let Some((running_id, cancel, _)) = hub().running_turn(&bot) else {
-        return Err(bad(StatusCode::NOT_FOUND, "no running turn"));
-    };
-    if running_id != turn_id {
-        return Err(bad(StatusCode::CONFLICT, "that is not the running turn"));
+    let reply = stop_reply(&bot, Some(&turn_id)).await?;
+    // Old clients read `cancelled`; keep it true only when a process was actually stopped.
+    let mut value = reply.0;
+    let stopped = value["stopped"].as_bool().unwrap_or(false);
+    if let Some(object) = value.as_object_mut() {
+        object.insert("cancelled".to_string(), json!(stopped));
     }
-    cancel.trigger();
-    hub().publish(&bot, "cancel", &json!({"bot": bot, "turn_id": turn_id, "reason": "requested"}));
-    Ok(Json(json!({"bot": bot, "turn_id": turn_id, "cancelled": true})))
+    Ok(Json(value))
+}
+
+/// Build the stop answer from the hub's observation, publishing the `cancel` frame a subscribed
+/// app already reacts to. One builder for both routes, so they cannot disagree about what
+/// "stopped" means.
+async fn stop_reply(
+    bot: &str,
+    expect: Option<&str>,
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    match hub().stop(bot, expect).await {
+        StopOutcome::Idle => Ok(Json(json!({
+            "bot": bot,
+            "turn_id": Value::Null,
+            "stopped": false,
+            "reason": "no_running_turn",
+            "message": format!("{bot} is not answering a turn — there was nothing to stop"),
+        }))),
+        StopOutcome::WrongTurn(current) => Err(refused(
+            StatusCode::CONFLICT,
+            "turn_mismatch",
+            format!("{bot} is answering turn {current}, not the one this request named"),
+        )),
+        StopOutcome::Stopped { turn_id, report } => {
+            // The turn loop publishes its own `cancel` when its poll sees the flag; publishing here
+            // too means a client sees the turn end even when the process was killed before it could
+            // say so. Duplicate frames are harmless — both name the same turn.
+            hub().publish(
+                bot,
+                "cancel",
+                &json!({"bot": bot, "turn_id": turn_id, "reason": "requested"}),
+            );
+            // `exited` is the fact that matters: either the ladder confirmed the process group gone,
+            // or the turn ended on the cancel flag before it had a child to signal. Both mean the
+            // turn is no longer running; `signalled`/`forced` say which route it took.
+            let stopped = report.exited;
+            Ok(Json(json!({
+                "bot": bot,
+                "turn_id": turn_id,
+                "stopped": stopped,
+                "forced": report.forced,
+                "signalled": report.signalled,
+                "exited": report.exited,
+                "pid": report.pid,
+                "reason": if stopped {
+                    if report.forced { "killed" } else { "cancelled" }
+                } else if !report.was_running {
+                    "turn_ended"
+                } else {
+                    "kill_unconfirmed"
+                },
+                "message": if stopped {
+                    if report.forced {
+                        format!("{bot}'s harness ignored the stop request and its process tree was killed")
+                    } else if report.signalled {
+                        format!("{bot}'s turn was cancelled and its process is gone")
+                    } else {
+                        format!("{bot}'s turn was stopped before its prompt was sent")
+                    }
+                } else if !report.was_running {
+                    format!("{bot}'s turn ended before the stop landed — nothing was left to kill")
+                } else {
+                    format!("{bot}'s harness was signalled but its process was not confirmed gone")
+                },
+            })))
+        }
+    }
 }
 
 /// `POST /v1/bots/{bot}/messages/{turn_id}/answer` — the owner's answer to a `server_request`.
@@ -2055,11 +2287,32 @@ pub async fn turn_status(
 /// Claim the bot's slot for work that is not a user message but *is* a turn on the same child — a
 /// compaction's summarising turn (`conversation::compress`). `None` means a turn is already running.
 ///
-/// The caller holds the slot with a guard that releases it; a compaction is not steerable and answers
-/// no owner request, so the channels it drops are never used. It is not queueable either: nobody is
-/// watching it, and a queue on a slot released without a turn would be lost in silence.
-pub(crate) fn claim_slot(bot: &str, turn_id: &str, conversation_id: &str) -> Option<()> {
-    hub().claim(bot, turn_id, false, false, conversation_id).map(|_| ())
+/// The caller holds the slot with a guard that releases it; the switch and handle are passed into
+/// the summarising turn's [`harness::TurnContext`], so a Stop aimed at the bot during a compaction
+/// ends that child too rather than waiting for the compaction ceiling.
+pub(crate) fn claim_slot(
+    bot: &str,
+    turn_id: &str,
+    conversation_id: &str,
+) -> Option<(harness::CancelFlag, harness::TurnHandle)> {
+    hub()
+        .claim(bot, turn_id, false, false, conversation_id)
+        .map(|claimed| (claimed.cancel, claimed.handle))
+}
+
+/// Claim a bot's slot for the web app's turn, handing back the two things a Stop needs.
+///
+/// The web page used to keep its turn only in its own registry, so a Stop addressed to the bot
+/// could not see it. Registering it in the same hub as every other turn is what makes "one bot,
+/// one running turn" true across surfaces — and what lets either surface stop the other.
+pub(crate) fn claim_web(
+    bot: &str,
+    turn_id: &str,
+    conversation_id: &str,
+) -> Option<(harness::CancelFlag, harness::TurnHandle)> {
+    hub()
+        .claim(bot, turn_id, false, false, conversation_id)
+        .map(|claimed| (claimed.cancel, claimed.handle))
 }
 
 /// Release a slot claimed by [`claim_slot`]. Only for callers that hold it without a spawned turn.
@@ -2189,6 +2442,7 @@ fn claim_and_spawn(
             turn_id: turn_id.clone(),
             text: prompt.to_string(),
             cancel: claimed.cancel,
+            handle: claimed.handle,
             owner: claimed.owner,
             headless: true,
             steered: claimed.steered,
@@ -2506,6 +2760,181 @@ mod tests {
         assert_eq!(running_id, "t1");
         cancel_of_running.trigger();
         assert!(cancel.cancelled(), "the trigger lands on the turn's own flag");
+    }
+
+    // ---- Stop: addressed to the bot, and a real process-group ladder ---------------------------
+
+    /// A real child in its own process group, the same way `AcpClient::spawn` starts a harness.
+    /// `prefix` runs before the process announces itself (a stubborn stub sets `trap '' TERM`
+    /// there); the marker is written only once the shell is past it, so a test never signals a
+    /// shell that has not installed its trap yet — the race that made the SIGKILL test flaky.
+    fn stub_client(dir: &std::path::Path, prefix: &str) -> Arc<harness::acp::AcpClient> {
+        let ready = dir.join("ready");
+        let _ = std::fs::remove_file(&ready);
+        let script = format!(
+            "{prefix} echo ready > '{}'; exec sleep 60",
+            ready.display()
+        );
+        let client = Arc::new(
+            harness::acp::AcpClient::spawn(
+                "sh",
+                &["-c".to_string(), script],
+                &[],
+                dir,
+            )
+            .expect("spawn a stub process"),
+        );
+        for _ in 0..200 {
+            if ready.exists() {
+                return client;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("the stub shell never announced it was ready");
+    }
+
+    #[tokio::test]
+    async fn the_harness_child_leads_its_own_process_group() {
+        let dir = scratch("stop-pgid");
+        let client = stub_client(&dir, "");
+        let pid = client.pid().expect("pid");
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).expect("proc stat");
+        let after_comm = stat.rsplit_once(')').expect("comm").1;
+        // Field 5 of `/proc/<pid>/stat` is pgrp; after the `)` it is the third token
+        // (state, ppid, pgrp).
+        let pgrp: i32 = after_comm
+            .split_whitespace()
+            .nth(2)
+            .expect("pgrp")
+            .parse()
+            .expect("a number");
+        assert_eq!(pgrp, pid as i32, "the child must lead a group whose id is its own pid");
+        let _ = client.kill_group(std::time::Duration::from_millis(200)).await;
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn stop_with_no_running_turn_says_so_and_never_404s() {
+        let dir = scratch("stop-idle");
+        let st = state_on(&dir);
+        binding_for(&st.home, "stopidle", r#"{"harness":"opencode"}"#);
+
+        let reply = stop_turn(
+            State(Arc::clone(&st)),
+            auth(),
+            axum::extract::Path("stopidle".to_string()),
+        )
+        .await
+        .expect("an idle bot answers 200, not a 404");
+        assert_eq!(reply.0["stopped"], json!(false));
+        assert_eq!(reply.0["reason"], json!("no_running_turn"));
+        assert!(
+            reply.0["message"].as_str().unwrap_or("").contains("nothing to stop"),
+            "the sentence says what happened: {}",
+            reply.0
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn the_old_cancel_route_answers_idle_instead_of_404() {
+        let dir = scratch("stop-idle-old");
+        let st = state_on(&dir);
+        binding_for(&st.home, "stopold", r#"{"harness":"opencode"}"#);
+
+        let reply = cancel_turn(
+            State(Arc::clone(&st)),
+            auth(),
+            axum::extract::Path(("stopold".to_string(), "turn-gone".to_string())),
+        )
+        .await
+        .expect("a turn that already ended is not an error");
+        assert_eq!(reply.0["cancelled"], json!(false));
+        assert_eq!(reply.0["stopped"], json!(false));
+        assert_eq!(reply.0["reason"], json!("no_running_turn"));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn stop_with_a_running_turn_kills_the_process_group_without_a_turn_id() {
+        let dir = scratch("stop-running");
+        let st = state_on(&dir);
+        binding_for(&st.home, "stoprun", r#"{"harness":"opencode"}"#);
+        // Claim through the real hub API the routes use, then give it a real child.
+        let claimed = hub()
+            .claim("stoprun", "turn-running", false, false, "harness-stoprun")
+            .expect("the slot was free");
+        let client = stub_client(&dir, "");
+        let pid = client.pid().expect("the stub has a pid");
+        claimed.handle.attach(Arc::clone(&client), "");
+
+        // The bot-addressed route: no turn id anywhere in the request.
+        let reply = stop_turn(
+            State(Arc::clone(&st)),
+            auth(),
+            axum::extract::Path("stoprun".to_string()),
+        )
+        .await
+        .expect("stop answers");
+        assert_eq!(reply.0["stopped"], json!(true), "{}", reply.0);
+        assert_eq!(reply.0["exited"], json!(true), "{}", reply.0);
+        assert_eq!(reply.0["pid"], json!(pid));
+        assert_eq!(reply.0["forced"], json!(false), "a sleeping child leaves on SIGTERM: {}", reply.0);
+        #[cfg(unix)]
+        assert!(
+            unsafe { libc::kill(pid as libc::pid_t, 0) } != 0,
+            "the process group leader is gone"
+        );
+
+        release_for_tests("stoprun");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn the_ladder_reaches_sigkill_when_the_child_ignores_sigterm() {
+        let dir = scratch("stop-stubborn");
+        // A shell that ignores SIGTERM; its `sleep` inherits the ignored disposition across exec, so
+        // asking politely does nothing and only SIGKILL ends the group.
+        let client = stub_client(&dir, "trap '' TERM;");
+        let pid = client.pid().expect("the stub has a pid");
+        let handle = harness::TurnHandle::default();
+        handle.attach(Arc::clone(&client), "");
+
+        let report = handle.stop(std::time::Duration::from_millis(300)).await;
+        assert!(report.was_running, "{report:?}");
+        assert!(report.signalled, "{report:?}");
+        assert!(report.forced, "SIGTERM was ignored, so the ladder must escalate: {report:?}");
+        assert!(report.exited, "SIGKILL confirms the group is gone: {report:?}");
+        #[cfg(unix)]
+        assert!(
+            unsafe { libc::kill(pid as libc::pid_t, 0) } != 0,
+            "the stubborn process is gone"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[tokio::test]
+    async fn every_driver_entry_routes_to_the_same_stop_path() {
+        let dir = scratch("stop-drivers");
+        for driver in crate::harness::drivers::DRIVERS {
+            let bot = format!("stopdrv-{}", driver.id);
+            let hub = TurnHub::new();
+            let claimed = hub
+                .claim(&bot, "turn-1", false, false, "harness-driver")
+                .expect("a fresh hub has the slot");
+            let client = stub_client(&dir, "");
+            claimed.handle.attach(Arc::clone(&client), "");
+            let outcome = hub.stop(&bot, None).await;
+            match outcome {
+                StopOutcome::Stopped { report, .. } => assert!(
+                    report.exited,
+                    "{}: the same ladder ends every driver's process: {report:?}",
+                    driver.id
+                ),
+                _ => panic!("{}: a claimed turn was not found", driver.id),
+            }
+        }
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     // ---- events ---------------------------------------------------------------------------------
@@ -3119,6 +3548,7 @@ mod tests {
                 turn_id: turn_id.clone(),
                 text: "the turn that fails".to_string(),
                 cancel: harness::CancelFlag::default(),
+                handle: harness::TurnHandle::default(),
                 owner: OwnerHub::new(),
                 headless: false,
                 steered: Arc::new(tokio::sync::Mutex::new(steer_rx)),

@@ -279,7 +279,7 @@ class AFailureIsLogOnly(unittest.TestCase):
 
     def test_the_daemons_hint_is_swallowed(self) -> None:
         background = block(read(TURN_RS), "pub(crate) fn prewarm_in_background(",
-                           "/// `POST /v1/bots/{bot}/messages/{turn_id}/cancel`")
+                           "/// `POST /v1/bots/{bot}/stop`")
         self.assertTrue(background, "`prewarm_in_background` is gone")
         self.assertTrue("tokio::spawn" in background,
                         "the roster and the web page must not wait")

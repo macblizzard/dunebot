@@ -28,7 +28,9 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+#[cfg(unix)]
+use std::os::unix::process::CommandExt;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::process::{Child, Command};
 use tokio::sync::{broadcast, mpsc, oneshot};
@@ -42,6 +44,24 @@ pub const PROTOCOL_VERSION: u32 = 1;
 // only be a second place to change the rule.
 /// How long SIGTERM gets before SIGKILL.
 pub const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
+/// How long SIGKILL gets to be observed before the ladder stops waiting. A killed process is gone
+/// as soon as the kernel schedules the signal; this only bounds a pathological reaping delay.
+pub const SIGKILL_WAIT: Duration = Duration::from_secs(5);
+
+/// What one kill ladder did. `forced` is the fact that matters to a caller deciding whether it had
+/// to escalate: `false` means the process group left on SIGTERM (or on its own), `true` means it
+/// ignored the ask and was SIGKILLed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct KillReport {
+    /// A child pid existed and a signal was sent (or the tree was already gone).
+    pub signalled: bool,
+    /// SIGKILL was needed.
+    pub forced: bool,
+    /// The process group is observed gone (and the direct child reaped).
+    pub exited: bool,
+    /// The process-group leader's pid, when there was one.
+    pub pid: Option<u32>,
+}
 /// How long already-queued frames get before the writer is cut. Short on purpose: the reader task
 /// holds a sender of its own (it answers inbound requests), so waiting for the queue to *close*
 /// would wait for the child to exit — which waits for the pipe we have not closed yet. Five seconds
@@ -481,6 +501,12 @@ impl AcpClient {
             // Stderr is drained, not parsed: an agent's logs go to stderr, and a full pipe would
             // block the agent mid-turn. The tail is kept for error messages (`stderr_tail`).
             .kill_on_drop(true);
+        // Its own process group. Harnesses spawn children (a shell, a language server, a tool
+        // runner), and a Stop must reach the whole tree: signalling only the direct pid leaves a
+        // grandchild holding the model socket. `process_group(0)` makes the child the leader of a
+        // group whose id is its own pid, which is what `killpg` below uses.
+        #[cfg(unix)]
+        command.process_group(0);
         let mut child = command
             .spawn()
             .map_err(|e| AcpError::Io(format!("spawn `{program}`: {e}")))?;
@@ -657,6 +683,33 @@ impl AcpClient {
 
     pub fn is_closed(&self) -> bool {
         self.closed.load(Ordering::SeqCst)
+    }
+
+    /// The direct child's pid, while it has one. With [`Self::spawn`] it is also the process-group
+    /// id of everything the harness started, which is what a Stop ladder signals.
+    pub fn pid(&self) -> Option<u32> {
+        self.child.lock().unwrap().as_ref().and_then(Child::id)
+    }
+
+    /// End the child **and everything it spawned**: SIGTERM to the process group, [`SHUTDOWN_GRACE`]
+    /// to leave, then SIGKILL to the group when it does not. Idempotent and safe to race another
+    /// caller — every signal is to a group id, and a dead group is a no-op.
+    ///
+    /// This is the ladder a Stop uses; `close`/`shutdown` use it too, so a cancelled turn and a
+    /// finished one leave the same way.
+    pub async fn kill_group(&self, grace: Duration) -> KillReport {
+        kill_tree(&self.child, &self.closed, grace).await
+    }
+
+    /// Send SIGTERM to the process group without waiting. Used by [`Self::kill_group`] and available
+    /// to a caller that wants to ask first and wait elsewhere.
+    #[cfg(unix)]
+    pub fn signal_tree(&self, signal: i32) {
+        if let Some(pid) = self.pid() {
+            unsafe {
+                libc::killpg(pid as libc::pid_t, signal);
+            }
+        }
     }
 
     /// The last few stderr lines, for an error message that says what the child complained about.
@@ -884,23 +937,14 @@ impl AcpClient {
     pub async fn close(&self) -> Result<(), AcpError> {
         self.closed.store(true, Ordering::SeqCst);
         self.writer.abort();
-        let child = self.child.lock().unwrap().take();
-        match child {
-            Some(mut child) => {
-                #[cfg(unix)]
-                if let Some(pid) = child.id() {
-                    // SIGTERM asks; SIGKILL below is the answer when asking is ignored.
-                    unsafe {
-                        libc::kill(pid as libc::pid_t, libc::SIGTERM);
-                    }
-                }
-                if tokio::time::timeout(SHUTDOWN_GRACE, child.wait()).await.is_err() {
-                    let _ = child.start_kill();
-                    let _ = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;
-                }
-            }
-            // In-memory transport: nothing to signal; the reader ends with the writer.
-            None => {}
+        // The whole tree, not the direct pid: a harness that forked a tool runner must not leave it
+        // holding the socket after its parent is gone.
+        let _ = self.kill_group(SHUTDOWN_GRACE).await;
+        // Reap anything `try_wait` could not: the ladder normally reaps the leader, and this is the
+        // belt to that brace for a child that exited between the last poll and this line.
+        let remaining = { self.child.lock().unwrap().take() };
+        if let Some(mut child) = remaining {
+            let _ = tokio::time::timeout(Duration::from_secs(1), child.wait()).await;
         }
         // The reader is reading a pipe that is now closed (or a duplex whose far end is gone); it
         // ends on EOF by itself, and aborting it here is the belt to that braces.
@@ -914,7 +958,7 @@ impl AcpClient {
         // Dropping the queue is how the writer task learns to finish; when it finishes it drops the
         // child's stdin, which is the EOF a well-behaved CLI exits on. The rest of `self` (pending
         // waiters, event channel) is dropped with the `..`.
-        let AcpClient { out, child, mut writer, reader, .. } = self;
+        let AcpClient { out, child, closed, mut writer, reader, .. } = self;
         drop(out);
         if tokio::time::timeout(WRITER_DRAIN, &mut writer).await.is_err() {
             // Aborting drops the child's stdin, which is the EOF that lets it exit — see
@@ -922,18 +966,12 @@ impl AcpClient {
             writer.abort();
         }
 
-        let child = child.lock().unwrap().take();
-        if let Some(mut child) = child {
-            #[cfg(unix)]
-            if let Some(pid) = child.id() {
-                // SIGTERM asks; SIGKILL below is the answer when asking is ignored.
-                unsafe {
-                    libc::kill(pid as libc::pid_t, libc::SIGTERM);
-                }
-            }
-            if tokio::time::timeout(SHUTDOWN_GRACE, child.wait()).await.is_err() {
-                let _ = child.start_kill();
-                let _ = tokio::time::timeout(Duration::from_secs(5), child.wait()).await;
+        let report = kill_tree(&child, &closed, SHUTDOWN_GRACE).await;
+        if report.pid.is_some() {
+            // The ladder polls `try_wait`, which reaps; this is only for a child that raced it.
+            let remaining = { child.lock().unwrap().take() };
+            if let Some(mut child) = remaining {
+                let _ = tokio::time::timeout(Duration::from_secs(1), child.wait()).await;
             }
             let _ = tokio::time::timeout(Duration::from_secs(1), reader).await;
         } else {
@@ -942,6 +980,76 @@ impl AcpClient {
         }
         Ok(())
     }
+}
+
+/// Whether a process group still has a live member. `EPERM` means "it exists, but not ours", which
+/// is still alive; `ESRCH` is the only dead answer.
+fn group_alive(pgid: i32) -> bool {
+    #[cfg(unix)]
+    {
+        let result = unsafe { libc::killpg(pgid as libc::pid_t, 0) };
+        result == 0
+            || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pgid;
+        false
+    }
+}
+
+/// Poll until the direct child is reaped **and** nothing is left in its process group, or `limit`
+/// runs out. Reaping matters: until the child is waited on, `killpg(pgid, 0)` keeps answering
+/// "alive" for the zombie leader.
+async fn wait_tree(
+    child: &StdMutex<Option<Child>>,
+    pgid: i32,
+    limit: Duration,
+) -> bool {
+    let deadline = Instant::now() + limit;
+    loop {
+        let leader_done = {
+            let mut guard = child.lock().unwrap();
+            match guard.as_mut() {
+                Some(child) => matches!(child.try_wait(), Ok(Some(_)) | Err(_)),
+                None => true,
+            }
+        };
+        if leader_done && !group_alive(pgid) {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+}
+
+/// The ladder itself: SIGTERM the whole process group, [`SHUTDOWN_GRACE`] (or the caller's grace),
+/// then SIGKILL the group. Returns what actually happened rather than claiming a kill it did not do.
+async fn kill_tree(
+    child: &StdMutex<Option<Child>>,
+    closed: &AtomicBool,
+    grace: Duration,
+) -> KillReport {
+    closed.store(true, Ordering::SeqCst);
+    let pid = child.lock().unwrap().as_ref().and_then(Child::id);
+    let Some(pid) = pid else {
+        return KillReport::default();
+    };
+    #[cfg(unix)]
+    unsafe {
+        libc::killpg(pid as libc::pid_t, libc::SIGTERM);
+    }
+    if wait_tree(child, pid as i32, grace).await {
+        return KillReport { signalled: true, forced: false, exited: true, pid: Some(pid) };
+    }
+    #[cfg(unix)]
+    unsafe {
+        libc::killpg(pid as libc::pid_t, libc::SIGKILL);
+    }
+    let exited = wait_tree(child, pid as i32, SIGKILL_WAIT).await;
+    KillReport { signalled: true, forced: true, exited, pid: Some(pid) }
 }
 
 /// How many stderr lines are kept for diagnostics. Bounded because an agent can log for a long time.

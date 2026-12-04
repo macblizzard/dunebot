@@ -56,7 +56,7 @@ use crate::cli::HarnessCommand;
 use serde_json::{json, Value};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
 /// How long a turn may run. `DUNE_HARNESS_TURN_TIMEOUT` (seconds) overrides it — a coding agent on a
@@ -92,6 +92,95 @@ impl CancelFlag {
 impl std::fmt::Debug for CancelFlag {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "CancelFlag(cancelled={})", self.cancelled())
+    }
+}
+
+/// What a Stop actually did. Every field is a fact observed here, never a promise: a route that
+/// could not kill anything says `was_running: false` rather than claiming success.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StopReport {
+    /// A turn held this bot's slot when Stop arrived. `false` is not an error — it means the turn
+    /// had already ended (answered, failed, or another Stop won the race).
+    pub was_running: bool,
+    /// A live child existed and the ladder signalled it.
+    pub signalled: bool,
+    /// SIGKILL was needed because the process ignored SIGTERM.
+    pub forced: bool,
+    /// The process group was observed gone before this report was built.
+    pub exited: bool,
+    /// The process-group leader's pid, when one was held.
+    pub pid: Option<u32>,
+}
+
+/// A handle on the live child behind one turn, so **Stop does not have to wait for the turn loop**.
+///
+/// The turn loop polls [`CancelFlag`], and a cooperative harness ends on that poll. A wedged one
+/// does not — it can be mid-tool-call, ignoring `session/cancel`, or the daemon may be answering a
+/// request nobody can see. This handle is filled the moment the child exists (its pid and the ACP
+/// session) and lets a Stop route, on another task, signal the whole process group itself. Cloned
+/// into the hub's running entry and into [`TurnContext`], so both the route and the turn see one
+/// value; detached before a child is parked, so an idle warm child is never a Stop target.
+#[derive(Clone, Default)]
+pub struct TurnHandle {
+    live: Arc<StdMutex<Option<LiveChild>>>,
+}
+
+#[derive(Clone)]
+struct LiveChild {
+    pid: u32,
+    client: Arc<acp::AcpClient>,
+    /// The ACP session to send `session/cancel` to. Empty while the child is still opening
+    /// (spawn/initialize/session-new): there is nothing to cancel yet, but the process can still be
+    /// killed — which is exactly the window a wedged boot used to survive.
+    session: String,
+}
+
+impl TurnHandle {
+    /// The child now exists. Called as soon as it is spawned, then again once its session id is
+    /// known, so a Stop during a cold boot still has a pid to shoot.
+    pub fn attach(&self, client: Arc<acp::AcpClient>, session: &str) {
+        let Some(pid) = client.pid() else { return };
+        *self.live.lock().unwrap() = Some(LiveChild {
+            pid,
+            client,
+            session: session.to_string(),
+        });
+    }
+
+    /// The turn is over; a parked child is no longer this turn's to kill.
+    pub fn detach(&self) {
+        *self.live.lock().unwrap() = None;
+    }
+
+    /// Whether a child is currently attached (a Stop has something to signal).
+    pub fn attached(&self) -> bool {
+        self.live.lock().unwrap().is_some()
+    }
+
+    /// The pid Stop would signal, for a caller that wants to name it.
+    pub fn pid(&self) -> Option<u32> {
+        self.live.lock().unwrap().as_ref().map(|live| live.pid)
+    }
+
+    /// End the turn for real: `session/cancel` (when a session exists), then SIGTERM the process
+    /// group, [`CANCEL_GRACE`], SIGKILL. Takes the live entry so two Stops cannot both climb; the
+    /// turn loop's own cleanup still closes the same client, which is idempotent.
+    pub async fn stop(&self, grace: Duration) -> StopReport {
+        let live = self.live.lock().unwrap().take();
+        let Some(live) = live else {
+            return StopReport::default();
+        };
+        if !live.session.is_empty() {
+            let _ = live.client.session_cancel(&live.session);
+        }
+        let kill = live.client.kill_group(grace).await;
+        StopReport {
+            was_running: true,
+            signalled: kill.signalled,
+            forced: kill.forced,
+            exited: kill.exited,
+            pid: Some(live.pid),
+        }
     }
 }
 
@@ -143,6 +232,9 @@ pub struct TurnContext {
     /// see as `session_id`.
     pub conversation: String,
     pub cancel: CancelFlag,
+    /// The live child behind this turn, for a Stop that must not rely on the turn loop's poll.
+    /// Filled by the runner the moment the child exists; detached before a child is parked.
+    pub handle: TurnHandle,
     /// Corrections the owner sends while the turn is running. `None` on every path that cannot be
     /// steered (the CLI, a compression's summarising turn), which is also what makes the turn loop's
     /// steer arm cost nothing.
@@ -987,6 +1079,11 @@ async fn run_turn_body(
     let host = mcp_host;
     host.set_owner(Arc::clone(&owner));
 
+    // The child exists now, so a Stop has a process to end even while `initialize`/`session/new`
+    // are still running. The session id is attached a moment later, inside `drive`, but the pid is
+    // enough to kill a wedged boot.
+    ctx.handle.attach(Arc::clone(&client), "");
+
     // Subscribe before `session/new`: an agent may emit an update the moment a session exists, and a
     // late subscriber loses it. Whatever a warm child left queued belongs to the turn that ended, so
     // it is drained first — a trailing frame must not be attributed to this turn.
@@ -1018,6 +1115,9 @@ async fn run_turn_body(
     // A child — and the session it holds — is only worth keeping if the turn left it in a state the
     // next turn can use. A cancelled, timed-out or failed turn may have it wedged mid-prompt or
     // dead, and "the next send respawns" is the promise.
+    // Stop's handle goes with the turn: once the child is parked it is nobody's to kill, and a Stop
+    // after this point must answer `was_running: false` rather than SIGTERM every later turn.
+    ctx.handle.detach();
     let reusable = result.is_ok() && !ctx.cancel.cancelled() && !client.is_closed() && !used.session.is_empty();
     let link = warm::SessionLink {
         host: Arc::clone(&host),
@@ -1058,7 +1158,7 @@ struct LinkUsed {
 /// The turn proper. Kept separate so `run_turn_with` can clean up whatever happens here.
 #[allow(clippy::too_many_arguments)]
 async fn drive(
-    client: &acp::AcpClient,
+    client: &Arc<acp::AcpClient>,
     initialized: &acp::InitializeResult,
     events: &mut tokio::sync::broadcast::Receiver<acp::Event>,
     bot: &binding::BoundBot,
@@ -1285,6 +1385,19 @@ async fn drive(
         .map(|text| text.len())
         .sum();
     used.session = session_id.clone();
+    // From here the turn can be stopped by ACP (`session/cancel`) as well as by signal; give the
+    // handle both.
+    ctx.handle.attach(Arc::clone(client), &session_id);
+    // A Stop that arrived while the child was opening set the flag before there was a session to
+    // cancel. Honour it now, without sending a prompt: the turn is already over as far as the owner
+    // is concerned, and prompting a killed child would only produce a misleading error.
+    if ctx.cancel.cancelled() {
+        let _ = client.session_cancel(&session_id);
+        return Err(HarnessError::new(
+            "harness_cancelled",
+            "the turn was stopped before its prompt was sent".to_string(),
+        ));
+    }
 
     // One `session` event per turn: `resumed` says which path produced the id, and `contextChars`
     // is present only when transcript rows were injected into a fresh session.

@@ -421,8 +421,12 @@ sub handle_prompt {
     }
 
     # One chunk, then nothing: the turn only ends when `session/cancel` arrives (answered with the
-    # stopReason the protocol requires) or stdin closes.
-    if ($MODE eq 'hang') {
+    # stopReason the protocol requires) or stdin closes. `hang-until-file` is the same until the
+    # test drops `.release_hang` in the workspace, so turn one can be stopped and turn two can run.
+    my $hang = $MODE eq 'hang'
+        || ($MODE eq 'hang-until-file'
+            && !-e (($state->{cwd} // '.') . "/.release_hang"));
+    if ($hang) {
         while (1) {
             my $message = read_message();
             if (!defined $message) {

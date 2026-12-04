@@ -226,27 +226,38 @@ class TheConversationIsTheStoredOne(unittest.TestCase):
         self.assertIn("default: role = .system", entry)
 
 
-class TheInterruptUsesTheRunningTurn(unittest.TestCase):
-    def test_the_cancel_route_is_addressed_by_the_started_turn(self):
-        self.assertIn('tail: ["messages", turn, "cancel"]', CLIENT)
-        self.assertIn('.route(\n            "/v1/bots/{profile}/messages/{turn_id}/cancel",\n            post(harness_turn::cancel_turn),\n        )',
-                      ROUTES.replace("\r", ""))
-        cancel = block(CLIENT, "public func cancel(bot: String, turnID: String) async throws -> Bool {",
-                       "// MARK: Attachments")
-        self.assertIn("case 404, 409:", cancel)
-        self.assertIn("return false", cancel,
-                      "a race the route can lose is not an error the person has to fix")
+class TheInterruptIsAddressedToTheBot(unittest.TestCase):
+    def test_the_stop_route_is_addressed_to_the_bot_not_a_turn(self):
+        # The new route: no `{turn_id}` in the path at all.
+        self.assertIn(
+            '.route(\n            "/v1/bots/{profile}/stop",',
+            ROUTES.replace("\r", ""),
+        )
+        self.assertIn("post(harness_turn::stop_turn)", ROUTES)
+        # And the old route is still served, through the same ladder, for a client that has an id.
+        self.assertIn('"/v1/bots/{profile}/messages/{turn_id}/cancel"', ROUTES)
+        stop = block(CLIENT, "public func stop(bot: String) async throws -> Bool {",
+                     "// MARK: The conversation's own verbs")
+        self.assertIn("Self.stopURL(bot: name, base: endpoint.baseURL)", stop)
+        self.assertIn("tail: [\"stop\"]", CLIENT)
+        self.assertIn("case 200..<300:", stop)
+        self.assertIn("return false", stop,
+                      "a turn that had already stopped is not an error the person has to fix")
 
-    def test_the_model_posts_the_id_message_start_announced(self):
+    def test_the_model_presses_stop_without_needing_a_turn_id(self):
         interrupt = block(MODEL, "public func interrupt() async {", "// MARK: Sessions (macOS workspace additions)")
-        self.assertIn("guard let turn = await events.turnID(for: bot) else {", interrupt)
-        self.assertIn("_ = try await events.cancel(bot: bot, turnID: turn)", interrupt)
+        self.assertNotIn("guard let turn = await events.turnID(for: bot) else {", interrupt,
+                         "Stop must not refuse because no `message.start` was seen")
+        self.assertIn("_ = try await events.stop(bot: bot)", interrupt)
+        self.assertIn('announceNote("Stopping…")', interrupt)
         # The harness branch is the capability's `host` path (`HostRoute.cancel`), not a second
         # boolean: the table decides, and the engine branch below is the `.engine` one.
         self.assertIn("if let bot = selectedBotID, case .host = path(for: .cancel, bot: bot),", interrupt)
+        # The composer returns to idle even when the host had nothing to stop.
+        self.assertIn("isStreaming = false", interrupt)
         # And the engine path is still there, after the harness branch.
         self.assertIn("try? await client.interrupt(session: sid)", interrupt)
-        self.assertLess(interrupt.index("events.cancel(bot: bot, turnID: turn)"),
+        self.assertLess(interrupt.index("events.stop(bot: bot)"),
                         interrupt.index("client.interrupt(session: sid)"))
 
 
@@ -381,7 +392,10 @@ class TheDocsSayWhatNeedsNoEngine(unittest.TestCase):
             self.assertIn(f"| {surface} |", DOCS, f"{surface} is one of the surfaces the section maps")
         self.assertIn("GET /v1/health", DOCS)
         self.assertIn("GET /v1/bots", DOCS)
-        self.assertIn("messages/{turn_id}/cancel", DOCS)
+        self.assertIn("POST /v1/bots/{bot}/stop", DOCS,
+                      "the bot-addressed Stop is the documented verb")
+        self.assertIn("messages/{turn_id}/cancel", DOCS,
+                      "the old route that clients still in the field call remains documented")
         self.assertIn("`@image:` / `@file:`", DOCS)
 
 

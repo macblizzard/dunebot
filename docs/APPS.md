@@ -243,8 +243,10 @@ recognised (`PairingAddress.isLegacyTicketBearer`) and asks for a sign-in instea
 A harness-bound bot — one with a `harness/binding.json` on the host — is not the relay's. Its turn
 is the daemon's own: the app `POST`s to `/v1/bots/{bot}/messages`, which answers `accepted` in
 milliseconds, and the reply arrives on `GET /v1/bots/{bot}/events` as server-sent events — deltas
-as the model writes them, then one `message.done`. Stopping it is
-`POST /v1/bots/{bot}/messages/{turn_id}/cancel` with the id `message.start` announced.
+as the model writes them, then one `message.done`. Stopping it is `POST /v1/bots/{bot}/stop`,
+addressed to the bot: the host ends whatever that bot is running, and the app does not need the id
+`message.start` announced (the old `POST /v1/bots/{bot}/messages/{turn_id}/cancel` still works for
+an older client).
 
 **The relay socket is the engine's channel.** It is dialled for engine bots only: `session.*`,
 `profiles.list`, `rooms.list`, `bots.categories` and every attach route are its calls. A harness

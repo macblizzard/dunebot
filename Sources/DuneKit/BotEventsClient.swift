@@ -2012,26 +2012,33 @@ extension BotEventsClient {
 
     // MARK: Interrupting a turn
 
-    /// `/v1/bots/{bot}/messages/{turn_id}/cancel`.
+    /// `/v1/bots/{bot}/stop` — the bot-addressed Stop. No turn id: the host stops whatever this bot
+    /// is running, so a stale `message.start` (or none at all) can never make the button a no-op.
+    public static func stopURL(bot: String, base: URL) throws -> URL {
+        try url(bot: bot, base: base, tail: ["stop"])
+    }
+
+    /// `/v1/bots/{bot}/messages/{turn_id}/cancel` — the pre-Stop route, still valid for a client
+    /// that has a turn id. Stop itself does **not** use it: it goes through ``stop(bot:)``.
     public static func cancelURL(bot: String, turnID: String, base: URL) throws -> URL {
         let turn = turnID.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !turn.isEmpty else { throw BotEventsError.noTurn }
         return try url(bot: bot, base: base, tail: ["messages", turn, "cancel"])
     }
 
-    /// `POST /v1/bots/{bot}/messages/{turn_id}/cancel` — stop the turn `message.start` announced.
+    /// `POST /v1/bots/{bot}/stop` — end whatever this bot is running.
     ///
-    /// `false` — not an error — is the honest answer for the two races the route can lose:
-    /// `404 no running turn` (it finished before the press landed) and `409` (a different turn is
-    /// running now, because another device already cancelled this one and a new prompt arrived).
-    /// Neither is something the person can fix, and an alert over "it had already stopped" is a lie
-    /// about what they did. Only a real transport failure throws.
+    /// The host answers `200 {stopped, reason, message}` in every normal case: `stopped: false`
+    /// means the turn had already ended (or the bot does not run on this host's harness), which is
+    /// **not** a failure of the press and must not be shown as one. Only a real transport failure
+    /// or a rejected credential throws. The return value is `stopped` — `true` only when the host
+    /// confirms it ended a process.
     @discardableResult
-    public func cancel(bot: String, turnID: String) async throws -> Bool {
+    public func stop(bot: String) async throws -> Bool {
         let name = bot.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { throw BotEventsError.noBot }
         let endpoint = try await endpoint()
-        var request = URLRequest(url: try Self.cancelURL(bot: name, turnID: turnID, base: endpoint.baseURL))
+        var request = URLRequest(url: try Self.stopURL(bot: name, base: endpoint.baseURL))
         request.httpMethod = "POST"
         request.timeoutInterval = timeout
         request.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -2040,16 +2047,30 @@ extension BotEventsClient {
         guard let http = response as? HTTPURLResponse else { throw BotEventsError.notHTTP }
         switch http.statusCode {
         case 200..<300:
-            // The id is deliberately left in place: `liveTurnIDs` has exactly one writer
-            // (`deliver`, under `message.start`), and a cancel is not a new turn. An answer posted
-            // after the cancel is refused by the daemon as `409 request_not_waiting`, which the app
-            // already draws as a stale card — no second source of turn ids is worth that.
+            // The body names what happened; a decode failure is still a successful press.
+            if let object = try? JSONSerialization.jsonObject(with: data),
+               let body = object as? [String: Any],
+               let stopped = body["stopped"] as? Bool {
+                return stopped
+            }
             return true
         case 404, 409:
+            // An older host or a turn that moved under us: the press did what it could.
             return false
         default:
             throw BotEventsError.rejected(status: http.statusCode, detail: Self.detail(from: data))
         }
+    }
+
+    /// `POST …/messages/{turn_id}/cancel` — kept for a caller that has a turn id.
+    ///
+    /// It delegates to the bot-addressed route: the id is no longer the address, so a stale one
+    /// cannot 404 the press. `false` — not an error — is the honest answer for a turn that had
+    /// already stopped; only a real transport failure throws.
+    @discardableResult
+    public func cancel(bot: String, turnID: String) async throws -> Bool {
+        _ = turnID // accepted for source compatibility; Stop is addressed to the bot
+        return try await stop(bot: bot)
     }
 
     // MARK: The conversation's own verbs

@@ -346,6 +346,8 @@ async fn summarise(
     st: &AppState,
     bot: &str,
     transcript: &str,
+    cancel: harness::CancelFlag,
+    handle: harness::TurnHandle,
 ) -> Result<String, Fail> {
     let bound = binding::load(&st.home, bot)
         .map_err(|e| refused(StatusCode::UNPROCESSABLE_ENTITY, "invalid_binding", e.message))?;
@@ -367,6 +369,9 @@ async fn summarise(
         // No resume, no injected history: the transcript is already in the prompt, and loading a session
         // would both double it and write the summary into the bot's session rather than a fresh one.
         hard_deadline: Some(harness::turn_timeout() + harness::INIT_TIMEOUT + harness::SESSION_TIMEOUT),
+        // The slot's own switch and child handle: a Stop aimed at the bot ends a compaction too.
+        cancel,
+        handle,
         ..harness::TurnContext::default()
     };
     let outcome = harness::run_turn_with(
@@ -426,16 +431,17 @@ pub async fn compress(
     // Take the turn slot for the whole compaction: the summarising child runs in the bot's own home,
     // so a message must not start a second one beside it. The guard releases it however we leave.
     let turn_id = format!("turn-{}", crate::auth::random_token(12));
-    if crate::harness_turn::claim_slot(&bot, &turn_id, &conversation.id).is_none() {
+    let Some((cancel, handle)) = crate::harness_turn::claim_slot(&bot, &turn_id, &conversation.id)
+    else {
         return Err(refused(
             StatusCode::CONFLICT,
             "turn_running",
             format!("`{bot}` is already answering a turn; wait for it, or cancel it"),
         ));
-    }
+    };
     let _slot = TurnSlot(bot.clone());
 
-    let summary = summarise(&st, &bot, &transcript).await?;
+    let summary = summarise(&st, &bot, &transcript, cancel, handle).await?;
 
     // Fold after the summary exists: a driver that failed must leave the context exactly as it was.
     let report: CompressReport = st.store.conversation_fold(&bot, &conversation.id);
