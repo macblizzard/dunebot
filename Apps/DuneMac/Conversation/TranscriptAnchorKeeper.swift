@@ -170,7 +170,6 @@ struct TranscriptAnchorKeeper: NSViewRepresentable {
         /// Ends the hold once the merge's layout has stopped arriving.
         private var settle: DispatchWorkItem?
         /// When the no-hold line was last written, so a streaming reply cannot fill the ring with it.
-        private var lastIdleNote = Date.distantPast
 
         init(hold: TranscriptAnchorHold) {
             self.hold = hold
@@ -257,7 +256,9 @@ struct TranscriptAnchorKeeper: NSViewRepresentable {
         private func contentChanged() {
             guard let scroll = enclosingScrollView, let document = scroll.documentView else { return }
             guard let armed = hold.armed, hold.isLive else {
-                noteChangeWithNoHold(in: scroll, document: document)
+                // No hold means nobody asked for the position to stay: the page growing under the
+                // reader is the normal case (a streaming reply, a pane opening), and it is not a
+                // fault. It used to write a line here on every change, which buried the log.
                 hold.release(because: "the window had closed")
                 reset()
                 return
@@ -300,15 +301,6 @@ struct TranscriptAnchorKeeper: NSViewRepresentable {
             DispatchQueue.main.async { [weak self] in self?.restore(to: target) }
         }
 
-        /// The clip change nobody asked to be held.
-        private func noteChangeWithNoHold(in scroll: NSScrollView, document: NSView) {
-            let now = Date()
-            guard now.timeIntervalSince(lastIdleNote) > 2 else { return }
-            lastIdleNote = now
-            ClientLog.note("anchor not involved — size change with no hold: "
-                           + "origin \(anchorPoints(scroll.contentView.bounds.origin.y)), "
-                           + "height \(anchorPoints(document.frame.height))", category: "paging")
-        }
 
         private func restore(to target: CGFloat) {
             guard hold.armed != nil, let scroll = enclosingScrollView else { return }
