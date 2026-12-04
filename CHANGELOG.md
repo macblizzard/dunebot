@@ -10,6 +10,11 @@
 
 ## Unreleased
 
+- **The sender's copy of a bot-to-bot message names the bot it was sent to.** The card in Cody's
+  chat drew `Message to Cody` next to the route line `Cody → Anika` — the header used the sender for
+  an outgoing row. It now names the recipient (the receiver's chat still reads `Message from Cody`),
+  so the header, the route and `Anika answered` agree.
+
 - **A resumed conversation no longer starts its new answer with an old one.** ACP's `session/load`
   streams the whole conversation back as `session/update` notifications and only then answers. The
   turn loop read those frames as its own output, so the first turn after an idle child was respawned

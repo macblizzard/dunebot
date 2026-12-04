@@ -58,7 +58,8 @@ final class BotMessageLabelRelayStampTests: XCTestCase {
     }
 
     /// The sender's copy is an `out` row: the face and the opener are the *other* bot's, so the
-    /// exchange never reads as the owner's own message.
+    /// exchange never reads as the owner's own message — and the header names the recipient, not
+    /// the sender it came from.
     func testAStructuredOutgoingRowPointsAtTheTarget() {
         let message = TranscriptEntry.BotMessage(from: "atlas", to: "cody",
                                                  direction: "out",
@@ -66,6 +67,7 @@ final class BotMessageLabelRelayStampTests: XCTestCase {
                                                  reply: "ack")
         XCTAssertEqual(message.label.peerProfile, "cody")
         XCTAssertEqual(message.label.reply, "ack")
+        XCTAssertEqual(message.label.headerTitle, "Message to Cody")
         XCTAssertEqual(message.label.route, "Atlas → Cody")
     }
 }

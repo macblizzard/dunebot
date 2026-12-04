@@ -242,12 +242,15 @@ public struct BotMessageLabel: Hashable, Sendable {
         "Message from \(senderProfile.map { $0.capitalized } ?? senderLabel)"
     }
 
-    /// The header actually drawn above the bubble. A `Message to …` stamp is the sender's side of
-    /// the exchange and must not be relabelled as a message *from* that bot.
+    /// The header actually drawn above the bubble. It names the **other** bot, whichever side of
+    /// the exchange this row holds: the sender on the receiver's chat, the recipient on the
+    /// sender's. A stored row carries that name in `targetLabel` (and names the peer); a legacy
+    /// `Message to …` relay stamp names its recipient in `senderLabel` and only the handle in
+    /// `targetLabel`, so it keeps the name the stamp wrote.
     public var headerTitle: String {
-        isOutgoing
-            ? "Message to \(senderLabel)"
-            : incomingTitle
+        guard isOutgoing else { return incomingTitle }
+        if peerProfile == nil { return "Message to \(senderLabel)" }
+        return "Message to \(targetLabel)"
     }
 
     /// What the sender's chat says: `Messaged <face> Aria`. The profile id is the stable name to
