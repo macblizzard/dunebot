@@ -155,7 +155,7 @@ public extension HostRoute {
         case .botDelete: return "DELETE /v1/bots/{bot}"
         case .transcript: return "GET /v1/bots/{bot}/messages"
         case .send: return "POST /v1/bots/{bot}/messages"
-        case .cancel: return "POST /v1/bots/{bot}/messages/{turn}/cancel"
+        case .cancel: return "POST /v1/bots/{bot}/stop"
         case .answer: return "POST /v1/bots/{bot}/messages/{turn}/answer"
         case .attach: return "POST /v1/bots/{bot}/attachments"
         // A bot's soul and its memory are one resource on a Dunebot host: the persona

@@ -4518,25 +4518,24 @@ public final class AppModel: ObservableObject {
     }
 
     public func interrupt() async {
-        // A harness turn is stopped on the daemon's own route, addressed by the turn `message.start`
-        // announced. The relay's `session.interrupt` is the engine's, and with no engine there is
+        // Stop is addressed to the **bot**, not to a turn id: the hub ends whatever this bot is
+        // running, so a stale (or absent) `message.start` can no longer turn the button into a
+        // no-op. The relay's `session.interrupt` is the engine's, and with no engine there is
         // nothing behind it — the button looked live and did nothing.
         if let bot = selectedBotID, case .host = path(for: .cancel, bot: bot),
            let events = botEvents {
-            guard let turn = await events.turnID(for: bot) else {
-                // No `message.start` seen: there is no turn this app can name, and the client never
-                // posts a cancel against a remembered id. The stream's own `turn.idle` clears the
-                // running state a moment later.
-                announceNote("Nothing to stop — the turn has already finished.")
-                return
-            }
+            announceNote("Stopping…")
             do {
-                _ = try await events.cancel(bot: bot, turnID: turn)
+                _ = try await events.stop(bot: bot)
             } catch {
-                ClientLog.note("cancel of \(turn) failed: \(error.localizedDescription)",
+                ClientLog.note("stop of \(bot) failed: \(error.localizedDescription)",
                                level: .warning, category: "session")
                 announceNote("Could not stop the turn: \(error.localizedDescription)")
             }
+            // The owner pressed Stop; the composer is idle the moment they did. A turn that was
+            // already finishing publishes `turn.idle` on its own, and one the host could not find
+            // costs the owner nothing to be told "nothing to stop" while the field is usable again.
+            isStreaming = false
             return
         }
         guard let sid = selectedSessionID else { return }

@@ -69,6 +69,11 @@ pub struct Turn {
     /// Read without the lock by the send path: "is this bot busy" must not queue behind a turn that
     /// is publishing an event.
     pub finished: AtomicBool,
+    /// The cancel switch the turn loop polls, and the live process handle a Stop signals. Both come
+    /// from the same hub entry every other turn uses, so a browser turn and an app turn are one
+    /// running turn and either Stop can end it.
+    pub cancel: harness::CancelFlag,
+    pub handle: harness::TurnHandle,
     /// The turn's owner channel: the same store the HTTP route uses. The sink below turns its
     /// requests into the `approval` event this page already draws, and the form's answer is routed
     /// back through `OwnerHub::answer` by the request's own id.
@@ -76,7 +81,7 @@ pub struct Turn {
 }
 
 impl Turn {
-    fn new(id: String, bot: String) -> Self {
+    fn new(id: String, bot: String, cancel: harness::CancelFlag, handle: harness::TurnHandle) -> Self {
         let (events, _) = broadcast::channel(512);
         Self {
             id,
@@ -85,6 +90,8 @@ impl Turn {
             state: Mutex::new(TurnState::default()),
             started: super::store::now(),
             finished: AtomicBool::new(false),
+            cancel,
+            handle,
             hub: OwnerHub::new(),
         }
     }
@@ -340,6 +347,38 @@ impl Registry {
         active.get(bot).and_then(|id| self.turns.lock().unwrap().get(id).cloned())
     }
 
+    /// End the bot's live turn: the cancel flag, then the shared process-group ladder. `None`-like
+    /// (a default report) when the bot is idle, which the route treats as a successful press.
+    ///
+    /// The flag is set **before** the handle is taken: a Stop that lands while the child is still
+    /// opening has no pid to signal yet, but the runner sees the flag at `session/prompt` and ends
+    /// without asking the model anything.
+    pub async fn stop(&self, bot: &str) -> harness::StopReport {
+        let turn = match self.active_turn(bot) {
+            Some(turn) if !turn.finished.load(Ordering::SeqCst) => turn,
+            _ => return harness::StopReport::default(),
+        };
+        turn.cancel.trigger();
+        turn.publish(json!({
+            "type": "cancel",
+            "turn": turn.id,
+            "bot": bot,
+            "reason": "requested",
+        }));
+        // The same window the HTTP route covers: between "turn registered" and "child spawned"
+        // there is no pid to signal yet, but the flag already makes the runner end the turn at
+        // `session/prompt`. Waiting briefly for the pid means the usual press kills it now rather
+        // than leaving a just-spawned child to finish the boot.
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+        while !turn.handle.attached() && !turn.finished.load(Ordering::SeqCst) {
+            if tokio::time::Instant::now() >= deadline {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        turn.handle.stop(harness::CANCEL_GRACE).await
+    }
+
     /// Start a turn. Refused with a sentence while the bot is already mid-turn.
     ///
     /// The owner's row and the answer's row are written **here**, before the child is spawned and
@@ -368,6 +407,16 @@ impl Registry {
         // The conversation the bot is having now: the transcript id the apps see, fixed here so a
         // reset or an archive mid-turn cannot move the rows this turn is about to open.
         let conversation = self.app.store.conversation_ensure(bot).id;
+        // Register in the shared hub before anything is written or spawned. A `None` means another
+        // surface (an app, a routine) is already answering this bot; refusing here is the same
+        // one-turn-per-bot rule those routes enforce, stated in the browser's own words.
+        let Some((cancel, handle)) =
+            crate::harness_turn::claim_web(bot, &id, &conversation)
+        else {
+            return Err(format!(
+                "{bot} is already answering a turn — wait for it, or press Stop"
+            ));
+        };
         let user_row = self.app.store.append_harness_message_to(
             bot,
             &conversation,
@@ -390,7 +439,7 @@ impl Registry {
             super::store::Shelf::in_home(&self.home).mark(bot, user_row, attached);
         }
 
-        let turn = Arc::new(Turn::new(id.clone(), bot.to_string()));
+        let turn = Arc::new(Turn::new(id.clone(), bot.to_string(), cancel, handle));
         // Wired before the turn is spawned, so the harness's first request cannot race the sink.
         attach_owner_ui(&turn);
         {
@@ -437,6 +486,7 @@ async fn run(
         Ok(bound) => bound,
         Err(error) => {
             finish_with_error(&turn, &registry, &bot, answer_row, "", error.message);
+            crate::harness_turn::release_slot(&bot);
             return;
         }
     };
@@ -479,6 +529,10 @@ async fn run(
     // nobody saw.
     let ctx = harness::TurnContext {
         auto_approve: crate::bridge_routes::auto_approve(&registry.app.store),
+        // The browser turn carries the same two things every other turn does: the switch the loop
+        // polls, and the live-child handle a Stop signals.
+        cancel: turn.cancel.clone(),
+        handle: turn.handle.clone(),
         ..harness::TurnContext::default()
     };
     match harness::run_turn_with(
@@ -572,6 +626,10 @@ async fn run(
     if active.get(&bot).map(String::as_str) == Some(turn.id.as_str()) {
         active.remove(&bot);
     }
+    drop(active);
+    // Hand the shared slot back only now: nobody else could have claimed it while this turn held
+    // it, and a Stop after this point answers "nothing running" instead of signalling a parked child.
+    crate::harness_turn::release_slot(&bot);
 }
 
 /// The answer's row, finished or removed. An assistant row is opened empty when the turn starts so
@@ -613,7 +671,7 @@ mod tests {
 
     #[test]
     fn events_are_stamped_in_order_and_a_snapshot_is_what_a_late_subscriber_gets() {
-        let turn = Turn::new("t1".into(), "aria".into());
+        let turn = Turn::new("t1".into(), "aria".into(), Default::default(), Default::default());
         turn.publish(json!({"type": "update", "text": "a"}));
         turn.publish(json!({"type": "update", "text": "b"}));
         let (log, done) = turn.snapshot();
@@ -625,7 +683,7 @@ mod tests {
 
     #[test]
     fn the_event_log_is_bounded() {
-        let turn = Turn::new("t2".into(), "aria".into());
+        let turn = Turn::new("t2".into(), "aria".into(), Default::default(), Default::default());
         for i in 0..(EVENT_LOG_CAP + 25) {
             turn.publish(json!({"type": "update", "i": i}));
         }
@@ -637,7 +695,7 @@ mod tests {
     #[tokio::test]
     async fn the_form_answers_the_shared_request_store_once() {
         use std::time::Duration;
-        let turn = Arc::new(Turn::new("t3".into(), "aria".into()));
+        let turn = Arc::new(Turn::new("t3".into(), "aria".into(), Default::default(), Default::default()));
         attach_owner_ui(&turn);
 
         // A real ask through the hub, exactly as `ask_owner` or a permission bridge would file it.
@@ -668,7 +726,7 @@ mod tests {
     #[tokio::test]
     async fn a_typed_answer_reaches_the_hub_and_is_never_echoed() {
         use std::time::Duration;
-        let turn = Arc::new(Turn::new("t4".into(), "aria".into()));
+        let turn = Arc::new(Turn::new("t4".into(), "aria".into(), Default::default(), Default::default()));
         attach_owner_ui(&turn);
 
         let hub = Arc::clone(&turn.hub);

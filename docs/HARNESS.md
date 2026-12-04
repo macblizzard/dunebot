@@ -1134,9 +1134,13 @@ POST /v1/bots/BOTID/messages {"text": …}
 * `GET /v1/bots/{bot}/messages?before=&limit=` — the transcript, paged. Same three names a
   `session.history` reply carries (`messages`, `cursor`, `total`); `cursor` is the oldest id on
   the page, `null` at the beginning.
-* `POST /v1/bots/{bot}/messages/{turn_id}/cancel` — end the running turn: `session/cancel`, then
-  the kill ladder (SIGTERM, 5 s, SIGKILL) if the agent does not settle. Cancelling a bot that is
-  not answering is 404, not a fiction of success.
+* `POST /v1/bots/{bot}/stop` — Stop, addressed to the **bot**. It ends whatever this bot is running:
+  `session/cancel`, the cancel flag, then SIGTERM the harness's whole process group, five seconds,
+  SIGKILL — confirmed gone before the reply. No turn id, so a stale or absent `message.start` cannot
+  make the button a no-op; nothing running is `200 {stopped: false, reason, message}`, never a 404.
+* `POST /v1/bots/{bot}/messages/{turn_id}/cancel` — the original stop route, kept for clients in the
+  field. Same ladder and same `stopped`/`reason` body; a turn id that does not match the running turn
+  is still `409`, but an idle bot answers `200 {cancelled: false}`, not the old 404.
 * `POST /v1/bots/{bot}/messages/{turn_id}/steer` — the owner's words while a turn is running. A
   driver that queues a second prompt takes them **mid-turn** (`202 {steered: true}`); every other
   driver keeps them on the **host's queue** (`202 {steered: false, queued: true, position: n}`), as a
@@ -1537,7 +1541,7 @@ engine. What each surface uses now:
 | Which transport | guessed from the reply | `GET /v1/bots/{bot}/turn` (`200` harness / `404` engine), primed by the roster and remembered per bot. |
 | Open | `session.resume` | `GET /v1/bots/{bot}/messages` (the daemon's stored transcript) + `GET /v1/bots/{bot}/events`. |
 | Send | `prompt.submit` | `POST /v1/bots/{bot}/messages`. |
-| Interrupt | `session.interrupt` | `POST /v1/bots/{bot}/messages/{turn_id}/cancel`, with the id `message.start` announced; `404 no running turn` and `409` are **quiet** — the turn had already stopped, which is not an error. |
+| Interrupt | `session.interrupt` | `POST /v1/bots/{bot}/stop` — no turn id: the hub ends whatever this bot is running (`session/cancel`, SIGTERM the process group, 5 s, SIGKILL). `stopped: false` means nothing was running, which is a successful press, not an error. The old `…/messages/{turn_id}/cancel` remains, through the same ladder. |
 | Attachments | `image.attach_bytes` / `file.attach` (engine RPC) | `POST /v1/bots/{bot}/attachments`, which stores the bytes in the bot's own `profiles/<bot>/images|attachments` and answers with the `@image:` / `@file:` reference this module's parser resolves. The prompt then carries the reference, exactly as a stored engine message does. |
 | Persona / model | `profiles.describe` / `model.options` | the binding, through the roster. `AppModel.describeBot` composes a `ProfileDescription` from it, and the model chip reads `Bot.model`. |
 | Unread + preview | `bots.previews` (engine state.db) | the roster's `last`/`unread`, counted against this device's read marks (`?since=bot:seconds,…`). The 25 s sweep reads the roster when the relay is not up. |

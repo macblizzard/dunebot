@@ -480,6 +480,87 @@ fn a_second_send_while_a_turn_runs_is_refused() {
 }
 
 #[test]
+fn stop_is_addressed_to_the_bot_and_the_next_turn_spawns_a_fresh_child() {
+    let log = scratch("stop-spawn-log").join("spawn.log");
+    let log_text = log.to_string_lossy().to_string();
+    let (server, home) = serve_with(
+        "bot-stop",
+        "hang-until-file",
+        &[
+            ("FAKE_ACP_SPAWN_LOG", log_text.as_str()),
+            // No warm pool and no pre-warm: every turn is exactly one child, so the spawn log is
+            // a count of turns rather than of pool churn.
+            ("DUNE_HARNESS_WARM_IDLE", "0"),
+        ],
+    );
+    let server = server;
+    write_binding(&home, "aria", r#"{"harness":"opencode"}"#);
+    let rx = open_stream(server.addr, "aria", &server.token);
+
+    let (status, accepted) = request(
+        server.addr,
+        "POST",
+        "/v1/bots/aria/messages",
+        &server.token,
+        Some(&serde_json::json!({"text": "start something long"})),
+    );
+    assert_eq!(status, 200, "{accepted}");
+
+    // No turn id in the request at all: Stop names the bot and ends whatever is running. This is
+    // the exact press that used to 404 when an app had no `message.start` (or a stale one).
+    let (status, stopped) = request(
+        server.addr,
+        "POST",
+        "/v1/bots/aria/stop",
+        &server.token,
+        None,
+    );
+    assert_eq!(status, 200, "{stopped}");
+    assert_eq!(stopped["stopped"], true, "the running turn is stopped: {stopped}");
+
+    let (_, done) = wait_turn_done(&rx);
+    assert_eq!(done["stop_reason"], "cancelled", "the turn ends as cancelled: {done}");
+
+    // From here on the fake harness answers normally: the first turn hung because this file did
+    // not exist yet, and the test releases it once the stopped turn is over.
+    let workspace = home.join("bots").join("aria").join("harness").join("workspace");
+    std::fs::create_dir_all(&workspace).ok();
+    std::fs::write(workspace.join(".release_hang"), b"go").expect("release the fixture");
+
+    // A cancelled child is never kept: the next message starts a second process, and the cancelled
+    // turn was not retried (two spawns, not three).
+    let rx2 = open_stream(server.addr, "aria", &server.token);
+    let (status, again) = request(
+        server.addr,
+        "POST",
+        "/v1/bots/aria/messages",
+        &server.token,
+        Some(&serde_json::json!({"text": "fresh turn"})),
+    );
+    assert_eq!(status, 200, "a stopped bot accepts the next message: {again}");
+    let (_, done2) = wait_turn_done(&rx2);
+    assert_eq!(done2["stop_reason"], "end_turn", "{done2}");
+    let spawns = std::fs::read_to_string(&log).unwrap_or_default();
+    // The log also records the driver's `--version` / `models` probes; only an `acp` child is a
+    // turn. Two of those — one cancelled, one fresh — is the promise.
+    let turn_spawns = spawns
+        .lines()
+        .filter(|line| line.trim_end().ends_with("\"acp\""))
+        .count();
+    assert_eq!(
+        turn_spawns, 2,
+        "one child for the cancelled turn, one fresh child after it — no retry:\n{spawns}"
+    );
+
+    // And a Stop with nothing running is a 200 with a sentence, not the old 404.
+    let (status, idle) = request(server.addr, "POST", "/v1/bots/aria/stop", &server.token, None);
+    assert_eq!(status, 200, "{idle}");
+    assert_eq!(idle["stopped"], false, "{idle}");
+    assert_eq!(idle["reason"], "no_running_turn", "{idle}");
+    assert!(idle["message"].as_str().unwrap_or("").contains("nothing to stop"), "{idle}");
+}
+
+#[test]
 fn a_dead_harness_reports_an_error_and_the_next_send_respawns() {
     let (server, home) = serve("die", "die");
     let server = server;

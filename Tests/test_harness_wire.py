@@ -248,13 +248,13 @@ class TheDeltasRenderFromTheEventsStream(unittest.TestCase):
         self.assertLess(silence.index(harness), silence.index("let read = await refreshTranscript(sid)"),
                         "a harness stall is never read back over the relay")
 
-    def test_the_cancel_hits_the_turns_own_route(self) -> None:
+    def test_the_stop_hits_the_bots_own_route(self) -> None:
         interrupt = function(MODEL, "public func interrupt() async {")
-        self.assertIn("_ = try await events.cancel(bot: bot, turnID: turn)", interrupt)
-        cancel = function(CLIENT, "public func cancel(bot: String, turnID: String) async throws -> Bool {")
-        self.assertIn("Self.cancelURL(bot: name, turnID: turnID, base: endpoint.baseURL)", cancel)
-        self.assertIn('tail: ["messages", turn, "cancel"]', CLIENT)
-        self.assertIn("perform(request, via: endpoint)", cancel,
+        self.assertIn("_ = try await events.stop(bot: bot)", interrupt)
+        stop = function(CLIENT, "public func stop(bot: String) async throws -> Bool {")
+        self.assertIn("Self.stopURL(bot: name, base: endpoint.baseURL)", stop)
+        self.assertIn('tail: ["stop"]', CLIENT)
+        self.assertIn("perform(request, via: endpoint)", stop,
                       "the bearer is attached by the credential, never by a ticket")
 
 
@@ -441,7 +441,9 @@ class TheDocsSayTheMessagePath(unittest.TestCase):
         self.assertIn("server-sent events", APPS_DOC)
         self.assertIn("The relay socket is the engine's channel.", APPS_DOC)
         self.assertIn("A host with no engine is a supported shape, not a degraded one.", APPS_DOC)
-        self.assertIn("/v1/bots/{bot}/messages/{turn_id}/cancel`", APPS_DOC)
+        self.assertIn("POST /v1/bots/{bot}/stop", APPS_DOC)
+        self.assertIn("/v1/bots/{bot}/messages/{turn_id}/cancel`", APPS_DOC,
+                      "the route older clients still call stays documented")
         self.assertIn("GET /v1/bots/{bot}/events", APPS_DOC)
 
 

@@ -306,6 +306,7 @@ pub(crate) fn router_with(web: Arc<Web>) -> Router {
         .route("/app/bots", get(bot_list).post(create_bot))
         .route("/app/bots/{bot}", get(conversation))
         .route("/app/bots/{bot}/send", post(send))
+        .route("/app/bots/{bot}/stop", post(stop_turn))
         .route("/app/bots/{bot}/react", post(react))
         // The composer's model picker. A form post, not a script: the page's CSP allows no inline
         // handler, and a picker that works with the browser's own controls is one fewer thing that
@@ -1439,6 +1440,9 @@ const CHIP: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
 const CHEVRON: &str = r#"<svg class="chevron" viewBox="0 0 24 24" width="7" height="7" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>"#;
 /// Send: the Mac's `arrow.up` in its sand circle.
 const SEND: &str = r#"<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg>"#;
+/// The Stop square. A filled square is the same glyph the Mac and phone composers draw while a
+/// turn is running; the button it sits in posts `/app/bots/{bot}/stop`, the bot-addressed route.
+const STOP: &str = r#"<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>"#;
 /// Copy, the one action every message has: the clipboard glyph the Mac's menu uses.
 pub(crate) const COPY: &str = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>"#;
 /// Reply: put the message back in the composer, quoted.
@@ -1662,6 +1666,12 @@ fn composer_markup(
                 input type="hidden" name="next" value={ "/app/bots/" (bot) };
                 input type="file" name="file" id="attach-input" required;
             }
+            // Stop is its own form: the composer form disables its send button while a turn runs,
+            // and a disabled submit cannot also be the stop control. The button in the busy branch
+            // below points here with `form=` — one plain post, no script.
+            form id="stop-form" method="post" action={ "/app/bots/" (bot) "/stop" } class="stop-form" {
+                input type="hidden" name="_csrf" value=(session.csrf);
+            }
             form id="composer" method="post" action={ "/app/bots/" (bot) "/send" } class="composer-form" {
                 input type="hidden" name="_csrf" value=(session.csrf);
                 div class="composer-row" {
@@ -1746,6 +1756,15 @@ fn composer_markup(
                     }
                     button type="submit" class="send" disabled[busy] aria-label="Send message" {
                         (maud::PreEscaped(SEND))
+                    }
+                    @if busy {
+                        // The same square the apps draw, and the one control that ends the turn:
+                        // `/app/bots/{bot}/stop`, addressed to the bot, so it works before any turn
+                        // id has reached this page.
+                        button type="submit" form="stop-form" class="send stop" aria-label="Stop answering"
+                               title="Stop this turn" {
+                            (maud::PreEscaped(STOP))
+                        }
                     }
                 }
                 @if !shelf.is_empty() {
@@ -2263,6 +2282,37 @@ async fn send(
         Ok(turn) => Redirect::to(&format!("/app/bots/{bot}?turn={}", turn.id)).into_response(),
         Err(message) => problem(&message),
     }
+}
+
+/// `POST /app/bots/{bot}/stop` — the composer's Stop square.
+///
+/// It goes through the bot registry's own ladder, which is the same `TurnHandle` ladder the HTTP
+/// `/v1/bots/{bot}/stop` route uses: `session/cancel`, the cancel flag, SIGTERM the process group,
+/// five seconds, SIGKILL. The page then returns to the conversation, which is idle as soon as the
+/// killed turn's task finishes — and is idle already if the host found nothing running, because
+/// "there was nothing to stop" must not leave a Stop button spinning.
+async fn stop_turn(
+    State(web): State<Arc<Web>>,
+    Path(bot): Path<String>,
+    headers: HeaderMap,
+    Form(form): Form<HashMap<String, String>>,
+) -> Response {
+    let session = match gate(&web, &headers) {
+        Gate::Ok(_, session) => session,
+        Gate::Unset => return forbidden("Sign in before stopping a turn. Setup this host first."),
+        Gate::Anonymous => return forbidden("Sign in before stopping a turn."),
+    };
+    if !csrf_ok(&session, &form) {
+        return csrf_failure();
+    }
+    if find_bot(&web, &bot).is_none() {
+        return not_found(&format!("There is no bot called `{bot}` on this host."));
+    }
+    // The answer is deliberately not shown as a page: the conversation's own stream draws the
+    // cancelled turn, and the redirect is how the composer gets its field back. A refusal to kill
+    // (nothing running) is still a successful press and still returns to an idle composer.
+    let _ = web.turns.stop(&bot).await;
+    Redirect::to(&format!("/app/bots/{bot}")).into_response()
 }
 
 /// `POST /app/bots/{bot}/react` — set or clear one reaction on one message, from the page.
