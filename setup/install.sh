@@ -262,8 +262,12 @@ fetch() {
     dest=$2
     proto='=https'
     case "$url" in
-        file://*) proto='=file' ;;
         http://*) proto='=http,https' ;;
+        file://*)
+            # A path needs no HTTP client, and some curl builds refuse `--proto =file` outright.
+            cp "${url#file://}" "$dest" 2>/dev/null || \
+                fail "could not read $url" "check the path exists: ${url#file://}"
+            return 0 ;;
     esac
     if command -v curl >/dev/null 2>&1; then
         curl -fsSL --proto "$proto" --proto-redir "$proto" -o "$dest" "$url" 2>/dev/null || \
