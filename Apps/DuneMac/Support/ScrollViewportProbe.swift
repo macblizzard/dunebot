@@ -1,6 +1,9 @@
 #if os(macOS)
 import AppKit
 import SwiftUI
+// The follow rule is a value in DuneKit so it can be tested without a window; this file only
+// performs the scroll it asks for.
+import DuneKit
 
 /// Whether the transcript is at its newest message, and the way to put it there.
 ///
