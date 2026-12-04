@@ -2125,12 +2125,12 @@ async fn the_wizard_says_when_the_sidecar_is_running_and_never_claims_a_join() {
     let tailnet = crate::setup::Tailnet {
         sidecar: true,
         authkey: true,
-        dns_name: Some("studio.tail1234.ts.net".to_string()),
+        dns_name: Some("studio.example.ts.net".to_string()),
     };
     let (mut browser, _web, app, dir) = boot_fresh_with_tailnet("setup-sidecar", tailnet).await;
     let body = browser.get("/setup").send().await.expect("setup").text().await.expect("body");
     assert!(body.contains("The tailscale sidecar is running"), "{body}");
-    assert!(body.contains("https://studio.tail1234.ts.net/"), "the address to open: {body}");
+    assert!(body.contains("https://studio.example.ts.net/"), "the address to open: {body}");
     assert!(!body.contains("has joined"), "nothing here joins a tailnet");
     assert!(!body.contains("configured Tailscale for you"));
 
@@ -2139,7 +2139,7 @@ async fn the_wizard_says_when_the_sidecar_is_running_and_never_claims_a_join() {
     let record = crate::setup::load(&app.store).expect("record");
     assert_eq!(record.exposure, crate::setup::Exposure::Tailscale);
     assert_eq!(record.observed, crate::setup::Exposure::Tailscale);
-    assert_eq!(record.tailnet_name.as_deref(), Some("studio.tail1234.ts.net"));
+    assert_eq!(record.tailnet_name.as_deref(), Some("studio.example.ts.net"));
     std::fs::remove_dir_all(&dir).ok();
 }
 

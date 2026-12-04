@@ -196,7 +196,7 @@ fn render(web: &Web, cookie: &str, draft: &Draft) -> String {
                 label class="field" {
                     span { "Public address" }
                     input type="text" name="public_url" value=(draft.public_url)
-                          placeholder="studio.tail1234.ts.net"
+                          placeholder="studio.example.ts.net"
                           autocapitalize="none" spellcheck="false";
                 }
 
@@ -686,7 +686,7 @@ async fn settings_body(web: &Web, session: &Session, notice: Option<(StatusCode,
                                                 span { "Public address" }
                                                 input type="text" name="public_url"
                                                       value=(public_url_stored.clone().unwrap_or_default())
-                                                      placeholder="https://studio.tail1234.ts.net"
+                                                      placeholder="https://studio.example.ts.net"
                                                       autocapitalize="none" spellcheck="false";
                                             }
                                             p class="settings-note" {

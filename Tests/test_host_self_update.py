@@ -373,7 +373,7 @@ class TheNamesAgreeAcrossTheTwoLanguages(unittest.TestCase):
     def test_the_version_was_bumped_and_the_docs_say_so(self) -> None:
         # Every bump lands here, by design: the release tag and the version the About row reads
         # come from this number, and a stale pin is how the two drift apart.
-        self.assertIn('version = "0.11.5"', CARGO)
+        self.assertIn('version = "0.11.6"', CARGO)
         self.assertIn("## Self-update — `GET/POST /v1/update`", DOCS)
         for phrase in ("checksum", "rolled-back", "pending", "healthy",
                        "SHA256SUMS"):
