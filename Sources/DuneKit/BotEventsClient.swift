@@ -231,10 +231,14 @@ public enum BotEventDecoder {
         // the caller emits `.unknown` rather than pretending the frame was understood.
         guard let body = payload(frame) else { return nil }
         switch frame.event {
-        case "message.start", "turn.stage", "turn.idle", "approval", "cancel":
+        case "message.start", "turn.stage", "turn.heartbeat", "turn.idle", "approval", "cancel":
             // `message.start` is the turn id's only source (see `BotEventsClient.turnID(for:)`) and
             // `turn.idle` says the bot is free again; neither draws anything. `approval` is the
             // harness's own auto-answered permission — an observation, not a card.
+            //
+            // `turn.heartbeat` is the host saying a quiet turn is still running: `elapsed` seconds
+            // and the last event kind. It exists so a composer can draw "working 3m12s" instead of
+            // a mute spinner; it is recognised here and draws no transcript row of its own.
             //
             // `turn.stage` is the turn's own progress, and it is *recognised* here rather than left
             // to `.unknown` because it is the answer to "why is this turn silent": `queued` (the

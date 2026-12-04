@@ -244,6 +244,7 @@ struct RunningTurn {
 
 /// Why `hand_steer` refused a correction. Each variant is one HTTP answer, decided in the route where
 /// the driver's name is known (so the 501 can say *which* driver it was).
+#[derive(Debug)]
 enum SteerRefused {
     /// Nothing is answering this bot.
     NotRunning,
@@ -930,38 +931,135 @@ struct TurnInput {
     user_row: Option<i64>,
 }
 
+/// How often a running turn says "still working" on the event stream.
+///
+/// This is not the SSE keepalive comment ([`EVENT_HEARTBEAT`]): that exists so a proxy or a socket
+/// sees bytes on an idle connection, and it carries no facts. This is a named event with the turn's
+/// id, how long it has been running and the kind of the last thing the harness said — enough for a
+/// client to draw "working 3m12s" instead of a mute spinner. Fifteen seconds is long enough to be
+/// cheap on a quiet turn and short enough that an app's 20-second patience never runs out.
+pub const TURN_HEARTBEAT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// `DUNE_TURN_HEARTBEAT_SECS` — the knob a test (or a very chatty client) uses for [`TURN_HEARTBEAT`].
+/// Clamped to a sane range so zero can never become a busy loop.
+fn turn_heartbeat_interval() -> std::time::Duration {
+    std::env::var("DUNE_TURN_HEARTBEAT_SECS")
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+        .map(|seconds| std::time::Duration::from_secs(seconds.clamp(1, 300)))
+        .unwrap_or(TURN_HEARTBEAT)
+}
+
+/// The last thing the turn heard from the harness, for a heartbeat and for the reason row a bad
+/// ending writes. One mutex is enough: every writer is the turn's own emit closure, and every reader
+/// only takes a short clone.
+#[derive(Debug, Default)]
+struct Activity {
+    last: std::sync::Mutex<String>,
+}
+
+impl Activity {
+    fn observe(&self, seen: impl Into<String>) {
+        if let Ok(mut last) = self.last.lock() {
+            *last = seen.into();
+        }
+    }
+
+    fn last_seen(&self) -> String {
+        self.last
+            .lock()
+            .map(|last| last.clone())
+            .ok()
+            .filter(|last| !last.is_empty())
+            .unwrap_or_else(|| "starting".to_string())
+    }
+}
+
+/// Publish `turn.heartbeat` every `every` until `stop` is notified. Deliberately not a transcript
+/// row: a heartbeat is a fact about the wait, not words anybody said.
+async fn publish_turn_heartbeats(
+    bot: String,
+    turn_id: String,
+    started_at: f64,
+    activity: Arc<Activity>,
+    every: std::time::Duration,
+    stop: Arc<tokio::sync::Notify>,
+) {
+    let mut ticker = tokio::time::interval(every);
+    // The first tick of an interval is immediate; consume it so the first heartbeat is one interval
+    // in, not at the instant the turn starts.
+    ticker.tick().await;
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        tokio::select! {
+            _ = ticker.tick() => {
+                let elapsed = (unix_now() - started_at).max(0.0).round() as u64;
+                hub().publish(
+                    &bot,
+                    "turn.heartbeat",
+                    &json!({
+                        "bot": &bot,
+                        "turn_id": &turn_id,
+                        "elapsed": elapsed,
+                        "last": activity.last_seen(),
+                    }),
+                );
+            }
+            _ = stop.notified() => break,
+        }
+    }
+}
+
 /// Run one harness turn to the end (success, cancel, timeout or a dead child) and leave the store
 /// and the stream in the state the contract promises. Errors never bubble: the event is the answer.
 ///
-/// The turn's own work is [`run_turn`]. This wrapper exists for the one thing that must happen after
-/// **every** ending: a message the owner left waiting behind the turn is fired as the next turn.
-/// One call site, reached by `run_turn` returning however it returned, is what makes "a failed turn
-/// still drains the queue" a property of the code rather than of three branches that could drift.
+/// The turn's own work is [`run_turn`]. This wrapper exists for the two things that must happen after
+/// **every** ending: the heartbeat stops (so a finished turn never looks busy), and a message the
+/// owner left waiting behind the turn is fired as the next turn. One call site, reached by
+/// `run_turn` returning however it returned, is what makes "a failed turn still drains the queue" a
+/// property of the code rather than of three branches that could drift.
 async fn drive_turn(st: Arc<AppState>, input: TurnInput) {
     let bot = input.bot.clone();
     let turn_id = input.turn_id.clone();
+    let started_at = unix_now();
     hub().publish(
         &bot,
         "message.start",
         &json!({"bot": bot, "turn_id": turn_id}),
     );
 
-    run_turn(&st, &input, &bot, &turn_id).await;
+    let activity = Arc::new(Activity::default());
+    let heartbeat_stop = Arc::new(tokio::sync::Notify::new());
+    let heartbeat = tokio::spawn(publish_turn_heartbeats(
+        bot.clone(),
+        turn_id.clone(),
+        started_at,
+        Arc::clone(&activity),
+        turn_heartbeat_interval(),
+        Arc::clone(&heartbeat_stop),
+    ));
+
+    run_turn(&st, &input, &bot, &turn_id, &activity).await;
+    // The turn has ended. Stop the heartbeat before the queue hands the slot on, so the next turn
+    // starts its own clock rather than inheriting this one's — but do not *await* it: `turn.idle`
+    // has already told clients the bot is free, and a release that waits even a tick here is a
+    // window in which the next send is refused as busy.
+    heartbeat_stop.notify_one();
+    heartbeat.abort();
     settle_or_drain(&st, &bot, &turn_id);
 }
 
 /// One turn's own work: the binding, the conversation, the transcript rows, the harness, and the
 /// outcome. It returns — rather than bubbling an error — however the turn ended, because what the
 /// caller does next is the same in every case.
-async fn run_turn(st: &Arc<AppState>, input: &TurnInput, bot: &str, turn_id: &str) {
-    let bound = match binding::load(&st.home, &bot) {
-        Ok(bound) => bound,
-        Err(e) => {
-            fail(&bot, &turn_id, e.code, &e.message);
-            return;
-        }
-    };
-
+async fn run_turn(
+    st: &Arc<AppState>,
+    input: &TurnInput,
+    bot: &str,
+    turn_id: &str,
+    activity: &Activity,
+) {
+    let started = std::time::Instant::now();
     // The conversation this turn speaks in. Fixed at claim time (the route archived nothing while a
     // turn runs, but a `PATCH` — a rename — may have landed), and the source of the resume id and the
     // compacted base context.
@@ -997,6 +1095,28 @@ async fn run_turn(st: &Arc<AppState>, input: &TurnInput, bot: &str, turn_id: &st
         "assistant",
         "",
     );
+
+    let bound = match binding::load(&st.home, &bot) {
+        Ok(bound) => bound,
+        Err(e) => {
+            // The owner's words are already in the transcript, and the turn now says why nothing
+            // came back instead of leaving the row empty for ever.
+            let last_seen = activity.last_seen();
+            let detail = format!("{}: {}", e.code, e.message);
+            finish_with_reason(
+                &st.store,
+                &bot,
+                assistant_id,
+                "",
+                BadExit::Error,
+                started.elapsed().as_secs_f64(),
+                &detail,
+                &last_seen,
+            );
+            fail(&bot, &turn_id, e.code, &e.message);
+            return;
+        }
+    };
 
     // The context a fresh session is injected with, in the order the bot should read it: the compacted
     // summary (when a compaction folded older rows), the owner's named instruction documents, then the
@@ -1052,6 +1172,9 @@ async fn run_turn(st: &Arc<AppState>, input: &TurnInput, bot: &str, turn_id: &st
     let emit_state = Arc::clone(&st);
     let mut emit = move |event: Value| {
         let kind = event.get("type").and_then(Value::as_str).unwrap_or("");
+        if !kind.is_empty() {
+            activity.observe(kind);
+        }
         match kind {
             "update" => {
                 // The update's own discriminator decides where it goes — never "it carried text".
@@ -1066,6 +1189,7 @@ async fn run_turn(st: &Arc<AppState>, input: &TurnInput, bot: &str, turn_id: &st
                         if text.is_empty() {
                             return;
                         }
+                        activity.observe("message.delta");
                         if let Ok(mut words) = publisher_words.lock() {
                             words.push_str(text);
                         }
@@ -1084,6 +1208,7 @@ async fn run_turn(st: &Arc<AppState>, input: &TurnInput, bot: &str, turn_id: &st
                         if thought.is_empty() {
                             return;
                         }
+                        activity.observe("message.thought");
                         // Its own stream, named for what it is: a reader that draws an answer
                         // reads `message.delta` and never this. Same `text` field as a delta so
                         // the apps' existing thinking renderer (`.thinkingDelta`) can take it.
@@ -1100,6 +1225,15 @@ async fn run_turn(st: &Arc<AppState>, input: &TurnInput, bot: &str, turn_id: &st
                         // `tool_call` and `tool_call_update` (`TOOL_RESULT`) both land here.
                         // `update` is only the flattened extras, so the kind comes from the event.
                         let raw = event.get("update");
+                        let title = raw
+                            .and_then(|r| r.get("title"))
+                            .and_then(Value::as_str)
+                            .unwrap_or("");
+                        activity.observe(if title.is_empty() {
+                            "tool.update".to_string()
+                        } else {
+                            format!("tool.update ({})", fit_chars(title, 48))
+                        });
                         hub().publish(
                             &emit_bot,
                             "tool.update",
@@ -1119,6 +1253,7 @@ async fn run_turn(st: &Arc<AppState>, input: &TurnInput, bot: &str, turn_id: &st
                 }
             }
             "permission" => {
+                activity.observe("approval");
                 hub().publish(
                     &emit_bot,
                     "approval",
@@ -1137,6 +1272,7 @@ async fn run_turn(st: &Arc<AppState>, input: &TurnInput, bot: &str, turn_id: &st
                 );
             }
             "cancel" => {
+                activity.observe("cancel");
                 hub().publish(
                     &emit_bot,
                     "cancel",
@@ -1144,6 +1280,7 @@ async fn run_turn(st: &Arc<AppState>, input: &TurnInput, bot: &str, turn_id: &st
                 );
             }
             "steer" => {
+                activity.observe("steer");
                 // The turn loop forwarded a correction to the session. Record it as the owner's own
                 // words, in the conversation this turn is speaking in, at this point in the turn:
                 // finish the segment that was open, write the correction, open the next segment. The
@@ -1186,6 +1323,7 @@ async fn run_turn(st: &Arc<AppState>, input: &TurnInput, bot: &str, turn_id: &st
                 // row above is what the app reads on its next page.
             }
             "agent_closed" => {
+                activity.observe("harness closed");
                 hub().publish(
                     &emit_bot,
                     "error",
@@ -1209,6 +1347,7 @@ async fn run_turn(st: &Arc<AppState>, input: &TurnInput, bot: &str, turn_id: &st
                 // * `thinking` — the agent has begun producing something (a thought, a tool call, a
                 //   word). Said once.
                 let stage = event.get("stage").and_then(Value::as_str).unwrap_or("");
+                activity.observe(format!("turn.stage ({stage})"));
                 let mut payload = json!({"bot": emit_bot, "turn_id": emit_turn, "stage": stage});
                 if let Some(child) = event.get("child").and_then(Value::as_str) {
                     payload["child"] = json!(child);
@@ -1257,7 +1396,6 @@ async fn run_turn(st: &Arc<AppState>, input: &TurnInput, bot: &str, turn_id: &st
     // Running totals across this turn **and its continuations**: one turn, one transcript row, one
     // `message.done`. A continuation is the same turn's second wind, not a new send.
     let mut prompt = input.text.clone();
-    let started = std::time::Instant::now();
     let cap = crate::auto_continue::max_per_turn();
     let mut continuations = 0u32;
     let mut total_updates = 0u64;
@@ -1343,21 +1481,107 @@ async fn run_turn(st: &Arc<AppState>, input: &TurnInput, bot: &str, turn_id: &st
         };
     };
 
+    let elapsed = started.elapsed().as_secs_f64();
+    let last_seen = activity.last_seen();
+    // What the turn cost, when the driver said. Recorded before the frame is published so the
+    // conversation's own total (the frame's `session_total_tokens`) already includes this turn: a
+    // reader that adds the delta to the total must not count it twice. A continued turn records the
+    // **sum** of its attempts, under the one turn id, because the owner sent one message and the
+    // conversation total is per message.
+    let usage_for_turn = |session_id: &str| -> Value {
+        match total_usage {
+            Some(usage) => {
+                st.store.record_turn_usage(
+                    &bot,
+                    session_id,
+                    &turn_id,
+                    bound.binding.model.as_deref(),
+                    usage.input_tokens as i64,
+                    usage.output_tokens as i64,
+                    usage.total_tokens as i64,
+                    usage.cost_usd,
+                    "acp",
+                );
+                let totals = st.store.usage_for_conversation(session_id);
+                // The model's own window, from the driver's registry, is the fallback denominator:
+                // it is what the engine's `usage_update` replaces when it sends a `size` of its own.
+                let window = crate::model_catalogue::context_window(
+                    &st.home,
+                    bound.driver.id,
+                    bound.binding.model.as_deref(),
+                );
+                usage_frame(
+                    usage,
+                    &totals,
+                    last_context,
+                    window,
+                    bound.binding.model.as_deref(),
+                )
+            }
+            None => Value::Null,
+        }
+    };
+
     match outcome {
         Ok(outcome) => {
             let text = words.lock().map(|w| w.clone()).unwrap_or_default();
             let assistant_id = *open_row.lock().unwrap();
             let mut finished = finished_rows.lock().map(|f| f.clone()).unwrap_or_default();
+
+            if outcome.stop_reason == "cancelled" || input.cancel.cancelled() {
+                // A cancel is an ending the owner chose, so it is reported as cancelled (the state
+                // word the apps already draw) — but never as silence. The open row is finished with
+                // whatever it said and a one-line reason, so a paused turn still reads as one.
+                let content = finish_with_reason(
+                    &st.store,
+                    &bot,
+                    assistant_id,
+                    &text,
+                    BadExit::Cancel,
+                    elapsed,
+                    "",
+                    &last_seen,
+                );
+                finished.push(assistant_id);
+                if loadable {
+                    st.store.conversation_set_resume(&bot, &session, Some(&outcome.session_id));
+                }
+                let usage_frame = usage_for_turn(&session);
+                hub().publish(&bot, "message.done", &json!({
+                        "bot": bot, "turn_id": turn_id, "session_id": session,
+                        "message_id": assistant_id, "text": content,
+                        "segments": finished.len(),
+                        "stop_reason": "cancelled",
+                        "updates": total_updates,
+                        "permission_requests": total_permissions,
+                        "usage": usage_frame,
+                    }),
+                );
+                publish_turn_idle(&bot, turn_id);
+                return;
+            }
+
             // A turn that ended without one `agent_message_chunk` said nothing: reasoning is a
-            // separate stream and is never promoted into the answer, so there is no reply to
-            // report. Writing the empty row would have the app draw a blank bubble as if the bot
-            // had answered, so the row goes and the turn says what actually happened. A cancelled
-            // turn is reported as cancelled — that is already an honest sentence. A turn that was
+            // separate stream and is never promoted into the answer, so there is no reply to report.
+            // The open row is not withdrawn — it becomes the reason row, because an empty
+            // transcript is exactly the silence this turn must never leave behind. A turn that was
             // steered may have answered in an earlier segment, where the final one is empty: that is
             // still an answer, and the last finished row is the one `message.done` names.
-            let answered = !text.is_empty() || !finished.is_empty() || outcome.stop_reason == "cancelled";
+            let answered = !text.is_empty() || !finished.is_empty();
             if !answered {
-                st.store.remove_harness_message(&bot, assistant_id);
+                let detail = format!(
+                    "harness_no_reply: the harness ended the turn without sending any answer text"
+                );
+                let _ = finish_with_reason(
+                    &st.store,
+                    &bot,
+                    assistant_id,
+                    "",
+                    BadExit::Error,
+                    elapsed,
+                    &detail,
+                    &last_seen,
+                );
                 fail(
                     &bot,
                     &turn_id,
@@ -1366,7 +1590,8 @@ async fn run_turn(st: &Arc<AppState>, input: &TurnInput, bot: &str, turn_id: &st
                 );
             } else {
                 if text.is_empty() {
-                    // A trailing empty segment (a steer arrived as the turn was ending).
+                    // A trailing empty segment (a steer arrived as the turn was ending). An earlier
+                    // segment answered, so there is no reason row to add here.
                     st.store.remove_harness_message(&bot, assistant_id);
                 } else {
                     st.store.finish_harness_message(&bot, assistant_id, &text);
@@ -1379,43 +1604,7 @@ async fn run_turn(st: &Arc<AppState>, input: &TurnInput, bot: &str, turn_id: &st
                 if loadable {
                     st.store.conversation_set_resume(&bot, &session, Some(&outcome.session_id));
                 }
-                // What the turn cost, when the driver said. Recorded before the frame is published so
-                // the conversation's own total (the frame's `session_total_tokens`) already includes
-                // this turn: a reader that adds the delta to the total must not count it twice. A
-                // continued turn records the **sum** of its attempts, under the one turn id, because
-                // the owner sent one message and the conversation total is per message.
-                let usage_frame = match total_usage {
-                    Some(usage) => {
-                        st.store.record_turn_usage(
-                            &bot,
-                            &session,
-                            &turn_id,
-                            bound.binding.model.as_deref(),
-                            usage.input_tokens as i64,
-                            usage.output_tokens as i64,
-                            usage.total_tokens as i64,
-                            usage.cost_usd,
-                            "acp",
-                        );
-                        let totals = st.store.usage_for_conversation(&session);
-                        // The model's own window, from the driver's registry, is the fallback
-                        // denominator: it is what the engine's `usage_update` replaces when it
-                        // sends a `size` of its own.
-                        let window = crate::model_catalogue::context_window(
-                            &st.home,
-                            bound.driver.id,
-                            bound.binding.model.as_deref(),
-                        );
-                        usage_frame(
-                            usage,
-                            &totals,
-                            last_context,
-                            window,
-                            bound.binding.model.as_deref(),
-                        )
-                    }
-                    None => Value::Null,
-                };
+                let usage_frame = usage_for_turn(&session);
                 hub().publish(&bot, "message.done", &json!({
                         "bot": bot, "turn_id": turn_id, "session_id": session,
                         "message_id": last, "text": text,
@@ -1430,35 +1619,54 @@ async fn run_turn(st: &Arc<AppState>, input: &TurnInput, bot: &str, turn_id: &st
             }
         }
         Err(error) => {
-            // The partial words stay: a turn that died mid-answer still shows what it said.
             let text = words.lock().map(|w| w.clone()).unwrap_or_default();
             let assistant_id = *open_row.lock().unwrap();
-            if text.is_empty() {
-                st.store.remove_harness_message(&bot, assistant_id);
-            } else {
-                st.store.finish_harness_message(&bot, assistant_id, &text);
-            }
-            if input.cancel.cancelled() {
+            let finished = finished_rows.lock().map(|f| f.clone()).unwrap_or_default();
+            if input.cancel.cancelled() || error.code == "harness_cancelled" {
                 // Stop killed a process the agent did not end politely. That is still the owner's
                 // decision, not a harness failure: report the turn as cancelled (the state word the
                 // apps already draw), keep whatever it said, and go idle. Reporting `error` here
                 // would put "the harness died" on screen for a button the owner pressed.
+                let content = finish_with_reason(
+                    &st.store,
+                    &bot,
+                    assistant_id,
+                    &text,
+                    BadExit::Cancel,
+                    elapsed,
+                    "",
+                    &last_seen,
+                );
                 hub().publish(
                     &bot,
                     "message.done",
                     &json!({
                         "bot": bot, "turn_id": turn_id, "session_id": session,
-                        "message_id": if text.is_empty() { Value::Null } else { json!(assistant_id) },
-                        "text": text,
-                        "segments": 0,
+                        "message_id": assistant_id,
+                        "text": content,
+                        "segments": finished.len() + 1,
                         "stop_reason": "cancelled",
-                        "updates": 0,
-                        "permission_requests": 0,
+                        "updates": total_updates,
+                        "permission_requests": total_permissions,
                         "usage": Value::Null,
                     }),
                 );
                 publish_turn_idle(&bot, turn_id);
             } else {
+                // Stall, ceiling/timeout, a dead child or anything else the harness raised: the row
+                // keeps the words it had and names the ending in one line, with the elapsed time and
+                // the last thing the harness was seen doing.
+                let detail = format!("{}: {}", error.code, error.message);
+                let _ = finish_with_reason(
+                    &st.store,
+                    &bot,
+                    assistant_id,
+                    &text,
+                    BadExit::from_code(error.code),
+                    elapsed,
+                    &detail,
+                    &last_seen,
+                );
                 fail(&bot, &turn_id, error.code, &error.message);
             }
         }
@@ -1537,6 +1745,119 @@ fn usage_frame(
         "context_used": context_used,
         "context_max": context_max,
     })
+}
+
+/// The four ways a turn can end without an answer the owner asked for. The distinction is only for
+/// the sentence written into the transcript; every variant takes the same row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BadExit {
+    /// The harness said nothing for the idle window.
+    Stall,
+    /// The owner stopped the turn (Stop, or `session/cancel`).
+    Cancel,
+    /// The whole-turn ceiling, or an ACP request timeout.
+    Timeout,
+    /// Anything else: a dead child, a refused binding, a turn that ended with no text.
+    Error,
+}
+
+impl BadExit {
+    fn from_code(code: &str) -> Self {
+        match code {
+            "harness_stalled" => Self::Stall,
+            "harness_cancelled" => Self::Cancel,
+            "harness_ceiling" | "harness_timeout" => Self::Timeout,
+            _ => Self::Error,
+        }
+    }
+}
+
+/// `45s`, `3m12s`, `1h02m` — short enough to ride one pane line, precise enough to be useful.
+fn human_elapsed(seconds: f64) -> String {
+    let total = seconds.max(0.0).round() as u64;
+    if total < 60 {
+        format!("{total}s")
+    } else if total < 3600 {
+        format!("{}m{:02}s", total / 60, total % 60)
+    } else {
+        format!("{}h{:02}m", total / 3600, (total % 3600) / 60)
+    }
+}
+
+/// Cut `text` to `max` characters, with an ellipsis when it was cut. Counts characters, not bytes,
+/// so a multi-byte reason is not sliced mid-codepoint.
+fn fit_chars(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_string();
+    }
+    let keep = max.saturating_sub(1);
+    let mut out: String = text.chars().take(keep).collect();
+    out.push('…');
+    out
+}
+
+/// The single line a bad ending leaves in the transcript. It is deliberately one sentence and never
+/// longer than a pane can show (140 characters): the reason, the elapsed time, and the last thing
+/// the harness was seen doing. The detail is budgeted rather than truncated blind, so "Last seen"
+/// always survives.
+fn one_line_reason(
+    exit: BadExit,
+    elapsed_seconds: f64,
+    detail: &str,
+    last_seen: &str,
+) -> String {
+    const LIMIT: usize = 140;
+    let elapsed = human_elapsed(elapsed_seconds);
+    let detail = detail.replace('\n', " ").replace('\r', " ");
+    let detail = detail.trim().trim_end_matches('.');
+    let last = fit_chars(last_seen.trim(), 48);
+    let head = match exit {
+        BadExit::Stall => format!("⚠ Stopped after {elapsed}: "),
+        BadExit::Cancel => format!("⚠ Cancelled after {elapsed}. "),
+        BadExit::Timeout => format!("⚠ Timed out after {elapsed}: "),
+        BadExit::Error => format!("⚠ Failed after {elapsed}: "),
+    };
+    let tail = if exit == BadExit::Cancel {
+        format!("Last seen: {last}.")
+    } else {
+        format!(". Last seen: {last}.")
+    };
+    let budget = LIMIT
+        .saturating_sub(head.chars().count() + tail.chars().count())
+        .max(8);
+    let reason = if exit == BadExit::Cancel {
+        String::new()
+    } else {
+        fit_chars(detail, budget)
+    };
+    fit_chars(&format!("{head}{reason}{tail}"), LIMIT)
+}
+
+/// Finish the assistant row a turn opened with whatever it said, then a one-line reason for a bad
+/// ending. Returns the row's content.
+///
+/// One row, always: the open row is reused rather than withdrawn, so a turn that produced nothing
+/// still leaves the owner something to read, and a turn that produced something keeps it instead of
+/// trading it for an error. The reason rides after the partial words, separated by a blank line, so
+/// the answer is intact and the ending is explicit.
+fn finish_with_reason(
+    store: &Store,
+    bot: &str,
+    row: i64,
+    partial: &str,
+    exit: BadExit,
+    elapsed_seconds: f64,
+    detail: &str,
+    last_seen: &str,
+) -> String {
+    let reason = one_line_reason(exit, elapsed_seconds, detail, last_seen);
+    let content = if partial.trim().is_empty() {
+        reason
+    } else {
+        format!("{}\n\n{}", partial.trim_end(), reason)
+    };
+    store.finish_harness_message(bot, row, &content);
+    content
 }
 
 fn fail(bot: &str, turn_id: &str, code: &str, message: &str) {
@@ -3995,9 +4316,227 @@ mod tests {
         assert!(st.store.harness_page(bot, None, 50).is_empty());
         assert_eq!(
             st.store.conversation_total(bot, &room.id),
-            1,
-            "the room's own transcript holds the turn"
+            2,
+            "the room's own transcript holds the user row and the reason row"
         );
+        let rows = st.store.harness_recent_in(bot, &room.id, 50);
+        assert_eq!(rows.len(), 2, "{rows:?}");
+        assert_eq!(rows[0].role, "user");
+        assert_eq!(rows[1].role, "assistant");
+        assert!(
+            rows[1].content.contains("Failed after") && rows[1].content.contains("Last seen"),
+            "the failed room turn says why in the room: {}",
+            rows[1].content
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ---- steering has a floor every driver stands on ------------------------------------------
+
+    /// The whole point of the host queue: a driver whose table entry says it cannot take a second
+    /// prompt mid-turn (`dsh` here) does not get to refuse the owner's correction. The row is written
+    /// immediately, and the same words become the next turn in the same conversation when this one
+    /// ends — order, row and conversation all preserved.
+    #[tokio::test]
+    async fn a_message_to_a_driver_with_no_mid_turn_queue_is_written_now_and_delivered_after() {
+        let dir = scratch("steer-floor");
+        let st = state_on(&dir);
+        let hub = TurnHub::new();
+        let driver = crate::harness::drivers::find("dsh").expect("dsh is in the table");
+        assert!(
+            !driver.capabilities.session_steer,
+            "this test is only meaningful on a driver that does not queue a second prompt"
+        );
+
+        let conversation = st.store.conversation_ensure("floorbot");
+        let _claimed = hub
+            .claim(
+                "floorbot",
+                "turn-floor",
+                driver.capabilities.session_steer,
+                true,
+                &conversation.id,
+            )
+            .expect("the slot was free");
+
+        let hand = hub
+            .hand_steer(&st.store, "floorbot", "turn-floor", "no, the other file".to_string())
+            .expect("an unsteerable driver still accepts the message");
+        match hand {
+            SteerHand::Queued { position, at } => {
+                assert_eq!(position, 1);
+                assert!(at > 0.0);
+            }
+            SteerHand::Direct(_) => panic!("dsh must not take a second prompt mid-turn"),
+        }
+
+        // Written now, before the turn ends, and marked as waiting where the transcript reads it.
+        let page = st.store.harness_page("floorbot", None, 50);
+        assert_eq!(page.len(), 1, "the owner's words are a row already: {page:?}");
+        assert_eq!(page[0].content, "no, the other file");
+        assert_eq!(hub.queued_positions("floorbot").get(&page[0].id), Some(&1));
+
+        // The turn ends (it failed; the queue drains on every ending): the words become the next
+        // turn, in the same conversation, claiming the row that is already there.
+        let next = match hub.settle("floorbot", "turn-floor") {
+            Settled::Next(next) => next,
+            Settled::Idle => panic!("a message was waiting behind turn-floor"),
+        };
+        assert_eq!(next.text, "no, the other file");
+        assert_eq!(next.row, page[0].id);
+        assert_eq!(next.conversation_id, conversation.id);
+        assert_ne!(next.turn_id, "turn-floor");
+        assert!(!hub.queued_positions("floorbot").contains_key(&page[0].id));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ---- a silent turn is never invisible ------------------------------------------------------
+
+    /// The heartbeat is a named event on the app stream, not a transcript row: a client can draw
+    /// "working 3m12s" from it, and it stops the instant the turn does.
+    #[tokio::test]
+    async fn a_turn_heartbeat_fires_on_its_interval_and_stops_when_the_turn_ends() {
+        let bot = "heartbeat-loop";
+        let mut rx = hub().channel(bot).subscribe();
+        let activity = Arc::new(Activity::default());
+        activity.observe("tool.update (diag_build)");
+        let stop = Arc::new(tokio::sync::Notify::new());
+        let task = tokio::spawn(publish_turn_heartbeats(
+            bot.to_string(),
+            "turn-hb".to_string(),
+            unix_now(),
+            Arc::clone(&activity),
+            std::time::Duration::from_millis(60),
+            Arc::clone(&stop),
+        ));
+
+        let mut beats = Vec::new();
+        for _ in 0..2 {
+            let frame = tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
+                .await
+                .expect("a heartbeat inside two intervals")
+                .expect("a live stream");
+            assert_eq!(frame.name, "turn.heartbeat", "not a transcript row, and not a delta");
+            beats.push(serde_json::from_str::<Value>(&frame.payload).expect("json"));
+        }
+        assert_eq!(beats[0]["bot"], bot);
+        assert_eq!(beats[0]["turn_id"], "turn-hb");
+        assert_eq!(beats[0]["last"], "tool.update (diag_build)");
+        assert!(
+            beats[0]["elapsed"].as_u64().is_some(),
+            "elapsed seconds are a number: {}",
+            beats[0]
+        );
+
+        stop.notify_one();
+        tokio::time::timeout(std::time::Duration::from_secs(1), task)
+            .await
+            .expect("the heartbeat stops with the turn")
+            .expect("the heartbeat task did not panic");
+        // A beat that was already being published as the turn ended is not a leak; what matters is
+        // that nothing arrives *after* the stop has been observed.
+        while rx.try_recv().is_ok() {}
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        assert!(
+            rx.try_recv().is_err(),
+            "a finished turn must not keep beating"
+        );
+        assert_eq!(
+            TURN_HEARTBEAT.as_secs(),
+            15,
+            "the production interval the apps rely on"
+        );
+    }
+
+    // ---- a bad ending always leaves a row ------------------------------------------------------
+
+    #[test]
+    fn the_four_bad_endings_map_to_their_own_reason_words() {
+        assert_eq!(BadExit::from_code("harness_stalled"), BadExit::Stall);
+        assert_eq!(BadExit::from_code("harness_cancelled"), BadExit::Cancel);
+        assert_eq!(BadExit::from_code("harness_ceiling"), BadExit::Timeout);
+        assert_eq!(BadExit::from_code("harness_timeout"), BadExit::Timeout);
+        assert_eq!(BadExit::from_code("harness_closed"), BadExit::Error);
+        assert_eq!(BadExit::from_code("harness_no_reply"), BadExit::Error);
+    }
+
+    /// Each of the four ways a turn can end badly gets exactly one row, and that row keeps the
+    /// partial text it had, the elapsed time and what was last seen — never silence, never an empty
+    /// transcript, never a second empty bubble.
+    #[tokio::test]
+    async fn every_bad_ending_writes_exactly_one_row_with_the_partial_text_and_reason() {
+        let dir = scratch("turn-reasons");
+        let st = state_on(&dir);
+        let cases = [
+            (
+                BadExit::Stall,
+                "harness_stalled",
+                "no output for 600s; sent `session/cancel`",
+                "Stopped",
+            ),
+            (BadExit::Cancel, "harness_cancelled", "", "Cancelled"),
+            (
+                BadExit::Timeout,
+                "harness_ceiling",
+                "the turn passed the 7200-second whole-turn ceiling",
+                "Timed out",
+            ),
+            (
+                BadExit::Error,
+                "harness_closed",
+                "the harness closed while the turn was in flight",
+                "Failed",
+            ),
+        ];
+
+        for (index, (exit, code, detail, word)) in cases.into_iter().enumerate() {
+            let bot = format!("reasonbot{index}");
+            let session = transcript_session(&bot);
+            let row =
+                st.store
+                    .append_harness_message(&bot, &session, "turn-reason", "assistant", "");
+            let content = finish_with_reason(
+                &st.store,
+                &bot,
+                row,
+                "the partial answer",
+                exit,
+                192.0,
+                detail,
+                "tool.update (diag_build)",
+            );
+
+            let page = st.store.harness_page(&bot, None, 50);
+            assert_eq!(
+                page.len(),
+                1,
+                "{code}: exactly one row, with no empty bubble beside it: {page:?}"
+            );
+            assert_eq!(page[0].id, row, "{code}: the opened row was finished, not replaced");
+            assert_eq!(page[0].content, content);
+            assert!(
+                content.contains("the partial answer"),
+                "{code}: the partial text is kept: {content}"
+            );
+            assert!(
+                content.contains("3m12s"),
+                "{code}: elapsed time missing: {content}"
+            );
+            assert!(
+                content.contains("tool.update (diag_build)"),
+                "{code}: what was last seen missing: {content}"
+            );
+            let reason = content.lines().last().unwrap_or_default();
+            assert!(
+                reason.contains(word),
+                "{code}: the reason says what happened ({word}): {reason}"
+            );
+            assert!(
+                reason.chars().count() <= 140,
+                "{code}: a pane string, not a paragraph ({} chars): {reason}",
+                reason.chars().count()
+            );
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -831,8 +831,10 @@ mod tests {
         assert_eq!(st.store.conversation_current("zoned").expect("still has a chat").id, chat.id,
                    "the room's conversation never becomes the bot's current one");
         assert_eq!(st.store.conversation_total("zoned", &chat.id), 1, "the chat gained nothing");
-        assert_eq!(st.store.conversation_total("zoned", &in_first.id), 1);
-        assert_eq!(st.store.conversation_total("zoned", &in_second.id), 1);
+        // Each failed room turn leaves the user's line and one reason row in the room's own
+        // conversation — never an empty transcript, and never anything in the chat.
+        assert_eq!(st.store.conversation_total("zoned", &in_first.id), 2);
+        assert_eq!(st.store.conversation_total("zoned", &in_second.id), 2);
         let page = st.store.harness_page("zoned", None, 50);
         assert_eq!(page.len(), 1, "the chat's transcript is exactly what it was");
         assert_eq!(page[0].content, "hello zoned");
