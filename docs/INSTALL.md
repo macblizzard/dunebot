@@ -39,7 +39,7 @@ a setup problem:
 ## The one command
 
 ```bash
-curl -fsSL https://github.com/macblizzard/dunebot/releases/latest/download/install.sh | sudo sh
+curl -fsSL https://github.com/macblizzard/dunebot-releases/releases/latest/download/install.sh | sudo sh
 ```
 
 What it does, in order:
@@ -191,7 +191,7 @@ the service.
 ## Uninstall
 
 ```bash
-curl -fsSL https://github.com/macblizzard/dunebot/releases/latest/download/install.sh | sudo sh -s -- --uninstall
+curl -fsSL https://github.com/macblizzard/dunebot-releases/releases/latest/download/install.sh | sudo sh -s -- --uninstall
 ```
 
 Stops and removes the unit, the binary, the config and the plugin. It also removes the `tailscale serve`

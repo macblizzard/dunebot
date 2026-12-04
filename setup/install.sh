@@ -1,7 +1,7 @@
 #!/bin/sh
 # Dunebot host installer — duned, the Rust host service.
 #
-#   curl -fsSL https://github.com/macblizzard/dunebot/releases/latest/download/install.sh | sudo sh
+#   curl -fsSL https://github.com/macblizzard/dunebot-releases/releases/latest/download/install.sh | sudo sh
 #
 # The binary is downloaded from this repository's GitHub release and checked against a published
 # SHA-256 before it is installed. `--from-source` compiles it instead, for a platform with no

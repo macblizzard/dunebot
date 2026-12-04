@@ -144,7 +144,9 @@ lists.
 then. A client release does not bump it; a service number dragged along by app builds would say
 nothing about the service. `Tools/check_duned_version_bump.py` runs in CI and refuses a source
 change that leaves the version alone. The service is released separately, as tag `duned-vX.Y.Z`
-(`duned-release.yml`), while the apps keep `v0.1.N`.
+(`duned-release.yml`), while the apps keep `v0.1.N`. The same tag can be cut on this machine with
+`Tools/release/build_duned_local.sh` — the same assets, no runner — which is what keeps a billing
+hold or a busy queue from stopping a host release while the code is fine.
 
 ## WS relay (built)
 
