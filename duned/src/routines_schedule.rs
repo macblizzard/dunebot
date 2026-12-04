@@ -15,14 +15,20 @@
 //! stamp, and its Custom field passes whatever a person typed straight through — so a grammar that
 //! did not take all four would refuse routines the form itself just wrote.
 //!
-//! ## Timezones, without a tz database
+//! ## Timezones
 //!
-//! This crate has no timezone dependency (the builder image is offline and the runtime image has no
-//! `/usr/share/zoneinfo`), so a routine's zone is one of: **none** (the host's own — libc's
-//! `localtime_r`, which does honour DST on a host that has it), `UTC`, or a fixed offset like
-//! `+02:00`. A named IANA zone (`Europe/Berlin`) is refused with a sentence that says so rather
-//! than silently firing an hour off. Everything here is epoch-in/epoch-out integer maths; the civil
+//! This crate carries no timezone *crate* (the builder image is offline), but a named IANA zone is
+//! served for real: its TZif file is read straight out of the host's timezone database
+//! (`/usr/share/zoneinfo`, or `TZDIR`), whose transitions are what make DST right. So a routine's
+//! zone is one of: **none** (the host's own — libc's `localtime_r`), `UTC`, a fixed offset like
+//! `+02:00`, or a named zone such as `Europe/Berlin` — and `0 9` in Berlin is 08:00Z in December
+//! and 07:00Z in July. A name the database does not carry is **refused**, naming the zone, never
+//! silently treated as UTC. Everything here is epoch-in/epoch-out integer maths; the civil
 //! conversions are Howard Hinnant's, which need no tables.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// The boundary between "the same window" and "the next one". A routine that fired at 08:59:50 on a
 /// `daily at 09:00` schedule is due again the moment the clock passes 09:00, and a fire loop that
@@ -83,10 +89,12 @@ fn days_in_month(y: i32, m: u32) -> u32 {
 // Timezones
 // ---------------------------------------------------------------------------------------------
 
-/// Where a routine's clock is read. `Local` is the *host's* zone — libc's own, which is what a
-/// person setting the container's `TZ` (or a host's `/etc/localtime`) means, and the only zone that
-/// can move with DST.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Where a routine's clock is read.
+///
+/// `Local` is the *host's* zone — libc's own, which is what a person setting the container's `TZ`
+/// (or a host's `/etc/localtime`) means. `Named` is an IANA zone (`Europe/Berlin`) resolved against
+/// the host's real timezone database; its transitions are what make DST right.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Zone {
     /// No zone was given: the host's own.
     Local,
@@ -95,12 +103,238 @@ pub enum Zone {
     /// in the docs, because a schedule that silently slides an hour twice a year is worse than one
     /// that says what it does.
     Fixed(i64),
+    /// A named IANA zone, parsed from its TZif file. The table is shared and immutable.
+    Named(Arc<TzTable>),
+}
+
+/// One IANA zone's transition table, read from `/usr/share/zoneinfo/<name>` (TZif v1, or v2/v3's
+/// 64-bit second block). `offsets[i]` is the UTC offset in force from `transitions[i]` until the
+/// next transition; `initial` is the offset before the first transition. This is the whole of DST:
+/// a winter-to-summer transition changes the offset, so a wall time maps to a different UTC instant.
+///
+/// The distributed files carry explicit transitions through 2037 and a POSIX rule in the footer for
+/// later years; that footer is not parsed, so after the last transition the final offset stands.
+/// A schedule is computed at most one leap year ahead of `now`, which keeps that boundary out of
+/// reach until 2036 — long past any routine on this host, and stated rather than discovered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TzTable {
+    name: String,
+    transitions: Vec<i64>,
+    offsets: Vec<i64>,
+    initial: i64,
+}
+
+impl TzTable {
+    /// The offset (seconds east of UTC) in force at `epoch`.
+    fn offset_at(&self, epoch: i64) -> i64 {
+        match self.transitions.binary_search(&epoch) {
+            Ok(index) => self.offsets[index],
+            Err(0) => self.initial,
+            Err(index) => self.offsets[index - 1],
+        }
+    }
+
+    /// The name this table was loaded under, for diagnostics.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+}
+
+/// One TZif header's counts. The format is fixed-width big-endian; every read is bounds-checked,
+/// so a truncated or hostile file is a refusal, not a panic.
+#[derive(Clone, Copy)]
+struct TzifHeader {
+    isutcnt: usize,
+    isstdcnt: usize,
+    leapcnt: usize,
+    timecnt: usize,
+    typecnt: usize,
+    charcnt: usize,
+}
+
+impl TzifHeader {
+    fn at(bytes: &[u8], offset: usize) -> Option<Self> {
+        let body = bytes.get(offset..)?;
+        if body.len() < 44 || &body[..4] != b"TZif" {
+            return None;
+        }
+        let word = |i: usize| {
+            u32::from_be_bytes([body[20 + i * 4], body[21 + i * 4], body[22 + i * 4], body[23 + i * 4]])
+                as usize
+        };
+        Some(Self {
+            isutcnt: word(0),
+            isstdcnt: word(1),
+            leapcnt: word(2),
+            timecnt: word(3),
+            typecnt: word(4),
+            charcnt: word(5),
+        })
+    }
+
+    /// The size of a v1 data block, or `None` if the counts cannot describe a real one.
+    fn v1_len(&self) -> Option<usize> {
+        self.timecnt
+            .checked_mul(5)?
+            .checked_add(self.typecnt.checked_mul(6)?)?
+            .checked_add(self.charcnt)?
+            .checked_add(self.leapcnt.checked_mul(8)?)?
+            .checked_add(self.isstdcnt)?
+            .checked_add(self.isutcnt)
+    }
+
+    /// Parse the block this header describes. `width` is 4 for the v1 times and 8 for v2/v3's.
+    fn read(&self, bytes: &[u8], mut pos: usize, width: usize, name: &str) -> Option<TzTable> {
+        if self.typecnt == 0 {
+            return None;
+        }
+        let mut transitions: Vec<i64> = Vec::with_capacity(self.timecnt.min(200_000));
+        for _ in 0..self.timecnt {
+            let time = if width == 8 {
+                let raw = bytes.get(pos..pos + 8)?;
+                i64::from_be_bytes(raw.try_into().ok()?)
+            } else {
+                let raw = bytes.get(pos..pos + 4)?;
+                i32::from_be_bytes(raw.try_into().ok()?) as i64
+            };
+            pos += width;
+            // The format requires increasing transitions; a file that says otherwise is not one
+            // this host will guess at.
+            if transitions.last().is_some_and(|last| *last >= time) {
+                return None;
+            }
+            transitions.push(time);
+        }
+        let mut indices: Vec<usize> = Vec::with_capacity(self.timecnt);
+        for _ in 0..self.timecnt {
+            indices.push(*bytes.get(pos)? as usize);
+            pos += 1;
+        }
+        if indices.iter().any(|index| *index >= self.typecnt) {
+            return None;
+        }
+        let mut types: Vec<(i64, u8)> = Vec::with_capacity(self.typecnt);
+        for _ in 0..self.typecnt {
+            let raw = bytes.get(pos..pos + 4)?;
+            let utoff = i32::from_be_bytes(raw.try_into().ok()?) as i64;
+            pos += 4;
+            let isdst = *bytes.get(pos)?;
+            pos += 2; // the designation index; the strings themselves are skipped below
+            if isdst > 1 {
+                return None;
+            }
+            types.push((utoff, isdst));
+        }
+        let offsets: Vec<i64> = indices.iter().map(|index| types[*index].0).collect();
+        // Before the first transition: the zone's standard time, or its first type when it has no
+        // standard one at all (a zone that has only ever observed DST, or a fixed-offset file).
+        let initial = types
+            .iter()
+            .find(|(_, isdst)| *isdst == 0)
+            .map(|(offset, _)| *offset)
+            .or_else(|| types.first().map(|(offset, _)| *offset))
+            .unwrap_or(0);
+        // The designations, leap seconds, and the standard/UT indicators are not needed to place a
+        // wall clock; they are skipped whole and the bounds are still checked.
+        pos = pos
+            .checked_add(self.charcnt)?
+            .checked_add(self.leapcnt.checked_mul(width + 4)?)?
+            .checked_add(self.isstdcnt)?
+            .checked_add(self.isutcnt)?;
+        if pos > bytes.len() {
+            return None;
+        }
+        Some(TzTable {
+            name: name.to_string(),
+            transitions,
+            offsets,
+            initial,
+        })
+    }
+}
+
+fn parse_tzif(bytes: &[u8], name: &str) -> Option<TzTable> {
+    let first = TzifHeader::at(bytes, 0)?;
+    let version = *bytes.get(4)?;
+    if version >= b'2' {
+        // v2/v3 begins with a complete v1 block for old readers, then a second header whose times
+        // are 64-bit. The 64-bit block is the one to trust: v1 cannot represent 2038 and later.
+        let second_at = 44usize.checked_add(first.v1_len()?)?;
+        let second = TzifHeader::at(bytes, second_at)?;
+        second.read(bytes, second_at + 44, 8, name)
+    } else {
+        first.read(bytes, 44, 4, name)
+    }
+}
+
+/// The directory the host's timezone database lives in. `TZDIR` wins (a test seam and a distro
+/// convention); otherwise the two standard roots. `None` means this host carries no database, and
+/// every named zone is refused.
+pub fn zoneinfo_dir() -> Option<PathBuf> {
+    if let Ok(dir) = std::env::var("TZDIR") {
+        let dir = PathBuf::from(dir.trim());
+        if !dir.as_os_str().is_empty() && dir.is_dir() {
+            return Some(dir);
+        }
+    }
+    ["/usr/share/zoneinfo", "/usr/lib/zoneinfo", "/usr/share/lib/zoneinfo"]
+        .into_iter()
+        .map(PathBuf::from)
+        .find(|dir| dir.is_dir())
+}
+
+/// A zone name that is safe to join onto the database root: relative, no `..`, no separators other
+/// than `/`, and only the characters IANA names use.
+fn valid_zone_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 96
+        && !name.starts_with('/')
+        && !name.contains('\\')
+        && name.split('/').all(|part| {
+            !part.is_empty()
+                && part != "."
+                && part != ".."
+                && part
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '+' | '.'))
+        })
+}
+
+fn tz_cache() -> &'static Mutex<HashMap<PathBuf, Arc<TzTable>>> {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, Arc<TzTable>>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Load one named zone, memoised by its full path: the scheduler asks for the same zone on every
+/// tick, and a TZif file is a few kilobytes of transitions, not something to re-read sixty times an
+/// hour.
+fn load_named(dir: &Path, name: &str) -> Option<Arc<TzTable>> {
+    let path = dir.join(name);
+    if let Ok(cache) = tz_cache().lock() {
+        if let Some(table) = cache.get(&path) {
+            return Some(Arc::clone(table));
+        }
+    }
+    let bytes = std::fs::read(&path).ok()?;
+    let table = Arc::new(parse_tzif(&bytes, name)?);
+    if let Ok(mut cache) = tz_cache().lock() {
+        cache.insert(path, Arc::clone(&table));
+    }
+    Some(table)
 }
 
 impl Zone {
     /// Read the zone a routine carries. `None`, an empty string, `local`, `host`, `system` — all
-    /// mean the host's own. Anything else must be `UTC` or an offset.
+    /// mean the host's own. `UTC` and an offset are literal; any other name is an IANA zone, resolved
+    /// against the host's real timezone database and refused by name when the database has no such
+    /// zone.
     pub fn parse(raw: Option<&str>) -> Result<Zone, String> {
+        Self::parse_in(raw, zoneinfo_dir().as_deref())
+    }
+
+    /// The same against an explicit database root — the test seam, and the honest model of a host
+    /// that carries no timezone database at all (`None`).
+    pub fn parse_in(raw: Option<&str>, dir: Option<&Path>) -> Result<Zone, String> {
         let name = raw.unwrap_or("").trim();
         let named = |keys: &[&str]| keys.iter().any(|k| name.eq_ignore_ascii_case(k));
         if named(&["utc", "z"]) {
@@ -108,6 +342,20 @@ impl Zone {
         }
         if named(&["", "local", "host", "system"]) || name.is_empty() {
             return Ok(Zone::Local);
+        }
+        // A name that starts with a letter is an IANA zone (`Europe/Berlin`, `Etc/GMT+5`), not an
+        // offset. Resolve it for real: DST depends on the transitions in that file.
+        if name.as_bytes().first().is_some_and(|b| b.is_ascii_alphabetic()) {
+            if !valid_zone_name(name) {
+                return Err(Self::zone_sentence(name));
+            }
+            let Some(dir) = dir else {
+                return Err(Self::zone_sentence(name));
+            };
+            return match load_named(dir, name) {
+                Some(table) => Ok(Zone::Named(table)),
+                None => Err(Self::zone_sentence(name)),
+            };
         }
         let (sign, rest) = match name.as_bytes().first() {
             Some(b'+') => (1i64, &name[1..]),
@@ -135,9 +383,9 @@ impl Zone {
     /// refused in words a person can act on, not as a bare 422.
     fn zone_sentence(name: &str) -> String {
         format!(
-            "the timezone `{name}` is not one this host can serve yet: it takes `UTC`, an offset \
-             like `+02:00`, or nothing at all for the host's own clock — named zones like \
-             `Europe/Berlin` need a timezone database the runtime image does not carry"
+            "the timezone `{name}` is not one this host can serve yet: this host's timezone \
+             database has no zone called `{name}` — check the spelling, or use `UTC`, an offset \
+             like `+02:00`, or nothing at all for the host's own clock"
         )
     }
 
@@ -146,6 +394,7 @@ impl Zone {
         match self {
             Zone::Utc => 0,
             Zone::Fixed(o) => *o,
+            Zone::Named(table) => table.offset_at(epoch),
             Zone::Local => {
                 // libc's own answer, DST included. `localtime_r` is the one call the crate has
                 // that can say this, and it is already in the dependency graph (`libc`).
@@ -188,11 +437,12 @@ impl Zone {
         match self {
             Zone::Utc => wall,
             Zone::Fixed(o) => wall - o,
-            Zone::Local => {
-                // Start from the offset the host reports for roughly this instant, then walk until
-                // it stops moving. Three passes cover any real offset jump.
+            Zone::Local | Zone::Named(_) => {
+                // Start from the offset the zone reports for roughly this instant, then walk until
+                // it stops moving. Three passes cover any real offset jump, and a wall time inside
+                // a fall-back hour settles on the *later* instant, which is what a person means.
                 let mut epoch = wall;
-                for _ in 0..3 {
+                for _ in 0..4 {
                     let offset = self.offset_at(epoch);
                     let next = wall - offset;
                     if next == epoch {
@@ -811,7 +1061,7 @@ mod tests {
     }
 
     #[test]
-    fn zones_parse_offsets_and_refuse_named_zones_with_a_sentence() {
+    fn zones_parse_offsets_and_answer_named_zones_from_the_database() {
         assert_eq!(Zone::parse(None), Ok(Zone::Local));
         assert_eq!(Zone::parse(Some("")), Ok(Zone::Local));
         assert_eq!(Zone::parse(Some("UTC")), Ok(Zone::Utc));
@@ -820,10 +1070,13 @@ mod tests {
         assert_eq!(Zone::parse(Some("-0530")), Ok(Zone::Fixed(-19_800)));
         assert_eq!(Zone::parse(Some("+3")), Ok(Zone::Fixed(10_800)));
         assert_eq!(Zone::parse(Some("host")), Ok(Zone::Local));
-        let refusal = Zone::parse(Some("Europe/Berlin")).expect_err("refused");
+        // A named zone is no longer a refusal in itself: it resolves when the host carries the
+        // database (the runtime image installs `tzdata`), and is refused by name when it does not.
+        // `parse_in(_, None)` is the no-database host, exactly.
+        let refusal = Zone::parse_in(Some("Europe/Berlin"), None).expect_err("no database");
         assert!(refusal.contains("Europe/Berlin"), "{refusal}");
         assert!(refusal.contains("UTC"), "{refusal}");
-        assert!(refusal.contains('+'), "{refusal}");
+        assert!(refusal.contains("+02:00"), "{refusal}");
     }
 
     #[test]
@@ -857,9 +1110,127 @@ mod tests {
         assert_eq!(weekday_of(days_from_civil(2026, 12, 1)), 2);
     }
 
+    fn scratch_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "duned-zone-{tag}-{}-{}",
+            std::process::id(),
+            NOW
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("scratch dir");
+        dir
+    }
+
+    /// A TZif v1 file carrying Europe/Berlin's rules for 2026-2027: +01:00 standard, +02:00 from
+    /// the last Sunday in March to the last Sunday in October. The files a host actually carries
+    /// are v2/v3 with a 64-bit block; this is the same format's v1 block, which the parser also
+    /// accepts, and it is enough to prove the DST arithmetic.
+    fn berlin_tzif() -> Vec<u8> {
+        let at = |y: i32, m: u32, d: u32, h: u32| {
+            days_from_civil(y, m, d) * 86_400 + h as i64 * 3600
+        };
+        let transitions = [
+            at(2026, 3, 29, 1),
+            at(2026, 10, 25, 1),
+            at(2027, 3, 28, 1),
+            at(2027, 10, 31, 1),
+        ];
+        // Type 0 is CET (+01:00, standard), type 1 is CEST (+02:00, DST).
+        let indexes: [u8; 4] = [1, 0, 1, 0];
+        let types: [(i32, u8); 2] = [(3600, 0), (7200, 1)];
+        let designations = b"CET\0CEST\0";
+        let mut out = Vec::new();
+        out.extend_from_slice(b"TZif");
+        out.push(0); // version 1
+        out.extend_from_slice(&[0u8; 15]);
+        for count in [
+            0u32,
+            0,
+            0,
+            transitions.len() as u32,
+            types.len() as u32,
+            designations.len() as u32,
+        ] {
+            out.extend_from_slice(&count.to_be_bytes());
+        }
+        for t in transitions {
+            out.extend_from_slice(&(t as i32).to_be_bytes());
+        }
+        out.extend_from_slice(&indexes);
+        for (offset, isdst) in types {
+            out.extend_from_slice(&offset.to_be_bytes());
+            out.push(isdst);
+            out.push(0);
+        }
+        out.extend_from_slice(designations);
+        out
+    }
+
+    fn write_zone(dir: &Path, name: &str, bytes: &[u8]) {
+        let path = dir.join(name);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("zone dir");
+        std::fs::write(path, bytes).expect("zone file");
+    }
+
+    #[test]
+    fn a_named_zone_honours_dst_on_both_sides_of_the_swap() {
+        let dir = scratch_dir("tzif");
+        write_zone(&dir, "Europe/Berlin", &berlin_tzif());
+        let zone = Zone::parse_in(Some("Europe/Berlin"), Some(&dir)).expect("resolves");
+        let schedule = parse_ok("0 9 * * *");
+
+        // December: `0 9` in Berlin is 08:00Z.
+        let base = days_from_civil(2026, 12, 4) * 86_400 + 12 * 3600;
+        let next = schedule.next_after(base, &zone).expect("a next");
+        let (y, m, d, hh, mm, _, _) = Zone::Utc.local_parts(next);
+        assert_eq!((y, m, d, hh, mm), (2026, 12, 5, 8, 0), "December 09:00 Berlin is 08:00Z");
+
+        // July: the same expression is 07:00Z.
+        let base = days_from_civil(2026, 7, 4) * 86_400 + 12 * 3600;
+        let next = schedule.next_after(base, &zone).expect("a next");
+        let (y, m, d, hh, mm, _, _) = Zone::Utc.local_parts(next);
+        assert_eq!((y, m, d, hh, mm), (2026, 7, 5, 7, 0), "July 09:00 Berlin is 07:00Z");
+
+        // And the offset itself moves: one fixed offset cannot be right in both seasons.
+        assert_eq!(zone.offset_at(days_from_civil(2026, 12, 5) * 86_400), 3600);
+        assert_eq!(zone.offset_at(days_from_civil(2026, 7, 5) * 86_400), 7200);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn the_hosts_own_database_agrees_when_it_is_present() {
+        // The runtime image installs `tzdata`, so this is the production path. A builder image
+        // without it skips rather than fails: the synthetic TZif above is the portable proof.
+        let Some(dir) = zoneinfo_dir() else { return };
+        if !dir.join("Europe/Berlin").is_file() {
+            return;
+        }
+        let zone = Zone::parse(Some("Europe/Berlin")).expect("the host's database resolves it");
+        let schedule = parse_ok("0 9 * * *");
+        let base = days_from_civil(2026, 12, 4) * 86_400 + 12 * 3600;
+        let next = schedule.next_after(base, &zone).expect("a next");
+        assert_eq!(Zone::Utc.local_parts(next).3, 8, "December 09:00 Berlin is 08:00Z");
+        let base = days_from_civil(2026, 7, 4) * 86_400 + 12 * 3600;
+        let next = schedule.next_after(base, &zone).expect("a next");
+        assert_eq!(Zone::Utc.local_parts(next).3, 7, "July 09:00 Berlin is 07:00Z");
+    }
+
+    #[test]
+    fn an_unresolvable_named_zone_is_refused_naming_it() {
+        let dir = scratch_dir("tzif-missing");
+        let refusal = Zone::parse_in(Some("Mars/Olympus_Mons"), Some(&dir)).expect_err("refused");
+        assert!(refusal.contains("Mars/Olympus_Mons"), "{refusal}");
+        assert!(refusal.contains("timezone database"), "{refusal}");
+        // A traversal-shaped name never reaches outside the database root.
+        assert!(Zone::parse_in(Some("../etc/passwd"), Some(&dir)).is_err());
+        // And a database with no such zone is a refusal, not a UTC fallback.
+        assert!(Zone::parse_in(Some("Europe/Berlin"), Some(&dir)).is_err());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     #[test]
     fn the_zone_refusal_is_one_sentence_without_raw_json() {
-        let refusal = Zone::parse(Some("Asia/Kolkata")).expect_err("refused");
+        let refusal = Zone::parse_in(Some("Asia/Kolkata"), None).expect_err("refused");
         assert!(!refusal.contains('{'), "{refusal}");
         assert_eq!(refusal.matches(". ").count(), 0, "one sentence: {refusal}");
     }

@@ -25,15 +25,22 @@
 //!
 //! ## The rules the scheduler keeps
 //!
-//! * **One fire per routine at a time.** A routine whose turn is still running is skipped, and a
-//!   "run now" pressed while it fires is answered 409 — never a second concurrent turn for one id.
+//! * **One fire per routine at a time.** A routine whose turn is still running waits for that turn;
+//!   a "run now" pressed while it fires is answered 409 — never a second concurrent turn for one id.
+//! * **A busy bot queues the fire, it does not lose the window.** If the bot is mid-turn when the
+//!   window arrives, the fire waits for that turn to end (up to 30 minutes, `DUNE_ROUTINES_QUEUE_WINDOW_SECS`
+//!   is the seam) and then runs once, recorded `late: true` with the delay. Past the window it is
+//!   recorded as `skipped` with the reason — never silently advanced as though it ran. A skip is
+//!   surfaced in the row and in the `routines_refused` audit entry.
 //! * **A missed window runs once, late.** The next fire is computed from the *last* run (or the
 //!   creation), so a host that was off across its 09:00 window is due the moment it boots, fires
 //!   once, and marks the run `late`.
 //! * **One-shots finish.** An ISO timestamp fires once and then reports `completed: true` for
 //!   ever; it is never rescheduled.
-//! * **The zone is honoured.** A routine's own timezone (UTC, a fixed offset, or none for the
-//!   host's own clock) decides when `daily at 09:00` means 09:00. See `routines_schedule.rs`.
+//! * **The zone is honoured.** A routine's own timezone (a named IANA zone with its real DST
+//!   transitions, UTC, a fixed offset, or none for the host's own clock) decides when
+//!   `daily at 09:00` means 09:00. A zone the host's database cannot resolve is refused at create
+//!   (422) and disabled, never run as UTC, at load. See `routines_schedule.rs`.
 //!
 //! The prompt is deliberately **not** returned by these routes, for the same reason
 //! `routines.rs` keeps it off the wire: a routine's prompt is the bot's own instructions — long
@@ -47,10 +54,10 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 type Fail = (StatusCode, Json<Value>);
 
@@ -185,13 +192,30 @@ pub(crate) fn default_enabled() -> bool {
 /// so the page and `GET /v1/routines` cannot disagree about when a routine fires next.
 pub(crate) fn routine_row(routine: &Routine) -> Value {
     let schedule = Schedule::parse(&routine.schedule).ok();
-    let zone = Zone::parse(routine.timezone.as_deref()).unwrap_or(Zone::Local);
+    let zone_result = Zone::parse(routine.timezone.as_deref());
+    let zone_ok = zone_result.is_ok();
+    let zone = zone_result.as_ref().cloned().unwrap_or(Zone::Local);
+    // An unresolvable zone is never substituted with UTC: the routine is disabled at load and the
+    // row carries the sentence saying why. `zone_note` is `null` for every zone this host can serve.
+    let zone_note = zone_result.err();
     let base = routine
         .last_run_at
         .as_deref()
         .and_then(epoch_of)
         .or_else(|| Some(routine.created_at.as_str()).and_then(epoch_of));
-    let next = base.and_then(|base| next_instant(&schedule, &zone, base));
+    // A paused routine's `next_run_at` is *when it would fire if resumed*, so it must not be a date
+    // that only grows older: derive it from `now` when the last run is older than now. An enabled
+    // routine keeps the overdue window instead — that is how a missed fire is caught up.
+    let anchor = if routine.enabled {
+        base
+    } else {
+        base.map(|base| base.max(now_epoch()))
+    };
+    let next = if zone_ok {
+        anchor.and_then(|base| next_instant(&schedule, &zone, base))
+    } else {
+        None
+    };
     let completed = matches!(schedule.as_ref(), Some(s) if s.is_once())
         && routine
             .last_run_at
@@ -200,6 +224,7 @@ pub(crate) fn routine_row(routine: &Routine) -> Value {
             .map(|last| last >= base.unwrap_or(i64::MIN))
             .unwrap_or(false);
     let last_result = routine.last_result.clone().unwrap_or(Value::Null);
+    let queued = marked_queued(&routine.id);
     json!({
         "id": routine.id,
         "bot": routine.bot,
@@ -208,6 +233,12 @@ pub(crate) fn routine_row(routine: &Routine) -> Value {
         "timezone": routine.timezone,
         "created_at": routine.created_at,
         "next_run_at": next.map(iso),
+        // A named zone that resolved against the host's database, and the sentence when it did not.
+        "zone_ok": zone_ok,
+        "zone_note": zone_note,
+        // A fire waiting behind the bot's current turn: the row says so, and until when.
+        "queued": queued.is_some(),
+        "queued_until": queued.map(|queued| iso(queued.deadline)),
         "last_run_at": routine.last_run_at,
         "last_status": last_result.get("status").cloned().unwrap_or(Value::Null),
         "last_error": last_result.get("detail").cloned().unwrap_or(Value::Null),
@@ -281,11 +312,35 @@ impl RoutineStore {
                 Vec::new()
             }
         };
-        Arc::new(Self {
+        let mut routines = routines;
+        // A zone this host's database cannot resolve must never be run as UTC silently. Disable the
+        // routine here, keep its name/timezone intact for the row (`zone_ok: false`, `zone_note`),
+        // and persist the pause so a restart does not quietly re-arm it.
+        let mut paused_for_zone = false;
+        for routine in routines.iter_mut() {
+            if let Err(note) = Zone::parse(routine.timezone.as_deref()) {
+                eprintln!(
+                    "routines: `{}` ({}) is disabled: {note}",
+                    routine.name, routine.id
+                );
+                if routine.enabled {
+                    routine.enabled = false;
+                    paused_for_zone = true;
+                }
+            }
+        }
+        let store = Arc::new(Self {
             path,
             routines: Mutex::new(routines),
             wake: tokio::sync::Notify::new(),
-        })
+        });
+        if paused_for_zone {
+            let snapshot = store.snapshot();
+            if let Err(e) = store.persist(&snapshot) {
+                eprintln!("routines: could not record the zone pause: {e}");
+            }
+        }
+        store
     }
 
     pub fn path(&self) -> &FsPath {
@@ -400,6 +455,124 @@ fn late_threshold() -> i64 {
     tick_ceiling().as_secs() as i64 + 60
 }
 
+/// The default window a queued fire may wait for its bot's turn to end. Thirty minutes covers a
+/// long agent turn without stretching a daily window far past its hour.
+pub const QUEUE_WINDOW_SECS: i64 = 30 * 60;
+
+/// `DUNE_ROUTINES_QUEUE_WINDOW_SECS` is the test seam; a hostile value is clamped to one day.
+fn queue_window() -> i64 {
+    std::env::var("DUNE_ROUTINES_QUEUE_WINDOW_SECS")
+        .ok()
+        .and_then(|v| v.trim().parse::<i64>().ok())
+        .map(|secs| secs.clamp(1, 24 * 3600))
+        .unwrap_or(QUEUE_WINDOW_SECS)
+}
+
+/// One fire waiting for its bot's turn to end: when it was queued, and the last moment it may still
+/// run. `late` and the delay are read from this, so a queued run can never be recorded as on time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct QueuedRun {
+    queued_at: i64,
+    deadline: i64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum QueueStep {
+    Wait,
+    Fire,
+    Expire,
+}
+
+impl QueuedRun {
+    fn new(queued_at: i64) -> Self {
+        Self {
+            queued_at,
+            deadline: queued_at + queue_window(),
+        }
+    }
+
+    fn delay(&self, now: i64) -> i64 {
+        (now - self.queued_at).max(0)
+    }
+
+    /// One poll of a mid-turn bot. The turn ending wins over the deadline — that is the moment the
+    /// fire was queued for; only a bot still busy at the deadline expires the window.
+    fn step(&self, now: i64, busy: bool) -> QueueStep {
+        if !busy {
+            QueueStep::Fire
+        } else if now >= self.deadline {
+            QueueStep::Expire
+        } else {
+            QueueStep::Wait
+        }
+    }
+}
+
+fn queued_runs() -> &'static Mutex<HashMap<String, QueuedRun>> {
+    static QUEUED: OnceLock<Mutex<HashMap<String, QueuedRun>>> = OnceLock::new();
+    QUEUED.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn marked_queued(id: &str) -> Option<QueuedRun> {
+    queued_runs().lock().ok().and_then(|map| map.get(id).copied())
+}
+
+fn mark_queued(id: &str, queued: QueuedRun) {
+    if let Ok(mut map) = queued_runs().lock() {
+        map.insert(id.to_string(), queued);
+    }
+}
+
+fn clear_queued(id: &str) {
+    if let Ok(mut map) = queued_runs().lock() {
+        map.remove(id);
+    }
+}
+
+/// The sentence a queued fire shows in the row and returns to a run-now caller. It says what will
+/// actually happen: the fire waits for the turn that is already running, not for tomorrow's window.
+fn queued_sentence(bot: &str) -> String {
+    let minutes = (queue_window() / 60).max(1);
+    format!(
+        "{bot} is already answering a turn -- this routine is queued until this bot's turn ends \
+         (up to {minutes} min)"
+    )
+}
+
+/// The one sentence an expired window records.
+fn expired_sentence(bot: &str) -> String {
+    let minutes = (queue_window() / 60).max(1);
+    format!(
+        "{bot} stayed busy for the whole {minutes} min window, so this routine was skipped for \
+         this window"
+    )
+}
+
+/// What `begin_fire` found when it asked for the bot's turn slot.
+enum Start {
+    Running(crate::harness_turn::RoutineFire),
+    /// The bot is mid-turn: the fire is queued for when that turn ends.
+    Queued(QueuedRun),
+    /// A final refusal (disabled bot, no binding): recorded as an error, as before.
+    Refused(String),
+}
+
+/// Try to start one routine's turn. A taken slot is `Queued`, not an error: that distinction is the
+/// whole of bug 2 — the old code recorded `error` and advanced `last_run_at` to the next day.
+async fn begin_fire(state: &Arc<AppState>, routine: &Routine) -> Start {
+    match crate::harness_turn::fire_routine_turn(
+        Arc::clone(state),
+        &routine.bot,
+        &routine.prompt,
+    )
+    .await
+    {
+        Ok(fire) => Start::Running(fire),
+        Err(refusal) if refusal.is_busy() => Start::Queued(QueuedRun::new(now_epoch())),
+        Err(refusal) => Start::Refused(refusal.sentence().to_string()),
+    }
+}
+
 /// Fire every routine that is due, and answer how long the caller may sleep. Called by the
 /// scheduler task in a loop and by tests directly — `now` is a parameter so a test can wind the
 /// clock without sleeping.
@@ -411,8 +584,17 @@ pub async fn run_due(state: &Arc<AppState>, now: i64) -> Option<i64> {
         if !routine.enabled {
             continue;
         }
+        // A fire already waiting behind a turn is driven by its own waiter; re-evaluating it here
+        // would only race that waiter for the same claim.
+        if marked_queued(&routine.id).is_some() {
+            continue;
+        }
         let schedule = Schedule::parse(&routine.schedule).ok();
-        let zone = Zone::parse(routine.timezone.as_deref()).unwrap_or(Zone::Local);
+        // A zone this host cannot resolve is never substituted with UTC. The routine is disabled at
+        // load; a hand-added one is skipped here, and its row carries the sentence.
+        let Ok(zone) = Zone::parse(routine.timezone.as_deref()) else {
+            continue;
+        };
         let base = routine
             .last_run_at
             .as_deref()
@@ -425,8 +607,8 @@ pub async fn run_due(state: &Arc<AppState>, now: i64) -> Option<i64> {
             soonest = Some(soonest.map_or(due, |s: i64| s.min(due)));
             continue;
         }
-        // Due now. One fire at a time: a routine whose previous turn is still running waits for
-        // the next tick rather than stacking a second turn on the same bot.
+        // Due now. One fire at a time per routine: a routine whose previous turn is still running
+        // waits for the next tick rather than stacking a second turn on the same bot.
         if !claim_inflight(&routine.id) {
             soonest = Some(soonest.map_or(now + 5, |s: i64| s.min(now + 5)));
             continue;
@@ -435,42 +617,133 @@ pub async fn run_due(state: &Arc<AppState>, now: i64) -> Option<i64> {
         let routine = routine.clone();
         let state = Arc::clone(state);
         tokio::spawn(async move {
-            fire_and_record(state, routine, late).await;
+            match begin_fire(&state, &routine).await {
+                Start::Running(fire) => finish_with(state, routine, fire, late, 0).await,
+                Start::Queued(queued) => enqueue_fire(state, routine, queued, "bot_busy"),
+                Start::Refused(reason) => {
+                    record_run(&state, &routine.id, "error".into(), reason, late, 0)
+                }
+            }
         });
     }
     soonest
 }
 
-/// Fire one routine's turn at its bot's harness and write what happened back. The turn is the
-/// daemon's own (`harness_turn::fire_routine_turn`): the routine's prompt is the message the bot
-/// is given, in its own endless conversation.
-async fn fire_and_record(state: Arc<AppState>, routine: Routine, late: bool) {
-    let id = routine.id.clone();
-    let (status, detail) = match crate::harness_turn::fire_routine_turn(
-        Arc::clone(&state),
-        &routine.bot,
-        &routine.prompt,
-    )
-    .await
-    {
-        Ok(fire) => fire.outcome().await,
-        Err(reason) => ("error".to_string(), reason),
-    };
-    release_inflight(&id);
-    let run = json!({
-        "at": iso(now_epoch()),
+/// Wait for one fire's turn to finish and write the outcome back.
+async fn finish_with(
+    state: Arc<AppState>,
+    routine: Routine,
+    fire: crate::harness_turn::RoutineFire,
+    late: bool,
+    delay_secs: i64,
+) {
+    let (status, detail) = fire.outcome().await;
+    record_run(&state, &routine.id, status, detail, late, delay_secs);
+}
+
+/// Queue a fire behind the bot's current turn and spawn the waiter that will run it. The routine's
+/// in-flight claim is already held by the caller and stays held until the fire finishes or expires.
+fn enqueue_fire(state: Arc<AppState>, routine: Routine, queued: QueuedRun, reason: &'static str) {
+    let sentence = queued_sentence(&routine.bot);
+    mark_queued(&routine.id, queued);
+    audit_refused(&state, &routine, "queued", reason, &sentence);
+    tokio::spawn(async move {
+        wait_and_fire(state, routine, queued).await;
+    });
+}
+
+/// The waiter: poll until the bot's turn ends, then fire once inside the window. A bot still busy
+/// at the deadline records a skip — with the reason and the sentence — rather than advancing as
+/// though the window had run.
+async fn wait_and_fire(state: Arc<AppState>, routine: Routine, queued: QueuedRun) {
+    loop {
+        let now = now_epoch();
+        match queued.step(now, crate::harness_turn::is_running(&routine.bot)) {
+            QueueStep::Wait => {
+                let wait = (queued.deadline - now).clamp(1, 2) as u64;
+                tokio::time::sleep(Duration::from_secs(wait)).await;
+            }
+            QueueStep::Fire => match begin_fire(&state, &routine).await {
+                Start::Running(fire) => {
+                    let delay = queued.delay(now_epoch());
+                    finish_with(state, routine, fire, true, delay).await;
+                    return;
+                }
+                // The bot was claimed between the probe and the fire: keep waiting in this window.
+                Start::Queued(_) => continue,
+                Start::Refused(reason) => {
+                    let delay = queued.delay(now_epoch());
+                    record_run(&state, &routine.id, "error".into(), reason, true, delay);
+                    return;
+                }
+            },
+            QueueStep::Expire => {
+                let delay = queued.delay(now_epoch());
+                let sentence = expired_sentence(&routine.bot);
+                audit_refused(&state, &routine, "skipped", "window_closed", &sentence);
+                record_run(&state, &routine.id, "skipped".into(), sentence, true, delay);
+                return;
+            }
+        }
+    }
+}
+
+/// `routines_refused` — a scheduled fire the bot could not take at its window. `detail` is the
+/// sentence a person sees in the row too; the audit event set is closed, so the name is here.
+fn audit_refused(state: &AppState, routine: &Routine, outcome: &str, reason: &str, sentence: &str) {
+    let route = format!("/v1/routines/{}", routine.id);
+    state.audit.emit(
+        "routines_refused",
+        crate::audit::Event {
+            method: Some("POST"),
+            path: Some(&route),
+            outcome: Some(outcome),
+            reason: Some(reason),
+            profile: Some(&routine.bot),
+            detail: Some(sentence),
+            ..Default::default()
+        },
+    );
+}
+
+/// One run's history entry. Scalars only, like the audit log: a routine's history is displayed on a
+/// phone, and a prompt must never ride in it. `delay_secs` appears only when the fire waited.
+fn run_json(at: &str, status: &str, detail: &str, late: bool, delay_secs: i64) -> Value {
+    let mut run = json!({
+        "at": at,
         "status": status,
         "detail": detail,
         "late": late,
     });
+    if delay_secs > 0 {
+        run["delay_secs"] = json!(delay_secs);
+    }
+    run
+}
+
+/// Write one run into the routine's history, release its claims, and advance `last_run_at`. A
+/// queued fire says `late: true` and how long it waited; a skipped window says `status: skipped`
+/// with its sentence — neither is ever recorded as an ordinary on-time success.
+fn record_run(
+    state: &Arc<AppState>,
+    id: &str,
+    status: String,
+    detail: String,
+    late: bool,
+    delay_secs: i64,
+) {
+    release_inflight(id);
+    clear_queued(id);
+    let at = iso(now_epoch());
+    let run = run_json(&at, &status, &detail, late, delay_secs);
+    let mut last_result = json!({ "status": status, "detail": detail, "late": late });
+    if delay_secs > 0 {
+        last_result["delay_secs"] = json!(delay_secs);
+    }
     let _ = state.routines_host.mutate(|routines| {
         if let Some(row) = routines.iter_mut().find(|row| row.id == id) {
-            row.last_run_at = run["at"].as_str().map(str::to_string);
-            row.last_result = Some(json!({
-                "status": status,
-                "detail": detail,
-                "late": late,
-            }));
+            row.last_run_at = Some(at);
+            row.last_result = Some(last_result);
             row.runs.push(run);
             let keep = row.runs.len().saturating_sub(RUNS_KEPT);
             row.runs.drain(..keep);
@@ -888,61 +1161,73 @@ pub async fn run_routine(
         return Err(bad(StatusCode::NOT_FOUND, "no routine with that id on this host"));
     };
     if !claim_inflight(&id) {
+        // Already queued behind a turn: the request is accepted and waiting, so answer the same
+        // 202 the first press got rather than a 409. A routine whose own turn is running still
+        // refuses — one fire at a time.
+        if let Some(queued) = marked_queued(&id) {
+            return Ok((
+                StatusCode::ACCEPTED,
+                Json(json!({
+                    "id": id,
+                    "bot": routine.bot,
+                    "status": "accepted_queued",
+                    "queued_until": iso(queued.deadline),
+                    "window_secs": queued.deadline - queued.queued_at,
+                    "detail": queued_sentence(&routine.bot),
+                })),
+            ));
+        }
         return Err(bad(
             StatusCode::CONFLICT,
             "this routine is already firing — one run at a time, wait for it",
         ));
     }
-    let state = Arc::clone(&st);
-    let fire = crate::harness_turn::fire_routine_turn(
-        Arc::clone(&st),
-        &routine.bot,
-        &routine.prompt,
-    )
-    .await;
-    let fire = match fire {
-        Ok(fire) => fire,
-        Err(reason) => {
-            release_inflight(&id);
-            return Err(bad(StatusCode::CONFLICT, reason));
+    match begin_fire(&st, &routine).await {
+        Start::Running(fire) => {
+            let turn_id_reply = fire.turn_id.clone();
+            let routine_bot = routine.bot.clone();
+            let routine_id = routine.id.clone();
+            let state = Arc::clone(&st);
+            tokio::spawn(async move {
+                let (status, detail) = fire.outcome().await;
+                record_run(&state, &routine_id, status, detail, false, 0);
+            });
+            // `202 Accepted`, not `200`: the turn is running, and its result lands in `last_result`
+            // when it ends. A caller that wants the answer reads the row again.
+            Ok((
+                StatusCode::ACCEPTED,
+                Json(json!({
+                    "id": id,
+                    "bot": routine_bot,
+                    "turn_id": turn_id_reply,
+                    "status": "accepted",
+                })),
+            ))
         }
-    };
-    let turn_id_reply = fire.turn_id.clone();
-    let routine_bot = routine.bot.clone();
-    tokio::spawn(async move {
-        let (status, detail) = fire.outcome().await;
-        release_inflight(&routine.id.clone());
-        let run = json!({
-            "at": iso(now_epoch()),
-            "status": status,
-            "detail": detail,
-            "late": false,
-        });
-        let _ = state.routines_host.mutate(|routines| {
-            if let Some(row) = routines.iter_mut().find(|row| row.id == routine.id) {
-                row.last_run_at = run["at"].as_str().map(str::to_string);
-                row.last_result = Some(json!({
-                    "status": status,
+        Start::Queued(queued) => {
+            let detail = queued_sentence(&routine.bot);
+            let bot = routine.bot.clone();
+            let queued_until = iso(queued.deadline);
+            let window = queued.deadline - queued.queued_at;
+            enqueue_fire(Arc::clone(&st), routine, queued, "bot_busy_manual");
+            // The same rule as the scheduler: a busy bot queues the fire, and the answer says so.
+            Ok((
+                StatusCode::ACCEPTED,
+                Json(json!({
+                    "id": id,
+                    "bot": bot,
+                    "status": "accepted_queued",
+                    "queued_until": queued_until,
+                    "window_secs": window,
                     "detail": detail,
-                    "late": false,
-                }));
-                row.runs.push(run);
-                let keep = row.runs.len().saturating_sub(RUNS_KEPT);
-                row.runs.drain(..keep);
-            }
-        });
-    });
-    // `202 Accepted`, not `200`: the turn is running, and its result lands in `last_result` when
-    // it ends. A caller that wants the answer reads the row again.
-    Ok((
-        StatusCode::ACCEPTED,
-        Json(json!({
-            "id": id,
-            "bot": routine_bot,
-            "turn_id": turn_id_reply,
-            "status": "accepted",
-        })),
-    ))
+                })),
+            ))
+        }
+        Start::Refused(reason) => {
+            release_inflight(&id);
+            Err(bad(StatusCode::CONFLICT, reason))
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1193,5 +1478,92 @@ mod tests {
         release_inflight("rtn-once");
         assert!(claim_inflight("rtn-once"), "released, it claims again");
         release_inflight("rtn-once");
+    }
+
+    #[test]
+    fn a_busy_bot_queues_one_run_and_never_advances_a_day() {
+        // The bot is mid-turn for the first five minutes of the window, then answers.
+        let queued = QueuedRun {
+            queued_at: NOW,
+            deadline: NOW + 1800,
+        };
+        let mut at = NOW;
+        let mut fires = 0;
+        let mut skips = 0;
+        loop {
+            match queued.step(at, at < NOW + 300) {
+                QueueStep::Wait => at += 2,
+                QueueStep::Fire => {
+                    fires += 1;
+                    break;
+                }
+                QueueStep::Expire => {
+                    skips += 1;
+                    break;
+                }
+            }
+            assert!(at < NOW + 86_400, "the fire belongs to this window, not tomorrow's");
+        }
+        assert_eq!(fires, 1, "exactly one post-turn run");
+        assert_eq!(skips, 0, "a busy bot is never a 24 h skip on its own");
+        assert_eq!(queued.delay(at), 302, "the run records the delay it waited");
+        // The history entry says `late`, with the delay beside it — never an on-time success.
+        let run = run_json(&iso(at), "ok", "", true, queued.delay(at));
+        assert_eq!(run["late"], json!(true));
+        assert_eq!(run["delay_secs"], json!(302));
+        assert!(run.get("at").is_some());
+    }
+
+    #[test]
+    fn a_bot_busy_past_the_window_records_a_skip_not_a_run() {
+        let queued = QueuedRun {
+            queued_at: NOW,
+            deadline: NOW + 1800,
+        };
+        assert_eq!(queued.step(NOW + 1799, true), QueueStep::Wait);
+        assert_eq!(queued.step(NOW + 1800, true), QueueStep::Expire);
+        // The turn ending wins over the deadline: that is the moment the fire waited for.
+        assert_eq!(queued.step(NOW + 1799, false), QueueStep::Fire);
+    }
+
+    #[test]
+    fn the_queue_sentence_says_what_actually_happens() {
+        let sentence = queued_sentence("aria");
+        assert!(sentence.contains("queued until this bot's turn ends"), "{sentence}");
+        assert!(sentence.contains("up to 30 min"), "{sentence}");
+        assert!(!sentence.contains("next window"), "{sentence}");
+    }
+
+    #[test]
+    fn a_stored_routine_with_an_unknown_zone_is_disabled_at_load() {
+        let dir = scratch("zone-load");
+        let store = store_in(&dir);
+        let mut routine = sample();
+        routine.timezone = Some("Mars/Olympus_Mons".into());
+        store.mutate(|rows| rows.push(routine)).expect("write");
+        // Re-opening the document runs the load guard: the routine stays, disabled and explained.
+        let reopened = store_in(&dir);
+        assert!(!reopened.snapshot()[0].enabled, "an unknown zone keeps it disabled");
+        let row = routine_row(&reopened.snapshot()[0]);
+        assert_eq!(row["zone_ok"], json!(false));
+        assert!(row["zone_note"].as_str().unwrap().contains("Mars/Olympus_Mons"));
+        assert!(row["next_run_at"].is_null(), "never scheduled as UTC");
+        // The pause is written back, so a restart does not quietly re-arm it.
+        assert!(!store_in(&dir).snapshot()[0].enabled);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_paused_row_shows_the_next_window_it_would_take() {
+        let mut routine = sample();
+        routine.enabled = false;
+        // Last ran ten days ago: a paused row must not keep advertising that stale window.
+        routine.last_run_at = Some(iso(now_epoch() - 10 * 86_400));
+        let row = routine_row(&routine);
+        let at = epoch_of(row["next_run_at"].as_str().expect("a next")).expect("a stamp");
+        assert!(at > now_epoch(), "a paused row's next fire is in the future");
+        assert_eq!(row["zone_ok"], json!(true));
+        assert!(row["zone_note"].is_null());
+        assert_eq!(row["queued"], json!(false));
     }
 }

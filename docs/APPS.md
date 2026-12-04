@@ -462,8 +462,9 @@ file and renamed into place, so a crash mid-write cannot leave half a list).
 - **Run now** is a row action (long-press on the phone, right-click on the Mac). It fires one turn at
   the bot immediately, on the same path the scheduler uses, and the outcome lands back in the row:
   `POST /v1/routines/<id>/run` answers `202` and the result appears in `last_result`. One run at a
-  time per routine — a second press while it is firing answers `409` with a sentence, and so does a
-  bot that is already answering a turn.
+  time per routine — a second press while that routine is firing answers `409` with a sentence. A
+  bot that is already answering a turn does **not** refuse the press: the fire is queued for when
+  that turn ends (up to 30 minutes) and the answer is `202 accepted_queued` with the window.
 - **Delete** is a row action behind a confirm ("will never fire again. This cannot be undone"). The
   row leaves only when the host said yes: an unknown id is a `404`, so a refused delete never takes a
   schedule that still fires off the screen.
@@ -487,16 +488,21 @@ Routine form can build is one of them:
 Anything else is refused **at create time** with one sentence that names the forms — never a stored
 routine that quietly never fires. A one-shot whose moment has already passed is refused too ("that
 one-shot time has already passed"), rather than born finished. A timezone is the host's own zone,
-`UTC`, or a fixed offset like `+02:00`; a named zone such as `Europe/Berlin` is refused with a
-sentence saying the host has no zone database, because silently firing an hour off is worse than
-saying so.
+`UTC`, a fixed offset like `+02:00`, or a named IANA zone such as `Europe/Berlin`. A named zone is
+resolved against the host's real timezone database (`/usr/share/zoneinfo`), so its DST transitions
+are honoured: `0 9` in Berlin is `08:00Z` in December and `07:00Z` in July. A name the database does
+not carry is refused **naming it** at create time (and, if it arrives some other way, is disabled and
+surfaced on the row as `zone_ok: false` with the sentence in `zone_note`) — never run as UTC.
 
 **A routine fires with nobody watching.** The turn is headless: no owner channel is attached, so an
 approval-shaped request from the agent is answered at once with the narrowest allow it offered —
 the harness's own rule for a run nobody is sitting in front of — rather than waiting for an app that
 will never answer. That is also why a routine must be a prompt: there is nobody to pick a card, hand
-over a secret or approve a command mid-turn. A bot that is disabled, or already answering a turn, is
-skipped for that window and the reason is recorded in the row.
+over a secret or approve a command mid-turn. A bot that is disabled is a refusal recorded in the row.
+A bot that is already answering a turn is **not** a refusal: the fire is queued for when that turn
+ends, inside a 30-minute window, and then runs once with `late: true` and the delay it waited. If
+the turn outlasts the window the fire is recorded as `skipped` with the reason and a sentence — the
+window is never quietly handed to tomorrow as though it had run.
 
 **What runs when the host was off.** The scheduler keeps no history it has to replay: each routine
 carries `last_run_at`, and the next window is computed from it. So a window that passed while the

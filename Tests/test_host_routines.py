@@ -149,10 +149,24 @@ class TheRoutesAndTheirShapes(unittest.TestCase):
     def test_one_fire_at_a_time_per_routine(self) -> None:
         self.assertIn("pub fn claim_inflight(id: &str) -> bool {", HOST)
         self.assertIn("pub fn release_inflight(id: &str) {", HOST)
-        # Run-now refuses a second concurrent fire with a sentence and a 409, never a queue.
+        # Run-now refuses a second concurrent fire of *the same routine* with a sentence and a 409.
         run = block(HOST, "pub async fn run_routine(", "// ----")
         self.assertIn("StatusCode::CONFLICT", run)
         self.assertIn("already firing", run)
+
+    def test_a_busy_bot_queues_the_fire_instead_of_losing_the_day(self) -> None:
+        # A taken *bot* slot is not an error: the fire is queued for when that turn ends, inside a
+        # bounded window, and the run -- if it happens -- is recorded late with its delay.
+        self.assertIn("fn wait_and_fire(", HOST)
+        self.assertIn("queued until this bot's turn ends", HOST)
+        self.assertIn("QueueStep::Expire", HOST)
+        self.assertIn('"skipped"', HOST)
+        self.assertIn('"routines_refused"', HOST)
+        self.assertIn("pub const QUEUE_WINDOW_SECS: i64 = 30 * 60;", HOST)
+        run = block(HOST, "pub async fn run_routine(", "// ----")
+        self.assertIn('"accepted_queued"', run)
+        # The old sentence and behaviour must not come back.
+        self.assertNotIn("waits for the next window", HOST)
 
 
 class TheGrammarsRefusals(unittest.TestCase):
@@ -182,13 +196,19 @@ class TheGrammarsRefusals(unittest.TestCase):
         self.assertIn("does not read as a five-field cron expression", SCHEDULE)
         self.assertIn("*/5", SCHEDULE)
 
-    def test_a_named_zone_is_refused_in_a_sentence(self) -> None:
-        # No tz database in the runtime image: say so rather than fire an hour off.
-        self.assertIn("is not one this host can serve yet", SCHEDULE)
-        self.assertIn("Europe/Berlin", SCHEDULE)
+    def test_a_named_zone_is_resolved_or_refused_by_name(self) -> None:
+        # A named zone is read from the host's real TZif database, so its DST transitions are the
+        # host's own; a name the database does not carry is refused *naming it*. Never a silent
+        # UTC fallback.
+        self.assertIn("fn parse_in(raw: Option<&str>, dir: Option<&Path>)", SCHEDULE)
+        self.assertIn("struct TzTable", SCHEDULE)
         self.assertIn("timezone database", SCHEDULE)
-        self.assertIn("an offset", SCHEDULE)
-        self.assertIn("+02:00", SCHEDULE)
+        self.assertIn("is not one this host can serve yet", SCHEDULE)
+        self.assertIn("Zone::Named(table) => table.offset_at(epoch)", SCHEDULE)
+        # The host refuses an unresolved zone at load and schedules nothing for it.
+        self.assertIn("let Ok(zone) = Zone::parse(routine.timezone.as_deref()) else {", HOST)
+        self.assertIn('"zone_ok": zone_ok', HOST)
+        self.assertIn('"zone_note": zone_note', HOST)
 
     def test_a_one_shot_in_the_past_is_refused_at_create(self) -> None:
         self.assertIn("that one-shot time has already passed", HOST)
