@@ -9526,6 +9526,10 @@ public final class AppModel: ObservableObject {
              .toolStart, .toolProgress, .toolComplete, .contextUsage, .turnUsage,
              .request, .requestCancelled, .error:
             return true
+        case .botMessage:
+            // A bot-to-bot exchange writes a row to this transcript, so it belongs to whoever runs
+            // the bot's turns, exactly like a delta — not to whatever stream happens to be open.
+            return true
         case .ready, .state, .sessionUpdated, .reactionUpdated, .unknown:
             return false
         }
