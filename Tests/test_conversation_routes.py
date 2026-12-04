@@ -228,13 +228,20 @@ class SteerIsHonestAboutWhatAcpCanDo(unittest.TestCase):
         self.assertIn("steering", omp, "the entry must say what the evidence was")
 
     def test_the_route_says_501_with_a_sentence(self):
-        body = handler_body(TURNS, "steer_turn")
+        # The hand-off (and its 501) is shared with `POST …/messages`, so a send during a turn and
+        # an explicit correction answer the same way. Both routes go through it.
+        body = TURNS[TURNS.index("async fn take_mid_turn("):]
         self.assertIn("StatusCode::NOT_IMPLEMENTED", body)
         self.assertIn("steer_unsupported", body)
         self.assertIn("not dropped", body)
-        # A steer is a second prompt on the live session, not a cancel-and-reprompt.
-        self.assertIn("session_prompt_queued", (ROOT / "duned" / "src" / "harness" / "acp.rs").read_text(encoding="utf-8"))
-        self.assertIn("session_prompt_queued", (ROOT / "duned" / "src" / "harness" / "mod.rs").read_text(encoding="utf-8"))
+        self.assertIn("take_mid_turn(&bot, &turn_id, &text, hand)", handler_body(TURNS, "steer_turn"))
+        self.assertIn("take_mid_turn(&bot, &running, &text, hand)", handler_body(TURNS, "post_message"))
+        # A steer is a second prompt on the live session, not a cancel-and-reprompt, and its own
+        # reply is kept: omp answers the interrupted prompt `cancelled` and the correction is the
+        # rest of the turn.
+        self.assertIn("session_prompt_start", (ROOT / "duned" / "src" / "harness" / "acp.rs").read_text(encoding="utf-8"))
+        self.assertIn("session_prompt_start", (ROOT / "duned" / "src" / "harness" / "mod.rs").read_text(encoding="utf-8"))
+        self.assertIn("pending_steers", (ROOT / "duned" / "src" / "harness" / "mod.rs").read_text(encoding="utf-8"))
 
     def test_the_correction_is_written_as_the_owners_own_row(self):
         """The transcript proves it happened: a `user` row, at the turn it corrected."""

@@ -7,7 +7,8 @@
 //!   `message.done` → `turn.idle`) is asserted in order;
 //! * the transcript lands in the daemon's own store, so `GET /v1/bots/{bot}/messages` answers with
 //!   pages (and a `before` cursor) without the engine's SQLite;
-//! * a second send while a turn is running is refused with `409 turn_running`;
+//! * a second send while a turn is running **joins** it (`202`, steered or queued) and a queued
+//!   message fires as the next turn when the running one ends, including after a cancel;
 //! * `POST …/{turn_id}/cancel` ends a hung turn (`stop_reason: cancelled`), and the bot is idle
 //!   again — the next send works;
 //! * a child that dies mid-turn surfaces an `error` event, keeps the partial text, marks the bot
@@ -426,8 +427,8 @@ fn a_turn_runs_over_http_and_the_transcript_is_ours() {
 }
 
 #[test]
-fn a_second_send_while_a_turn_runs_is_refused() {
-    let (server, home) = serve("lock", "hang");
+fn a_second_send_queues_behind_the_running_turn_and_fires_next() {
+    let (server, home) = serve("lock", "hang-until-file");
     let server = server;
     write_binding(&home, "aria", r#"{"harness":"opencode"}"#);
 
@@ -441,7 +442,8 @@ fn a_second_send_while_a_turn_runs_is_refused() {
     assert_eq!(status, 200, "{first}");
     let turn_id = first["turn_id"].as_str().expect("turn_id").to_string();
 
-    // The hung child keeps the slot; the second send must not interleave.
+    // The hung child keeps the slot; the second send joins it instead of failing. `opencode` does
+    // not steer, so the words are queued behind the turn — with a 202 a client can show as sent.
     let (status, second) = request(
         server.addr,
         "POST",
@@ -449,11 +451,30 @@ fn a_second_send_while_a_turn_runs_is_refused() {
         &server.token,
         Some(&serde_json::json!({"text": "hello again"})),
     );
-    assert_eq!(status, 409, "the lock holds while a turn runs: {second}");
-    assert_eq!(second["error"], "turn_running", "{second}");
+    assert_eq!(status, 202, "a send during a turn is accepted: {second}");
+    assert_eq!(second["status"], "queued", "{second}");
+    assert_eq!(second["steered"], false, "{second}");
+    assert_eq!(second["queued"], true, "{second}");
+    assert_eq!(second["position"], 1, "{second}");
+    assert_eq!(second["turn_id"], turn_id, "the words join the running turn: {second}");
+    assert_eq!(second["session_id"], "harness-aria", "{second}");
 
-    // Cancel that first turn; the bot must be idle afterwards. Subscribe first, so nothing
-    // between the cancel and the settle is dropped.
+    // The words are in the transcript the moment they are sent, marked with their place in line.
+    let (status, page) = request(server.addr, "GET", "/v1/bots/aria/messages", &server.token, None);
+    assert_eq!(status, 200, "{page}");
+    assert_eq!(page["total"], 3, "user row + open answer + queued message: {page}");
+    let messages = page["messages"].as_array().expect("messages");
+    let queued = messages.last().expect("the queued row");
+    assert_eq!(queued["role"], "user", "{page}");
+    assert_eq!(queued["text"], "hello again", "{page}");
+    assert_eq!(queued["queued"], 1, "the row says it is waiting: {page}");
+
+    // Release the fixture, then cancel the first turn: the queued message must fire as the next
+    // turn and answer normally, rather than being swallowed by the turn that did not finish.
+    let workspace = home.join("bots").join("aria").join("harness").join("workspace");
+    std::fs::create_dir_all(&workspace).ok();
+    std::fs::write(workspace.join(".release_hang"), b"go").expect("release the fixture");
+
     let rx = open_stream(server.addr, "aria", &server.token);
     let (status, cancelled) = request(
         server.addr,
@@ -464,28 +485,113 @@ fn a_second_send_while_a_turn_runs_is_refused() {
     );
     assert_eq!(status, 200, "{cancelled}");
     assert_eq!(cancelled["cancelled"], true, "{cancelled}");
-
     let (_, done) = wait_turn_done(&rx);
     assert_eq!(done["stop_reason"], "cancelled", "the agent ended the turn: {done}");
 
-    // A cancel is never silence: the transcript carries the owner's line and one reason row.
-    let (_, page) = request(server.addr, "GET", "/v1/bots/aria/messages", &server.token, None);
-    assert_eq!(page["total"], 2, "user row + reason row: {page}");
-    let reason = page["messages"][1]["text"].as_str().unwrap_or_default();
-    assert!(
-        reason.contains("Cancelled after") && reason.contains("Last seen"),
-        "a cancelled turn says why: {reason}"
-    );
+    let (seen, next) = wait_turn_done(&rx);
+    assert_eq!(next["stop_reason"], "end_turn", "the queued message answers: {next}");
+    assert_ne!(next["turn_id"], turn_id, "it is the next turn, not the cancelled one: {next}");
+    let start = seen
+        .iter()
+        .find(|(name, value)| name == "message.start" && value["turn_id"] == next["turn_id"])
+        .expect("the queued message's own message.start");
+    assert_eq!(start.1["bot"], "aria");
 
-    // And the next send is accepted (the slot was released).
-    let (status, again) = request(
+    // One row per thing said: the queued words were claimed, not written a second time, and the
+    // transcript reads ask → interrupted answer → the message → its answer.
+    let (_, page) = request(server.addr, "GET", "/v1/bots/aria/messages", &server.token, None);
+    assert_eq!(page["total"], 4, "{page}");
+    let messages = page["messages"].as_array().expect("messages");
+    let said: Vec<&str> = messages
+        .iter()
+        .filter_map(|row| row["text"].as_str())
+        .collect();
+    assert_eq!(
+        said.iter().filter(|text| **text == "hello again").count(),
+        1,
+        "the queued words are one row, not two: {said:?}"
+    );
+    assert!(messages.iter().all(|row| row.get("queued").is_none()), "nothing is still waiting: {page}");
+}
+
+/// A bot-to-bot message into a **harness** bot is a real turn in that bot's own conversation, and
+/// the words are a structured `bot-message` row on both sides — never a plain owner bubble.
+///
+/// The shape the apps draw comes from the row's participant columns (`bot_message` in the
+/// transcript answer): `in` on the receiver with `from` = the sender, `out` on the sender with the
+/// answer it gave. The agent reads the labelled sentence, the chat reads the bare words.
+#[test]
+fn a_bot_message_to_a_harness_bot_is_structured_on_both_sides() {
+    let (server, home) = serve("bot-message", "turn");
+    let server = server;
+    write_binding(&home, "cody", r#"{"harness":"opencode"}"#);
+    write_binding(&home, "atlas", r#"{"harness":"opencode"}"#);
+
+    let (status, answer) = request(
         server.addr,
         "POST",
-        "/v1/bots/aria/messages",
+        "/v1/bots/cody/message",
         &server.token,
-        Some(&serde_json::json!({"text": "still here?"})),
+        Some(&serde_json::json!({
+            "text": "standing change: bounded waits only",
+            "from": "assistant",
+            "from_profile": "atlas",
+        })),
     );
-    assert_eq!(status, 200, "a cancelled turn releases the bot: {again}");
+    assert_eq!(status, 200, "a harness bot accepts a bot message: {answer}");
+    assert_eq!(answer["delivered"], true, "{answer}");
+    let reply = answer["reply"].as_str().unwrap_or_default().to_string();
+    assert!(!reply.trim().is_empty(), "the harness answered: {answer}");
+
+    // The receiver's chat: one structured `in` row (the sender's face and words), then its answer.
+    let (status, page) = request(server.addr, "GET", "/v1/bots/cody/messages", &server.token, None);
+    assert_eq!(status, 200, "{page}");
+    let messages = page["messages"].as_array().expect("messages");
+    let incoming = messages
+        .iter()
+        .find(|row| row["kind"] == "bot-message")
+        .expect("a structured bot-message row");
+    assert_eq!(incoming["role"], "user", "it arrived as the receiver's user row: {incoming}");
+    assert_eq!(incoming["bot_message"]["direction"], "in", "{incoming}");
+    assert_eq!(incoming["bot_message"]["from"], "atlas", "{incoming}");
+    assert_eq!(incoming["bot_message"]["to"], "cody", "{incoming}");
+    assert_eq!(
+        incoming["bot_message"]["text"], "standing change: bounded waits only",
+        "bot_text is the words only: {incoming}"
+    );
+    assert!(
+        incoming["text"].as_str().unwrap_or_default().starts_with("Assistant (atlas) → Cody: "),
+        "the agent still reads the labelled sentence: {incoming}"
+    );
+    assert_eq!(
+        messages.iter().filter(|row| row["role"] == "user" && row["kind"] != "bot-message").count(),
+        0,
+        "no plain owner bubble was written for the exchange: {page}"
+    );
+    assert!(
+        messages.iter().any(|row| row["role"] == "assistant" && row["text"] == reply.as_str()),
+        "the turn's answer is in the receiver's transcript: {page}"
+    );
+
+    // The sender's chat: the same exchange as one `out` row carrying the answer.
+    let (status, page) = request(server.addr, "GET", "/v1/bots/atlas/messages", &server.token, None);
+    assert_eq!(status, 200, "{page}");
+    let outgoing = page["messages"]
+        .as_array()
+        .expect("messages")
+        .iter()
+        .find(|row| row["kind"] == "bot-message")
+        .expect("the sender's copy")
+        .clone();
+    assert_eq!(outgoing["role"], "assistant", "{outgoing}");
+    assert_eq!(outgoing["bot_message"]["direction"], "out", "{outgoing}");
+    assert_eq!(outgoing["bot_message"]["from"], "atlas", "{outgoing}");
+    assert_eq!(outgoing["bot_message"]["to"], "cody", "{outgoing}");
+    assert_eq!(
+        outgoing["bot_message"]["text"], "standing change: bounded waits only",
+        "{outgoing}"
+    );
+    assert_eq!(outgoing["bot_message"]["reply"], reply.as_str(), "{outgoing}");
 }
 
 #[test]
@@ -2199,4 +2305,76 @@ fn a_steer_lands_in_a_turn_that_streams_faster_than_the_control_tick() {
         None,
     );
     assert_eq!(status, 200, "{cancelled}");
+}
+
+/// A correction on omp **replaces** the prompt it interrupts: the agent answers the interrupted
+/// prompt `cancelled` and answers the correction separately. That is not the owner stopping the
+/// turn. The correction's own reply is the rest of it, so the turn must end `end_turn` with the
+/// correction's words — never as `⚠ Cancelled after …` with the steered work left orphaned.
+#[test]
+fn a_correction_that_replaces_the_prompt_does_not_report_the_turn_as_cancelled() {
+    let (server, home) = serve_with("steer-replaced", "steer", &[]);
+    let server = server;
+    write_binding(&home, "aria", r#"{"harness":"omp","persona":"be brief","model":null}"#);
+    sign_in_harness(&home, "omp");
+
+    let rx = open_stream(server.addr, "aria", &server.token);
+    let (status, accepted) = request(
+        server.addr,
+        "POST",
+        "/v1/bots/aria/messages",
+        &server.token,
+        Some(&serde_json::json!({"text": "start the work"})),
+    );
+    assert_eq!(status, 200, "{accepted}");
+    assert_eq!(accepted["steerable"], true, "{accepted}");
+    let turn_id = accepted["turn_id"].as_str().expect("turn_id").to_string();
+
+    // The interrupted prompt's first words: from here the turn is busy and takes a correction.
+    loop {
+        let Sse(name, value) = rx.recv_timeout(Duration::from_secs(45)).expect("an event");
+        match name.as_str() {
+            "message.delta" => {
+                if value["text"].as_str().unwrap_or_default().contains("before steer") {
+                    break;
+                }
+            }
+            "error" => panic!("the turn failed before the correction: {value}"),
+            _ => {}
+        }
+    }
+
+    let (status, steered) = request(
+        server.addr,
+        "POST",
+        &format!("/v1/bots/aria/messages/{turn_id}/steer"),
+        &server.token,
+        Some(&serde_json::json!({"text": "use the other file"})),
+    );
+    assert_eq!(status, 202, "the correction landed: {steered}");
+    assert_eq!(steered["steered"], true, "{steered}");
+
+    let seen = drain_until(&rx, "turn.idle");
+    let (name, done) = seen
+        .iter()
+        .find(|(name, _)| name == "message.done" || name == "error")
+        .cloned()
+        .expect("the turn ends with message.done or error");
+    assert_eq!(name, "message.done", "a correction is not a failure: {done}");
+    assert_eq!(done["stop_reason"], "end_turn", "the owner did not cancel: {done}");
+    let answer = done["text"].as_str().unwrap_or_default();
+    assert!(answer.contains("after steer"), "the correction's answer is the turn: {done}");
+    assert!(!answer.contains("Cancelled after"), "no invented cancel row: {done}");
+
+    // The transcript reads ask → partial answer → correction → answer, with the correction's own
+    // words as the owner's row and the final segment as the assistant's answer.
+    let (status, page) = request(server.addr, "GET", "/v1/bots/aria/messages", &server.token, None);
+    assert_eq!(status, 200, "{page}");
+    let messages = page["messages"].as_array().expect("messages");
+    assert_eq!(page["total"], 4, "two sends and their answers: {page}");
+    assert_eq!(messages[1]["role"], "assistant");
+    assert!(messages[1]["text"].as_str().unwrap_or_default().contains("before steer"), "{page}");
+    assert_eq!(messages[2]["text"], "use the other file", "{page}");
+    assert_eq!(messages[3]["role"], "assistant");
+    assert!(messages[3]["text"].as_str().unwrap_or_default().contains("after steer"), "{page}");
 }

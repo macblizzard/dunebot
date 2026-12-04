@@ -49,6 +49,9 @@ def function_body(source: str, signature: str) -> str:
 
 
 STEER = handler_body(TURNS, "steer_turn")
+# The hand-off both routes use: `POST …/messages` while a turn runs, and the explicit steer route.
+# The answers (position, 501, 429) live here so the two cannot drift.
+MID = function_body(TURNS, "take_mid_turn")
 DRIVE = function_body(TURNS, "drive_turn")
 RUN = function_body(TURNS, "run_turn")
 HAND = function_body(TURNS, "hand_steer")
@@ -62,28 +65,29 @@ class TheRouteDecidesWhereTheWordsGo(unittest.TestCase):
         self.assertNotIn("session_steer", STEER, "where the words go is the hub's decision, not the route's")
 
     def test_a_queued_message_is_answered_202_with_its_position(self):
+        self.assertTrue(MID, "`take_mid_turn` is gone: the shared hand-off")
         self.assertIn("StatusCode::ACCEPTED", STEER)
-        self.assertIn('"steered": false', STEER, "steered keeps its old meaning: false means not in the turn")
-        self.assertIn('"queued": true', STEER)
-        self.assertIn('"position": position', STEER)
+        self.assertIn('"steered": false', MID, "steered keeps its old meaning: false means not in the turn")
+        self.assertIn('"queued": true', MID)
+        self.assertIn('"position": position', MID)
 
     def test_the_501_is_only_for_a_slot_with_no_app_behind_it(self):
-        self.assertIn("StatusCode::NOT_IMPLEMENTED", STEER, "a routine, room or compaction turn still says no")
-        self.assertIn("steer_unsupported", STEER)
-        self.assertIn("not dropped", STEER, "the sentence still says the words were not swallowed")
+        self.assertIn("StatusCode::NOT_IMPLEMENTED", MID, "a routine, room or compaction turn still says no")
+        self.assertIn("steer_unsupported", MID)
+        self.assertIn("not dropped", MID, "the sentence still says the words were not swallowed")
         # The refusal must be the `Unsupported` arm — the only slot with no queue — and not the
         # driver's `session_steer`.
-        at = STEER.index("SteerRefused::Unsupported")
-        arm = STEER[at:].split("Err(SteerRefused::")[0]
+        at = MID.index("SteerRefused::Unsupported")
+        arm = MID[at:].split("Err(SteerRefused::")[0]
         self.assertIn("steer_unsupported", arm, "the 501 is that arm's answer")
         self.assertIn("StatusCode::NOT_IMPLEMENTED", arm)
 
     def test_a_full_queue_names_its_bound_and_the_position(self):
-        self.assertIn("StatusCode::TOO_MANY_REQUESTS", STEER)
-        self.assertIn('"queue_full"', STEER)
+        self.assertIn("StatusCode::TOO_MANY_REQUESTS", MID)
+        self.assertIn('"queue_full"', MID)
         # The sentence interpolates the constant rather than a second copy of the number.
-        self.assertIn("{MAX_QUEUED}", STEER)
-        self.assertIn("queued + 1", STEER, "the position the message would have taken")
+        self.assertIn("{MAX_QUEUED}", MID)
+        self.assertIn("queued + 1", MID, "the position the message would have taken")
 
 
 class TheQueueIsHandedOnAndNeverSwallowed(unittest.TestCase):

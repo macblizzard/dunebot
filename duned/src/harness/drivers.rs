@@ -492,7 +492,9 @@ pub const OMP: Driver = Driver {
         prompt_text: true,
         session_updates: true,
         session_cancel: true,
-        // `_meta.steering.supported` in `initialize`: a second prompt on a busy session is queued.
+        // `_meta.steering.supported` in `initialize`: a second prompt on a busy session is taken as
+        // a correction. omp ends the interrupted prompt (`stopReason: cancelled`) and answers the
+        // correction as the real continuation, which the turn loop adopts (see `harness::drive`).
         session_steer: true,
         permission_requests: true,
         // `loadSession: true`, and `sessionCapabilities.resume`.

@@ -40,9 +40,9 @@
 //!
 //! ```text
 //! POST /v1/bots/{bot}/messages {"text": …}
-//!   │ validate (422) · disabled bot (409) · running turn (409 turn_running)
+//!   │ validate (422) · disabled bot (409) · running turn (202 steered/queued)
 //!   ├─ engine bot   → prompt.submit proxied to the engine, reply returned (status/…)
-//!   └─ harness bot  → 202 {bot, turn_id, session_id, status:"accepted"}
+//!   └─ harness bot  → 200 {bot, turn_id, session_id, status:"accepted"}
 //!       (spawned task)
 //!       binding::load → model merged into the driver's config
 //!       the bot's current conversation → its id, resume id and base context (see "Conversations")
@@ -83,21 +83,25 @@
 //!
 //! ## Controls
 //!
-//! * one turn per bot: the running table answers `409 turn_running` for a second send;
+//! * one turn per bot: the running table owns the bot's single turn, and a second send **joins** it
+//!   rather than failing — into the live session where the driver steers, onto the host's queue
+//!   otherwise (`202`). No busy refusal: the only one left is the queue's bound (`429 queue_full`);
 //! * `POST /v1/bots/{bot}/messages/{turn_id}/cancel` → `session/cancel`, then the kill ladder
 //!   (SIGTERM, 5 s, SIGKILL) if the agent does not settle in [`harness::CANCEL_GRACE`];
-//! * `POST /v1/bots/{bot}/messages/{turn_id}/steer` → the owner's words while a turn is running. A
-//!   driver whose table entry claims `session_steer` takes them as a second `session/prompt` on the
-//!   live session and the route answers `202 {steered: true}`. Every other driver keeps them **on
-//!   the host**: the row is written the moment they are sent and marked `queued` by the transcript
-//!   route, the answer is `202 {steered: false, queued: true, position: n}`, and the message fires as
-//!   the next turn in the same conversation when this one ends — answered, failed or cancelled — so
-//!   the queue is never swallowed by a turn that did not finish. Past [`MAX_QUEUED`] waiting messages
-//!   the route refuses with a sentence naming the bound and the position, never a silent drop. One
-//!   thing is still refused: a slot with no app behind it (a routine's turn, a room turn, a
-//!   compaction), because nothing would ever fire the queue or show it to anybody;
-//! * a whole-turn ceiling (the `DUNE_HARNESS_TURN_TIMEOUT` knob, plus the init/session steps)
-//!   ends a wedged turn with an `error` event and an idle bot;
+//! * `POST /v1/bots/{bot}/messages/{turn_id}/steer` → the owner's words while a turn is running,
+//!   the explicit form of the same hand-off. A driver whose table entry claims `session_steer`
+//!   takes them as a second `session/prompt` on the live session and the route answers
+//!   `202 {steered: true}`. Every other driver keeps them **on the host**: the row is written the
+//!   moment they are sent and marked `queued` by the transcript route, the answer is
+//!   `202 {steered: false, queued: true, position: n}`, and the message fires as the next turn in
+//!   the same conversation when this one ends — answered, failed or cancelled — so the queue is
+//!   never swallowed by a turn that did not finish. Past [`MAX_QUEUED`] waiting messages the route
+//!   refuses with a sentence naming the bound and the position, never a silent drop. The explicit
+//!   route still refuses a slot with no app behind it (a routine's turn, a room turn, a
+//!   compaction); a **send** onto such a slot queues in the sender's own conversation instead;
+//! * a whole-turn ceiling (`DUNE_HARNESS_TURN_CEILING`, an hour by default, independent of activity)
+//!   ends a wedged or eternally chatty turn through the normal cancel ladder, reports `error` with
+//!   code `turn_ceiling`, and leaves the bot idle with any queued message firing next;
 //! * a child that dies mid-turn surfaces as `error` (`harness_closed`), the partial text stays in
 //!   the transcript, the bot goes idle, and the next send spawns a fresh child.
 
@@ -192,12 +196,15 @@ fn disabled(st: &AppState, bot: &str) -> bool {
 /// One message the owner sent while a turn was running, on a driver that cannot take it mid-turn.
 ///
 /// Its row is **already in the transcript** — written the moment the owner sent it, marked `queued`
-/// by the transcript route until it fires — so what is kept here is only the words and which row
-/// they are. The turn that eventually answers them claims that row instead of writing a second copy
-/// of the same message.
+/// by the transcript route until it fires — so what is kept here is only the words, which row they
+/// are, and the conversation they belong to. The conversation is carried per message because a send
+/// can land while a turn in another conversation (a room) is running: the words still belong to the
+/// chat the owner typed into, and the turn that eventually answers them claims that row instead of
+/// writing a second copy.
 struct Queued {
     row: i64,
     text: String,
+    conversation_id: String,
 }
 
 /// How many mid-turn messages one conversation may have waiting behind a turn it cannot steer.
@@ -257,6 +264,9 @@ enum SteerRefused {
     /// The conversation already has [`MAX_QUEUED`] messages waiting; this one would have been
     /// `len + 1`.
     Full(usize),
+    /// The turn had ended by the time the words reached its channel. Not a refusal the owner can
+    /// act on differently from "it already finished" — the slot is free again.
+    Ended,
 }
 
 /// How a correction was taken.
@@ -584,8 +594,104 @@ impl TurnHub {
             "user",
             &text,
         );
-        queue.push_back(Queued { row, text });
+        queue.push_back(Queued {
+            row,
+            text,
+            conversation_id: conversation,
+        });
         Ok(SteerHand::Queued { position: queue.len(), at: unix_now() })
+    }
+
+    /// Hand one **send** to a turn that is already running — the `POST …/messages` half of the same
+    /// decision [`Self::hand_steer`] makes for the explicit steer route.
+    ///
+    /// A send must never be refused because the bot is busy, so this one accepts every slot: the
+    /// words go into the live session where that driver takes a mid-turn prompt *in the conversation
+    /// the owner typed into*, and onto the queue otherwise. Queueing is allowed even on a slot the
+    /// explicit route calls unsupported (a routine, a compaction, a room turn), because here an app
+    /// **is** watching and will answer the queued message; its row is written in the sender's own
+    /// conversation, so a send during a room turn lands in the bot's chat, not in the room.
+    ///
+    /// The same lock discipline as `hand_steer`: the slot cannot end between the decision and the
+    /// write, so a message is either handed to a live turn or queued behind one — never orphaned.
+    fn hand_send(
+        &self,
+        store: &Store,
+        bot: &str,
+        turn_id: &str,
+        text: String,
+        conversation_id: &str,
+    ) -> Result<SteerHand, SteerRefused> {
+        let mut running = match self.running.lock() {
+            Ok(running) => running,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        let Some(turn) = running.get_mut(bot) else {
+            return Err(SteerRefused::NotRunning);
+        };
+        if turn.turn_id != turn_id {
+            return Err(SteerRefused::WrongTurn(turn.turn_id.clone()));
+        }
+        // Steering into a session that belongs to another conversation (a room turn) would put the
+        // owner's words where their chat cannot read them; such a send queues instead.
+        if turn.steerable && turn.conversation_id == conversation_id {
+            return Ok(SteerHand::Direct(turn.steer.clone()));
+        }
+        let queue = turn
+            .queue
+            .get_or_insert_with(std::collections::VecDeque::new);
+        if queue.len() >= MAX_QUEUED {
+            return Err(SteerRefused::Full(queue.len()));
+        }
+        let row = store.append_harness_message_to(
+            bot,
+            conversation_id,
+            conversation_id,
+            turn_id,
+            "user",
+            &text,
+        );
+        queue.push_back(Queued {
+            row,
+            text,
+            conversation_id: conversation_id.to_string(),
+        });
+        Ok(SteerHand::Queued { position: queue.len(), at: unix_now() })
+    }
+
+    /// Queue one message behind the running turn whose row is **already written** — the bot-to-bot
+    /// shape, where the row is a structured `bot-message` and the prompt the next turn sends is the
+    /// labelled sentence rather than the row's words. No second row is written.
+    fn queue_written(
+        &self,
+        bot: &str,
+        turn_id: &str,
+        prompt: String,
+        conversation_id: &str,
+        row: i64,
+    ) -> Result<usize, SteerRefused> {
+        let mut running = match self.running.lock() {
+            Ok(running) => running,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        let Some(turn) = running.get_mut(bot) else {
+            return Err(SteerRefused::NotRunning);
+        };
+        if turn.turn_id != turn_id {
+            return Err(SteerRefused::WrongTurn(turn.turn_id.clone()));
+        }
+        let queue = turn
+            .queue
+            .get_or_insert_with(std::collections::VecDeque::new);
+        if queue.len() >= MAX_QUEUED {
+            return Err(SteerRefused::Full(queue.len()));
+        }
+        queue.push_back(Queued {
+            row,
+            text: prompt,
+            conversation_id: conversation_id.to_string(),
+        });
+        Ok(queue.len())
     }
 
     /// The turn has ended — answered, failed or been cancelled. Hand the slot back, or hand it on.
@@ -611,12 +717,9 @@ impl TurnHub {
             if turn.turn_id != turn_id {
                 return Settled::Idle;
             }
-            turn.queue
-                .as_mut()
-                .and_then(|queue| queue.pop_front())
-                .map(|queued| (queued, turn.conversation_id.clone()))
+            turn.queue.as_mut().and_then(|queue| queue.pop_front())
         };
-        let Some((next, conversation_id)) = popped else {
+        let Some(next) = popped else {
             running.remove(bot);
             return Settled::Idle;
         };
@@ -634,8 +737,12 @@ impl TurnHub {
         turn.started = unix_now();
         turn.owner = Arc::clone(&owner);
         turn.steer = steer;
-        // `steerable` and `queue` stay as they were: the driver has not changed, so the next message
-        // behind this one queues exactly as this one did.
+        // The next message carries its own conversation: a send that queued during a room turn
+        // belongs to the bot's chat, not to the room's. The slot follows it so a later steer for
+        // this turn is judged against the conversation it actually speaks in.
+        turn.conversation_id = next.conversation_id.clone();
+        // `steerable` stays as it was: the driver has not changed, so the next message behind this
+        // one queues exactly as this one did.
         Settled::Next(QueuedTurn {
             turn_id,
             text: next.text,
@@ -644,7 +751,7 @@ impl TurnHub {
             handle,
             owner,
             steered: Arc::new(tokio::sync::Mutex::new(steered)),
-            conversation_id,
+            conversation_id: next.conversation_id,
         })
     }
 
@@ -1766,7 +1873,7 @@ impl BadExit {
         match code {
             "harness_stalled" => Self::Stall,
             "harness_cancelled" => Self::Cancel,
-            "harness_ceiling" | "harness_timeout" => Self::Timeout,
+            "turn_ceiling" | "harness_timeout" => Self::Timeout,
             _ => Self::Error,
         }
     }
@@ -1880,16 +1987,18 @@ fn harness_session_key(bot: &str) -> String {
 /// `POST /v1/bots/{bot}/messages` — send the bot a user message.
 ///
 /// The body is the shape the apps already send on `prompt.submit`: `{"text": …}`, with an optional
-/// `session_id` the engine path resumes. The answer names what to watch:
-/// `{"bot", "turn_id", "session_id", "status"}` — `status` is `"accepted"` on the harness path
-/// (the events stream carries the rest) and the engine's own `status` when proxied.
+/// `session_id` the engine path resumes. When the bot is idle the answer names what to watch:
+/// `{"bot", "turn_id", "session_id", "status": "accepted"}`. When a turn is already running the
+/// words join it — `202 {"status": "steered" | "queued"}` with the same shape the steer route
+/// answers — so a send is never refused for being busy: the queue's bound is the only refusal, and
+/// it names the position the message would have taken.
 pub async fn post_message(
     State(st): State<Arc<AppState>>,
     axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<SocketAddr>,
     headers: HeaderMap,
     Path(bot): Path<String>,
     body: axum::body::Bytes,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<Value>)> {
     if let Err(fail) = require_loopback_or_device(&st, &peer, &headers) {
         return Err(fail);
     }
@@ -1916,7 +2025,9 @@ pub async fn post_message(
     }
 
     if !binding::has_binding_file(&st.home, &bot) {
-        return engine_path(&st, &bot, &text, value.get("session_id")).await;
+        return engine_path(&st, &bot, &text, value.get("session_id"))
+            .await
+            .map(|answer| (StatusCode::OK, answer));
     }
 
     // The driver decides whether a correction can reach this turn, and the conversation the turn
@@ -1937,40 +2048,175 @@ pub async fn post_message(
     let conversation = st.store.conversation_ensure(&bot);
 
     let turn_id = format!("turn-{}", crate::auth::random_token(12));
-    // `queueable`: this is the owner's own send, so a mid-turn message can wait behind it.
-    let Some(claimed) = hub().claim(&bot, &turn_id, steerable, true, &conversation.id) else {
-        return Err(refused(
-            StatusCode::CONFLICT,
-            "turn_running",
-            format!("{bot} is already answering a turn — wait for it, or cancel it"),
+    // A send into a running turn is not a failure — it is a message for the turn already answering.
+    // The loop covers only the race between reading the slot and handing the words over: the slot
+    // either still holds the turn that was read, or has ended (and can be claimed), or holds a turn
+    // that started in between (whose id the next pass reads).
+    for _ in 0..4 {
+        if let Some((running, _, _)) = hub().running_turn(&bot) {
+            let hand = hub().hand_send(&st.store, &bot, &running, text.clone(), &conversation.id);
+            match take_mid_turn(&bot, &running, &text, hand).await? {
+                MidTurn::Answered(mut answer) => {
+                    answer["session_id"] = json!(conversation.id.clone());
+                    return Ok((StatusCode::ACCEPTED, Json(answer)));
+                }
+                MidTurn::Retry(_) => continue,
+            }
+        }
+        // `queueable`: this is the owner's own send, so a mid-turn message can wait behind it.
+        let Some(claimed) = hub().claim(&bot, &turn_id, steerable, true, &conversation.id) else {
+            continue;
+        };
+        attach_owner_stream(&claimed.owner, &bot);
+
+        tokio::spawn(drive_turn(
+            Arc::clone(&st),
+            TurnInput {
+                bot: bot.clone(),
+                turn_id: turn_id.clone(),
+                text: text.clone(),
+                cancel: claimed.cancel,
+                handle: claimed.handle,
+                owner: claimed.owner,
+                headless: false,
+                steered: claimed.steered,
+                conversation_id: conversation.id.clone(),
+                user_row: None,
+            },
         ));
-    };
-    attach_owner_stream(&claimed.owner, &bot);
 
-    tokio::spawn(drive_turn(
-        Arc::clone(&st),
-        TurnInput {
-            bot: bot.clone(),
-            turn_id: turn_id.clone(),
-            text,
-            cancel: claimed.cancel,
-            handle: claimed.handle,
-            owner: claimed.owner,
-            headless: false,
-            steered: claimed.steered,
-            conversation_id: conversation.id.clone(),
-            user_row: None,
-        },
-    ));
+        return Ok((
+            StatusCode::OK,
+            Json(json!({
+                "bot": bot,
+                "turn_id": turn_id,
+                "session_id": conversation.id,
+                "status": "accepted",
+                "steerable": steerable,
+                "events": format!("/v1/bots/{bot}/events"),
+            })),
+        ));
+    }
+    Err(refused(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "turn_churn",
+        format!("{bot}'s turn slot changed hands faster than the message could be handed over — send it again"),
+    ))
+}
 
-    Ok(Json(json!({
-        "bot": bot,
-        "turn_id": turn_id,
-        "session_id": conversation.id,
-        "status": "accepted",
-        "steerable": steerable,
-        "events": format!("/v1/bots/{bot}/events"),
-    })))
+/// What a bot-to-bot message did on the target's harness.
+pub(crate) struct Forwarded {
+    /// The answer, when this call waited for it and the turn produced one.
+    pub reply: Option<String>,
+}
+
+/// Run one turn for a message another bot sent (`POST /v1/bots/{profile}/message`).
+///
+/// The difference from [`post_message`] is the transcript: the receiver's row is **already written**
+/// by the caller as a structured `bot-message`, so `user_row` tells the turn not to write a second
+/// one, and `prompt` is the labelled sentence the agent reads rather than the row's bare words. A
+/// target that is answering queues the same row behind its turn; nothing is refused and nothing is
+/// duplicated.
+///
+/// `wait` bounds only this caller's wait for an answer. A turn still running at the bound has the
+/// message delivered and its row in place — the caller reports "sent, no answer yet", exactly the
+/// queued semantics of the engine path, and the turn finishes the transcript when it ends.
+pub(crate) async fn forward_bot_message(
+    st: &Arc<AppState>,
+    bot: &str,
+    prompt: &str,
+    conversation_id: &str,
+    user_row: Option<i64>,
+    wait: std::time::Duration,
+) -> Result<Forwarded, (StatusCode, Json<Value>)> {
+    let bound = binding::load(&st.home, bot)
+        .map_err(|e| refused(StatusCode::SERVICE_UNAVAILABLE, e.code, e.message))?;
+    for _ in 0..3 {
+        if let Some((running, _, _)) = hub().running_turn(bot) {
+            let queue_full = |n: usize| {
+                refused(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "queue_full",
+                    format!(
+                        "{bot} already has {n} messages waiting behind the turn it is answering, \
+                         which is the limit of {MAX_QUEUED}"
+                    ),
+                )
+            };
+            let Some(row) = user_row else {
+                // No structured row to carry (a cron delivery, the pet): the message becomes an
+                // ordinary mid-turn send, exactly as it would on `POST …/messages`.
+                match hub().hand_send(&st.store, bot, &running, prompt.to_string(), conversation_id) {
+                    Ok(hand) => match take_mid_turn(bot, &running, prompt, Ok(hand)).await? {
+                        MidTurn::Answered(_) => return Ok(Forwarded { reply: None }),
+                        MidTurn::Retry(_) => continue,
+                    },
+                    Err(SteerRefused::Full(n)) => return Err(queue_full(n)),
+                    Err(_) => continue,
+                }
+            };
+            match hub().queue_written(bot, &running, prompt.to_string(), conversation_id, row) {
+                Ok(_) => return Ok(Forwarded { reply: None }),
+                Err(SteerRefused::Full(n)) => return Err(queue_full(n)),
+                Err(_) => continue,
+            }
+        }
+        let turn_id = format!("turn-{}", crate::auth::random_token(12));
+        let steerable = bound.driver.capabilities.session_steer;
+        let Some(claimed) = hub().claim(bot, &turn_id, steerable, true, conversation_id) else {
+            continue;
+        };
+        // Subscribe before the spawn. A frame published before this line is a frame this caller
+        // can never see, which would turn a fast answer into a 150-second wait.
+        let mut events = hub().channel(bot).subscribe();
+        tokio::spawn(drive_turn(
+            Arc::clone(st),
+            TurnInput {
+                bot: bot.to_string(),
+                turn_id: turn_id.clone(),
+                text: prompt.to_string(),
+                cancel: claimed.cancel,
+                handle: claimed.handle,
+                owner: claimed.owner,
+                // A bot is not the owner: an approval request is answered by the host's policy,
+                // exactly as a routine's turn answers it.
+                headless: true,
+                steered: claimed.steered,
+                conversation_id: conversation_id.to_string(),
+                user_row,
+            },
+        ));
+        let deadline = tokio::time::Instant::now() + wait;
+        loop {
+            match tokio::time::timeout_at(deadline, events.recv()).await {
+                Ok(Ok(frame)) if frame.name == "message.done" || frame.name == "error" => {
+                    let payload: Value =
+                        serde_json::from_str(&frame.payload).unwrap_or(Value::Null);
+                    if payload.get("turn_id").and_then(Value::as_str) == Some(turn_id.as_str()) {
+                        let reply = (frame.name == "message.done")
+                            .then(|| {
+                                payload
+                                    .get("text")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("")
+                                    .to_string()
+                            })
+                            .filter(|text| !text.trim().is_empty());
+                        return Ok(Forwarded { reply });
+                    }
+                }
+                Ok(Ok(_)) => continue,
+                // A closed or lagged subscription is not a lost message: the row is written and
+                // the turn keeps running. Report delivery without an answer.
+                Ok(Err(_)) | Err(_) => return Ok(Forwarded { reply: None }),
+            }
+        }
+    }
+    Err(refused(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "turn_churn",
+        format!("{bot}'s turn slot changed hands faster than the message could be handed over"),
+    ))
 }
 
 /// The unchanged engine path: `prompt.submit` proxied to the engine, the reply returned as-is with
@@ -2356,34 +2602,62 @@ pub async fn steer_turn(
 
     // One decision, taken under the slot's own lock: into the live turn, or onto the host's queue —
     // or refused, with the reason the HTTP answer names.
-    let steer = match hub().hand_steer(&st.store, &bot, &turn_id, text.clone()) {
+    let hand = hub().hand_steer(&st.store, &bot, &turn_id, text.clone());
+    match take_mid_turn(&bot, &turn_id, &text, hand).await? {
+        MidTurn::Answered(answer) => Ok((StatusCode::ACCEPTED, Json(answer))),
+        MidTurn::Retry(SteerRefused::NotRunning) => Err(refused(
+            StatusCode::NOT_FOUND,
+            "no_running_turn",
+            format!("{bot} is not answering a turn — there is nothing to steer"),
+        )),
+        MidTurn::Retry(SteerRefused::WrongTurn(running)) => Err(refused(
+            StatusCode::CONFLICT,
+            "turn_mismatch",
+            format!("{bot} is answering turn {running}, not {turn_id}"),
+        )),
+        MidTurn::Retry(_) => Err(refused(
+            StatusCode::CONFLICT,
+            "turn_ended",
+            format!("{bot} stopped answering before the correction reached the session"),
+        )),
+    }
+}
+
+/// How a mid-turn message was taken, and what the route should answer.
+enum MidTurn {
+    Answered(Value),
+    /// The turn ended between the slot read and the hand-over, and the refusal says how. The
+    /// caller may claim the slot and start a fresh turn; the words were not written anywhere.
+    Retry(SteerRefused),
+}
+
+/// Take one mid-turn message from the hub's decision to the HTTP answer. Shared by the explicit
+/// steer route and by `POST …/messages` (a send during a turn), so the two cannot answer
+/// differently about the same act. Refusals that mean "the slot moved" come back as
+/// [`MidTurn::Retry`] rather than an error: the caller knows whether it can start a turn instead.
+async fn take_mid_turn(
+    bot: &str,
+    turn_id: &str,
+    text: &str,
+    hand: Result<SteerHand, SteerRefused>,
+) -> Result<MidTurn, (StatusCode, Json<Value>)> {
+    let steer = match hand {
         Ok(SteerHand::Direct(steer)) => steer,
         Ok(SteerHand::Queued { position, at }) => {
-            return Ok((
-                StatusCode::ACCEPTED,
-                Json(json!({
-                    "bot": bot, "turn_id": turn_id,
-                    // Additive, and deliberately so: `steered` keeps its old meaning, and a client
-                    // that has never heard of `queued` still gets a 202 it can show.
-                    "steered": false, "queued": true, "position": position,
-                    "text": text, "at": at,
-                })),
-            ))
+            return Ok(MidTurn::Answered(json!({
+                "bot": bot, "turn_id": turn_id,
+                "status": "queued",
+                // Additive, and deliberately so: `steered` keeps its old meaning, and a client that
+                // has never heard of `queued` still gets a 202 it can show.
+                "steered": false, "queued": true, "position": position,
+                "text": text, "at": at,
+            })))
         }
-        Err(SteerRefused::NotRunning) => {
-            return Err(refused(
-                StatusCode::NOT_FOUND,
-                "no_running_turn",
-                format!("{bot} is not answering a turn — there is nothing to steer"),
-            ))
-        }
-        Err(SteerRefused::WrongTurn(running)) => {
-            return Err(refused(
-                StatusCode::CONFLICT,
-                "turn_mismatch",
-                format!("{bot} is answering turn {running}, not {turn_id}"),
-            ))
-        }
+        Err(
+            refused @ (SteerRefused::NotRunning
+            | SteerRefused::WrongTurn(_)
+            | SteerRefused::Ended),
+        ) => return Ok(MidTurn::Retry(refused)),
         Err(SteerRefused::Full(queued)) => {
             return Err(refused(
                 StatusCode::TOO_MANY_REQUESTS,
@@ -2411,32 +2685,22 @@ pub async fn steer_turn(
     };
 
     let (ack, wait) = tokio::sync::oneshot::channel();
-    if steer.send(harness::Steer { text: text.clone(), ack }).is_err() {
-        return Err(refused(
-            StatusCode::CONFLICT,
-            "turn_ended",
-            format!("{bot} stopped answering before the correction could be delivered"),
-        ));
+    if steer.send(harness::Steer { text: text.to_string(), ack }).is_err() {
+        return Ok(MidTurn::Retry(SteerRefused::Ended));
     }
     // The turn polls its channel every `harness::CANCEL_POLL`; this waits a little longer than one
     // poll plus a write, and never blocks the request on the model's own answer.
     match tokio::time::timeout(std::time::Duration::from_secs(5), wait).await {
-        Ok(Ok(harness::SteerAck::Recorded { at })) => Ok((
-            StatusCode::ACCEPTED,
-            Json(json!({
-                "bot": bot, "turn_id": turn_id, "steered": true, "text": text, "at": at,
-            })),
-        )),
+        Ok(Ok(harness::SteerAck::Recorded { at })) => Ok(MidTurn::Answered(json!({
+            "bot": bot, "turn_id": turn_id,
+            "status": "steered", "steered": true, "text": text, "at": at,
+        }))),
         Ok(Ok(harness::SteerAck::Failed(why))) => Err(refused(
             StatusCode::BAD_GATEWAY,
             "steer_failed",
             format!("the harness refused the correction: {why}"),
         )),
-        Ok(Err(_)) => Err(refused(
-            StatusCode::CONFLICT,
-            "turn_ended",
-            format!("{bot} stopped answering before the correction reached the session"),
-        )),
+        Ok(Err(_)) => Ok(MidTurn::Retry(SteerRefused::Ended)),
         Err(_) => Err(refused(
             StatusCode::GATEWAY_TIMEOUT,
             "steer_timeout",
@@ -4454,7 +4718,7 @@ mod tests {
     fn the_four_bad_endings_map_to_their_own_reason_words() {
         assert_eq!(BadExit::from_code("harness_stalled"), BadExit::Stall);
         assert_eq!(BadExit::from_code("harness_cancelled"), BadExit::Cancel);
-        assert_eq!(BadExit::from_code("harness_ceiling"), BadExit::Timeout);
+        assert_eq!(BadExit::from_code("turn_ceiling"), BadExit::Timeout);
         assert_eq!(BadExit::from_code("harness_timeout"), BadExit::Timeout);
         assert_eq!(BadExit::from_code("harness_closed"), BadExit::Error);
         assert_eq!(BadExit::from_code("harness_no_reply"), BadExit::Error);
@@ -4477,8 +4741,8 @@ mod tests {
             (BadExit::Cancel, "harness_cancelled", "", "Cancelled"),
             (
                 BadExit::Timeout,
-                "harness_ceiling",
-                "the turn passed the 7200-second whole-turn ceiling",
+                "turn_ceiling",
+                "the turn reached its 3600-second whole-turn ceiling",
                 "Timed out",
             ),
             (

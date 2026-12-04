@@ -67,9 +67,11 @@ use std::time::{Duration, Instant};
 /// that is what this cancels. `DUNE_HARNESS_TURN_TIMEOUT` (seconds) overrides it.
 pub const DEFAULT_TURN_TIMEOUT: Duration = Duration::from_secs(600);
 /// The backstop over a whole turn, however busy it is: a turn that never stops talking must still
-/// end, or one bot holds its slot forever. Two hours is past any real build or research pass, so a
-/// turn reaching it is a runaway rather than work. `DUNE_TURN_CEILING_SECS` (seconds) overrides it.
-pub const DEFAULT_TURN_CEILING: Duration = Duration::from_secs(2 * 60 * 60);
+/// end, or one bot holds its slot forever. An hour is past any real build or research pass, so a
+/// turn reaching it is a runaway rather than work. `DUNE_HARNESS_TURN_CEILING` (seconds) overrides
+/// it. This clock measures wall time from the turn's start and is never restarted by activity, so
+/// `wait`/job-widget traffic cannot keep a turn alive past it the way it restarts the silence window.
+pub const DEFAULT_TURN_CEILING: Duration = Duration::from_secs(60 * 60);
 pub const INIT_TIMEOUT: Duration = Duration::from_secs(30);
 pub const SESSION_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long `probe` waits for `initialize` before calling the harness broken.
@@ -195,10 +197,13 @@ impl TurnHandle {
 /// One correction the owner sends while a turn is running: `POST …/messages/{turn_id}/steer`.
 ///
 /// ACP has no steering primitive — `session/prompt` is one request and its reply marks the end of the
-/// turn — so a correction can only be delivered as a *second* `session/prompt` on the same session,
-/// which a driver may queue. That is why this is offered only to a driver whose table entry claims
-/// `session_steer`; for everyone else the route answers 501 rather than pretending. The `ack` is how
-/// the route learns what happened: the turn writes the row first, then answers.
+/// turn — so a correction can only be delivered as a *second* `session/prompt` on the same session.
+/// A driver may queue that second prompt behind the first (`opencode`'s model) or, as `omp` does,
+/// end the in-flight prompt with `cancelled` and answer the correction as the real continuation;
+/// either way its reply is the rest of the turn, not a frame to drop. That is why this is offered only
+/// to a driver whose table entry claims `session_steer`; for everyone else the route answers 501
+/// rather than pretending. The `ack` is how the route learns what happened: the turn writes the row
+/// first, then answers.
 pub struct Steer {
     pub text: String,
     pub ack: tokio::sync::oneshot::Sender<SteerAck>,
@@ -426,10 +431,10 @@ pub fn turn_timeout() -> Duration {
         .unwrap_or(DEFAULT_TURN_TIMEOUT)
 }
 
-/// The whole-turn backstop, from `DUNE_TURN_CEILING_SECS`. Read through one function so the turn loop
-/// and the callers that pass a `hard_deadline` cannot disagree about the number.
+/// The whole-turn backstop, from `DUNE_HARNESS_TURN_CEILING`. Read through one function so the turn
+/// loop and the callers that pass a `hard_deadline` cannot disagree about the number.
 pub fn turn_ceiling() -> Duration {
-    std::env::var("DUNE_TURN_CEILING_SECS")
+    std::env::var("DUNE_HARNESS_TURN_CEILING")
         .ok()
         .and_then(|v| v.trim().parse::<u64>().ok())
         .filter(|s| *s > 0)
@@ -1516,7 +1521,22 @@ async fn drive(
     // timeout buried in the request cannot tell a build that is working from a child that is wedged,
     // and it threw away real work at ten minutes.
     let prompt_session = session_id.clone();
-    let mut prompt_future = Box::pin(client.session_prompt_with_usage(&prompt_session, &blocks, None));
+    // The prompt in flight. It is started (not merely constructed) so a correction written from the
+    // control arm below reaches the agent while this one is still there to interrupt.
+    type PromptFuture = std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<acp::PromptReply, acp::AcpError>> + Send>,
+    >;
+    let mut prompt_future: PromptFuture =
+        Box::pin(client.session_prompt_start(&prompt_session, &blocks)?);
+    // Corrections already written, whose own replies continue this turn. A driver that replaces the
+    // in-flight prompt (omp answers it `cancelled`) has already put the correction's words on the
+    // stream; ending the turn on that cancellation would lose the rest of the work and show the owner
+    // a "Cancelled" they never asked for. More than one can be in flight when steers arrive faster
+    // than the agent answers them, so they are a queue, not a slot.
+    let mut pending_steers: std::collections::VecDeque<PromptFuture> =
+        std::collections::VecDeque::new();
+    // The usage of each prompt this turn replaced; merged with the final reply below.
+    let mut steered_usage: Option<TurnUsage> = None;
     // Cancel handling, one flag and two stages: the first tick the caller's switch is seen fires
     // `session/cancel` (the ACP way, a notification — the agent answers the in-flight prompt with
     // `stopReason: "cancelled"`), and the deadline is the arm that ends the wait without the agent's
@@ -1548,7 +1568,25 @@ async fn drive(
     let stopped: Result<acp::PromptReply, HarnessError> = loop {
         tokio::select! {
             reply = &mut prompt_future => match reply {
-                Ok(reply) => break Ok(reply),
+                Ok(reply) => {
+                    // A correction is outstanding: the prompt that just ended was the one it
+                    // interrupted (omp answers that `cancelled`) or completed just before the
+                    // correction was taken. Either way the correction's own reply is the next leg of
+                    // this turn, and its words are already streaming. A Stop is different: the owner
+                    // asked for the turn to end, so it ends even with a correction queued.
+                    if !cancelled && !ctx.cancel.cancelled() && !pending_steers.is_empty() {
+                        steered_usage = crate::auto_continue::merge_usage(
+                            steered_usage,
+                            reply.usage.as_ref().and_then(usage_from_reply),
+                        );
+                        // The new leg's own silence starts now; the interrupted prompt's wait does
+                        // not count against it.
+                        last_output = tokio::time::Instant::now();
+                        prompt_future = pending_steers.pop_front().expect("checked not empty");
+                        continue;
+                    }
+                    break Ok(reply);
+                }
                 Err(other) => break Err(other.into()),
             },
             _ = poll_tick.tick() => {
@@ -1601,8 +1639,11 @@ async fn drive(
                                 continue;
                             }
                             let blocks = [json!({"type": "text", "text": text})];
-                            match client.session_prompt_queued(&session_id, &blocks) {
-                                Ok(()) => {
+                            match client.session_prompt_start(&session_id, &blocks) {
+                                Ok(wait) => {
+                                    // Written now, awaited after the interrupted prompt answers;
+                                    // the words are on the stream either way, so the ack is honest.
+                                    pending_steers.push_back(Box::pin(wait));
                                     emit(json!({"type": "steer", "text": text, "sessionId": session_id}));
                                     let _ = ack.send(SteerAck::Recorded { at: unix_now() });
                                 }
@@ -1615,12 +1656,18 @@ async fn drive(
                 }
             },
             _ = tokio::time::sleep_until(ceiling_at) => {
+                // The existing cancel ladder, not a message-only cancel: `session/cancel`, SIGTERM
+                // to the whole process group, `CANCEL_GRACE`, SIGKILL. Everything the turn started
+                // (a build, a CI watch, a background job) is inside that group, so the ceiling ends
+                // the work itself and not just the wait for it.
                 let _ = client.session_cancel(&session_id);
+                let _ = ctx.handle.stop(CANCEL_GRACE).await;
                 break Err(HarnessError::new(
-                    "harness_ceiling",
+                    "turn_ceiling",
                     format!(
-                        "the turn passed the {}-second whole-turn ceiling (`DUNE_TURN_CEILING_SECS`); \
-                         sent `session/cancel`",
+                        "the turn reached its {}-second whole-turn ceiling \
+                         (`DUNE_HARNESS_TURN_CEILING`) and was stopped: its background work was \
+                         killed and the bot is idle",
                         ceiling.as_secs()
                     ),
                 ));
@@ -1782,8 +1829,12 @@ async fn drive(
     let reply = stopped?;
     let stop_reason = reply.stop_reason;
     // The driver's own numbers, when it sent any. Emitted with `turn_done` so `duned harness run`
-    // shows them too, and returned in the outcome so both turn pipelines can record them.
-    let usage = reply.usage.as_ref().and_then(usage_from_reply);
+    // shows them too, and returned in the outcome so both turn pipelines can record them. A turn that
+    // replaced its prompt with corrections pays for every leg, so those totals are folded in.
+    let usage = crate::auto_continue::merge_usage(
+        steered_usage,
+        reply.usage.as_ref().and_then(usage_from_reply),
+    );
     let mut done = json!({
         "type": "turn_done",
         "sessionId": session_id,

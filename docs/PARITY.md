@@ -28,16 +28,16 @@ Where the owner is `engine`, the **Seam** column names the JSON-RPC method or ro
 
 ## Totals
 
-**104 features.** `WORKS_AS_IS` 57 · `NEEDS_APP_WORK` 12 · `NEEDS_DAEMON_WORK` 19 · `NEEDS_HARNESS_ADAPTER` 3 · `NEEDS_HOST_CAPABILITY` 5 · `AT_RISK` 6 · `DROP` 2
+**104 features.** `WORKS_AS_IS` 59 · `NEEDS_APP_WORK` 12 · `NEEDS_DAEMON_WORK` 18 · `NEEDS_HARNESS_ADAPTER` 3 · `NEEDS_HOST_CAPABILITY` 5 · `AT_RISK` 5 · `DROP` 2
 
 | Status | Count |
 |---|---|
-| `WORKS_AS_IS` | 57 |
+| `WORKS_AS_IS` | 59 |
 | `NEEDS_APP_WORK` | 12 |
-| `NEEDS_DAEMON_WORK` | 19 |
+| `NEEDS_DAEMON_WORK` | 18 |
 | `NEEDS_HARNESS_ADAPTER` | 3 |
 | `NEEDS_HOST_CAPABILITY` | 5 |
-| `AT_RISK` | 6 |
+| `AT_RISK` | 5 |
 | `DROP` | 2 |
 
 ## Onboarding & pairing
@@ -85,7 +85,7 @@ One conversation: how a turn arrives, how it is drawn, and how it is kept.
 | `chat-render` | Markdown, tables, code with syntax colour, diffs, very long messages | `app` | `WORKS_AS_IS` | none | Sources/DuneRender/*.swift; Sources/DuneUI/LongMessageBody.swift; Apps/DuneMac/Conversation/MacBlockView.swift; Apps/DuneMac/Conversation/MacCodePalette.swift |
 | `chat-search` | Search across every bot's messages | `daemon` | `NEEDS_DAEMON_WORK` | query duned's own store; search.rs today opens each profile's engine state.db read-only | duned/src/search.rs; Sources/DuneKit/ConversationSearch.swift; Sources/DuneKit/TranscriptSearchState.swift |
 | `chat-session-verbs` | /compress, /branch, /undo, /context as composer commands | `engine` | `AT_RISK` | these are engine session surgery; ACP exposes no compress, branch, undo or usage call, and a harness turn is one child per prompt **Mitigation:** drop from the catalogue or forward as text for a harness that honours it; compaction becomes the harness's own policy, so /compress at best reports what it did | Sources/DuneUI/DuneCommandCatalogue.swift; Sources/DuneAppKit/AppModel.swift; duned/src/relay.rs CLIENT_METHODS; duned/src/harness/mod.rs |
-| `chat-steer` | Send while the bot is busy — steer, queue or redirect the running turn | `engine` | `AT_RISK` | ACP v1 has no mid-turn injection: a prompt is one frame and the turn ends on its own, and the harness turn route refuses a second send with 409 turn_running rather than queueing it **Mitigation:** queue in duned and submit as the next prompt — that loses steer and redirect, and today nothing is even queued (the second send is refused); steer proper needs a harness that accepts input mid-turn | Sources/DuneUI/Composer.swift; Sources/DuneAppKit/AppModel.swift (steer, submitTurn → .unknown); duned/src/harness_turn.rs (claim, turn_running); duned/src/harness/mod.rs |
+| `chat-steer` | Send while the bot is busy — steer, queue or redirect the running turn | `daemon` | `WORKS_AS_IS` | none | duned/src/harness_turn.rs (hand_send, take_mid_turn: a send joins the running turn); duned/src/harness/mod.rs (a correction's own reply continues the turn, omp included); duned/src/harness/acp.rs (PromptWait); Sources/DuneAppKit/AppModel.swift (submitTurn, steer) |
 | `chat-streaming` | A reply that streams in as it is written | `daemon` | `WORKS_AS_IS` | none | duned/src/harness_turn.rs (post_message, events — one turn per bot, message.delta); duned/src/harness/mod.rs (run_turn_with); Sources/DuneKit/BotEventsClient.swift; Sources/DuneAppKit/AppModel.swift (submitTurn, observeHarnessEvents) |
 | `chat-thinking` | Thinking / reasoning deltas, folded under the reply | `daemon` | `WORKS_AS_IS` | none | duned/src/harness/acp.rs (SessionUpdate::class — agent_thought_chunk vs agent_message_chunk, by discriminator); duned/src/harness/mod.rs (update_event: thought text on `thought`, never `text`); duned/src/harness_turn.rs (message.thought, never accumulated); Sources/DuneKit/BotEventsClient.swift (message.thought → .thinkingDelta); Sources/DuneAppKit/AppModel.swift (thinkingDelta → reasoningText, a reasoning row beside the answer); duned/tests/harness_turn.rs (reasoning_streams_beside_the_answer_and_never_into_it); docs/HARNESS.md (Where each session/update goes) |
 | `chat-todo-strip` | The agent's task checklist, pinned above the composer | `engine` | `NEEDS_HARNESS_ADAPTER` | TodoBoard parses a {todos:[…]} tool payload; opencode's todo tool must be mapped to that exact shape | Sources/DuneUI/TaskChecklistView.swift; Sources/DuneKit/TodoBoard.swift; duned/src/harness/mcp_host.rs (tool list) |
@@ -180,7 +180,7 @@ Rooms, and one bot talking to another.
 
 | ID | Feature | Owner today | Status | Work required | File evidence |
 |---|---|---|---|---|---|
-| `multi-bot-to-bot` | One bot messages another, in the conversation the owner sees | `daemon` | `NEEDS_DAEMON_WORK` | delivery opens the engine socket, resumes the pointer and submits a prompt; it must run a harness turn instead | duned/src/bot_message.rs; duned/src/transfers.rs; Sources/DuneKit/BotAsk.swift |
+| `multi-bot-to-bot` | One bot messages another, in the conversation the owner sees | `daemon` | `WORKS_AS_IS` | none | duned/src/bot_message.rs; duned/src/harness_turn.rs; duned/src/transfers.rs; Sources/DuneUI/BotMessageRow.swift |
 | `multi-pet-ask` | The desktop pet's fast ask, in its own bounded session | `daemon` | `NEEDS_DAEMON_WORK` | the route works but answers by submitting an engine prompt; it needs a short-lived harness session per ask | duned/src/bot_message.rs (post_ask, pet session rotation); Sources/DuneKit/PetChat.swift; Apps/DuneMac/Pets/PetBalloonView.swift |
 | `multi-rooms` | Group rooms: roster, log, send, rename, disband | `daemon` | `WORKS_AS_IS` | none | duned/src/rooms_host.rs; duned/src/store.rs; Sources/DuneUI/GroupChatViews.swift; Sources/DuneKit/Rooms.swift |
 | `multi-transfers` | The bot-to-bot transfer log | `daemon` | `WORKS_AS_IS` | none | duned/src/transfers.rs; Sources/DuneKit/BotActivityTracker.swift |
@@ -237,14 +237,13 @@ The browser client duned serves at `/app`: the surfaces it has, and the ones it 
 
 ## Appendix: the engine seam, in one list
 
-16 features are engine-owned today. Each rides a JSON-RPC method (or an engine→app server request) that must be re-implemented in duned, mapped onto ACP, or retired — this is the worklist a harness adapter is measured against.
+15 features are engine-owned today. Each rides a JSON-RPC method (or an engine→app server request) that must be re-implemented in duned, mapped onto ACP, or retired — this is the worklist a harness adapter is measured against.
 
 | Feature | Status | Seam |
 |---|---|---|
 | `bot-create` | `NEEDS_DAEMON_WORK` | profiles.create, profiles.list, profiles.describe |
 | `bot-sessions-sheet` | `NEEDS_DAEMON_WORK` | session.list, session.active_list, session.archive, session.close, session.title |
 | `chat-session-verbs` | `AT_RISK` | session.compress, session.branch, session.undo, session.usage |
-| `chat-steer` | `AT_RISK` | prompt.submit busy policy, session.steer |
 | `chat-todo-strip` | `NEEDS_HARNESS_ADAPTER` | the engine's todo_list tool, read back out of the transcript |
 | `comp-model-pill` | `NEEDS_DAEMON_WORK` | model.options, profiles.configure (model pin) |
 | `comp-slash` | `NEEDS_DAEMON_WORK` | commands.catalog, complete.slash, complete.path |
@@ -260,7 +259,7 @@ The browser client duned serves at `/app`: the surfaces it has, and the ones it 
 
 ## Appendix: everything at risk, with the only way it survives
 
-6 features cannot be provided by ACP v1 as it stands. Each names the mitigation that would keep it — or the sentence to tell the owner if it goes.
+5 features cannot be provided by ACP v1 as it stands. Each names the mitigation that would keep it — or the sentence to tell the owner if it goes.
 
 ### `chat-session-verbs` — /compress, /branch, /undo, /context as composer commands
 
@@ -268,13 +267,6 @@ The browser client duned serves at `/app`: the surfaces it has, and the ones it 
 - **Seam:** session.compress, session.branch, session.undo, session.usage
 - **Mitigation:** drop from the catalogue or forward as text for a harness that honours it; compaction becomes the harness's own policy, so /compress at best reports what it did
 - **Evidence:** Sources/DuneUI/DuneCommandCatalogue.swift; Sources/DuneAppKit/AppModel.swift; duned/src/relay.rs CLIENT_METHODS; duned/src/harness/mod.rs
-
-### `chat-steer` — Send while the bot is busy — steer, queue or redirect the running turn
-
-- **Why:** ACP v1 has no mid-turn injection: a prompt is one frame and the turn ends on its own, and the harness turn route refuses a second send with 409 turn_running rather than queueing it
-- **Seam:** prompt.submit busy policy, session.steer
-- **Mitigation:** queue in duned and submit as the next prompt — that loses steer and redirect, and today nothing is even queued (the second send is refused); steer proper needs a harness that accepts input mid-turn
-- **Evidence:** Sources/DuneUI/Composer.swift; Sources/DuneAppKit/AppModel.swift (steer, submitTurn → .unknown); duned/src/harness_turn.rs (claim, turn_running); duned/src/harness/mod.rs
 
 ### `card-theme` — A theme card the agent can push at the app (theme.pick)
 

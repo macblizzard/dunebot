@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -32,6 +33,23 @@ INSTALL = INSTALLER.read_text(encoding="utf-8")
 WORKFLOW = (ROOT / ".github" / "workflows" / "duned-release.yml").read_text(encoding="utf-8")
 
 ASSETS = ["linux-x86_64", "linux-aarch64", "darwin-arm64", "darwin-x86_64"]
+
+
+def host_asset() -> str:
+    """The asset the installer resolves on this machine.
+
+    The guard suite runs on x86_64 and on the arm64 CI runner. Laying out only `linux-x86_64`
+    makes the installer ask for a file nobody wrote, which reads as "could not download" — thirteen
+    tests failed that way before any of them reached what they prove.
+    """
+    machine = platform.machine().lower()
+    arm = machine in ("arm64", "aarch64")
+    if sys.platform == "darwin":
+        return "darwin-arm64" if arm else "darwin-x86_64"
+    return "linux-aarch64" if arm else "linux-x86_64"
+
+
+HOST = host_asset()
 
 
 def sha256(path: Path) -> str:
@@ -169,7 +187,7 @@ class InstallerCase(unittest.TestCase):
         """A local release directory shaped exactly like the published one."""
         release = self.root / "release"
         release.mkdir()
-        binary = release / "duned-linux-x86_64"
+        binary = release / f"duned-{HOST}"
         binary.write_text(fake_binary(), encoding="utf-8")
         binary.chmod(0o755)
 
@@ -181,7 +199,7 @@ class InstallerCase(unittest.TestCase):
             archive.add(self.root / "pkg" / "dune-genui", arcname="dune-genui")
 
         (release / "SHA256SUMS").write_text(
-            f"{sha256(binary)}  duned-linux-x86_64\n"
+            f"{sha256(binary)}  duned-{HOST}\n"
             f"{sha256(tarball)}  dune-genui-plugin.tar.gz\n",
             encoding="utf-8",
         )
@@ -258,7 +276,7 @@ class ItVerifiesWhatItDownloads(InstallerCase):
             *self.install_args(), DUNE_BASE_URL=f"file://{self.release}"
         )
         self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
-        self.assertIn("checksum ok: duned-linux-x86_64", done.stdout)
+        self.assertIn(f"checksum ok: duned-{HOST}", done.stdout)
         self.assertIn("checksum ok: dune-genui-plugin.tar.gz", done.stdout)
 
         binary = self.root / "run" / "opt" / "bin" / "duned"
@@ -279,7 +297,7 @@ class ItVerifiesWhatItDownloads(InstallerCase):
     def test_a_tampered_asset_is_not_installed(self) -> None:
         sums = self.release / "SHA256SUMS"
         sums.write_text(
-            "0" * 64 + "  duned-linux-x86_64\n"
+            "0" * 64 + f"  duned-{HOST}\n"
             + [line for line in sums.read_text().splitlines() if "plugin" in line][0] + "\n",
             encoding="utf-8",
         )
@@ -299,7 +317,7 @@ class ItVerifiesWhatItDownloads(InstallerCase):
         with tarfile.open(tarball, "w:gz") as archive:
             archive.add(evil / "payload", arcname="../dune-genui/payload")
         (self.release / "SHA256SUMS").write_text(
-            f"{sha256(self.release / 'duned-linux-x86_64')}  duned-linux-x86_64\n"
+            f"{sha256(self.release / f'duned-{HOST}')}  duned-{HOST}\n"
             f"{sha256(tarball)}  dune-genui-plugin.tar.gz\n",
             encoding="utf-8",
         )

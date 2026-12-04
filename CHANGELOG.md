@@ -8,6 +8,36 @@
   was empty and the composer still showed *the bot is already answering a turn*. It now asks
   `GET /v1/bots/{bot}/turn` for the turn the host is answering and steers into that.
 
+## Unreleased
+
+- **A send while a turn is running is not refused for being busy.** `POST /v1/bots/{bot}/messages`
+  now joins the live turn instead of answering `409 turn_running`: into the session where the driver
+  steers, or onto the host's queue (`202 {queued, position}`) where it does not, with the owner's row
+  written at once and fired as the next turn when this one ends. The explicit steer route is the same
+  hand-off, so a send and a correction cannot disagree. The one refusal left is the queue's own
+  bound: past `MAX_QUEUED` waiting messages a send answers `429 queue_full` with the position it
+  would have taken.
+- **A turn has a wall-clock ceiling that activity cannot postpone.** `DUNE_HARNESS_TURN_CEILING`
+  (default 3600 s) ends a turn that has run that long, however chatty it is — `wait`/job-widget
+  traffic restarts the silence window and can no longer keep a turn alive forever. Expiry runs the
+  ordinary cancel ladder (so the turn's background jobs die with its process group), publishes
+  `error` with code `turn_ceiling` and a sentence the app can show, leaves the bot idle, and lets a
+  queued message fire next.
+- **A mid-turn message no longer ends the turn it joins as "cancelled".** omp's steering ends the
+  interrupted `session/prompt` with `stopReason: cancelled` and answers the correction as the real
+  continuation. The host used to drop that reply and wait only on the interrupted one, so any send
+  into a running omp turn (the composer, a bot-to-bot delivery) produced `⚠ Cancelled after …` with
+  the corrected work running orphaned. The turn now adopts the correction's own reply, keeps its
+  words in the same turn and transcript segment order, and reports the stop reason that actually
+  ended it.
+- **A bot-to-bot message to a harness bot is delivered as a real turn, drawn as a bot message.**
+  `POST /v1/bots/{bot}/message` resolves the target's conversation from `conversations` (not the
+  legacy `bot_sessions` pointer the harness never writes), runs the same turn as the composer, and
+  stores the exchange as structured rows: `in` on the receiver with `bot_from`/`bot_text`, `out` on
+  the sender with the answer in `bot_reply`. The agent still reads the labelled sentence; both chats
+  draw the sender's face and `Message from <Name>` over the bare words. `ask` uses the same path.
+
+
 ## 0.1.743
 
 - **Your own message now scrolls into view when you send it.** A new message could be drawn under
