@@ -2,11 +2,13 @@
 
 ## Unreleased
 
-- **A send while a turn is running is never refused.** `POST /v1/bots/{bot}/messages` now joins the
-  live turn instead of answering `409 turn_running`: into the session where the driver steers, or
-  onto the host's queue (`202 {queued, position}`) where it does not, with the owner's row written at
-  once and fired as the next turn when this one ends. The explicit steer route is the same hand-off,
-  so a send and a correction cannot disagree. The owner can always type and send, at every turn.
+- **A send while a turn is running is not refused for being busy.** `POST /v1/bots/{bot}/messages`
+  now joins the live turn instead of answering `409 turn_running`: into the session where the driver
+  steers, or onto the host's queue (`202 {queued, position}`) where it does not, with the owner's row
+  written at once and fired as the next turn when this one ends. The explicit steer route is the same
+  hand-off, so a send and a correction cannot disagree. The one refusal left is the queue's own
+  bound: past `MAX_QUEUED` waiting messages a send answers `429 queue_full` with the position it
+  would have taken.
 - **A turn has a wall-clock ceiling that activity cannot postpone.** `DUNE_HARNESS_TURN_CEILING`
   (default 3600 s) ends a turn that has run that long, however chatty it is — `wait`/job-widget
   traffic restarts the silence window and can no longer keep a turn alive forever. Expiry runs the

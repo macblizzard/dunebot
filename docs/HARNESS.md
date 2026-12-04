@@ -1462,7 +1462,9 @@ session_new_ms=0` with `prompt_bytes` down from the context-carrying 173 to the 
 
 * **One turn per bot, and a second send joins it.** The running table owns the bot's single turn;
   a send while it answers is handed to the live session where the driver steers, or queued behind
-  the turn (`202`) where it does not. The owner can always type and send; there is no busy refusal.
+  the turn (`202`) where it does not. There is no busy refusal; the only refusal left is the queue's
+  bound — past `MAX_QUEUED` (8) waiting messages a send answers `429 queue_full` with the position it
+  would have taken.
 * **A silence clock, not a length.** `DUNE_HARNESS_TURN_TIMEOUT` (600 s) is how long the agent may
   go **without a single update** before the host sends `session/cancel`; every `session/update`
   restarts it, so a build, a routine or a research pass that keeps reporting itself runs as long as

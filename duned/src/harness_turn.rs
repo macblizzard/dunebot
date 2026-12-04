@@ -85,7 +85,7 @@
 //!
 //! * one turn per bot: the running table owns the bot's single turn, and a second send **joins** it
 //!   rather than failing — into the live session where the driver steers, onto the host's queue
-//!   otherwise (`202`). The owner can always type and send, at every turn;
+//!   otherwise (`202`). No busy refusal: the only one left is the queue's bound (`429 queue_full`);
 //! * `POST /v1/bots/{bot}/messages/{turn_id}/cancel` → `session/cancel`, then the kill ladder
 //!   (SIGTERM, 5 s, SIGKILL) if the agent does not settle in [`harness::CANCEL_GRACE`];
 //! * `POST /v1/bots/{bot}/messages/{turn_id}/steer` → the owner's words while a turn is running,
@@ -1990,7 +1990,8 @@ fn harness_session_key(bot: &str) -> String {
 /// `session_id` the engine path resumes. When the bot is idle the answer names what to watch:
 /// `{"bot", "turn_id", "session_id", "status": "accepted"}`. When a turn is already running the
 /// words join it — `202 {"status": "steered" | "queued"}` with the same shape the steer route
-/// answers — so a send is never refused for being busy and never lost.
+/// answers — so a send is never refused for being busy: the queue's bound is the only refusal, and
+/// it names the position the message would have taken.
 pub async fn post_message(
     State(st): State<Arc<AppState>>,
     axum::extract::ConnectInfo(peer): axum::extract::ConnectInfo<SocketAddr>,
