@@ -1181,6 +1181,26 @@ pub fn get(name: &str) -> Option<(&'static str, &'static str)> {
     }
 }
 
+/// The assets an operator may replace from `<home>/web/` on a running host (see `overrides.rs`):
+/// the stylesheet and the two scripts — the files a UI fix touches. The brand marks are not here
+/// on purpose: an SVG is not a fix lane, and the favicon must keep matching the build.
+pub const OVERRIDABLE: [(&str, &str, &str); 3] = [
+    ("app.css", CSS, "text/css; charset=utf-8"),
+    ("app.js", JS, "text/javascript; charset=utf-8"),
+    ("blocks.js", BLOCKS_JS, "text/javascript; charset=utf-8"),
+];
+
+/// `(name, compiled bytes, content-type)` for one overridable asset, or `None`.
+///
+/// The name is returned too so a caller can key a cache on the table's own `&'static str` instead
+/// of on a request string it would have to leak.
+pub fn overridable(name: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    OVERRIDABLE
+        .iter()
+        .find(|(asset, _, _)| *asset == name)
+        .copied()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -413,6 +413,70 @@ async fn every_page_renders_for_a_signed_in_browser_and_reaches_no_other_host() 
     std::fs::remove_dir_all(&dir).ok();
 }
 
+/// A stylesheet on the volume wins over the compiled one, says so, and is picked up by a page load
+/// with no restart — and the reload route reports what it found, behind a credential.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_volume_stylesheet_wins_and_the_reload_route_confirms_it() {
+    let (browser, _web, _app, dir) = boot("asset-overrides").await;
+
+    // A host with no `web/` serves the compiled copy and gains no directory.
+    let compiled = browser.get("/app/assets/app.css").send().await.expect("css");
+    assert_eq!(compiled.status(), reqwest::StatusCode::OK);
+    assert_eq!(compiled.headers()["x-dunebot-asset"], "compiled");
+    assert!(!dir.join("web").exists(), "booting must not create the override directory");
+
+    // The operator drops a replacement in. No restart, no reload call needed: the next request
+    // stats the file, and a longer body is served whole.
+    let override_body = "/* a fix */\n".to_string() + &"body{color:#fff}\n".repeat(4_000);
+    std::fs::create_dir_all(dir.join("web")).expect("web");
+    std::fs::write(dir.join("web").join("app.css"), &override_body).expect("override");
+    let served = browser.get("/app/assets/app.css").send().await.expect("css");
+    assert_eq!(served.headers()["x-dunebot-asset"], "volume");
+    assert_eq!(served.headers()["cache-control"], "no-cache");
+    assert!(served.headers().get("etag").is_some(), "an override carries a validator");
+    // A host that put nothing there serves the compiled script unchanged.
+    assert_eq!(
+        browser.get("/app/assets/app.js").send().await.expect("js").headers()["x-dunebot-asset"],
+        "compiled"
+    );
+    assert_eq!(served.text().await.expect("body"), override_body, "the whole file, not its head");
+
+    // A request that a proxy forwarded is not loopback: without a bearer it is refused.
+    let refused = browser
+        .post("/v1/web/assets/reload")
+        .header("x-forwarded-for", "203.0.113.9")
+        .send()
+        .await
+        .expect("post");
+    assert_eq!(refused.status(), reqwest::StatusCode::UNAUTHORIZED, "the route requires a credential");
+
+    // With the host's own token it answers what is in force.
+    let confirmed = browser
+        .post("/v1/web/assets/reload")
+        .header("x-forwarded-for", "203.0.113.9")
+        .header(header::AUTHORIZATION.as_str(), format!("Bearer {LOCAL}"))
+        .send()
+        .await
+        .expect("post");
+    assert_eq!(confirmed.status(), reqwest::StatusCode::OK);
+    let body: serde_json::Value = confirmed.json().await.expect("json");
+    assert_eq!(body["reloaded"], json!(["app.css"]));
+    assert_eq!(body["source"], "volume");
+
+    // A deploy script on the host itself does not need the token, and a removal is seen at once.
+    std::fs::remove_file(dir.join("web").join("app.css")).expect("remove");
+    let local = browser.post("/v1/web/assets/reload").send().await.expect("post");
+    assert_eq!(local.status(), reqwest::StatusCode::OK, "loopback is allowed");
+    let body: serde_json::Value = local.json().await.expect("json");
+    assert_eq!(body["reloaded"], json!([]));
+    assert_eq!(body["source"], "compiled");
+    assert_eq!(
+        browser.get("/app/assets/app.css").send().await.expect("css").headers()["x-dunebot-asset"],
+        "compiled"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+}
+
 /// The first page after signing in is the first bot's conversation, the way the Mac opens it — not
 /// the create-a-bot form.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

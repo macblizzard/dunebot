@@ -1328,7 +1328,7 @@ The window is fifteen minutes because that is what a *person* does, not what a s
 old 60 s default a live host was cold on **every** turn of a real conversation, two minutes apart:
 `child=cold session_reuse=false spawn_ms=1 initialize_ms=1304 session_new_ms=2547` on each one, i.e.
 the pool existed and never once applied. The cost it was failing to remove is the whole cold
-opening, measured on `dunebot:full-0.11.3` against opencode 2.4.3:
+opening, measured on `dunebot:full-0.11.4` against opencode 2.4.3:
 
 | stage | what it is | measured |
 |---|---|---|
