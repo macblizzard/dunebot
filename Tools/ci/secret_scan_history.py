@@ -40,6 +40,12 @@ TEST_PATH = re.compile(r"(^|/)(tests?|Tests?|specs?)/|test_[^/]+\.py$|_test\.(py
 
 # Strings a maintainer uses on purpose to stand in for a credential.
 CANARY = re.compile(rb"canary|example|fake|dummy|placeholder|redact|sample|xxxx|your-|notreal|test12", re.I)
+# The same vocabulary, applied to the matched value alone: `sk-ant-0123456789abcdef` spells a
+# marker, a live key does not. This is what lets a canary live outside a `tests/` path, as the
+# inline `#[cfg(test)]` modules under `duned/src` do.
+VALUE_CANARY = re.compile(
+    rb"canary|dummy|fake|example|placeholder|redact|sample|notreal|test|0123456789|1234567890|abcdefghijklmnop",
+    re.I)
 LOW_VARIETY = re.compile(rb"^(.)\1{8,}$")
 
 
@@ -60,9 +66,12 @@ def blobs_with_paths(repo: str) -> dict[str, str]:
 
 
 def classify(path: str, token: bytes, around: bytes) -> tuple[str, str]:
-    """('fixture'|'finding', reason). A fixture must be in a test path AND obviously not real."""
+    """('fixture'|'finding', reason). A value that spells a canary is a fixture wherever it sits;
+    anything else must be in a test path and obviously not real."""
+    if VALUE_CANARY.search(token) or LOW_VARIETY.search(token):
+        return "fixture", "the value itself spells a canary — a live key does not"
     in_test = bool(TEST_PATH.search(path))
-    obvious = bool(CANARY.search(around) or CANARY.search(token) or LOW_VARIETY.search(token))
+    obvious = bool(CANARY.search(around) or CANARY.search(token))
     if not in_test:
         return "finding", "outside a test path"
     if obvious:

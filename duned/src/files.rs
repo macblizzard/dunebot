@@ -397,7 +397,7 @@ pub(crate) fn validate_public_url(raw: &str) -> Result<String, String> {
     if value.is_empty() {
         return Err(
             "The public address must be an http:// or https:// base, for example \
-             https://studio.tail1234.ts.net. Leave the field empty to clear it."
+             https://studio.example.ts.net. Leave the field empty to clear it."
                 .to_string(),
         );
     }
@@ -1344,10 +1344,10 @@ mod tests {
         // A proxy's name wins over the loopback `Host` it sent upstream.
         let mut forwarded = auth();
         forwarded.insert(header::HOST, "127.0.0.1:8788".parse().unwrap());
-        forwarded.insert("x-forwarded-host", "studio.tail1234.ts.net".parse().unwrap());
+        forwarded.insert("x-forwarded-host", "studio.example.ts.net".parse().unwrap());
         forwarded.insert("x-forwarded-proto", "https".parse().unwrap());
         let origin = origin_for(&st.store, &forwarded);
-        assert_eq!(origin.base.as_deref(), Some("https://studio.tail1234.ts.net"));
+        assert_eq!(origin.base.as_deref(), Some("https://studio.example.ts.net"));
         assert!(origin.reason.is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }

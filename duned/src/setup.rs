@@ -481,16 +481,16 @@ mod tests {
         let record = Record {
             exposure: Exposure::Tailscale,
             observed: Exposure::Lan,
-            host_name: "studio.tail1234.ts.net".to_string(),
-            tailnet_name: Some("studio.tail1234.ts.net".to_string()),
+            host_name: "studio.example.ts.net".to_string(),
+            tailnet_name: Some("studio.example.ts.net".to_string()),
             completed_at: crate::pairing::now(),
         };
         assert!(save(&store, &record), "the write is verified by reading it back");
         let read = load(&store).expect("the record is there");
         assert_eq!(read.exposure, Exposure::Tailscale);
         assert_eq!(read.observed, Exposure::Lan, "the observation is stored beside the choice");
-        assert_eq!(read.host_name, "studio.tail1234.ts.net");
-        assert_eq!(read.tailnet_name.as_deref(), Some("studio.tail1234.ts.net"));
+        assert_eq!(read.host_name, "studio.example.ts.net");
+        assert_eq!(read.tailnet_name.as_deref(), Some("studio.example.ts.net"));
         assert!(read.completed_at >= before);
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -539,9 +539,9 @@ mod tests {
 
     #[test]
     fn the_dns_name_is_read_only_when_it_really_is_one() {
-        let named = env(&[("DUNED_TRUST_PROXY", "tailscale"), ("TS_HOSTNAME", "studio.tail1234.ts.net")]);
-        assert_eq!(named.dns_name.as_deref(), Some("studio.tail1234.ts.net"));
-        assert_eq!(named.https_url().as_deref(), Some("https://studio.tail1234.ts.net/"));
+        let named = env(&[("DUNED_TRUST_PROXY", "tailscale"), ("TS_HOSTNAME", "studio.example.ts.net")]);
+        assert_eq!(named.dns_name.as_deref(), Some("studio.example.ts.net"));
+        assert_eq!(named.https_url().as_deref(), Some("https://studio.example.ts.net/"));
 
         // A container id, `localhost` and an address are not names to put in an https:// URL.
         for value in ["a1b2c3d4e5f6", "localhost", "10.0.0.5", "127.0.0.1:8788", "http://x/y"] {
@@ -552,10 +552,10 @@ mod tests {
 
     #[test]
     fn the_public_host_is_the_fallback_name() {
-        let tailnet = env(&[("DUNED_PUBLIC_HOST", "Studio.Tail1234.ts.net")]);
+        let tailnet = env(&[("DUNED_PUBLIC_HOST", "Studio.Example.ts.net")]);
         assert_eq!(
             tailnet.dns_name.as_deref(),
-            Some("studio.tail1234.ts.net"),
+            Some("studio.example.ts.net"),
             "lower-cased, trailing dot and case removed"
         );
     }
