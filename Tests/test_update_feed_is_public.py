@@ -44,7 +44,7 @@ class TheFeedIsPublic(unittest.TestCase):
     def test_the_mirror_uploads_every_asset_the_installer_asks_for(self) -> None:
         text = PUBLISH.read_text()
         for asset in ("duned-linux-x86_64", "duned-linux-aarch64", "duned-darwin-arm64",
-                      "duned-darwin-x86_64", "SHA256SUMS", "install.sh"):
+                      "duned-darwin-x86_64", "dune-genui-plugin.tar.gz", "SHA256SUMS", "install.sh"):
             self.assertIn(asset, text, f"{asset} would be missing from the public release")
 
 

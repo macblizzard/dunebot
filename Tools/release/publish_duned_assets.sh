@@ -20,7 +20,12 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 SOURCE_REPO="${DUNE_SOURCE_REPO:-macblizzard/dunebot}"
 TARGET_REPO="${DUNE_PUBLIC_REPO:-macblizzard/dunebot-releases}"
-export GH_CONFIG_DIR="${GH_CONFIG_DIR:-/root/.config/gh}"
+# gh reads the token from $HOME/.config/gh. Pinning /root unconditionally made this fail on any host
+# that runs it as its owning user (it is also run from a Mac and from a plain user account), so the
+# root config is used only when this actually runs as root with one there.
+if [ -z "${GH_CONFIG_DIR:-}" ] && [ "$(id -u)" = 0 ] && [ -r /root/.config/gh/hosts.yml ]; then
+    export GH_CONFIG_DIR=/root/.config/gh
+fi
 
 TAG="${1:-}"
 if [ -z "$TAG" ]; then
@@ -33,7 +38,11 @@ echo "mirroring $SOURCE_REPO@$TAG -> $TARGET_REPO"
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-assets=(duned-linux-x86_64 duned-linux-aarch64 duned-darwin-arm64 duned-darwin-x86_64 SHA256SUMS install.sh)
+# Every asset `setup/install.sh` asks for, including the card plugin: it downloads the tarball and
+# verifies it against SHA256SUMS, so a mirror without it turns a first install into a dead end at the
+# plugin step while every other file looked fine.
+assets=(duned-linux-x86_64 duned-linux-aarch64 duned-darwin-arm64 duned-darwin-x86_64 \
+        dune-genui-plugin.tar.gz SHA256SUMS install.sh)
 for asset in "${assets[@]}"; do
     gh release download "$TAG" --repo "$SOURCE_REPO" --pattern "$asset" --dir "$work" --clobber \
         || { echo "error: $TAG in $SOURCE_REPO has no $asset" >&2; exit 1; }
