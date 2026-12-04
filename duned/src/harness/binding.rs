@@ -70,6 +70,12 @@ pub struct Binding {
     /// would be a second place a turn has to look.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub aux_model: Option<String>,
+    /// `Some(false)` turns off the host's automatic continuation for this bot (`auto_continue.rs`):
+    /// a turn that ends on "I'll now…" is then left alone rather than pushed on. Absent means on,
+    /// so every binding written before this field existed keeps the new behaviour, and the host
+    /// default is the one the owner gets without configuring anything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto_continue: Option<bool>,
 }
 
 /// A validated binding plus the paths its turn will use. Holding this value is what "this bot may run"
@@ -248,6 +254,7 @@ pub fn load(dune_home: &Path, bot_id: &str) -> Result<BoundBot, BindingError> {
                 persona: None,
                 effort: None,
                 aux_model: None,
+                auto_continue: None,
             },
             true,
         ),
@@ -328,6 +335,7 @@ pub fn load(dune_home: &Path, bot_id: &str) -> Result<BoundBot, BindingError> {
             persona: binding.persona,
             effort: binding.effort,
             aux_model,
+            auto_continue: binding.auto_continue,
         },
         driver,
         workspace: home.join("workspace"),

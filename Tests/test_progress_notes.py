@@ -1,0 +1,182 @@
+"""A turn must not end just because the bot said what it is about to do.
+
+The owner's screenshot: a bot explaining that "a message ends my turn", then stopping between
+stages and never finishing. Under ACP that belief is false — text emitted during a turn streams
+into the same assistant message and only `stopReason` ends the turn — so the rule is taught in
+three places, and the host also refuses to be fooled:
+
+* the default soul (what a new bot is seeded with) carries the bullet;
+* `progress-notes` ships as a bundled skill, installed by the one install path every skill uses;
+* `instructions::TURN_RULE` is prepended to **every** turn, so a custom soul cannot remove it;
+* `auto_continue.rs` continues a turn that ends on a promise, capped and audited.
+
+This file pins the words and the wiring; the behaviour of the guard itself has Rust unit tests in
+`duned/src/auto_continue.rs` (`cargo test` in `duned/`).
+"""
+
+from __future__ import annotations
+
+import pathlib
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+DUNED = ROOT / "duned"
+ASSETS = DUNED / "assets"
+SOUL = (ASSETS / "default-soul.md").read_text(encoding="utf-8")
+SKILL = (ASSETS / "agent-skills" / "progress-notes" / "SKILL.md").read_text(encoding="utf-8")
+SKILLS_RS = (DUNED / "src" / "skills.rs").read_text(encoding="utf-8")
+INSTRUCTIONS = (DUNED / "src" / "instructions.rs").read_text(encoding="utf-8")
+HARNESS = (DUNED / "src" / "harness" / "mod.rs").read_text(encoding="utf-8")
+TURN = (DUNED / "src" / "harness_turn.rs").read_text(encoding="utf-8")
+AUTO = (DUNED / "src" / "auto_continue.rs").read_text(encoding="utf-8")
+AUDIT = (DUNED / "src" / "audit.rs").read_text(encoding="utf-8")
+BINDING = (DUNED / "src" / "harness" / "binding.rs").read_text(encoding="utf-8")
+ADMIN = (DUNED / "src" / "bot_admin.rs").read_text(encoding="utf-8")
+DOCS = (ROOT / "docs" / "HARNESS.md").read_text(encoding="utf-8")
+
+
+def bullet_about_progress() -> str:
+    """The one soul bullet about a progress note — found, not assumed by index."""
+    bullets = [line for line in SOUL.splitlines() if line.startswith("- ")]
+    found = [line for line in bullets if "progress note never ends a turn" in line.lower()]
+    assert len(found) == 1, f"expected one progress bullet, found {len(found)}"
+    return found[0]
+
+
+class TheDefaultSoulTeachesIt(unittest.TestCase):
+    def test_the_bullet_says_a_note_streams_into_the_same_reply(self) -> None:
+        bullet = bullet_about_progress()
+        self.assertIn("same", bullet.lower())
+        self.assertIn("turn", bullet.lower())
+        self.assertIn("progress-notes", bullet, "the bullet names the skill every bot is given")
+
+    def test_the_bullet_is_a_rule_not_a_paragraph(self) -> None:
+        # The soul is prefill text the owner reads in a text area; a long bullet is a section.
+        self.assertLess(len(bullet_about_progress()), 340)
+
+    def test_it_forbids_stopping_to_announce_the_next_step(self) -> None:
+        bullet = bullet_about_progress().lower()
+        self.assertIn("never just to say what comes next", bullet)
+        self.assertIn("done", bullet, "the ending the soul allows is finished work or a decision")
+
+
+class TheSkillShipsLikeEveryOtherOne(unittest.TestCase):
+    def test_the_directory_and_frontmatter_are_loadable(self) -> None:
+        path = ASSETS / "agent-skills" / "progress-notes" / "SKILL.md"
+        self.assertTrue(path.is_file())
+        self.assertTrue(SKILL.startswith("---\n"))
+        self.assertIn("name: progress-notes", SKILL)
+        marker = [line for line in SKILLS_RS.splitlines() if "MANAGED_MARKER: &str" in line][0]
+        self.assertIn(marker.split('"')[1], SKILL, "an unmarked skill is frozen as foreign")
+
+    def test_it_is_embedded_and_installed_by_the_one_path(self) -> None:
+        # `BUNDLED_SKILLS` is what `install_into` walks; membership is the install.
+        self.assertIn('name: "progress-notes"', SKILLS_RS)
+        self.assertIn('../assets/agent-skills/progress-notes/SKILL.md', SKILLS_RS)
+        self.assertIn("BUNDLED_SKILLS", (DUNED / "src" / "skills.rs").read_text(encoding="utf-8"))
+
+    def test_it_needs_no_cli_so_every_host_gets_it(self) -> None:
+        # `needs_cli` is `template.contains("@@CLI@@")`; a text-only skill must not be held back
+        # on a host that cannot write the scripts.
+        self.assertNotIn("@@CLI@@", SKILL)
+        self.assertNotIn("@@BIN@@", SKILL)
+
+    def test_it_shows_the_line_and_the_anti_pattern(self) -> None:
+        self.assertIn("A good mid-turn line", SKILL)
+        self.assertIn("The anti-pattern", SKILL)
+        # The exact shape the owner quoted back at us.
+        self.assertIn("I'll now start the build", SKILL)
+
+    def test_it_says_a_question_does_end_the_turn(self) -> None:
+        self.assertIn("question only the owner can answer", SKILL)
+        self.assertIn("does end the turn", SKILL)
+
+
+class TheRuleSurvivesACustomSoul(unittest.TestCase):
+    """The soul is the owner's text. The harness prompt is the host's, and it rides every turn."""
+
+    def test_the_host_rule_is_compiled_in_and_always_pushed(self) -> None:
+        self.assertIn("pub const TURN_RULE: &str", INSTRUCTIONS)
+        self.assertIn("out.push_str(TURN_RULE);", INSTRUCTIONS)
+        # Not behind `if names.is_empty()`: the old early return is what would have skipped it.
+        body = INSTRUCTIONS.split("pub fn context_block(", 1)[1]
+        head = body.split("let mut omitted", 1)[0]
+        self.assertNotIn("return String::new()", head)
+        self.assertIn("Host instructions (always apply", INSTRUCTIONS)
+
+    def test_the_rule_is_not_read_from_the_soul_file(self) -> None:
+        # A string the host injects cannot be edited by writing a soul; the constant is the source.
+        self.assertNotIn("soul.md", AUTO)
+        self.assertIn("Host rule", INSTRUCTIONS)
+
+    def test_every_turn_carries_the_instructions_block(self) -> None:
+        # New session: documents ride in `context`; reused session: in `instructions`. Either way
+        # `ctx.instructions` is the host block, so the rule is never the soul's to remove.
+        self.assertIn("let documents = crate::instructions::context_block(", TURN)
+        self.assertIn("instructions: documents.clone()", TURN)
+        self.assertIn("let standing = if resumed.is_some()", HARNESS)
+        self.assertIn("prompt_text.push_str(standing.trim());", HARNESS)
+
+
+class TheHostDoesNotTakeAPromiseForWork(unittest.TestCase):
+    def test_the_guard_exists_and_is_called(self) -> None:
+        self.assertIn("pub fn should_continue(", AUTO)
+        self.assertIn("crate::auto_continue::should_continue(", TURN)
+        self.assertIn("crate::auto_continue::CONTINUE_PROMPT", TURN)
+
+    def test_the_continuation_is_the_same_turn(self) -> None:
+        # One turn id, one assistant row: the loop reuses the emitter and totals, it does not
+        # `drive_turn` a second turn.
+        self.assertIn("let outcome = loop {", TURN)
+        self.assertIn("total_updates += joined.updates;", TURN)
+        self.assertIn('"updates": total_updates', TURN)
+
+    def test_it_is_audited(self) -> None:
+        self.assertIn('"turn_auto_continued"', AUDIT)
+        self.assertIn('"turn_auto_continued"', TURN)
+        self.assertIn('reason: Some("promise_in_final_text")', TURN)
+
+    def test_the_cap_and_the_switch_exist(self) -> None:
+        self.assertIn('"DUNE_AUTO_CONTINUE_MAX"', AUTO)
+        self.assertIn("pub const DEFAULT_MAX: u32 = 2", AUTO)
+        self.assertIn("pub auto_continue: Option<bool>", BINDING)
+        self.assertIn("bound.binding.auto_continue != Some(false)", TURN)
+        # And the owner can set it on the route every other field of a bot changes on.
+        self.assertIn("pub auto_continue: Option<Option<bool>>", ADMIN)
+        self.assertIn("current.auto_continue = *next;", ADMIN)
+
+    def test_never_on_a_question_error_cancel_or_finished_report(self) -> None:
+        # The arms, stated once in the guard, so the tests below and the router cannot drift.
+        for token in (
+            'if stop_reason != "end_turn"',
+            "cancelled",
+            "permission_requests > 0",
+            "continuations_used >= cap",
+            "ends_with('?')",
+            "let me know",
+        ):
+            self.assertIn(token, AUTO)
+        self.assertIn("const CLOSED:", AUTO)
+
+
+class TheDocsSayIt(unittest.TestCase):
+    def test_the_boundary_is_the_stop_reason(self) -> None:
+        self.assertIn("The turn boundary is `stopReason`, not a message", DOCS)
+
+    def test_it_says_interim_text_is_the_reply(self) -> None:
+        self.assertIn("streams into the *same* assistant message", DOCS)
+
+    def test_it_names_the_guard_the_cap_and_the_switch(self) -> None:
+        self.assertIn("turn_auto_continued", DOCS)
+        self.assertIn("DUNE_AUTO_CONTINUE_MAX", DOCS)
+        self.assertIn('"auto_continue": false', DOCS)
+
+    def test_the_documented_continuation_prompt_is_the_one_sent(self) -> None:
+        prompt = AUTO.split('pub const CONTINUE_PROMPT: &str =', 1)[1].split(";", 1)[0]
+        prompt = " ".join(part.strip().strip('"') for part in prompt.splitlines() if part.strip())
+        prompt = " ".join(fragment.strip() for fragment in prompt.split() if fragment.strip())
+        self.assertIn(prompt.strip(), DOCS, "the doc quotes a prompt the host does not send")
+
+
+if __name__ == "__main__":
+    unittest.main()

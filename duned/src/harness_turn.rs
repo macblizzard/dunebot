@@ -1224,12 +1224,13 @@ async fn run_turn(st: &Arc<AppState>, input: &TurnInput, bot: &str, turn_id: &st
     // turn that keeps producing updates is never cut off — so this is only here for a child that
     // talks forever, and a wedged child therefore always ends in an error event too.
     let ceiling = harness::turn_ceiling();
-    let ctx = harness::TurnContext {
+    let hard_deadline = Some(ceiling + harness::INIT_TIMEOUT + harness::SESSION_TIMEOUT);
+    let mut ctx = harness::TurnContext {
         conversation: session.clone(),
         context,
         // The owner's documents are standing instructions, not history: they ride every turn,
         // including one whose live session already holds the conversation (see `harness::drive`).
-        instructions: documents,
+        instructions: documents.clone(),
         resume: loadable
             .then_some(resume_candidate)
             .filter(|s| !s.is_empty()),
@@ -1242,7 +1243,7 @@ async fn run_turn(st: &Arc<AppState>, input: &TurnInput, bot: &str, turn_id: &st
             .capabilities
             .session_steer
             .then(|| Arc::clone(&input.steered)),
-        hard_deadline: Some(ceiling + harness::INIT_TIMEOUT + harness::SESSION_TIMEOUT),
+        hard_deadline,
         // The app is the owner of this turn: both `ask_owner` and `session/request_permission`
         // become the `server_request` event it already renders, and its answer comes back on
         // `POST …/messages/{turn_id}/answer`. A headless routine turn has no app attached, so it
@@ -1253,23 +1254,94 @@ async fn run_turn(st: &Arc<AppState>, input: &TurnInput, bot: &str, turn_id: &st
         auto_approve: crate::bridge_routes::auto_approve(&st.store),
     };
 
-    let prompt = input.text.clone();
+    // Running totals across this turn **and its continuations**: one turn, one transcript row, one
+    // `message.done`. A continuation is the same turn's second wind, not a new send.
+    let mut prompt = input.text.clone();
+    let started = std::time::Instant::now();
+    let cap = crate::auto_continue::max_per_turn();
+    let mut continuations = 0u32;
+    let mut total_updates = 0u64;
+    let mut total_permissions = 0u64;
+    let mut total_usage: Option<harness::TurnUsage> = None;
+    let mut last_context: Option<(u64, u64)> = None;
+
     // No `--attach` list on this route: what the turn carries is what the stored message already
     // names — the `@image:`/`@file:` reference lines `drive` parses out of the prompt itself — plus
     // the engine home the attachment planner reads profiles from. No separate `Approver` is passed:
     // the turn's `OwnerHub` is attached (see `TurnHub::claim`), so `run_turn_with` bridges
     // `session/request_permission` into it and the app answers the same `server_request` card it
     // answers for `ask_owner`. Nobody answering means `cancelled` for the agent, never a deny.
-    let outcome = harness::run_turn_with(
-        &bound,
-        &prompt,
-        &[],
-        &st.engine_home,
-        &ctx,
-        &mut emit,
-        None,
-    )
-    .await;
+    let outcome = loop {
+        let attempt =
+            harness::run_turn_with(&bound, &prompt, &[], &st.engine_home, &ctx, &mut emit, None)
+                .await;
+        let joined = match attempt {
+            Ok(outcome) => outcome,
+            Err(error) => break Err(error),
+        };
+        total_updates += joined.updates;
+        total_permissions += joined.permission_requests;
+        total_usage = crate::auto_continue::merge_usage(total_usage, joined.usage);
+        if joined.context.is_some() {
+            last_context = joined.context;
+        }
+        // The turn ended on a promise instead of on finished work: the owner's report was bots that
+        // stop between stages and never finish. One continuation prompt, inside this same turn, is
+        // the host's answer; `turn_auto_continued` is the record, and the cap is the brake.
+        let words_now = words.lock().map(|w| w.clone()).unwrap_or_default();
+        let reason = crate::auto_continue::should_continue(
+            &joined.stop_reason,
+            joined.permission_requests,
+            input.cancel.cancelled(),
+            bound.binding.auto_continue != Some(false),
+            continuations,
+            cap,
+            &words_now,
+        );
+        let Some(reason) = reason else {
+            break Ok(joined);
+        };
+        continuations += 1;
+        st.audit.emit(
+            "turn_auto_continued",
+            crate::audit::Event {
+                profile: Some(bot),
+                outcome: Some("continued"),
+                // A token, not the sentence: `reason` is matched against a closed charset, and the
+                // promise that fired is carried in `detail` where printable ASCII is allowed.
+                reason: Some("promise_in_final_text"),
+                detail: Some(&format!(
+                    "attempt {continuations} of {cap}: the reply ended on \"{reason}\""
+                )),
+                ..Default::default()
+            },
+        );
+        prompt = crate::auto_continue::CONTINUE_PROMPT.to_string();
+        ctx = harness::TurnContext {
+            conversation: session.clone(),
+            // A driver that cannot `session/load` starts a fresh session for the continuation, so
+            // the request being finished has to travel with it; a resumed session already holds it
+            // and the harness ignores this then (it is only injected into a new session).
+            context: format!(
+                "You are continuing the same turn. The owner's request was:\n{}\n\n\
+                 Your work so far ended with:\n{}",
+                input.text,
+                words_now.trim()
+            ),
+            instructions: documents.clone(),
+            resume: Some(joined.session_id.clone()),
+            cancel: input.cancel.clone(),
+            handle: input.handle.clone(),
+            // The owner's corrections belong to the first attempt; a continuation is the host's
+            // instruction, and a second steer arm would race it.
+            steer: None,
+            // The same ceiling, measured from the turn's start: a continuation may not outlive the
+            // turn the owner is waiting on.
+            hard_deadline: Some(ceiling.saturating_sub(started.elapsed())),
+            owner: (!input.headless).then(|| Arc::clone(&input.owner)),
+            auto_approve: crate::bridge_routes::auto_approve(&st.store),
+        };
+    };
 
     match outcome {
         Ok(outcome) => {
@@ -1309,8 +1381,10 @@ async fn run_turn(st: &Arc<AppState>, input: &TurnInput, bot: &str, turn_id: &st
                 }
                 // What the turn cost, when the driver said. Recorded before the frame is published so
                 // the conversation's own total (the frame's `session_total_tokens`) already includes
-                // this turn: a reader that adds the delta to the total must not count it twice.
-                let usage_frame = match outcome.usage {
+                // this turn: a reader that adds the delta to the total must not count it twice. A
+                // continued turn records the **sum** of its attempts, under the one turn id, because
+                // the owner sent one message and the conversation total is per message.
+                let usage_frame = match total_usage {
                     Some(usage) => {
                         st.store.record_turn_usage(
                             &bot,
@@ -1335,7 +1409,7 @@ async fn run_turn(st: &Arc<AppState>, input: &TurnInput, bot: &str, turn_id: &st
                         usage_frame(
                             usage,
                             &totals,
-                            outcome.context,
+                            last_context,
                             window,
                             bound.binding.model.as_deref(),
                         )
@@ -1347,8 +1421,8 @@ async fn run_turn(st: &Arc<AppState>, input: &TurnInput, bot: &str, turn_id: &st
                         "message_id": last, "text": text,
                         "segments": finished.len(),
                         "stop_reason": outcome.stop_reason,
-                        "updates": outcome.updates,
-                        "permission_requests": outcome.permission_requests,
+                        "updates": total_updates,
+                        "permission_requests": total_permissions,
                         "usage": usage_frame,
                     }),
                 );

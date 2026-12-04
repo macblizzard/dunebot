@@ -363,17 +363,28 @@ pub(crate) fn seed_soul(home: &FsPath, bot: &str, text: &str) -> Result<(), Stri
     seed_document(home, bot, SOUL, text).map(|_| ())
 }
 
-/// The documents block a turn is injected with, or `""` when the bot has none.
+/// The host's own rule about turns, injected into **every** turn ahead of the owner's documents.
+///
+/// It lives here, compiled in, rather than only in the default soul: the soul is the owner's text
+/// and may be edited or replaced wholesale, and a bot with a custom soul must still know that
+/// interim text belongs to the reply it is already writing. The host is the only party that knows
+/// the turn boundary (`stopReason`), so the rule is the host's to state.
+pub const TURN_RULE: &str = "Host rule: work continues inside one turn. Text you write while \
+working streams into the same reply and never ends it; end the turn only when the work is done or a \
+real decision needs the owner. Never stop just to say what you will do next.";
+
+/// The documents block a turn is injected with — the host rule first, then the owner's documents.
 ///
 /// Read at turn time, not cached: a PUT is what the *next* message sees, which is the promise the route
 /// makes. Everything past [`MAX_CONTEXT_BYTES`] is named but not replayed, so the bot can say which
 /// document it could not read instead of quietly answering from half of one.
 pub fn context_block(home: &FsPath, bot: &str) -> String {
     let names = document_names(home, bot);
-    if names.is_empty() {
-        return String::new();
-    }
     let mut out = String::new();
+    out.push_str("Host instructions (always apply, whatever this bot's soul says):\n");
+    out.push_str(TURN_RULE);
+    out.push('\n');
+    let mut labelled = false;
     let mut omitted: Vec<String> = Vec::new();
     for name in &names {
         let Ok(text) = std::fs::read_to_string(document_path(home, bot, name)) else {
@@ -386,8 +397,9 @@ pub fn context_block(home: &FsPath, bot: &str) -> String {
             omitted.push(name.clone());
             continue;
         }
-        if out.is_empty() {
-            out.push_str("Instructions from the owner (documents this bot follows):\n");
+        if !labelled {
+            out.push_str("\nInstructions from the owner (documents this bot follows):\n");
+            labelled = true;
         }
         out.push_str(&format!("\n## {name}\n{}\n", text.trim()));
     }

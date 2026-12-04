@@ -159,6 +159,11 @@ pub struct BotEdit {
     /// bot's own model handles images; anything else must be a model id this bot's catalogue accepts.
     #[serde(default, deserialize_with = "present")]
     pub aux_model: Option<Option<String>>,
+    /// The host's automatic continuation for this bot (`auto_continue.rs`). `false` turns it off;
+    /// `true` (or an absent key, which means on) leaves it at the host default. It is a field of
+    /// the bot because the guard spends that bot's tokens.
+    #[serde(default, deserialize_with = "present")]
+    pub auto_continue: Option<Option<bool>>,
     /// The group this bot is filed under (`categories.rs`). `Some(None)` takes it out of its group
     /// (Uncategorized); an absent key changes nothing. A bot's category is a field of the bot, so
     /// it changes on the route every other field of a bot changes on.
@@ -473,6 +478,7 @@ pub fn create(
         persona,
         effort: None,
         aux_model: None,
+        auto_continue: None,
     };
     let bound = match write_binding_and_prepare(home, &name, &binding_file) {
         Ok(bound) => bound,
@@ -599,6 +605,12 @@ pub fn edit(home: &FsPath, bot: &str, changes: &BotEdit) -> Result<Value, BotErr
     }
     if let Some(next) = &changes.effort {
         current.effort = check_effort(next.as_deref())?;
+    }
+    // Stored as given: `false` is the opt-out, `true`/absent means the host default. There is no
+    // validation to do — a bool is either the switch or it is not — and writing it must not depend
+    // on anything else in the PATCH succeeding.
+    if let Some(next) = &changes.auto_continue {
+        current.auto_continue = *next;
     }
     // A category is validated before anything is written: the refusal must be the whole answer,
     // and the binding must not have moved when the grouping was the part that was wrong.
@@ -1401,6 +1413,7 @@ mod tests {
                 model: Some(Some("anthropic/claude".to_string())),
                 effort: Some(Some("high".to_string())),
                 aux_model: Some(Some("openai/gpt-5".to_string())),
+                auto_continue: None,
                 // The category is a field of the bot too; an absent one changes nothing, and these
                 // fixtures name every field so a new one cannot slip in silently.
                 category: None,
@@ -1423,6 +1436,7 @@ mod tests {
                 model: Some(None),
                 effort: Some(None),
                 aux_model: Some(None),
+                auto_continue: None,
                 category: None,
             },
         )

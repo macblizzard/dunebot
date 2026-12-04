@@ -17,6 +17,7 @@ mod accounts;
 mod attachments;
 mod audit;
 mod auth;
+mod auto_continue;
 mod bot_admin;
 mod bot_attachments;
 mod bot_avatar;

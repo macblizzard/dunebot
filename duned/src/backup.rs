@@ -90,6 +90,7 @@ fn land_created_bot(st: &AppState, bot: &str) -> Result<(), String> {
         persona: None,
         effort: None,
         aux_model: None,
+        auto_continue: None,
     };
     crate::bot_admin::write_binding_and_prepare(&st.home, bot, &file)
         .map_err(|error| error.detail)?;
