@@ -1,0 +1,14 @@
+name: runner probe
+
+on:
+  push:
+    branches: [probe/self-hosted-runner]
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: [self-hosted, linux]
+    timeout-minutes: 10
+    steps:
+      - run: uname -a
+      - run: echo "self-hosted job started"
