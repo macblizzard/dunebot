@@ -1758,9 +1758,11 @@ impl Store {
     ) -> Vec<HarnessRow> {
         let conn = self.conn.lock().unwrap();
         let sql = format!(
+            // The inner list is `HARNESS_COLUMNS` itself, not a copy: the copy this replaced had
+            // lost `bot_text`, and `filter_map(|r| r.ok())` below turned that into an empty answer
+            // rather than an error — a bot with a full transcript was injected with no context.
             "SELECT {HARNESS_COLUMNS}
-             FROM (SELECT m.id, m.session_id, m.turn_id, m.role, m.content, m.timestamp,
-                          m.kind, m.bot_from, m.bot_to, m.bot_direction, m.bot_reply
+             FROM (SELECT {HARNESS_COLUMNS}
                    FROM harness_messages m
                    JOIN conversations c
                      ON c.id = m.conversation_id AND c.bot = m.bot

@@ -33,6 +33,8 @@ IOS_ROW = (ROOT / "Apps" / "DuneMobile" / "Views" / "MobileTranscript.swift").re
 MAC_LIST = (ROOT / "Apps" / "DuneMac" / "Sidebar" / "SidebarBotList.swift").read_text(encoding="utf-8")
 MAC_VIEW = (ROOT / "Apps" / "DuneMac" / "Sidebar" / "BotSidebarView.swift").read_text(encoding="utf-8")
 MAC_ROW = (ROOT / "Apps" / "DuneMac" / "Conversation" / "TranscriptRowView.swift").read_text(encoding="utf-8")
+# The one bot-to-bot row both apps draw — the header, the face and the door to the pair live here.
+BOT_ROW = (ROOT / "Sources" / "DuneUI" / "BotMessageRow.swift").read_text(encoding="utf-8")
 
 
 class TheRelayStampIsAHeader(unittest.TestCase):
@@ -44,10 +46,17 @@ class TheRelayStampIsAHeader(unittest.TestCase):
         self.assertIn("public var headerTitle: String", KIT_SEARCH)
 
     def test_both_apps_draw_the_header_above_the_body(self) -> None:
+        # One drawing now: the header sits over the words in `BotMessageRow`, and each shell's only
+        # part is to hand that row its label and its rendered body.
+        body = BOT_ROW.split("public var body: some View {", 1)[1]
+        self.assertIn("Text(label.headerTitle)", body)
+        self.assertIn("Text(label.route)", body)
+        self.assertLess(body.index("Text(label.headerTitle)"), body.index("\n            words"),
+                        "the attribution is drawn under the message")
         for name, row in (("iOS", IOS_ROW), ("macOS", MAC_ROW)):
             with self.subTest(platform=name):
-                self.assertIn("Text(label.headerTitle)", row)
-                self.assertLess(row.index("Text(label.headerTitle)"), row.index("MarkdownTextView(text: label.body") if "MarkdownTextView" in row else row.index("IncrementalMarkdown.parse(markdownCache.sanitized(label.body))"))
+                self.assertIn("BotMessageRow(", row)
+                self.assertIn("label: label,", row)
 
 
 class TheHostSearchesTranscripts(unittest.TestCase):
@@ -211,10 +220,13 @@ class ABotMessageReadsAsAPerson(unittest.TestCase):
         self.assertIn("outgoingTitle", KIT_SEARCH)
 
     def test_both_apps_draw_the_attribution(self) -> None:
-        self.assertIn("BotMessageLabel.parse(entry.text)", IOS_ROW)
-        self.assertIn("BotMessageLabel.parse(entry.text)", MAC_ROW)
-        self.assertIn('Text(label.headerTitle)', IOS_ROW)
-        self.assertIn('Text(label.headerTitle)', MAC_ROW)
+        # Both shells parse the label and hand it to the one shared row; the row draws the name.
+        for name, row in (("iOS", IOS_ROW), ("macOS", MAC_ROW)):
+            with self.subTest(platform=name):
+                self.assertIn("BotMessageLabel.parse(entry.text)", row, name)
+                self.assertIn("BotMessageRow(", row, name)
+        self.assertIn("Text(label.headerTitle)", BOT_ROW)
+        self.assertIn("BotAvatarView(identity: peer", BOT_ROW)
 
 
 class TheAttributionOpensTheExchange(unittest.TestCase):
@@ -227,7 +239,11 @@ class TheAttributionOpensTheExchange(unittest.TestCase):
         self.assertIn("Nothing between these two yet", PAIR)
 
     def test_the_phone_opens_it_from_the_attribution(self) -> None:
-        self.assertIn("pairPeer = label.senderProfile", IOS_ROW)
+        # The shared row's attribution is the button; the phone supplies the closure that routes its
+        # peer into `pairPeer`, and the sheet reads `pairPeer`.
+        self.assertIn("onOpenPair(peer)", BOT_ROW,
+                      "the attribution is not the door to the exchange")
+        self.assertIn("onOpenPair: { profile in pairPeer = profile }", IOS_ROW)
         self.assertIn("BotPairSheet(current: botID, peer: peer.id", IOS_ROW)
         # The row has to know which conversation it is in: the near side of the pair.
         self.assertIn("botID: bot.id", IOS_SCREEN)

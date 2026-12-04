@@ -46,6 +46,9 @@ PALETTE = UI / "BotAvatarPalette.swift"
 SHAPES = UI / "BotAvatarShape.swift"
 BOT_AVATAR_VIEW = UI / "BotAvatarView.swift"
 ROOMS = UI / "GroupChatViews.swift"
+# The one bot-to-bot row both apps draw: face, tint, bubble and all. The shells hand it the peer,
+# the face, their own markdown view and a door to the pair — they paint nothing themselves.
+BOT_ROW = UI / "BotMessageRow.swift"
 EDITOR = UI / "OpenBotAvatar" / "OpenBotAvatarEditor.swift"
 TOKENS = UI / "Tokens.swift"
 
@@ -274,12 +277,17 @@ class TheBubbleIsDerivedFromTheTint(unittest.TestCase):
 
     def test_the_page_polarity_comes_from_the_palette(self) -> None:
         # Not from `colorScheme`: a themed light page has to be recognised as light whatever the
-        # window's appearance is.
+        # window's appearance is. The bot-to-bot bubble is painted in the one shared row, so that is
+        # where the polarity is read — the shells no longer paint it at all.
         self.assertIn("public static var isLightPage: Bool { ThemeRuntime.active.isLight }",
                       read(TOKENS))
-        for path in (ROOMS, MAC_TRANSCRIPT, IOS_TRANSCRIPT):
+        for path in (ROOMS, BOT_ROW):
             with self.subTest(surface=path.name):
                 self.assertIn("lightPage: Tokens.isLightPage", read(path))
+        for path in (MAC_TRANSCRIPT, IOS_TRANSCRIPT):
+            with self.subTest(surface=path.name):
+                self.assertNotIn("tint.bubble(lightPage:", read(path),
+                                 "a shell paints the bot-to-bot bubble itself again")
 
 
 class TheBotsOwnBubblesTakeItsColour(unittest.TestCase):
@@ -297,16 +305,21 @@ class TheBotsOwnBubblesTakeItsColour(unittest.TestCase):
         self.assertIn("lightPage: Tokens.isLightPage", rooms)
 
     def test_both_transcripts_paint_a_bot_to_bot_bubble_in_the_senders_colour(self) -> None:
-        for path, sender in ((MAC_TRANSCRIPT, "sender.flatMap { faces[$0] }"),
-                             (IOS_TRANSCRIPT, "sender.flatMap { app.botFaces[$0] }")):
+        # The shells find the *other* bot and hand its stored face to the shared row; the row is the
+        # one place the colour is resolved and the bubble painted. Two shells, one drawing.
+        for path, face in ((MAC_TRANSCRIPT, "face: peer.flatMap { faces[$0] }"),
+                           (IOS_TRANSCRIPT, "face: peer.flatMap { app.botFaces[$0] }")):
             with self.subTest(surface=path.name):
                 source = read(path)
-                self.assertIn("let sender = label.senderProfile", source)
-                self.assertIn(sender, source, "the sender's own face is not consulted")
-                self.assertIn("let bubble = tint.bubble(lightPage: Tokens.isLightPage)", source)
-                self.assertIn(".foregroundStyle(bubble.ink)", source)
-                self.assertIn(".fill(bubble.fill)", source)
-                self.assertIn(".strokeBorder(bubble.border", source)
+                self.assertIn("let peer = label.peerProfile ?? label.senderProfile", source)
+                self.assertIn(face, source, "the sender's own face is not consulted")
+                self.assertIn("BotMessageRow(", source)
+        row = read(BOT_ROW)
+        self.assertIn("BotAvatarTint.resolve(botID: peer ?? identity", row,
+                      "the shared row does not resolve the sender's colour")
+        self.assertIn("let bubble = tint.bubble(lightPage: Tokens.isLightPage)", row)
+        for part in (".foregroundStyle(bubble.ink)", ".fill(bubble.fill)", ".strokeBorder(bubble.border"):
+            self.assertIn(part, row, f"the shared bot-to-bot bubble does not use {part}")
 
     def test_the_mac_row_can_see_the_faces_it_needs(self) -> None:
         # `faces` is threaded from the transcript (which already had it) rather than looked up: a row
@@ -526,12 +539,18 @@ class BothAppsOfferTheClassicFamily(unittest.TestCase):
         self.assertIn("public let save: (BotAvatarSelection?) async throws -> Void", editor)
         self.assertIn("public let face: BotFaceChoice?", editor)
 
-    def test_the_room_and_the_transcripts_are_shared_code(self) -> None:
-        # Rooms live in the design system, so "both apps show it" is one row, not two.
+    def test_the_room_and_the_bot_row_are_shared_code(self) -> None:
+        # Rooms live in the design system, so "both apps show it" is one row, not two — and the
+        # bot-to-bot row joined it: the tint is resolved in `BotMessageRow`, and each transcript's
+        # only drawing is a call to it.
         self.assertIn("public struct RoomChatView: View", read(ROOMS))
         self.assertIn("BotAvatarTint", read(ROOMS))
+        self.assertIn("BotAvatarTint.resolve(", read(BOT_ROW))
         for path in (MAC_TRANSCRIPT, IOS_TRANSCRIPT):
-            self.assertIn("BotAvatarTint.resolve(", read(path))
+            with self.subTest(surface=path.name):
+                self.assertIn("BotMessageRow(", read(path))
+                self.assertNotIn("BotAvatarTint.resolve(", read(path),
+                                 "a shell resolves a bot-to-bot colour itself again")
 
 
 if __name__ == "__main__":
