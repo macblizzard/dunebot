@@ -197,7 +197,7 @@ mod tests {
         assert_eq!(safe_name("Screenshot 2026-12-04 at 18.05.19.jpg"),
                    "Screenshot-2026-12-04-at-18.05.19.jpg");
         assert_eq!(safe_name("two  spaces.pdf"), "two-spaces.pdf");
-        assert_eq!(safe_name("\\ttab\\tand\\ttab.png"), "tab-and-tab.png");
+        assert_eq!(safe_name("\ttab\tand\ttab.png"), "tab-and-tab.png");
         for name in ["Screenshot 2026-12-04 at 18.05.19.jpg", "a b/c d.pdf", " lead.pdf", "trail "] {
             let stored = safe_name(name);
             assert!(
