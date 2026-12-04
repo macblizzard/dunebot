@@ -359,6 +359,8 @@ def tokens() -> list[Token]:
 #: An entry here is a debt with a payee: the sentence says what will retire it.
 LOCAL: dict[str, tuple[str, str]] = {
     "--rail": ("var(--sidebar-w)", "the rail's column, kept as its own name for the media query"),
+    "--composer-space": ("0px", "the room the composer takes from the transcript, measured by app.js"),
+    "--chat-pad": ("20px", "the transcript's own bottom breath, under the last row"),
 }
 
 
