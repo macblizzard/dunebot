@@ -207,7 +207,12 @@ FROM node:24-alpine AS dsh
 
 ARG DSH_VERSION=0.2.2-rc.5
 
-RUN npm install -g --no-audit --no-fund "@deepseek-ai/dsh@${DSH_VERSION}" \
+# DSH pulls `koffi`, which ships prebuilt binaries for glibc x64/arm64 but not musl — and on
+# linux-arm64 it has none at all, so npm falls back to building it with CMake. That build belongs
+# in this throwaway stage, never in the runtime image: the toolchain is here only so the arm64
+# build exists, and only `node_modules` is copied forward.
+RUN apk add --no-cache cmake make g++ python3 linux-headers \
+ && npm install -g --no-audit --no-fund "@deepseek-ai/dsh@${DSH_VERSION}" \
  && dsh --version
 
 # --------------------------------------------------------------------------------------------------

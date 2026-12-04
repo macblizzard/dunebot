@@ -153,7 +153,13 @@ pub(crate) fn row(
         // the phone draws the grouping the Mac wrote without a second request.
         "category": categories.category_of(bot),
         "bound": true,
-        "live": crate::harness_turn::is_running(bot),
+        // Two different facts, on purpose. `live` is "the harness behind this bot is loaded" — the
+        // warm ACP child and its session, which is kept across an idle gap (fifteen minutes by
+        // default), so it is true long after an answer landed. `answering` is "a turn is in flight
+        // right now", read from the turn registry. A client that badges on `live` shows a thinking
+        // indicator across every idle gap, which is the report this field exists to end.
+        "live": crate::harness::warm::Pool::shared().is_warm(bot),
+        "answering": crate::harness_turn::is_running(bot),
         "last": last,
         "unread": unread,
         "problem": problem,
@@ -303,6 +309,30 @@ mod tests {
         let own = row(&home, &store, "cody", &HashMap::new(), &categories);
         assert_eq!(own["model"], "opencode-go/deepseek-v4.1-flash", "{own}");
         assert!(own["model_note"].is_null(), "a model its driver offers carries no note: {own}");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// The two flags are different facts. A bot can be `live` (its warm ACP session is parked) with
+    /// `answering: false` — the idle gap the owner photographed as a stuck thinking badge — and it
+    /// can be answering with no warm session at all (the first turn of a cold bot).
+    #[test]
+    fn answering_is_the_turn_registry_and_live_is_the_warm_session() {
+        let home = scratch("answering");
+        write_binding(&home, "answerprobe", r#"{"harness":"opencode"}"#);
+        let store = crate::store::Store::open(&home.join("bridge.db")).expect("store");
+        let categories = crate::categories::read(&home).unwrap_or_default();
+
+        let idle = row(&home, &store, "answerprobe", &HashMap::new(), &categories);
+        assert_eq!(idle["answering"], false, "{idle}");
+        assert_eq!(idle["live"], false, "nothing is parked for this bot: {idle}");
+
+        crate::harness_turn::claim_for_tests("answerprobe", "turn-1")
+            .expect("the probe bot's slot is free");
+        let busy = row(&home, &store, "answerprobe", &HashMap::new(), &categories);
+        assert_eq!(busy["answering"], true, "a turn in flight: {busy}");
+        assert_eq!(busy["live"], false, "a running turn is not a warm session: {busy}");
+
+        crate::harness_turn::release_for_tests("answerprobe");
         let _ = std::fs::remove_dir_all(&home);
     }
 }

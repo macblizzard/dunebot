@@ -827,7 +827,10 @@ pub struct BotRow {
     pub id: String,
     pub harness: String,
     pub model: Option<String>,
+    /// The warm harness session is loaded — true across an idle gap, so **not** a thinking badge.
     pub live: bool,
+    /// A turn is in flight right now: what the row's dot means.
+    pub answering: bool,
     /// A binding file exists. Without one the bot still runs the default harness, and the list says
     /// so rather than pretending the default was chosen.
     pub bound: bool,
@@ -865,9 +868,10 @@ pub fn bots(web: &Web) -> Vec<BotRow> {
     push_dir(&web.app.engine_home.join("profiles"), &mut ids);
     ids.sort();
 
-    let live = web
+    let active = web
         .turns
         .active_bots();
+    let warm = crate::harness::warm::Pool::shared();
     ids.iter()
         .map(|id| {
             let bound = web.home.join("bots").join(id).join("harness").join(binding::BINDING_FILE).is_file();
@@ -886,7 +890,8 @@ pub fn bots(web: &Web) -> Vec<BotRow> {
                         bot.driver.id,
                         bot.binding.model.as_deref(),
                     ),
-                    live: live.contains(id),
+                    live: warm.is_warm(id),
+                    answering: active.contains(id),
                     bound,
                     problem: None,
                     category: None,
@@ -897,7 +902,8 @@ pub fn bots(web: &Web) -> Vec<BotRow> {
                     id: id.clone(),
                     harness: "—".to_string(),
                     model: None,
-                    live: live.contains(id),
+                    live: warm.is_warm(id),
+                    answering: active.contains(id),
                     bound,
                     problem: Some(error.message),
                     category: None,
@@ -1046,7 +1052,7 @@ async fn bot_list_page(web: &Web, session: &Session, notice: Option<(StatusCode,
                                 tr {
                                     td {
                                         a href={ "/app/bots/" (row.id) } { (row.id) }
-                                        @if row.live { span class="dot live" title="answering" {} }
+                                        @if row.answering { span class="dot live" title="answering" {} }
                                         @if !row.bound { span class="meta" { " default" } }
                                     }
                                     td class="mono" { (row.harness) }
@@ -1127,7 +1133,7 @@ async fn delete_confirm(
                         "Its binding, its harness home and its conversation are removed from this "
                         "host. That cannot be undone."
                     }
-                    @if row.live {
+                    @if row.answering {
                         div class="notice bad" {
                             "It is answering a turn right now. Wait for the turn, or cancel it, then delete."
                         }
@@ -3640,7 +3646,7 @@ fn nav(
                                                     }
                                                 }
                                             }
-                                            @if row.live {
+                                            @if row.answering {
                                                 span class="row-beacon" title="answering" {}
                                             }
                                         }

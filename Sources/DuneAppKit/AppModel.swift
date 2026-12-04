@@ -2303,7 +2303,59 @@ public final class AppModel: ObservableObject {
         // ahead of this pane?" is asked of the host's own answer rather than of a number the last
         // sweep left behind.
         if enginePresence == .absent { await refreshHarnessRoster() }
+        // Coming back to the app is the moment a turn that ended while it was away shows up here.
+        // The transcript read below is deliberately skipped while this window believes a turn is
+        // running (`reconcileOpenChatWithHost`), so the spinner has to be settled first or the
+        // foreground would keep a thinking badge over an answer already on the host.
+        if let bot = selectedBotID, harnessOwns(bot) {
+            await refreshHarnessTurnState(bot)
+        }
         await reconcileOpenChatWithHost(reason)
+    }
+
+    /// Ask the host whether this harness bot is still answering, and clear the local turn state on
+    /// `running: false`.
+    ///
+    /// `isStreaming` used to clear only on a terminal frame (`message.done` / `turn.idle`). Events
+    /// are not persisted — the ring is [`BotEventsClient`]'s bounded window — so a backgrounded app,
+    /// or a reconnect after the ring rolled, never saw that frame and kept the spinner over a
+    /// finished answer. `GET /v1/bots/{bot}/turn` is the daemon's turn registry, so the spinner
+    /// follows it: on foreground/resume, on any `replay.gap`, when a stream re-dials, and after a
+    /// send is accepted.
+    ///
+    /// Only `running: false` clears anything. A live turn is left exactly as it is (it may not have
+    /// produced a delta yet), and a refused read leaves the last state rather than inventing idle.
+    private func refreshHarnessTurnState(_ bot: BotID) async {
+        guard harnessOwns(bot), let events = botEvents else { return }
+        guard let status = try? await events.turnStatus(bot: bot) else { return }
+        guard selectedBotID == bot, !status.running else { return }
+        guard isStreaming || !runningSessions.isEmpty else { return }
+
+        // Keep what this window already received: the host may not have persisted the answer yet,
+        // and a foreground that dropped the visible words would be the bug this replaces. The row
+        // append dedupes against what this turn already wrote.
+        let finalText = streamedText
+        if !finalText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            appendAssistantRow(id: "recovered-\(bot)-\(UUID().uuidString)",
+                               text: finalText, at: Date())
+        }
+        flushLiveTools()
+        setStreamed("")
+        reasoningText = ""
+        sealedInterimKeys.removeAll()
+        sealedCommentary.removeAll()
+        isStreaming = false
+        if let sid = selectedSessionID {
+            runningSessions.remove(sid)
+            // The same value a `message.complete` publishes, so the voice loop can speak a turn
+            // that finished while the screen was away.
+            if !finalText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                lastCompletion = TurnCompletion(session: sid, text: finalText, at: Date())
+            }
+            _ = await refreshHarnessTranscript(bot)
+        }
+        ClientLog.note("GET /v1/bots/\(bot)/turn says nothing is running: the spinner is cleared",
+                       level: .info, category: "session")
     }
 
     /// Retry a dropped connection without losing the open session.
@@ -4258,6 +4310,11 @@ public final class AppModel: ObservableObject {
         harnessStreamBot = bot
         observeHarnessEvents()
         _ = try await events.send(bot: bot, text: text)
+        // A turn can end before this POST returns (a refusal, or an answer with no text). The
+        // spinner follows the host's registry from the first moment, not a local timer: if `/turn`
+        // already says it is over, this clears it now instead of waiting for a terminal frame that
+        // may have been published before the stream attached.
+        await refreshHarnessTurnState(bot)
         return .unknown
     }
 
@@ -9494,7 +9551,15 @@ public final class AppModel: ObservableObject {
             reasoningText = ""
             ClientLog.note("host reported an error: \(message)", level: .error, category: "gateway")
         case .unknown:
-            break
+            // `replay.gap`: the daemon's ring rolled past frames this client was owed, and the one
+            // that ends a turn may be among them. `stream.reconnected`: a new dial came up. Both
+            // are answered the same way — ask `GET …/turn`, which is the registry, not a guess from
+            // the local flag or a timestamp.
+            if case let .unknown(type, _) = event,
+               type == "replay.gap" || type == "stream.reconnected",
+               let bot = selectedBotID {
+                await refreshHarnessTurnState(bot)
+            }
         }
     }
 

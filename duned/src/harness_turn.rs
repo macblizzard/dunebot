@@ -353,6 +353,23 @@ fn heartbeat_line() -> SseEvent {
     SseEvent::default().comment(HEARTBEAT_COMMENT)
 }
 
+/// The last turn that ended for a bot, kept **outside** the ring.
+///
+/// A client that was backgrounded across a turn comes back with a `Last-Event-ID` from before it
+/// ended; if enough frames were published since, the `turn.idle` that would have told it so has
+/// rolled out. The ring keeps that one fact separately, so a reconnect that hits `replay.gap` can
+/// be handed it instead of leaving the client to guess (and to keep a thinking badge up).
+#[derive(Debug, Clone, PartialEq)]
+struct Terminal {
+    /// The id of the `turn.idle` frame that recorded it, so replay knows whether it rolled out.
+    id: u64,
+    /// The turn that ended, as the terminal frame named it.
+    turn_id: String,
+    /// When it ended, unix seconds. Carried on the re-sent frame so a client can tell an old
+    /// terminal state from a turn that has just finished.
+    ended_at: f64,
+}
+
 /// One bot's events: the live fan-out plus the ring a late subscriber is served from.
 struct BotLog {
     sender: tokio::sync::broadcast::Sender<Frame>,
@@ -364,6 +381,10 @@ struct BotLog {
     /// when that frame has rolled out of the ring: it is what "replay the running turn" means, and a
     /// pointer that outlives its frame is exactly how the gap gets reported.
     turn_start: Option<u64>,
+    /// The turn that most recently ended, kept even after its `turn.idle` frame rolls out of the
+    /// ring — see [`Terminal`]. Cleared by the next `message.start`, because from then on the bot is
+    /// answering again and an idle frame would be a lie.
+    last_terminal: Option<Terminal>,
 }
 
 impl BotLog {
@@ -374,6 +395,7 @@ impl BotLog {
             bytes: 0,
             next_id: 1,
             turn_start: None,
+            last_terminal: None,
         }
     }
 
@@ -385,12 +407,26 @@ impl BotLog {
         let id = self.next_id;
         self.next_id += 1;
         match name {
-            "message.start" => self.turn_start = Some(id),
+            "message.start" => {
+                self.turn_start = Some(id);
+                // A new turn supersedes the old terminal state: a client that missed the end of the
+                // previous turn must learn about *this* one, not be told the bot is idle under it.
+                self.last_terminal = None;
+            }
             // The turn is over: a subscriber that arrives now is owed the live edge, not a replay.
             // Its words are the transcript's job (`GET …/messages`), which is what an app reads
             // when it opens a conversation — and replaying a finished turn into a *fresh* stream
             // would draw yesterday's answer again.
-            "turn.idle" => self.turn_start = None,
+            "turn.idle" => {
+                self.turn_start = None;
+                let turn_id = serde_json::from_str::<Value>(payload)
+                    .ok()
+                    .and_then(|value| {
+                        value.get("turn_id").and_then(Value::as_str).map(str::to_string)
+                    })
+                    .unwrap_or_default();
+                self.last_terminal = Some(Terminal { id, turn_id, ended_at: unix_now() });
+            }
             _ => {}
         }
         let frame = Frame {
@@ -773,12 +809,20 @@ impl TurnHub {
     ///
     /// Call [`Self::channel`] first and this second: the receiver then holds every frame published
     /// during the snapshot, and the stream drops the overlap by id.
+    ///
+    /// **A gap is also where the last terminal state is re-sent.** A client that was backgrounded
+    /// across a turn reconnects with an id from before it ended; once the ring has rolled past that
+    /// turn's `turn.idle`, the frames it missed no longer contain the one fact it needs (nothing is
+    /// running). The ring keeps that state outside its window and this re-issues it as the newest
+    /// frame — after the gap frame and the buffered frames — so a client learns the turn is over
+    /// instead of keeping a thinking badge up. It is only re-issued when the bot is idle: a new
+    /// `message.start` clears `last_terminal`, so a live turn is never told it is idle.
     fn replay(&self, bot: &str, last_event_id: Option<u64>) -> Replay {
-        let logs = match self.events.lock() {
+        let mut logs = match self.events.lock() {
             Ok(logs) => logs,
             Err(poisoned) => poisoned.into_inner(),
         };
-        let Some(log) = logs.get(bot) else {
+        let Some(log) = logs.get_mut(bot) else {
             // Nothing has ever been published for this bot: live frames only.
             return Replay { frames: Vec::new(), gap: None, from: 1 };
         };
@@ -792,12 +836,32 @@ impl TurnHub {
             // into a fresh stream would draw yesterday's answer under today's question.
             None => log.turn_start.unwrap_or(log.next_id),
         };
-        let frames: Vec<Frame> = log.ring.iter().filter(|f| f.id >= from).cloned().collect();
+        let mut frames: Vec<Frame> = log.ring.iter().filter(|f| f.id >= from).cloned().collect();
         let gap = match log.ring.front().map(|f| f.id) {
             Some(oldest) if from < oldest => Some(Gap { from, oldest }),
             None if from < log.next_id => Some(Gap { from, oldest: log.next_id }),
             _ => None,
         };
+        if let Some(gap) = &gap {
+            // Only when the terminal frame itself rolled out: if it is still in the ring it is
+            // already one of `frames`, and re-issuing it would draw the same state twice.
+            if let Some(terminal) = log.last_terminal.clone().filter(|t| t.id < gap.oldest) {
+                let payload = json!({
+                    "bot": bot,
+                    "turn_id": terminal.turn_id,
+                    "ended_at": terminal.ended_at,
+                })
+                .to_string();
+                // Recorded with a fresh id so the client's `Last-Event-ID` advances past this dial
+                // rather than asking for the same missing range on the next one.
+                let frame = log.record("turn.idle", &payload);
+                // `record` stamps "now"; the fact being reported is when the turn actually ended.
+                if let Some(stored) = log.last_terminal.as_mut() {
+                    stored.ended_at = terminal.ended_at;
+                }
+                frames.push(frame);
+            }
+        }
         Replay { frames, gap, from }
     }
 }
@@ -1276,10 +1340,7 @@ async fn run_turn(st: &Arc<AppState>, input: &TurnInput, bot: &str, turn_id: &st
                     }
                     None => Value::Null,
                 };
-                hub().publish(
-                    &bot,
-                    "message.done",
-                    &json!({
+                hub().publish(&bot, "message.done", &json!({
                         "bot": bot, "turn_id": turn_id, "session_id": session,
                         "message_id": last, "text": text,
                         "segments": finished.len(),
@@ -1289,7 +1350,7 @@ async fn run_turn(st: &Arc<AppState>, input: &TurnInput, bot: &str, turn_id: &st
                         "usage": usage_frame,
                     }),
                 );
-                hub().publish(&bot, "turn.idle", &json!({"bot": bot, "turn_id": turn_id}));
+                publish_turn_idle(&bot, turn_id);
             }
         }
         Err(error) => {
@@ -1320,7 +1381,7 @@ async fn run_turn(st: &Arc<AppState>, input: &TurnInput, bot: &str, turn_id: &st
                         "usage": Value::Null,
                     }),
                 );
-                hub().publish(&bot, "turn.idle", &json!({"bot": bot, "turn_id": turn_id}));
+                publish_turn_idle(&bot, turn_id);
             } else {
                 fail(&bot, &turn_id, error.code, &error.message);
             }
@@ -1408,7 +1469,7 @@ fn fail(bot: &str, turn_id: &str, code: &str, message: &str) {
         "error",
         &json!({"bot": bot, "turn_id": turn_id, "code": code, "message": message}),
     );
-    hub().publish(bot, "turn.idle", &json!({"bot": bot, "turn_id": turn_id}));
+    publish_turn_idle(bot, turn_id);
 }
 
 fn harness_session_key(bot: &str) -> String {
@@ -2320,8 +2381,9 @@ pub(crate) fn release_slot(bot: &str) {
     hub().release(bot);
 }
 
-/// Whether this bot is answering a turn right now — for the roster (`bots_index`), which shows the
-/// same "live" dot the web app does. One authority: the hub's own record, never a timer.
+/// Whether this bot is answering a turn right now — the roster's `answering` field, and the one
+/// question a delete, an edit or a second send asks. One authority: the hub's own record, never a
+/// timer.
 pub fn is_running(bot: &str) -> bool {
     hub().running_turn(bot).is_some()
 }
@@ -2330,6 +2392,16 @@ pub fn is_running(bot: &str) -> bool {
 /// that refuses an edit or a delete and wants to name the turn it is refusing on.
 pub fn running_turn(bot: &str) -> Option<String> {
     hub().running_turn(bot).map(|(id, _, _)| id)
+}
+
+/// Announce one turn's end on the **app** event channel, whatever surface ran it.
+///
+/// The harness route published `turn.idle` from its own endings only; a turn started in the web
+/// composer (or a compaction) claimed the same slot and released it silently, so an app watching
+/// the stream never learned those turns were over. One shape, one place, so every ending says the
+/// same thing — and the ring records the terminal state a reconnecting client is owed.
+pub(crate) fn publish_turn_idle(bot: &str, turn_id: &str) {
+    hub().publish(bot, "turn.idle", &json!({"bot": bot, "turn_id": turn_id}));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -3130,6 +3202,63 @@ mod tests {
         let fresh = hub.replay("aria", None);
         assert!(fresh.gap.is_some(), "a turn whose start is gone is announced as partial");
         assert_eq!(fresh.frames.len(), EVENT_RING_FRAMES);
+    }
+
+    /// The report behind this fix: a turn ends, the client was away long enough that the ring rolled
+    /// past its `turn.idle`, and it reconnects with an id from mid-turn. It must be told the turn is
+    /// over — the terminal state is kept outside the window and re-sent on the gap — or it keeps a
+    /// thinking badge up over a finished answer.
+    #[tokio::test]
+    async fn a_reconnect_after_the_ring_rolled_learns_the_turn_is_over() {
+        let hub = TurnHub::new();
+        hub.publish("aria", "message.start", &json!({"bot": "aria", "turn_id": "turn-1"}));
+        hub.publish("aria", "message.done", &json!({"bot": "aria", "turn_id": "turn-1", "text": "hi"}));
+        hub.publish("aria", "turn.idle", &json!({"bot": "aria", "turn_id": "turn-1"}));
+        // Enough frames after the terminal that it is no longer in the ring.
+        for i in 0..EVENT_RING_FRAMES + 10 {
+            hub.publish("aria", "message.delta", &json!({"text": i}));
+        }
+
+        // The client stopped mid-turn: `Last-Event-ID: 2` asks for a range the ring has rolled past.
+        let replay = hub.replay("aria", Some(2));
+        assert!(replay.gap.is_some(), "the range really did roll out");
+        let terminal = replay
+            .frames
+            .last()
+            .expect("the terminal state is re-sent after the buffered frames");
+        assert_eq!(terminal.name, "turn.idle");
+        let payload: Value = serde_json::from_str(&terminal.payload).expect("json");
+        assert_eq!(payload["turn_id"], "turn-1");
+        assert!(payload["ended_at"].as_f64().unwrap_or(0.0) > 0.0, "{payload}");
+        assert!(
+            replay.frames[..replay.frames.len() - 1].iter().all(|f| f.name != "turn.idle"),
+            "it is appended once, as the newest frame, not duplicated through the ring"
+        );
+
+        // And the re-issue advances the client past the gap: a second reconnect from that id does
+        // not ask for the same missing range again.
+        let next = hub.replay("aria", Some(terminal.id));
+        assert_eq!(next.gap, None, "the fresh terminal id is the new resume mark");
+        assert!(next.frames.is_empty());
+    }
+
+    /// A turn that is still running must never be told it is idle: the new `message.start` clears
+    /// the previous terminal state, so a gap during it re-sends nothing.
+    #[tokio::test]
+    async fn a_new_turn_clears_the_terminal_state_a_gap_would_resend() {
+        let hub = TurnHub::new();
+        hub.publish("aria", "message.start", &json!({"turn_id": "turn-1"}));
+        hub.publish("aria", "turn.idle", &json!({"turn_id": "turn-1"}));
+        hub.publish("aria", "message.start", &json!({"turn_id": "turn-2"}));
+        for i in 0..EVENT_RING_FRAMES + 10 {
+            hub.publish("aria", "message.delta", &json!({"text": i}));
+        }
+        let replay = hub.replay("aria", Some(1));
+        assert!(replay.gap.is_some());
+        assert!(
+            replay.frames.iter().all(|f| f.name != "turn.idle"),
+            "the bot is answering turn-2; an idle frame here would hide it"
+        );
     }
 
     /// An id this process never issued — a client's memory of a previous daemon, which numbered from

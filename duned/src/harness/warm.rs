@@ -197,6 +197,24 @@ impl Inner {
         warm.link.as_ref().map(|link| link.session.clone())
     }
 
+    /// Whether this bot has a warm child **with a live session** parked right now.
+    ///
+    /// Not the same question as "is it answering" (`harness_turn::is_running`): a parked child
+    /// outlives a turn by design (`DEFAULT_IDLE`, fifteen minutes), so a roster that called this
+    /// "answering" would show a thinking badge across the whole idle gap. This is the `live` flag.
+    fn is_warm(&self, bot: &str) -> bool {
+        if !self.enabled() {
+            return false;
+        }
+        let entries = Self::lock(self.entries.lock());
+        match entries.get(bot) {
+            Some(warm) => {
+                !warm.client.is_closed() && warm.idle_for() < self.idle && warm.link.is_some()
+            }
+            None => false,
+        }
+    }
+
     fn put(&self, warm: Warm) -> bool {
         if !self.enabled() || warm.client.is_closed() {
             return false;
@@ -337,6 +355,14 @@ impl Pool {
     /// second tap in a session names the session the first one opened instead of opening another.
     pub fn parked_session(&self, bot: &str, driver: &str) -> Option<String> {
         self.inner.peek_session(bot, driver)
+    }
+
+    /// Whether a warm child **and its live session** are parked for this bot.
+    ///
+    /// The roster's `live` flag: "the harness behind this bot is loaded", which is true across an
+    /// idle gap and says nothing about whether a turn is in flight (that is `answering`).
+    pub fn is_warm(&self, bot: &str) -> bool {
+        self.inner.is_warm(bot)
     }
 
     /// The idle window this pool keeps a child for. The pre-warm throttle uses the same window, so

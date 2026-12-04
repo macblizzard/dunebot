@@ -304,6 +304,7 @@ mod tests {
             harness: "opencode".to_string(),
             model: None,
             live: false,
+            answering: false,
             bound: true,
             problem: None,
             category: None,

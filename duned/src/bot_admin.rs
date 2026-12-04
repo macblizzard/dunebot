@@ -8,7 +8,7 @@
 //!
 //! ```text
 //! GET    /v1/bots            → the roster (bots_index.rs), unchanged
-//! POST   /v1/bots            → create  201 {bot, harness, model, persona, bound, live, home, config}
+//! POST   /v1/bots            → create  201 {bot, harness, model, persona, bound, live, answering, home, config}
 //!                                    409  a bot with that name already exists
 //!                                    422  invalid name / unknown driver / no driver installed / bad model
 //! GET    /v1/bots/{bot}      → read one bot's settings (same shape as the create answer)
@@ -408,7 +408,11 @@ pub fn view(home: &FsPath, bot: &str) -> Result<Value, BotError> {
         // A route only serves a bot that carries a binding, so this is always true here; it is the
         // same field the roster carries, and both surfaces read it.
         "bound": true,
-        "live": crate::harness_turn::is_running(bot),
+        // `live` is the warm session being loaded; `answering` is a turn in flight. See
+        // `bots_index::row` — the same pair, so the sheet and the roster cannot disagree about a
+        // bot that is warm but idle.
+        "live": crate::harness::warm::Pool::shared().is_warm(bot),
+        "answering": crate::harness_turn::is_running(bot),
         "home": bound.harness_home.to_string_lossy(),
         "config": bound.config_path.to_string_lossy(),
     });
@@ -1080,6 +1084,7 @@ mod tests {
         assert_eq!(value["persona"], "You are Aria. Be brief.");
         assert_eq!(value["bound"], true);
         assert_eq!(value["live"], false);
+        assert_eq!(value["answering"], false, "a new bot has no turn in flight: {value}");
 
         // The file the turn pipeline reads its harness, model and persona from.
         let home = binding::harness_home(&dir, "aria");

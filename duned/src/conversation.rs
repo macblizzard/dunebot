@@ -98,12 +98,20 @@ fn refuse_while_answering(bot: &str) -> Result<(), Fail> {
 ///
 /// A compaction *is* a turn: it spawns the same child in the same per-bot home, so a message arriving
 /// mid-summary must be refused (`409 turn_running`) rather than starting a second child on top of it.
-/// The guard releases the slot on every exit path, including the driver failing halfway.
-struct TurnSlot(String);
+/// The guard releases the slot on every exit path, including the driver failing halfway — and says
+/// `turn.idle` on the app event channel, because the surfaces watching this bot saw it go busy and
+/// have no other way to learn the summary ended.
+struct TurnSlot {
+    bot: String,
+    turn_id: String,
+}
 
 impl Drop for TurnSlot {
     fn drop(&mut self) {
-        crate::harness_turn::release_slot(&self.0);
+        // Released first: a client that reads the idle frame and asks `GET …/turn` must already be
+        // told nothing is running.
+        crate::harness_turn::release_slot(&self.bot);
+        crate::harness_turn::publish_turn_idle(&self.bot, &self.turn_id);
     }
 }
 
@@ -439,7 +447,7 @@ pub async fn compress(
             format!("`{bot}` is already answering a turn; wait for it, or cancel it"),
         ));
     };
-    let _slot = TurnSlot(bot.clone());
+    let _slot = TurnSlot { bot: bot.clone(), turn_id: turn_id.clone() };
 
     let summary = summarise(&st, &bot, &transcript, cancel, handle).await?;
 

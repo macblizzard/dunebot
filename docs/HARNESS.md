@@ -964,7 +964,7 @@ curl -sS -X POST http://127.0.0.1:8788/v1/bots \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"name":"aria","persona":"You are Aria. Be brief.","harness":"opencode","model":"anthropic/claude-sonnet-4"}'
 # 201 {"bot":"aria","name":"aria","harness":"opencode","model":"anthropic/claude-sonnet-4",
-#      "persona":"You are Aria. Be brief.","bound":true,"live":false,"home":"…","config":"…"}
+#      "persona":"You are Aria. Be brief.","bound":true,"live":false,"answering":false,"home":"…","config":"…"}
 
 curl -sS http://127.0.0.1:8788/v1/bots/aria -H "Authorization: Bearer $TOKEN"    # read one
 curl -sS -X PATCH http://127.0.0.1:8788/v1/bots/aria -H "Authorization: Bearer $TOKEN" \
@@ -1447,7 +1447,7 @@ apps already apply — no second vocabulary, no second set of switches:
 | `server_request` | `.request(ServerRequest)` | the approval / clarify / secure-entry card that method draws |
 | `request.cancel` | `.requestCancelled` | the card is **dismissed** — a withdrawal is not a deny |
 | `error` | `.error` **then** `.messageComplete` | the reason, then the partial text is kept as a row and the turn is finished |
-| `turn.idle` | (nothing) | the turn is over; the transcript is the durable copy |
+| `turn.idle` | (nothing) | the turn is over; the transcript is the durable copy. This is also the frame that clears a client's working state, and the ring's terminal state below is what a reconnect past it is owed |
 
 The stream is attributed to the conversation the app has open for the bot (`start(bot:session:)`),
 because the pane is keyed by the id its `session.resume` returned while the daemon writes
@@ -1471,6 +1471,18 @@ When the requested range has already rolled out of the ring the stream says so w
 `replay.gap` frame (`{bot, from, oldest, detail}`) and still replays what it has: a short turn that
 names its own gap, never a turn that silently starts mid-sentence. The transcript
 (`GET …/messages`) remains the durable copy for anything older than the ring.
+
+**The last terminal state outlives the ring.** Each bot also keeps the turn id and end time of its
+most recent `turn.idle` outside the 256-frame window (cleared by the next `message.start`). When a
+reconnecting client would have hit `replay.gap` and that terminal frame had rolled out, the stream
+re-issues it as the newest frame (a fresh id, so the client's `Last-Event-ID` advances) — after the
+gap frame and the buffered frames. A client that was backgrounded across the end of a turn is
+therefore told it is over rather than left holding a thinking badge. A live bot is never told this:
+its new `message.start` cleared the stored terminal state.
+
+`GET /v1/bots` carries both facts separately: `live` is the warm harness session being loaded (true
+across an idle gap) and `answering` is a turn in flight right now. A badge drawn from `live` shows
+"thinking" long after the answer landed; `answering` is the field a turn indicator reads.
 
 An idle stream carries a `:` comment every 10 s (`DUNE_EVENTS_HEARTBEAT` overrides it for tests), so
 a client can tell *quiet* from *dead* without re-dialling and a proxy cannot time it out. The app

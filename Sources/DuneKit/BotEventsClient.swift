@@ -824,6 +824,18 @@ public actor BotEventsClient {
         lastByteAt = Date()
         streamOpen = true
         streamOpenMs = Self.milliseconds(since: dialStartedAt, to: Date())
+        // Tell the app a dial came up. The spinner is the app's, and the harness authority on "is a
+        // turn still running" is `GET …/turn`; this is the cue to ask it. First dials are included
+        // — the answer is cheap and the local flag is normally already false — so the rule is
+        // "every stream open", not "every reconnect after the first", which is one state to reason
+        // about instead of a counter that can drift.
+        let payload: JSONValue = .object(["bot": .string(bot)])
+        hub.yield(.unknown(type: "stream.reconnected", payload: payload))
+        // And ask the turn route once, for this client's own bookkeeping (`liveTurnIDs`): a dial
+        // that came up after the turn ended must not keep an id an answer would be posted under.
+        // `settleTurnIfEnded` is a no-op while the host says a turn is still running.
+        let dialGeneration = gen
+        Task { await self.settleTurnIfEnded(bot: bot, generation: dialGeneration) }
         let opened = openWaiters
         openWaiters.removeAll()
         for waiter in opened { waiter.resume() }
@@ -948,6 +960,13 @@ public actor BotEventsClient {
             liveTurnIDs.removeValue(forKey: bot)
             turnStartedAt = nil
             firstDeltaAt = nil
+        }
+        // A gap means frames this client was owed are gone. The one that matters for the spinner is
+        // `turn.idle`; ask the turn route once, exactly as a dropped stream does, so a client that
+        // reconnected past the end of a turn stops believing one is still open.
+        if frame.event == "replay.gap", let bot = subscribed {
+            let gapGeneration = generation
+            Task { await self.settleTurnIfEnded(bot: bot, generation: gapGeneration) }
         }
         guard let events = BotEventDecoder.events(frame: frame, session: attribution) else {
             hub.yield(.unknown(type: frame.event, payload: BotEventDecoder.payload(frame) ?? .null))
@@ -1109,8 +1128,13 @@ public struct HarnessBot: Sendable, Equatable {
     /// Whether a `harness/binding.json` exists. The route only lists bound bots today; the field
     /// exists so a future roster can say "default harness" the way the web app does.
     public let bound: Bool
-    /// The bot is answering a turn right now (the hub's record, not a timer).
+    /// Whether the warm harness session for this bot is loaded — the ACP child and the session it
+    /// holds, which the host keeps across an idle gap (fifteen minutes by default). **Not** "a turn
+    /// is in flight": a badge drawn from this stays up after the answer landed, which is exactly the
+    /// stuck thinking indicator. Use ``answering`` for that.
     public let live: Bool
+    /// The bot is answering a turn right now (the turn registry's `running`, not the warm session).
+    public let answering: Bool
     /// The newest conversation row, already collapsed to one line by the host.
     public let lastText: String?
     public let lastRole: String?
@@ -1135,6 +1159,7 @@ public struct HarnessBot: Sendable, Equatable {
 
     public init(id: String, name: String? = nil, harness: String, model: String? = nil,
                 persona: String? = nil, bound: Bool = true, live: Bool = false,
+                answering: Bool = false,
                 lastText: String? = nil, lastRole: String? = nil, lastAt: Date? = nil,
                 unread: Int = 0, problem: String? = nil,
                 conversationID: String? = nil, conversationTitle: String? = nil,
@@ -1147,6 +1172,7 @@ public struct HarnessBot: Sendable, Equatable {
         self.persona = persona
         self.bound = bound
         self.live = live
+        self.answering = answering
         self.lastText = lastText
         self.lastRole = lastRole
         self.lastAt = lastAt
@@ -1892,6 +1918,7 @@ extension BotEventsClient {
                           persona: (row["persona"] as? String).flatMap(Self.nonEmpty),
                           bound: (row["bound"] as? Bool) ?? (flag || !driver.isEmpty),
                           live: (row["live"] as? Bool) ?? false,
+                          answering: (row["answering"] as? Bool) ?? false,
                           lastText: (last?["text"] as? String).flatMap(Self.nonEmpty),
                           lastRole: last?["role"] as? String,
                           lastAt: Self.date(last?["at"]),

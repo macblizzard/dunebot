@@ -487,6 +487,9 @@ async fn run(
         Err(error) => {
             finish_with_error(&turn, &registry, &bot, answer_row, "", error.message);
             crate::harness_turn::release_slot(&bot);
+            // A turn that ended before it had a child is still a turn end: the app stream must
+            // say so, exactly as a harness-run turn does.
+            crate::harness_turn::publish_turn_idle(&bot, &turn.id);
             return;
         }
     };
@@ -630,6 +633,11 @@ async fn run(
     // Hand the shared slot back only now: nobody else could have claimed it while this turn held
     // it, and a Stop after this point answers "nothing running" instead of signalling a parked child.
     crate::harness_turn::release_slot(&bot);
+    // Every ending, success or failure: the app stream's closing frame. Released before it is
+    // published, so a client that reads `turn.idle` and asks `GET …/turn` in the same breath is
+    // told the truth (the slot is already free). A browser turn used to end silently here, which
+    // left the other surfaces' turn state to a poll.
+    crate::harness_turn::publish_turn_idle(&bot, &turn.id);
 }
 
 /// The answer's row, finished or removed. An assistant row is opened empty when the turn starts so

@@ -376,8 +376,12 @@ document.addEventListener("change", function (event) {
       source.onerror = function () {
         if (finished) return;
         if (source.readyState === EventSource.CLOSED) {
-          notice("The stream closed before the turn finished. Reload to see where it stopped.", true);
+          // The turn's own log is bounded, and a tab restored from the background can reconnect
+          // after its terminal event rolled out. The page is the authority on "still answering"
+          // (`Web::turns` in the server render), so reload it instead of leaving "Answering…" over
+          // a turn the host finished. This used to be a notice, and the index stayed busy.
           finished = true;
+          window.setTimeout(function () { window.location.replace("/app/bots/" + encodeURIComponent(bot)); }, 250);
         }
       };
     }
