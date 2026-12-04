@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.740
+
+- **You can see bot-to-bot messages.** A message between two bots is now its own row in *both*
+  chats — the other bot's face, its name, `Aria → Cody`, the words, and the reply when it comes — so
+  you never have to ask a bot whether something arrived.
+- **The transcript stops flickering while a reply streams.** The growth follower answered every
+  height change with a four-pass jump, which at streaming speed was tens of corrections a second.
+  One follow is in flight now, and a chunk that arrives during it is swallowed.
+- **Stop actually stops.** It addresses the bot rather than a turn id, and walks a real ladder —
+  `session/cancel`, the cancel flag, SIGTERM to the process group, 5 s, SIGKILL — so a harness that
+  is mid-tool-call still ends.
+- **A shared file opens in the Library's right-hand pane**, not in a window over it. Double click
+  hands it to its usual app.
+
 ## 0.1.738
 
 - **The group chat is back, and the host no longer pretends to have an engine.** Rooms are the host's
