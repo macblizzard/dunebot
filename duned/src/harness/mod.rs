@@ -1404,6 +1404,21 @@ async fn drive(
             _ => None,
         },
     };
+    // `session/load` replays the **whole conversation** as `session/update` notifications and only
+    // then answers (ACP session-setup: "When all the conversation entries have been streamed to the
+    // Client, the Agent MUST respond to the original `session/load` request"). Those frames are
+    // history the transcript already holds — not this turn's words. Left queued, the loop below
+    // reads them as the answer, so a resumed conversation's new reply begins with an old message and
+    // the app paints it as a fresh delta. Rows are written by the turn and never by a load, so
+    // dropping what the replay left here loses nothing; the prompt is written after this line, so
+    // nothing this turn produces can be in the buffer yet. A replay longer than the channel's ring
+    // reports `Lagged` and then keeps yielding what it kept, so that is not the end of the drain.
+    loop {
+        match events.try_recv() {
+            Ok(_) | Err(tokio::sync::broadcast::error::TryRecvError::Lagged(_)) => {}
+            Err(_) => break,
+        }
+    }
 
     // What the agent reads, in one order: the persona (when it cannot be a system prompt), the
     // carried-over conversation (only into a NEW session — a loaded session holds its own history,

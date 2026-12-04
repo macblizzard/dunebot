@@ -1364,6 +1364,10 @@ one keeps `prompt.submit` proxied exactly as the relay delivers it.
 * The driver advertises `loadSession` → the last turn's ACP session id is stored per bot and
   offered to `session/load`; the agent's reply decides, and a refused load falls back to a fresh
   session rather than losing the turn. The transcript session is then the agent's own id.
+* **A load's replay is history, not output.** `session/load` streams the whole conversation as
+  `session/update` frames and only then answers (ACP session-setup), so those frames are dropped
+  once the reply arrives — the transcript already holds them, and letting them through made the
+  new turn's answer begin with an old message.
 * It does not (opencode today) → every turn is a new child and a new session, so the transcript is
   grouped under one stable id per bot (`harness-<bot>`), and the newest 20 rows are injected ahead
   of the user's text as labelled context. The choice is visible in the stream: the internal

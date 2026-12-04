@@ -1770,6 +1770,74 @@ fn send_until_idle(port: u16, token: &str, bot: &str, text: &str) {
     }
 }
 
+/// ACP's `session/load` streams the whole conversation back as `session/update` notifications and
+/// only then answers. Those frames are history the transcript already holds; the turn that follows
+/// must not inherit them as its own words (which would repaint an old answer as the new one, and
+/// leave it in the stored row).
+#[test]
+fn a_loaded_session_replays_history_without_writing_it_into_the_new_answer() {
+    // `loadSession` advertised, pooling off: the second turn is a cold child, the only path that
+    // calls `session/load`. The fixture replays a conversation first, exactly as ACP requires.
+    let (server, home) = serve_with(
+        "load-replay",
+        "turn",
+        &[
+            ("FAKE_ACP_LOAD", "1"),
+            ("DUNE_HARNESS_WARM_IDLE", "0"),
+            ("FAKE_ACP_SPAWN_LOG", "spawns.log"),
+        ],
+    );
+    let server = server;
+    write_binding(&home, "aria", r#"{"harness":"opencode","persona":"be brief"}"#);
+
+    send_until_idle(server.addr, &server.token, "aria", "first");
+    let rx = open_stream(server.addr, "aria", &server.token);
+    send_until_idle(server.addr, &server.token, "aria", "second");
+    let seen = drain_until(&rx, "turn.idle");
+
+    // The load happened — otherwise the rest of this test proves nothing.
+    let spawns = spawn_lines(&home);
+    assert!(
+        spawns.iter().any(|line| line.contains(" load fake-session-1")),
+        "the second turn did not call `session/load`: {spawns:?}"
+    );
+
+    // Replayed history is not this turn's answer: neither a delta nor the final text.
+    for (name, value) in &seen {
+        if name == "message.delta" || name == "message.done" {
+            let text = value["text"].as_str().unwrap_or_default();
+            assert!(
+                !text.contains("REPLAYED-ASSISTANT"),
+                "history was painted as the new answer ({name}): {text}"
+            );
+        }
+    }
+    let (status, page) = request(
+        server.addr,
+        "GET",
+        "/v1/bots/aria/messages?limit=10",
+        &server.token,
+        None,
+    );
+    assert_eq!(status, 200, "{page}");
+    let assistants: Vec<&Value> = page["messages"]
+        .as_array()
+        .expect("messages")
+        .iter()
+        .filter(|row| row["role"] == "assistant")
+        .collect();
+    assert_eq!(assistants.len(), 2, "{page}");
+    let second = assistants[1]["text"].as_str().unwrap_or_default();
+    assert!(
+        !second.contains("REPLAYED-ASSISTANT"),
+        "the new answer carries old words: {second}"
+    );
+    assert!(
+        second.contains("fake: starting: second"),
+        "the turn's own answer: {second}"
+    );
+}
+
 /// Two sends, one child: the second turn is handed the parked child *and its live session*, so the
 /// daemon reports `child=warm session_reuse=true` and a `to_prompt_ms` that is the host's own cost
 /// only — which is what "the turn starts at the prompt" means.

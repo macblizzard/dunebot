@@ -10,6 +10,13 @@
 
 ## Unreleased
 
+- **A resumed conversation no longer starts its new answer with an old one.** ACP's `session/load`
+  streams the whole conversation back as `session/update` notifications and only then answers. The
+  turn loop read those frames as its own output, so the first turn after an idle child was respawned
+  opened its reply row — and painted its `message.delta`s — with the previous answer, and a steer
+  inherited that text as its first segment. The host now drops what the replay left on the event
+  channel once the load reply arrives, before the prompt is written.
+
 - **A send while a turn is running is not refused for being busy.** `POST /v1/bots/{bot}/messages`
   now joins the live turn instead of answering `409 turn_running`: into the session where the driver
   steers, or onto the host's queue (`202 {queued, position}`) where it does not, with the owner's row

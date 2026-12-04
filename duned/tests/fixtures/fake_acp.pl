@@ -50,6 +50,11 @@ my $USAGE = (($ENV{FAKE_ACP_USAGE} // '0') eq '1') ? 1 : 0;
 # driver that negotiates image blocks.
 my $IMAGE = (($ENV{FAKE_ACP_IMAGE} // '0') eq '1') ? 1 : 0;
 
+# FAKE_ACP_LOAD=1 advertises `loadSession` and answers `session/load` the way the protocol requires:
+# the conversation is replayed as `session/update` notifications **before** the reply. The gateway
+# must treat those frames as history, not as the next turn's words.
+my $LOAD = (($ENV{FAKE_ACP_LOAD} // '0') eq '1') ? 1 : 0;
+
 # Which harness's permission dialect `session/request_permission` is written in. Each names its own
 # buttons — opencode/codex say `once`/`always`, omp says `allow-once`/`allow-always`, dsh says
 # `approve`/`approve-always` — and a host that answers with a guessed token leaves the real prompt
@@ -82,15 +87,20 @@ sub permission_options {
 # (`FAKE_ACP_SPAWN_LOG`). This is how "a warm turn must not spawn a second child" is proved from the
 # outside: the file has one line per child the gateway started, so a test counts processes instead of
 # timing them.
-sub note_spawn {
+sub note {
+    my ($line) = @_;
     my $path = $ENV{FAKE_ACP_SPAWN_LOG};
     return unless defined $path && length $path;
     if (open(my $handle, '>>', $path)) {
-        print {$handle} "$$ " . ($ARGV[0] // '') . "\n";
+        print {$handle} $line;
         close $handle;
     } else {
         logf("could not write the spawn log: $!");
     }
+}
+
+sub note_spawn {
+    note("$$ " . ($ARGV[0] // '') . "\n");
 }
 
 sub logf {
@@ -625,7 +635,7 @@ sub main {
                 result  => {
                     protocolVersion   => $PROTOCOL_VERSION,
                     agentCapabilities => {
-                        loadSession        => JSON::PP::false,
+                        loadSession        => ($LOAD ? JSON::PP::true : JSON::PP::false),
                         promptCapabilities => {
                             image           => ($IMAGE ? JSON::PP::true : JSON::PP::false),
                             audio           => JSON::PP::false,
@@ -681,6 +691,25 @@ sub main {
             });
         } elsif ($method eq 'session/prompt') {
             handle_prompt($message_id, $message->{params} || {}, $state);
+        } elsif ($method eq 'session/load') {
+            my $params = $message->{params} || {};
+            my $session_id = $params->{sessionId} // 'fake-session-1';
+            $state->{session} = $session_id;
+            $state->{mcp} = $params->{mcpServers} || [];
+            $state->{cwd} = $params->{cwd};
+            logf("session/load $session_id");
+            note("$$ load $session_id\n");
+            # ACP: the whole conversation is replayed first, and only then is the request answered.
+            update($session_id, {
+                sessionUpdate => 'user_message_chunk',
+                content => { type => 'text', text => 'REPLAYED-USER' },
+            });
+            chunk($session_id, 'REPLAYED-ASSISTANT');
+            send_frame({
+                jsonrpc => '2.0',
+                id      => $message_id,
+                result  => { sessionId => $session_id },
+            });
         } elsif ($method eq 'session/cancel') {
             logf('cancel requested');
         } elsif ($method eq 'notifications/initialized') {
