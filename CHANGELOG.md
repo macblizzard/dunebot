@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.1.742
+
+- **A routine in a named timezone now fires at the right hour.** `0 9` with `Europe/Berlin` is 08:00
+  UTC in December and 07:00 UTC in July — the host reads real timezone transitions instead of
+  quietly treating your zone as UTC. A zone this host cannot resolve is refused with its name, never
+  run at the wrong hour.
+- **A busy bot no longer loses its routine for the day.** If the bot is mid-turn when a routine is
+  due, the fire is queued and runs once when the turn ends (up to 30 minutes), recorded as `late`
+  with how long it waited. Past the window it is recorded as skipped, with a sentence — never a
+  silent 24-hour jump.
+- **The "thinking" badge stops lying.** `live` (a warm harness process sitting idle) is no longer
+  drawn as "answering": the badge follows the host's turn registry, and a reconnect or a roll-past of
+  the event ring re-learns that the turn is over instead of leaving the spinner on.
+
 ## 0.1.740
 
 - **You can see bot-to-bot messages.** A message between two bots is now its own row in *both*
