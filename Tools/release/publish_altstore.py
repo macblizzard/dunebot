@@ -90,9 +90,13 @@ def changelog_notes(version: str) -> str:
         text = CHANGELOG.read_text(encoding="utf-8")
     except OSError:
         return ""
-    for heading in (f"## [{version}]", "## [Unreleased]"):
-        # The brackets make the match exact: `## [0.1.1]` must not answer for `## [0.1.14]`.
-        match = re.search(rf"^{re.escape(heading)}", text, re.MULTILINE)
+    for heading in (version, "Unreleased"):
+        # The live file carries both spellings: current releases are `## 0.1.745`, the archive and
+        # the legacy pending block are `## [0.1.13] — 2026-11-09`. Matching only the bracketed form
+        # made the publisher miss every current release and fall back to an old `[Unreleased]`
+        # block, so 0.1.744 shipped with notes about a ten-minute turn limit. The lookahead keeps
+        # the match exact — `0.1.1` must not answer for `0.1.14`.
+        match = re.search(rf"^## \[?{re.escape(heading)}\]?(?=\s|$)", text, re.MULTILINE)
         if not match:
             continue
         # The rest of the heading line is the release date (`## [0.1.13] — 2026-11-09`), not news.

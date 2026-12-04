@@ -96,6 +96,34 @@ class TheNotesComeFromTheChangelog(unittest.TestCase):
         self.assertNotIn("A Mac can register with a host that has no engine", live)
         self.assertNotIn("## [", live)
 
+    def test_a_modern_unbracketed_heading_answers_too(self) -> None:
+        """Current releases are `## 0.1.7xx`, not `## [0.1.7xx]`.
+
+        Matching only the bracketed spelling made the publisher skip the section it was asked for
+        and answer with the topmost `[Unreleased]` block: 0.1.744's release body described a
+        ten-minute turn limit instead of the fix that build carried.
+        """
+        stub = (
+            "# Changelog\n\n"
+            "## 0.1.999\n\n"
+            "- the current fix\n\n"
+            "## 0.1.998\n\n"
+            "- an older fix\n\n"
+            "## [Unreleased]\n\n"
+            "- legacy pending note\n"
+        )
+        with tempfile.TemporaryDirectory() as scratch:
+            path = pathlib.Path(scratch) / "CHANGELOG.md"
+            path.write_text(stub, encoding="utf-8")
+            with mock.patch.object(publish_altstore, "CHANGELOG", path):
+                notes = publish_altstore.changelog_notes("0.1.999")
+                self.assertIn("the current fix", notes)
+                self.assertNotIn("an older fix", notes)
+                self.assertNotIn("legacy pending note", notes)
+                # An unknown version still falls back to the block, whichever spelling it has.
+                self.assertIn("legacy pending note",
+                              publish_altstore.changelog_notes("0.0.0-not-a-release"))
+
     def test_a_changelog_that_is_not_there_is_not_an_exception(self) -> None:
         with mock.patch.object(publish_altstore, "CHANGELOG",
                                pathlib.Path(tempfile.gettempdir()) / "no-such-changelog.md"):
