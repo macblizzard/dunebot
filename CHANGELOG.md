@@ -15,6 +15,11 @@
   running (a pane re-open, a restored conversation), the words went out as a second prompt and came
   back `the bot is already answering a turn`. The client now asks the host which turn it is answering
   and hands the words to the steer route, so the message lands instead of an error.
+- **A screenshot with spaces in its name no longer draws as "Unavailable — not on the host".** The
+  host stored a Mac screenshot's name verbatim (`Screenshot 2026-12-04 at 18.05.19.jpg`) while the
+  `@image:` reference it is written into is whitespace-delimited, so the name was cut at its first
+  space and the app asked for a file that could not exist. Whitespace becomes `-` at upload, so every
+  new attachment resolves; the bytes were never the problem.
 
 ## 0.1.742
 

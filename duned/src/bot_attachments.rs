@@ -52,9 +52,32 @@ fn safe_name(raw: &str) -> String {
     let base = raw.rsplit(['/', '\\']).next().unwrap_or("");
     let cleaned: String = base
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ' ') { c } else { '_' })
+        // Whitespace becomes `-`, never a space: the reference this name is written into is
+        // *whitespace-delimited* (`@image:profiles/<bot>/images/<name>` on its own line, parsed by
+        // splitting on spaces), so a stored name with a space in it can never be read back — the
+        // parser takes the name up to the first space, the app asks the host for that truncated
+        // name, and every screenshot from a Mac (whose default name is `Screenshot <date> at
+        // <time>.jpg`) drew as "Unavailable — not on the host". The bytes were always fine.
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_') {
+                c
+            } else if c.is_whitespace() {
+                '-'
+            } else {
+                '_'
+            }
+        })
         .collect();
-    let cleaned = cleaned.trim_matches(|c| c == '.' || c == ' ').to_string();
+    // Runs of the replacement are collapsed, so a name that was double-spaced does not become a
+    // chain of dashes, and a leading or trailing one is trimmed away with the dots.
+    let mut collapsed = String::with_capacity(cleaned.len());
+    for c in cleaned.chars() {
+        if c == '-' && collapsed.ends_with('-') {
+            continue;
+        }
+        collapsed.push(c);
+    }
+    let cleaned = collapsed.trim_matches(|c| c == '.' || c == '-' || c == ' ').to_string();
     if cleaned.is_empty() {
         "file".to_string()
     } else {
@@ -163,6 +186,25 @@ mod tests {
         assert_eq!(safe_name(""), "file");
         assert_eq!(safe_name(".."), "file");
         assert!(!safe_name("x/y").contains('/'));
+    }
+
+    /// The reference a name is written into is whitespace-delimited, so a stored name with a space
+    /// can never be read back. A Mac's own screenshot name is the case that matters:
+    /// `Screenshot 2026-12-04 at 18.05.19.jpg` used to be stored verbatim and drew as
+    /// "Unavailable — not on the host" in a transcript that had the bytes on disk the whole time.
+    #[test]
+    fn a_name_never_carries_whitespace() {
+        assert_eq!(safe_name("Screenshot 2026-12-04 at 18.05.19.jpg"),
+                   "Screenshot-2026-12-04-at-18.05.19.jpg");
+        assert_eq!(safe_name("two  spaces.pdf"), "two-spaces.pdf");
+        assert_eq!(safe_name("\\ttab\\tand\\ttab.png"), "tab-and-tab.png");
+        for name in ["Screenshot 2026-12-04 at 18.05.19.jpg", "a b/c d.pdf", " lead.pdf", "trail "] {
+            let stored = safe_name(name);
+            assert!(
+                !stored.chars().any(char::is_whitespace),
+                "{name:?} stored as {stored:?}, which the reference parser would cut in half"
+            );
+        }
     }
 
     #[test]
