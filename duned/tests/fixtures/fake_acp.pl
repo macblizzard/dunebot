@@ -411,6 +411,45 @@ sub handle_prompt {
         return;
     }
 
+    # `steer` stands in for omp's steering, probed against omp 19.4.3: a second `session/prompt` on a
+    # session whose prompt is in flight makes the agent answer the *interrupted* prompt `cancelled`
+    # and answer the correction separately. A gateway that only waits on the first reply records the
+    # turn as the owner cancelled it, while the correction's reply is dropped.
+    if ($MODE eq 'steer') {
+        chunk($session_id, 'before steer');
+        while (1) {
+            my $message = read_message();
+            if (!defined $message) {
+                logf('stdin closed while waiting for a steer');
+                POSIX::_exit(1);
+            }
+            next unless ref $message eq 'HASH' && %{$message};
+            my $method = $message->{method} // '';
+            if ($method eq 'session/prompt') {
+                send_frame({
+                    jsonrpc => '2.0',
+                    id      => $message_id,
+                    result  => prompt_result('cancelled'),
+                });
+                chunk($session_id, 'after steer');
+                send_frame({
+                    jsonrpc => '2.0',
+                    id      => $message->{id},
+                    result  => prompt_result(),
+                });
+                return;
+            }
+            next unless $method eq 'session/cancel';
+            logf('cancelled while waiting for the steer');
+            send_frame({
+                jsonrpc => '2.0',
+                id      => $message_id,
+                result  => prompt_result('cancelled'),
+            });
+            return;
+        }
+    }
+
     chunk($session_id, 'fake: starting: ' . $text);
     # What actually arrived, so a test can prove the blocks reached the session/prompt frame: the
     # types in order, and for a picture its mime and the base64 length (never the data).

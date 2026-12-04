@@ -586,6 +586,14 @@ POST /v1/bots/ops/message                                    (loopback only, no 
                    {"name":"terms.pdf","kind":"pdf","chars":9214,"truncated":true}]}
 ```
 
+A bot that runs on this host's harness is delivered by the **turn machinery**, not the engine: the
+message becomes a real turn in that bot's own conversation (`conversations`, not the legacy
+`bot_sessions` pointer), and the transcript stores it as a structured `bot-message` row — `in` on the
+receiver, `out` on the sender with the answer — so both chats draw the other bot's face and
+`Message from <Name>` over the bare words. The agent still reads the labelled sentence above. A
+harness bot with no conversation yet gets its first one minted; the `409` remains for an engine bot
+whose pointer was never written.
+
 - one of `data_base64` / `data_url` per attachment, never both; `data_url` must declare a type this
   host reads (or `application/octet-stream`). No other keys: `{"name", "data_base64"}` is the shape,
   and `path` is refused exactly as the relay refuses it;
@@ -824,9 +832,10 @@ bot's conversation (the bot answering the same thing twice) or duned writing row
 visible in the profile's session list — never hidden — so the exchange stays readable exactly
 where it happened. Rotating at the cap leaves the old one in the list too, for the same reason.
 
-Every other `from` keeps the old route byte for byte, and so does `POST /v1/bots/{profile}/message`:
-the response is still `{profile, from, session_id, question, reply, answered}`, with `session_id`
-now naming the pet's own key when the question came from the balloon.
+Every other `from` keeps the old response shape, and so does `POST /v1/bots/{profile}/message`:
+`{profile, from, session_id, question, reply, answered}` (or `text` on the message route), with
+`session_id` naming the pet's own key when the question came from the balloon. A question to a bot
+that runs on this host's harness is answered by that bot's own turn, not by an engine submit.
 
 ## Agent cards — `GET /v1/cards/{card_id}?session=&message=` (shipped in 0.1.621)
 

@@ -567,13 +567,13 @@ fn a_turn_that_never_stops_is_ended_by_the_ceiling() {
             ("FAKE_ACP_TICK", "0.2"),
             // Never silent, so only the ceiling can end it.
             ("DUNE_HARNESS_TURN_TIMEOUT", "1"),
-            ("DUNE_TURN_CEILING_SECS", "3"),
+            ("DUNE_HARNESS_TURN_CEILING", "3"),
         ],
     );
     let (code, message) = failed_turn_code(&out);
-    assert_eq!(code, "harness_ceiling", "{message}");
+    assert_eq!(code, "turn_ceiling", "{message}");
     assert!(
-        message.contains("3-second whole-turn ceiling") && message.contains("DUNE_TURN_CEILING_SECS"),
+        message.contains("3-second whole-turn ceiling") && message.contains("DUNE_HARNESS_TURN_CEILING"),
         "the message must name the ceiling, not a timeout: {message}"
     );
     assert!(!message.contains("did not finish within"), "{message}");

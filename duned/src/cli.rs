@@ -147,7 +147,11 @@ ENVIRONMENT
   DUNED_LOCAL_TOKEN_FILE           Override the local CLI token path.
   DUNE_HARNESS_TURN_TIMEOUT        (harness run) Seconds a turn may be silent before it is cancelled
                                      (default 600). Updates restart the clock, so a working turn is
-                                     never cut off; `DUNE_TURN_CEILING_SECS` is the whole-turn backstop.
+                                     never cut off.
+  DUNE_HARNESS_TURN_CEILING        Whole-turn wall-clock cap, in seconds, whatever the turn is doing
+                                     (default 3600). On expiry the turn is cancelled through the
+                                     usual ladder, its background jobs are killed, and an `error`
+                                     with code `turn_ceiling` is published.
 
 EXAMPLES
   duned user add mo                # then type the password twice — the first account
@@ -263,7 +267,7 @@ BINDING
 ENVIRONMENT
   DUNED_HOME / DUNE_HOME       State directory; bots live under <home>/bots/BOTID/harness.
   DUNE_HARNESS_TURN_TIMEOUT    Seconds a turn may be silent, then cancelled (default 600).
-  DUNE_TURN_CEILING_SECS       Whole-turn backstop, however busy the agent is (default 7200).
+  DUNE_HARNESS_TURN_CEILING    Whole-turn wall-clock cap, however busy the agent is (default 3600).
 "
     .to_string()
 }

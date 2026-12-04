@@ -68,7 +68,10 @@ which starts nothing. A turn that goes **silent** for `DUNE_HARNESS_TURN_TIMEOUT
 default) sends `session/cancel`, reports `harness_stalled` with the sentence "no output for 600s; sent
 `session/cancel`", and exits `1`; the child is then SIGTERM'd, given 5 s, and SIGKILL'd. A turn that
 keeps producing updates is **never** cancelled for its length — only the whole-turn backstop
-(`DUNE_TURN_CEILING_SECS`, two hours by default) ends it, and that one reports `harness_ceiling`.
+(`DUNE_HARNESS_TURN_CEILING`, an hour by default) ends it, and that one reports `turn_ceiling`.
+The backstop is wall-clock time from the turn's start and nothing restarts it, so `wait`/job-widget
+traffic cannot keep a turn alive past it; on expiry the normal cancel ladder runs (so the turn's
+background jobs die with its process group) and the bot goes idle.
 
 ## Asking the owner
 
@@ -1176,9 +1179,9 @@ stream attached late re-reads `GET …/messages`.
 
 ACP v1 has **no** steering notification: `session/prompt` is one request and its reply ends the turn.
 The only mid-turn channel is a **second** `session/prompt` on the live session, which a driver may
-queue instead of refusing — a property of the CLI, not of the protocol, so it is a column in the
-driver table (`drivers::Capabilities::session_steer`) and only a driver that has been *seen* to queue
-one claims it.
+queue or replace instead of refusing — a property of the CLI, not of the protocol, so it is a column
+in the driver table (`drivers::Capabilities::session_steer`) and only a driver that has been *seen*
+to take one claims it.
 
 That column used to decide whether the owner could say anything mid-turn at all: a driver without it
 answered `501` and the words went nowhere. It now decides only **where the words go** — into the
@@ -1187,7 +1190,7 @@ refuse the owner. Every driver answers; none refuses for want of a steering prim
 
 | Driver | `session_steer` | What `POST …/steer` answers | Where the words go |
 |---|---|---|---|
-| `omp` | `true` | `202 {steered: true, text, at}` | a second `session/prompt` on the live session and a `user` row at the point they were sent; the answer open at that moment is closed and a fresh segment opened after it |
+| `omp` | `true` | `202 {steered: true, text, at}` | a second `session/prompt` on the live session and a `user` row at the point they were sent; the answer open at that moment is closed and a fresh segment opened after it. omp **replaces** the in-flight prompt: it answers that one `stopReason: cancelled` and answers the correction separately, so the host adopts the correction's own reply as the rest of the turn rather than reporting a cancel the owner never asked for |
 | `opencode` | `false` | `202 {steered: false, queued: true, position: n, text, at}` | the host's queue: a `user` row at once, marked `queued` by `GET …/messages` until it fires |
 | `codex` | `false` | `202 {steered: false, queued: true, position: n, text, at}` | the same queue as `opencode` |
 | `dsh` | `false` | `202 {steered: false, queued: true, position: n, text, at}` | the same queue as `opencode` — its ACP profile permits one in-flight prompt per session, so the **CLI** refuses a second; the host does not refuse the owner |
@@ -1457,15 +1460,18 @@ session_new_ms=0` with `prompt_bytes` down from the context-carrying 173 to the 
 
 ### Controls and failure modes
 
-* **One turn per bot.** The running table answers `409 turn_running` for a second send; another
-  bot's slot is its own.
+* **One turn per bot, and a second send joins it.** The running table owns the bot's single turn;
+  a send while it answers is handed to the live session where the driver steers, or queued behind
+  the turn (`202`) where it does not. The owner can always type and send; there is no busy refusal.
 * **A silence clock, not a length.** `DUNE_HARNESS_TURN_TIMEOUT` (600 s) is how long the agent may
   go **without a single update** before the host sends `session/cancel`; every `session/update`
   restarts it, so a build, a routine or a research pass that keeps reporting itself runs as long as
   it needs. `session/prompt` is sent with no clock of its own, because a number chosen for chat
   replies cannot tell a working turn from a wedged one.
-* **A whole-turn backstop.** `DUNE_TURN_CEILING_SECS` (7200 s) ends a turn that never stops talking,
-  and says so: `harness_ceiling`, "passed the 7200-second whole-turn ceiling".
+* **A whole-turn backstop.** `DUNE_HARNESS_TURN_CEILING` (3600 s) ends a turn that never stops
+  talking, and says so: `turn_ceiling`, "reached its 3600-second whole-turn ceiling". It is wall
+  time, never restarted by activity, and it runs the cancel ladder so the turn's background work
+  dies with its process group.
 * **A child that dies mid-turn** surfaces `error` (`harness_closed`), keeps whatever partial text
   it streamed, marks the bot idle, and the next send spawns a fresh child. The integration test
   (`tests/harness_turn.rs`) drives all of this against the fake ACP child.

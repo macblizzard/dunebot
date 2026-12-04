@@ -1178,7 +1178,7 @@ pub(crate) fn record_transfer(
 
 /// The `message` route minus the HTTP plumbing — testable without an axum request.
 pub(crate) async fn run_message<E: Deliverer + ?Sized, R: RecordTransfer + ?Sized>(
-    st: &AppState,
+    st: &Arc<AppState>,
     profile: &str,
     raw: &[u8],
     engine: &E,
@@ -1186,6 +1186,14 @@ pub(crate) async fn run_message<E: Deliverer + ?Sized, R: RecordTransfer + ?Size
 ) -> Result<Value, Fail> {
     let body = parse_body(raw)?;
     let plan = plan_message(profile, &body, disabled(st, profile))?;
+
+    // A bot on this host's harness is delivered by the turn machinery, not the engine: the same
+    // turn `POST /v1/bots/{profile}/messages` runs, in the conversation `conversations` holds. The
+    // engine path below is the one a host without a binding still needs, byte for byte.
+    if crate::harness::binding::has_binding_file(&st.home, profile) {
+        return run_harness_message(st, profile, &plan, record).await;
+    }
+
     let stored = require_stored(st.store.get_bot_session(profile), profile, "send")?;
 
     // Written by another bot, not by the owner: its reply *is* worth a banner.
@@ -1232,6 +1240,93 @@ pub(crate) async fn run_message<E: Deliverer + ?Sized, R: RecordTransfer + ?Size
         delivered.reply.as_deref(),
     );
     Ok(message_body(profile, &plan, &delivered))
+}
+
+/// One bot-to-bot message into a harness bot's own conversation.
+///
+/// The receiver's row is written **before** the turn and handed to it as the row that already holds
+/// its words (`user_row`), so the agent reads the labelled sentence while the chat draws a structured
+/// `bot-message` row: the sender's face, `Message from <Name>`, and the bare words. When the target
+/// is answering, the same row queues behind that turn instead of a second one being written.
+///
+/// A sender with no profile (a cron job, the desktop pet) has no chat on this side to draw the row
+/// in: the turn runs normally and writes the ordinary user row the engine path always wrote.
+async fn run_harness_message<R: RecordTransfer + ?Sized>(
+    st: &Arc<AppState>,
+    profile: &str,
+    plan: &MessagePlan,
+    record: &R,
+) -> Result<Value, Fail> {
+    // A harness bot's conversation lives in the conversations table, not the legacy `bot_sessions`
+    // pointer (which was written for engine sessions and has no row for a bot that never used one).
+    // The first message mints it — a harness bot with no conversation yet is exactly the "open it
+    // and send" case, not an error.
+    let conversation = st.store.conversation_ensure(profile);
+    st.store.set_push_prompt(profile, "program");
+
+    let (user_row, sender_bot) = match plan.sender_profile.as_deref() {
+        Some(sender_bot) => {
+            let row = st.store.append_bot_message(
+                profile,
+                &conversation.id,
+                sender_bot,
+                profile,
+                "in",
+                &plan.message,
+                &plan.text,
+                None,
+            );
+            if let Some(stored) = st.store.harness_row(profile, row) {
+                crate::harness_turn::publish_bot_message(profile, &stored);
+            }
+            (Some(row), Some(sender_bot.to_string()))
+        }
+        None => (None, None),
+    };
+
+    let forwarded = crate::harness_turn::forward_bot_message(
+        st,
+        profile,
+        &plan.message,
+        &conversation.id,
+        user_row,
+        Duration::from_secs_f64(REPLY_TIMEOUT_S),
+    )
+    .await?;
+    let delivered = Delivered {
+        session_id: conversation.id.clone(),
+        stored_session_id: None,
+        reply: forwarded.reply.clone(),
+    };
+
+    record.record(
+        plan.sender_profile.as_deref(),
+        &plan.sender,
+        profile,
+        Some(&delivered.session_id),
+        &plan.text,
+        unix_now(),
+    );
+    audit(
+        st,
+        "bot_message",
+        profile,
+        &plan.sender,
+        &format!("/v1/bots/{profile}/message"),
+        plan.message.len(),
+        if delivered.reply.is_some() { "replied" } else { "sent" },
+    );
+
+    // The sender's copy of the exchange, with the answer when this call waited for it.
+    write_outgoing_exchange(
+        st,
+        &plan.sender,
+        sender_bot.as_deref(),
+        profile,
+        &plan.text,
+        delivered.reply.as_deref(),
+    );
+    Ok(message_body(profile, plan, &delivered))
 }
 
 /// The one exchange, written into both transcripts.
@@ -1286,7 +1381,7 @@ fn record_exchange(
 
 /// The `ask` route minus the HTTP plumbing.
 pub(crate) async fn run_ask<E: Deliverer + ?Sized, R: RecordTransfer + ?Sized>(
-    st: &AppState,
+    st: &Arc<AppState>,
     profile: &str,
     raw: &[u8],
     engine: &E,
@@ -1294,6 +1389,11 @@ pub(crate) async fn run_ask<E: Deliverer + ?Sized, R: RecordTransfer + ?Sized>(
 ) -> Result<Value, Fail> {
     let body = parse_body(raw)?;
     let plan = plan_ask(profile, &body, disabled(st, profile))?;
+    // A harness bot answers the question with its own turn machinery. The pet keeps the engine path:
+    // its bounded session is the engine's, and a balloon is not a bot-to-bot exchange.
+    if !plan.pet && crate::harness::binding::has_binding_file(&st.home, profile) {
+        return run_harness_ask(st, profile, &plan, record).await;
+    }
     let databases = profile_databases(st, profile);
 
     // Where the question lands. A balloon (`from: "desktop-pet"`) is answered in the pet's own
@@ -1399,6 +1499,103 @@ pub(crate) async fn run_ask<E: Deliverer + ?Sized, R: RecordTransfer + ?Sized>(
         reply.as_deref(),
     );
     Ok(ask_body(profile, &plan, &poll, reply.as_deref()))
+}
+
+/// The `ask` route's harness branch: the same structured row as a message, and the answer is the
+/// turn's own reply — so a bot on this host can be asked by another bot, not only by an engine.
+async fn run_harness_ask<R: RecordTransfer + ?Sized>(
+    st: &Arc<AppState>,
+    profile: &str,
+    plan: &AskPlan,
+    record: &R,
+) -> Result<Value, Fail> {
+    let conversation = st.store.conversation_ensure(profile);
+    st.store.set_push_prompt(profile, "program");
+    let user_row = match plan.sender_profile.as_deref() {
+        Some(sender_bot) => {
+            let row = st.store.append_bot_message(
+                profile,
+                &conversation.id,
+                sender_bot,
+                profile,
+                "in",
+                &plan.message,
+                &plan.text,
+                None,
+            );
+            if let Some(stored) = st.store.harness_row(profile, row) {
+                crate::harness_turn::publish_bot_message(profile, &stored);
+            }
+            Some(row)
+        }
+        None => None,
+    };
+    let forwarded = crate::harness_turn::forward_bot_message(
+        st,
+        profile,
+        &plan.message,
+        &conversation.id,
+        user_row,
+        Duration::from_secs_f64(plan.timeout),
+    )
+    .await?;
+
+    record.record(
+        plan.sender_profile.as_deref(),
+        &plan.sender,
+        profile,
+        Some(&conversation.id),
+        &plan.text,
+        unix_now(),
+    );
+    audit(
+        st,
+        "bot_ask",
+        profile,
+        &plan.sender,
+        &format!("/v1/bots/{profile}/ask"),
+        plan.message.len(),
+        if forwarded.reply.is_some() { "answered" } else { "timeout" },
+    );
+    write_outgoing_exchange(
+        st,
+        &plan.sender,
+        plan.sender_profile.as_deref(),
+        profile,
+        &plan.text,
+        forwarded.reply.as_deref(),
+    );
+    Ok(ask_body(profile, plan, &conversation.id, forwarded.reply.as_deref()))
+}
+
+/// The sender's copy of one exchange, written into the sender's own current conversation.
+///
+/// Shared by the harness message and ask branches: `append_bot_message` resolves the sender's
+/// conversation from the table itself, so the receiver's id never becomes the sender's row's home.
+fn write_outgoing_exchange(
+    st: &AppState,
+    sender: &str,
+    sender_profile: Option<&str>,
+    target: &str,
+    text: &str,
+    reply: Option<&str>,
+) {
+    let Some(sender_bot) = sender_profile else { return };
+    let conversation = st.store.conversation_ensure(sender_bot);
+    let content = label(sender, target, text, Some(sender_bot));
+    let row = st.store.append_bot_message(
+        sender_bot,
+        &conversation.id,
+        sender_bot,
+        target,
+        "out",
+        &content,
+        text,
+        reply,
+    );
+    if let Some(stored) = st.store.harness_row(sender_bot, row) {
+        crate::harness_turn::publish_bot_message(sender_bot, &stored);
+    }
 }
 
 /// `POST /v1/bots/{profile}/message` — deliver a message into a bot's canonical conversation.
@@ -1811,7 +2008,7 @@ mod tests {
     #[tokio::test]
     async fn a_delivered_attachment_reaches_the_engine_as_text() {
         let dir = scratch("attachments");
-        let st = test_state(&dir);
+        let st = Arc::new(test_state(&dir));
         st.store.set_bot_session("ops", "s1");
         let engine = FakeEngine::default();
         let recorded: Mutex<Recorded> = Mutex::new(Vec::new());
@@ -1841,7 +2038,7 @@ mod tests {
     #[tokio::test]
     async fn a_message_is_delivered_unqueued_and_the_response_matches_the_contract() {
         let dir = scratch("send");
-        let st = test_state(&dir);
+        let st = Arc::new(test_state(&dir));
         st.store.set_bot_session("ops", "20260101_000000_abcdef");
         let engine = FakeEngine { reply: Some("on it".to_string()), ..Default::default() };
         let recorded: Mutex<Recorded> = Mutex::new(Vec::new());
@@ -1895,7 +2092,7 @@ mod tests {
     #[tokio::test]
     async fn an_exchange_is_a_row_in_both_transcripts() {
         let dir = scratch("both-transcripts");
-        let st = test_state(&dir);
+        let st = Arc::new(test_state(&dir));
         st.store.set_bot_session("ops", "20260101_000000_abcdef");
         let engine = FakeEngine { reply: Some("in the vault now".to_string()), ..Default::default() };
         let recorded: Mutex<Recorded> = Mutex::new(Vec::new());
@@ -1954,7 +2151,7 @@ mod tests {
     #[tokio::test]
     async fn an_owner_message_carries_no_participants() {
         let dir = scratch("owner-message");
-        let st = test_state(&dir);
+        let st = Arc::new(test_state(&dir));
         st.store.set_bot_session("ops", "20260101_000000_abcdef");
         st.store.append_harness_message("ops", "20260101_000000_abcdef", "t1", "user", "hello");
         let engine = FakeEngine::default();
@@ -1977,7 +2174,7 @@ mod tests {
     #[tokio::test]
     async fn the_delivery_is_audited_by_size_not_text() {
         let dir = scratch("audit");
-        let st = test_state(&dir);
+        let st = Arc::new(test_state(&dir));
         st.store.set_bot_session("ops", "20260101_000000_abcdef");
         let engine = FakeEngine {
             reply: Some("on it".to_string()),
@@ -2009,7 +2206,7 @@ mod tests {
     #[tokio::test]
     async fn a_delivery_without_a_reply_is_still_delivered() {
         let dir = scratch("timeout");
-        let st = test_state(&dir);
+        let st = Arc::new(test_state(&dir));
         st.store.set_bot_session("ops", "s1");
         let engine = FakeEngine::default();
         let recorded: Mutex<Recorded> = Mutex::new(Vec::new());
@@ -2026,7 +2223,7 @@ mod tests {
     #[tokio::test]
     async fn an_ask_is_queued_and_returns_the_owners_next_user_row() {
         let dir = scratch("ask");
-        let st = test_state(&dir);
+        let st = Arc::new(test_state(&dir));
         st.store.set_bot_session("ops", "s1");
         // The owner's answer, deliberately in the future so it is after the ask.
         let profile_dir = dir.join("engine").join("profiles").join("ops");
@@ -2084,7 +2281,7 @@ mod tests {
     #[tokio::test]
     async fn an_unanswered_ask_times_out_as_answered_false() {
         let dir = scratch("ask-timeout");
-        let st = test_state(&dir);
+        let st = Arc::new(test_state(&dir));
         st.store.set_bot_session("ops", "s1");
         let engine = FakeEngine::default();
         let recorded: Mutex<Recorded> = Mutex::new(Vec::new());
@@ -2186,7 +2383,7 @@ mod tests {
     #[tokio::test]
     async fn a_pet_ask_needs_no_conversation_and_mints_its_own_session() {
         let dir = scratch("pet-mint");
-        let st = test_state(&dir);
+        let st = Arc::new(test_state(&dir));
         // No `bot_sessions` row at all: the endless conversation does not exist yet, and a balloon
         // question must not be the thing that needs it to.
         answered_in(&dir, "ops", "20260101_000001_petpet", "assistant", "hi back");
@@ -2233,7 +2430,7 @@ mod tests {
     #[tokio::test]
     async fn a_pet_ask_resumes_the_pets_session_and_leaves_the_conversation_alone() {
         let dir = scratch("pet-resume");
-        let st = test_state(&dir);
+        let st = Arc::new(test_state(&dir));
         st.store.set_bot_session("ops", "endless");
         st.store.set_bot_pet_session("ops", "pet1");
         answered_in(&dir, "ops", "pet1", "assistant", "hi back");
@@ -2267,7 +2464,7 @@ mod tests {
     #[tokio::test]
     async fn a_normal_ask_still_takes_the_bots_conversation_and_never_the_pets() {
         let dir = scratch("pet-normal");
-        let st = test_state(&dir);
+        let st = Arc::new(test_state(&dir));
         st.store.set_bot_session("ops", "endless");
         st.store.set_bot_pet_session("ops", "pet1");
         answered_in(&dir, "ops", "endless", "user", "yes, keep going");
@@ -2301,7 +2498,7 @@ mod tests {
     #[tokio::test]
     async fn a_pet_window_at_the_cap_starts_over_instead_of_growing() {
         let dir = scratch("pet-window");
-        let st = test_state(&dir);
+        let st = Arc::new(test_state(&dir));
         st.store.set_bot_session("ops", "endless");
         st.store.set_bot_pet_session("ops", "oldpet");
         seed_messages(&dir, "ops", "oldpet", PET_WINDOW);
@@ -2343,7 +2540,7 @@ mod tests {
     #[tokio::test]
     async fn the_pets_model_is_only_ever_a_name_the_profiles_own_config_carries() {
         let dir = scratch("pet-model");
-        let st = test_state(&dir);
+        let st = Arc::new(test_state(&dir));
         let root = dir.join("engine").join("profiles").join("ops");
         std::fs::create_dir_all(&root).unwrap();
         let write = |doc: &str| std::fs::write(root.join("config.yaml"), doc).unwrap();
@@ -2377,7 +2574,7 @@ mod tests {
     #[tokio::test]
     async fn an_unknown_profile_is_a_422_and_a_bot_without_a_conversation_a_409() {
         let dir = scratch("errors");
-        let st = test_state(&dir);
+        let st = Arc::new(test_state(&dir));
         let engine = FakeEngine::default();
         let recorded: Mutex<Recorded> = Mutex::new(Vec::new());
 
@@ -2430,7 +2627,7 @@ mod tests {
     #[tokio::test]
     async fn a_gateway_refusal_keeps_its_status_and_writes_no_transfer() {
         let dir = scratch("refused");
-        let st = test_state(&dir);
+        let st = Arc::new(test_state(&dir));
         st.store.set_bot_session("ops", "s1");
         let engine = FakeEngine {
             fail: Some((

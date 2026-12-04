@@ -4297,8 +4297,9 @@ public final class AppModel: ObservableObject {
     /// A harness bot's prompt is the daemon's own route (`POST /v1/bots/{bot}/messages`): it claims
     /// the turn, persists the rows and streams the reply on the bot's event stream — the same stream
     /// `AppModel` already applies. `.unknown` is the honest delivery there: the daemon answers
-    /// `accepted` or `409 turn_running`, and neither is one of the engine's four mid-turn
-    /// dispositions, so nothing is announced that the daemon did not say.
+    /// `accepted` when the bot was idle, or `steered`/`queued` when a turn was already answering
+    /// (a send is never refused for being busy), and none of those is one of the engine's four
+    /// mid-turn dispositions, so nothing is announced that the daemon did not say.
     private func submitTurn(sid: SessionID, text: String) async throws -> TurnDelivery {
         // A bot the host says runs on the daemon is **never** written to the relay socket, and a
         // host that has told us it has no engine has no socket to write a turn to at all. Without

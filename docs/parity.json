@@ -90,12 +90,12 @@
     }
   ],
   "counts": {
-    "WORKS_AS_IS": 57,
+    "WORKS_AS_IS": 59,
     "NEEDS_APP_WORK": 12,
-    "NEEDS_DAEMON_WORK": 19,
+    "NEEDS_DAEMON_WORK": 18,
     "NEEDS_HARNESS_ADAPTER": 3,
     "NEEDS_HOST_CAPABILITY": 5,
-    "AT_RISK": 6,
+    "AT_RISK": 5,
     "DROP": 2
   },
   "total": 104,
@@ -489,17 +489,17 @@
       "id": "chat-steer",
       "area": "Chat, streaming & rendering",
       "feature": "Send while the bot is busy — steer, queue or redirect the running turn",
-      "owner": "engine",
-      "status": "AT_RISK",
-      "work": "ACP v1 has no mid-turn injection: a prompt is one frame and the turn ends on its own, and the harness turn route refuses a second send with 409 turn_running rather than queueing it",
+      "owner": "daemon",
+      "status": "WORKS_AS_IS",
+      "work": "none",
       "evidence": [
-        "Sources/DuneUI/Composer.swift",
-        "Sources/DuneAppKit/AppModel.swift (steer, submitTurn → .unknown)",
-        "duned/src/harness_turn.rs (claim, turn_running)",
-        "duned/src/harness/mod.rs"
+        "duned/src/harness_turn.rs (hand_send, take_mid_turn: a send joins the running turn)",
+        "duned/src/harness/mod.rs (a correction's own reply continues the turn, omp included)",
+        "duned/src/harness/acp.rs (PromptWait)",
+        "Sources/DuneAppKit/AppModel.swift (submitTurn, steer)"
       ],
-      "seam": "prompt.submit busy policy, session.steer",
-      "mitigation": "queue in duned and submit as the next prompt — that loses steer and redirect, and today nothing is even queued (the second send is refused); steer proper needs a harness that accepts input mid-turn"
+      "seam": "",
+      "mitigation": ""
     },
     {
       "id": "chat-streaming",
@@ -1211,14 +1211,15 @@
       "area": "Multi-party",
       "feature": "One bot messages another, in the conversation the owner sees",
       "owner": "daemon",
-      "status": "NEEDS_DAEMON_WORK",
-      "work": "delivery opens the engine socket, resumes the pointer and submits a prompt; it must run a harness turn instead",
+      "status": "WORKS_AS_IS",
+      "work": "none",
       "evidence": [
         "duned/src/bot_message.rs",
+        "duned/src/harness_turn.rs",
         "duned/src/transfers.rs",
-        "Sources/DuneKit/BotAsk.swift"
+        "Sources/DuneUI/BotMessageRow.swift"
       ],
-      "seam": "session.resume, session.create, prompt.submit over engine_ws",
+      "seam": "",
       "mitigation": ""
     },
     {

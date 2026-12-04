@@ -52,7 +52,7 @@ class TheControlTickIsOnePerTurn(unittest.TestCase):
         # twice — so the closed ack receiver is checked before the prompt is sent.
         taken = SOURCE.index("while let Ok(Steer { text, ack }) = pending.try_recv()")
         checked = SOURCE.index("if ack.is_closed() {", taken)
-        forwarded = SOURCE.index("client.session_prompt_queued", taken)
+        forwarded = SOURCE.index("client.session_prompt_start", taken)
         self.assertLess(checked, forwarded, "the waiter is checked before the words are sent")
 
 

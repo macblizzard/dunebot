@@ -40,4 +40,32 @@ final class BotMessageLabelRelayStampTests: XCTestCase {
     func testAnOrdinaryMessageIsNotMisread() {
         XCTAssertNil(BotMessageLabel.parse("Message from my boss: see you at nine"))
     }
+
+    /// A structured row — the host's `bot_message` block, written by
+    /// `POST /v1/bots/{profile}/message` — needs no parsing to draw the sender: the face is the
+    /// sender on the receiver's side, and the header is "Message from <Name>".
+    func testAStructuredIncomingRowCarriesTheSenderFaceAndHeader() {
+        let message = TranscriptEntry.BotMessage(from: "atlas", to: "cody",
+                                                 direction: "in",
+                                                 text: "standing change: bounded waits only",
+                                                 reply: nil)
+        let label = message.label
+        XCTAssertEqual(label.headerTitle, "Message from Atlas")
+        XCTAssertEqual(label.senderProfile, "atlas")
+        XCTAssertEqual(label.peerProfile, "atlas", "the face belongs to the sender, not the receiver")
+        XCTAssertEqual(label.route, "Atlas → Cody")
+        XCTAssertEqual(label.body, "standing change: bounded waits only")
+    }
+
+    /// The sender's copy is an `out` row: the face and the opener are the *other* bot's, so the
+    /// exchange never reads as the owner's own message.
+    func testAStructuredOutgoingRowPointsAtTheTarget() {
+        let message = TranscriptEntry.BotMessage(from: "atlas", to: "cody",
+                                                 direction: "out",
+                                                 text: "standing change",
+                                                 reply: "ack")
+        XCTAssertEqual(message.label.peerProfile, "cody")
+        XCTAssertEqual(message.label.reply, "ack")
+        XCTAssertEqual(message.label.route, "Atlas → Cody")
+    }
 }

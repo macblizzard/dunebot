@@ -98,10 +98,13 @@ answers `429 queue_full` naming the bound and the position it refused. See
 routine's turn, a room turn, a compaction — where nothing would fire the queue or draw it. A driver
 that cannot take a mid-turn prompt always takes the message.
 
-When a driver is observed queueing one, set the flag on its table entry; the route then hands the text to
-the running turn, the turn loop writes `session_prompt_queued` (a request with an id nobody waits on — the
-agent's reply is dropped) and emits the `steer` event, the row is written, and **only then** does the
-route answer `202`. A `202` therefore means "said and recorded", never "accepted, maybe later".
+When a driver is observed taking one mid-turn, set the flag on its table entry; the route then hands the
+text to the running turn, the turn loop writes `session_prompt_start` (the correction's own request, whose
+reply is kept) and emits the `steer` event, the row is written, and **only then** does the route answer
+`202`. A `202` therefore means "said and recorded", never "accepted, maybe later". A driver may queue that
+prompt behind the turn's own or, as `omp` does, end the in-flight prompt `cancelled` and answer the
+correction as the continuation; in both cases the correction's reply is the rest of the turn, so the turn
+does not end on the interruption.
 
 ## The store
 

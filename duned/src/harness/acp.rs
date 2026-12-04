@@ -25,6 +25,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::future::Future;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
@@ -142,6 +143,52 @@ impl std::fmt::Display for AcpError {
 }
 
 impl std::error::Error for AcpError {}
+
+/// An already-written `session/prompt` whose reply is awaited by whoever owns the turn.
+///
+/// The request is sent by [`AcpClient::session_prompt_start`], not on first poll: a correction has to
+/// reach the agent while the prompt it interrupts is still in flight. Dropping a wait without
+/// awaiting it removes its pending slot, so a reply for a prompt nobody wanted any more is discarded
+/// by the reader instead of being mistaken for a notification.
+pub struct PromptWait {
+    id: u64,
+    method: &'static str,
+    rx: oneshot::Receiver<Reply>,
+    pending: Arc<StdMutex<HashMap<u64, oneshot::Sender<Reply>>>>,
+}
+
+impl Future for PromptWait {
+    type Output = Result<PromptReply, AcpError>;
+
+    fn poll(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Self::Output> {
+        let this = self.get_mut();
+        match std::pin::Pin::new(&mut this.rx).poll(cx) {
+            std::task::Poll::Pending => std::task::Poll::Pending,
+            std::task::Poll::Ready(Ok(Ok(value))) => std::task::Poll::Ready(Ok(PromptReply {
+                stop_reason: value
+                    .get("stopReason")
+                    .and_then(Value::as_str)
+                    .unwrap_or("end_turn")
+                    .to_string(),
+                usage: value.get("usage").cloned().filter(|u| u.is_object()),
+            })),
+            std::task::Poll::Ready(Ok(Err(error))) => std::task::Poll::Ready(Err(AcpError::Rpc {
+                method: this.method.to_string(),
+                error,
+            })),
+            std::task::Poll::Ready(Err(_)) => std::task::Poll::Ready(Err(AcpError::Closed)),
+        }
+    }
+}
+
+impl Drop for PromptWait {
+    fn drop(&mut self) {
+        self.pending.lock().unwrap().remove(&self.id);
+    }
+}
 
 // ---------------------------------------------------------------------------------------------
 // Wire types. Every struct is `default`-tolerant and ignores unknown fields (serde's default), so a
@@ -924,23 +971,41 @@ impl AcpClient {
         self.notify("session/cancel", json!({"sessionId": session_id}))
     }
 
-    /// Send a **second** `session/prompt` on a session whose first prompt is still in flight, and do
-    /// not wait for its reply: `POST …/messages/{turn_id}/steer`.
+    /// Write a `session/prompt` **now** and hand its reply to the caller as a future:
+    /// `POST …/messages/{turn_id}/steer` uses this for the correction's own prompt.
     ///
-    /// ACP v1 has no steering notification. A driver that can queue a mid-turn correction does it by
-    /// accepting another prompt on the same session — the behaviour its table entry claims with
-    /// `session_steer`. The reply belongs to the turn's own loop, not to this caller: the frame is
-    /// written and the turn continues, so nothing here can block a 200 on the model's next sentence.
-    /// An id nobody waits for is dropped by the reader, which is why the id is still allocated (the
-    /// agent will answer it, and a reply with no waiter must not be mistaken for a notification).
-    pub fn session_prompt_queued(&self, session_id: &str, prompt: &[Value]) -> Result<(), AcpError> {
+    /// ACP v1 has no steering notification. A correction is a *second* prompt on the same session,
+    /// and the frame has to leave immediately: `omp` only ends the interrupted prompt (answering it
+    /// `cancelled`) once the second prompt arrives. Waiting for the first reply before writing the
+    /// second would therefore deadlock the turn it is meant to correct.
+    ///
+    /// The reply is kept rather than dropped because it is the rest of the turn on a driver that
+    /// replaces the in-flight prompt, and the continuation on one that queues it. [`PromptWait`]
+    /// owns the slot, so a caller that never awaits it removes its pending entry on drop.
+    pub fn session_prompt_start(
+        &self,
+        session_id: &str,
+        prompt: &[Value],
+    ) -> Result<PromptWait, AcpError> {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
-        self.send(json!({
+        let (tx, rx) = oneshot::channel();
+        self.pending.lock().unwrap().insert(id, tx);
+        let frame = json!({
             "jsonrpc": "2.0",
             "id": id,
             "method": "session/prompt",
             "params": {"sessionId": session_id, "prompt": prompt},
-        }))
+        });
+        if let Err(error) = self.send(frame) {
+            self.pending.lock().unwrap().remove(&id);
+            return Err(error);
+        }
+        Ok(PromptWait {
+            id,
+            method: "session/prompt",
+            rx,
+            pending: Arc::clone(&self.pending),
+        })
     }
 
     /// Answer one inbound permission request. `option_id: None` means "cancelled", which ACP also
@@ -1584,15 +1649,15 @@ mod tests {
         );
     }
 
-    /// A steer is a *second* `session/prompt` written while one is already in flight, and it must not
-    /// wait for its own reply: the turn continues, so a blocking call here would stall the answer the
-    /// correction was meant to correct.
+    /// A steer is a *second* `session/prompt` written while one is already in flight, and its frame
+    /// must leave at once: `omp` only ends the interrupted prompt once the correction arrives. The
+    /// correction's own reply is kept, because on that driver it is the rest of the turn.
     #[tokio::test]
-    async fn a_queued_prompt_is_a_second_request_and_does_not_wait_for_its_reply() {
+    async fn a_second_prompt_is_written_at_once_and_its_reply_is_kept() {
         let (client_side, agent_side) = tokio::io::duplex(64 * 1024);
         let (cr, cw) = tokio::io::split(client_side);
         let client = Arc::new(AcpClient::from_parts(cw, cr));
-        // The first turn's prompt: never answered, so it stays in flight for the whole test.
+        // The first turn's prompt: left in flight until the correction's timeout path is exercised.
         let first = {
             let client = Arc::clone(&client);
             tokio::spawn(async move {
@@ -1605,39 +1670,61 @@ mod tests {
                     .await
             })
         };
-        // The frame is queued on the writer as soon as the call is polled; give the task its tick.
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        let waiting_before = client.pending.lock().unwrap().len();
-        assert_eq!(waiting_before, 1, "the first prompt is waiting for its reply");
+        let (ar, mut aw) = tokio::io::split(agent_side);
+        let mut lines = tokio::io::BufReader::new(ar).lines();
 
-        client
-            .session_prompt_queued(
+        let first_frame: Value =
+            serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+        let correction = client
+            .session_prompt_start(
                 "s1",
                 &[json!({"type": "text", "text": "no, keep the old signature"})],
             )
             .expect("the frame is written");
-        // Nothing is registered as waiting on it: its reply is dropped by the reader, and the turn does
-        // not hold a slot that could outlive its answer.
-        assert_eq!(client.pending.lock().unwrap().len(), waiting_before);
-
-        let (ar, _aw) = tokio::io::split(agent_side);
-        let mut lines = tokio::io::BufReader::new(ar).lines();
-        let mut frames = Vec::new();
-        for _ in 0..2 {
-            let line = lines.next_line().await.unwrap().expect("a frame");
-            frames.push(serde_json::from_str::<Value>(&line).unwrap());
-        }
-        for frame in &frames {
-            assert_eq!(frame["method"], "session/prompt", "{frame}");
-            assert_eq!(frame["params"]["sessionId"], "s1", "{frame}");
-            assert!(frame["id"].as_u64().is_some(), "a request the agent will answer");
-        }
-        assert_eq!(frames[0]["params"]["prompt"][0]["text"], "rewrite the parser");
         assert_eq!(
-            frames[1]["params"]["prompt"][0]["text"],
-            "no, keep the old signature",
+            client.pending.lock().unwrap().len(),
+            2,
+            "both prompts are waiting for their own reply"
+        );
+
+        let second_frame: Value =
+            serde_json::from_str(&lines.next_line().await.unwrap().unwrap()).unwrap();
+        assert_eq!(first_frame["method"], "session/prompt", "{first_frame}");
+        assert_eq!(second_frame["method"], "session/prompt", "{second_frame}");
+        assert_eq!(
+            second_frame["params"]["prompt"][0]["text"], "no, keep the old signature",
             "the correction is the second prompt on the same session"
         );
-        first.abort();
+
+        // The driver's `omp` behaviour: the interrupted prompt is answered `cancelled` first...
+        aw.write_all(
+            format!(
+                "{}\n",
+                json!({"jsonrpc": "2.0", "id": first_frame["id"], "result": {"stopReason": "cancelled"}})
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+        aw.flush().await.unwrap();
+        assert_eq!(first.await.unwrap().unwrap(), "cancelled");
+
+        // ...and the correction's own reply is the one the turn continues on, not a dropped frame.
+        aw.write_all(
+            format!(
+                "{}\n",
+                json!({"jsonrpc": "2.0", "id": second_frame["id"], "result": {"stopReason": "end_turn"}})
+            )
+            .as_bytes(),
+        )
+        .await
+        .unwrap();
+        aw.flush().await.unwrap();
+        let reply = tokio::time::timeout(Duration::from_secs(2), correction)
+            .await
+            .expect("the correction's reply arrives")
+            .expect("a prompt reply");
+        assert_eq!(reply.stop_reason, "end_turn");
+        assert!(client.pending.lock().unwrap().is_empty(), "no slot outlives its reply");
     }
 }
