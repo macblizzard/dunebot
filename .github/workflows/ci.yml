@@ -311,6 +311,11 @@ jobs:
           # The history scan below walks every reachable blob; a shallow clone has one commit of
           # them, which would report "clean" about a history it never read.
           fetch-depth: 0
+      # The guards import two libraries a bare self-hosted runner does not carry (YAML for the
+      # workflow checks, markdown-it for the docs pages); installing them here keeps the job the
+      # same on a hosted image and on the host, instead of inheriting whatever the machine has.
+      - name: The modules the guards import
+        run: python3 -m pip install --quiet --user pyyaml markdown-it-py
       # No marketplace action: a scanner that needs third-party code to run has its own supply chain.
       - name: Scan for credential shapes
         run: bash Tools/ci/secret_scan.sh
