@@ -110,12 +110,18 @@ pub fn epoch_of(stamp: &str) -> Option<i64> {
             + minute * 60
             + second;
     let rest = &text[19..];
-    // Fractional seconds, if any: dropped, as the schedule grammar drops them too.
-    let zone_tail = match rest.split_once('.') {
-        Some((_, after)) => after.to_string(),
-        None => rest.to_string(),
+    // Fractional seconds, if any: dropped, as the schedule grammar drops them too — and the digits
+    // are dropped *before* the zone is read. `…:52.932737+01:00` leaves `932737+01:00` on the tail,
+    // which parsed as neither `Z` nor an offset, so `epoch_of` returned `None` for every stamp the
+    // apps write (they all carry microseconds). A routine migrated with such a `last_run_at` was
+    // then never due again: `run_due` skips a row whose base will not parse.
+    let rest = match rest.split_once('.') {
+        Some((_, fraction_and_zone)) => {
+            fraction_and_zone.trim_start_matches(|c: char| c.is_ascii_digit())
+        }
+        None => rest,
     };
-    let offset = match zone_tail.trim() {
+    let offset = match rest.trim() {
         "" | "Z" | "z" => 0,
         t if t.starts_with('+') || t.starts_with('-') => {
             let sign = if t.starts_with('-') { -1i64 } else { 1 };
@@ -982,6 +988,21 @@ mod tests {
     }
 
     const NOW: i64 = 1_796_115_600; // 2026-12-01T09:00:00Z
+
+    #[test]
+    fn a_stamp_with_microseconds_and_an_offset_still_parses() {
+        // Every stamp the apps and the old migration write carries microseconds, and most carry an
+        // offset. When the fraction's digits were left on the zone tail, `epoch_of` said `None` for
+        // all of them, and `run_due` skips a routine whose base will not parse — so a migrated
+        // routine with a `last_run_at` was silently never due again.
+        let plain = epoch_of("2026-12-01T09:00:00Z").expect("no fraction, Z");
+        let fraction = epoch_of("2026-12-01T09:00:00.123456Z").expect("fraction, Z");
+        let offset = epoch_of("2026-12-01T10:00:00.932737+01:00").expect("fraction, +01:00");
+        assert_eq!(fraction, plain);
+        assert_eq!(offset, plain);
+        assert_eq!(epoch_of("2026-12-01T09:00:00.5").expect("fraction, no zone"), plain);
+        assert_eq!(epoch_of("not a stamp"), None);
+    }
 
     #[test]
     fn the_store_round_trips_through_its_file() {

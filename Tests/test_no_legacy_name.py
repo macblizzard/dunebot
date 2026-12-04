@@ -52,6 +52,10 @@ ATTRIBUTION = {
 FROZEN = {
     "fixtures/m0-handshake.ndjson":
         "a recorded handshake frame: the engine's own reply text, byte for byte as captured",
+    "fixtures/dune-routines-snapshot.json":
+        "a capture of the migrated routine prompts: the old name survives only inside the real "
+        "host-side names a routine is right to say (node, unit, plugin, vault folder, artefact), "
+        "and Tests/test_routines_speak_dunebot.py replays it off-host",
 }
 
 # The file that defines the needles. Its one line is spelled out, and cannot be avoided.
