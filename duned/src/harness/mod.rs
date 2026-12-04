@@ -59,9 +59,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
-/// How long a turn may run. `DUNE_HARNESS_TURN_TIMEOUT` (seconds) overrides it — a coding agent on a
-/// big refactor legitimately runs longer than a chat reply, so this is a knob and not a constant.
+/// How long a turn may be **silent** before the host gives up on it.
+///
+/// This measures a stall, not the length of the work: every `session/update` the agent sends restarts
+/// the window, so a turn that keeps saying something (a plan, a tool call, a thought, a word) runs
+/// for as long as it needs. Ten minutes of *nothing at all* is a wedged child or a dead socket, and
+/// that is what this cancels. `DUNE_HARNESS_TURN_TIMEOUT` (seconds) overrides it.
 pub const DEFAULT_TURN_TIMEOUT: Duration = Duration::from_secs(600);
+/// The backstop over a whole turn, however busy it is: a turn that never stops talking must still
+/// end, or one bot holds its slot forever. Two hours is past any real build or research pass, so a
+/// turn reaching it is a runaway rather than work. `DUNE_TURN_CEILING_SECS` (seconds) overrides it.
+pub const DEFAULT_TURN_CEILING: Duration = Duration::from_secs(2 * 60 * 60);
 pub const INIT_TIMEOUT: Duration = Duration::from_secs(30);
 pub const SESSION_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long `probe` waits for `initialize` before calling the harness broken.
@@ -408,6 +416,7 @@ pub fn persona_for_session<'a>(
         .then_some(persona)
 }
 
+/// How long a turn may be **silent** — the idle window, reused as the window it always was.
 pub fn turn_timeout() -> Duration {
     std::env::var("DUNE_HARNESS_TURN_TIMEOUT")
         .ok()
@@ -415,6 +424,17 @@ pub fn turn_timeout() -> Duration {
         .filter(|s| *s > 0)
         .map(Duration::from_secs)
         .unwrap_or(DEFAULT_TURN_TIMEOUT)
+}
+
+/// The whole-turn backstop, from `DUNE_TURN_CEILING_SECS`. Read through one function so the turn loop
+/// and the callers that pass a `hard_deadline` cannot disagree about the number.
+pub fn turn_ceiling() -> Duration {
+    std::env::var("DUNE_TURN_CEILING_SECS")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|s| *s > 0)
+        .map(Duration::from_secs)
+        .unwrap_or(DEFAULT_TURN_CEILING)
 }
 
 /// Spawn a driver, `initialize`, print what it negotiated, exit. Short-lived on purpose: it is the
@@ -501,7 +521,9 @@ pub struct TurnOutcome {
     /// counter that shows `0` for a turn nobody measured is a number the owner would trust.
     pub usage: Option<TurnUsage>,
     /// The engine's own context gauge from the **last** `usage_update` it sent this turn: `used` of
-    /// `size`. `None` when it sent none, and the caller then falls back to the prompt's own size.
+    /// `size`, with a running total already differenced down to this turn's request (see
+    /// [`GaugeWatch`]). `None` when it sent none — or sent only figures that cannot describe a
+    /// request — and the caller then falls back to the prompt's own size.
     ///
     /// This is the number the composer's row prints, and it is deliberately not `usage`: `usage` is
     /// what the turn *spent* (prompt plus generation, and on a cached prompt a re-read of the whole
@@ -533,6 +555,65 @@ pub fn context_gauge(
         Some((used, size)) => (used, Some(size)),
         None => (usage.map(|u| u.input_tokens).unwrap_or(0), window),
     }
+}
+
+/// The occupancy of the newest request in **one session**, from the figures a driver reports.
+///
+/// ACP says a `usage_update` carries `used` of `size`: the occupancy of the request the agent just
+/// built. Not every driver means that. opencode's adapter sums every token counter of the message it
+/// just finished — input, output, reasoning, cache read, cache write — and the cache counters grow
+/// with the conversation, so a live host drew `9.5M/1M`: a lifetime figure over the model's window.
+///
+/// A figure **larger than the window it names cannot be an occupancy**, so it is read as a running
+/// total and the newest request is the difference from the previous figure the session reported.
+/// With no earlier figure there is nothing honest to subtract, and the caller falls back to the
+/// prompt's own size rather than printing a number it cannot defend.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct GaugeWatch {
+    /// The last figure this session reported, when its reports are running totals.
+    running: Option<u64>,
+}
+
+impl GaugeWatch {
+    /// One report → the gauge, or `None` when the report cannot describe a request.
+    pub fn observe(&mut self, (used, size): (u64, u64)) -> Option<(u64, u64)> {
+        if used <= size {
+            // It fits the window it names: the driver is measuring the request, not the session, so
+            // it is taken as given and any running total seen earlier is forgotten.
+            self.running = None;
+            return Some((used, size));
+        }
+        // Larger than the window: a session total. What this turn added is the difference from the
+        // last figure, and the first report of a session has none to subtract from.
+        let delta = self
+            .running
+            .and_then(|previous| used.checked_sub(previous))
+            .filter(|added| *added > 0);
+        self.running = Some(used);
+        delta.map(|added| (added, size))
+    }
+}
+
+/// One `GaugeWatch` per session, so the difference across two turns can be taken: a turn starts with a
+/// fresh [`TurnContext`] but the session — and the driver's running total on it — survives.
+fn gauge_ledger() -> &'static StdMutex<std::collections::HashMap<String, GaugeWatch>> {
+    static LEDGER: std::sync::OnceLock<StdMutex<std::collections::HashMap<String, GaugeWatch>>> =
+        std::sync::OnceLock::new();
+    LEDGER.get_or_init(|| StdMutex::new(std::collections::HashMap::new()))
+}
+
+/// Record one `usage_update` for a session and answer the gauge it describes.
+fn observe_gauge(session_id: &str, report: (u64, u64)) -> Option<(u64, u64)> {
+    let mut ledger = gauge_ledger().lock().unwrap();
+    // A host opens a session per conversation over its whole life; the ledger only needs the live
+    // ones, and a clear is cheaper than tracking when a session dies.
+    if ledger.len() > 1024 {
+        ledger.clear();
+    }
+    ledger
+        .entry(session_id.to_string())
+        .or_default()
+        .observe(report)
 }
 
 /// One turn's tokens and money, normalised from whatever the driver called its fields.
@@ -1417,8 +1498,12 @@ async fn drive(
     // The engine's own context gauge, from the last `usage_update` it sends this turn. Held here
     // rather than read off every frame at the end: an agent may send several as the request it is
     // building grows, and the one that matters is the one that describes the request that was sent.
+    // `observe_gauge` strips a driver's running session total down to the newest request.
     let mut context: Option<(u64, u64)> = None;
-    let timeout = turn_timeout();
+    // How long this turn may be **silent**. Not a limit on the work: every update below restarts it,
+    // so a turn that keeps producing words, thoughts or tool calls runs as long as it needs. A turn
+    // that says nothing for this long is stuck, and that is the one thing worth cancelling.
+    let idle_window = turn_timeout();
     // The prompt is about to be written. This is the boundary the app cares about: everything before
     // it was the host (a cold `spawn` + `initialize` + `session/new`), everything after it is the
     // model. `to_prompt` is that boundary as a number, and `sent` is it as an event, so a composer
@@ -1426,9 +1511,12 @@ async fn drive(
     timing.to_prompt = Some(timing.started.elapsed());
     emit(json!({"type": "stage", "stage": "sent", "sessionId": session_id}));
     // The prompt future borrows the session id for the life of the turn; the clone is so the id can
-    // still be moved into the outcome afterwards.
+    // still be moved into the outcome afterwards. **No clock of its own**: `session/prompt` is sent
+    // unbounded and this loop is what ends the wait — on silence, on the ceiling, or on Stop. A
+    // timeout buried in the request cannot tell a build that is working from a child that is wedged,
+    // and it threw away real work at ten minutes.
     let prompt_session = session_id.clone();
-    let mut prompt_future = Box::pin(client.session_prompt_with_usage(&prompt_session, &blocks, timeout));
+    let mut prompt_future = Box::pin(client.session_prompt_with_usage(&prompt_session, &blocks, None));
     // Cancel handling, one flag and two stages: the first tick the caller's switch is seen fires
     // `session/cancel` (the ACP way, a notification — the agent answers the in-flight prompt with
     // `stopReason: "cancelled"`), and the deadline is the arm that ends the wait without the agent's
@@ -1437,11 +1525,14 @@ async fn drive(
     let mut cancelled = false;
     let mut thinking_sent = false;
     let mut cancel_deadline: Option<tokio::time::Instant> = None;
-    // The hard ceiling over the whole turn, covering `initialize` and `session/new` too. `None` is
-    // the CLI's shape: the prompt timeout above is the only clock.
-    let hard_deadline = ctx
-        .hard_deadline
-        .map(|d| tokio::time::Instant::now() + d);
+    // The last time the agent said anything at all. This — not the length of the turn — is what the
+    // silence window measures, and it starts now because the prompt was just written.
+    let mut last_output = tokio::time::Instant::now();
+    // The whole-turn backstop, measured from the turn's own start so it covers `initialize` and
+    // `session/new` too. `ctx.hard_deadline` can tighten it (a caller that wants a shorter turn);
+    // the default is `turn_ceiling()`, two hours, which no real turn reaches.
+    let ceiling = ctx.hard_deadline.unwrap_or_else(turn_ceiling);
+    let ceiling_at = tokio::time::Instant::from_std(timing.started) + ceiling;
     // The loop ends with either the agent's stop reason or the first error. Both paths fall through
     // to the same drain below: a child that says something and then dies (or is cancelled) has
     // already put those words on the event queue, and dropping them would lose the partial answer
@@ -1450,18 +1541,6 @@ async fn drive(
         tokio::select! {
             reply = &mut prompt_future => match reply {
                 Ok(reply) => break Ok(reply),
-                Err(acp::AcpError::Timeout { .. }) => {
-                    // The clock ran out here; say so at the agent too, so it is not left mid-turn with a
-                    // live model socket until the child is killed.
-                    let _ = client.session_cancel(&session_id);
-                    break Err(HarnessError::new(
-                        "harness_timeout",
-                        format!(
-                            "the turn did not finish within {}s; sent `session/cancel`",
-                            timeout.as_secs()
-                        ),
-                    ));
-                }
                 Err(other) => break Err(other.into()),
             },
             _ = tokio::time::sleep(CANCEL_POLL) => {
@@ -1476,6 +1555,19 @@ async fn drive(
                         ));
                     }
                     continue;
+                }
+                // Silence, not length: the one thing worth cancelling is a turn that has stopped
+                // saying anything. Skipped once a Stop is in flight — the owner's decision is
+                // reported as `cancelled`, not as a stall.
+                if !cancelled && last_output.elapsed() >= idle_window {
+                    let _ = client.session_cancel(&session_id);
+                    break Err(HarnessError::new(
+                        "harness_stalled",
+                        format!(
+                            "no output for {}s; sent `session/cancel`",
+                            idle_window.as_secs()
+                        ),
+                    ));
                 }
                 if !cancelled && ctx.cancel.cancelled() {
                     cancelled = true;
@@ -1506,25 +1598,27 @@ async fn drive(
                     }
                 }
             },
-            _ = async {
-                match hard_deadline {
-                    Some(deadline) => tokio::time::sleep_until(deadline).await,
-                    None => std::future::pending::<()>().await,
-                }
-            } => {
+            _ = tokio::time::sleep_until(ceiling_at) => {
+                let _ = client.session_cancel(&session_id);
                 break Err(HarnessError::new(
-                    "harness_timeout",
+                    "harness_ceiling",
                     format!(
-                        "the turn did not finish within {}s (whole-turn ceiling)",
-                        ctx.hard_deadline.map(|d| d.as_secs()).unwrap_or(0)
+                        "the turn passed the {}-second whole-turn ceiling (`DUNE_TURN_CEILING_SECS`); \
+                         sent `session/cancel`",
+                        ceiling.as_secs()
                     ),
                 ));
             },
             event = events.recv() => match event {
                 Ok(acp::Event::Update { session_id, update }) => {
                     updates += 1;
+                    // Anything the agent sends is output: it restarts the silence window, which is
+                    // why a long build that keeps reporting itself is never mistaken for a stall.
+                    last_output = tokio::time::Instant::now();
                     if let Some(seen) = update.usage() {
-                        context = Some(seen);
+                        if let Some(gauge) = observe_gauge(&session_id, seen) {
+                            context = Some(gauge);
+                        }
                     }
                     // The agent has begun saying *something* — a thought, a tool call, or the first
                     // word. Said once, before the update itself, so a composer that was showing
@@ -1538,6 +1632,9 @@ async fn drive(
                 }
                 Ok(acp::Event::Permission { id, request }) => {
                     permission_requests += 1;
+                    // A request is the agent saying something too, and the wait for the owner's
+                    // answer starts the silence window again rather than counting against it.
+                    last_output = tokio::time::Instant::now();
                     // The owner chose "Allow always" for the whole host: answer here, with a button
                     // this very request advertised, and emit no card. That is what makes the
                     // setting apply to every driver — omp and dsh name their buttons
@@ -1603,6 +1700,7 @@ async fn drive(
                     }));
                 }
                 Ok(acp::Event::Notification { method, params }) => {
+                    last_output = tokio::time::Instant::now();
                     emit(json!({"type": "notification", "method": method, "params": params}));
                 }
                 Ok(acp::Event::Closed { reason }) => {
@@ -1634,7 +1732,9 @@ async fn drive(
             acp::Event::Update { session_id, update } => {
                 updates += 1;
                 if let Some(seen) = update.usage() {
-                    context = Some(seen);
+                    if let Some(gauge) = observe_gauge(&session_id, seen) {
+                        context = Some(gauge);
+                    }
                 }
                 note_first_text(timing, &update);
                 emit(update_event(&session_id, &update));
@@ -1843,6 +1943,67 @@ mod tests {
         // other tests: a bogus value must fall back to the default rather than 0 seconds.
         assert_eq!(turn_timeout(), DEFAULT_TURN_TIMEOUT.max(turn_timeout()));
         assert!(turn_timeout() >= Duration::from_secs(1));
+        // The two clocks are separate knobs, and the ceiling is the larger of them by design: the
+        // window is measured in minutes, the backstop in hours.
+        assert_eq!(turn_ceiling(), DEFAULT_TURN_CEILING.max(turn_ceiling()));
+        assert!(DEFAULT_TURN_CEILING > DEFAULT_TURN_TIMEOUT);
+    }
+
+    /// A `usage_update` that fits the window it names is the request's occupancy and is taken as
+    /// given — it must not be differenced against anything.
+    #[test]
+    fn an_occupancy_that_fits_the_window_is_taken_as_given() {
+        let mut watch = GaugeWatch::default();
+        assert_eq!(watch.observe((21_096, 1_048_576)), Some((21_096, 1_048_576)));
+        // Two requests in one turn: the second is drawn, not the sum of them.
+        assert_eq!(watch.observe((40_000, 1_048_576)), Some((40_000, 1_048_576)));
+    }
+
+    /// The live fault: opencode's adapter sums every token counter of the message, cache reads
+    /// included, so a session that has read 9.5M cached tokens reported `used: 9_500_000` against a
+    /// 1M window. That cannot be an occupancy, so it is differenced — and a first report with nothing
+    /// to subtract from is refused rather than drawn as `9.5M/1M`.
+    #[test]
+    fn a_running_session_total_never_pushes_the_gauge_past_the_window() {
+        let mut watch = GaugeWatch::default();
+        // First report of the session: a total, and no earlier figure to subtract. Nothing honest to
+        // draw, so the caller falls back to the prompt's own size.
+        assert_eq!(watch.observe((9_500_000, 1_048_576)), None);
+        // The next turn's report is the running total again: the difference is this request's work.
+        let (used, size) = watch.observe((9_640_000, 1_048_576)).expect("a difference");
+        assert_eq!((used, size), (140_000, 1_048_576));
+        assert!(used <= size, "the gauge may never exceed the window it divides by");
+        // And the one after that, from the figure just seen.
+        let (used, _) = watch.observe((9_700_000, 1_048_576)).expect("a difference");
+        assert_eq!(used, 60_000, "two turns show the second turn's occupancy, not the sum");
+    }
+
+    /// A report that drops back inside the window is a real measurement again, and the stale running
+    /// total must not leak into the next difference.
+    #[test]
+    fn a_report_inside_the_window_clears_the_running_total() {
+        let mut watch = GaugeWatch::default();
+        assert_eq!(watch.observe((2_400_000, 1_048_576)), None);
+        assert_eq!(watch.observe((30_000, 1_048_576)), Some((30_000, 1_048_576)));
+        // The next big figure has no baseline (the watch forgot the old total), so it is refused
+        // rather than differenced against a number from before the measurement changed meaning.
+        assert_eq!(watch.observe((2_500_000, 1_048_576)), None);
+    }
+
+    /// The difference is taken **across turns**, which is what the session-keyed ledger is for: a turn
+    /// gets a fresh `TurnContext`, and the driver's running total does not.
+    #[test]
+    fn two_turns_in_one_session_show_the_second_turns_occupancy() {
+        let session = format!("ledger-test-{}", std::process::id());
+        // Turn one: a running total with nothing before it — refused, so the row uses the prompt.
+        assert_eq!(observe_gauge(&session, (4_800_000, 1_048_576)), None);
+        // Turn two: the difference is the newest request, not the sum of both turns.
+        assert_eq!(
+            observe_gauge(&session, (4_912_000, 1_048_576)),
+            Some((112_000, 1_048_576))
+        );
+        // A different session has its own baseline and cannot borrow this one's.
+        assert_eq!(observe_gauge("ledger-test-other", (20_000, 1_048_576)), Some((20_000, 1_048_576)));
     }
 
     fn update(kind: &str, text: &str) -> acp::SessionUpdate {

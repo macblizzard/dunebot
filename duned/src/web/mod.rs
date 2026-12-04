@@ -1483,7 +1483,9 @@ const REACTION_BY: &str = "Browser";
 /// the tooltip. No unit conversion in Rust — `count_short` is the one formatter.
 #[derive(Clone, Copy)]
 struct PageUsage {
-    /// The newest turn's prompt plus its answer: what this conversation now occupies.
+    /// The newest turn's occupancy of the model's window — the prompt the engine was handed, from
+    /// the same host field the apps read (`usage::gauge_for`). Never the turn's spend and never the
+    /// conversation's lifetime sum.
     used: i64,
     /// The model's context window, when the driver states one.
     window: Option<u64>,
@@ -1506,10 +1508,12 @@ fn current_conversation(web: &Web, bot: &str) -> String {
 
 /// The gauge and the totals for one page render.
 ///
-/// `used` is the newest turn's `input_tokens + output_tokens` — the same number
-/// `GET /v1/bots/{bot}/usage` reports — and `window` is the model's own from the driver's registry.
-/// A conversation with no turn yet reads `0/<window>`: the numerator is a measured zero, the
-/// denominator is still a fact about the model.
+/// `used` and `window` come from [`crate::usage::gauge_for`] — the same function `GET
+/// /v1/bots/{bot}/usage` answers with — so the page cannot draw a different number from the REST
+/// block the apps read. The numerator is the newest turn's prompt (the context the engine was
+/// handed), never the turn's prompt plus its answer and never the conversation's lifetime sum.
+/// `window` is the model's own from the driver's registry. A conversation with no turn yet reads
+/// `0/<window>`: the numerator is a measured zero, the denominator is still a fact about the model.
 fn usage_for_page(web: &Web, bot: &str, conversation_id: &str) -> PageUsage {
     // A conversation the harness turn pipeline owns: its id is the one the transcript records and the
     // one this page's own turns record against, so both halves of the number come from one ledger.
@@ -1527,14 +1531,9 @@ fn usage_for_page(web: &Web, bot: &str, conversation_id: &str) -> PageUsage {
         .store
         .latest_turn_usage(bot, Some(conversation_id))
         .and_then(|turn_id| web.app.store.usage_for_turn(&turn_id));
-    let part = |key: &str| last.as_ref().and_then(|turn| turn[key].as_i64()).unwrap_or(0).max(0);
-    let used = part("input_tokens") + part("output_tokens");
-    let window = binding::load(&web.home, bot).ok().and_then(|bound| {
-        crate::model_catalogue::context_window(&web.home, bound.driver.id,
-                                               bound.binding.model.as_deref())
-    });
+    let (used, window) = crate::usage::gauge_for(&web.home, bot, last.as_ref());
     PageUsage {
-        used,
+        used: used.unwrap_or(0),
         window,
         total: conversation.total_tokens,
         input: conversation.input_tokens,
@@ -1646,7 +1645,12 @@ fn composer_markup(
     let PageUsage { used, window, total, input, output } = *spent;
     // `0/1M` before any turn, `14k/1M` after one: the gauge, not the conversation's lifetime sum.
     // `window` missing is not a zero — the count is printed alone, with no made-up denominator.
+    //
+    // A number past the window is drawn **at limit**, with the word `over`: `9.5M/1M` is not a
+    // measurement any window can have, and printing it invites the reader to distrust the row. The
+    // true figure is still one hover away, in the title, word for word.
     let gauge = match window {
+        Some(limit) if used > limit as i64 => format!("over {}", count_short(limit as i64)),
         Some(limit) => format!("{}/{}", count_short(used), count_short(limit as i64)),
         None => count_short(used),
     };

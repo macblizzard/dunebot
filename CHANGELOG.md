@@ -216,6 +216,20 @@ from the repository's history and the published release pages.
 
 ## [Unreleased]
 
+- **A long turn is no longer cancelled at ten minutes.** The harness clock measured the *length* of a
+  turn — 600 s, then `session/cancel` — so a routine, a build or a research pass was thrown away
+  mid-flight while the bot was still working. It measures **silence** now: every `session/update` the
+  agent sends restarts the window (600 s, `DUNE_HARNESS_TURN_TIMEOUT`), `session/prompt` is sent with
+  no clock of its own, and the row says what happened — *no output for 600s; sent `session/cancel`*.
+  A whole-turn backstop remains for a child that never stops talking (`DUNE_TURN_CEILING_SECS`, two
+  hours), and it names itself as a ceiling rather than pretending the agent timed out.
+- **The context gauge is the newest request, never a session total.** It read `9.5M/1M` because
+  opencode's ACP adapter reports `usage_update.used` as the sum of every token counter of the message,
+  cache reads included; the host took it as the request's occupancy. A figure larger than the window
+  it names cannot be an occupancy, so it is differenced against the previous figure for that session
+  (the first report of a session is dropped rather than drawn), and a number that genuinely exceeds
+  the window is drawn **at limit** — `over 1M` — with the true pair in the tooltip. The web page now
+  reads the same host field the apps do instead of adding the turn's answer to its prompt.
 - **Remove on the device list now forgets the device.** `DELETE /v1/devices/{id}/revoked` was a
   device-only row delete, and a signed-in phone — whose whole device list is the *sessions* list —
   had no second step at all, so eleven rows sat on screen with a **Remove** button that could only

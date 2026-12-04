@@ -48,6 +48,11 @@ public enum SessionLine {
         // now answers `null` for the second case; this guard also covers an older host's `0`.
         guard let used, used > 0 else { return nil }
         guard let limit, limit > 0 else { return TokenCount.short(used) }
+        // A figure past the window is at limit, and says so: `9.5M/1M` is not a measurement any
+        // window can have, and a row that prints it teaches the reader to stop trusting the row.
+        // The true figure is not lost — the composer's tooltip and accessibility label spell out
+        // `\(used) of \(limit)`, which is where an exact number belongs.
+        guard used <= limit else { return "over \(TokenCount.short(limit))" }
         return "\(TokenCount.short(used))/\(TokenCount.short(limit))"
     }
 

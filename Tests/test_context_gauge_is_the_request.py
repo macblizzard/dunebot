@@ -60,6 +60,8 @@ DECODER = read("Sources", "DuneKit", "GatewayEventDecoder.swift")
 MODEL = read("Sources", "DuneAppKit", "AppModel.swift")
 MAC_BAR = read("Apps", "DuneMac", "Conversation", "MacComposerBar.swift")
 PHONE_SCREEN = read("Apps", "DuneMobile", "Views", "ConversationScreen.swift")
+WEB_MOD = read("duned", "src", "web", "mod.rs")
+WEB_JS = read("duned", "src", "web", "assets.rs")
 
 
 def code(text: str) -> str:
@@ -131,9 +133,11 @@ class TheEngineGaugeIsModelled(unittest.TestCase):
     def test_the_last_gauge_of_the_turn_reaches_the_outcome(self) -> None:
         outcome = HARNESS.split("pub struct TurnOutcome {", 1)[1].split("\n}", 1)[0]
         self.assertIn("pub context: Option<(u64, u64)>,", outcome)
-        # Both the streaming loop and the drain that picks up whatever was queued behind the reply.
-        self.assertEqual(HARNESS.count("context = Some(seen);"), 2,
+        # Both the streaming loop and the drain that picks up whatever was queued behind the reply,
+        # and both through the watch that strips a running session total down to one request.
+        self.assertEqual(HARNESS.count("if let Some(gauge) = observe_gauge(&session_id, seen) {"), 2,
                          "a usage update queued behind the final reply must still be recorded")
+        self.assertEqual(HARNESS.count("context = Some(gauge);"), 2)
 
     def test_a_usage_update_is_never_text(self) -> None:
         # Classified out of the reply on the update event…
@@ -171,12 +175,16 @@ class TheSnapshotRouteCountsThePromptToo(unittest.TestCase):
     """`GET /v1/bots/{bot}/usage` between turns answers the same question from the stored row."""
 
     def test_the_context_block_does_not_sum_the_turn(self) -> None:
-        block = USAGE_ROUTE.split("fn context_block(", 1)[1].split("\n}", 1)[0]
+        # Both numbers are read in one place — `gauge_for`, which the block and the web page call —
+        # and the numerator there is the newest turn's prompt alone.
+        block = USAGE_ROUTE.split("pub fn gauge_for(", 1)[1].split("}\n", 1)[0]
         self.assertIn('turn.get("input_tokens").and_then(Value::as_i64)', block)
         self.assertNotIn('"output_tokens"', block,
                          "the reload path must not re-introduce the sum the frame just dropped")
-        self.assertIn('"used": used', block)
-        self.assertIn('"window": window', block)
+        framed = USAGE_ROUTE.split("fn context_block(", 1)[1].split("}\n", 1)[0]
+        self.assertIn("let (used, window) = gauge_for(home, bot, last);", framed)
+        self.assertIn('"used": used', framed)
+        self.assertIn('"window": window', framed)
 
 
 class BothAppsDrawTheHostsPair(unittest.TestCase):
@@ -192,6 +200,78 @@ class BothAppsDrawTheHostsPair(unittest.TestCase):
         self.assertIn("SessionLine.context(used: used, limit: limit)", code(ROW))
         self.assertIn('return "\\(TokenCount.short(used))/\\(TokenCount.short(limit))"', PILL)
         self.assertIn("contextUsed = record.used", MODEL)
+
+
+class ACumulativeReportIsNotAnOccupancy(unittest.TestCase):
+    """The second live fault: the row read `9.5M/1M`.
+
+    opencode's ACP adapter reports `usage_update.used` as the sum of every token counter of the
+    message it just finished — input, output, reasoning, cache read, cache write — and the cache
+    counters grow with the conversation. ACP says `used` is the request's occupancy, so the host took
+    the number at face value and divided a session total by the model's window.
+
+    The rule now: a figure larger than the window it names **cannot** be an occupancy. It is read as a
+    running total and the newest request is the difference from the previous figure for that session;
+    the first report of a session has nothing to subtract from, so it is dropped and the row falls
+    back to the prompt's size. Nothing anywhere adds two turns together.
+    """
+
+    def test_the_watch_is_the_only_reader_of_a_usage_report(self) -> None:
+        watch = HARNESS.split("impl GaugeWatch {", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("pub fn observe(&mut self, (used, size): (u64, u64))", watch)
+        # A report that fits the window is taken as given…
+        self.assertIn("if used <= size {", watch)
+        # …and one that does not is differenced against the last figure for the session.
+        self.assertIn("used.checked_sub(previous)", watch)
+        self.assertIn("self.running = Some(used);", watch)
+        # The subtraction is per session, so two turns in one conversation can be differenced.
+        self.assertIn("std::collections::HashMap<String, GaugeWatch>", HARNESS)
+
+    def test_a_first_running_total_is_dropped_rather_than_drawn(self) -> None:
+        # With no earlier figure the difference is unknown, and `None` is what makes the caller fall
+        # back to the prompt instead of printing a number it cannot defend.
+        watch = HARNESS.split("impl GaugeWatch {", 1)[1].split("\n}\n", 1)[0]
+        delta = watch.split("let delta = self", 1)[1].split(";\n", 1)[0]
+        self.assertIn(".and_then(|previous| used.checked_sub(previous))", delta,
+                      "an absent baseline must produce no difference, not the whole total")
+        self.assertIn(".filter(|added| *added > 0)", delta,
+                      "a report that did not grow describes no new request")
+
+    def test_no_frame_sums_two_turns_into_the_gauge(self) -> None:
+        # Both turn pipelines hand the one helper the engine's pair and the registry's window; a
+        # second arithmetic rule in a frame is how `input + output` got into the row the first time.
+        self.assertIn("harness::context_gauge(Some(&usage), engine_context, window)", HARNESS_TURN)
+        self.assertIn("crate::harness::context_gauge(Some(&usage), outcome.context, window)",
+                      WEB_TURN)
+        for source, name in ((HARNESS_TURN, "the harness turn frame"),
+                             (WEB_TURN, "the web turn frame")):
+            self.assertNotIn("input_tokens + output_tokens", code(source),
+                             f"{name} adds the generation (or the spend) to the occupancy")
+            self.assertNotIn("session_total_tokens +", code(source), name)
+
+    def test_a_gauge_past_the_window_is_drawn_at_limit(self) -> None:
+        # Web: the server render and the stream write the same word, and the exact pair stays in the
+        # title (the page) and the tooltip (the apps).
+        gauge = WEB_MOD.split("let gauge = match window {", 1)[1].split("\n    };", 1)[0]
+        self.assertIn('Some(limit) if used > limit as i64 => format!("over {}", count_short(limit as i64))',
+                      gauge, "the page must not print an impossible `9.5M/1M`")
+        script = WEB_JS.split("function setContext(used, window) {", 1)[1].split("\n  }", 1)[0]
+        self.assertIn('node.textContent = "over " + shortCount(limit);', script)
+        # Apps: one formatter, so the Mac and the iPhone cannot disagree.
+        context = PILL.split("public static func context(used: Int?, limit: Int?) -> String? {", 1)[1]
+        context = context.split("\n    }", 1)[0]
+        self.assertIn('guard used <= limit else { return "over \\(TokenCount.short(limit))" }', context)
+        # The bar clamps rather than overflowing its track.
+        self.assertIn("return min(1, Double(contextUsed) / Double(contextMax))", MODEL)
+        # …and the true number is still spoken: the row's tooltip and label carry both figures.
+        self.assertIn('parts.append("\\(used) of \\(limit) tokens of context in this conversation")', ROW)
+
+    def test_the_page_and_the_route_answer_from_one_function(self) -> None:
+        # The page used to add the turn's answer to its prompt, which is a third rule for one number.
+        self.assertIn("crate::usage::gauge_for(&web.home, bot, last.as_ref())", WEB_MOD)
+        self.assertNotIn('part("output_tokens")', WEB_MOD,
+                         "the page must not compute its own numerator")
+        self.assertIn("pub fn gauge_for(", USAGE_ROUTE)
 
 
 if __name__ == "__main__":

@@ -1219,9 +1219,11 @@ async fn run_turn(st: &Arc<AppState>, input: &TurnInput, bot: &str, turn_id: &st
         }
     };
 
-    // The ceiling: the prompt clock the harness already keeps, plus the init/session steps before
-    // it, under one hard deadline. A wedged child therefore always ends in an error event.
-    let ceiling = harness::turn_timeout();
+    // The ceiling: a backstop over the whole turn (two hours by default), covering the init/session
+    // steps before the prompt as well. The clock the harness actually enforces is **silence** — a
+    // turn that keeps producing updates is never cut off — so this is only here for a child that
+    // talks forever, and a wedged child therefore always ends in an error event too.
+    let ceiling = harness::turn_ceiling();
     let ctx = harness::TurnContext {
         conversation: session.clone(),
         context,
@@ -2589,7 +2591,9 @@ impl RoutineFire {
     /// the transcript. `None` when the turn failed or said nothing.
     pub(crate) async fn outcome_with_text(mut self) -> (String, String, Option<String>) {
         let turn_id = self.turn_id.clone();
-        let ceiling = harness::turn_timeout() + harness::INIT_TIMEOUT + harness::SESSION_TIMEOUT
+        // Waits for the turn's own ceiling plus the steps that open a session, so it can never be
+        // the thing that ends a turn the harness is still running.
+        let ceiling = harness::turn_ceiling() + harness::INIT_TIMEOUT + harness::SESSION_TIMEOUT
             + std::time::Duration::from_secs(60);
         let deadline = tokio::time::Instant::now() + ceiling;
         loop {

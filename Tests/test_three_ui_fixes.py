@@ -201,12 +201,12 @@ class TheComposerNamesTheModelAndItsContext(unittest.TestCase):
             self.assertNotIn("ComposerModelPill(", source, name)
 
     def test_the_numbers_come_from_the_host_and_the_shared_token_rule(self) -> None:
-        # `TokenCount`, the rule the phone's header already prints, not a second rounding. Five uses
-        # of the one rounding: the context gauge's two halves, the gauge with no denominator, and the
-        # session total with and without its `+turn` tail (the tooltip's, since the row stopped
-        # printing a delta). A seventh formatter elsewhere would still be a second answer; this
-        # counts the rule's own call sites.
-        self.assertEqual(self.LINE.count("TokenCount.short("), 5)
+        # `TokenCount`, the rule the phone's header already prints, not a second rounding. Six uses
+        # of the one rounding: the context gauge's two halves, the at-limit word, the gauge with no
+        # denominator, and the session total with and without its `+turn` tail (the tooltip's, since
+        # the row stopped printing a delta). A seventh formatter elsewhere would still be a second
+        # answer; this counts the rule's own call sites.
+        self.assertEqual(self.LINE.count("TokenCount.short("), 6)
         self.assertIn('"\\(TokenCount.short(used))/\\(TokenCount.short(limit))"', self.LINE)
         self.assertIn("guard let limit, limit > 0 else { return TokenCount.short(used) }", self.LINE)
         # A provider and a model, in the host's own words; a name that already carries a slash is

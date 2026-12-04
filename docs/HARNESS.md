@@ -64,8 +64,11 @@ negotiated capabilities, exit non-zero if that fails. Run it before trusting `ru
 
 **Exit codes.** `0` when the turn (or the probe) succeeded; `1` when it did not — with the reason on
 stderr and an `error` line on stdout; `2` for a usage error (a missing `--prompt`, an unknown flag),
-which starts nothing. A turn that hits `DUNE_HARNESS_TURN_TIMEOUT` sends `session/cancel`, reports
-`harness_timeout` and exits `1`; the child is then SIGTERM'd, given 5 s, and SIGKILL'd.
+which starts nothing. A turn that goes **silent** for `DUNE_HARNESS_TURN_TIMEOUT` seconds (600 by
+default) sends `session/cancel`, reports `harness_stalled` with the sentence "no output for 600s; sent
+`session/cancel`", and exits `1`; the child is then SIGTERM'd, given 5 s, and SIGKILL'd. A turn that
+keeps producing updates is **never** cancelled for its length — only the whole-turn backstop
+(`DUNE_TURN_CEILING_SECS`, two hours by default) ends it, and that one reports `harness_ceiling`.
 
 ## Asking the owner
 
@@ -1247,10 +1250,21 @@ the session total. In order:
 3. `context_max` is the usage update's `size` when there is one, else the model's own context window
    from the driver's registry, else `null` — and the row then prints the count with no denominator
    rather than a made-up one.
+4. **A figure larger than the window it names is a running total, not an occupancy.** Some drivers
+   report the session's spend in `used` — opencode's adapter sums every token counter of the last
+   message, cache reads included — and a live host drew `9.5M/1M` from it. `used > size` cannot be
+   an occupancy, so `harness::GaugeWatch` keeps the last figure per session and the newest request is
+   the **difference** from it; the first report of a session has nothing to subtract from and is
+   dropped (the row falls back to the prompt size). Nothing on the path adds two turns together.
 
 The row the apps draw is `used/window` (`SessionLine.context(used:limit:)`, `123k/1M`); the spend
-stays in its tooltip. `GET /v1/bots/{bot}/usage` answers the same gauge as `context: {used, window}`
-from the newest stored turn's `input_tokens`, which is what a reader that arrives between turns sees.
+stays in its tooltip. A number that genuinely exceeds the window is drawn **at limit** with the word
+`over` (`over 1M`) on the page and the apps, and `AppModel.contextFraction` clamps at `1`: an
+impossible pair teaches the reader to distrust the row, and the exact figure is still spelled out in
+the tooltip and the accessibility label. `GET /v1/bots/{bot}/usage` answers the same gauge as
+`context: {used, window}` from the newest stored turn's `input_tokens` (`usage::gauge_for`, the one
+place both numbers are read, which the web page calls too), which is what a reader that arrives
+between turns sees.
 
 * The numbers come from ACP's `PromptResponse.usage`, normalised (`inputTokens` / `input_tokens` /
   `promptTokens` are all accepted) in `harness::usage_from_reply`. Nothing is estimated: a driver that
@@ -1398,8 +1412,13 @@ session_new_ms=0` with `prompt_bytes` down from the context-carrying 173 to the 
 
 * **One turn per bot.** The running table answers `409 turn_running` for a second send; another
   bot's slot is its own.
-* **A turn timeout.** The `DUNE_HARNESS_TURN_TIMEOUT` knob, plus the init/session steps, under one
-  whole-turn ceiling: a wedged child ends in an `error` event and an idle bot.
+* **A silence clock, not a length.** `DUNE_HARNESS_TURN_TIMEOUT` (600 s) is how long the agent may
+  go **without a single update** before the host sends `session/cancel`; every `session/update`
+  restarts it, so a build, a routine or a research pass that keeps reporting itself runs as long as
+  it needs. `session/prompt` is sent with no clock of its own, because a number chosen for chat
+  replies cannot tell a working turn from a wedged one.
+* **A whole-turn backstop.** `DUNE_TURN_CEILING_SECS` (7200 s) ends a turn that never stops talking,
+  and says so: `harness_ceiling`, "passed the 7200-second whole-turn ceiling".
 * **A child that dies mid-turn** surfaces `error` (`harness_closed`), keeps whatever partial text
   it streamed, marks the bot idle, and the next send spawns a fresh child. The integration test
   (`tests/harness_turn.rs`) drives all of this against the fake ACP child.
