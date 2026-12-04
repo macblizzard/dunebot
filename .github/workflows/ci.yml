@@ -61,7 +61,7 @@ jobs:
   # read — a guard that silently skips the compiler is worse than a wasted runner.
   changes:
     name: What changed
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux]
     outputs:
       mac: ${{ steps.filter.outputs.mac }}
     steps:
@@ -258,7 +258,7 @@ jobs:
   # `Tools/qa`; the host service is the Rust crate in `duned/` now, and this is its only job.
   duned:
     name: duned (Rust host service)
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux]
     # No timeout is set on purpose: a cold cargo build of a bundled-SQLite crate is the slowest
     # thing here, and a 15-minute default would cancel it on a busy pool rather than report.
     steps:
@@ -302,7 +302,7 @@ jobs:
 
   hygiene:
     name: Secret and script hygiene
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -337,7 +337,7 @@ jobs:
     # *release*, and a PR branch cannot repair them. This is the alarm that a hand-cut release left
     # the landing page or the README on an older build — the failure nobody notices by hand.
     if: github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
