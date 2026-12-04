@@ -103,6 +103,22 @@ def latest_app_release(github: GitHub, repo: str) -> dict:
     raise SystemExit("sync_store: no app release carrying an .ipa asset was found")
 
 
+def is_private(github: GitHub, repo: str) -> bool:
+    """Whether this repository's release assets need a token to read.
+
+    A private repository serves no anonymous URL at all: `<host>/<repo>/releases/download/…` answers
+    404 to every client, token or not, and there is no Pages site. Probing those URLs would report a
+    breakage on every correct release, so the caller asks first and verifies the asset instead.
+    """
+    status, raw = github.request(f"{API}/repos/{repo}")
+    if status >= 300:
+        return False  # cannot tell: keep the public behaviour rather than guess
+    try:
+        return bool(json.loads(raw or b"{}").get("private"))
+    except json.JSONDecodeError:
+        return False
+
+
 def release_for(github: GitHub, repo: str, at: str | None) -> dict:
     if at:
         return github.json(f"{API}/repos/{repo}/releases/tags/{at}")
@@ -141,7 +157,8 @@ def ipa_metadata(ipa: bytes) -> tuple[str, str, str]:
 
 
 def desired_manifest(current: dict | None, repo: str, ipa: dict, ipa_bytes: bytes,
-                     version: str, build: str, bundle: str, notes: str) -> dict:
+                     version: str, build: str, bundle: str, notes: str,
+                     probe: bool = True) -> dict:
     base = f"https://github.com/{repo}/releases/latest/download"
     digest = hashlib.sha256(ipa_bytes).hexdigest()
     previous = ((current or {}).get("apps") or [{}])[0].get("versions") or [{}]
@@ -201,7 +218,7 @@ def desired_manifest(current: dict | None, repo: str, ipa: dict, ipa_bytes: byte
 
     # A header or icon that 404s makes the source page in AltStore render as a broken tile.
     for key in ("iconURL", "headerURL"):
-        if manifest.get(key) and not url_ok(manifest[key]):
+        if manifest.get(key) and probe and not url_ok(manifest[key]):
             manifest[key] = f"{base}/icon-512.png" if key == "iconURL" else None
         if manifest.get(key) is None:
             manifest.pop(key, None)
@@ -391,6 +408,7 @@ def main() -> int:
     args = parser.parse_args()
 
     github = GitHub(resolve_token(args.token))
+    private = is_private(github, args.repo)
     release = release_for(github, args.repo, args.at)
     ipa_asset = asset_named(release, ".ipa")
     if not ipa_asset:
@@ -400,7 +418,8 @@ def main() -> int:
     if not args.check:
         ensure_icon(github, args.repo, release)
     current, current_asset = served_manifest(github, release)
-    wanted = desired_manifest(current, args.repo, ipa_asset, ipa, version, build, bundle, args.notes)
+    wanted = desired_manifest(current, args.repo, ipa_asset, ipa, version, build, bundle, args.notes,
+                              probe=not private)
 
     print(f"release   {release['tag_name']}  ipa {ipa_asset['name']}  {version} ({build})  {len(ipa)} bytes")
     served_entry = ((current or {}).get("apps") or [{}])[0].get("versions") or [{}]
@@ -408,7 +427,11 @@ def main() -> int:
     wanted_entry = wanted["apps"][0]["versions"][0]
     manifest_drift = any(str(served_entry.get(k)) != str(wanted_entry.get(k)) for k in
                          ("version", "buildVersion", "downloadURL", "size", "sha256"))
-    broken = [(label, url) for label, url in manifest_urls(current) if not url_ok(url)]
+    # A private repository has no anonymous URL to probe; its asset is the only readable proof, and
+    # the manifest comparison above already covers it.
+    broken = [] if private else [(label, url) for label, url in manifest_urls(current) if not url_ok(url)]
+    if private:
+        print("probe     skipped — a private repository serves no anonymous release URL")
     for label, url in broken:
         print(f"broken    {label} {url}")
     if not manifest_drift and not broken:
@@ -480,28 +503,38 @@ def main() -> int:
         print(f"removed   gh-pages:{name}")
 
     failures = []
-    for label, url in manifest_urls(wanted):
-        if not url_ok(url):
-            print(f"still broken after repair  {label} {url}")
-            failures.append(label)
-    for label, url in (("release", f"https://github.com/{args.repo}/releases/latest/download/altstore.json"),
-                       ("pages", f"https://{args.repo.split('/')[0]}.github.io/{args.repo.split('/')[1]}/altstore.json")):
-        try:
-            with urllib.request.urlopen(url, timeout=60) as response:
-                served = json.loads(response.read())
-            newest = served["apps"][0]["versions"][0]
-            ok = newest["version"] == version and str(newest["buildVersion"]) == build
-            print(f"{label:<9} {'ok' if ok else 'STALE'}  {newest['version']} ({newest['buildVersion']})")
-            if not ok:
+    if private:
+        reread, _ = served_manifest(github, release_for(github, args.repo, release["tag_name"]))
+        newest = (((reread or {}).get("apps") or [{}])[0].get("versions") or [{}])
+        newest = newest[0] if newest else {}
+        ok = str(newest.get("version")) == version and str(newest.get("buildVersion")) == build
+        print(f"release   {'ok' if ok else 'STALE'}  {newest.get('version')} ({newest.get('buildVersion')})"
+              f" — asset read back with the token")
+        if not ok:
+            failures.append("release")
+    else:
+        for label, url in manifest_urls(wanted):
+            if not url_ok(url):
+                print(f"still broken after repair  {label} {url}")
                 failures.append(label)
-        except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, json.JSONDecodeError) as error:
-            print(f"{label:<9} unreadable — {error}")
-            failures.append(label)
+        for label, url in (("release", f"https://github.com/{args.repo}/releases/latest/download/altstore.json"),
+                           ("pages", f"https://{args.repo.split('/')[0]}.github.io/{args.repo.split('/')[1]}/altstore.json")):
+            try:
+                with urllib.request.urlopen(url, timeout=60) as response:
+                    served = json.loads(response.read())
+                newest = served["apps"][0]["versions"][0]
+                ok = newest["version"] == version and str(newest["buildVersion"]) == build
+                print(f"{label:<9} {'ok' if ok else 'STALE'}  {newest['version']} ({newest['buildVersion']})")
+                if not ok:
+                    failures.append(label)
+            except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, json.JSONDecodeError) as error:
+                print(f"{label:<9} unreadable — {error}")
+                failures.append(label)
 
     # Freshly uploaded release assets can 404 for a few seconds while the CDN catches up — but only
     # a run that actually uploaded something can be looking at that window. A failure with nothing
     # uploaded is a real one, and waiting ten seconds would only delay the report.
-    if failures and (manifest_drift or page_drift or readme_drift):
+    if failures and not private and (manifest_drift or page_drift or readme_drift):
         import time
         time.sleep(10)
         return main_verify_only(args.repo, version, build)
