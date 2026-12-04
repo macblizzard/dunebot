@@ -369,7 +369,8 @@ public struct BotActivityTracker: Sendable {
             // until the next one starts. This is the run's failure, not the transport's — the
             // caller only hands it here when the error names this bot's own session.
             hostFailed(botID: botID)
-        case .ready, .state, .contextUsage, .turnUsage, .sessionUpdated, .reactionUpdated, .unknown:
+        case .ready, .state, .contextUsage, .turnUsage, .sessionUpdated, .reactionUpdated,
+             .botMessage, .unknown:
             // A transport state is not a bot's state, and a reaction is somebody's emoji rather
             // than work in flight. A usage frame arrives with the completion it belongs to.
             break

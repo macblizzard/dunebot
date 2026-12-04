@@ -452,12 +452,17 @@ class TheModuleFitsTheRepo(unittest.TestCase):
     def test_every_surface_that_draws_a_face_uses_the_one_view(self) -> None:
         # The tripwire this file was written with ("nothing calls this yet") has fired: the view is
         # adopted, so what is pinned now is the *reverse* — no surface may keep a second face.
+        # `Sources/DuneUI/BotMessageRow.swift` is on the list because it is the *only* place a
+        # bot-to-bot row draws the other bot's face: both transcripts hand it a `BotFaceChoice` and
+        # it draws `BotAvatarView`. A private `Image` there would be a second face system in the one
+        # row the two apps share — and the Mac's transcript row left this list with it, because the
+        # face it used to draw for such a message is now the shared row's.
         surfaces = [
+            "Sources/DuneUI/BotMessageRow.swift",
             "Apps/DuneMobile/Views/BotListScreen.swift",
             "Apps/DuneMobile/Views/ConversationScreen.swift",
             "Apps/DuneMobile/Views/ConversationDrawer.swift",
             "Apps/DuneMobile/Views/BotModelSettingsScreen.swift",
-            "Apps/DuneMac/Conversation/TranscriptRowView.swift",
             "Apps/DuneMac/Conversation/ConversationHeader.swift",
             "Apps/DuneMac/Workspace/MacBotPanel.swift",
             "Apps/DuneMac/Sidebar/SidebarBotList.swift",

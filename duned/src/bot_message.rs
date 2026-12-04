@@ -1219,7 +1219,69 @@ pub(crate) async fn run_message<E: Deliverer + ?Sized, R: RecordTransfer + ?Size
         plan.message.len(),
         if delivered.reply.is_some() { "replied" } else { "sent" },
     );
+    // The rows both chats draw. After the record, before the answer: a client reading the pair list
+    // and one reading the transcript then agree about what happened.
+    record_exchange(
+        st,
+        &plan.sender,
+        plan.sender_profile.as_deref(),
+        profile,
+        &delivered.session_id,
+        &plan.message,
+        &plan.text,
+        delivered.reply.as_deref(),
+    );
     Ok(message_body(profile, &plan, &delivered))
+}
+
+/// The one exchange, written into both transcripts.
+///
+/// The receiver's row is `in`: the words arrived, the label stays inside `content` so the agent
+/// reads a normal user message, and nothing about the human-facing row has to be parsed. The
+/// sender's row is `out` and carries the reply when there is one — that is the whole point of
+/// writing it on both sides: the owner sees the traffic in whichever chat he happens to have open,
+/// without asking either bot whether anything arrived.
+///
+/// An exchange needs **two profiles**. A message from a cron job or the desktop pet names no sender
+/// bot, so there is no second chat to draw it in and nothing to draw *this* chat's row from that the
+/// labelled sentence does not already say: those writes nothing here, exactly as before.
+///
+/// Neither write can fail the send: the message is already delivered by the time this runs, and a
+/// display row that could not be stored must not turn a delivered message into an error.
+fn record_exchange(
+    st: &AppState,
+    sender: &str,
+    sender_profile: Option<&str>,
+    target: &str,
+    session_id: &str,
+    labelled: &str,
+    text: &str,
+    reply: Option<&str>,
+) {
+    let Some(sender_bot) = sender_profile else { return };
+    // The receiver's transcript: incoming, the labelled payload, no reply of its own (its answer is
+    // an ordinary assistant row that the turn already writes).
+    let incoming = st.store.append_bot_message(
+        target, session_id, sender_bot, target, "in", labelled, text, None,
+    );
+    if let Some(row) = st.store.harness_row(target, incoming) {
+        crate::harness_turn::publish_bot_message(target, &row);
+    }
+    // The sender's transcript: outgoing, and the reply rides with it.
+    let content = label(sender, target, text, sender_profile);
+    let outgoing = st.store.append_bot_message(
+        sender_bot,
+        session_id,
+        sender_bot,
+        target,
+        "out",
+        &content,
+        text,
+        reply,
+    );
+    if let Some(row) = st.store.harness_row(sender_bot, outgoing) {
+        crate::harness_turn::publish_bot_message(sender_bot, &row);
+    }
 }
 
 /// The `ask` route minus the HTTP plumbing.
@@ -1322,6 +1384,19 @@ pub(crate) async fn run_ask<E: Deliverer + ?Sized, R: RecordTransfer + ?Sized>(
         &format!("/v1/bots/{profile}/ask"),
         plan.message.len(),
         if reply.is_some() { "answered" } else { "timeout" },
+    );
+    // An ask is the same exchange with a longer wait: the receiver's row is the question, the
+    // sender's carries the answer. A pet's ask has no other chat to write into (no profile id), so
+    // only the receiver's transcript gains a row — the pet has no conversation to draw it in.
+    record_exchange(
+        st,
+        &plan.sender,
+        plan.sender_profile.as_deref(),
+        profile,
+        &poll,
+        &plan.message,
+        &plan.text,
+        reply.as_deref(),
     );
     Ok(ask_body(profile, &plan, &poll, reply.as_deref()))
 }
@@ -1811,6 +1886,90 @@ mod tests {
         assert_eq!(entries[0].4, "ship it");
         assert!(entries[0].5 > 0.0);
         assert_eq!(st.store.push_prompt("ops").unwrap().1, "program");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The exchange is a row in **both** transcripts: incoming on the receiver's, outgoing (with the
+    /// reply) on the sender's. Without it neither chat showed the traffic, and the owner had to ask a
+    /// bot whether anything arrived.
+    #[tokio::test]
+    async fn an_exchange_is_a_row_in_both_transcripts() {
+        let dir = scratch("both-transcripts");
+        let st = test_state(&dir);
+        st.store.set_bot_session("ops", "20260101_000000_abcdef");
+        let engine = FakeEngine { reply: Some("in the vault now".to_string()), ..Default::default() };
+        let recorded: Mutex<Recorded> = Mutex::new(Vec::new());
+
+        run_message(
+            &st,
+            "ops",
+            br#"{"text":"did the backup land?","from":"assistant","from_profile":"aria"}"#,
+            &engine,
+            &recorder(&recorded),
+        )
+        .await
+        .expect("delivered");
+
+        // The receiver's chat: it arrived, from Aria, and the label is not the drawn words.
+        let inbox = st.store.harness_page("ops", None, 20);
+        assert_eq!(inbox.len(), 1, "one row, and it is the message");
+        assert_eq!(inbox[0].kind, crate::store::KIND_BOT_MESSAGE);
+        assert_eq!(inbox[0].bot_direction.as_deref(), Some("in"));
+        assert_eq!(inbox[0].bot_from.as_deref(), Some("aria"));
+        assert_eq!(inbox[0].bot_to.as_deref(), Some("ops"));
+        assert_eq!(inbox[0].bot_text.as_deref(), Some("did the backup land?"));
+        assert!(inbox[0].bot_reply.is_none(), "the answer is the receiver's own row");
+
+        // The sender's chat: it left, and the answer came back with it.
+        let sent = st.store.harness_page("aria", None, 20);
+        assert_eq!(sent.len(), 1, "the sender's chat draws the same exchange");
+        assert_eq!(sent[0].bot_direction.as_deref(), Some("out"));
+        assert_eq!(sent[0].bot_from.as_deref(), Some("aria"));
+        assert_eq!(sent[0].bot_to.as_deref(), Some("ops"));
+        assert_eq!(sent[0].bot_text.as_deref(), Some("did the backup land?"));
+        assert_eq!(sent[0].bot_reply.as_deref(), Some("in the vault now"));
+
+        // The agent-visible payload keeps the label the harness has always read.
+        assert_eq!(
+            inbox[0].content, "Assistant (aria) → Ops: did the backup land?",
+            "a bot message is still a normal user row to the receiving agent"
+        );
+        assert_eq!(sent[0].content, "Assistant (aria) → Ops: did the backup land?");
+        assert_eq!(inbox[0].role, "user");
+        assert_eq!(sent[0].role, "assistant");
+
+        // And the transcript route answers the participants, so no client has to parse the label.
+        let row = crate::harness_turn::message_json(&inbox[0], None);
+        assert_eq!(row["kind"], "bot-message");
+        assert_eq!(row["bot_message"]["from"], "aria");
+        assert_eq!(row["bot_message"]["to"], "ops");
+        assert_eq!(row["bot_message"]["direction"], "in");
+        assert_eq!(row["bot_message"]["text"], "did the backup land?");
+        assert_eq!(row["text"], inbox[0].content, "the stored row is unchanged for old readers");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An owner's own message is not a bot message: no kind, no participants, no reply.
+    #[tokio::test]
+    async fn an_owner_message_carries_no_participants() {
+        let dir = scratch("owner-message");
+        let st = test_state(&dir);
+        st.store.set_bot_session("ops", "20260101_000000_abcdef");
+        st.store.append_harness_message("ops", "20260101_000000_abcdef", "t1", "user", "hello");
+        let engine = FakeEngine::default();
+        let recorded: Mutex<Recorded> = Mutex::new(Vec::new());
+
+        let rows = st.store.harness_page("ops", None, 20);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].kind, crate::store::KIND_CHAT);
+        assert!(rows[0].bot_from.is_none() && rows[0].bot_to.is_none());
+        assert!(rows[0].bot_direction.is_none() && rows[0].bot_text.is_none());
+        // A plain send writes no display row of its own: the turn pipeline owns that row.
+        run_message(&st, "ops", br#"{"text":"hello"}"#, &engine, &recorder(&recorded))
+            .await
+            .expect("delivered");
+        assert_eq!(st.store.harness_page("ops", None, 20).len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

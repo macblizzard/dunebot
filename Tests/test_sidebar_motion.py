@@ -184,9 +184,12 @@ class TheScrollDoesNotFollowAWidth(unittest.TestCase):
         holds(self, "if followsGrowth, lastVerdict != false {", PROBE)
 
     def test_one_follow_is_in_flight(self) -> None:
-        # Four retrying jumps per frame of a resize is the "jumps up or down" in the report.
-        holds(self, "guard !followInFlight else { return }", PROBE)
-        holds(self, "scrollToBottom(attempts: 4) { [weak self] in self?.followInFlight = false }", PROBE)
+        # Four retrying jumps per frame of a resize is the "jumps up or down" in the report. The
+        # flag became `TranscriptTailFollow` when the fix for the streaming flicker landed: one jump
+        # in flight, a chunk during it swallowed, one catch-up when it lands.
+        holds(self, "private var tailFollow = TranscriptTailFollow()", PROBE)
+        holds(self, "guard tailFollow.grew(to: height) else { return }", PROBE)
+        holds(self, "scrollToBottom(attempts: 1) { [weak self] in", PROBE)
 
     def test_a_pane_toggle_asks_the_transcript_for_nothing(self) -> None:
         for name in ("func toggleSidebar() {", "func toggleBotPanel() {"):

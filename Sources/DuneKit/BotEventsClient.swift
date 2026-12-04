@@ -302,6 +302,21 @@ public enum BotEventDecoder {
                                    input: body["detail"]?.stringValue ?? "")]
             }
 
+        case "bot.message":
+            // One bot addressing another, stored on the host and pushed so an open chat draws it
+            // without waiting for a re-read. The payload is the same row `GET …/messages` answers,
+            // which is what keeps the two shapes from drifting.
+            guard let id = body["id"]?.intValue,
+                  let bot = BotEventsClient.botMessage(body["bot_message"])
+            else { return [] }
+            return [.botMessage(session: session,
+                                entry: TranscriptEntry(id: "harness-\(id)",
+                                                       rowID: id,
+                                                       role: bot.isOutgoing ? .assistant : .user,
+                                                       text: bot.text,
+                                                       at: body["at"]?.intValue.map { Date(timeIntervalSince1970: Double($0)) },
+                                                       botMessage: bot))]
+
         case "server_request":
             // The frame *is* a JSON-RPC request (`{jsonrpc, id, method, params}`), built by the
             // daemon's `OwnerEvent::frame` for every surface so no two can drift. `jsonrpc` is
@@ -1204,15 +1219,23 @@ public struct HarnessTranscriptRow: Sendable, Equatable {
     public let at: Date?
     public let turnID: String?
     public let sessionID: String?
+    /// `chat` for everything a person or the agent said, `bot-message` for one bot addressing another.
+    public let kind: String
+    /// The participants of a bot message, when this row is one.
+    public let botMessage: TranscriptEntry.BotMessage?
 
     public init(id: Int64, role: String, text: String, at: Date? = nil,
-                turnID: String? = nil, sessionID: String? = nil) {
+                turnID: String? = nil, sessionID: String? = nil,
+                kind: String = "chat",
+                botMessage: TranscriptEntry.BotMessage? = nil) {
         self.id = id
         self.role = role
         self.text = text
         self.at = at
         self.turnID = turnID
         self.sessionID = sessionID
+        self.kind = kind
+        self.botMessage = botMessage
     }
 }
 
@@ -1969,7 +1992,9 @@ extension BotEventsClient {
                                             text: (row["text"] as? String) ?? "",
                                             at: Self.date(row["at"]),
                                             turnID: row["turn_id"] as? String,
-                                            sessionID: row["session_id"] as? String)
+                                            sessionID: row["session_id"] as? String,
+                                            kind: (row["kind"] as? String) ?? "chat",
+                                            botMessage: Self.botMessage(row["bot_message"]))
             }
             return HarnessTranscript(bot: name,
                                       sessionID: (object["session_id"] as? String)
@@ -2977,6 +3002,25 @@ extension BotEventsClient {
         if seconds <= 0 { return nil }
         if seconds > 100_000_000_000 { seconds /= 1000 }
         return Date(timeIntervalSince1970: seconds)
+    }
+
+    /// The participants of a bot-message row, from the host's `bot_message` block.
+    ///
+    /// Pure and additive: an older host sends no block, an older client ignores one, and a row is
+    /// still drawn as the message it is either way. A block without both ends is not a bot message —
+    /// a direction with nobody on one side would draw an arrow to an empty name.
+    static func botMessage(_ value: Any?) -> TranscriptEntry.BotMessage? {
+        guard let object = value as? [String: Any],
+              let from = object["from"] as? String, !from.isEmpty,
+              let to = object["to"] as? String, !to.isEmpty
+        else { return nil }
+        return TranscriptEntry.BotMessage(
+            from: from,
+            to: to,
+            direction: (object["direction"] as? String) == "out" ? "out" : "in",
+            text: (object["text"] as? String) ?? "",
+            reply: (object["reply"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        )
     }
 }
 

@@ -187,24 +187,31 @@ struct MobileTranscriptRow: View {
 
     @ViewBuilder
     private var content: some View {
-        switch entry.role {
-        case .user:
-            // A message another bot wrote lands here as a user row, because it is one: it arrived in
-            // this bot's conversation. It is not the owner's, though, so it is drawn with the sender's
-            // face and name instead of as a bubble the owner typed (asked for 2026-11-15).
-            if let label = BotMessageLabel.parse(entry.text) {
-                botMessageRow(label)
-            } else {
-                userBubble
+        // One bot speaking to another is its own row on both chats, and it is checked before the
+        // role: the sender's copy is an `assistant` row of its own words and would otherwise be
+        // drawn as this bot's answer.
+        if let bot = entry.botMessage {
+            botMessageRow(bot.label)
+        } else {
+            switch entry.role {
+            case .user:
+                // A message another bot wrote lands here as a user row, because it is one: it arrived in
+                // this bot's conversation. It is not the owner's, though, so it is drawn with the sender's
+                // face and name instead of as a bubble the owner typed (asked for 2026-11-15).
+                if let label = BotMessageLabel.parse(entry.text) {
+                    botMessageRow(label)
+                } else {
+                    userBubble
+                }
+            case .assistant:
+                assistant
+            case .tool:
+                toolResult
+            case .reasoning:
+                MobileReasoningBlock(text: entry.text, standaloneMenu: false, messageID: entry.id)
+            case .system:
+                systemNote
             }
-        case .assistant:
-            assistant
-        case .tool:
-            toolResult
-        case .reasoning:
-            MobileReasoningBlock(text: entry.text, standaloneMenu: false, messageID: entry.id)
-        case .system:
-            systemNote
         }
     }
 
@@ -229,60 +236,43 @@ struct MobileTranscriptRow: View {
         fullBlocks = blocks
     }
 
-    /// `Message from <face> Cody` above the words — the recipient's side of a bot-to-bot exchange.
+    /// `Message from <face> Cody` above the words — one side of a bot-to-bot exchange.
     ///
-    /// The bubble is the **sender's** colour, from `BotAvatarTint`: the same answer its face beside
-    /// the name and its list row take, so a bot cannot be green in one place and blue here.
+    /// The drawing is shared with the Mac (`DuneUI.BotMessageRow`): the other bot's face, its name,
+    /// the direction it travelled, the reply when this is the sender's copy. Only the body is this
+    /// shell's own, because the phone renders markdown its own way.
     @ViewBuilder
     private func botMessageRow(_ label: BotMessageLabel) -> some View {
-        let sender = label.senderProfile
-        let tint = BotAvatarTint.resolve(botID: sender ?? botID,
-                                         face: sender.flatMap { app.botFaces[$0] },
-                                         document: sender.flatMap { app.botAvatars[$0] })
-        let bubble = tint.bubble(lightPage: Tokens.isLightPage)
-        VStack(alignment: .leading, spacing: 4) {
-            // The attribution is the door to the exchange itself: tapping it opens the record of
-            // what these two bots said to each other (asked for 2026-11-15).
-            Button {
-                pairPeer = label.senderProfile
-            } label: {
-                HStack(spacing: 6) {
-                    if let profile = label.senderProfile {
-                        BotAvatarView(identity: profile,
-                                      color: app.botFaces[profile]?.raw,
-                                      activity: app.model.activity(forBot: profile),
-                                      size: Geometry.rosterAvatarCompact)
-                    }
-                    Text(label.headerTitle)
-                        .font(TypeScale.font(TypeScale.caption, weight: .semibold))
-                        .foregroundStyle(Tokens.accentText)
-                        .lineLimit(1)
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 8, weight: .semibold))
-                        .foregroundStyle(Tokens.textDim)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(label.senderProfile == nil)
-            .accessibilityLabel("\(label.headerTitle). Show the conversation between these two bots.")
-            .duneFocusQuiet()
+        // The *other* bot: the sender on the receiver's chat, the target on the sender's. Drawing
+        // this bot's own face on an outgoing row would make it read as the owner's message.
+        let peer = label.peerProfile ?? label.senderProfile
+        BotMessageRow(
+            label: label,
+            peer: peer,
+            face: peer.flatMap { app.botFaces[$0] },
+            identity: botID,
+            avatarSize: Geometry.rosterAvatarCompact,
+            showsDisclosure: true,
+            animates: true,
+            onOpenPair: { profile in pairPeer = profile },
+            words: AnyView(
+                MobileMarkdownText(blocks: IncrementalMarkdown.parse(markdownCache.sanitized(label.body)),
+                                   rawText: label.body)
+                    .fixedSize(horizontal: false, vertical: true)
+            ),
+            reply: replyBody(of: label)
+        )
+    }
 
-            // Markdown, not a plain `Text`: a bot writes to another bot exactly as it writes to the
-            // owner — lists, bold, code fences — and the recipient's side used to show the source
-            // (`**bold**`, `- item`) instead of the rendering. Reported 2026-11-16.
-            MobileMarkdownText(blocks: IncrementalMarkdown.parse(markdownCache.sanitized(label.body)), rawText: label.body)
-                .foregroundStyle(bubble.ink)
+    /// The answer under the sender's copy of an exchange, rendered as the words above it are.
+    private func replyBody(of label: BotMessageLabel) -> AnyView? {
+        guard let reply = label.reply,
+              !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return AnyView(
+            MobileMarkdownText(blocks: IncrementalMarkdown.parse(markdownCache.sanitized(reply)),
+                               rawText: reply)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, Geometry.bubblePaddingH)
-                .padding(.vertical, Geometry.bubblePaddingV)
-                .background(RoundedRectangle(cornerRadius: Tokens.radiusCard, style: .continuous)
-                    .fill(bubble.fill))
-                .overlay(RoundedRectangle(cornerRadius: Tokens.radiusCard, style: .continuous)
-                    .strokeBorder(bubble.border, lineWidth: 1))
-                .textSelection(.enabled)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        )
     }
 
     @ViewBuilder
@@ -314,7 +304,8 @@ struct MobileTranscriptRow: View {
 
         // Delete on any message, and the owner's own words can be rewritten. `turnRunning` withholds
         // both while a turn is answering, and a row with no durable id has nothing to address.
-        let ownerTyped = entry.role == .user && BotMessageLabel.parse(entry.text) == nil
+        let ownerTyped = entry.role == .user && entry.botMessage == nil
+            && BotMessageLabel.parse(entry.text) == nil
         if ownerTyped, !turnRunning, entry.rowID != nil, let onEditAndResend {
             MessageMenuRow(.editAndResend {
                 showingActions = false
@@ -417,7 +408,7 @@ struct MobileTranscriptRow: View {
             // The owner's own words go back into the composer; Delete takes any message. Both are
             // withheld while a turn is answering, and both raise a confirmation before anything
             // reaches the host (`AppModel.requestEditAndResend` / `.requestDelete`).
-            if entry.role == .user, BotMessageLabel.parse(entry.text) == nil,
+            if entry.role == .user, entry.botMessage == nil, BotMessageLabel.parse(entry.text) == nil,
                !turnRunning, entry.rowID != nil, let onEditAndResend {
                 actionRow("Edit and resend", systemImage: "square.and.pencil") {
                     showingActions = false

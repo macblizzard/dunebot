@@ -53,6 +53,12 @@ final class TranscriptAnchorHold {
     struct Position {
         var origin: CGFloat
         var height: CGFloat
+        /// Whether the reader was looking at the newest row when the snapshot was taken.
+        ///
+        /// A held page must not absorb growth that arrived *below* the reader — that is the reply
+        /// being written, and the transcript's own follow owns it. This is how the keeper tells the
+        /// two apart without knowing which row is which.
+        var atBottom: Bool
     }
 
     /// How long a merge's layout may take before the arm is treated as stale.
@@ -193,7 +199,10 @@ struct TranscriptAnchorKeeper: NSViewRepresentable {
         /// The two numbers a merge has to be measured against, read from the scroll view itself.
         var readingPosition: TranscriptAnchorHold.Position? {
             guard let scroll = enclosingScrollView, let document = scroll.documentView else { return nil }
-            return .init(origin: scroll.contentView.bounds.origin.y, height: document.frame.height)
+            let clip = scroll.contentView
+            return .init(origin: clip.bounds.origin.y,
+                         height: document.frame.height,
+                         atBottom: document.frame.height - (clip.bounds.origin.y + clip.bounds.height) < 28)
         }
 
         // MARK: Attaching
@@ -260,6 +269,15 @@ struct TranscriptAnchorKeeper: NSViewRepresentable {
                 // reader is the normal case (a streaming reply, a pane opening), and it is not a
                 // fault. It used to write a line here on every change, which buried the log.
                 hold.release(because: "the window had closed")
+                reset()
+                return
+            }
+            // A page that was armed while the reader was on the newest row is not holding a reading
+            // position — the row being written is the one growing, and the transcript's own follow
+            // owns it. Correcting here would move the reader by the height of the reply itself, once
+            // per chunk: the flicker, with a hold's name on it.
+            guard !armed.atBottom else {
+                hold.release(because: "the reader is at the live tail")
                 reset()
                 return
             }

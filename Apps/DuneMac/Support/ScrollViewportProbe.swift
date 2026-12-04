@@ -53,9 +53,10 @@ struct ScrollViewportProbe: NSViewRepresentable {
         /// height. A pane opening on either edge hands this view a narrower column without a single new
         /// message arriving.
         private var lastDocumentHeight: CGFloat?
-        /// One follow in flight at a time. A resize hands the scroll view a frame change per frame of
-        /// its animation; without this, each one queued its own four-pass jump and they all landed.
-        private var followInFlight = false
+        /// One follow in flight at a time, and a chunk that arrives during one is swallowed rather
+        /// than queued (`TranscriptTailFollow`). This is what stops a streaming reply asking for a
+        /// scroll per token.
+        private var tailFollow = TranscriptTailFollow()
 
         /// The probe never draws and never takes a click: it is a measuring device, not a view.
         override var isFlipped: Bool { true }
@@ -165,16 +166,22 @@ struct ScrollViewportProbe: NSViewRepresentable {
             performPendingScroll()
         }
 
-        /// Follow the growth that arrived, one jump in flight.
+        /// Follow the growth that arrived: at most one jump in flight, and a chunk that arrives
+        /// during one is swallowed by `TranscriptTailFollow` rather than queued.
         ///
-        /// A stream of growth (a reply being written) and a resize both arrive as several frame changes
-        /// in a row. The jump already retries while the lazy rows measure themselves, so a second
-        /// request while the first is running is the same correction twice — which is what made a
-        /// following transcript overshoot and settle, over and over, instead of moving once.
+        /// This is the one place a *growing* transcript is moved. It jumps once — not the four-pass
+        /// loop an explicit jump uses — because the follow is re-derived from the settled height by
+        /// a single catch-up, so a streaming reply can no longer re-scroll the page per token.
         private func followGrowth() {
-            guard !followInFlight else { return }
-            followInFlight = true
-            scrollToBottom(attempts: 4) { [weak self] in self?.followInFlight = false }
+            let height = enclosingScrollView?.documentView?.frame.height ?? 0
+            guard tailFollow.grew(to: height) else { return }
+            scrollToBottom(attempts: 1) { [weak self] in
+                guard let self else { return }
+                let landed = self.enclosingScrollView?.documentView?.frame.height ?? height
+                if self.tailFollow.followed(at: landed) {
+                    self.scrollToBottom(attempts: 1) { [weak self] in self?.tailFollow.followed(at: landed) }
+                }
+            }
         }
 
         // MARK: Scrolling
@@ -187,6 +194,9 @@ struct ScrollViewportProbe: NSViewRepresentable {
         private func performPendingScroll() {
             guard pendingSignal != lastScrolledSignal, enclosingScrollView != nil else { return }
             lastScrolledSignal = pendingSignal
+            // An explicit jump owns the position: the growth follower forgets what it was holding so
+            // the first row written after the jump can follow again.
+            tailFollow.reset()
             scrollToBottom(attempts: 8)
         }
 

@@ -20,6 +20,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 MAC = (ROOT / "Apps" / "DuneMac" / "Conversation" / "TranscriptRowView.swift").read_text(encoding="utf-8")
 IOS = (ROOT / "Apps" / "DuneMobile" / "Views" / "MobileTranscript.swift").read_text(encoding="utf-8")
+# The bot-to-bot row both apps draw: its header is where the name and the direction now live.
+SHARED = (ROOT / "Sources" / "DuneUI" / "BotMessageRow.swift").read_text(encoding="utf-8")
 
 
 def balanced(source: str, marker: str) -> str:
@@ -110,13 +112,21 @@ class RowTimeInline(unittest.TestCase):
                       "a hovered glyph still lifts; the resting tint is the caller's")
 
     def test_a_long_bot_name_truncates_instead_of_growing_the_row(self) -> None:
-        header = region(MAC, "private func botMessageRow", "// MARK: User")
-        name = header.index("Text(label.headerTitle)")
-        self.assertIn(".lineLimit(1)", header[name:], "a long name must shorten, not wrap")
-        self.assertLess(header.index(".lineLimit(1)"), header.index("Spacer(minLength: 0)"),
+        # The header moved: the name, the arrow and the spacer are the shared `BotMessageRow`'s, and
+        # the shells no longer lay them out (nor put a time beside them).
+        body = region(SHARED, "public var body: some View {", "\n    }\n}")
+        name = body.index("Text(label.headerTitle)")
+        self.assertIn(".lineLimit(1)", body[name:], "a long name must shorten, not wrap")
+        self.assertLess(body.index(".lineLimit(1)"), body.index("Spacer(minLength: 0)"),
                         "the spacer after the name is what lets the name yield")
-        self.assertNotIn("messageTime", header,
+        self.assertNotIn("messageTime", body,
                          "the stamp does not belong inside the name line: nothing to push off it")
+        for shell in (MAC, IOS):
+            with self.subTest(shell="mac" if shell is MAC else "ios"):
+                row = region(shell, "private func botMessageRow", "private func replyBody")
+                self.assertIn("BotMessageRow(", row)
+                self.assertNotIn("messageTime", row,
+                                 "a shell draws its own time on the bot-to-bot row")
 
     def test_the_transcript_still_spends_one_line_on_the_pair(self) -> None:
         # Three children at most (the stamp, the verbs): a fourth would be another stacked line.

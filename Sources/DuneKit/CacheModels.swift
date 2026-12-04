@@ -365,6 +365,31 @@ public struct CachedTool: Codable, Hashable, Sendable {
     }
 }
 
+/// The participants of a cached bot-message row, flattened for storage.
+///
+/// Optional on `CachedMessage` on purpose: a cache written before bot messages existed decodes with
+/// no block, and a row is still the message it was.
+public struct CachedBotMessage: Codable, Hashable, Sendable {
+    public var from: String
+    public var to: String
+    public var direction: String
+    public var text: String
+    public var reply: String?
+
+    public init(_ bot: TranscriptEntry.BotMessage) {
+        from = bot.from
+        to = bot.to
+        direction = bot.direction
+        text = bot.text
+        reply = bot.reply
+    }
+
+    public var message: TranscriptEntry.BotMessage {
+        TranscriptEntry.BotMessage(from: from, to: to, direction: direction,
+                                   text: text, reply: reply)
+    }
+}
+
 /// One cached transcript row. Attachments' bytes are deliberately absent: the pictures already
 /// have their own store (`AttachmentImageStore`) and duplicating them here would double the cache
 /// for no benefit.
@@ -375,6 +400,7 @@ public struct CachedMessage: Codable, Hashable, Sendable {
     public var text: String
     public var at: Double?
     public var tool: CachedTool?
+    public var bot: CachedBotMessage?
 
     public init(_ entry: TranscriptEntry) {
         id = entry.id
@@ -385,6 +411,7 @@ public struct CachedMessage: Codable, Hashable, Sendable {
         // suddenly place a message in the year 57000.
         at = entry.at.map { $0.timeIntervalSince1970 }
         tool = entry.tool.map(CachedTool.init)
+        bot = entry.botMessage.map(CachedBotMessage.init)
     }
 
     public var entry: TranscriptEntry {
@@ -394,7 +421,8 @@ public struct CachedMessage: Codable, Hashable, Sendable {
                         text: text,
                         at: at.map { Date(timeIntervalSince1970: $0) },
                         tool: tool?.detail,
-                        attachments: [])
+                        attachments: [],
+                        botMessage: bot?.message)
     }
 }
 

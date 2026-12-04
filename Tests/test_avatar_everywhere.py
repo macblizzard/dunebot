@@ -116,16 +116,18 @@ class TheFaceIsResolvedOnce(unittest.TestCase):
             APPS / "DuneMac" / "Views" / "MacBotSettingsSheet.swift",
             APPS / "DuneMac" / "Workspace" / "MacBotPanel.swift",
             APPS / "DuneMac" / "Views" / "MacSettingsView.swift",
-            APPS / "DuneMac" / "Conversation" / "TranscriptRowView.swift",
             APPS / "DuneMac" / "Conversation" / "ConversationHeader.swift",
             APPS / "DuneMac" / "Sidebar" / "SidebarBotList.swift",
             APPS / "DuneMobile" / "Views" / "ConversationDrawer.swift",
             APPS / "DuneMobile" / "Views" / "ConversationScreen.swift",
             APPS / "DuneMobile" / "Views" / "BotListScreen.swift",
-            APPS / "DuneMobile" / "Views" / "MobileTranscript.swift",
             APPS / "DuneMobile" / "Views" / "BotModelSettingsScreen.swift",
             UI / "WaitingBotsInbox.swift",
             UI / "WorkingStatus.swift",
+            # The bot-to-bot row: the face moved here when the drawing became shared, so both
+            # shells draw the *other* bot's one face from one place (TranscriptRowView and
+            # MobileTranscript hand it the roster's choice and no longer draw one themselves).
+            UI / "BotMessageRow.swift",
         ]
         for path in surfaces:
             with self.subTest(surface=str(path.relative_to(ROOT))):

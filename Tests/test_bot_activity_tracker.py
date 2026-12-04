@@ -140,9 +140,12 @@ class TheTransitions(unittest.TestCase):
         # A host error is the run's failure, so it reaches the face as `blocked`.
         self.assertIn("hostFailed(botID: botID)", block)
         # A transport event is not a bot's event — and neither is a reaction: an emoji another
-        # device set says nothing about whether this bot is working.
-        self.assertIn("case .ready, .state, .contextUsage, .turnUsage, .sessionUpdated,", block)
-        self.assertIn(".reactionUpdated, .unknown:", block)
+        # device set says nothing about whether this bot is working. A bot-to-bot exchange is the
+        # same kind of frame: a transcript row arriving, not work in flight, so it must not move
+        # the face.
+        self.assertIn("case .ready, .state, .contextUsage, .turnUsage, .sessionUpdated,",
+                      block)
+        self.assertIn(".reactionUpdated, .botMessage, .unknown:", " ".join(block.split()))
 
     def test_every_transition_has_a_test(self) -> None:
         # The behavioural half lives in Swift. These names are the contract this file describes.

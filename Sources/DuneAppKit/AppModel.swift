@@ -3341,7 +3341,7 @@ public final class AppModel: ObservableObject {
              .toolStart, .toolProgress, .toolComplete:
             return true
         case .ready, .state, .request, .requestCancelled, .contextUsage, .turnUsage,
-             .sessionUpdated, .reactionUpdated, .error, .unknown:
+             .sessionUpdated, .reactionUpdated, .error, .botMessage, .unknown:
             return false
         }
     }
@@ -3358,6 +3358,7 @@ public final class AppModel: ObservableObject {
              .toolComplete(let session, _, _, _, _, _),
              .contextUsage(let session, _, _, _),
              .turnUsage(let session, _, _, _, _),
+             .botMessage(let session, _),
              .sessionUpdated(let session):
             return session
         case .ready, .state, .request, .requestCancelled, .reactionUpdated, .error, .unknown:
@@ -4396,6 +4397,14 @@ public final class AppModel: ObservableObject {
     /// The daemon's roles are its own (`user`, `assistant`, `tool`, `system`); anything else is drawn
     /// as a system line rather than dropped, so a row this build does not model is still readable.
     static func harnessEntry(_ row: HarnessTranscriptRow) -> TranscriptEntry? {
+        // A bot message's `text` is the bare words: the host keeps the labelled sentence for the
+        // agent, and the row draws the sentence-free copy. An empty one is still a row — the host
+        // does not write an empty exchange, and dropping it would hide the traffic this exists for.
+        if let bot = row.botMessage {
+            let role: TranscriptEntry.Role = bot.isOutgoing ? .assistant : .user
+            return TranscriptEntry(id: "harness-\(row.id)", rowID: row.id, role: role,
+                                   text: bot.text, at: row.at, botMessage: bot)
+        }
         guard !row.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         let role: TranscriptEntry.Role
         switch row.role {
@@ -9272,6 +9281,17 @@ public final class AppModel: ObservableObject {
             isStreaming = true
             runningSessions.insert(session)
             reasoningText += text
+        case .botMessage(_, let entry):
+            // The host has already stored it — writing the row into the transcript this window draws
+            // is the whole event. A row that a re-read landed first replaces itself by id, so the
+            // same exchange can never be drawn twice.
+            guard entry.rowID != nil else { return }
+            if let index = transcript.firstIndex(where: { $0.id == entry.id }) {
+                transcript[index] = entry
+            } else {
+                transcript.append(entry)
+            }
+            if let bot = selectedBotID, visibleBotID != bot { unreadBots.insert(bot) }
         case .messageComplete(let session, let text):
             guard session == selectedSessionID else { return }
             if let bot = selectedBotID {
@@ -9547,7 +9567,7 @@ public final class AppModel: ObservableObject {
             botActivityTracker.apply(event, bot: bot)
             holdDone(for: bot)
         case .ready, .state, .requestCancelled, .contextUsage, .turnUsage, .sessionUpdated,
-             .reactionUpdated, .unknown:
+             .reactionUpdated, .botMessage, .unknown:
             // A transport state is not a bot's state, and a reaction is an emoji rather than work
             // in flight. A usage frame is what a finished turn cost, which `messageComplete`
             // already settled.

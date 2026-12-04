@@ -205,7 +205,8 @@ struct TranscriptRowView: View {
         // but is not this owner's to rewrite, so it is excluded by the same label test that draws it
         // with the sender's face. `turnRunning` withholds both while a turn is answering, and a row
         // with no durable id (a message still on its way) has nothing for the host to address.
-        let ownerTyped = entry.role == .user && BotMessageLabel.parse(entry.text) == nil
+        let ownerTyped = entry.role == .user && entry.botMessage == nil
+            && BotMessageLabel.parse(entry.text) == nil
         if ownerTyped, !turnRunning, entry.rowID != nil, let onEditAndResend {
             rows.append(.editAndResend { onEditAndResend(entry) })
         }
@@ -216,23 +217,31 @@ struct TranscriptRowView: View {
     }
 
     @ViewBuilder private var content: some View {
-        switch entry.role {
-        case .user:
-            // Written by another bot (it arrives in this bot's conversation as a user row): it gets
-            // the sender's name over the words instead of the owner's bubble (asked for 2026-11-15).
-            if let label = BotMessageLabel.parse(entry.text) {
-                botMessageRow(label)
-            } else {
-                userRow
+        // A row the host stored as one bot addressing another comes with its participants — the same
+        // exchange is drawn in both chats, with the other bot's face and the direction it travelled.
+        // It is checked before the role because an outgoing row is an `assistant` row (the sender's
+        // own words) and would otherwise be drawn as this bot's answer.
+        if let bot = entry.botMessage {
+            botMessageRow(bot.label)
+        } else {
+            switch entry.role {
+            case .user:
+                // Written by another bot (it arrives in this bot's conversation as a user row): it gets
+                // the sender's name over the words instead of the owner's bubble (asked for 2026-11-15).
+                if let label = BotMessageLabel.parse(entry.text) {
+                    botMessageRow(label)
+                } else {
+                    userRow
+                }
+            case .assistant:
+                assistantRow
+            case .tool:
+                toolRow
+            case .reasoning:
+                reasoningRow
+            case .system:
+                systemRow
             }
-        case .assistant:
-            assistantRow
-        case .tool:
-            toolRow
-        case .reasoning:
-            reasoningRow
-        case .system:
-            systemRow
         }
     }
 
@@ -241,65 +250,43 @@ struct TranscriptRowView: View {
     /// `Message from <face> Cody` over the words. Left-aligned on purpose: it is not the owner's
     /// message, and the right edge is what says "you wrote this" everywhere else in the app.
     ///
-    /// The bubble is the **sender's** colour: a bot's own message is drawn in the colour that bot's
-    /// face is drawn in, from `BotAvatarTint` — the same answer the avatar beside it and the list row
-    /// behind it take, so a green bot cannot speak in a blue bubble here.
+    /// The shared row (`DuneUI.BotMessageRow`) draws the face, the names, the direction and the
+    /// reply; the body is this shell's own markdown view, clamped and expandable as every long
+    /// message here is.
     @ViewBuilder
     private func botMessageRow(_ label: BotMessageLabel) -> some View {
-        let sender = label.senderProfile
-        let tint = BotAvatarTint.resolve(botID: sender ?? bot,
-                                         face: sender.flatMap { faces[$0] },
-                                         document: sender.flatMap { avatarLibrary[$0] })
-        let bubble = tint.bubble(lightPage: Tokens.isLightPage)
-        VStack(alignment: .leading, spacing: 4) {
-            Button {
-                if let profile = label.senderProfile { onOpenPair?(profile) }
-            } label: {
-                HStack(spacing: 6) {
-                    if let profile = label.senderProfile {
-                        // `animates: false`: a transcript row is a record of what was said, not a live status.
-                        // Every other face site already gates on activity; this one did not, so an
-                        // idle 30 Hz timeline ran per bot-message row (Tinker's measurement,
-                        // 2026-11-16: ~19 pp of a core from face animation alone).
-                        BotAvatarView(identity: profile,
-                                      color: faces[profile]?.raw,
-                                      size: Geometry.rosterAvatarCompact,
-                                      animates: false)
-                    }
-                    Text(label.headerTitle)
-                        .font(TypeScale.font(TypeScale.caption, weight: .semibold))
-                        .foregroundStyle(Tokens.accentText)
-                        .lineLimit(1)
-                    Spacer(minLength: 0)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .disabled(label.senderProfile == nil)
-            .help("Show the conversation between these two bots")
-            .duneFocusQuiet()
-            // The same rendering an assistant reply gets: a bot's message to another bot is prose
-            // written in the same editor, so its lists, bold and code blocks belong as markup —
-            // and, like a reply, past fifty lines it opens behind the same button.
-            ClampedBody(TranscriptClamp.Body(text: label.body),
-                        messageID: entry.id,
-                        font: TypeScale.font(TypeScale.chatBody),
-                        expandedReady: fullBody != nil,
-                        onOpen: { openLongBody(label.body) },
-                        whole: {
-                            MarkdownTextView(text: label.body, metrics: .macOSScaled)
-                        },
-                        expanded: { expandedBody })
-                .foregroundStyle(bubble.ink)
-                .padding(.horizontal, Geometry.bubblePaddingH)
-                .padding(.vertical, Geometry.bubblePaddingV)
-                .background(RoundedRectangle(cornerRadius: Tokens.radiusCard, style: .continuous)
-                    .fill(bubble.fill))
-                .overlay(RoundedRectangle(cornerRadius: Tokens.radiusCard, style: .continuous)
-                    .strokeBorder(bubble.border, lineWidth: 1))
-                .textSelection(.enabled)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        // The *other* bot: the sender on the receiver's chat, the target on the sender's. A row that
+        // drew its own bot's face on the outgoing side would read as the owner's message.
+        let peer = label.peerProfile ?? label.senderProfile
+        BotMessageRow(
+            label: label,
+            peer: peer,
+            face: peer.flatMap { faces[$0] },
+            identity: bot,
+            avatarSize: Geometry.rosterAvatarCompact,
+            showsDisclosure: false,
+            animates: false,
+            onOpenPair: { profile in if let profile { onOpenPair?(profile) } },
+            words: AnyView(
+                ClampedBody(TranscriptClamp.Body(text: label.body),
+                            messageID: entry.id,
+                            font: TypeScale.font(TypeScale.chatBody),
+                            expandedReady: fullBody != nil,
+                            onOpen: { openLongBody(label.body) },
+                            whole: {
+                                MarkdownTextView(text: label.body, metrics: .macOSScaled)
+                            },
+                            expanded: { expandedBody })
+            ),
+            reply: replyBody(of: label)
+        )
+    }
+
+    /// The answer under the sender's copy of an exchange, rendered exactly as the words above it.
+    private func replyBody(of label: BotMessageLabel) -> AnyView? {
+        guard let reply = label.reply,
+              !reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return AnyView(MarkdownTextView(text: reply, metrics: .macOSScaled))
     }
 
     // MARK: User

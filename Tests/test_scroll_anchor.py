@@ -147,8 +147,11 @@ class TheMacHoldsTheReadingPosition(unittest.TestCase):
         body = block(KEEPER, HOLD_SIGNATURE, "\n    }")
         self.assertIn("keeper.readingPosition", body)
         position = block(KEEPER, "var readingPosition: TranscriptAnchorHold.Position? {", "\n        }")
-        self.assertIn("scroll.contentView.bounds.origin.y", position)
+        self.assertIn("clip.bounds.origin.y", position)
         self.assertIn("document.frame.height", position)
+        # And whether the reader was on the newest row, which is what tells a held page from the row
+        # being written.
+        self.assertIn("atBottom:", position)
 
     def test_a_new_arm_starts_a_new_page(self) -> None:
         # The keeper keeps a running total of the growth it has already corrected. That total belongs

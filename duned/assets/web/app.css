@@ -708,6 +708,26 @@ code, .mono { font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo
 .msg.user .bubble { background: var(--db-accent-soft); border-color: var(--db-border-strong); }
 .msg .chips { display: flex; gap: 6px; flex-wrap: wrap; }
 
+/* ---- one bot speaking to another ------------------------------------------
+   Its own row in both chats: the other bot's face, its name, and the direction the message
+   travelled. Not a bubble and not a card — the words sit on the reading column like an answer,
+   with a quiet rule down the left so a glance can tell bot traffic from the owner's. */
+.msg.bot-msg { border-left: 2px solid var(--db-border-strong); padding-left: 10px; }
+.msg.bot-msg .msg-head { align-items: center; }
+.msg.bot-msg .face.mini { width: 16px; height: 16px; flex: none; }
+.msg.bot-msg .bot-route { color: var(--db-text-secondary); font-variant-numeric: tabular-nums; }
+.msg.bot-msg .bot-tag {
+  font-size: var(--text-roster-meta); text-transform: uppercase; letter-spacing: 0.04em;
+  color: var(--db-text-secondary); border: 1px solid var(--db-border);
+  border-radius: 999px; padding: 0 6px;
+}
+.msg.bot-msg .bot-body { color: var(--db-text-primary); }
+.msg.bot-msg .bot-reply {
+  display: flex; flex-direction: column; gap: 4px;
+  border-left: 2px solid var(--db-border); padding-left: 10px;
+}
+.msg.bot-msg .bot-reply-label { font-size: var(--text-caption); color: var(--db-text-secondary); }
+
 /* ---- markdown, as the apps draw it ----------------------------------------
    The host parses the reply (`duned/src/web/markdown.rs`) and hands the page real block elements;
    these rules give them the Mac's shapes at the page's own type. Every colour is a palette role, so

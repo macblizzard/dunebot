@@ -268,12 +268,20 @@ class TheMenus(unittest.TestCase):
         self.assertIn("onLongPressGesture", IOS_ROW)
 
     def test_edit_and_resend_is_only_offered_on_the_owners_own_words(self) -> None:
-        # A message another bot sent arrives as a user row; rewriting it would be rewriting somebody
-        # else's message, so the same label test that draws it with the sender's face excludes it.
-        self.assertIn("let ownerTyped = entry.role == .user "
-                      "&& BotMessageLabel.parse(entry.text) == nil", MAC_ROW)
-        self.assertIn("if ownerTyped, !turnRunning, entry.rowID != nil", MAC_ROW)
-        self.assertIn("if entry.role == .user, BotMessageLabel.parse(entry.text) == nil", IOS_ROW)
+        # A message another bot sent arrives as a user row — a stored `botMessage` row, or the older
+        # row whose text is still the relay's labelled sentence. Rewriting either would be rewriting
+        # somebody else's message, so both tests gate the verb, in both shells.
+        for name, source in (("Mac", MAC_ROW), ("iOS", IOS_ROW)):
+            with self.subTest(shell=name):
+                self.assertIn("let ownerTyped = entry.role == .user && entry.botMessage == nil",
+                              source, "a stored bot message is offered edit-and-resend")
+                self.assertIn("&& BotMessageLabel.parse(entry.text) == nil", source,
+                              "a relay-stamped bot message is offered edit-and-resend")
+                self.assertIn("if ownerTyped, !turnRunning, entry.rowID != nil", source)
+        # The phone's long-press card spells the same two tests inline rather than through
+        # `ownerTyped`; it must exclude a bot message there too.
+        self.assertIn("if entry.role == .user, entry.botMessage == nil, "
+                      "BotMessageLabel.parse(entry.text) == nil,", IOS_ROW)
 
     def test_delete_is_never_offered_while_a_turn_is_answering(self) -> None:
         self.assertIn("var turnRunning: Bool = false", MAC_ROW)
