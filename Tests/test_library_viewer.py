@@ -141,5 +141,67 @@ class TheStoreRowStillSaysWhatItHolds(unittest.TestCase):
         self.assertIn('Text("The host did not answer the file list.")', FILES_PANE)
 
 
+class TheMacReadsASharedFileInItsPane(unittest.TestCase):
+    """The owner, with a screenshot of his Library: "files now do open in library, but they open on
+    a new window instead of the right side space which says pick a document." So on the Mac one
+    selection spans both halves: a shared row's tap chooses in the sheet, and the right-hand pane
+    draws the file there. The phone keeps the sheet it always had.
+    """
+
+    def test_one_selection_spans_both_halves(self) -> None:
+        self.assertIn("case workspace(WorkspaceFile.ID)", MAC_LIBRARY)
+        self.assertIn("case shared(HostFile.ID)", MAC_LIBRARY)
+        self.assertIn("selectedShared", MAC_LIBRARY)
+        # The shared rows wear the sheet's one highlight rather than a list highlight of their own.
+        self.assertIn("selectedID: sharedSelectionID", MAC_LIBRARY)
+
+    def test_a_single_tap_chooses_the_pane_not_a_window(self) -> None:
+        call = MAC_LIBRARY[MAC_LIBRARY.index("FilesPane("):]
+        call = call[: call.index("reload:")]
+        self.assertIn("onOpen: { file in selection = .shared(file.id) }", call)
+
+    def test_the_right_pane_draws_a_shared_document(self) -> None:
+        self.assertIn("else if let file = selectedShared", MAC_LIBRARY)
+        self.assertIn("MacSharedDocumentView(file: file", MAC_LIBRARY)
+        self.assertIn('Text("Pick a document")', MAC_LIBRARY, "the empty state was lost")
+        pane = MAC_LIBRARY[MAC_LIBRARY.index("struct MacSharedDocumentView"):]
+        # The same renderers the app already uses for a host file, inside the pane.
+        for branch in ("case .pdf:", "PDFDocument(data: data)",
+                       "case .image:", "NSImage(data: data)",
+                       "case .text:", "String(data: data, encoding: .utf8)"):
+            self.assertIn(branch, pane)
+        # The file's name is the pane's title, and its verbs are reachable there.
+        self.assertIn(".task(id: file.id)", pane)
+        for verb in ('Button("Copy link")', 'Button("Download")', 'Button("Delete")'):
+            self.assertIn(verb, pane)
+        self.assertIn('confirmationDialog("Delete this file?"', pane)
+
+    def test_a_double_click_hands_off_to_the_files_own_app(self) -> None:
+        self.assertIn("TapGesture(count: 2)", MAC_LIBRARY)
+        self.assertIn("onOpenExternally: { openShared($0) }", MAC_LIBRARY)
+        self.assertIn("NSWorkspace.shared.open(url)", MAC_LIBRARY)
+        self.assertIn("FileHandoff.open", MAC_LIBRARY)
+
+    def test_the_phone_passes_no_host_opener(self) -> None:
+        # Nil means the rows behave exactly as they did: the sheet over the list, and no double
+        # click to hand a file to a Mac app.
+        self.assertNotIn("onOpen:", IOS_LIBRARY)
+        self.assertNotIn("onOpenExternally:", IOS_LIBRARY)
+        self.assertNotIn("selectedID:", IOS_LIBRARY)
+
+
+class AHostRowPresentsNoViewerOfItsOwn(unittest.TestCase):
+    def test_the_tap_hands_over_when_the_host_supplies_onOpen(self) -> None:
+        tap = FILES_PANE[FILES_PANE.index(".onTapGesture"):FILES_PANE.index(".simultaneousGesture")]
+        self.assertIn("if let onOpen { onOpen(file) } else { viewing = file }", tap,
+                      "FilesPane opens its own window even when the host has a pane")
+        # Without a host pane the old path is still there for the phone.
+        self.assertIn(".sheet(item: $viewing)", FILES_PANE)
+        self.assertIn("HostFileViewer(file: file)", FILES_PANE)
+
+    def test_the_row_keeps_its_chevron_for_a_host_pane(self) -> None:
+        self.assertIn("if file.url != nil || onOpen != nil {", FILES_PANE)
+
+
 if __name__ == "__main__":
     unittest.main()

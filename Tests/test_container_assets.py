@@ -59,6 +59,29 @@ def instructions(path: Path) -> str:
     )
 
 
+class TheHostCanReachTheOwnerLab(unittest.TestCase):
+    """A bot asked to manage a lab machine must have the tool to do it.
+
+    Keys are the operator's decision (they live on the volume at `/data/ssh`, 0600); the binary is
+    the image's. A missing `curl` reads as a broken host to every harness that shells out to it.
+    """
+
+    def test_the_runtime_carries_ssh_and_its_neighbours(self) -> None:
+        text = FULLFILE.read_text(encoding="utf-8")
+        install = text[text.index("RUN apk add --no-cache tini bash"):]
+        install = install[:install.index("\n\n")]
+        for package in ("openssh-client-default", "rsync", "curl"):
+            self.assertIn(package, install, f"{package} belongs in the runtime stage")
+
+    def test_no_key_is_baked_into_the_image(self) -> None:
+        for name in ("id_rsa", "id_ed25519", "known_hosts", "/.ssh"):
+            self.assertNotIn(name, FULLFILE.read_text(encoding="utf-8"),
+                             "keys come from the volume, never from the build")
+
+    def test_the_tailnet_is_a_sidecar_not_a_bundled_daemon(self) -> None:
+        self.assertNotIn("apk add --no-cache tailscale", FULLFILE.read_text(encoding="utf-8"))
+
+
 class SlimImage(unittest.TestCase):
     """`deploy/docker/Dockerfile` — duned alone, on a static base."""
 

@@ -1600,3 +1600,22 @@ failing halfway.
   left to its own profile.
 * **A real login.** A turn that needs a provider credential cannot be verified without one; `probe`
   needs none, and the fake child proves the plumbing.
+
+## Reaching the owner's other machines
+
+The runtime image carries `openssh-client-default`, `rsync` and `curl`, so a bot asked to look after
+a lab machine has the binary to do it. A missing `ssh` made the only possible answer "I cannot",
+which was never the rule.
+
+Keys are not in the image. They live on the volume:
+
+```
+/data/ssh/id_ed25519     0600, owned by 65532
+/data/ssh/known_hosts    optional; a first connection otherwise asks a question a bot cannot answer
+```
+
+ssh reads the bot's own `~/.ssh/config` under `/data/bots/<bot>/` if one is written.
+
+**A tailnet address needs tailscaled.** The image does not bundle it: that would make every install a
+tailnet node whether or not the owner wanted one. Use the sidecar profile
+(`deploy/docker/compose.tailnet.yaml`) and run `duned` in the sidecar's network namespace.

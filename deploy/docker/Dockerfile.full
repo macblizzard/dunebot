@@ -271,7 +271,12 @@ LABEL org.opencontainers.image.title="duned + opencode + omp + codex + dsh" \
 # interpreter in the image": Node has been here since Codex and opencode arrived, for the same
 # reason. The rule is that **nothing `duned` needs at runtime is a script**, which `Tests/test_rust_first.py`
 # still enforces over this repository's own files. Measured cost: ~55 MB on a 3.3 GB image.
+# `openssh-client-default` and `rsync`: a bot that manages the owner's lab machines needs to be able
+# to reach them. Keys are not baked in: they live on the volume at `/data/ssh` (0600, mounted by the
+# operator), and a tailnet-only host is reached through the Tailscale sidecar rather than by
+# bundling tailscaled here. `curl` is here for the same reason — harnesses shell out to it.
 RUN apk add --no-cache tini bash git ca-certificates libstdc++ \
+    openssh-client-default rsync curl \
     python3 py3-pip \
     xvfb x11vnc \
     openbox tint2 pcmanfm lxterminal xwallpaper font-dejavu xprop xwininfo xdotool \

@@ -9,8 +9,14 @@ import SwiftUI
 /// link already handed to someone stops working when the file goes.
 ///
 /// A row is also a way in: tapping it opens `HostFileViewer` over the list, so a picture or a PDF is
-/// read here rather than in a browser. Only a row with a link opens anything, because the bytes come
-/// from that link.
+/// read here rather than in a browser. The bytes come from the host's link, so a row the host
+/// answered without one has nothing of its own to open.
+///
+/// A caller with a pane of its own passes `onOpen`: the tap then hands the row to the host and no
+/// sheet is presented here, so the Mac's Library reads the file in its right-hand pane instead of
+/// over the list. `onOpenExternally` is the Mac's double click — the Finder habit of handing a file
+/// to the app that owns it — and `selectedID` is the host's one highlight, drawn on the chosen row.
+/// The phone passes none of them, so its rows are exactly what they were.
 ///
 /// `bot` narrows the rows to one bot's store. The Library opens it with the bot on screen, so the
 /// section is that bot's files and the row can leave the bot's name out; the list itself is still
@@ -28,6 +34,13 @@ public struct FilesPane: View {
     private let readFailed: Bool
     private let isBusy: Bool
     private let showsHeading: Bool
+    /// When set, a row's tap is the host's to handle: nothing is presented here.
+    private let onOpen: ((HostFile) -> Void)?
+    /// The Mac's double click: hand the file to the app that owns it.
+    private let onOpenExternally: ((HostFile) -> Void)?
+    /// The row the host's one selection is on, so the shared rows show the same highlight the
+    /// workspace rows get from their `List`.
+    private let selectedID: HostFile.ID?
     private let reload: () async -> Void
     /// `nil` on success, or the sentence to show.
     private let remove: (HostFile) async -> String?
@@ -42,6 +55,9 @@ public struct FilesPane: View {
                 isBusy: Bool,
                 bot: String? = nil,
                 showsHeading: Bool = true,
+                onOpen: ((HostFile) -> Void)? = nil,
+                onOpenExternally: ((HostFile) -> Void)? = nil,
+                selectedID: HostFile.ID? = nil,
                 reload: @escaping () async -> Void,
                 remove: @escaping (HostFile) async -> String?) {
         self.files = files
@@ -49,6 +65,9 @@ public struct FilesPane: View {
         self.readFailed = readFailed
         self.isBusy = isBusy
         self.showsHeading = showsHeading
+        self.onOpen = onOpen
+        self.onOpenExternally = onOpenExternally
+        self.selectedID = selectedID
         self.reload = reload
         self.remove = remove
     }
@@ -196,9 +215,9 @@ public struct FilesPane: View {
                 .foregroundStyle(Tokens.textMuted)
                 .duneFocusQuiet()
 
-            if file.url != nil {
-                // The affordance for the row's own tap. A file with no link has no viewer to open,
-                // so it draws no chevron either.
+            if file.url != nil || onOpen != nil {
+                // The affordance for the row's own tap. A file with no link and no host pane to
+                // draw it has no viewer to open, so it draws no chevron either.
                 Image(systemName: "chevron.right")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(Tokens.textDim)
@@ -206,16 +225,30 @@ public struct FilesPane: View {
         }
         .padding(.horizontal, 11)
         .padding(.vertical, 8)
+        .background {
+            if selectedID == file.id {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Tokens.accentSoft)
+            }
+        }
         // Tapping anywhere but a verb opens the file. The verbs are buttons and take their own
         // taps first, so Download still downloads instead of opening the viewer.
         .contentShape(Rectangle())
         .onTapGesture {
-            if file.url != nil { viewing = file }
+            guard file.url != nil || onOpen != nil else { return }
+            if let onOpen { onOpen(file) } else { viewing = file }
         }
+        // A second click is the Finder's: it hands the file to its own app, on top of the preview
+        // the first click already put in the pane.
+        .simultaneousGesture(TapGesture(count: 2).onEnded {
+            guard let onOpenExternally, file.url != nil else { return }
+            onOpenExternally(file)
+        })
         .accessibilityElement(children: .contain)
         .accessibilityLabel("\(file.name), \(file.sizeText). Open it, or use the buttons to copy, download or delete.")
         .accessibilityAction(named: "Open") {
-            if file.url != nil { viewing = file }
+            guard file.url != nil || onOpen != nil else { return }
+            if let onOpen { onOpen(file) } else { viewing = file }
         }
     }
 
