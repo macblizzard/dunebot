@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.744
+
+- **A message you send while the bot is working now reaches it.** 0.1.743 tried to turn the host's
+  `409 turn_running` into a steer, but it read the turn id from the panel's own cache — and the case
+  that produces the 409 is exactly the panel having just re-opened and forgotten the turn, so the id
+  was empty and the composer still showed *the bot is already answering a turn*. It now asks
+  `GET /v1/bots/{bot}/turn` for the turn the host is answering and steers into that.
+
 ## 0.1.743
 
 - **Your own message now scrolls into view when you send it.** A new message could be drawn under

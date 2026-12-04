@@ -4267,10 +4267,12 @@ public final class AppModel: ObservableObject {
             // The fast path above decides by *local* state (`isStreaming`), and a pane re-open or a
             // restored cache drops that flag, so the send left as a second prompt and came back
             // `409 turn_running`: the composer showed "the bot is already answering a turn" and the
-            // owner's words went nowhere. Ask the host which turn it is answering and hand the words
-            // to the steer route — same composer, same words, and the message lands.
-            if Self.isTurnAlreadyRunning(error), let bot = selectedBotID,
-               let turn = await liveHostTurn(for: bot) {
+            // owner's words went nowhere. Ask the host — `GET /v1/bots/{bot}/turn` is the registry
+            // that knows, and it is asked here rather than read from the cached id, because a pane
+            // that has forgotten the turn has forgotten the id too, which is the whole failure.
+            if Self.isTurnAlreadyRunning(error), let bot = selectedBotID, let events = botEvents,
+               let live = try? await events.turnStatus(bot: bot),
+               live.running, let turn = live.turnID {
                 transcript.removeAll { $0.id == optimisticID }
                 if !isMidTurn { isStreaming = true }
                 draft = ""
