@@ -6,11 +6,20 @@ import DuneAppKit
 import DuneKit
 import DuneUI
 
+/// One choice in the Library, whichever half the file came from: the bot's workspace, or the
+/// host's shared store. One selection for the whole sheet, so the list has one highlight and the
+/// pane draws whichever file is chosen.
+private enum LibrarySelection: Hashable {
+    case workspace(WorkspaceFile.ID)
+    case shared(HostFile.ID)
+}
+
 /// The bot's workspace on the Mac: the list on the left, the document on the right.
 ///
 /// A sheet rather than a pane, because a document is something you open, read and close — the chat
-/// beside it would only be in the way. Same read-only rule as the phone: nothing here renames, moves
-/// or deletes, so a drag cannot tidy away a file a bot is still writing.
+/// beside it would only be in the way. Same read-only rule as the phone for the bot's workspace:
+/// nothing there renames, moves or deletes, so a drag cannot tidy away a file a bot is still writing.
+/// The shared store keeps its own Delete, which the host mints the file's link around.
 struct MacWorkspaceSheet: View {
     let bot: Bot
     let client: WorkspaceClient
@@ -20,8 +29,9 @@ struct MacWorkspaceSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var listing: WorkspaceListing?
-    @State private var selection: WorkspaceFile.ID?
+    @State private var selection: LibrarySelection?
     @State private var failure: String?
+    @State private var handoffFailure: String?
     @State private var isLoading = true
     @State private var query = ""
 
@@ -34,9 +44,20 @@ struct MacWorkspaceSheet: View {
     private var written: [WorkspaceFile] { files.filter(\.isFromBot) }
     private var sent: [WorkspaceFile] { files.filter { !$0.isFromBot } }
 
-    private var selected: WorkspaceFile? {
-        guard let selection else { return nil }
-        return (listing?.files ?? []).first { $0.id == selection }
+    private var selectedWorkspace: WorkspaceFile? {
+        guard case let .workspace(id)? = selection else { return nil }
+        return (listing?.files ?? []).first { $0.id == id }
+    }
+
+    private var selectedShared: HostFile? {
+        guard case let .shared(id)? = selection else { return nil }
+        return model.hostFiles.first { $0.id == id && $0.bot == bot.id }
+    }
+
+    /// The shared half of the sheet's one selection, for the rows `FilesPane` draws.
+    private var sharedSelectionID: HostFile.ID? {
+        if case let .shared(id)? = selection { return id }
+        return nil
     }
 
     var body: some View {
@@ -66,6 +87,15 @@ struct MacWorkspaceSheet: View {
         .frame(width: 880, height: 560)
         .background(Tokens.canvas)
         .task { await load() }
+        .alert("Could not open the file", isPresented: Binding(
+            get: { handoffFailure != nil },
+            set: { if !$0 { handoffFailure = nil } }
+        )) {
+            Button("OK") { handoffFailure = nil }
+                .duneFocusQuiet()
+        } message: {
+            Text(handoffFailure ?? "")
+        }
     }
 
     private var header: some View {
@@ -104,14 +134,22 @@ struct MacWorkspaceSheet: View {
             if !written.isEmpty {
                 Section("Written by \(bot.displayName)") {
                     ForEach(written) { file in
-                        row(file).tag(file.id)
+                        row(file)
+                            .tag(LibrarySelection.workspace(file.id))
+                            .simultaneousGesture(TapGesture(count: 2).onEnded {
+                                openExternally(file)
+                            })
                     }
                 }
             }
             if !sent.isEmpty {
                 Section("You sent") {
                     ForEach(sent) { file in
-                        row(file).tag(file.id)
+                        row(file)
+                            .tag(LibrarySelection.workspace(file.id))
+                            .simultaneousGesture(TapGesture(count: 2).onEnded {
+                                openExternally(file)
+                            })
                     }
                 }
             }
@@ -123,6 +161,9 @@ struct MacWorkspaceSheet: View {
                           isBusy: model.rosterBusy,
                           bot: bot.id,
                           showsHeading: false,
+                          onOpen: { file in selection = .shared(file.id) },
+                          onOpenExternally: { openShared($0) },
+                          selectedID: sharedSelectionID,
                           reload: { await model.loadHostFiles(bot: bot.id) },
                           remove: { await model.deleteHostFile($0) })
             }
@@ -159,8 +200,13 @@ struct MacWorkspaceSheet: View {
 
     @ViewBuilder
     private var viewer: some View {
-        if let selected {
-            MacWorkspaceDocumentView(file: selected, profile: bot.id, client: client)
+        if let file = selectedWorkspace {
+            MacWorkspaceDocumentView(file: file, profile: bot.id, client: client)
+        } else if let file = selectedShared {
+            MacSharedDocumentView(file: file,
+                                  onOpen: { openShared(file) },
+                                  remove: { await model.deleteHostFile(file) },
+                                  onDeleted: { selection = nil })
         } else {
             VStack(spacing: 10) {
                 Image(systemName: "doc.text.magnifyingglass")
@@ -183,13 +229,51 @@ struct MacWorkspaceSheet: View {
         await model.loadHostFiles(bot: bot.id)
         do {
             listing = try await client.list(profile: bot.id)
-            if selection == nil { selection = listing?.files.first?.id }
+            if selection == nil, let first = listing?.files.first {
+                selection = .workspace(first.id)
+            }
         } catch let error as WorkspaceError {
             failure = error.errorDescription
         } catch {
             failure = error.localizedDescription
         }
         isLoading = false
+    }
+
+    /// The Finder habit: a double click hands the file to the app that owns it, and what a single
+    /// click did — the preview in the pane — stays where it is.
+    private func openExternally(_ file: WorkspaceFile) {
+        Task {
+            do {
+                let bytes = try await client.data(profile: bot.id, file: file).bytes
+                try FileHandoff.open(bytes, named: file.name)
+            } catch {
+                handoffFailure = error.localizedDescription
+            }
+        }
+    }
+
+    /// A shared file's bytes come from the host's signed link, the same one its Download opens.
+    private func openShared(_ file: HostFile) {
+        guard let url = file.url else {
+            handoffFailure = "The host answered no link for \(file.name)."
+            return
+        }
+        Task {
+            do {
+                var request = URLRequest(url: url)
+                request.timeoutInterval = 30
+                let (bytes, response) = try await URLSession.shared.data(for: request)
+                guard let http = response as? HTTPURLResponse,
+                      (200..<300).contains(http.statusCode) else {
+                    handoffFailure = "The host did not send this file."
+                    return
+                }
+                try FileHandoff.open(bytes, named: file.name)
+            } catch {
+                handoffFailure = error.localizedDescription
+            }
+        }
     }
 }
 
@@ -323,6 +407,273 @@ struct MacWorkspaceDocumentView: View {
             failure = error.localizedDescription
         }
         isLoading = false
+    }
+}
+
+/// A file from the host's shared store, drawn in the Library's right-hand pane.
+///
+/// Same bytes as its Download — the host's signed link, over `URLSession` — so nothing here needs
+/// the workspace client or a second route. A kind this app cannot lay out is named, sized, and left
+/// with Download and Open rather than fetched first to discover it cannot be drawn. "Open" and a
+/// double click are the same handoff: a temp copy, to the app that owns the file.
+struct MacSharedDocumentView: View {
+    let file: HostFile
+    let onOpen: () -> Void
+    /// `nil` on success, or the sentence to show.
+    let remove: () async -> String?
+    let onDeleted: () -> Void
+
+    @Environment(\.openURL) private var openURL
+    @State private var bytes: Data?
+    @State private var failure: String?
+    @State private var note: String?
+    @State private var status: String?
+    @State private var isLoading = true
+    @State private var pendingDelete = false
+
+    /// The same ceiling `HostFileViewer` uses: a preview is worth a few seconds, not a minute.
+    private static let previewLimit: Int64 = 24 * 1024 * 1024
+
+    var body: some View {
+        VStack(spacing: 0) {
+            header
+            Divider()
+            verbs
+            Divider()
+            content
+        }
+        .task(id: file.id) { await load() }
+        .confirmationDialog("Delete this file?",
+                            isPresented: $pendingDelete,
+                            titleVisibility: .visible) {
+            Button("Delete", role: .destructive) {
+                Task {
+                    if let failure = await remove() {
+                        status = failure
+                    } else {
+                        onDeleted()
+                    }
+                }
+            }
+            .duneFocusQuiet()
+            Button("Cancel", role: .cancel) {}
+                .duneFocusQuiet()
+        } message: {
+            Text("Anyone holding a link to \(file.name) will no longer be able to download it.")
+        }
+    }
+
+    private var header: some View {
+        HStack(spacing: 8) {
+            Image(systemName: file.symbolName)
+                .font(.system(size: 13))
+                .foregroundStyle(Tokens.textSecondary)
+            Text(file.name)
+                .font(TypeScale.font(TypeScale.sm, weight: .medium))
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 6)
+            Text("\(file.sizeText) · \(file.kind.uppercased())")
+                .font(TypeScale.font(TypeScale.micro))
+                .foregroundStyle(Tokens.textSecondary)
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 34)
+    }
+
+    private var verbs: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 14) {
+                if let url = file.url {
+                    Button("Copy link") { copy(url) }
+                        .duneFocusQuiet()
+                        .foregroundStyle(Tokens.textSecondary)
+                    Button("Download") { openURL(url) }
+                        .duneFocusQuiet()
+                        .foregroundStyle(Tokens.accentText)
+                    Button("Open") { onOpen() }
+                        .duneFocusQuiet()
+                        .foregroundStyle(Tokens.textSecondary)
+                        .help("Open a copy in its usual app")
+                } else {
+                    Text("The host answered no link")
+                        .font(TypeScale.font(TypeScale.sm))
+                        .foregroundStyle(Tokens.textMuted)
+                }
+                Spacer(minLength: 6)
+                Button("Delete") { pendingDelete = true }
+                    .duneFocusQuiet()
+                    .foregroundStyle(Tokens.textMuted)
+            }
+            .buttonStyle(.plain)
+            .font(TypeScale.font(TypeScale.sm))
+            .duneFocusQuiet()
+            .padding(.horizontal, 14)
+            .frame(height: 30)
+
+            if let status {
+                Text(status)
+                    .font(TypeScale.font(TypeScale.micro))
+                    .foregroundStyle(Tokens.textMuted)
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 4)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if isLoading {
+            ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if let failure {
+            VStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle")
+                    .foregroundStyle(Tokens.textSecondary)
+                Text(failure)
+                    .font(TypeScale.font(TypeScale.sm))
+                    .foregroundStyle(Tokens.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 24)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if let bytes {
+            rendered(bytes)
+        } else {
+            noPreview(note ?? "There is no preview for this kind of file.")
+        }
+    }
+
+    @ViewBuilder
+    private func rendered(_ data: Data) -> some View {
+        switch file.preview {
+        case .pdf:
+            if let document = PDFDocument(data: data) {
+                MacPDFView(document: document)
+            } else {
+                noPreview("This PDF could not be read.")
+            }
+        case .image:
+            if let image = NSImage(data: data) {
+                ScrollView([.horizontal, .vertical]) {
+                    Image(nsImage: image)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxWidth: .infinity)
+                        .padding(12)
+                }
+            } else {
+                noPreview("This image could not be read.")
+            }
+        case .text:
+            if let text = String(data: data, encoding: .utf8)
+                ?? String(data: data, encoding: .isoLatin1) {
+                ScrollView {
+                    Text(text)
+                        .font(.system(size: 12.5, design: .monospaced))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(16)
+                }
+            } else {
+                noPreview("This file has no readable text.")
+            }
+        case .other:
+            noPreview("There is no preview for this kind of file.")
+        }
+    }
+
+    private func noPreview(_ reason: String) -> some View {
+        VStack(spacing: 8) {
+            Image(systemName: "doc")
+                .font(.system(size: 26, weight: .light))
+                .foregroundStyle(Tokens.textSecondary)
+            Text(file.name)
+                .font(TypeScale.font(TypeScale.md, weight: .semibold))
+                .multilineTextAlignment(.center)
+                .lineLimit(3)
+                .truncationMode(.middle)
+            Text(file.sizeText)
+                .font(TypeScale.font(TypeScale.sm))
+                .foregroundStyle(Tokens.textSecondary)
+            Text(reason)
+                .font(TypeScale.font(TypeScale.sm))
+                .foregroundStyle(Tokens.textSecondary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+            if file.url != nil {
+                HStack(spacing: 12) {
+                    Button("Download") { if let url = file.url { openURL(url) } }
+                        .duneFocusQuiet()
+                        .foregroundStyle(Tokens.accentText)
+                    Button("Open") { onOpen() }
+                        .duneFocusQuiet()
+                        .foregroundStyle(Tokens.textSecondary)
+                }
+                .buttonStyle(.plain)
+                .font(TypeScale.font(TypeScale.sm))
+                .fixedSize()
+                .padding(.top, 6)
+            }
+        }
+        .padding(28)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func copy(_ url: URL) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(url.absoluteString, forType: .string)
+        status = "Copied the link."
+    }
+
+    private func load() async {
+        bytes = nil
+        failure = nil
+        note = nil
+        guard file.preview != .other else {
+            isLoading = false
+            return
+        }
+        guard file.size <= Self.previewLimit else {
+            let limit = ByteCountFormatter.string(fromByteCount: Self.previewLimit, countStyle: .file)
+            note = "It is larger than \(limit), so it is not previewed here."
+            isLoading = false
+            return
+        }
+        guard let url = file.url else {
+            failure = "The host answered this file without a link."
+            isLoading = false
+            return
+        }
+        isLoading = true
+        do {
+            var request = URLRequest(url: url)
+            request.timeoutInterval = 30
+            let (data, response) = try await URLSession.shared.data(for: request)
+            guard let http = response as? HTTPURLResponse,
+                  (200..<300).contains(http.statusCode) else {
+                failure = "The host did not send this file."
+                isLoading = false
+                return
+            }
+            bytes = data
+        } catch {
+            failure = "The host did not send this file."
+        }
+        isLoading = false
+    }
+}
+
+/// A temp copy with the file's own name and extension, handed to the app that owns it. The Finder's
+/// double click is this same handoff, so the two never disagree about what "open" means.
+private enum FileHandoff {
+    static func open(_ data: Data, named name: String) throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Dunebot-Handoff", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let leaf = (name as NSString).lastPathComponent
+        let url = folder.appendingPathComponent(leaf.isEmpty ? "file" : leaf)
+        try data.write(to: url, options: .atomic)
+        NSWorkspace.shared.open(url)
     }
 }
 

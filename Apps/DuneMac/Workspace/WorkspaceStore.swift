@@ -532,7 +532,8 @@ final class WorkspaceStore: ObservableObject {
     /// owner's to rewrite, so it is excluded by the same test the transcript's own menu row uses.
     private var lastOwnerMessage: TranscriptEntry? {
         model.transcript.last {
-            $0.role == .user && BotMessageLabel.parse($0.text) == nil && !$0.text.isEmpty
+            $0.role == .user && $0.botMessage == nil
+                && BotMessageLabel.parse($0.text) == nil && !$0.text.isEmpty
         }
     }
 
