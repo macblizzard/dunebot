@@ -2,7 +2,7 @@ name: runner probe
 
 on:
   push:
-    branches: [probe/self-hosted-runner]
+    branches: [main]
   workflow_dispatch:
 
 jobs:
