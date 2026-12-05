@@ -15,14 +15,17 @@ curl -s -X POST http://127.0.0.1:8788/v1/bots/cody/message \
 - The field is **`text`**, not `message` — the route answers `422 text is required` otherwise.
 - No ticket is needed because the route is loopback-only. Called from outside the container it
   answers `404`: that is the guard, not a missing route. Do not conclude the route is absent.
-- Confirm you share a host before relying on it:
+- Confirm you share a host before relying on it. **The roster needs the local token**; only the
+  message route above is ticketless:
 
 ```bash
-curl -s http://127.0.0.1:8788/v1/bots \
+curl -s http://127.0.0.1:8788/v1/bots -H "Authorization: Bearer $(cat /data/local.token)" \
   | python3 -c 'import sys,json;print(sorted(b["bot"] for b in json.load(sys.stdin)["bots"]))'
 ```
 
-  If the name you want is in that list, the call reaches that bot.
+  If the name you want is in that list, the call reaches that bot. Without the token the roster
+  answers `401`, and the message route answers `409 no conversation` — both are the credential, not a
+  missing route.
 - There is **no file drop** both sides can see. Git is the shared medium: documents go in the repo,
   not in a chat.
 
