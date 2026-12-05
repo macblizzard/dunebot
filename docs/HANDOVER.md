@@ -21,6 +21,9 @@ gh           # authenticated as the owner; push, releases, API
 python3      # the whole guard suite runs here
 node / npm
 
+# Wire git to that gh token once per container, or every fetch asks for a password it cannot get
+git config --global credential."https://github.com".helper '!gh auth git-credential'
+
 # What you do NOT have — do not waste a turn discovering it again
 docker       # cannot build or run images
 cargo/rustc  # cannot compile the daemon
