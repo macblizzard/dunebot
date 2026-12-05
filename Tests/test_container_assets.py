@@ -301,16 +301,17 @@ class Workflow(unittest.TestCase):
         self.assertIn("cache-to: type=gha", self.text)
         self.assertNotIn("docker/setup-qemu-action", self.text,
                          "QEMU is back: an architecture is being emulated instead of built natively")
-        self.assertIn("runs-on: [self-hosted, Linux, X64]", self.text)
-        self.assertIn("runs-on: [self-hosted, Linux, ARM64]", self.text)
+        self.assertIn("runs-on: ubuntu-latest", self.text,
+                      "amd64 builds on GitHub's own runner, not on the machine that serves the apps")
+        self.assertIn("runs-on: ubuntu-24.04-arm", self.text,
+                      "arm64 builds on a native arm64 runner, not under emulation")
         self.assertIn("platforms: linux/amd64", self.text)
         self.assertIn("platforms: linux/arm64", self.text)
-        # The arm64 job waits on a variable because that runner has no docker socket yet; the guard
-        # fails if the gate is dropped without the socket being mounted, which is what broke every
-        # push before.
-        self.assertRegex(self.text,
-                         r"(?s)image-arm64:.*?if: vars\.ARM64_IMAGE_RUNNER == 'yes'",
-                         "the arm64 job lost its gate: it will fail at Set up Buildx again")
+        # The arm64 job used to wait on a repository variable because the home ARM64 runner had no
+        # docker socket. It runs on GitHub's arm64 image now, so no gate: a gate that stays would
+        # silently publish amd64-only manifests again.
+        self.assertNotIn("ARM64_IMAGE_RUNNER", self.text,
+                         "the arm64 gate is obsolete: hosted arm64 has a working docker socket")
         # The public tags are assembled from per-architecture ones; without that step `:full` would
         # name whichever architecture pushed last.
         self.assertIn("docker buildx imagetools create", self.text,

@@ -73,20 +73,42 @@ MAC_MINIMUM_SYSTEM_VERSION = "14.0"
 #: Outside the repo and outside git: `publish` refuses to emit an appcast without it rather than
 #: publish an unsigned feed, because an unsigned item is an update Sparkle will not install.
 #:
-#: The canonical home is the product's own path. This fork's first releases came from a host that
-#: still kept the key under the previous product name, and a publish that looked only at
-#: `/etc/dune` stopped dead with "no Sparkle key" while the correct key sat one directory away —
-#: so both are read, canonical first, and `DUNEBOT_SPARKLE_KEY_FILE` still overrides everything.
-SPARKLE_KEY_CANDIDATES: tuple[Path, ...] = (
-    (Path(os.environ["DUNEBOT_SPARKLE_KEY_FILE"]),)
-    if os.environ.get("DUNEBOT_SPARKLE_KEY_FILE")
-    # An explicit path is obeyed, not second-guessed: a caller that names a key and silently gets a
-    # different one has no way to know which key signed the feed.
-    else (Path("/etc/dune/sparkle-ed25519.key"), Path("/etc/hermey/sparkle-ed25519.key"))
-)
+#: The canonical home is this product's own path. A host that carried an earlier name for the same
+#: product keeps the same key (its public half is `SUPublicEDKey` in `project.yml`) in its own
+#: directory under `/etc`, so the key is also looked up **by its filename**: a publish must not stop
+#: dead with "no Sparkle key" while the right key sits one directory away.
+SPARKLE_KEY_NAME = "sparkle-ed25519.key"
+SPARKLE_KEY_CANONICAL = Path("/etc/dune") / SPARKLE_KEY_NAME
+
+
+def sparkle_key_candidates() -> tuple[Path, ...]:
+    """Every place a key may live, in the order it is trusted.
+
+    `DUNEBOT_SPARKLE_KEY_FILE` is obeyed outright — a caller that names a key and silently gets a
+    different one has no way to know which key signed the feed. Otherwise the canonical path comes
+    first, then any other `/etc/*/sparkle-ed25519.key`, so an inherited directory still works
+    without this file naming another product.
+    """
+    override = os.environ.get("DUNEBOT_SPARKLE_KEY_FILE")
+    if override:
+        return (Path(override),)
+    found: list[Path] = [SPARKLE_KEY_CANONICAL]
+    try:
+        found.extend(
+            sorted(
+                candidate
+                for candidate in Path("/etc").glob(f"*/{SPARKLE_KEY_NAME}")
+                if candidate.is_file() and candidate != SPARKLE_KEY_CANONICAL
+            )
+        )
+    except OSError:  # pragma: no cover - /etc is unreadable on no host this runs on
+        pass
+    return tuple(found)
+
+
 SPARKLE_KEY_FILE = next(
-    (candidate for candidate in SPARKLE_KEY_CANDIDATES if candidate.is_file()),
-    SPARKLE_KEY_CANDIDATES[0] if len(SPARKLE_KEY_CANDIDATES) == 1 else Path("/etc/dune/sparkle-ed25519.key"),
+    (candidate for candidate in sparkle_key_candidates() if candidate.is_file()),
+    SPARKLE_KEY_CANONICAL,
 )
 
 
@@ -190,7 +212,7 @@ def sparkle_signature(path: Path) -> str:
     except ImportError as error:  # pragma: no cover - the host has it
         raise SystemExit(f"publishing an appcast needs PyNaCl: {error}") from error
     if not SPARKLE_KEY_FILE.is_file():
-        looked = ", ".join(str(candidate) for candidate in SPARKLE_KEY_CANDIDATES)
+        looked = ", ".join(str(candidate) for candidate in sparkle_key_candidates())
         raise SystemExit(
             f"no Sparkle key at {looked}: an unsigned appcast installs nothing, so the publish "
             "stops here instead of shipping a feed Sparkle will refuse. The key is the Ed25519 "

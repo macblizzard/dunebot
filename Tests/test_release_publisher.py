@@ -8,6 +8,8 @@ because its one-and-only filename had not been rewritten.
 import pathlib
 import unittest
 
+from _legacy import LEGACY_NAMES
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 RELEASE = ROOT / "Tools" / "release"
 DIST = (RELEASE / "publish_dist.py").read_text(encoding="utf-8")
@@ -260,37 +262,33 @@ class TheSourceNamesTheAppBundleNotANestedOne(unittest.TestCase):
         self.assertIn('candidate.get("CFBundlePackageType") == "APPL"', SOURCE)
 
 
-class TheSparkleKeyIsFoundUnderEitherProductName(unittest.TestCase):
-    """A publish must not die because the key sits under the name this product used to have.
+class TheSparkleKeyIsFoundWhereverTheHostKeepsIt(unittest.TestCase):
+    """A publish must not die because the key sits in an inherited directory.
 
     The feed is signed with an Ed25519 key whose public half is `SUPublicEDKey` in `project.yml`.
-    The canonical file is `/etc/dune/sparkle-ed25519.key`; the host that built the first releases of
-    this fork kept the same key at `/etc/hermey/sparkle-ed25519.key`, and a publish that looked only
-    at the canonical path stopped with "no Sparkle key" — no `mac.json`, no `appcast.xml`, so the app
-    kept offering the previous build to everyone. Both are read now, and an explicit
-    `DUNEBOT_SPARKLE_KEY_FILE` is obeyed rather than guessed past.
+    This host kept the same key under an earlier product name, so a publish that looked only at
+    `/etc/dune` stopped with "no Sparkle key" — no `mac.json`, no `appcast.xml`, and every installed
+    app kept being offered the build before it. The directory is now searched by the key's own
+    filename, which also keeps another product's name out of this tree.
     """
 
-    def read_module(self):
-        return DIST
+    def test_the_key_is_looked_up_by_filename_not_by_a_borrowed_directory(self):
+        self.assertIn('SPARKLE_KEY_NAME = "sparkle-ed25519.key"', DIST)
+        self.assertIn('Path("/etc").glob(f"*/{SPARKLE_KEY_NAME}")', DIST,
+                      "an inherited /etc directory is found by the key's own name")
+        for old_word in LEGACY_NAMES:
+            self.assertNotIn(old_word, DIST.lower(),
+                             "the rebrand guard owns this tree: a compatibility path must not name it")
 
-    def test_the_canonical_path_is_read_first_and_the_legacy_one_after_it(self):
-        source = self.read_module()
-        self.assertIn('Path("/etc/dune/sparkle-ed25519.key")', source)
-        self.assertIn('Path("/etc/hermey/sparkle-ed25519.key")', source)
-        self.assertLess(
-            source.index('Path("/etc/dune/sparkle-ed25519.key")'),
-            source.index('Path("/etc/hermey/sparkle-ed25519.key")'),
-            "the product's own path is the canonical one",
-        )
+    def test_the_products_own_path_is_tried_first(self):
+        self.assertIn('SPARKLE_KEY_CANONICAL = Path("/etc/dune") / SPARKLE_KEY_NAME', DIST)
+        self.assertLess(DIST.index("SPARKLE_KEY_CANONICAL"), DIST.index('Path("/etc").glob'))
 
     def test_an_explicit_key_path_is_obeyed_rather_than_second_guessed(self):
-        source = self.read_module()
-        self.assertIn('os.environ.get("DUNEBOT_SPARKLE_KEY_FILE")', source)
-        self.assertIn("else (Path(\"/etc/dune/sparkle-ed25519.key\")", source,
+        self.assertIn('os.environ.get("DUNEBOT_SPARKLE_KEY_FILE")', DIST)
+        self.assertIn("return (Path(override),)", DIST,
                       "the env override replaces the search list; it does not join it")
 
     def test_the_failure_names_every_path_it_looked_at(self):
-        source = self.read_module()
-        self.assertIn("for candidate in SPARKLE_KEY_CANDIDATES", source,
+        self.assertIn("for candidate in sparkle_key_candidates()", DIST,
                       "a missing key must say where it looked, not only the last place")

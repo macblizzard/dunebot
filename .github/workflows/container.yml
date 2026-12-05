@@ -10,15 +10,16 @@ name: container
 #     `Dockerfile.full` does not evict the slim layer cache;
 #   * **each architecture is built on its own machine, natively.** arm64 used to be cross-built under
 #     QEMU on the amd64 runner; a `Dockerfile.full` arm64 stage then spent forty-plus minutes
-#     emulating rustc and node for an image no host here runs. amd64 now builds on the X64 host and
-#     arm64 on the ARM64 host, each pushing one architecture, and a merge job names both in the
-#     published manifest. Cache scopes are keyed by platform so the two never share one.
+#     emulating rustc and node for an image no host here runs. Now amd64 builds on GitHub's
+#     `ubuntu-latest` and arm64 on `ubuntu-24.04-arm`, each pushing one architecture, and a merge job
+#     names both in the published manifest. Cache scopes are keyed by platform so the two never share
+#     one.
 #
-# arm64 is **gated**: the ARM64 runner on `cloudhome` runs in a container with no docker socket, so
-# `setup-buildx-action` cannot create a builder there. Set the repository variable
-# `ARM64_IMAGE_RUNNER=yes` once that runner has `/var/run/docker.sock` and the arm64 job runs. Until
-# then the merge publishes amd64 alone and says so, and an arm64 image is built by hand on cloudhome:
-#   docker build --platform linux/arm64 -f deploy/docker/Dockerfile.full -t dunebot:full-<ver>-arm64 .
+# **Why hosted runners and not the machines in the house.** These builds are heavy — the full image
+# compiles Rust and installs an agent CLI — and on this repo they are free, because it is public. A
+# build on the home host competed with the host service it was about to replace: disk to 94%, the
+# builder's healthcheck timing out, both builds stalled. Hosted runners have their own disk and their
+# own CPU, so a build can no longer starve the machine that serves the apps.
 
 on:
   # A tag still publishes images (an image is an installable artifact), but a push to `main` does not
@@ -53,7 +54,7 @@ jobs:
   # so the promise is checked before anything is built, not after.
   version:
     name: The tag and the crate agree
-    runs-on: [self-hosted, linux]
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -74,7 +75,7 @@ jobs:
   image:
     name: ${{ matrix.tag }} (linux/amd64)
     needs: version
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
       contents: read
@@ -165,10 +166,7 @@ jobs:
   image-arm64:
     name: ${{ matrix.tag }} (linux/arm64)
     needs: version
-    # See the header: the ARM64 runner has no docker socket yet, so this job waits on a variable
-    # instead of failing at `Set up Buildx` on every push.
-    if: vars.ARM64_IMAGE_RUNNER == 'yes'
-    runs-on: [self-hosted, Linux, ARM64]
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     permissions:
       contents: read
@@ -251,7 +249,7 @@ jobs:
     # ones published, and the summary names them.
     needs: [image, image-arm64]
     if: always() && github.event_name != 'pull_request' && needs.image.result == 'success'
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
