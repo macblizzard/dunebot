@@ -125,6 +125,18 @@ class TheyAreSeparateCapabilities(unittest.TestCase):
 SHARED = pathlib.Path("/root/.dunebot/shared/skills")
 
 
+def present(path: pathlib.Path) -> bool:
+    """Whether the path is on this machine and readable by this process.
+
+    An unreadable `/root` raises `EACCES` from `stat`, which `exists()`/`is_file()` do not swallow;
+    for a mirror check, "cannot see it" means the same as "not installed here".
+    """
+    try:
+        return path.is_file()
+    except OSError:
+        return False
+
+
 class TheCardsPolicyIsOneText(unittest.TestCase):
     """Owner, 2026-11-25: "all bots always use cards wherever possible… make sure that our duned
     installation should cover all of these by default."
@@ -139,7 +151,7 @@ class TheCardsPolicyIsOneText(unittest.TestCase):
 
     CARD_RULE = "## Cards first — the standing rule"
 
-    @unittest.skipUnless((SHARED / "agent-cards" / "SKILL.md").is_file(), "no shared skills library here")
+    @unittest.skipUnless(present(SHARED / "agent-cards" / "SKILL.md"), "no shared skills library here")
     def test_the_bundle_is_the_shared_copy(self) -> None:
         canon = (SHARED / "agent-cards" / "SKILL.md").read_text(encoding="utf-8")
         bundle = (BUNDLE / "agent-cards" / "SKILL.md").read_text(encoding="utf-8")
@@ -178,7 +190,7 @@ class TheCardsPolicyIsOneText(unittest.TestCase):
     def test_the_fleet_prompt_carries_it_too(self) -> None:
         """The SOUL base block is the other half: a skill is only read on demand."""
         fleet = pathlib.Path("/root/jobs/dunebot/deploy/soul/fleet-base.md")
-        if not fleet.is_file():
+        if not present(fleet):
             self.skipTest("no fleet-base.md beside this checkout")
         text = fleet.read_text(encoding="utf-8")
         self.assertIn("**Cards first — every bot, every turn.**", text)

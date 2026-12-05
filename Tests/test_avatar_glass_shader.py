@@ -61,6 +61,18 @@ def read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
+def present(path: Path) -> bool:
+    """Whether the file is on *this* machine and readable by this process.
+
+    A checkout under an unreadable `/root` raises `EACCES` from `stat`, which `exists()` does not
+    swallow; "cannot see it" means the same thing as "not here" for a guard that cites it.
+    """
+    try:
+        return path.exists()
+    except OSError:
+        return False
+
+
 def code(text: str) -> str:
     """The text with its comments removed, so an example written in a doc comment is not a literal."""
     return "\n".join(line.split("///")[0].split("//")[0] for line in text.splitlines())
@@ -428,7 +440,7 @@ class TheTermsAreUpstreams(unittest.TestCase):
         for line in ("46", "47", "137", "152", "161", "289", "340", "391", "408", "422"):
             self.assertIn(line, cited, f"shaders.ts:{line}")
 
-    @unittest.skipUnless(UPSTREAM.exists(), "the upstream checkout is not on this machine")
+    @unittest.skipUnless(present(UPSTREAM), "the upstream checkout is not on this machine")
     def test_the_cited_lines_still_say_what_was_ported(self):
         lines = UPSTREAM.read_text(encoding="utf-8").splitlines()
         def at(n: int) -> str:
