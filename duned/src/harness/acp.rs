@@ -49,6 +49,10 @@ pub const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
 /// How long SIGKILL gets to be observed before the ladder stops waiting. A killed process is gone
 /// as soon as the kernel schedules the signal; this only bounds a pathological reaping delay.
 pub const SIGKILL_WAIT: Duration = Duration::from_secs(5);
+/// How long a failed check waits for the child's stderr to be drained before quoting it. The pipe is
+/// at EOF by then, so the wait is the reader's next scheduling slot; the bound only keeps a child
+/// that is still alive from delaying the message it is not part of.
+pub const STDERR_DRAIN: Duration = Duration::from_secs(2);
 
 /// What one kill ladder did. `forced` is the fact that matters to a caller deciding whether it had
 /// to escalate: `false` means the process group left on SIGTERM (or on its own), `true` means it
@@ -84,6 +88,8 @@ pub struct AcpClient {
     child: Arc<StdMutex<Option<Child>>>,
     /// Last few stderr lines, for an error message that names what the child said.
     stderr_tail: Arc<StdMutex<Vec<String>>>,
+    /// The task holding the child's stderr pipe; awaited when an error message wants its last words.
+    stderr_drain: StdMutex<Option<tokio::task::JoinHandle<()>>>,
     writer: tokio::task::JoinHandle<()>,
     reader: tokio::task::JoinHandle<()>,
 }
@@ -564,7 +570,7 @@ impl AcpClient {
         let stderr = child.stderr.take();
         let client = Self::from_parts(stdin, stdout);
         let tail = Arc::clone(&client.stderr_tail);
-        if let Some(stderr) = stderr {
+        let drain = stderr.map(|stderr| {
             tokio::spawn(async move {
                 let mut lines = BufReader::new(stderr).lines();
                 while let Ok(Some(line)) = lines.next_line().await {
@@ -576,8 +582,9 @@ impl AcpClient {
                     // environment, and the MCP token reaches it only in the session/new params.
                     tail.push(line);
                 }
-            });
-        }
+            })
+        });
+        *client.stderr_drain.lock().unwrap() = drain;
         *client.child.lock().unwrap() = Some(child);
         Ok(client)
     }
@@ -720,6 +727,7 @@ impl AcpClient {
             closed,
             child: Arc::new(StdMutex::new(None)),
             stderr_tail: Arc::new(StdMutex::new(Vec::new())),
+            stderr_drain: StdMutex::new(None),
             writer: writer_task,
             reader: reader_task,
         }
@@ -763,6 +771,21 @@ impl AcpClient {
     /// The last few stderr lines, for an error message that says what the child complained about.
     pub fn stderr_tail(&self) -> Vec<String> {
         self.stderr_tail.lock().unwrap().clone()
+    }
+
+    /// The last few stderr lines, after the drain task has finished.
+    ///
+    /// `stderr_tail` is a race by construction: the drain is a task of its own, and a child that
+    /// exits closes stdout, which fails the handshake, before the stderr reader has necessarily been
+    /// scheduled. A caller quoting the child in an error message awaits this instead, so the tail is
+    /// not empty merely because the reader lost. `grace` bounds the wait for a child that is still
+    /// alive and may complain later.
+    pub async fn stderr_tail_drained(&self, grace: Duration) -> Vec<String> {
+        let drain = self.stderr_drain.lock().unwrap().take();
+        if let Some(drain) = drain {
+            let _ = tokio::time::timeout(grace, drain).await;
+        }
+        self.stderr_tail()
     }
 
     fn send(&self, frame: Value) -> Result<(), AcpError> {
