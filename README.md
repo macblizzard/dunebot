@@ -215,7 +215,9 @@ Read [`SECURITY.md`](SECURITY.md) for the threat model and how to report a probl
 
 ## Development
 
-Everything builds on GitHub-hosted macOS runners, so no local Xcode is required to validate a change.
+Everything builds on GitHub-hosted runners — macOS for the apps, Ubuntu (`amd64` and native `arm64`)
+for the host service and the container images — so no local Xcode is required to validate a change, and
+a build never competes with the machine that is serving your bots.
 
 ```bash
 # Swift packages (protocol, design system, renderer, cards, app state)
@@ -252,7 +254,10 @@ Two numbers, moving for different reasons:
   the version alone.
 
 CI runs the packages, both apps, the unsigned `.ipa`, the host service's Rust tests and the source
-guards on every push. See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the jobs and [`docs/QA.md`](docs/QA.md)
+guards on every push. A `duned-v*` tag additionally publishes the `duned` binaries and both container
+images — `slim` and `full`, for `amd64` and `arm64` — built natively on GitHub's runners and pushed to
+`ghcr.io/macblizzard/dunebot`. The repository is public, so those minutes are free; the app builds stay
+on a Mac (`Tools/release/build_on_mac.sh`) because they need Apple's SDK and your own signing. See [`CONTRIBUTING.md`](CONTRIBUTING.md) for the jobs and [`docs/QA.md`](docs/QA.md)
 for what each one can and cannot prove.
 
 ## Status
