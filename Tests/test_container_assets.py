@@ -317,6 +317,18 @@ class Workflow(unittest.TestCase):
         self.assertIn("docker buildx imagetools create", self.text,
                       "no manifest merge: a multi-arch tag would be overwritten by the last push")
 
+    def test_an_app_tag_is_not_compared_with_the_crate(self) -> None:
+        """`duned-v0.11.16` and `v0.1.746` both trigger this workflow; only the first names a crate.
+
+        The guard stripped `duned-v` off every ref, so an app tag was compared as itself: the job
+        failed on `v0.1.746` with `tag duned-vv0.1.746 points at a tree whose crate is 0.11.15`, and
+        every app tag would have gone red the same way.
+        """
+        self.assertLess(self.text.index('case "$REF" in'), self.text.index('tag="${REF#duned-v}"'),
+                        "the prefix is stripped before the ref is known to be a duned tag")
+        self.assertIn('duned-v*) ;;', self.text, "the guard no longer has a branch for duned tags alone")
+        self.assertIn('not a duned tag', self.text, "nothing tells an app tag apart, so it fails")
+
     def test_it_pushes_to_ghcr_on_release_tags(self) -> None:
         # A push to `main` does not start a build any more: the same Dockerfiles are built on the host
         # that runs them, and the runner that mail-reported failures every push was not the gate. A
