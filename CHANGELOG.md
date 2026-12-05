@@ -17,6 +17,11 @@
 
 ## Unreleased
 
+- **Stopping a turn never reports a harness failure.** A cancel ends a turn by stopping its
+  harness, and the child's close used to be published as `error: harness_closed` next to the
+  cancel — an app could draw a failure the owner did not have. A close that arrives once the cancel
+  is set is the cancel landing: the turn still ends `cancelled`, with whatever it had said.
+
 - **A resumed conversation no longer starts its new answer with an old one.** ACP's `session/load`
   streams the whole conversation back as `session/update` notifications and only then answers. The
   turn loop read those frames as its own output, so the first turn after an idle child was respawned

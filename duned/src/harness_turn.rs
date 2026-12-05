@@ -1277,6 +1277,7 @@ async fn run_turn(
     let emit_session = session.clone();
     let emit_conversation = session.clone();
     let emit_state = Arc::clone(&st);
+    let emit_cancel = input.cancel.clone();
     let mut emit = move |event: Value| {
         let kind = event.get("type").and_then(Value::as_str).unwrap_or("");
         if !kind.is_empty() {
@@ -1431,6 +1432,12 @@ async fn run_turn(
             }
             "agent_closed" => {
                 activity.observe("harness closed");
+                // A cancel stops the child on purpose, so the close that follows is the cancel
+                // landing, not a failure: the turn's own ending already reports `cancelled`, and a
+                // second `harness_closed` error would draw a failure the owner did not have.
+                if emit_cancel.cancelled() {
+                    return;
+                }
                 hub().publish(
                     &emit_bot,
                     "error",
