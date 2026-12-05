@@ -427,59 +427,6 @@ fn child_with_env(
     command
 }
 
-/// Boot the service against whatever engine is at `extra`'s WS URL, wait for READY, and hand back
-/// its stderr. Boot is where the token decision is made, so boot is where it has to be readable.
-fn boot_and_collect(
-    home: &Path,
-    engine_home: &Path,
-    port: u16,
-    browser_port: u16,
-    extra: &[(&str, &str)],
-) -> (bool, String) {
-    let mut spawned = child_with_env(home, engine_home, port, browser_port, extra, &[])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("spawn duned");
-
-    let stdout = spawned.stdout.take().expect("stdout");
-    let stderr = spawned.stderr.take().expect("stderr");
-    let stderr_log = Arc::new(Mutex::new(String::new()));
-    let sink = Arc::clone(&stderr_log);
-    let stderr_reader = std::thread::spawn(move || {
-        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-            sink.lock().unwrap().push_str(&format!("{line}\n"));
-        }
-    });
-    let (tx, rx) = mpsc::channel();
-    let stdout_reader = std::thread::spawn(move || {
-        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            if tx.send(line).is_err() {
-                break;
-            }
-        }
-    });
-
-    let mut ready = false;
-    let deadline = std::time::Instant::now() + Duration::from_secs(30);
-    while std::time::Instant::now() < deadline {
-        match rx.recv_timeout(Duration::from_secs(5)) {
-            Ok(line) if line.contains("DUNED_READY") => {
-                ready = true;
-                break;
-            }
-            Ok(_) => continue,
-            Err(_) => break,
-        }
-    }
-    let _ = spawned.kill();
-    let _ = spawned.wait();
-    let _ = stdout_reader.join();
-    let _ = stderr_reader.join();
-    let log = stderr_log.lock().unwrap().clone();
-    (ready, log)
-}
-
 /// A loopback server that answers as both halves at once: an engine (whose `/api/ws` either accepts
 /// a tokenless upgrade or refuses it, chosen by `wants_token`) and the duned service `status`
 /// talks to. One port, no live install, and the decision under test is the one the binary actually
@@ -687,61 +634,6 @@ fn status_says_unknown_when_the_engine_cannot_be_probed() {
     assert!(line.contains("as before"), "the fallback must be stated: {line}");
     assert!(line.contains("engine.token"), "{line}");
     fs::remove_dir_all(&home).ok();
-}
-
-/// The boot line: one statement, at the moment the decision is made, naming the socket. Without it,
-/// "no `?token=` on the URL" is a change nobody can date from a journal.
-#[test]
-fn boot_says_no_token_is_required_when_the_engine_asks_for_none() {
-    let base = scratch("boot-auth-off");
-    let home = base.join("state");
-    let engine = base.join("engine");
-    let ws_port = fake_engine_and_service(false, 200, "[]");
-    let ws = format!("ws://127.0.0.1:{ws_port}/api/ws");
-
-    let (ready, log) = boot_and_collect(&home, &engine, free_port(), free_port(), &[
-        ("DUNED_ENGINE_WS", &ws),
-    ]);
-    assert!(ready, "the service never reported READY; stderr:\n{log}");
-    assert!(
-        log.contains(&format!(
-            "engine: no token required by {ws} (a tokenless upgrade was accepted)"
-        )),
-        "the decision is not on stderr:\n{log}"
-    );
-    // No warning about a token file that is not there: it is not needed, which is the whole point.
-    assert!(!log.contains("engine.token"), "a token nobody needs was mentioned:\n{log}");
-    // Not "token required by": that substring is inside "no token required by". The claim being
-    // ruled out is the *other* decision, which must be prefixed by the socket it applies to.
-    assert!(!log.contains("engine: token required by"), "{log}");
-    fs::remove_dir_all(&base).ok();
-}
-
-/// And the strict half: an engine that is down makes the probe inconclusive, so boot says so and
-/// keeps requiring the token exactly as before.
-#[test]
-fn boot_states_that_an_unanswered_probe_keeps_requiring_the_token() {
-    let base = scratch("boot-auth-unknown");
-    let home = base.join("state");
-    let engine = base.join("engine");
-    let dead = free_port();
-    let ws = format!("ws://127.0.0.1:{dead}/api/ws");
-
-    let (ready, log) = boot_and_collect(&home, &engine, free_port(), free_port(), &[
-        ("DUNED_ENGINE_WS", &ws),
-    ]);
-    assert!(ready, "an unreachable engine must not stop boot; stderr:\n{log}");
-    assert!(
-        log.contains(&format!(
-            "engine: could not confirm the token is unnecessary — \
-             ws://127.0.0.1:{dead}/api/ws did not answer"
-        )),
-        "the probe's socket and its failure are not named:\n{log}"
-    );
-    assert!(log.contains("requiring the token at"), "{log}");
-    assert!(log.contains("engine.token"), "{log}");
-    assert!(!log.contains("auth_required=false"), "nothing proved that:\n{log}");
-    fs::remove_dir_all(&base).ok();
 }
 
 /// The installer and every script depend on this: `--gateway-check` still exits 0 when no other

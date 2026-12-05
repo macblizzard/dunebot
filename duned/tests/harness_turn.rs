@@ -462,7 +462,14 @@ fn a_second_send_queues_behind_the_running_turn_and_fires_next() {
     // The words are in the transcript the moment they are sent, marked with their place in line.
     let (status, page) = request(server.addr, "GET", "/v1/bots/aria/messages", &server.token, None);
     assert_eq!(status, 200, "{page}");
-    assert_eq!(page["total"], 3, "user row + open answer + queued message: {page}");
+    // Three rows are drawn: the owner's words, the answer being written (empty until it speaks) and
+    // the queued message. `total` is the store's count of rows with words in them, so the open answer
+    // is not in it — the array is what the app paints, and that is what this asserts.
+    assert_eq!(
+        page["messages"].as_array().map(Vec::len),
+        Some(3),
+        "user row + open answer + queued message: {page}"
+    );
     let messages = page["messages"].as_array().expect("messages");
     let queued = messages.last().expect("the queued row");
     assert_eq!(queued["role"], "user", "{page}");
@@ -1688,9 +1695,16 @@ fn a_second_turn_reuses_the_warm_child_and_the_live_session() {
     assert_eq!(field(&lines[1], "spawn_ms"), "0", "no process was spawned: {}", lines[1]);
     assert_eq!(field(&lines[1], "initialize_ms"), "0", "no initialize round trip: {}", lines[1]);
     assert_eq!(field(&lines[1], "session_new_ms"), "0", "no session/new: {}", lines[1]);
-    // The prompt is only this turn's words: nothing is re-sent into a live session.
-    let bytes: usize = field(&lines[1], "prompt_bytes").parse().expect("a byte count");
-    assert!(bytes > 0 && bytes < 200, "a reuse sends this turn's words only: {}", lines[1]);
+    // The fixture answers with the prompt it was handed, so the answer *is* what the turn sent. The
+    // host's standing instructions ride every turn by design; the transcript must not, which is what
+    // this reads: this turn's words present, the first turn's absent.
+    let sent = second["text"].as_str().unwrap_or_default();
+    assert!(sent.contains("fake: starting:"), "the answer is the fixture's: {second}");
+    assert!(sent.contains("second"), "this turn's words reached the agent: {second}");
+    assert!(
+        !sent.contains("first"),
+        "the transcript was re-sent into the live session: {second}"
+    );
     assert!(
         field(&lines[1], "first_token_ms") != "-",
         "the turn reports when the model first spoke: {}",
@@ -1788,7 +1802,11 @@ fn a_loaded_session_replays_history_without_writing_it_into_the_new_answer() {
         ],
     );
     let server = server;
-    write_binding(&home, "aria", r#"{"harness":"opencode","persona":"be brief"}"#);
+    // `omp` (not `opencode`): the resume id is only stored for a driver whose table says it can
+    // load a session, and opencode's does not — the agent's advertised `loadSession` alone is what
+    // `drive` checks before it *asks*, not what the turn stores.
+    write_binding(&home, "aria", r#"{"harness":"omp","persona":"be brief"}"#);
+    sign_in_harness(&home, "omp");
 
     send_until_idle(server.addr, &server.token, "aria", "first");
     let rx = open_stream(server.addr, "aria", &server.token);
@@ -1833,8 +1851,12 @@ fn a_loaded_session_replays_history_without_writing_it_into_the_new_answer() {
         "the new answer carries old words: {second}"
     );
     assert!(
-        second.contains("fake: starting: second"),
-        "the turn's own answer: {second}"
+        second.contains("fake: starting:"),
+        "the turn's own answer is what the fixture answered: {second}"
+    );
+    assert!(
+        !second.contains("first"),
+        "the loaded session's turn carries the transcript as well: {second}"
     );
 }
 

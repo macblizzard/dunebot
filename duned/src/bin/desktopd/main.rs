@@ -571,9 +571,9 @@ mod tests {
     }
 
     /// A missing `value` is refused for the two verbs that need one — 400, before any desktop is
-    /// started — while a valid verb goes on to *start* the session, which on this host fails by name
-    /// (there is no Xvfb in the test environment). The second half is the honest one: a route that
-    /// returned 200 here would be claiming a desktop it does not have.
+    /// started — while a valid verb goes on to *start* the session, which on a host without a
+    /// desktop fails by name. The second half is the honest one: a route that returned 200 here
+    /// would be claiming a desktop it does not have.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_value_short_verb_is_refused_before_the_desktop_starts() {
         let base = serve(app()).await;
@@ -599,8 +599,11 @@ mod tests {
         let body: Value = reached.json().await.unwrap();
         assert_eq!(body["code"], "start_failed");
         let detail = body["detail"].as_str().unwrap();
+        // Which piece is missing depends on the host the tests run on (no Xvfb, Xvfb without a window
+        // manager, no session bus). The contract is the refusal's shape: it says what could not
+        // start, by name, and points at the package that carries it.
         assert!(
-            detail.contains("Xvfb"),
+            detail.starts_with("cannot start ") && detail.contains("installed?"),
             "the failure must name the piece that is missing: {detail}"
         );
     }

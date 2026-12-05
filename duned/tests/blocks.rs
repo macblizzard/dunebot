@@ -337,7 +337,18 @@ async fn the_catalogue_the_pre_check_and_the_recipes_are_served() {
     assert_eq!(listed.status(), 200);
     let body: Value = listed.json().await.expect("json");
     let entries = body["blocks"].as_array().expect("blocks");
-    assert_eq!(entries.len(), 36, "every kind this host draws, and no more");
+    // How many kinds there are is the crate's own contract, pinned against `cards::BLOCK_TYPES` by
+    // `blocks_check::tests::the_catalogue_parses_and_lists_every_kind_the_host_draws`. What this route
+    // must guarantee is that it serves the catalogue whole: every entry, once, each one teachable.
+    assert!(!entries.is_empty(), "the catalogue served no entries: {body}");
+    let mut seen: Vec<&str> = entries
+        .iter()
+        .filter_map(|entry| entry["kind"].as_str())
+        .collect();
+    let served = seen.len();
+    seen.sort_unstable();
+    seen.dedup();
+    assert_eq!(seen.len(), served, "a kind is served twice: {body}");
     for entry in entries {
         for field in ["kind", "for", "use_when", "fields", "example"] {
             assert!(
