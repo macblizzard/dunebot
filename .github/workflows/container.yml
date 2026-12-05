@@ -46,8 +46,34 @@ env:
   IMAGE: ghcr.io/${{ github.repository }}
 
 jobs:
+  # A tag is a promise about the binary inside it: `duned --version` is the only way an operator can
+  # tell which build a host runs, so a tag that points at a tree whose crate says another number
+  # ships a lie and flips `releases/latest` onto it. This has now happened twice by hand —
+  # `duned-v0.11.14` tagged a tree that said 0.11.13, and `duned-v0.11.15` one that said 0.11.14 —
+  # so the promise is checked before anything is built, not after.
+  version:
+    name: The tag and the crate agree
+    runs-on: [self-hosted, linux]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 1
+      - name: The tag and the crate agree
+        # The ref reaches the script as an environment variable, never interpolated into it: a
+        # branch name is attacker-controlled text and `${{ }}` inside `run:` is shell code.
+        env:
+          REF: ${{ inputs.tag || github.ref_name }}
+        run: |
+          tag="${REF#duned-v}"
+          crate=$(grep -m1 '^version' duned/Cargo.toml | cut -d'"' -f2)
+          echo "tag says $tag, duned/Cargo.toml says $crate"
+          if [ "$tag" != "$crate" ]; then
+            echo "::error::tag duned-v$tag points at a tree whose crate is $crate; re-tag the commit that bumped it"
+            exit 1
+          fi
   image:
     name: ${{ matrix.tag }} (linux/amd64)
+    needs: version
     runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 90
     permissions:
@@ -138,6 +164,7 @@ jobs:
 
   image-arm64:
     name: ${{ matrix.tag }} (linux/arm64)
+    needs: version
     # See the header: the ARM64 runner has no docker socket yet, so this job waits on a variable
     # instead of failing at `Set up Buildx` on every push.
     if: vars.ARM64_IMAGE_RUNNER == 'yes'
