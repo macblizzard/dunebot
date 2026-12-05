@@ -48,8 +48,26 @@ three versions were nearly shipped broken.
 
 ```bash
 cd /data/work/dunebot
-python3 -m pytest Tests -q          # ~3 minutes, expect ~5,200 passed
+python3 -m pytest Tests -q          # ~4½ minutes here, 5,210 passed on the tree of 2026-12-05
 ```
+
+The image itself ships no pytest, and `/usr/bin/python3` is externally managed (`pip` refuses
+without `--break-system-packages`). Build it once on `/data`, so it survives re-creation of the
+container:
+
+```bash
+python3 -m venv /data/tools/venv
+/data/tools/venv/bin/pip install pytest pyyaml markdown-it-py
+/data/tools/venv/bin/python -m pytest Tests -q
+```
+
+Two guards stat host paths under `/root` (the fleet's shared skills, the upstream shader checkout).
+`/root` is unreadable to the bot user here, which `Path.exists()` does not swallow, so those two
+skip — the same way they skip on CI where the paths are absent. A red there is a tree that cannot
+collect, not a host to fix.
+
+One gate reads the *host's* live `/data/routines.json`: a routine whose text still spells the old
+platform name is a host-data red, fixed in the routines page, not in this repo.
 
 Details that save a cycle:
 
