@@ -269,11 +269,18 @@ jobs:
           # The version-bump guard diffs against the PR base, so this job cannot work on a
           # shallow clone — the ref it compares to simply is not there.
           fetch-depth: 0
-      # rustup ships on the ubuntu images, so this needs no marketplace action — and a toolchain
-      # fetched by a third-party action is one more supply chain in a job that compiles the code
-      # guarding the host's credentials.
+      # rustup ships on GitHub's ubuntu images, so this needs no marketplace action — but the
+      # self-hosted runners are containers, and one of them has no rustup at all: the step died with
+      # `rustup: command not found` and took the whole Rust gate with it. Install only if missing,
+      # straight from the official installer, so the job does not depend on which runner picks it.
       - name: Rust toolchain
         run: |
+          if ! command -v rustup >/dev/null 2>&1; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
+              | sh -s -- -y --profile minimal --default-toolchain stable
+            . "$HOME/.cargo/env"
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          fi
           rustup toolchain install stable --profile minimal
           rustup default stable
           cargo --version
@@ -316,8 +323,15 @@ jobs:
       # The guards import two libraries a bare self-hosted runner does not carry (YAML for the
       # workflow checks, markdown-it for the docs pages); installing them here keeps the job the
       # same on a hosted image and on the host, instead of inheriting whatever the machine has.
+      #
+      # `--target`, not `--user`: the ARM64 runner's Python is externally managed (PEP 668) and
+      # refuses a user install outright, so the job passed or failed on which runner picked it. A
+      # private directory plus PYTHONPATH works on both, managed or not.
       - name: The modules the guards import
-        run: python3 -m pip install --quiet --user pyyaml markdown-it-py
+        run: |
+          target="$RUNNER_TEMP/guards-py"
+          python3 -m pip install --quiet --target "$target" pyyaml markdown-it-py
+          echo "PYTHONPATH=$target" >> "$GITHUB_ENV"
       # No marketplace action: a scanner that needs third-party code to run has its own supply chain.
       - name: Scan for credential shapes
         run: bash Tools/ci/secret_scan.sh
