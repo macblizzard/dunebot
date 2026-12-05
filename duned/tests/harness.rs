@@ -542,7 +542,11 @@ fn a_silent_turn_is_cancelled_and_says_so() {
     );
     let (code, message) = failed_turn_code(&out);
     assert_eq!(code, "harness_stalled", "{message}");
-    assert_eq!(message, "no output for 1s; sent `session/cancel`", "{message}");
+    assert_eq!(
+        message,
+        "no output for 1s and no tool call running; sent `session/cancel`",
+        "{message}"
+    );
     fs::remove_dir_all(&home).ok();
 }
 

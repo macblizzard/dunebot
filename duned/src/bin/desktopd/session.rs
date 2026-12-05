@@ -264,7 +264,9 @@ impl Session {
         // 3. The accessibility bus -----------------------------------------------------------------
         if !self.atspi.as_mut().is_some_and(Spawned::alive) || self.atspi_address.is_none() {
             let launcher = atspi_launcher().ok_or_else(|| {
-                "at-spi-bus-launcher is missing (is at-spi2-core installed?)".to_string()
+                "cannot start at-spi-bus-launcher (is at-spi2-core installed?): it is in none of \
+                 /usr/libexec, /usr/lib/at-spi2-core, /usr/lib, or PATH"
+                    .to_string()
             })?;
             let mut command = Command::new(&launcher);
             command
