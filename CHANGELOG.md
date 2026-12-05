@@ -1,6 +1,20 @@
 # Changelog
 
-## Unreleased
+## 0.1.746
+
+- **A tool call in flight is work, not silence.** A turn that was running a build or a test run said
+  nothing for as long as the tool took, and the silence window read that as a wedged harness: the
+  turn was cancelled with `Stopped after 53m30s: harness_stalled: no output for 600s` in the middle of
+  the work. An open tool call now suppresses the window; the two-hour ceiling still bounds a tool
+  that never returns.
+
+- **Coming back to a bot that is still answering shows the turn.** Switching to another bot and
+  back re-dialled the event stream with a `Last-Event-ID` the daemon's 256-frame ring had already
+  rolled past, and the app only ever used `GET …/turn` to *clear* a badge, never to restore one — so
+  the pane sat blank, with no thinking badge and no words, until the next live frame arrived (which
+  for a long tool call is minutes). The daemon now keeps the running turn and the words it has said
+  outside the ring, re-issues it as `turn.resumed` on such a gap, and reports it from `GET …/turn`;
+  the app seeds the badge and the text from that read.
 
 - **A failed harness check quotes what the CLI actually said.** When a driver refused a login, the
   answer could come back with only "did not answer the ACP handshake" and none of the CLI's own
