@@ -475,7 +475,11 @@ pub async fn probe(driver_id: &str, dune_home: &Path) -> Result<ProbeReport, Har
     argv.extend(args);
 
     let initialized = client.initialize(PROBE_TIMEOUT).await;
-    let stderr = client.stderr_tail();
+    // On failure the tail is what explains it, so wait for the drain rather than race it.
+    let stderr = match &initialized {
+        Ok(_) => Vec::new(),
+        Err(_) => client.stderr_tail_drained(acp::STDERR_DRAIN).await,
+    };
     let _ = client.shutdown().await;
 
     let initialized = initialized.map_err(|e| {

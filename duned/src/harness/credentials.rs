@@ -1305,8 +1305,13 @@ pub async fn verify(dune_home: &Path, driver: &Driver) -> Check {
     };
     let initialized = client.initialize(CHECK_TIMEOUT).await;
     // The CLI's own stderr is where a rejected login is explained, so it is worth having — scrubbed,
-    // because a CLI that prints its config would otherwise print the key into our response.
-    let stderr = client.stderr_tail();
+    // because a CLI that prints its config would otherwise print the key into our response. It is
+    // read only on failure, and only after the drain has finished: a tail read the moment the pipe
+    // closed can be empty while the CLI said plenty, which is the worst moment to say nothing.
+    let stderr = match &initialized {
+        Ok(_) => Vec::new(),
+        Err(_) => client.stderr_tail_drained(acp::STDERR_DRAIN).await,
+    };
     let _ = client.shutdown().await;
     let _ = std::fs::remove_dir_all(&scratch);
 
