@@ -402,8 +402,13 @@ install_plugin() {
         asset="$PLUGIN-plugin.tar.gz"
         fetch "$BASE/$asset" "$TMP/$asset"
         verify_checksum "$TMP/$asset" "$TMP/SHA256SUMS" "$asset"
-        # Refuse an archive that would write outside the plugin directory.
-        if tar -tzf "$TMP/$asset" 2>/dev/null | grep -Eq '(^/|(^|/)\.\.(/|$))'; then
+        # Refuse an archive that would write outside the plugin directory. GNU tar rewrites a leading
+        # `../` as it *reads* ("Removing leading `../' from member names"), so by the time the listing
+        # is printed the escape is gone — the warning itself is the evidence, and it is what makes this
+        # check portable across GNU tar and bsdtar (which lists the name verbatim).
+        if tar -tzf "$TMP/$asset" 2>"$TMP/$asset.listing" \
+            | grep -Eq '(^/|(^|/)\.\.(/|$))' \
+            || grep -qi 'removing leading' "$TMP/$asset.listing" 2>/dev/null; then
             fail "$asset contains absolute or parent paths; refusing to extract it" \
                 "this release is malformed — do not install it. Report it at" \
                 "https://github.com/$REPO/issues"
