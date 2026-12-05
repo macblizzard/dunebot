@@ -52,14 +52,24 @@ jobs:
         # branch name is attacker-controlled text and `${{ }}` inside `run:` is shell code.
         env:
           REF: ${{ inputs.tag || github.ref_name }}
+          EVENT: ${{ github.event_name }}
         run: |
-          tag="${REF#duned-v}"
           crate=$(grep -m1 '^version' duned/Cargo.toml | cut -d'"' -f2)
-          echo "tag says $tag, duned/Cargo.toml says $crate"
-          if [ "$tag" != "$crate" ]; then
-            echo "::error::tag duned-v$tag points at a tree whose crate is $crate; re-tag the commit that bumped it"
-            exit 1
-          fi
+          # A dispatch carries a branch, not a tag: there is nothing to compare, and the build still
+          # stamps the crate's own version. A tag push carries the promise this job exists to check.
+          case "$EVENT" in
+            push)
+              tag="${REF#duned-v}"
+              echo "tag says $tag, duned/Cargo.toml says $crate"
+              if [ "$tag" != "$crate" ]; then
+                echo "::error::tag duned-v$tag points at a tree whose crate is $crate; re-tag the commit that bumped it"
+                exit 1
+              fi
+              ;;
+            *)
+              echo "manual run on $REF: duned/Cargo.toml says $crate, which is what gets built"
+              ;;
+          esac
   # One matrix over the four published targets. The Linux targets build **natively** on GitHub's
   # hosted runners — amd64 on `ubuntu-latest`, arm64 on `ubuntu-24.04-arm` — because this repo is
   # public and the minutes are free, and because a build on the home host starved the machine that
