@@ -132,8 +132,16 @@ class TheClientsFollowTheTurnRoute(unittest.TestCase):
                         "private func refreshHarnessTurnState(_ bot: BotID, evenWhileSending: Bool = false) async {",
                         "/// Retry a dropped connection")
         self.assertIn("await events.turnStatus(bot: bot)", refresh)
-        self.assertIn("!status.running", refresh, "only the host's idle answer clears the flag")
-        self.assertIn("isStreaming = false", refresh)
+        self.assertIn("if status.running {", refresh,
+                      "a running turn is answered, not ignored")
+        self.assertIn("isStreaming = true", refresh,
+                      "coming back to a live turn must restore the badge the ring cannot replay")
+        self.assertIn("status.text", refresh,
+                      "and the words it has said, which the host keeps outside the ring")
+        self.assertIn("isStreaming = false", refresh,
+                      "only the host's idle answer clears the flag")
+        self.assertNotIn("!status.running", refresh,
+                         "the old guard returned before a running turn could be drawn")
         self.assertIn("runningSessions.remove(sid)", refresh)
         self.assertIn("refreshHarnessTranscript(bot)", refresh,
                       "the host's rows replace what the stream built")
