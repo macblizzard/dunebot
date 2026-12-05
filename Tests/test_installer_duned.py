@@ -647,7 +647,7 @@ class TheReleaseWorkflowPublishesThoseAssets(unittest.TestCase):
 
     def test_linux_aarch64_builds_natively_on_its_own_runner(self) -> None:
         # The aarch64 artifact is compiled on the ARM64 self-hosted runner (`cloudhome`), and
-        # x86_64 on the X64 one (`hermes`): no cross gcc and no linker override, so the C in the
+        # x86_64 on the X64 one: no cross gcc and no linker override, so the C in the
         # bundled SQLite is built by the architecture that runs it. Still no `cross`/`zigbuild`.
         self.assertIn("runs_on: [self-hosted, Linux, ARM64]", WORKFLOW)
         self.assertIn("runs_on: [self-hosted, Linux, X64]", WORKFLOW)
