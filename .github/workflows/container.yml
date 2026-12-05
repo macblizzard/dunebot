@@ -44,6 +44,14 @@ jobs:
   image:
     name: ${{ matrix.tag }} (${{ matrix.platform }})
     runs-on: ${{ matrix.runs_on }}
+    # The ARM64 runner on `cloudhome` has **no docker socket** inside the runner container, so
+    # `setup-buildx-action` cannot create a builder there and every arm64 job died at that step.
+    # arm64 image builds therefore stay off until that runner is given `/var/run/docker.sock`;
+    # setting the repository variable `ARM64_IMAGE_RUNNER=yes` turns them back on, and the merge job
+    # publishes whatever architectures actually exist. The arm64 image can still be built by hand on
+    # cloudhome (`docker build --platform linux/arm64 -f deploy/docker/Dockerfile.full`), which is
+    # how 0.11.13 was produced.
+    if: matrix.arch == 'amd64' || vars.ARM64_IMAGE_RUNNER == 'yes'
     timeout-minutes: 90
     permissions:
       contents: read
@@ -176,7 +184,9 @@ jobs:
 
       # Both architectures are already in the registry under their staging tags. `imagetools create`
       # is what makes `:full` mean amd64 **and** arm64; it moves manifests, never rebuilds bytes.
-      - name: Name both architectures
+      # Whatever architectures exist are published: with the ARM64 runner gated off there is only
+      # amd64, and the summary says so rather than shipping a manifest that names a missing platform.
+      - name: Name the architectures that exist
         env:
           TAG: ${{ matrix.tag }}
         run: |
@@ -184,23 +194,28 @@ jobs:
           version=$(sed -n 's/^version[[:space:]]*=[[:space:]]*"\(.*\)"/\1/p' duned/Cargo.toml | head -n1)
           test -n "$version" || { echo "no version in duned/Cargo.toml" >&2; exit 1; }
           image="${IMAGE,,}"
-          amd64="${image}:${version}-${TAG}-amd64"
-          arm64="${image}:${version}-${TAG}-arm64"
-          docker buildx imagetools inspect "$amd64" >/dev/null
-          docker buildx imagetools inspect "$arm64" >/dev/null
+          sources=""
+          found=""
+          for arch in amd64 arm64; do
+            ref="${image}:${version}-${TAG}-${arch}"
+            if docker buildx imagetools inspect "$ref" >/dev/null 2>&1; then
+              sources="$sources $ref"
+              found="$found $arch"
+            fi
+          done
+          test -n "$sources" || { echo "no architecture was pushed for ${TAG}" >&2; exit 1; }
           if [ "$TAG" = "slim" ]; then
             docker buildx imagetools create \
-              -t "${image}:latest" -t "${image}:slim" -t "${image}:${version}" "$amd64" "$arm64"
+              -t "${image}:latest" -t "${image}:slim" -t "${image}:${version}" $sources
             targets="${image}:latest, ${image}:slim, ${image}:${version}"
           else
             docker buildx imagetools create \
-              -t "${image}:full" -t "${image}:${version}-full" "$amd64" "$arm64"
+              -t "${image}:full" -t "${image}:${version}-full" $sources
             targets="${image}:full, ${image}:${version}-full"
           fi
-          docker buildx imagetools inspect "${image}:${version}-${TAG}" >/dev/null || true
           {
             echo "### container: $TAG manifest"
             echo
             echo "- assembled: $targets"
-            echo "- from: $amd64 + $arm64"
+            echo "- architectures:${found}"
           } >> "$GITHUB_STEP_SUMMARY"
