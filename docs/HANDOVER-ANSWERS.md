@@ -51,13 +51,17 @@ ask to be deleted: without it every Rust gate goes from minutes to half an hour.
 ## 4. The red CI jobs are the host developer's
 
 Do not edit `.github/workflows/ci.yml`; push a branch and the host developer lands it, whose token
-carries the `workflow` scope. The three known reds are runner-environment, not product:
+carries the `workflow` scope. The two known reds are runner-environment, not product:
 
 | Red | Cause | Fix |
 |---|---|---|
-| `pip install --user` refused | PEP 668 on the runner's Python | the job installs into a venv |
-| a driver test sees the ACP pipe close | that runner's `opencode` is older than the test expects | pin the version the job installs |
+| `pip install --user` refused | PEP 668 on the runner's Python | the job installs into a private target dir on `PYTHONPATH` |
 | `duned release` job fails on `file` | the ARM64 runner image lacks `file` | add it to that job's apt line |
+
+A third red, `a_driver_that_rejects_the_login_is_reported_honestly_and_never_echoes_the_key`, was
+**not** the runner: the host read the driver's stderr tail before the drain task had run it, so under
+load the message came back without the CLI's words. Fixed in `0.11.14` (`AcpClient::stderr_tail_drained`);
+the test that caught it stays as it is.
 
 ## 5. ARM64 images
 

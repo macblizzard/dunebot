@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- **A failed harness check quotes what the CLI actually said.** When a driver refused a login, the
+  answer could come back with only "did not answer the ACP handshake" and none of the CLI's own
+  last words: the host read the stderr tail the moment the pipe closed, before the reader task had
+  run. The tail is now read after the drain finishes, so the explanation arrives with the failure.
+
 ## 0.1.745
 
 - **The sender's copy of a bot-to-bot message names the bot it was sent to.** The card in Cody's
