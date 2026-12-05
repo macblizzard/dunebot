@@ -78,8 +78,8 @@ in the workflow.
 
 ## 7. Release rhythm
 
-Next cut: **duned `0.11.14` + app `0.1.746`.** The developer shipping sets both numbers. The rules
-around them:
+Next cut: **duned `0.11.16`.** The app's build number is its own (`v0.1.<n>`, bumped by whoever
+ships that app build) and does not move the service. The rules around them:
 
 - any change under `duned/src/` or `duned/assets/` moves the crate version, and **every pin moves in
   the same commit**;
