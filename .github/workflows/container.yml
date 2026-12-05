@@ -71,6 +71,13 @@ jobs:
           # stamps the crate's own version. A tag push carries the promise this job exists to check.
           case "$EVENT" in
             push)
+              # This workflow also triggers on app tags (`v0.1.746`). Those name no crate, and
+              # `REF#duned-v` strips nothing from them, so the guard used to compare `v0.1.746` with
+              # the crate version and fail every app tag.
+              case "$REF" in
+                duned-v*) ;;
+                *) echo "$REF is not a duned tag; no crate version to compare — nothing to check"; exit 0 ;;
+              esac
               tag="${REF#duned-v}"
               echo "tag says $tag, duned/Cargo.toml says $crate"
               if [ "$tag" != "$crate" ]; then
