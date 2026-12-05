@@ -6,14 +6,19 @@ name: container
 # Rules this file follows, for the same reasons the other workflows do:
 #   * it builds on a pull request and pushes only from `main` and from a tag — an image is an
 #     installable artifact, and a PR's token should not be able to write one;
-#   * one job per tag **and platform**, each entry its own cache scope, so a change to
+#   * one job per tag **and architecture**, each entry its own cache scope, so a change to
 #     `Dockerfile.full` does not evict the slim layer cache;
 #   * **each architecture is built on its own machine, natively.** arm64 used to be cross-built under
-#     QEMU on the amd64 runner; a `Dockerfile.full` arm64 stage then spent 40+ minutes emulating
-#     rustc and node for an image no host here runs, while the ARM64 runner sat idle. Now amd64
-#     builds on the X64 host and arm64 on the ARM64 host, each pushing one architecture by digest,
-#     and a merge job names both in the published manifest. Cache scopes are keyed by platform so
-#     the two runners never write each other's cache.
+#     QEMU on the amd64 runner; a `Dockerfile.full` arm64 stage then spent forty-plus minutes
+#     emulating rustc and node for an image no host here runs. amd64 now builds on the X64 host and
+#     arm64 on the ARM64 host, each pushing one architecture, and a merge job names both in the
+#     published manifest. Cache scopes are keyed by platform so the two never share one.
+#
+# arm64 is **gated**: the ARM64 runner on `cloudhome` runs in a container with no docker socket, so
+# `setup-buildx-action` cannot create a builder there. Set the repository variable
+# `ARM64_IMAGE_RUNNER=yes` once that runner has `/var/run/docker.sock` and the arm64 job runs. Until
+# then the merge publishes amd64 alone and says so, and an arm64 image is built by hand on cloudhome:
+#   docker build --platform linux/arm64 -f deploy/docker/Dockerfile.full -t dunebot:full-<ver>-arm64 .
 
 on:
   # A tag still publishes images (an image is an installable artifact), but a push to `main` does not
@@ -42,16 +47,8 @@ env:
 
 jobs:
   image:
-    name: ${{ matrix.tag }} (${{ matrix.platform }})
-    runs-on: ${{ matrix.runs_on }}
-    # The ARM64 runner on `cloudhome` has **no docker socket** inside the runner container, so
-    # `setup-buildx-action` cannot create a builder there and every arm64 job died at that step.
-    # arm64 image builds therefore stay off until that runner is given `/var/run/docker.sock`;
-    # setting the repository variable `ARM64_IMAGE_RUNNER=yes` turns them back on, and the merge job
-    # publishes whatever architectures actually exist. The arm64 image can still be built by hand on
-    # cloudhome (`docker build --platform linux/arm64 -f deploy/docker/Dockerfile.full`), which is
-    # how 0.11.13 was produced.
-    if: matrix.arch == 'amd64' || vars.ARM64_IMAGE_RUNNER == 'yes'
+    name: ${{ matrix.tag }} (linux/amd64)
+    runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 90
     permissions:
       contents: read
@@ -62,28 +59,12 @@ jobs:
         include:
           - tag: slim
             dockerfile: deploy/docker/Dockerfile
-            platform: linux/amd64
-            arch: amd64
-            runs_on: [self-hosted, Linux, X64]
-          - tag: slim
-            dockerfile: deploy/docker/Dockerfile
-            platform: linux/arm64
-            arch: arm64
-            runs_on: [self-hosted, Linux, ARM64]
           - tag: full
             dockerfile: deploy/docker/Dockerfile.full
-            platform: linux/amd64
-            arch: amd64
-            runs_on: [self-hosted, Linux, X64]
-          - tag: full
-            dockerfile: deploy/docker/Dockerfile.full
-            platform: linux/arm64
-            arch: arm64
-            runs_on: [self-hosted, Linux, ARM64]
     steps:
       - uses: actions/checkout@v4
 
-      # No QEMU step any more: each job runs on the architecture it builds, so nothing is emulated.
+      # No QEMU: this runner's own architecture is the one being built.
       - name: Set up Buildx
         uses: docker/setup-buildx-action@v3
 
@@ -102,7 +83,6 @@ jobs:
         id: tags
         env:
           TAG: ${{ matrix.tag }}
-          ARCH: ${{ matrix.arch }}
         run: |
           set -eu
           version=$(sed -n 's/^version[[:space:]]*=[[:space:]]*"\(.*\)"/\1/p' duned/Cargo.toml | head -n1)
@@ -118,9 +98,9 @@ jobs:
           fi
           echo "version=${version}" >> "$GITHUB_OUTPUT"
           echo "list=${list}" >> "$GITHUB_OUTPUT"
-          # Where this platform's bytes wait for the merge job. Never a public tag: an installer
+          # Where this architecture's bytes wait for the merge job. Never a public tag: an installer
           # must not find half a manifest under the name it pulls.
-          echo "staging=${image}:${version}-${tag}-${ARCH}" >> "$GITHUB_OUTPUT"
+          echo "staging=${image}:${version}-${tag}-amd64" >> "$GITHUB_OUTPUT"
           echo "tags: ${list}"
 
       - name: Build and push one architecture
@@ -128,39 +108,122 @@ jobs:
         with:
           context: .
           file: ${{ matrix.dockerfile }}
-          platforms: ${{ matrix.platform }}
-          # A pull request writes nothing: it builds both architectures (one per runner) and stops.
-          # A tag push pushes this architecture's bytes to its staging tag for the merge job.
+          platforms: linux/amd64
+          # A pull request writes nothing: it builds and stops. A tag push pushes these bytes to the
+          # staging tag the merge job reads.
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.tags.outputs.staging }}
           build-args: |
             DUNED_VERSION=${{ steps.tags.outputs.version }}
           labels: |
             org.opencontainers.image.revision=${{ github.sha }}
-          cache-from: type=gha,scope=${{ matrix.tag }}-${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.tag }}-${{ matrix.arch }}
+          cache-from: type=gha,scope=${{ matrix.tag }}-amd64
+          cache-to: type=gha,mode=max,scope=${{ matrix.tag }}-amd64
           provenance: true
           sbom: false
 
       - name: Summary
         env:
           TAG: ${{ matrix.tag }}
-          PLATFORM: ${{ matrix.platform }}
           TAGS: ${{ steps.tags.outputs.list }}
           PUSHED: ${{ github.event_name != 'pull_request' }}
         run: |
           {
-            echo "### container: $TAG ($PLATFORM)"
+            echo "### container: $TAG (linux/amd64)"
             echo
-            echo "- platform: $PLATFORM (native, no emulation)"
+            echo "- platform: linux/amd64 (native, no emulation)"
+            echo "- tags after the merge: \`$TAGS\`"
+            echo "- pushed: $PUSHED"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  image-arm64:
+    name: ${{ matrix.tag }} (linux/arm64)
+    # See the header: the ARM64 runner has no docker socket yet, so this job waits on a variable
+    # instead of failing at `Set up Buildx` on every push.
+    if: vars.ARM64_IMAGE_RUNNER == 'yes'
+    runs-on: [self-hosted, Linux, ARM64]
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - tag: slim
+            dockerfile: deploy/docker/Dockerfile
+          - tag: full
+            dockerfile: deploy/docker/Dockerfile.full
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Work out the tags
+        id: tags
+        env:
+          TAG: ${{ matrix.tag }}
+        run: |
+          set -eu
+          version=$(sed -n 's/^version[[:space:]]*=[[:space:]]*"\(.*\)"/\1/p' duned/Cargo.toml | head -n1)
+          test -n "$version" || { echo "no version in duned/Cargo.toml" >&2; exit 1; }
+          image="${IMAGE,,}"
+          if [ "$TAG" = "slim" ]; then
+            list="${image}:latest,${image}:slim,${image}:${version}"
+          else
+            list="${image}:full,${image}:${version}-full"
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "list=${list}" >> "$GITHUB_OUTPUT"
+          echo "staging=${image}:${version}-${TAG}-arm64" >> "$GITHUB_OUTPUT"
+          echo "tags: ${list}"
+
+      - name: Build and push one architecture
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/arm64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ${{ steps.tags.outputs.staging }}
+          build-args: |
+            DUNED_VERSION=${{ steps.tags.outputs.version }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.tag }}-arm64
+          cache-to: type=gha,mode=max,scope=${{ matrix.tag }}-arm64
+          provenance: true
+          sbom: false
+
+      - name: Summary
+        env:
+          TAG: ${{ matrix.tag }}
+          TAGS: ${{ steps.tags.outputs.list }}
+          PUSHED: ${{ github.event_name != 'pull_request' }}
+        run: |
+          {
+            echo "### container: $TAG (linux/arm64)"
+            echo
+            echo "- platform: linux/arm64 (native on the ARM64 runner)"
             echo "- tags after the merge: \`$TAGS\`"
             echo "- pushed: $PUSHED"
           } >> "$GITHUB_STEP_SUMMARY"
 
   merge:
     name: manifest ${{ matrix.tag }}
-    needs: image
-    if: github.event_name != 'pull_request'
+    # Runs even when the arm64 job was skipped by its variable: whatever architectures exist are the
+    # ones published, and the summary names them.
+    needs: [image, image-arm64]
+    if: always() && github.event_name != 'pull_request' && needs.image.result == 'success'
     runs-on: [self-hosted, Linux, X64]
     timeout-minutes: 10
     permissions:
@@ -184,8 +247,6 @@ jobs:
 
       # Both architectures are already in the registry under their staging tags. `imagetools create`
       # is what makes `:full` mean amd64 **and** arm64; it moves manifests, never rebuilds bytes.
-      # Whatever architectures exist are published: with the ARM64 runner gated off there is only
-      # amd64, and the summary says so rather than shipping a manifest that names a missing platform.
       - name: Name the architectures that exist
         env:
           TAG: ${{ matrix.tag }}

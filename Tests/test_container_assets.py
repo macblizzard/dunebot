@@ -291,27 +291,26 @@ class Workflow(unittest.TestCase):
     def test_each_architecture_is_built_on_its_own_runner(self) -> None:
         """Native on both, and the manifest named afterwards.
 
-        The workflow used to cross-build arm64 under QEMU on the amd64 runner. A `Dockerfile.full`
-        arm64 stage then emulated rustc and node for forty-plus minutes — for an image no host here
-        runs — while the native ARM64 runner sat idle. Each matrix entry now names the runner that
-        matches its platform, nothing emulates, and a merge job names both architectures.
+        The workflow used to cross-build arm64 under QEMU on the amd64 runner: a `Dockerfile.full`
+        arm64 stage emulated rustc and node for forty-plus minutes — for an image no host here runs
+        — while the native ARM64 runner sat idle. There is one job per architecture now, each on the
+        runner that matches it, nothing emulates, and a merge job names both.
         """
         self.assertIn("docker/setup-buildx-action", self.text)
         self.assertIn("cache-from: type=gha", self.text, "no layer cache: every build starts cold")
         self.assertIn("cache-to: type=gha", self.text)
         self.assertNotIn("docker/setup-qemu-action", self.text,
-                         "QEMU is back: the arm64 stage is being emulated on the amd64 runner again")
-        for platform, runner in (("linux/amd64", "[self-hosted, Linux, X64]"),
-                                 ("linux/arm64", "[self-hosted, Linux, ARM64]")):
-            self.assertIn(f"arch: {platform.split('/')[1]}", self.text)
-            self.assertRegex(
-                self.text,
-                r"(?s)- tag: \S+\n\s+dockerfile: [^\n]+\n\s+platform: "
-                + platform.replace("/", "\\/")
-                + r"\n\s+arch: \S+\n\s+runs_on: "
-                + runner.replace("[", "\\[").replace("]", "\\]"),
-                f"{platform} is not paired with {runner}",
-            )
+                         "QEMU is back: an architecture is being emulated instead of built natively")
+        self.assertIn("runs-on: [self-hosted, Linux, X64]", self.text)
+        self.assertIn("runs-on: [self-hosted, Linux, ARM64]", self.text)
+        self.assertIn("platforms: linux/amd64", self.text)
+        self.assertIn("platforms: linux/arm64", self.text)
+        # The arm64 job waits on a variable because that runner has no docker socket yet; the guard
+        # fails if the gate is dropped without the socket being mounted, which is what broke every
+        # push before.
+        self.assertRegex(self.text,
+                         r"(?s)image-arm64:.*?if: vars\.ARM64_IMAGE_RUNNER == 'yes'",
+                         "the arm64 job lost its gate: it will fail at Set up Buildx again")
         # The public tags are assembled from per-architecture ones; without that step `:full` would
         # name whichever architecture pushed last.
         self.assertIn("docker buildx imagetools create", self.text,
