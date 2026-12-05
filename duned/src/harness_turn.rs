@@ -3963,15 +3963,27 @@ mod tests {
             Some(Gap { from: 2, oldest: 12 }),
             "ids 2..=11 are gone, and the stream says so"
         );
-        assert_eq!(replay.frames.len(), EVENT_RING_FRAMES, "the ring holds its cap, no more");
-        assert_eq!(replay.frames.first().map(|f| f.id), Some(12));
-        assert_eq!(replay.frames.last().map(|f| f.id), Some(EVENT_RING_FRAMES as u64 + 11));
+        // The ring holds its cap. The running turn's `turn.resumed` is re-issued *after* the
+        // buffered frames, not inside the window, so it is one frame more than the cap.
+        let buffered: Vec<&Frame> = replay
+            .frames
+            .iter()
+            .filter(|frame| frame.name != "turn.resumed")
+            .collect();
+        assert_eq!(buffered.len(), EVENT_RING_FRAMES, "the ring holds its cap, no more");
+        assert_eq!(buffered.first().map(|f| f.id), Some(12));
+        assert_eq!(buffered.last().map(|f| f.id), Some(EVENT_RING_FRAMES as u64 + 11));
+        assert_eq!(
+            replay.frames.last().map(|frame| frame.name.as_str()),
+            Some("turn.resumed"),
+            "the turn is still running, so its start follows what the ring kept"
+        );
         assert_eq!(replay.from, 2, "the client asked from 2; the snapshot starts at 12");
 
         // A subscriber with no id gets the same treatment: the turn's own start has rolled over.
         let fresh = hub.replay("aria", None);
         assert!(fresh.gap.is_some(), "a turn whose start is gone is announced as partial");
-        assert_eq!(fresh.frames.len(), EVENT_RING_FRAMES);
+        assert_eq!(fresh.frames.len(), EVENT_RING_FRAMES + 1);
     }
 
     /// The report behind this fix: a turn ends, the client was away long enough that the ring rolled
