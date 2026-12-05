@@ -72,7 +72,22 @@ MAC_MINIMUM_SYSTEM_VERSION = "14.0"
 #: The Ed25519 private key, in the 64-byte libsodium form Sparkle's own `sign_update` writes.
 #: Outside the repo and outside git: `publish` refuses to emit an appcast without it rather than
 #: publish an unsigned feed, because an unsigned item is an update Sparkle will not install.
-SPARKLE_KEY_FILE = Path(os.environ.get("DUNEBOT_SPARKLE_KEY_FILE", "/etc/dune/sparkle-ed25519.key"))
+#:
+#: The canonical home is the product's own path. This fork's first releases came from a host that
+#: still kept the key under the previous product name, and a publish that looked only at
+#: `/etc/dune` stopped dead with "no Sparkle key" while the correct key sat one directory away —
+#: so both are read, canonical first, and `DUNEBOT_SPARKLE_KEY_FILE` still overrides everything.
+SPARKLE_KEY_CANDIDATES: tuple[Path, ...] = (
+    (Path(os.environ["DUNEBOT_SPARKLE_KEY_FILE"]),)
+    if os.environ.get("DUNEBOT_SPARKLE_KEY_FILE")
+    # An explicit path is obeyed, not second-guessed: a caller that names a key and silently gets a
+    # different one has no way to know which key signed the feed.
+    else (Path("/etc/dune/sparkle-ed25519.key"), Path("/etc/hermey/sparkle-ed25519.key"))
+)
+SPARKLE_KEY_FILE = next(
+    (candidate for candidate in SPARKLE_KEY_CANDIDATES if candidate.is_file()),
+    SPARKLE_KEY_CANDIDATES[0] if len(SPARKLE_KEY_CANDIDATES) == 1 else Path("/etc/dune/sparkle-ed25519.key"),
+)
 
 
 def stage(source: Path, directory: Path, name: str) -> Path:
@@ -175,9 +190,11 @@ def sparkle_signature(path: Path) -> str:
     except ImportError as error:  # pragma: no cover - the host has it
         raise SystemExit(f"publishing an appcast needs PyNaCl: {error}") from error
     if not SPARKLE_KEY_FILE.is_file():
+        looked = ", ".join(str(candidate) for candidate in SPARKLE_KEY_CANDIDATES)
         raise SystemExit(
-            f"no Sparkle key at {SPARKLE_KEY_FILE}: an unsigned appcast installs nothing, so the "
-            "publish stops here instead of shipping a feed Sparkle will refuse"
+            f"no Sparkle key at {looked}: an unsigned appcast installs nothing, so the publish "
+            "stops here instead of shipping a feed Sparkle will refuse. The key is the Ed25519 "
+            "secret whose public half is SUPublicEDKey in project.yml"
         )
     secret = b64.b64decode(SPARKLE_KEY_FILE.read_bytes())
     if len(secret) != 64:

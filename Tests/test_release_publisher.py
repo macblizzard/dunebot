@@ -258,3 +258,39 @@ class TheSourceNamesTheAppBundleNotANestedOne(unittest.TestCase):
 
     def test_the_app_plist_is_identified_by_package_type(self) -> None:
         self.assertIn('candidate.get("CFBundlePackageType") == "APPL"', SOURCE)
+
+
+class TheSparkleKeyIsFoundUnderEitherProductName(unittest.TestCase):
+    """A publish must not die because the key sits under the name this product used to have.
+
+    The feed is signed with an Ed25519 key whose public half is `SUPublicEDKey` in `project.yml`.
+    The canonical file is `/etc/dune/sparkle-ed25519.key`; the host that built the first releases of
+    this fork kept the same key at `/etc/hermey/sparkle-ed25519.key`, and a publish that looked only
+    at the canonical path stopped with "no Sparkle key" — no `mac.json`, no `appcast.xml`, so the app
+    kept offering the previous build to everyone. Both are read now, and an explicit
+    `DUNEBOT_SPARKLE_KEY_FILE` is obeyed rather than guessed past.
+    """
+
+    def read_module(self):
+        return DIST
+
+    def test_the_canonical_path_is_read_first_and_the_legacy_one_after_it(self):
+        source = self.read_module()
+        self.assertIn('Path("/etc/dune/sparkle-ed25519.key")', source)
+        self.assertIn('Path("/etc/hermey/sparkle-ed25519.key")', source)
+        self.assertLess(
+            source.index('Path("/etc/dune/sparkle-ed25519.key")'),
+            source.index('Path("/etc/hermey/sparkle-ed25519.key")'),
+            "the product's own path is the canonical one",
+        )
+
+    def test_an_explicit_key_path_is_obeyed_rather_than_second_guessed(self):
+        source = self.read_module()
+        self.assertIn('os.environ.get("DUNEBOT_SPARKLE_KEY_FILE")', source)
+        self.assertIn("else (Path(\"/etc/dune/sparkle-ed25519.key\")", source,
+                      "the env override replaces the search list; it does not join it")
+
+    def test_the_failure_names_every_path_it_looked_at(self):
+        source = self.read_module()
+        self.assertIn("for candidate in SPARKLE_KEY_CANDIDATES", source,
+                      "a missing key must say where it looked, not only the last place")
