@@ -332,6 +332,10 @@ struct Frame {
 /// subscriber that asks for them is told (`replay.gap`) rather than handed a silently short turn.
 pub const EVENT_RING_FRAMES: usize = 256;
 pub const EVENT_RING_BYTES: usize = 1 << 20;
+/// How much of a running answer is kept for a client that returns mid-turn. The turn's own ceiling
+/// is the real bound on an answer; this is a resume buffer, so 64 KiB is far more than a screen and
+/// far less than a runaway.
+pub const PARTIAL_CAP: usize = 64 * 1024;
 /// The longest an events stream may stay silent, in seconds. A stream writes one as soon as it
 /// opens and another whenever it has had nothing to say for this long — so a healthy stream is
 /// never silent past it, and a client's "no bytes for N seconds means dead" rule can be well under
@@ -388,6 +392,14 @@ struct BotLog {
     /// The bytes the ring's frames hold (`name` + `payload`), so the cap is measured, not estimated.
     bytes: usize,
     next_id: u64,
+    /// The turn in flight, and the words it has said so far. Kept outside the ring on purpose: a
+    /// chatty turn fills 256 frames in seconds, so a client that switched to another bot and came
+    /// back arrives with an id the ring has rolled past — and without this it would sit on a blank
+    /// pane, with no thinking badge and no text, until the *next* live frame happened to arrive
+    /// (which for a long tool call is minutes later). Re-issued as `turn.resumed` on such a gap, and
+    /// served by `GET …/turn`, so a returning client can draw the turn it is actually missing.
+    live_turn: Option<String>,
+    partial: String,
     /// The id of the `message.start` of the turn in flight, or `None` when the bot is idle. Kept even
     /// when that frame has rolled out of the ring: it is what "replay the running turn" means, and a
     /// pointer that outlives its frame is exactly how the gap gets reported.
@@ -405,6 +417,8 @@ impl BotLog {
             ring: std::collections::VecDeque::new(),
             bytes: 0,
             next_id: 1,
+            live_turn: None,
+            partial: String::new(),
             turn_start: None,
             last_terminal: None,
         }
@@ -423,6 +437,22 @@ impl BotLog {
                 // A new turn supersedes the old terminal state: a client that missed the end of the
                 // previous turn must learn about *this* one, not be told the bot is idle under it.
                 self.last_terminal = None;
+                self.live_turn = serde_json::from_str::<Value>(payload)
+                    .ok()
+                    .and_then(|value| value.get("turn_id").and_then(Value::as_str).map(str::to_string));
+                self.partial.clear();
+            }
+            // The words a returning client is missing: a turn's deltas are small and numerous, so
+            // the ring rolls over them long before the turn ends.
+            "message.delta" => {
+                if let Some(text) = serde_json::from_str::<Value>(payload)
+                    .ok()
+                    .and_then(|value| value.get("text").and_then(Value::as_str).map(str::to_string))
+                {
+                    if self.partial.len() + text.len() <= PARTIAL_CAP {
+                        self.partial.push_str(&text);
+                    }
+                }
             }
             // The turn is over: a subscriber that arrives now is owed the live edge, not a replay.
             // Its words are the transcript's job (`GET …/messages`), which is what an app reads
@@ -430,6 +460,8 @@ impl BotLog {
             // would draw yesterday's answer again.
             "turn.idle" => {
                 self.turn_start = None;
+                self.live_turn = None;
+                self.partial.clear();
                 let turn_id = serde_json::from_str::<Value>(payload)
                     .ok()
                     .and_then(|value| {
@@ -885,6 +917,18 @@ impl TurnHub {
         logs.entry(bot.to_string()).or_insert_with(BotLog::new).sender.clone()
     }
 
+    /// The turn in flight and the words it has said so far — what `GET …/turn` adds to
+    /// `running`/`turn_id` so an app that opens a conversation mid-turn can draw the answer it
+    /// walked away from, instead of an empty pane that looks like a dead bot.
+    pub fn live_partial(&self, bot: &str) -> Option<(String, String)> {
+        let logs = match self.events.lock() {
+            Ok(logs) => logs,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        let log = logs.get(bot)?;
+        Some((log.live_turn.clone()?, log.partial.clone()))
+    }
+
     /// Publish one named event with its payload to every open stream for this bot, numbered and
     /// remembered for whoever connects next.
     ///
@@ -968,6 +1012,23 @@ impl TurnHub {
                     stored.ended_at = terminal.ended_at;
                 }
                 frames.push(frame);
+            }
+            // …and the other half of the same gap: a turn that is *still running*. Its deltas are
+            // small and numerous, so they are the first thing the ring drops — leaving a returning
+            // client with no `message.start`, no thinking badge and no words, until the next live
+            // frame happens to arrive. That is the "switched away and came back to a dead pane"
+            // report: nothing is wrong with the turn, the client simply has no way to know it.
+            if log.turn_start.is_some() {
+                if let Some(turn_id) = log.live_turn.clone() {
+                    let payload = json!({
+                        "bot": bot,
+                        "turn_id": turn_id,
+                        "text": log.partial.clone(),
+                    })
+                    .to_string();
+                    let frame = log.record("turn.resumed", &payload);
+                    frames.push(frame);
+                }
             }
         }
         Replay { frames, gap, from }
@@ -2990,6 +3051,10 @@ pub struct TurnStatus {
     pub running: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub started_at: Option<f64>,
+    /// What the running turn has said so far (capped at [`PARTIAL_CAP`]). Present only while a turn
+    /// runs: an idle bot's answer belongs to the transcript, not to this gauge.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
 }
 
 pub async fn turn_status(
@@ -3005,11 +3070,13 @@ pub async fn turn_status(
         return Err(bad(StatusCode::NOT_FOUND, "not found"));
     }
     let running = hub().running_turn(&bot);
+    let text = hub().live_partial(&bot).map(|(_, text)| text).filter(|t| !t.is_empty());
     Ok(Json(TurnStatus {
         bot,
         turn_id: running.as_ref().map(|(id, _, _)| id.clone()),
         running: running.is_some(),
         started_at: running.map(|(_, _, started)| started),
+        text,
     }))
 }
 
@@ -4809,5 +4876,54 @@ mod tests {
             );
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The report behind the mid-turn resume: a client switches to another bot and comes back while
+    /// the turn is still streaming. Its `Last-Event-ID` points into a range the ring has rolled over
+    /// (deltas are small and numerous), so nothing buffered says a turn is running — the pane sat
+    /// blank with no thinking badge until the next live frame, which for a long tool call is minutes
+    /// away. The running turn is re-issued instead, with the words it has said so far.
+    #[tokio::test]
+    async fn a_reconnect_mid_turn_is_told_the_turn_is_still_running() {
+        let hub = TurnHub::new();
+        hub.publish("aria", "message.start", &json!({"bot": "aria", "turn_id": "turn-7"}));
+        let deltas = EVENT_RING_FRAMES + 10;
+        for _ in 0..deltas {
+            hub.publish("aria", "message.delta", &json!({"bot": "aria", "turn_id": "turn-7", "text": "x"}));
+        }
+
+        let replay = hub.replay("aria", Some(2));
+        assert!(replay.gap.is_some(), "the mid-turn range really rolled out");
+        let resumed = replay.frames.last().expect("the running turn is re-issued");
+        assert_eq!(resumed.name, "turn.resumed", "{:?}", replay.frames.last());
+        let payload: Value = serde_json::from_str(&resumed.payload).expect("json");
+        assert_eq!(payload["turn_id"], "turn-7");
+        assert_eq!(
+            payload["text"].as_str().map(str::len),
+            Some(deltas),
+            "the resume carries every delta the ring dropped: {payload}"
+        );
+        assert!(
+            replay.frames[..replay.frames.len() - 1].iter().all(|f| f.name != "turn.resumed"),
+            "re-issued once, as the newest frame"
+        );
+        // The gauge an app polls says the same thing, so a client that never held a socket can draw it.
+        let (turn, text) = hub.live_partial("aria").expect("the running turn is readable");
+        assert_eq!(turn, "turn-7");
+        assert_eq!(text.len(), deltas);
+
+        // An idle bot owes no resume: its answer lives in the transcript.
+        let idle = TurnHub::new();
+        idle.publish("aria", "message.start", &json!({"turn_id": "turn-1"}));
+        idle.publish("aria", "turn.idle", &json!({"turn_id": "turn-1"}));
+        for _ in 0..EVENT_RING_FRAMES + 10 {
+            idle.publish("aria", "message.delta", &json!({"text": "x"}));
+        }
+        let after = idle.replay("aria", Some(1));
+        assert!(
+            after.frames.iter().all(|f| f.name != "turn.resumed"),
+            "nothing is running, so nothing can be resumed"
+        );
+        assert!(idle.live_partial("aria").is_none(), "and the gauge is empty");
     }
 }

@@ -1567,6 +1567,13 @@ async fn drive(
     // The last time the agent said anything at all. This — not the length of the turn — is what the
     // silence window measures, and it starts now because the prompt was just written.
     let mut last_output = tokio::time::Instant::now();
+    // The tool calls the agent has open but not finished. A call in flight is *work*, not silence:
+    // the child emits nothing between `tool_call` and its result, so a ten-minute build or test run
+    // inside a turn looked exactly like a wedged harness and was cancelled as `harness_stalled`
+    // ("no output for 600s") while it was plainly working — the owner saw it repeatedly at the end
+    // of long turns. The silence window still applies when nothing is running, and the whole-turn
+    // ceiling still bounds a tool that never returns.
+    let mut open_tools: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     // The whole-turn backstop, measured from the turn's own start so it covers `initialize` and
     // `session/new` too. `ctx.hard_deadline` can tighten it (a caller that wants a shorter turn);
     // the default is `turn_ceiling()`, two hours, which no real turn reaches.
@@ -1624,12 +1631,12 @@ async fn drive(
                 // Silence, not length: the one thing worth cancelling is a turn that has stopped
                 // saying anything. Skipped once a Stop is in flight — the owner's decision is
                 // reported as `cancelled`, not as a stall.
-                if !cancelled && last_output.elapsed() >= idle_window {
+                if !cancelled && open_tools.is_empty() && last_output.elapsed() >= idle_window {
                     let _ = client.session_cancel(&session_id);
                     break Err(HarnessError::new(
                         "harness_stalled",
                         format!(
-                            "no output for {}s; sent `session/cancel`",
+                            "no output for {}s and no tool call running; sent `session/cancel`",
                             idle_window.as_secs()
                         ),
                     ));
@@ -1697,6 +1704,21 @@ async fn drive(
                     // Anything the agent sends is output: it restarts the silence window, which is
                     // why a long build that keeps reporting itself is never mistaken for a stall.
                     last_output = tokio::time::Instant::now();
+                    // …and a tool call is output without being an event: between `tool_call` and
+                    // its result the child says nothing, so the call itself is what says "still
+                    // working". Recorded here, consulted by the silence check above.
+                    if matches!(
+                        update.class(),
+                        acp::UpdateClass::ToolCall | acp::UpdateClass::ToolResult
+                    ) {
+                        if let Some(id) = update.tool_call_id() {
+                            if update.tool_call_finished() {
+                                open_tools.remove(id);
+                            } else if open_tools.len() < 64 {
+                                open_tools.insert(id.to_string());
+                            }
+                        }
+                    }
                     if let Some(seen) = update.usage() {
                         if let Some(gauge) = observe_gauge(&session_id, seen) {
                             context = Some(gauge);

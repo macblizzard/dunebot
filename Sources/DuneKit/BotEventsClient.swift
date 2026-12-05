@@ -639,7 +639,8 @@ public actor BotEventsClient {
             let running = (object?["running"] as? Bool)
                 ?? (object?["running"] as? NSNumber)?.boolValue
                 ?? false
-            return HarnessTurnStatus(running: running, turnID: object?["turn_id"] as? String)
+            let text = (object?["text"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            return HarnessTurnStatus(running: running, turnID: object?["turn_id"] as? String, text: text)
         case 404:
             throw BotEventsError.notHarnessBacked
         default:
@@ -1240,10 +1241,15 @@ public struct HarnessRosterDocument: Sendable, Equatable {
 public struct HarnessTurnStatus: Sendable, Equatable {
     public let running: Bool
     public let turnID: String?
+    /// What the running turn has said so far. The daemon keeps a live answer outside its event
+    /// window precisely so a client that switched to another bot and came back can draw the turn it
+    /// is missing; empty or `nil` means "nothing said yet", never "no turn".
+    public let text: String?
 
-    public init(running: Bool, turnID: String? = nil) {
+    public init(running: Bool, turnID: String? = nil, text: String? = nil) {
         self.running = running
         self.turnID = turnID
+        self.text = text
     }
 }
 

@@ -334,6 +334,27 @@ impl SessionUpdate {
             .and_then(Value::as_str)
     }
 
+    /// The tool call this update belongs to, whichever spelling the driver used. `tool_call` and
+    /// `tool_call_update` both carry it, and it is what lets the turn tell a running tool (work)
+    /// from a wedged child (silence).
+    pub fn tool_call_id(&self) -> Option<&str> {
+        self.raw
+            .get("toolCallId")
+            .and_then(Value::as_str)
+            .or_else(|| self.raw.get("tool_call_id").and_then(Value::as_str))
+            .filter(|id| !id.is_empty())
+    }
+
+    /// Whether this update closes its tool call. ACP reports the end as `status`, so an unknown or
+    /// missing status is treated as *still running*: a turn that guesses "finished" would cancel a
+    /// live tool, and a turn that guesses "running" only waits for the ceiling.
+    pub fn tool_call_finished(&self) -> bool {
+        matches!(
+            self.raw.get("status").and_then(Value::as_str),
+            Some("completed") | Some("failed") | Some("cancelled")
+        )
+    }
+
     /// What this update *is*, from its own discriminator — never inferred from whether a `content`
     /// block happens to carry text. An unknown kind is [`UpdateClass::Other`], reported on the
     /// `update` event but never as the assistant's words.

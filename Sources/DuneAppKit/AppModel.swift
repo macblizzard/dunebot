@@ -2333,7 +2333,26 @@ public final class AppModel: ObservableObject {
         // `evenWhileSending` because by then the POST has answered (a claim, or a refusal).
         guard evenWhileSending || !sending else { return }
         guard let status = try? await events.turnStatus(bot: bot) else { return }
-        guard selectedBotID == bot, !status.running else { return }
+        guard selectedBotID == bot else { return }
+
+        // A turn *is* running. This pane may have been showing another bot while it streamed, and
+        // the daemon's event ring holds 256 frames — a chatty turn rolls them over in seconds — so
+        // coming back to a bot that is answering gave a blank pane with no badge and no words until
+        // the next live frame, which for a long tool call is minutes. The host keeps the running
+        // answer outside that ring for exactly this read: say the turn is live, and put back what it
+        // has said so far. Only into an empty bubble, so a pane that already has the words is not
+        // folded onto itself.
+        if status.running {
+            if !sending { isStreaming = true }
+            if let sid = selectedSessionID { runningSessions.insert(sid) }
+            if streamedText.isEmpty, let live = status.text, !live.isEmpty {
+                setStreamed(live)
+                ClientLog.note("GET /v1/bots/\(bot)/turn resumed a live turn with \(live.count) characters",
+                               level: .info, category: "session")
+            }
+            return
+        }
+
         guard isStreaming || !runningSessions.isEmpty else { return }
 
         // Keep what this window already received: the host may not have persisted the answer yet,

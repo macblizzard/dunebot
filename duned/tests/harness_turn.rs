@@ -2468,3 +2468,49 @@ fn a_correction_that_replaces_the_prompt_does_not_report_the_turn_as_cancelled()
     assert_eq!(messages[3]["role"], "assistant");
     assert!(messages[3]["text"].as_str().unwrap_or_default().contains("after steer"), "{page}");
 }
+
+/// A tool call that outlives the silence window is work, not a wedge.
+///
+/// `last_output` only moves when the child *says* something, and between `tool_call` and its result
+/// the child says nothing at all — so a real build or test run inside a turn looked exactly like a
+/// wedged harness and was cancelled with `harness_stalled: no output for 600s`. The owner hit it
+/// repeatedly at the end of long turns. A call in flight now suppresses the silence window; the
+/// whole-turn ceiling still bounds a tool that never returns.
+#[test]
+fn a_tool_call_that_outlives_the_silence_window_is_work_not_a_stall() {
+    let (server, home) = serve_with(
+        "slow-tool",
+        "slowtool",
+        &[
+            ("DUNE_HARNESS_TURN_TIMEOUT", "2"),
+            ("FAKE_ACP_BUSY_SECS", "6"),
+        ],
+    );
+    let server = server;
+    write_binding(&home, "aria", r#"{"harness":"opencode"}"#);
+    let rx = open_stream(server.addr, "aria", &server.token);
+
+    let (status, accepted) = request(
+        server.addr,
+        "POST",
+        "/v1/bots/aria/messages",
+        &server.token,
+        Some(&serde_json::json!({"text": "run the long build"})),
+    );
+    assert_eq!(status, 200, "{accepted}");
+
+    let (_, done) = wait_turn_done(&rx);
+    assert_ne!(
+        done["code"], "harness_stalled",
+        "a six-second tool under a two-second window is still work: {done}"
+    );
+    assert_eq!(
+        done["stop_reason"], "end_turn",
+        "the tool finished and the turn ended normally: {done}"
+    );
+    let lines = turn_lines(&home);
+    assert!(
+        !lines.iter().any(|line| line.contains("harness_stalled")),
+        "no row may report a stall: {lines:?}"
+    );
+}

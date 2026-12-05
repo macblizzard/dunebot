@@ -421,6 +421,31 @@ sub handle_prompt {
         return;
     }
 
+    # A tool call that outlives the silence window and says nothing in between. The host must read a
+    # call in flight as *work*: before it did, a long build or test run inside a turn was cancelled
+    # as `harness_stalled` after the window, while the child was plainly working.
+    # `FAKE_ACP_BUSY_SECS` is the length of the tool, so a test can put it far past the window.
+    if ($MODE eq 'slowtool') {
+        my $run_for = defined $ENV{FAKE_ACP_BUSY_SECS} ? $ENV{FAKE_ACP_BUSY_SECS} + 0 : 4;
+        chunk($session_id, 'working: ');
+        update($session_id, {
+            sessionUpdate => 'tool_call',
+            toolCallId    => 'fake-slow-1',
+            title         => 'fake long build',
+            kind          => 'execute',
+            status        => 'in_progress',
+        });
+        Time::HiRes::sleep($run_for);
+        update($session_id, {
+            sessionUpdate => 'tool_call_update',
+            toolCallId    => 'fake-slow-1',
+            status        => 'completed',
+        });
+        chunk($session_id, 'done');
+        send_frame({ jsonrpc => '2.0', id => $message_id, result => prompt_result() });
+        return;
+    }
+
     # `steer` stands in for omp's steering, probed against omp 19.4.3: a second `session/prompt` on a
     # session whose prompt is in flight makes the agent answer the *interrupted* prompt `cancelled`
     # and answer the correction separately. A gateway that only waits on the first reply records the
