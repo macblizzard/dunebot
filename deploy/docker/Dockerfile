@@ -73,7 +73,7 @@ RUN cargo rustc --release --locked --target-dir /build --bin duned -- -C relocat
 FROM gcr.io/distroless/static-debian12:nonroot
 
 ARG TARGETARCH
-ARG DUNED_VERSION=0.11.17
+ARG DUNED_VERSION=0.11.15
 
 LABEL org.opencontainers.image.title="duned" \
       org.opencontainers.image.description="Dunebot host service: pairing, device registry, 30s WS tickets and the relay front door. Single static Rust binary, no Python, no Node." \
