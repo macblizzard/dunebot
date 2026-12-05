@@ -7,28 +7,16 @@
   an outgoing row. It now names the recipient (the receiver's chat still reads `Message from Cody`),
   so the header, the route and `Anika answered` agree.
 
-## 0.1.744
-
-- **A message you send while the bot is working now reaches it.** 0.1.743 tried to turn the host's
-  `409 turn_running` into a steer, but it read the turn id from the panel's own cache — and the case
-  that produces the 409 is exactly the panel having just re-opened and forgotten the turn, so the id
-  was empty and the composer still showed *the bot is already answering a turn*. It now asks
-  `GET /v1/bots/{bot}/turn` for the turn the host is answering and steers into that.
-
-## Unreleased
-
 - **Stopping a turn never reports a harness failure.** A cancel ends a turn by stopping its
   harness, and the child's close used to be published as `error: harness_closed` next to the
   cancel — an app could draw a failure the owner did not have. A close that arrives once the cancel
   is set is the cancel landing: the turn still ends `cancelled`, with whatever it had said.
-
 - **A resumed conversation no longer starts its new answer with an old one.** ACP's `session/load`
   streams the whole conversation back as `session/update` notifications and only then answers. The
   turn loop read those frames as its own output, so the first turn after an idle child was respawned
   opened its reply row — and painted its `message.delta`s — with the previous answer, and a steer
   inherited that text as its first segment. The host now drops what the replay left on the event
   channel once the load reply arrives, before the prompt is written.
-
 - **A send while a turn is running is not refused for being busy.** `POST /v1/bots/{bot}/messages`
   now joins the live turn instead of answering `409 turn_running`: into the session where the driver
   steers, or onto the host's queue (`202 {queued, position}`) where it does not, with the owner's row
@@ -55,7 +43,13 @@
   stores the exchange as structured rows: `in` on the receiver with `bot_from`/`bot_text`, `out` on
   the sender with the answer in `bot_reply`. The agent still reads the labelled sentence; both chats
   draw the sender's face and `Message from <Name>` over the bare words. `ask` uses the same path.
+## 0.1.744
 
+- **A message you send while the bot is working now reaches it.** 0.1.743 tried to turn the host's
+  `409 turn_running` into a steer, but it read the turn id from the panel's own cache — and the case
+  that produces the 409 is exactly the panel having just re-opened and forgotten the turn, so the id
+  was empty and the composer still showed *the bot is already answering a turn*. It now asks
+  `GET /v1/bots/{bot}/turn` for the turn the host is answering and steers into that.
 
 ## 0.1.743
 
