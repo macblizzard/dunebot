@@ -288,12 +288,34 @@ class Workflow(unittest.TestCase):
         self.assertRegex(self.text, r"linux/amd64", "amd64 is no longer built")
         self.assertRegex(self.text, r"linux/arm64", "arm64 is no longer built")
 
-    def test_it_uses_buildx_with_qemu_and_a_cache(self) -> None:
+    def test_each_architecture_is_built_on_its_own_runner(self) -> None:
+        """Native on both, and the manifest named afterwards.
+
+        The workflow used to cross-build arm64 under QEMU on the amd64 runner. A `Dockerfile.full`
+        arm64 stage then emulated rustc and node for forty-plus minutes — for an image no host here
+        runs — while the native ARM64 runner sat idle. Each matrix entry now names the runner that
+        matches its platform, nothing emulates, and a merge job names both architectures.
+        """
         self.assertIn("docker/setup-buildx-action", self.text)
-        self.assertIn("docker/setup-qemu-action", self.text,
-                      "without QEMU the arm64 stage cannot run its own steps")
         self.assertIn("cache-from: type=gha", self.text, "no layer cache: every build starts cold")
         self.assertIn("cache-to: type=gha", self.text)
+        self.assertNotIn("docker/setup-qemu-action", self.text,
+                         "QEMU is back: the arm64 stage is being emulated on the amd64 runner again")
+        for platform, runner in (("linux/amd64", "[self-hosted, Linux, X64]"),
+                                 ("linux/arm64", "[self-hosted, Linux, ARM64]")):
+            self.assertIn(f"arch: {platform.split('/')[1]}", self.text)
+            self.assertRegex(
+                self.text,
+                r"(?s)- tag: \S+\n\s+dockerfile: [^\n]+\n\s+platform: "
+                + platform.replace("/", "\\/")
+                + r"\n\s+arch: \S+\n\s+runs_on: "
+                + runner.replace("[", "\\[").replace("]", "\\]"),
+                f"{platform} is not paired with {runner}",
+            )
+        # The public tags are assembled from per-architecture ones; without that step `:full` would
+        # name whichever architecture pushed last.
+        self.assertIn("docker buildx imagetools create", self.text,
+                      "no manifest merge: a multi-arch tag would be overwritten by the last push")
 
     def test_it_pushes_to_ghcr_on_release_tags(self) -> None:
         # A push to `main` does not start a build any more: the same Dockerfiles are built on the host
