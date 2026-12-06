@@ -23,7 +23,6 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CLIENT = (ROOT / "Sources" / "DuneKit" / "BotEventsClient.swift").read_text(encoding="utf-8")
 MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
-RELAY = (ROOT / "Sources" / "DuneKit" / "GatewayClientActor.swift").read_text(encoding="utf-8")
 STORE = (ROOT / "Apps" / "DuneMac" / "Workspace" / "WorkspaceStore.swift").read_text(encoding="utf-8")
 MOBILE = (ROOT / "Apps" / "DuneMobile" / "App" / "AppEnvironment.swift").read_text(encoding="utf-8")
 SIDEBAR = (ROOT / "Apps" / "DuneMac" / "Sidebar" / "BotSidebarView.swift").read_text(encoding="utf-8")
@@ -116,48 +115,24 @@ class TheHarnessSendNeverTouchesTheSocket(unittest.TestCase):
     def setUp(self) -> None:
         self.submit = function(
             MODEL,
-            "private func submitTurn(sid: SessionID, text: String) async throws -> TurnDelivery {")
+            "private func submitTurn(sid: SessionID, text: String) async throws {")
 
-    def test_the_socket_write_is_the_relay_branch_and_nothing_else(self) -> None:
+    def test_the_turn_is_the_hosts_post_and_nothing_else(self) -> None:
         self.assertTrue(self.submit, "submitTurn is how a turn leaves the app")
-        # The branch is the routing table's answer (`HostRoute.send`), not a second test of
-        # `harnessOwns`: `.host` is exactly "this bot's turns are the daemon's" here.
-        guard = "guard let bot = selectedBotID, case .host = path(for: .send, bot: bot),"
-        self.assertIn(guard, self.submit)
-        head, tail = self.submit.split(guard, 1)
-        relay_branch, harness_branch = tail.split("}\n", 1)
-        # The socket is the `else` of that guard, and only the `else`.
-        self.assertIn("return try await client.submit(session: sid, text: text)", relay_branch,
-                      "the relay branch is where `prompt.submit` goes")
-        self.assertNotIn("client.submit", harness_branch,
-                         "a harness turn may never be written to the relay socket")
-        # The harness branch is the daemon's own route: subscribe **and wait for the stream**, then
-        # POST — a send that beats the dial is a turn whose words go out with nobody attached.
-        self.assertIn("try await events.ensureStream(bot: bot, session: sid)", harness_branch)
-        self.assertIn("_ = try await events.send(bot: bot, text: text)", harness_branch)
-        # And nothing upstream in the function can write a turn either.
-        self.assertNotIn("client.submit", head)
+        # The daemon's own route: subscribe **and wait for the stream**, then POST — a send that
+        # beats the dial is a turn whose words go out with nobody attached.
+        self.assertIn("try await events.ensureStream(bot: bot, session: sid)", self.submit)
+        self.assertIn("_ = try await events.send(bot: bot, text: text)", self.submit)
+        # There is no socket write behind it any more: the engine and its `prompt.submit` are gone.
+        self.assertNotIn("client.submit", self.submit)
 
-    def test_the_socket_call_is_prompt_submit_on_the_relay(self) -> None:
-        # What "writing a turn to the socket" means, so the sentence above is checkable.
-        submit = function(RELAY, "public func submit(session: SessionID, text: String) async throws -> TurnDelivery {")
-        self.assertIn("perform(.promptSubmit", submit)
-
-    def test_a_harness_bot_with_no_http_client_is_refused_not_sent_over_the_socket(self) -> None:
-        refusal = ("if (daemonBot || enginePresence == .absent), botEvents == nil {\n"
+    def test_a_bot_with_no_http_client_is_refused_not_sent_nowhere(self) -> None:
+        refusal = ("guard let bot = selectedBotID, let events = botEvents else {\n"
                    "            throw BotEventsError.notHarnessBacked")
         self.assertIn(refusal, self.submit)
         self.assertLess(self.submit.index(refusal),
-                        self.submit.index("return try await client.submit"),
-                        "the refusal must come before the only socket write")
-
-    def test_the_roster_and_a_host_with_no_engine_also_say_harness(self) -> None:
-        # Rule 1's second clause: "or the host answers the roster with `harness: true`".
-        owns = function(MODEL, "private func harnessOwns(_ bot: BotID) -> Bool {")
-        self.assertIn("if turnRoute(for: bot) == .harness { return true }", owns)
-        self.assertIn("if enginePresence == .absent { return true }", owns)
-        self.assertIn("return harnessRoster.contains { $0.id == bot }", owns)
-        self.assertIn("guard botEvents != nil else { return false }", owns)
+                        self.submit.index("_ = try await events.send"),
+                        "the refusal must come before the only send")
 
     def test_the_roster_flag_is_the_daemons_top_level_answer(self) -> None:
         roster = function(CLIENT, "public func roster(since marks: [String: Double] = [:]) async throws -> HarnessRosterDocument {")
@@ -165,12 +140,10 @@ class TheHarnessSendNeverTouchesTheSocket(unittest.TestCase):
         self.assertIn("return HarnessRosterDocument(bots: bots, harness: harness)", roster)
         self.assertIn("public struct HarnessRosterDocument: Sendable, Equatable", CLIENT)
 
-    def test_send_asks_the_route_before_it_posts_the_turn(self) -> None:
+    def test_send_hands_the_turn_to_the_one_submitter(self) -> None:
         send = function(MODEL, "public func send() async {")
-        self.assertIn("await resolveTurnRoute(for: bot)", send)
-        self.assertLess(send.index("await resolveTurnRoute(for: bot)"),
-                        send.index("try await submitTurn(sid: sid, text: outgoing)"),
-                        "the path is the host's answer, asked before the turn leaves")
+        self.assertIn("try await submitTurn(sid: sid, text: outgoing)", send)
+        self.assertNotIn("client.submit", send, "there is no engine branch left to write to")
 
 
 class TheDeltasRenderFromTheEventsStream(unittest.TestCase):
@@ -186,7 +159,7 @@ class TheDeltasRenderFromTheEventsStream(unittest.TestCase):
         # The Swift side maps exactly those names onto the events the transcript already draws.
         case = block(CLIENT, 'case "message.delta":', 'case "message.done":')
         self.assertIn(".messageDelta(session: session, text: text)", case)
-        apply = function(MODEL, "private func apply(_ event: ClientEvent, from source: BotTurnRoute) async {")
+        apply = function(MODEL, "private func apply(_ event: ClientEvent) async {")
         self.assertIn("case .messageDelta(let session, let text):", apply)
         self.assertIn("appendStreamed(text)", apply)
 
@@ -206,12 +179,12 @@ class TheDeltasRenderFromTheEventsStream(unittest.TestCase):
         """
         submit = function(
             MODEL,
-            "private func submitTurn(sid: SessionID, text: String) async throws -> TurnDelivery {")
+            "private func submitTurn(sid: SessionID, text: String) async throws {")
         subscribe = submit.index("try await events.ensureStream(bot: bot, session: sid)")
         post = submit.index("_ = try await events.send(bot: bot, text: text)")
         self.assertLess(subscribe, post,
                         "a turn published before the stream is attached loses its first deltas")
-        self.assertNotIn("await events.start(bot: bot, session: sid)\n        harnessStreamBot", submit,
+        self.assertNotIn("await events.start(bot: bot, session: sid)", submit,
                          "the send path must not race the dial")
 
     def test_a_turn_that_ends_clears_the_working_state_even_if_the_stream_dropped(self) -> None:
@@ -237,16 +210,13 @@ class TheDeltasRenderFromTheEventsStream(unittest.TestCase):
         # And that same route is dialled with the credential, not bare: a stream without a bearer is
         # a 401 the pump used to swallow on its backoff ladder.
         self.assertIn("endpoint.credential.openStream(request)", read)
-        # The model's silence handler must **not** re-dial a harness stream: that clock counts
-        # socket frames, and a 20-second quiet turn is normal. Re-dialling there is how the app used
-        # to lose a running turn's frames — the new dial landed after they had been published.
+        # The model's silence handler must **not** re-dial a stream: the stream's own heartbeat is
+        # the liveness check, and a 20-second quiet turn is normal. Re-dialling here is how the app
+        # used to lose a running turn's frames — the new dial landed after they had been published.
         silence = function(MODEL, "func noteWireSilence() async {")
-        harness = "if let bot = selectedBotID, harnessOwns(bot), botEvents != nil {"
-        self.assertIn(harness, silence)
-        self.assertNotIn("await events.redial()", silence,
+        self.assertTrue(silence)
+        self.assertNotIn("events.redial()", silence,
                          "quiet is not dead: the stream's heartbeat decides that")
-        self.assertLess(silence.index(harness), silence.index("let read = await refreshTranscript(sid)"),
-                        "a harness stall is never read back over the relay")
 
     def test_the_stop_hits_the_bots_own_route(self) -> None:
         interrupt = function(MODEL, "public func interrupt() async {")
@@ -258,136 +228,42 @@ class TheDeltasRenderFromTheEventsStream(unittest.TestCase):
                       "the bearer is attached by the credential, never by a ticket")
 
 
-class NoRelayWhenTheHostHasNoEngine(unittest.TestCase):
-    """Rule 3: a host with no engine is never dialled, retried or logged at."""
 
-    def test_the_relay_is_not_dialled(self) -> None:
-        start = function(MODEL, "private func performStart() async {")
-        self.assertIn("if enginePresence != .absent {", start)
-        dial = start.index("try await client.connect()")
-        gate = start.index("if enginePresence != .absent {")
-        self.assertLess(gate, dial, "the dial sits inside the no-engine gate")
-        self.assertIn("enginePresence = Self.defaults.bool(forKey: Self.engineKey(hostName)) ? .absent : .unknown",
-                      start)
+class TheHostOwnsItsOwnRoutes(unittest.TestCase):
+    """Rooms, categories and sessions are the host's own reads: there is no engine to skip."""
 
-    def test_the_answer_is_remembered_per_host(self) -> None:
-        self.assertIn('static func engineKey(_ host: String) -> String { "dunebot.engine." + host }', MODEL)
-        note = function(MODEL, "private func noteEngineUnavailable(_ why: String) async {")
-        self.assertIn("Self.defaults.set(true, forKey: Self.engineKey(hostName))", note)
-        self.assertIn("guard enginePresence != .absent else { return }", note,
-                      "learned once: a second route saying so changes nothing")
-
-    def test_no_reconnect_ladder_and_no_storm_of_lines(self) -> None:
-        note = function(MODEL, "private func noteEngineUnavailable(_ why: String) async {")
-        self.assertIn("await client.disconnect()", note,
-                      "the ladder has nothing to reach, so it is cancelled")
-        self.assertIn("if !engineUnavailableNoted {", note,
-                      "one line per host, not one per rung")
-        state = function(MODEL, "private func applyRelayState(_ state: TransportState) {")
-        early = block(state, "if enginePresence == .absent {", "switch state {")
-        self.assertIn("return", early)
-        self.assertNotIn("ClientLog.note", early, "a ladder nobody can use is not a log line")
-        self.assertNotIn("scheduleHostReprobe", early)
-        self.assertLess(state.index("if enginePresence == .absent {"),
-                        state.index("ClientLog.note(\"socket reconnecting"))
-
-    def test_the_hosts_words_are_recognised(self) -> None:
-        predicate = function(MODEL, "static func meansNoEngine(_ why: String) -> Bool {")
-        self.assertIn('text.contains("engine unreachable")', predicate)
-        self.assertIn('text.contains("(502)")', predicate)
-        # What the owner's log actually said.
-        for reason in ("the host refused the shared conversation (502): engine unreachable: IO error: "
-                       "Connection refused (os error 111)",
-                       "502 engine unreachable"):
-            text = reason.lower()
-            self.assertTrue("engine unreachable" in text or "(502)" in text)
-
-
-    def test_a_person_s_retry_asks_the_engine_question_again(self) -> None:
-        # Remembering must not mean "for ever": an engine installed later is one press away.
-        retry = function(MODEL, "public func retryConnection() async {")
-        self.assertIn("forgetEnginePresence()", retry)
-        forget = function(MODEL, "private func forgetEnginePresence() {")
-        self.assertIn("enginePresence = .unknown", forget)
-        self.assertIn("Self.defaults.removeObject(forKey: Self.engineKey(hostName))", forget)
-
-
-class EngineOnlyRoutesAreSkippedOnce(unittest.TestCase):
-    """Rule 3, second half: `rooms.list`, `session.list`, `profiles.list`.
-
-    Categories left this list deliberately: they are the **host's** now (`GET /v1/categories`,
-    one `0600` file), so the read is no longer an engine read to gate — it is asked of the host
-    first and reaches `bots.categories` only when the host answers `engine_only`/404. Gating it on
-    `enginePresence != .absent` was the bug that kept a host with no engine from showing the groups
-    it owned. `test_the_categories_read_is_host_first_now` below pins the new shape.
-    """
-
-    def test_the_categories_read_is_host_first_now(self) -> None:
+    def test_the_categories_read_is_the_hosts(self) -> None:
         body = function(MODEL, "public func loadBotCategories() async {")
         self.assertTrue(body)
-        # No engine gate: with a host client injected the host is always asked, engine or not.
-        self.assertNotIn("guard enginePresence != .absent else { return }", body)
-        host = body.index("host: { try await $0.categories() }")
-        engine = body.index("client.botCategories()")
-        self.assertLess(host, engine, "the host is asked before the engine route")
-        # The fallback itself is `BotCategoryRoutes.answer`, the one place it lives.
-        routes = (ROOT / "Sources" / "DuneAppKit" / "BotCategoryRoutes.swift").read_text()
-        self.assertLess(routes.index("try await call(host)"),
-                        routes.index("catch let error as HostCategoryError"),
-                        "the engine is only reached through the host's own refusal")
+        # No engine gate, and no engine call: the host is the only source of the grouping.
+        self.assertIn("let state = try await hostCategories.categories()", body)
+        self.assertNotIn("client.botCategories", body)
+        self.assertNotIn("enginePresence", body)
 
-    def test_each_engine_read_is_gated(self) -> None:
-        # `refreshRooms` is deliberately absent: a direct host answers its rooms over HTTP now, so
-        # there is nothing to gate. `test_a_refusal_teaches_the_app_and_the_next_call_is_skipped`
-        # still holds it to the teach-once rule for a genuine refusal.
-        for signature, call in (
-            ("public func loadSessions() async {", "try await client.listSessions(limit: 50, profile: bot, includeHidden: true)"),
-            ("public func loadBots() async {", "engine = try await client.listBots()"),
-        ):
-            body = function(MODEL, signature)
-            self.assertTrue(body, signature)
-            # The gate is the table's answer for that capability — `enginePresence != .absent` for
-            # the two reads whose capability has no route of its own yet, `path(for:)`/`hostPath`
-            # for the ones it does. Either way the question is asked before the call.
-            gates = ["enginePresence != .absent", "path(for: .sessionsList, bot: bot)",
-                     "hostPath(for: .botsList)"]
-            gate = next((g for g in gates if g in body), None)
-            self.assertIsNotNone(gate, f"{signature} must not ask the engine on a host that has none")
-            self.assertLess(body.index(gate), body.index(call),
-                            f"{call} is reached only after the gate")
-
-    def test_a_refusal_teaches_the_app_and_the_next_call_is_skipped(self) -> None:
-        for signature in ("public func loadBotCategories() async {",):
-            body = function(MODEL, signature)
-            self.assertIn("await noteEngineUnavailable(error.localizedDescription)", body)
-        # The noisy lines were the owner's "rooms.list failed" / "bots.categories failed" pair. They
-        # are still there for a genuine failure, but a 502 never reaches them.
-        rooms = function(MODEL, "public func refreshRooms() async {")
-        refused = rooms.index("if Self.meansNoEngine(error.localizedDescription) {")
-        logged = rooms.index('ClientLog.note("rooms.list failed:')
-        self.assertLess(refused, logged)
-        self.assertIn("return", block(rooms, "if Self.meansNoEngine", "ClientLog.note(\"rooms.list failed:"))
+    def test_the_session_list_is_the_bots_one_conversation(self) -> None:
+        body = function(MODEL, "public func loadSessions() async {")
+        self.assertTrue(body)
+        self.assertIn("BotEventsClient.transcriptSession(for: bot)", body)
+        self.assertNotIn("client.listSessions", body,
+                         "the engine's session list is gone with the engine")
 
 
 class TheRosterArrivesBeforeTheEmptyState(unittest.TestCase):
     """Rule 4: the ordering bug behind `bots=0` at launch."""
 
-    def test_the_roster_is_read_before_the_socket_is_dialled(self) -> None:
+    def test_the_roster_is_read_before_the_list_is_published(self) -> None:
         start = function(MODEL, "private func performStart() async {")
         roster = start.index("await loadHarnessRoster()")
-        dial = start.index("try await client.connect()")
-        self.assertLess(roster, dial,
-                        "`profiles.list` waits for a reconnection a harness-only host never makes")
+        bots = start.index("await loadBots()")
+        self.assertLess(roster, bots,
+                        "the roster is what the list is built from, so it is read first")
 
-    def test_load_bots_reads_the_daemon_before_the_engine_and_publishes_it(self) -> None:
+    def test_load_bots_reads_and_publishes_the_one_roster(self) -> None:
         load = function(MODEL, "public func loadBots() async {")
         roster = load.index("let roster = await readHarnessRoster()")
-        engine = load.index("engine = try await client.listBots()")
-        self.assertLess(roster, engine,
-                        "the engine's read must never stand between the roster and the screen")
-        published = load.index("bots = Self.mergeBots(engine: [], harness: roster)")
-        self.assertLess(published, engine,
-                        "the daemon's bots are on screen before the engine is asked")
+        published = load.index("bots = merged")
+        self.assertLess(roster, published)
+        self.assertIn("let merged = Self.mergedBots(harness: roster)", load)
         self.assertIn("applyHarnessRoster(roster)", load)
 
     def test_the_pane_asks_whether_the_roster_answered_not_whether_a_socket_is_up(self) -> None:
@@ -436,11 +312,12 @@ class TheHealthProbeTakesNoCredential(unittest.TestCase):
 
 class TheDocsSayTheMessagePath(unittest.TestCase):
     def test_the_section_states_the_path_the_socket_and_the_shape(self) -> None:
-        self.assertIn("## A message to a harness bot travels over HTTP", APPS_DOC)
+        self.assertIn("## A message to a bot travels over HTTP", APPS_DOC)
         self.assertIn("POST", APPS_DOC)
         self.assertIn("server-sent events", APPS_DOC)
-        self.assertIn("The relay socket is the engine's channel.", APPS_DOC)
-        self.assertIn("A host with no engine is a supported shape, not a degraded one.", APPS_DOC)
+        # One transport, and no second shape to degrade: the doc says both outright.
+        self.assertIn("There is one transport.", APPS_DOC)
+        self.assertIn("The host is not a degraded shape.", APPS_DOC)
         self.assertIn("POST /v1/bots/{bot}/stop", APPS_DOC)
         self.assertIn("/v1/bots/{bot}/messages/{turn_id}/cancel`", APPS_DOC,
                       "the route older clients still call stays documented")

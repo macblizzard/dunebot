@@ -206,7 +206,7 @@ final class BotListClock: ObservableObject {
 /// Reports the window a SwiftUI view is in, once it is in one.
 ///
 /// The bot list needs its *own* window — for focus, for occlusion — and `NSApp.keyWindow` is not it.
-/// This is a measuring view, like `HoverReporter`: it never draws and never takes a click.
+/// This is a measuring view, like `ScrollMovementReporter`: it never draws and never takes a click.
 struct BotListWindowProbe: NSViewRepresentable {
     var onChange: (NSWindow?) -> Void
 

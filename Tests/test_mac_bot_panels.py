@@ -95,8 +95,13 @@ class TheViewersStayHonest(unittest.TestCase):
 
     def test_the_skill_list_is_the_hub_index_too(self) -> None:
         tools = read(TOOLS)
-        self.assertIn("model.availableSkills(bot.id)", tools,
+        phone = read(ROOT / "Apps" / "DuneMobile" / "Views" / "BotToolsSheet.swift")
+        # One index, both shells: the host's own skills route through the model's shared read,
+        # never the profile folder's copy.
+        self.assertIn("model.skills(for: bot.id)", tools,
                       "the Mac must read the same index as the phone, not the profile folder")
+        self.assertIn("model.skills(for: bot.id)", phone,
+                      "the phone changed index without the Mac following")
 
     def test_a_failed_toggle_moves_back(self) -> None:
         tools = read(TOOLS)

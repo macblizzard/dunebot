@@ -172,7 +172,7 @@ struct Screen {
 }
 
 impl Screen {
-    fn from_status(status: &Value, backend: Backend) -> Self {
+    fn from_status(status: &Value, _backend: Backend) -> Self {
         let flag = |key: &str, fallback: bool| {
             status.get(key).and_then(Value::as_bool).unwrap_or(fallback)
         };
@@ -185,10 +185,8 @@ impl Screen {
         };
         let running = flag("running", false);
         let installed = flag("installed", true);
-        // The host backend says `input: true`; an engine takes input over its own viewer socket and
-        // the discrete route answers 501 there, so a screen that belongs to an engine has no input
-        // from this host. Either way a stopped screen has nothing to click on.
-        let accepts = flag("input", backend != Backend::Engine);
+        // A stopped screen has nothing to click on; a running one takes input from this host.
+        let accepts = flag("input", true);
         let stated = text("blocker");
         let blocker = if !stated.is_empty() {
             Some(stated)
@@ -964,23 +962,6 @@ mod tests {
     }
 
     /// The engine backend has a screen but no discrete input from this host, and says so instead of
-    /// offering input it cannot deliver.
-    #[test]
-    fn an_engines_screen_says_where_input_goes() {
-        let status = json!({
-            "profile": "aria",
-            "running": true,
-            "installed": true,
-            "display": ":90",
-            "geometry": "1440x900",
-        });
-        let screen = Screen::from_status(&status, Backend::Engine);
-        assert!(!screen.input);
-        let markup = body(&session(), "aria", &screen, true, Turn::Free, &ComputerQuery { notice: None, error: None })
-            .into_string();
-        assert!(markup.contains("no input from this host"), "{markup}");
-    }
-
     #[test]
     fn a_data_url_is_decoded_and_anything_else_is_not() {
         // "PNG" in base64 — enough to prove the prefix is stripped and the bytes come back.

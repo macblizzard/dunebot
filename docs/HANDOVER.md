@@ -76,7 +76,7 @@ Details that save a cycle:
   the guard that pinned the old shape must move with it in the same commit — never relax a guard to
   make a red go away.
 - `Tests/test_no_legacy_name.py` refuses the old product word anywhere in the tree. It has an
-  allowlist for engine identifiers only, with a reason each — and a bare machine name is *not* an
+  allowlist for the old program's own identifiers only, with a reason each — and a bare machine name is *not* an
   identifier. If a comment needs to name a host, name its label (`X64`, `ARM64`) instead.
 - One red that asserts two contradictory things is the test, not the code. Split it into the two
   facts that actually hold before touching the handler.

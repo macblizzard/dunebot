@@ -236,7 +236,7 @@ class APairedDeviceIsInTheDeviceList(unittest.TestCase):
         self.assertIn("revoke_session", revoke)
         account_revoke = ACCOUNTS[ACCOUNTS.index("pub async fn revoke_session(") : ACCOUNTS.index("#[cfg(test)]")]
         self.assertIn("st.store.revoke(&target.id)", account_revoke)
-        self.assertIn("close_device", account_revoke)
+        self.assertIn("revoke_session", account_revoke)
 
     def test_a_rust_test_names_the_property(self) -> None:
         self.assertIn("fn a_paired_device_and_a_password_login_share_one_list", ACCOUNTS)

@@ -13,7 +13,6 @@
 #   /var/lib/duned                 its state (devices, SQLite, attachments, local.token) — 0700
 #   /etc/dune/duned.env          its configuration, read as a systemd EnvironmentFile
 #   /etc/systemd/system/duned.service
-#   <engine>/plugins/dune-genui    the card plugin the apps need, which the engine does not ship
 #
 # It never binds a public interface: duned listens on 127.0.0.1:8788 and 127.0.0.1:8790, and
 # reachability is `tailscale serve`'s job — which this installer does. Once the service answers it
@@ -35,7 +34,6 @@ PREFIX=${DUNE_PREFIX:-/opt/dune}
 STATE=${DUNE_STATE:-/var/lib/duned}
 CONF=${DUNE_CONF:-/etc/dune}
 UNIT_DIR=${DUNE_UNIT_DIR:-/etc/systemd/system}
-ENGINE_HOME=${DUNED_ENGINE_HOME:-}
 SVC_USER=${DUNE_USER:-}
 SVC_GROUP=${DUNE_GROUP:-}
 MAIN_PORT=${DUNED_PORT:-8788}
@@ -62,7 +60,6 @@ BIN="$PREFIX/bin/$BIN_NAME"
 UNIT=duned
 UNIT_FILE="$UNIT_DIR/$UNIT.service"
 PLIST="$CONF/com.duned.plist"
-PLUGIN=dune-genui
 TMP=""
 
 say()  { printf '%s\n' "$*"; }
@@ -93,15 +90,14 @@ Dunebot host installer (duned)
   --version TAG        release to install: a host tag (duned-v0.2.0, or 0.2.0) or "latest" (default: latest)
   --prefix DIR         where the binary goes (default: /opt/dune)
   --state-dir DIR      duned's state directory (default: /var/lib/duned)
-  --engine-home DIR    the Hermes engine home — the directory containing profiles/ (default: detect)
-  --user NAME          the account duned runs as; must be the engine's owner (default: detect)
-  --uninstall          stop and remove the service, binary, config and plugin; keep state
+  --user NAME          the account duned runs as (default: the invoking sudo user, else root)
+  --uninstall          stop and remove the service, binary and config; keep state
   --purge              with --uninstall: also delete the state directory
   --no-serve           do not publish with `tailscale serve`; print the command instead
   -h, --help           this text
 
 Environment overrides: DUNE_REPO, DUNE_VERSION, DUNE_BASE_URL, DUNE_PREFIX,
-DUNE_STATE, DUNE_CONF, DUNE_UNIT_DIR, DUNE_USER, DUNE_GROUP, DUNED_ENGINE_HOME, DUNED_PORT,
+DUNE_STATE, DUNE_CONF, DUNE_UNIT_DIR, DUNE_USER, DUNE_GROUP, DUNED_PORT,
 DUNED_BROWSER_PORT, DUNED_PUBLIC_HOST, DUNE_SERVE, DUNE_TAILSCALE, HERMES_HOME, DUNE_SRC.
 
 Exit status: 0 on success, 1 on a failure the message explains, 2 on bad usage.
@@ -115,7 +111,6 @@ while [ $# -gt 0 ]; do
         --version)     [ $# -ge 2 ] || fail "--version needs a tag" "try --help"; VERSION=$2; shift 2 ;;
         --prefix)      [ $# -ge 2 ] || fail "--prefix needs a directory" "try --help"; PREFIX=$2; shift 2 ;;
         --state-dir)   [ $# -ge 2 ] || fail "--state-dir needs a directory" "try --help"; STATE=$2; shift 2 ;;
-        --engine-home) [ $# -ge 2 ] || fail "--engine-home needs a directory" "try --help"; ENGINE_HOME=$2; shift 2 ;;
         --user)        [ $# -ge 2 ] || fail "--user needs an account name" "try --help"; SVC_USER=$2; shift 2 ;;
         --uninstall)   UNINSTALL=1; shift ;;
         --purge)       PURGE=1; shift ;;
@@ -172,61 +167,25 @@ detect_target() {
     OS=$(printf '%s' "$uname_s" | tr '[:upper:]' '[:lower:]')
 }
 
-# The account duned runs as. It must be the engine's owner: the service writes skills into the
-# engine's profiles, and a different UID turns every install into a permission error at runtime.
+# The account duned runs as. The service owns its state directory, so that account (or root) is the
+# natural answer; `--user` names another one explicitly.
 resolve_user() {
     if [ -z "$SVC_USER" ]; then
         if [ -n "${SUDO_USER:-}" ] && [ "$SUDO_USER" != root ]; then
             SVC_USER=$SUDO_USER
-        elif [ -d "$ENGINE_HOME" ]; then
-            SVC_USER=$(stat -c %U "$ENGINE_HOME" 2>/dev/null || stat -f %Su "$ENGINE_HOME" 2>/dev/null || true)
+        elif [ -d "$STATE" ]; then
+            SVC_USER=$(stat -c %U "$STATE" 2>/dev/null || stat -f %Su "$STATE" 2>/dev/null || true)
         fi
         if [ -z "$SVC_USER" ]; then SVC_USER=root; fi
     fi
     valid_user "$SVC_USER" || fail "DUNE_USER / --user must be a plain account name (got '$SVC_USER')" \
-        "pick the account that owns the Hermes engine home, e.g. --user dune"
+        "pick the account that should own duned's state, e.g. --user dune"
     if [ -z "$SVC_GROUP" ]; then
         SVC_GROUP=$(id -gn "$SVC_USER" 2>/dev/null || true)
         if [ -z "$SVC_GROUP" ]; then SVC_GROUP=$SVC_USER; fi
     fi
     SVC_HOME=$(getent passwd "$SVC_USER" 2>/dev/null | cut -d: -f6 || true)
     if [ -z "$SVC_HOME" ]; then SVC_HOME=${HOME:-/root}; fi
-}
-
-# The engine home holds profiles/, and duned reads its .env, profiles and skills from it.
-# Detection is deliberately conservative: a wrong guess installs a plugin nobody loads. Only the
-# guess is skipped when --engine-home names the path — the validation below is not, because a typo
-# there would otherwise write the plugin, env file and unit against a directory that is not there,
-# and the failure would surface much later as bots that never load.
-detect_engine_home() {
-    if [ -z "$ENGINE_HOME" ]; then
-        if [ -n "${HERMES_HOME:-}" ]; then
-            ENGINE_HOME=$HERMES_HOME
-        elif [ -d "$SVC_HOME/.hermes/profiles" ]; then
-            # The Hermes install this host actually uses. Checked *before* the bundled-engine
-            # layout on purpose: preferring $STATE/engine is how a host with an old bundled
-            # directory ends up serving bots from a second, empty fleet.
-            ENGINE_HOME=$SVC_HOME/.hermes
-        elif [ -d "$STATE/engine/profiles" ]; then
-            # Legacy bundled layout (engine shipped inside duned's own state). Only chosen
-            # when it is a real engine home — a directory without profiles/ is not one.
-            ENGINE_HOME=$STATE/engine
-        else
-            fail "cannot find the Hermes engine home on this host" \
-                "it is the directory that contains profiles/ — the one the engine itself uses." \
-                "name it explicitly: setup/install.sh --engine-home /path/to/engine/home" \
-                "(or set HERMES_HOME)."
-        fi
-    fi
-}
-
-# Validation runs for every engine home, detected or named, and before anything is written.
-require_engine_home() {
-    [ -d "$ENGINE_HOME" ] || fail "engine home $ENGINE_HOME does not exist" \
-        "pass --engine-home with the directory the engine uses (it must contain profiles/)."
-    [ -d "$ENGINE_HOME/profiles" ] || fail "engine home $ENGINE_HOME has no profiles/" \
-        "that is not a Hermes engine home — pass the directory Hermes itself uses," \
-        "the one that contains profiles/ (e.g. --engine-home ~/.hermes)."
 }
 
 # ---------------------------------------------------------------- filesystem
@@ -380,53 +339,8 @@ build_binary() {
     mv -f "$BIN.new" "$BIN"
 }
 
-# ---------------------------------------------------------------- plugin
-# The apps draw generated-UI cards by loading this plugin's bundle from the engine. Upstream Dune
-# does not ship it, so without this step every card answers 503 and the failure looks like a bug in
-# the app. Installed into the engine home, never into duned's own state.
-install_plugin() {
-    plugins="$ENGINE_HOME/plugins"
-    if [ "$FROM_SOURCE" = 1 ]; then
-        src_plugin="$SRC/setup/plugins/$PLUGIN"
-        [ -d "$src_plugin" ] || fail "the source tree has no $src_plugin" \
-            "the plugin bundle belongs in setup/plugins/$PLUGIN; restore it from the repository."
-        mkdir -p "$plugins" || fail "cannot create $plugins" \
-            "check that $ENGINE_HOME is writable by root."
-        rm -rf "${plugins:?}/$PLUGIN"
-        cp -R "$src_plugin" "$plugins/$PLUGIN" || fail "cannot copy the plugin into $plugins" \
-            "check free space and permissions on $ENGINE_HOME."
-    else
-        asset="$PLUGIN-plugin.tar.gz"
-        fetch "$BASE/$asset" "$TMP/$asset"
-        verify_checksum "$TMP/$asset" "$TMP/SHA256SUMS" "$asset"
-        # Refuse an archive that would write outside the plugin directory. GNU tar rewrites a leading
-        # `../` as it *reads* ("Removing leading `../' from member names"), so by the time the listing
-        # is printed the escape is gone — the warning itself is the evidence, and it is what makes this
-        # check portable across GNU tar and bsdtar (which lists the name verbatim).
-        if tar -tzf "$TMP/$asset" 2>"$TMP/$asset.listing" \
-            | grep -Eq '(^/|(^|/)\.\.(/|$))' \
-            || grep -qi 'removing leading' "$TMP/$asset.listing" 2>/dev/null; then
-            fail "$asset contains absolute or parent paths; refusing to extract it" \
-                "this release is malformed — do not install it. Report it at" \
-                "https://github.com/$REPO/issues"
-        fi
-        mkdir -p "$plugins" || fail "cannot create $plugins" \
-            "check that $ENGINE_HOME is writable by root."
-        rm -rf "${plugins:?}/$PLUGIN"
-        tar -xzf "$TMP/$asset" -C "$plugins" || fail "cannot extract $asset into $plugins" \
-            "check free space and permissions on $ENGINE_HOME."
-    fi
-    [ -f "$plugins/$PLUGIN/desktop/plugin.js" ] || fail "the plugin did not land at $plugins/$PLUGIN/desktop/plugin.js" \
-        "the release asset is malformed; duned is installed but cards will answer 503." \
-        "Report it at https://github.com/$REPO/issues"
-    chown -R "$SVC_USER:$SVC_GROUP" "$plugins/$PLUGIN" 2>/dev/null || true
-    note "plugin: $plugins/$PLUGIN"
-}
-
 # ---------------------------------------------------------------- configuration
 write_env() {
-    engine_token="$ENGINE_HOME/../engine.token"
-    if [ ! -f "$engine_token" ]; then engine_token="$STATE/engine.token"; fi
     ENVFILE="$CONF/duned.env"
     if [ -f "$ENVFILE" ]; then
         # An upgrade must not reset ports or a public host name the owner chose.
@@ -441,9 +355,6 @@ DUNE_HOME=$STATE
 DUNED_PORT=$MAIN_PORT
 DUNED_BROWSER_PORT=$BROWSER_PORT
 DUNED_BIND=127.0.0.1
-DUNED_ENGINE_HOME=$ENGINE_HOME
-DUNED_ENGINE_WS=ws://127.0.0.1:9121/api/ws
-DUNED_ENGINE_TOKEN_FILE=$engine_token
 # What a pairing invite tells the app. On a tailnet this is <host>.ts.net; the apps add no port
 # because tailscale serve publishes serve-root.
 DUNED_PUBLIC_HOST=$PUBLIC_HOST
@@ -475,15 +386,13 @@ ExecStart=$BIN
 Restart=always
 RestartSec=2
 
-# Loopback networking and its own state, nothing else. ProtectHome is deliberately off: the engine
-# home is often under the service account's home, and duned has to read profiles and write a bot's
-# skill into them.
+# Loopback networking and its own state, nothing else.
 NoNewPrivileges=yes
 PrivateTmp=yes
 PrivateDevices=yes
 ProtectSystem=strict
 ProtectHome=no
-ReadWritePaths=$STATE $ENGINE_HOME
+ReadWritePaths=$STATE
 CapabilityBoundingSet=
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 
@@ -506,7 +415,6 @@ EOF
   <key>EnvironmentVariables</key>
   <dict>
     <key>DUNE_HOME</key><string>$STATE</string>
-    <key>DUNED_ENGINE_HOME</key><string>$ENGINE_HOME</string>
     <key>DUNED_PORT</key><string>$MAIN_PORT</string>
     <key>DUNED_PUBLIC_HOST</key><string>$PUBLIC_HOST</string>
   </dict>
@@ -547,28 +455,6 @@ start_service() {
     if ! systemctl is-active --quiet "$UNIT"; then
         warn "$UNIT is not active right after starting"
         note "check: journalctl -u $UNIT -n 50 --no-pager"
-    fi
-}
-
-# A duplicate gateway is not this installer's failure to abort on — the host is otherwise fine — but
-# it is the exact cause of every routine firing twice, so it is reported with the remedy.
-gateway_check() {
-    if [ ! -x "$BIN" ]; then return 0; fi
-    set +e
-    out=$(DUNE_HOME="$STATE" DUNED_ENGINE_HOME="$ENGINE_HOME" "$BIN" --gateway-check 2>&1)
-    status=$?
-    set -e
-    if [ "$status" -eq 75 ]; then
-        warn "another Hermes gateway already serves $ENGINE_HOME (duned --gateway-check exited 75)"
-        printf '%s\n' "$out" | sed 's/^/  /'
-        note "Fix: stop that process, or run the engine isolated for this home:"
-        note "  hermes serve --isolated"
-        note "Nothing was killed — routines would otherwise fire twice."
-    elif [ "$status" -ne 0 ]; then
-        warn "duned --gateway-check failed (exit $status); the service may still run"
-        printf '%s\n' "$out" | sed 's/^/  /'
-    else
-        note "gateway-check: clear to run"
     fi
 }
 
@@ -785,12 +671,7 @@ next_steps() {
     note "binary:  $BIN"
     note "state:   $STATE (0700, owned by $SVC_USER)"
     note "config:  $CONF/duned.env"
-    note "plugin:  $ENGINE_HOME/plugins/$PLUGIN"
     note "token:   $STATE/local.token (0600, minted on first boot — the CLIs read it, never paste it)"
-    printf '\n'
-    say "Start the engine this service relays to:"
-    note "hermes serve --isolated          # one gateway per HERMES_HOME; --isolated is required"
-    printf '\n'
     say "Account setup:"
     note "Open /setup at the host address below to create the first account."
     note "On a headless host: sudo DUNED_HOME=$STATE $BIN user add <name>"
@@ -807,12 +688,8 @@ do_uninstall() {
     need_root --uninstall
     say "Removing duned"
 
-    # The engine home and the state directory survive by default; read the engine home back from the
-    # config, because the caller usually does not pass it again.
+    # The state directory survives by default.
     ENVFILE="$CONF/duned.env"
-    if [ -z "$ENGINE_HOME" ] && [ -r "$ENVFILE" ]; then
-        ENGINE_HOME=$(sed -n 's/^DUNED_ENGINE_HOME=//p' "$ENVFILE" | head -1)
-    fi
 
     if [ "$OS" = darwin ]; then
         if command -v launchctl >/dev/null 2>&1; then
@@ -839,11 +716,6 @@ do_uninstall() {
     rm -f "$ENVFILE" "$PLIST"
     rmdir "$CONF" 2>/dev/null || true
     note "removed $ENVFILE"
-
-    if [ -n "$ENGINE_HOME" ] && [ -d "$ENGINE_HOME/plugins/$PLUGIN" ]; then
-        rm -rf "$ENGINE_HOME/plugins/$PLUGIN"
-        note "removed $ENGINE_HOME/plugins/$PLUGIN"
-    fi
 
     if [ "$PURGE" = 1 ]; then
         rm -rf "$STATE"
@@ -878,18 +750,12 @@ main() {
     say "Dunebot host installer — $TARGET"
 
     if [ "$FROM_SOURCE" = 1 ] && [ -z "$SRC" ]; then
-        # Building needs the checkout, so it is resolved before anything else; install_plugin reads
-        # the vendored plugin out of the same tree.
+        # Building needs the checkout, so it is resolved before anything else.
         here=$(cd -- "$(dirname -- "$0")" && pwd)
         SRC=$(cd -- "$here/.." && pwd)
     fi
 
     resolve_user
-    detect_engine_home
-    valid_path "$ENGINE_HOME" || fail "--engine-home must be an absolute path without spaces (got '$ENGINE_HOME')" \
-        "pass the directory Hermes uses, e.g. /var/lib/hermes."
-    require_engine_home
-    note "engine:  $ENGINE_HOME"
     note "service: $SVC_USER:$SVC_GROUP"
 
     ensure_dirs
@@ -898,11 +764,9 @@ main() {
     else
         download_binary
     fi
-    install_plugin
     write_env
     install_unit
     start_service
-    gateway_check
     verify
     publish
 

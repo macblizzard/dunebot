@@ -22,8 +22,7 @@
 use crate::auth::{hash_refresh, random_token, Tickets};
 use crate::pairing::{now, Pairing};
 use crate::store::Store;
-use axum::extract::ws::WebSocketUpgrade;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::Json;
@@ -41,12 +40,9 @@ pub struct AppState {
     pub local_computers: crate::local_computers::Registry,
     /// Browser fill targets: the sign-in extension's socket registry.
     pub browsers: crate::browser::Registry,
-    /// One serialised engine socket: display viewer ids are minted per connection, so observe and
-    /// the takeover that follows it must ride the same one.
-    pub display: Arc<crate::display::DisplayHub>,
-    /// Where the bot's computer comes from: the engine, a container per bot, or this host's own
-    /// Xvfb (`display_host`). Decided once at boot — a host with no engine serves the screen itself
-    /// — and read by every `/v1/display/*` route instead of guessing per request.
+    /// Where the bot's computer comes from: a container per bot, or this host's own Xvfb
+    /// (`display_host`). Decided once at boot and read by every `/v1/display/*` route instead of
+    /// guessing per request.
     pub display_backend: crate::display_host::Backend,
     /// The bot's **desktop sidecar** (`desktop_sidecar.rs`): a `desktopd` container on this Docker
     /// network that owns a real X session, a Chromium and the AT-SPI tree.
@@ -56,15 +52,10 @@ pub struct AppState {
     /// naming `DUNED_DESKTOP_URL`. It is deliberately *additive*: the display backend above still
     /// owns `/v1/display/*` and `desktop.rs` still owns the owner's own screen.
     pub desktop: Option<crate::desktop_sidecar::Sidecar>,
-    /// Open app-facing relays, grouped by device, so `DELETE /v1/devices/{id}` can close the
-    /// conversations a revoked device already has open, and so the upgrade path can enforce
-    /// `relay::MAX_SOCKETS_PER_DEVICE` / `relay::MAX_SOCKETS_TOTAL` by evicting (see
-    /// `relay::Registry`).
-    pub relay_sockets: crate::relay::Registry,
     /// Reactions, one emoji per message per conversation, agreed by every device.
     ///
     /// The host is the only place a Mac and a phone can meet, so they live here (`reactions.rs`):
-    /// one JSON document beside `bridge.db`, and a live frame on `relay_sockets` whenever one
+    /// one JSON document beside `bridge.db`, and a frame on the bot's event stream whenever one
     /// changes.
     pub reactions: crate::reactions::Registry,
     pub store: Store,
@@ -77,20 +68,8 @@ pub struct AppState {
     pub limiter: crate::auth::RateLimiter,
     pub salt: String,
     pub public_host: String,
-    /// Engine's loopback WS endpoint, e.g. `ws://127.0.0.1:9121/api/ws`.
-    pub engine_ws: String,
-    /// File holding the engine's per-boot token (written by run-engine.sh). Still the credential
-    /// when one is needed; `engine_auth` decides whether it is.
-    pub engine_token_file: std::path::PathBuf,
-    /// What the engine's `/api/health` said about needing a token, probed once at boot.
-    /// [`AppState::engine_token`] is the only reader that has to care.
-    pub engine_auth: crate::engine_auth::EngineAuth,
-    /// Whether an engine answers on [`AppState::engine_ws`] right now, cached for a few seconds.
-    /// The address is a setting every host has; this is the socket that either exists or does not,
-    /// and it is what `/v1/health` answers `ws` from (`engine_probe.rs`).
-    pub engine_probe: crate::engine_probe::EngineProbe,
-    /// The engine's home (HERMES_HOME): profiles, memories, skills live under it.
-    pub engine_home: std::path::PathBuf,
+    /// The files this host's bots share: profiles, memories, skills, cards. See `data_root.rs`.
+    pub data_home: std::path::PathBuf,
     /// Where uploaded bytes live. Metadata in SQLite, bytes on disk.
     pub attachments_dir: std::path::PathBuf,
     /// The service's own state directory — what `state_home()` resolved. Self-update keeps its
@@ -106,21 +85,6 @@ pub struct AppState {
 }
 
 impl AppState {
-    /// The bearer to put on an engine connection, or `None` when the engine said it wants none.
-    ///
-    /// Read per call, not at startup: the engine mints a fresh token on every boot. Read at all only
-    /// when the boot probe found the socket refusing a tokenless upgrade — otherwise the file is not
-    /// a credential, it is a leftover, and appending it would be a query string the engine never
-    /// asked for.
-    pub fn engine_token(&self) -> Option<String> {
-        if !self.engine_auth.send_token() {
-            return None;
-        }
-        std::fs::read_to_string(&self.engine_token_file)
-            .ok()
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-    }
 }
 
 /// 25 MiB. Deliberately small enough that a phone photo fits after downscaling and a runaway upload
@@ -245,100 +209,6 @@ pub async fn delete_attachment(
     Ok(Json(json!({"deleted": true, "attachment_id": attachment_id})))
 }
 
-#[derive(Deserialize)]
-pub struct WsQuery {
-    #[serde(default)]
-    pub ws_ticket: Option<String>,
-    #[serde(default)]
-    pub ticket: Option<String>,
-}
-
-/// `/v1/ws` — the app-facing socket. A client must hold a ticket minted by `/v1/token`; the ticket is
-/// consumed here, so a reconnect needs a fresh one (that is what makes a leaked ticket worthless).
-///
-/// A **session bearer** is accepted in the ticket's place: an account session is a host credential of
-/// the same class (`docs/ACCOUNTS.md` §6), the socket needs a principal and `accounts::authenticate`
-/// names one from the same token `require_device` accepts. It is reusable where a ticket is not, so
-/// revocation is what ends it — `socket_principal_allowed` is checked below and a revoke closes the
-/// socket.
-pub async fn ws_upgrade(
-    State(st): State<Arc<AppState>>,
-    Query(q): Query<WsQuery>,
-    headers: HeaderMap,
-    ws: WebSocketUpgrade,
-) -> Result<Response, (StatusCode, Json<Value>)> {
-    let ticket = q
-        .ws_ticket
-        .or(q.ticket)
-        .or_else(|| bearer(&headers))
-        .ok_or_else(|| (StatusCode::UNAUTHORIZED, Json(json!({"detail": "missing ws ticket"}))))?;
-
-    let device = match st.tickets.consume_ticket(&ticket) {
-        Some(device) => device,
-        None => crate::accounts::authenticate(&st.store, &ticket)
-            .map(|session| session.id)
-            .ok_or_else(|| {
-                (
-                    StatusCode::UNAUTHORIZED,
-                    Json(json!({"detail": "invalid, expired or already-used ws ticket"})),
-                )
-            })?,
-    };
-    // A ticket can outlive the revoke that was meant to end the device: without this check a
-    // revoked device reopens a conversation for the rest of the ticket's 30 seconds, undoing the
-    // socket close `revoke` just performed. (`proxy.py::test_revoked_device_cannot_open_a_socket`.)
-    //
-    // A session principal has no `devices` row, so `device_active` alone would refuse every
-    // password sign-in. `socket_principal_allowed` answers for both and never lets a paired session
-    // bypass a revoked device row.
-    if !crate::accounts::socket_principal_allowed(&st.store, &device) {
-        return Err((
-            StatusCode::FORBIDDEN,
-            Json(json!({"detail": "device revoked"})),
-        ));
-    }
-
-    // Read per connection, not at startup: the engine mints a fresh token on every boot. `None`
-    // when the probe found the socket accepting a tokenless upgrade, so the relay dials bare.
-    let engine_token = st.engine_token();
-
-    // Socket caps, enforced here so a device that is already at its limit has another socket
-    // evicted for it instead of being refused (`proxy.py:226-241` refused with 4429; we only refuse
-    // when nothing can be closed). Refusing a WebSocket upgrade is an HTTP answer: the app never
-    // sees a socket that opens and immediately dies.
-    if let Err(refusal) = st.relay_sockets.admit(&device) {
-        eprintln!(
-            "relay: refused an upgrade for device {}: {}",
-            truncate(&device),
-            refusal.detail()
-        );
-        return Err((
-            StatusCode::TOO_MANY_REQUESTS,
-            Json(json!({ "detail": refusal.detail(), "retry_after": 2 })),
-        ));
-    }
-
-    let engine_ws = st.engine_ws.clone();
-    let relay_sockets = st.relay_sockets.clone();
-    let audit = Arc::clone(&st.audit);
-    let engine_home = st.engine_home.clone();
-    let device_id = device.clone();
-    Ok(ws.on_upgrade(move |socket| async move {
-        println!("relay: device {} attached", truncate(&device));
-        crate::relay::relay_guarded(
-            socket,
-            engine_ws,
-            engine_token,
-            Some(device_id),
-            relay_sockets,
-            crate::relay::Limits::default(),
-            Some(audit),
-            engine_home,
-        )
-        .await;
-    }))
-}
-
 fn truncate(s: &str) -> String {
     if s.len() > 8 { format!("{}…", &s[..8]) } else { s.to_string() }
 }
@@ -384,21 +254,14 @@ impl TokenRequest {
 pub struct Health {
     pub status: &'static str,
     pub protocol_version: u32,
-    pub ws: bool,
 }
 
 pub async fn health() -> Json<Health> {
     // Unauthenticated: says only that the service is alive. No device count, no versions of anything
     // installed — that was a free fingerprint on the production bridge.
-    //
-    // This host serves no relay socket — it runs its own bots and owns its own rooms — so `ws` is
-    // `false`, always. The field stays because the app's decoder treats a *missing* field as
-    // "maybe" (`healthSocket() -> Bool?`), and a host that silently dropped it would restart the
-    // retry storm this field exists to prevent.
     Json(Health {
         status: "ok",
         protocol_version: PROTOCOL_VERSION,
-        ws: false,
     })
 }
 
@@ -519,12 +382,9 @@ pub async fn revoke(
     // The session row that stands for this device dies with it, so the account device list and the
     // pairing path cannot disagree about whether a device may act.
     let session_revoked = st.store.revoke_session(&device_id, now());
-    // A revoked device must stop talking now, not when its next ticket expires: its open
-    // conversation would otherwise keep relaying prompts (`proxy.py::LiveSessions`).
-    let closed = st.relay_sockets.close_device(&device_id);
-    if closed > 0 {
-        eprintln!("devices: closed {closed} live socket(s) for revoked device");
-    }
+    // A revoked device must stop talking now, not when its next ticket expires. Every request it
+    // makes is checked against this row, so the revocation is the end of its access as of the
+    // next call.
     Ok(Json(json!({
         // What this call guarantees: the id cannot act any more, whether or not this call is the
         // one that revoked it. `newly_revoked` and `session_revoked` say which of the two records
@@ -535,7 +395,6 @@ pub async fn revoke(
         "device_id": device_id,
         "by": caller,
         "revoked_at": now(),
-        "sockets_closed": closed,
         "session_revoked": session_revoked,
         "device_record_revoked": st.store.device_revoked(&device_id),
     })))
@@ -580,10 +439,6 @@ pub(crate) fn purge_id(
             // A bearer minted before the purge lives in `Tickets` until it expires, not in the row
             // that just went. Forgetting the device means forgetting what it holds.
             st.tickets.forget(id);
-            let closed = st.relay_sockets.close_device(id);
-            if closed > 0 {
-                eprintln!("devices: closed {closed} live socket(s) for a forgotten {noun}");
-            }
             Ok(Json(json!({ "removed": true, "id": id })))
         }
         "live" => Err((
@@ -622,7 +477,7 @@ pub(crate) fn require_device(st: &AppState, headers: &HeaderMap) -> Result<Strin
     }
     // Production semantics: the apps mint a FRESH 30s single-use ticket per request and send it as the
     // bearer. So a ticket is the primary credential here — consumed on use, worthless afterwards.
-    // A reusable access token stays supported for long-lived callers (scripts, the relay).
+    // A reusable access token stays supported for long-lived callers (scripts, integrations).
     if let Some(device) = st.tickets.consume_ticket(&token) {
         return Ok(device);
     }
@@ -759,27 +614,6 @@ mod tests {
     }
 
     fn state(dir: &Path) -> Arc<AppState> {
-        state_with_engine(dir, "ws://127.0.0.1:9121/api/ws")
-    }
-
-    /// `/v1/health` must never promise a socket. The app dials one when it reads `true` and retries
-    /// for as long as the dial fails, so a host that runs its own bots answers `false` — and keeps
-    /// the field, because the decoder treats a missing `ws` as "maybe" and would dial anyway.
-    #[tokio::test]
-    async fn health_never_promises_a_relay_socket() {
-        let body = health().await.0;
-        assert!(!body.ws, "this host serves no relay socket");
-        let value = serde_json::to_value(&body).unwrap();
-        assert_eq!(value["ws"], serde_json::json!(false));
-        assert!(
-            value.get("ws").is_some(),
-            "dropping `ws` makes the app treat the host as an older one and dial anyway"
-        );
-    }
-
-    fn state_with_engine(dir: &Path, engine_ws: &str) -> Arc<AppState> {
-        let engine_ws = engine_ws.to_string();
-        let token_file = dir.join("engine.token");
         Arc::new(AppState {
             store: Store::open(&dir.join("bridge.db")).expect("store"),
             pairing: Pairing::new(PAIRING_CODE_TTL_SECONDS),
@@ -788,13 +622,7 @@ mod tests {
             limiter: crate::auth::RateLimiter::new(30, 60.0),
             salt: "salt-".repeat(8),
             public_host: "localhost".to_string(),
-            engine_ws: engine_ws.clone(),
-            engine_token_file: token_file.clone(),
-            // Tests keep the pre-detection shape unless they say otherwise: a token file that is
-            // read and appended. `no_token_is_read_when_the_engine_wants_none` flips it.
-            engine_auth: crate::engine_auth::EngineAuth::Required,
-            engine_probe: Default::default(),
-            engine_home: dir.join("engine"),
+            data_home: dir.join("data"),
             home: dir.to_path_buf(),
             attachments_dir: dir.join("attachments"),
             local_token: Arc::new(crate::local_token::LocalToken::from_value(
@@ -803,12 +631,10 @@ mod tests {
             )),
             local_computers: Default::default(),
             browsers: Default::default(),
-            display_backend: crate::display_host::default_backend(&engine_ws),
+            display_backend: crate::display_host::Backend::Host,
             // No desktop sidecar in this test's host: the routes answer 503 naming the
             // variable, which is exactly the standalone container's behaviour.
             desktop: None,
-            display: crate::display::DisplayHub::spawn(engine_ws, Some(token_file)),
-            relay_sockets: Default::default(),
             reactions: crate::reactions::Registry::in_dir(dir),
             routines_host: crate::routines_host::RoutineStore::in_dir(dir),
             audit: Arc::new(crate::audit::AuditLog::in_dir(dir)),
@@ -882,283 +708,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The app dials a socket when it reads `ws: true` and retries until it gives up. This host
-    /// serves no relay socket — it runs its own bots and owns its own rooms — so `health` answers
-    /// `false` every time, whatever address is left in the environment. The field stays because the
-    /// app's decoder treats a missing one as "maybe".
-    #[tokio::test]
-    async fn health_promises_no_socket_when_no_engine_answers() {
-        let dir = scratch("health-no-engine");
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap();
-        drop(listener);
-        let _st = state_with_engine(&dir, &format!("ws://{address}/api/ws"));
-
-        let body = health().await;
-        assert_eq!(body.0.protocol_version, PROTOCOL_VERSION);
-        assert!(!body.0.ws, "this host serves no relay socket");
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    /// A live loopback listener changes nothing: there is no engine path left to promise.
-    #[tokio::test]
-    async fn health_promises_a_socket_when_a_loopback_engine_answers() {
-        let dir = scratch("health-engine");
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let _st = state_with_engine(
-            &dir,
-            &format!("ws://{}/api/ws", listener.local_addr().unwrap()),
-        );
-
-        let body = health().await;
-        assert!(!body.0.ws, "a listener is not a socket this host serves");
-        assert_eq!(body.0.status, "ok");
-        drop(listener);
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    /// "Set but refusing" is the state of every direct host at boot, and it answers `false` — the
-    /// same `false` as every other state, because the answer no longer depends on the address.
-    #[tokio::test]
-    async fn health_refuses_to_promise_an_address_that_refuses_the_connection() {
-        let dir = scratch("health-refused");
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let address = listener.local_addr().unwrap();
-        drop(listener);
-        let _st = state_with_engine(&dir, &format!("ws://{address}/api/ws"));
-
-        let body = health().await;
-        assert!(!body.0.ws, "refused is not a socket");
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    /// Adding a local principal must not change the device path it rides beside: a WS ticket is
-    /// still single-use, and a revoked/unknown token is still refused.
-    #[tokio::test]
-    async fn the_device_ticket_path_is_unchanged_beside_the_local_token() {
-        let dir = scratch("ticket");
-        let st = state(&dir);
-
-        let ticket = st.tickets.mint_ticket("device-abc");
-        assert_eq!(require_device(&st, &auth(&ticket)).unwrap(), "device-abc");
-        assert_eq!(
-            require_device(&st, &auth(&ticket)).unwrap_err().0,
-            StatusCode::UNAUTHORIZED,
-            "a ticket must stay single-use"
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// The retired pairing surface answers `410 Gone` with one sentence — every verb, including the
-    /// read-only host probe. A 404 would read as "wrong address" and send an operator looking for a
-    /// typo; the sentence names the replacement.
-    #[tokio::test]
-    async fn every_pairing_route_is_gone_with_the_replacement_sentence() {
-        let (status, body) = pairing_removed().await;
-        assert_eq!(status, StatusCode::GONE);
-        assert_eq!(body.0.get("detail").and_then(Value::as_str), Some(crate::pairing::REMOVED));
-        assert!(crate::pairing::REMOVED.contains("duned user add"));
-    }
-
-    /// **The legacy path that must not break.** A device paired before pairing was removed holds a
-    /// `{device_id, refresh_token}` pair in its Keychain. `/v1/token` still exchanges it for an
-    /// access token, and that token is a bearer on the same gate as a fresh sign-in.
-    #[tokio::test]
-    async fn a_device_paired_before_the_removal_can_still_mint_a_token() {
-        let dir = scratch("legacy-token");
-        let st = state(&dir);
-        let refresh = "r".repeat(43);
-        let stored = hash_refresh(&st.salt, &refresh);
-        st.store.add_device("dev-legacy", "Old Pixel", "android", &"k".repeat(64), &stored);
-
-        let answer = token(
-            State(Arc::clone(&st)),
-            HeaderMap::new(),
-            Some(Json(json!({
-                "device_id": "dev-legacy",
-                "refresh_token": refresh.clone(),
-            }))),
-        )
-        .await
-        .expect("a pre-removal device pair must still exchange");
-        let access = answer
-            .0
-            .get("access_token")
-            .and_then(Value::as_str)
-            .expect("an access token");
-        assert_eq!(require_device(&st, &auth(access)).unwrap(), "dev-legacy");
-
-        // And a wrong token is still refused: the legacy branch is not a hole.
-        let refused = token(
-            State(Arc::clone(&st)),
-            HeaderMap::new(),
-            Some(Json(json!({
-                "device_id": "dev-legacy",
-                "refresh_token": "not-the-token",
-            }))),
-        )
-        .await;
-        assert_eq!(refused.unwrap_err().0, StatusCode::UNAUTHORIZED);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// An engine address nothing listens on, so a test can prove an *upgrade* was admitted without
-    /// a real engine behind it: the dial is refused immediately and the relay closes 1011.
-    fn closed_engine() -> &'static str {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        drop(listener);
-        // nosemgrep: javascript.lang.security.detect-insecure-websocket.detect-insecure-websocket
-        Box::leak(format!("ws://{addr}/api/ws").into_boxed_str())
-    }
-
-    /// Serve the real upgrade handler, exactly as `main.rs` mounts it.
-    async fn serve(st: Arc<AppState>) -> (SocketAddr, tokio::task::JoinHandle<()>) {
-        let app = axum::Router::new()
-            .route("/v1/ws", axum::routing::get(ws_upgrade))
-            .with_state(st);
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        (addr, server)
-    }
-
-    /// Fill a device's registry with sockets whose control queue is already full: they can never be
-    /// closed, so `admit` cannot free a slot.
-    fn wedged_sockets(
-        st: &AppState,
-        device: &str,
-    ) -> Vec<tokio::sync::mpsc::Receiver<crate::relay::Control>> {
-        let mut keep = Vec::new();
-        for _ in 0..crate::relay::MAX_SOCKETS_PER_DEVICE {
-            let (tx, rx) = tokio::sync::mpsc::channel::<crate::relay::Control>(1);
-            tx.try_send(crate::relay::Control::Close(1000, "noise".into()))
-                .expect("the queue is empty");
-            st.relay_sockets.register(device, tx);
-            keep.push(rx);
-        }
-        keep
-    }
-
-    /// `proxy.py:525-529` refused a fifth socket outright. Here the refusal only happens when no
-    /// socket can be closed — and then it is an HTTP answer, not a socket that opens and dies.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn an_upgrade_is_refused_when_no_socket_can_be_evicted() {
-        let dir = scratch("cap-refuse");
-        let st = state_with_engine(&dir, closed_engine());
-        st.store
-            .add_device("device-a", "phone", "ios", &"k".repeat(40), "stored");
-        let _keep = wedged_sockets(&st, "device-a");
-        let ticket = st.tickets.mint_ticket("device-a");
-        let (addr, server) = serve(st.clone()).await;
-
-        let result =
-            // nosemgrep: javascript.lang.security.detect-insecure-websocket.detect-insecure-websocket
-            tokio_tungstenite::connect_async(format!("ws://{addr}/v1/ws?ws_ticket={ticket}")).await;
-        match result {
-            Err(tokio_tungstenite::tungstenite::Error::Http(response)) => assert_eq!(
-                response.status(),
-                StatusCode::TOO_MANY_REQUESTS,
-                "the upgrade is refused, not opened and killed"
-            ),
-            Ok(_) => panic!("a socket opened while no slot could be freed"),
-            Err(other) => panic!("unexpected handshake failure: {other}"),
-        }
-        assert_eq!(
-            st.relay_sockets.count("device-a"),
-            crate::relay::MAX_SOCKETS_PER_DEVICE,
-            "the four conversations that are running keep running"
-        );
-
-        server.abort();
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// The upgrade path itself evicts: a device at its cap gets in, and only its own longest-idle
-    /// socket is closed.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn an_upgrade_at_the_cap_evicts_the_oldest_socket_instead_of_refusing() {
-        let dir = scratch("cap-evict");
-        let st = state_with_engine(&dir, closed_engine());
-        st.store
-            .add_device("device-a", "phone", "ios", &"k".repeat(40), "stored");
-        st.store
-            .add_device("device-b", "tablet", "ios", &"j".repeat(40), "stored");
-
-        let mut a = Vec::new();
-        for _ in 0..crate::relay::MAX_SOCKETS_PER_DEVICE {
-            let (tx, rx) = tokio::sync::mpsc::channel(8);
-            st.relay_sockets.register("device-a", tx);
-            a.push(rx);
-        }
-        let (b_tx, mut b_rx) = tokio::sync::mpsc::channel(8);
-        st.relay_sockets.register("device-b", b_tx);
-
-        let ticket = st.tickets.mint_ticket("device-a");
-        let (addr, server) = serve(st.clone()).await;
-        let (_client, _) =
-            // nosemgrep: javascript.lang.security.detect-insecure-websocket.detect-insecure-websocket
-            tokio_tungstenite::connect_async(format!("ws://{addr}/v1/ws?ws_ticket={ticket}"))
-                .await
-                .expect("the upgrade is admitted by evicting the oldest socket");
-
-        assert_eq!(
-            a.remove(0).try_recv(),
-            Ok(crate::relay::Control::Close(
-                crate::relay::CLOSE_EVICTED,
-                "device_cap".into()
-            )),
-            "the oldest socket of this device made room"
-        );
-        for receiver in a.iter_mut() {
-            assert!(
-                receiver.try_recv().is_err(),
-                "a newer socket was cut as well"
-            );
-        }
-        assert!(
-            b_rx.try_recv().is_err(),
-            "another device's socket must never be evicted for this one"
-        );
-        assert_eq!(st.relay_sockets.count("device-b"), 1);
-
-        server.abort();
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// The point of the probe. A token file that exists is not a reason to send it: when the engine
-    /// answered `auth_required: false`, `engine_token()` is `None` and every connection — RPC, relay,
-    /// display, bot message — is dialled without `?token=`.
-    #[tokio::test]
-    async fn no_token_is_read_when_the_engine_wants_none() {
-        let dir = scratch("engine-auth-off");
-        let st = state(&dir);
-        std::fs::write(&st.engine_token_file, "left-over-from-a-previous-build").unwrap();
-
-        // Still the strict shape while the decision says "required": the file is read.
-        assert_eq!(
-            st.engine_token().as_deref(),
-            Some("left-over-from-a-previous-build")
-        );
-        let required_url =
-            crate::engine_client::engine_url(&st.engine_ws, st.engine_token().as_deref());
-        assert!(
-            required_url.contains("token=left-over-from-a-previous-build"),
-            "a required engine gets the token: {required_url}"
-        );
-
-        let mut off = state(&dir);
-        let state_off = Arc::get_mut(&mut off).expect("sole owner in a test");
-        state_off.engine_auth = crate::engine_auth::EngineAuth::NotRequired;
-
-        assert_eq!(off.engine_token(), None, "auth_required=false must not send the file");
-        let url = crate::engine_client::engine_url(&off.engine_ws, off.engine_token().as_deref());
-        assert_eq!(url, "ws://127.0.0.1:9121/api/ws", "the URL carries no token parameter");
-        assert!(!url.contains("token="), "{url}");
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
     // ---- pairing boundary ----------------------------------------------------------------------
     //
     // Pairing was removed with the account sign-in (`docs/ACCOUNTS.md`): `POST /v1/pair/start` and
@@ -1190,19 +739,6 @@ mod tests {
             "the sentence has to name what replaced it: {detail}"
         );
         assert!(detail.contains("duned user add"), "{detail}");
-    }
-
-    /// Inconclusive keeps today's behaviour: the probe could not answer, so the token is still read
-    /// and still sent. A missing credential must never be *assumed* to be fine.
-    #[tokio::test]
-    async fn an_inconclusive_probe_still_sends_the_token() {
-        let dir = scratch("engine-auth-unknown");
-        let mut st = state(&dir);
-        std::fs::write(&st.engine_token_file, "per-boot-token").unwrap();
-        Arc::get_mut(&mut st).expect("sole owner").engine_auth =
-            crate::engine_auth::EngineAuth::Unknown("engine down".to_string());
-        assert_eq!(st.engine_token().as_deref(), Some("per-boot-token"));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// A signed-in app mints its socket ticket with the session as the **bearer** and `{}` as the

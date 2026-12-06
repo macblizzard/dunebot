@@ -1562,14 +1562,14 @@ fn file_refs(text: &str) -> Vec<String> {
 /// bounded like every other delivery — [`MAX_EXTRACT_CHARS`] per document, [`MAX_MESSAGE_ATTACHMENT_CHARS`]
 /// across the prompt — and a second prompt carrying the same document grows no second copy.
 ///
-/// Only paths inside `engine_home` are read. A prompt may name anything it likes; the host turns a
+/// Only paths inside `data_home` are read. A prompt may name anything it likes; the host turns a
 /// claim into bytes only inside its own profiles, so a ref pointing at `/etc/…` is left for the
 /// engine to refuse as it does today.
-pub fn prompt_blocks(text: &str, engine_home: &Path) -> Option<String> {
-    if engine_home.as_os_str().is_empty() {
+pub fn prompt_blocks(text: &str, data_home: &Path) -> Option<String> {
+    if data_home.as_os_str().is_empty() {
         return None;
     }
-    let root = engine_home.canonicalize().ok()?;
+    let root = data_home.canonicalize().ok()?;
     let mut blocks = String::new();
     let mut spent = 0usize;
     let mut read = 0usize;

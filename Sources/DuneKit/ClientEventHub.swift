@@ -32,7 +32,7 @@ final class ClientEventHub: @unchecked Sendable {
         return stream
     }
 
-    /// Called serially by GatewayClient's actor, preserving event order per subscriber.
+    /// Called serially by the event-stream actor, preserving event order per subscriber.
     func yield(_ event: ClientEvent) {
         lock.lock()
         let current = Array(subscribers.values)

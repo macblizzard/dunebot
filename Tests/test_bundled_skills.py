@@ -29,8 +29,8 @@ SKILLS_RS = (DAEMON / "src" / "skills.rs").read_text(encoding="utf-8")
 
 
 class TheBundleIsComplete(unittest.TestCase):
-    def test_bot_desktop_ships_with_the_host(self) -> None:
-        self.assertTrue((BUNDLE / "bot-desktop" / "SKILL.md").is_file())
+    def test_bot_computer_ships_with_the_host(self) -> None:
+        self.assertTrue((BUNDLE / "bot-computer" / "SKILL.md").is_file())
 
     def test_the_mac_skill_is_still_there(self) -> None:
         self.assertTrue((BUNDLE / "mac-local-computer" / "SKILL.md").is_file())
@@ -79,24 +79,25 @@ class EveryTemplateIsLoadable(unittest.TestCase):
 
 
 class TheDesktopSkillSaysTheThingsThatWentWrong(unittest.TestCase):
-    """Written from two real failures: a bot used the owner's own display and reported success."""
+    """Written from two real failures: a bot used the owner's own display and reported success.
+
+    The skill is route-based now — there is no display file to read and no shared screen to borrow:
+    the bot's own screen is the host's, reached at `/v1/bots/{bot}/…`.
+    """
 
     def setUp(self) -> None:
-        self.text = (BUNDLE / "bot-desktop" / "SKILL.md").read_text(encoding="utf-8")
+        self.text = (BUNDLE / "bot-computer" / "SKILL.md").read_text(encoding="utf-8")
 
-    def test_it_points_at_the_canonical_display_file(self) -> None:
-        self.assertIn("bot-desktop/display", self.text)
+    def test_it_names_the_bots_own_screen(self) -> None:
+        self.assertIn("screen of your own", self.text)
 
-    def test_it_forbids_other_displays(self) -> None:
-        self.assertIn("Never use a display that is not the one in", self.text)
+    def test_it_drives_the_browser_through_the_routes(self) -> None:
+        self.assertIn("/v1/bots/{bot}/browser/navigate", self.text)
+        self.assertIn("not through a shell command", self.text)
 
-    def test_it_says_a_launcher_exit_code_is_not_proof(self) -> None:
-        self.assertIn("exits 0", self.text)
-        self.assertIn("Prove the window landed", self.text)
-
-    def test_it_warns_that_the_browser_profile_is_shared(self) -> None:
-        self.assertIn("shared", self.text.lower())
-        self.assertIn("browser-profile", self.text)
+    def test_it_needs_the_hosts_bearer(self) -> None:
+        self.assertIn("@@TOKEN_FILE@@", self.text)
+        self.assertIn("@@API@@", self.text)
 
 
 if __name__ == "__main__":
@@ -117,7 +118,7 @@ class TheyAreSeparateCapabilities(unittest.TestCase):
     """
 
     def test_the_desktop_skill_does_not_talk_about_the_mac(self) -> None:
-        text = (BUNDLE / "bot-desktop" / "SKILL.md").read_text(encoding="utf-8").lower()
+        text = (BUNDLE / "bot-computer" / "SKILL.md").read_text(encoding="utf-8").lower()
         for term in ("macbook", "local_computer", "xcode", "dunebot app"):
             self.assertNotIn(term, text, f"the desktop skill is not the Mac skill: {term}")
 

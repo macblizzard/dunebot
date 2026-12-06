@@ -201,15 +201,6 @@ public struct ManageBotsSheet: View {
     private let categories: [BotCategory]
     private let categoryID: (String) -> String?
     private let onSetCategory: (String, String?) async throws -> Void
-    /// Whether the host behind this list has an engine, and therefore whether the two engine-only
-    /// verbs (turning a bot off, and the archived profile delete) exist at all.
-    ///
-    /// On a host with no engine both routes are the engine's and can only answer `not connected`, so
-    /// the control is **not drawn**: a switch that is offered and then refuses is the bug this
-    /// parameter removes. Deleting a harness bot still works — it goes to `DELETE /v1/bots/{bot}`,
-    /// which is why only the switch is hidden.
-    private let engineBacked: Bool
-
     @Environment(\.dismiss) private var dismiss
     @State private var confirming: Bot?
     @State private var typedName = ""
@@ -224,8 +215,7 @@ public struct ManageBotsSheet: View {
                 onDelete: @escaping (String) async throws -> Void,
                 categories: [BotCategory] = [],
                 categoryID: @escaping (String) -> String? = { _ in nil },
-                onSetCategory: @escaping (String, String?) async throws -> Void = { _, _ in },
-                engineBacked: Bool = true) {
+                onSetCategory: @escaping (String, String?) async throws -> Void = { _, _ in }) {
         self.bots = bots
         self.hidden = hidden
         self.disabled = disabled
@@ -235,7 +225,6 @@ public struct ManageBotsSheet: View {
         self.categories = categories
         self.categoryID = categoryID
         self.onSetCategory = onSetCategory
-        self.engineBacked = engineBacked
     }
 
     public var body: some View {
@@ -309,31 +298,27 @@ public struct ManageBotsSheet: View {
                                 .font(TypeScale.font(TypeScale.caption))
                                 .foregroundStyle(Tokens.textMuted)
 
-                            // Engine bots only: turning a bot off is a marker the *engine* keeps, and
-                            // a host with no engine has no route for it. Not drawn rather than drawn
-                            // and refused — an offered control that answers "not connected" is the
-                            // defect, not the message.
-                            if engineBacked {
-                                Toggle(isOn: Binding(
-                                    get: { !disabled.contains(bot.id) },
-                                    set: { wanted in
-                                        Task {
-                                            busy = bot.id
-                                            failure = nil
-                                            do { try await onToggleEnabled(bot.id, wanted) }
-                                            catch { failure = error.localizedDescription }
-                                            busy = nil
-                                        }
+                            // Turning a bot off is the host's own marker: the next send answers
+                            // `409 disabled` until it is on again.
+                            Toggle(isOn: Binding(
+                                get: { !disabled.contains(bot.id) },
+                                set: { wanted in
+                                    Task {
+                                        busy = bot.id
+                                        failure = nil
+                                        do { try await onToggleEnabled(bot.id, wanted) }
+                                        catch { failure = error.localizedDescription }
+                                        busy = nil
                                     }
-                                )) {
-                                    Text("Active").font(TypeScale.font(TypeScale.caption))
                                 }
-                                .labelsHidden()
-                                .duneFocusQuiet()
-                                Text(disabled.contains(bot.id) ? "Off" : "Active")
-                                    .font(TypeScale.font(TypeScale.caption))
-                                    .foregroundStyle(Tokens.textMuted)
+                            )) {
+                                Text("Active").font(TypeScale.font(TypeScale.caption))
                             }
+                            .labelsHidden()
+                            .duneFocusQuiet()
+                            Text(disabled.contains(bot.id) ? "Off" : "Active")
+                                .font(TypeScale.font(TypeScale.caption))
+                                .foregroundStyle(Tokens.textMuted)
                             Spacer(minLength: 0)
                             Button(role: .destructive) {
                                 typedName = ""

@@ -17,9 +17,8 @@ import DuneKit
 /// hold is ticket-only (empty `deviceID`), which is the shape `WorkspaceStore` already refuses
 /// to use for bot icons (`loadBotFaces` returns early, `saveBotFace` throws
 /// `devicePairingRequired`) — so even the one path that would build a URL has nothing to dial.
-/// Every `GatewayClientProtocol` method answers from constants; the ones with a side effect
-/// (submit, attach, compress, configure, answer) throw `notConnected` rather than pretending a
-/// host agreed.
+/// Every `HostClientProtocol` read answers from constants; anything that would change a host
+/// is left to the protocol defaults, which refuse rather than pretending a host agreed.
 ///
 /// **Preferences.** `WorkspaceStore` and `AppModel` read `UserDefaults.standard` directly, so a
 /// suite cannot be injected without changing both (and the geometry keys are private to
@@ -55,7 +54,7 @@ enum UITestFixture {
     /// Set by `storeForLaunch`; read by `attachFixtureHostIfNeeded`.
     fileprivate(set) static var isActive = false
     fileprivate(set) static var didAttach = false
-    fileprivate static var client: FixtureGatewayClient?
+    fileprivate static var client: FixtureHostClient?
 
     /// `@StateObject`'s autoclosure is not contractually once-only, and a second fixture store
     /// would own a second client — the late reply would go to a wire nothing is listening on.
@@ -89,7 +88,7 @@ enum UITestFixture {
         if let cached = cachedStore { return cached }
 
         FixtureDefaults.reset(hostName: hostName)
-        let client = FixtureGatewayClient()
+        let client = FixtureHostClient()
         self.client = client
         isActive = true
         let store = WorkspaceStore(model: AppModel(client: client, hostName: hostName),
@@ -241,11 +240,10 @@ enum FixtureContent {
 
 // MARK: - Client
 
-/// The offline wire. Every answer is a constant; the calls that would change a host throw, so a
-/// screen that thinks it talked to something is a test failure rather than a fiction.
-final class FixtureGatewayClient: GatewayClientProtocol, @unchecked Sendable {
-
-    var state: TransportState { get async { .open } }
+/// The offline wire. Every answer is a constant; anything that would change a host is refused by
+/// `HostClientProtocol`'s own defaults, so a screen that thinks it talked to something is a test
+/// failure rather than a fiction.
+final class FixtureHostClient: HostClientProtocol, @unchecked Sendable {
 
     let events: AsyncStream<ClientEvent>
     private let continuation: AsyncStream<ClientEvent>.Continuation
@@ -256,96 +254,20 @@ final class FixtureGatewayClient: GatewayClientProtocol, @unchecked Sendable {
         continuation = captured
     }
 
-    /// Push one event onto the same stream `AppModel.observeEvents` consumes from a live client.
+    /// Push one event onto the fixture's stream. Kept for the launch's late reply; the live model
+    /// reads the daemon's SSE stream instead, so the fixture also draws its reply from its own
+    /// transcript after the open.
     func emit(_ event: ClientEvent) {
         continuation.yield(event)
     }
 
-    // MARK: Connection
-
-    func connect() async throws {
-        continuation.yield(.ready(replayEpoch: nil))
-    }
-
-    func disconnect() async {}
-    func ping() async throws {}
-
-    // MARK: Bots and sessions
-
-    func listBots() async throws -> [Bot] { FixtureContent.bots }
-
-    func listSessions(limit: Int) async throws -> [SessionSummary] { FixtureContent.sessions }
-
-    func listSessions(limit: Int, profile: String?, includeHidden: Bool) async throws -> [SessionSummary] {
-        // Only the pinned bot has rows: a row leaking between bots would otherwise look
-        // plausible on screen, which is exactly what a fixture must not do.
-        guard profile == nil || profile == UITestFixture.pinnedBotID else { return [] }
-        return FixtureContent.sessions
-    }
-
-    func resumeSession(_ id: SessionID) async throws -> SessionResume { resume(id) }
-
-    func resumeSession(_ id: SessionID, profile: String?) async throws -> SessionResume { resume(id) }
-
-    private func resume(_ id: SessionID) -> SessionResume {
-        SessionResume(id: id,
-                      entries: id == UITestFixture.sessionID ? FixtureContent.transcript : [],
-                      inflight: nil,
-                      openRequests: [])
-    }
-
-    func createSession(model: String?, provider: String?) async throws -> SessionID { "fixture-new-session" }
-
-    func createSession(model: String?, provider: String?, profile: String?) async throws -> SessionID {
-        "fixture-new-session"
-    }
-
-    func history(_ id: SessionID, limit: Int) async throws -> [TranscriptEntry] {
-        id == UITestFixture.sessionID ? FixtureContent.transcript : []
-    }
-
-    // MARK: Turns — refuse, never pretend
-
-    func submit(session: SessionID, text: String) async throws -> TurnDelivery { throw GatewayError.notConnected }
-    func steer(session: SessionID, text: String) async throws { throw GatewayError.notConnected }
-    func interrupt(session: SessionID) async throws { throw GatewayError.notConnected }
-    func rewind(session: SessionID, toRowID: Int64, then text: String) async throws {
-        throw GatewayError.notConnected
-    }
-
-    // MARK: Discovery
-
-    /// No catalogue in the fixture either: this store is the frozen, offline UI-test launch, and a
-    /// hardcoded model list here is the same lie the preview stub told — one `deepseek` on the
-    /// sheet as if the host had named it. The sheet's unreachable state is what a UI test sees,
-    /// which is the state this store actually represents.
-    func modelOptions() async throws -> [ModelOption] { throw GatewayError.notConnected }
-
-    func modelCatalog() async throws -> ModelCatalog { throw GatewayError.notConnected }
-
-    func modelCatalog(profile: String?) async throws -> ModelCatalog { throw GatewayError.notConnected }
-
-    func configureModel(profile: String, model: String, provider: String, confirm: Bool) async throws -> ProfileModelChange {
-        throw GatewayError.notConnected
-    }
-
-    func configureDescription(profile: String, description: String) async throws {
-        throw GatewayError.notConnected
-    }
-
-    // MARK: Effects
-
-    func attach(session: SessionID, name: String, data: Data, isImage: Bool) async throws -> AttachmentReceipt {
-        throw GatewayError.notConnected
-    }
-
-    func compress(session: SessionID) async throws { throw GatewayError.notConnected }
-
-    func answer(_ request: ServerRequestID, with result: JSONValue) async throws {
-        throw GatewayError.notConnected
-    }
-
-    func decline(_ request: ServerRequestID, with error: RPCError) async throws {
-        throw GatewayError.notConnected
+    func previews() async throws -> [String: BotConversationPreview] {
+        var rows: [String: BotConversationPreview] = [:]
+        for bot in FixtureContent.bots {
+            rows[bot.id] = BotConversationPreview(text: "Ready when you are.",
+                                                  role: "assistant",
+                                                  timestamp: 1_767_225_600)
+        }
+        return rows
     }
 }

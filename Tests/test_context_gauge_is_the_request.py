@@ -56,7 +56,7 @@ DOC = read("docs", "HARNESS.md")
 
 ROW = read("Sources", "DuneUI", "ComposerSessionRow.swift")
 PILL = read("Sources", "DuneUI", "ComposerModelPill.swift")
-DECODER = read("Sources", "DuneKit", "GatewayEventDecoder.swift")
+DECODER = read("Sources", "DuneKit", "BotEventsClient.swift")
 MODEL = read("Sources", "DuneAppKit", "AppModel.swift")
 MAC_BAR = read("Apps", "DuneMac", "Conversation", "MacComposerBar.swift")
 PHONE_SCREEN = read("Apps", "DuneMobile", "Views", "ConversationScreen.swift")
@@ -164,7 +164,7 @@ class TheEngineGaugeIsModelled(unittest.TestCase):
 
 class TheOrderIsDocumented(unittest.TestCase):
     def test_the_doc_says_what_the_row_is_in_one_sentence(self) -> None:
-        sentence = ("the context of the request in flight, from the engine's `usage_update` when it "
+        sentence = ("the context of the request in flight, from the agent's `usage_update` when it "
                     "sends one, else the prompt size — never the session total")
         self.assertIn(sentence, norm(DOC),
                       "docs/HARNESS.md must state the rule, not leave it to the diff")
@@ -194,10 +194,12 @@ class TheSnapshotRouteCountsThePromptToo(unittest.TestCase):
 
 
 class BothAppsDrawTheHostsPair(unittest.TestCase):
-    def test_the_apps_still_read_the_two_fields_and_format_them_the_same(self) -> None:
-        # The host fix covers both surfaces: neither app computes a context, they draw the frame's.
-        self.assertIn('usage["context_used"]', DECODER)
-        self.assertIn('usage["context_max"]', DECODER)
+    def test_the_apps_draw_the_context_pair_and_format_it_the_same(self) -> None:
+        # The host fix covers both surfaces: neither app computes a context, they draw the pair the
+        # daemon reported — the turn's running total, against the registry's window.
+        self.assertIn('usage["session_total_tokens"]', DECODER)
+        self.assertIn("claimContextUsage(used: sessionTotal, max: 0", MODEL)
+        self.assertIn("contextMax = window", MODEL)
         for source, name in ((MAC_BAR, "the Mac's composer bar"),
                              (PHONE_SCREEN, "the phone's screen")):
             self.assertIn("used: model.contextUsed", source, name)

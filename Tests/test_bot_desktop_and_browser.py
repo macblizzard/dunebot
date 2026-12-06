@@ -380,11 +380,12 @@ class TheSkillIsBundledAndListed(unittest.TestCase):
         self.assertIn("bot_targets", installer)
         self.assertIn("harness_home", installer)
 
-    def test_the_bot_desktop_skill_is_still_bundled(self) -> None:
-        # Two skills, two machines: the engine install's shared screen and this image's own. Removing
-        # either one is the wrong-screen failure both of them exist to prevent.
+    def test_the_bot_computer_skill_is_still_bundled(self) -> None:
+        # One skill, one screen: the bot's own, driven through this host's routes. The old shared
+        # desktop skill died with the engine it described.
         skills = source("skills.rs")
-        self.assertIn('name: "bot-desktop"', skills)
+        self.assertIn('name: "bot-computer"', skills)
+        self.assertNotIn('name: "bot-desktop"', skills)
 
 
 class TheDocsDescribeIt(unittest.TestCase):

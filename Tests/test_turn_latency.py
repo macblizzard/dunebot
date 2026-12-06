@@ -239,8 +239,8 @@ class TheSessionOutlivesTheTurn(unittest.TestCase):
 
 class TheAppSubscribesBeforeItSends(unittest.TestCase):
     def test_the_send_path_waits_for_the_stream_to_open(self) -> None:
-        submit = block(MODEL, "private func submitTurn(sid: SessionID, text: String) async throws -> TurnDelivery {",
-                       "/// Ask the host which path serves")
+        submit = block(MODEL, "private func submitTurn(sid: SessionID, text: String) async throws {",
+                       "/// Point the event stream at the bot on screen.")
         self.assertIn("try await events.ensureStream(bot: bot, session: sid)", submit)
         self.assertLess(submit.index("ensureStream"), submit.index("events.send(bot: bot, text: text)"),
                         "the POST must not beat the dial")
@@ -253,8 +253,8 @@ class TheAppSubscribesBeforeItSends(unittest.TestCase):
                       "the dial resumes them when the stream answers 200")
 
     def test_a_send_still_happens_when_the_stream_cannot_open(self) -> None:
-        submit = block(MODEL, "private func submitTurn(sid: SessionID, text: String) async throws -> TurnDelivery {",
-                       "/// Ask the host which path serves")
+        submit = block(MODEL, "private func submitTurn(sid: SessionID, text: String) async throws {",
+                       "/// Point the event stream at the bot on screen.")
         catch = block(submit, "} catch {", "}\n        harnessStreamBot = bot")
         self.assertIn("the daemon replays the turn", catch,
                       "the words are not the stream's hostage: the ring covers a stream that failed")
@@ -269,18 +269,17 @@ class TheAppSubscribesBeforeItSends(unittest.TestCase):
         self.assertEqual(len(re.findall(r"pump = Task \{", CLIENT)), 2,
                          "one long-lived pump, re-dialled in place rather than rebuilt per turn")
         # And a turn does not stop the stream it is about to read.
-        submit = block(MODEL, "private func submitTurn(sid: SessionID, text: String) async throws -> TurnDelivery {",
-                       "/// Ask the host which path serves")
+        submit = block(MODEL, "private func submitTurn(sid: SessionID, text: String) async throws {",
+                       "/// Point the event stream at the bot on screen.")
         self.assertNotIn("events.stop()", submit)
         self.assertNotIn("events.redial()", submit)
 
     def test_a_quiet_stream_is_not_re_dialled(self) -> None:
-        # The model's silence clock counts *socket* frames; a harness turn is not on the socket.
+        # The model's silence clock never re-dials: a quiet turn is still working, and the events
+        # client re-dials only on a dead stream (no heartbeat), never on quiet frames.
         silence = block(MODEL, "func noteWireSilence() async {", "\n    }\n")
-        harness = block(silence, "if let bot = selectedBotID, harnessOwns(bot), botEvents != nil {", "return\n        }")
-        self.assertNotIn("redial", harness)
-        self.assertIn("the turn is still working", harness)
-        # The events client re-dials only on a dead stream (no heartbeat), never on quiet frames.
+        self.assertNotIn("redial", silence)
+        self.assertIn("the turn is still working", silence)
         self.assertIn("public static let quietStreamThreshold: TimeInterval = 20", CLIENT)
         watchdog = block(CLIENT, "let watchdog = Task { [weak self] in", "\n        }\n")
         self.assertIn("if stale {", watchdog)

@@ -171,20 +171,6 @@ fn unread_count(conn: &Connection, session: &str, since: f64) -> i64 {
     .unwrap_or(0)
 }
 
-fn profile_dirs(st: &AppState) -> Vec<String> {
-    let root = st.engine_home.join("profiles");
-    let mut names: Vec<String> = std::fs::read_dir(&root)
-        .map(|rd| {
-            rd.flatten()
-                .filter(|e| e.path().is_dir())
-                .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
-                .map(|e| e.file_name().to_string_lossy().to_string())
-                .collect()
-        })
-        .unwrap_or_default();
-    names.sort();
-    names
-}
 
 fn build(st: &AppState, marks: Option<&HashMap<String, f64>>) -> (Value, Value) {
     let mut previews = Map::new();
@@ -206,36 +192,6 @@ fn build(st: &AppState, marks: Option<&HashMap<String, f64>>) -> (Value, Value) 
                 let n = st.store.harness_unread(&bot, *since);
                 if n > 0 {
                     unread.insert(bot, json!(n));
-                }
-            }
-        }
-    }
-    let bound: std::collections::HashSet<String> = previews.keys().cloned().collect();
-    for profile in profile_dirs(st).into_iter().filter(|p| !bound.contains(p)) {
-        let db = st.engine_home.join("profiles").join(&profile).join("state.db");
-        if !db.is_file() {
-            continue;
-        }
-        let Some(conn) = open_readonly(&db) else { continue };
-        let stored = st.store.get_bot_session(&profile);
-        let Some(session) = conversation(&conn, stored.as_deref()) else {
-            continue;
-        };
-        if let Some((role, content, at)) = newest_turn(&conn, &session) {
-            let text = collapse(&content);
-            if !text.is_empty() {
-                previews.insert(
-                    profile.clone(),
-                    json!({"text": text, "role": role, "at": at}),
-                );
-            }
-        }
-        if let Some(marks) = marks {
-            if let Some(since) = marks.get(&profile) {
-                let n = unread_count(&conn, &session, *since);
-                // Zero is never sent: the app treats an absent key as zero already.
-                if n > 0 {
-                    unread.insert(profile.clone(), json!(n));
                 }
             }
         }

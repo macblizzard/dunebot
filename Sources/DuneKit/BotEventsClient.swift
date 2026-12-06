@@ -3,26 +3,6 @@ import Foundation
 import FoundationNetworking
 #endif
 
-// MARK: - Which path a bot's turns take
-
-/// Where one bot's turns are served from.
-///
-/// **One bot, one path.** A bot carries `harness/binding.json` on the host or it does not, and that
-/// one file decides everything: a bound bot's turns are the daemon's own HTTP turn
-/// (`POST /v1/bots/{bot}/messages`, streamed on `GET /v1/bots/{bot}/events`) and an unbound bot's
-/// are the engine's, delivered over the relay socket exactly as before. The two paths never share a
-/// turn, so **neither may draw the other's frames**: a transcript that took a `message.delta` from
-/// both would print every reply twice, and a `message.complete` from the path that did not run
-/// would close a turn the other one is still writing.
-///
-/// The choice is the host's, asked once per bot with `GET /v1/bots/{bot}/turn` (`200` bound, `404`
-/// not) and cached. It is never inferred from a frame and never guessed from a message: sending to
-/// the wrong path is not a rendering bug, it is a lost turn.
-public enum BotTurnRoute: String, Sendable, Equatable, CaseIterable {
-    case relay
-    case harness
-}
-
 // MARK: - Errors
 
 public enum BotEventsError: Error, Sendable, Equatable, LocalizedError {
@@ -338,6 +318,19 @@ public enum BotEventDecoder {
             guard let id = RPCID(json: body["id"]) else { return [] }
             return [.requestCancelled(id: id, reason: body["reason"]?.stringValue)]
 
+        case "reaction.updated":
+            // The host broadcasts a reaction set or cleared on another device. `emoji` is `null`
+            // when it was removed; `message` is the message half of the reaction key. The frame's
+            // own `session` is the durable id, but the pane drawing it is keyed by the attribution
+            // this stream was opened with, so prefer that when the frame names nothing usable.
+            guard let message = body["message"]?.stringValue, !message.isEmpty else { return [] }
+            let named = body["session"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 } ?? session
+            return [.reactionUpdated(bot: body["bot"]?.stringValue ?? "",
+                                     session: named,
+                                     message: message,
+                                     emoji: body["emoji"]?.stringValue,
+                                     by: body["by"]?.stringValue ?? "")]
+
         case "error":
             // The partial words stay: a turn that died mid-answer keeps what it said, so the
             // completion below finalises the bubble with the deltas rather than leaving a turn
@@ -491,8 +484,6 @@ public actor BotEventsClient {
     private var retryHint: TimeInterval?
     /// Bot → the turn `message.start` announced. The only source an answer is posted under.
     private var liveTurnIDs: [String: String] = [:]
-    /// Bot → what the host answered about which path serves it. Asked once, then remembered.
-    private var routes: [String: BotTurnRoute] = [:]
     /// Frames decoded on the current dial — zero is what earns the 20-second line.
     private var streamFrames = 0
     /// When the last complete line (a frame **or** a heartbeat comment) arrived on this dial. The
@@ -586,32 +577,6 @@ public actor BotEventsClient {
         url = url.appendingPathComponent(name)
         for segment in tail { url = url.appendingPathComponent(segment) }
         return url
-    }
-
-    // MARK: Which path serves a bot
-
-    /// Ask the host once: `200` on `GET /v1/bots/{bot}/turn` means the bot has a harness binding and
-    /// its turns are the daemon's; `404` means it has none and the relay owns it.
-    ///
-    /// A host that cannot answer (offline, 5xx) is **not** cached — the question is retried on the
-    /// next send, and until then the relay path answers, which is the path every bot had before.
-    public func route(for bot: String) async throws -> BotTurnRoute {
-        let name = bot.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { throw BotEventsError.noBot }
-        if let known = routes[name] { return known }
-        let (data, response) = try await send(.get, url: try statusURL(bot: name))
-        guard let http = response as? HTTPURLResponse else { throw BotEventsError.notHTTP }
-        let route: BotTurnRoute
-        switch http.statusCode {
-        case 200:
-            route = .harness
-        case 404:
-            route = .relay
-        default:
-            throw BotEventsError.rejected(status: http.statusCode, detail: Self.detail(from: data))
-        }
-        routes[name] = route
-        return route
     }
 
     /// `GET /v1/bots/{bot}/turn` — the heartbeat the daemon also serves for polling.
@@ -995,13 +960,10 @@ public actor BotEventsClient {
 
     /// `POST /v1/bots/{bot}/messages` — the harness turn.
     ///
-    /// Refused for a bot the host said runs on the relay: the caller must not discover the path by
-    /// trying it, because the daemon's engine branch of this same route forwards the prompt to the
-    /// engine — a "sent, then sent again" the transcript cannot undo.
+    /// One prompt: the host claims the turn, persists the rows and streams the reply.
     public func send(bot: String, text: String) async throws -> HarnessTurn {
         let name = bot.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { throw BotEventsError.noBot }
-        guard routes[name] == .harness else { throw BotEventsError.notHarnessBacked }
 
         let endpoint = try await endpoint()
         var request = URLRequest(url: try Self.messagesURL(bot: name, base: endpoint.baseURL))
@@ -1791,13 +1753,9 @@ extension BotEventsClient {
 
     // MARK: Health
 
-    /// `GET /v1/health` — the one route that answers on a host with no engine, and the one route
-    /// that takes **no credential at all**.
+    /// `GET /v1/health` — the one route that takes **no credential at all**.
     ///
-    /// This is what "connected" means now: the host answered. The relay socket is a second channel
-    /// for engine bots, not the gate — a harness-only host never sends `gateway.ready`, so a client
-    /// that waited for it showed "Not connected" over a host that was answering this route all
-    /// along.
+    /// This is what "connected" means: the host answered.
     ///
     /// The route is deliberately not read through `endpoint()`: that closure resolves the device
     /// credential, and a pairing that is a one-use ticket (or a device whose token has been revoked)
@@ -1826,32 +1784,6 @@ extension BotEventsClient {
         // `status: "ok"` is the body's own claim; a 200 without it is something else answering.
         let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
         return (object?["status"] as? String) == "ok"
-    }
-
-    /// Whether this host says it serves a relay socket.
-    ///
-    /// `/v1/health` answers `"ws": false` on a host that runs its own bots (the default install) —
-    /// there is no engine behind it, so there is no socket to open. The apps used to dial anyway and
-    /// spend five backoff attempts on a channel that cannot exist, which is both a reconnect storm in
-    /// the log and the slow first screen the owner reported. `nil` means the field was absent (an
-    /// older host): not a "no", so the caller may still try.
-    public func healthSocket() async throws -> Bool? {
-        let base: URL
-        if let known = await origin() {
-            base = known
-        } else {
-            base = try await endpoint().baseURL
-        }
-        var request = URLRequest(url: Self.healthURL(base: base))
-        request.httpMethod = "GET"
-        request.timeoutInterval = timeout
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
-        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            return nil
-        }
-        return object["ws"] as? Bool
     }
 
     public static func healthURL(base: URL) -> URL {
@@ -1948,20 +1880,6 @@ extension BotEventsClient {
                           category: (row["category"] as? String).flatMap(Self.nonEmpty))
     }
 
-    /// The route answered, so the answer is remembered: a bot the roster lists is a harness bot, and
-    /// its conversation must not then be asked about over the socket.
-    public func rememberRoute(_ route: BotTurnRoute, for bot: String) {
-        let name = bot.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { return }
-        routes[name] = route
-    }
-
-    /// Forget a bot's route — a deleted bot must not keep answering `GET /v1/bots/{bot}/turn` from a
-    /// cache, and a bot created later with the same name is a different bot.
-    public func forgetRoute(for bot: String) {
-        routes.removeValue(forKey: bot.trimmingCharacters(in: .whitespacesAndNewlines))
-    }
-
     // MARK: Deleting a bot on the host
 
     /// `/v1/bots/{bot}` — one bot's settings (the same shape the roster's rows and the create answer
@@ -1978,9 +1896,9 @@ extension BotEventsClient {
     /// purge, with the archive.
     ///
     /// Create and edit are **not** here: they are the routing table's `botCreate`/`botEdit`, and the
-    /// client that owns them is `GatewayClient` → `BridgeBotSessionPointer.createBot`/`editBot`. This
+    /// client that owns them is `HostHTTPClient.createBot`/`editBot`. This
     /// file used to spell them a second time, with its own `Authorization` header, which is how a
-    /// spent `ws_ticket` became an API bearer (`Tests/test_device_credential_lifecycle.py`). One
+    /// spent ticket became an API bearer (`Tests/test_device_credential_lifecycle.py`). One
     /// route, one writer.
     public func deleteHostBot(_ bot: String) async throws {
         let name = bot.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1990,7 +1908,6 @@ extension BotEventsClient {
         guard let http = response as? HTTPURLResponse else { throw BotEventsError.notHTTP }
         switch http.statusCode {
         case 200..<300:
-            forgetRoute(for: name)
             return
         default:
             throw BotEventsError.hostRefused(status: http.statusCode,

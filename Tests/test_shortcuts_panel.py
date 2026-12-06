@@ -283,13 +283,20 @@ class Compiles(unittest.TestCase):
 
 
 class MessageVerbs(unittest.TestCase):
-    def test_the_last_message_verbs_go_through_the_models_own_methods(self) -> None:
+    def test_the_retired_message_mutations_stay_out(self) -> None:
+        # `message.editLast` and `message.deleteLast` died with the engine's mutation routes
+        # (`POST /v1/messages/delete`, `…/truncate`): the store lost the verbs and the menu its
+        # items. A row with no caller must not come back into the registry.
+        ids = {row["id"] for row in registry_rows()}
+        self.assertEqual(ids & {"message.editLast", "message.deleteLast"}, set(),
+                         "a retired message mutation returned to the registry")
+
+    def test_the_copy_verb_goes_through_the_models_own_method(self) -> None:
+        # Editing and deleting a message died with the engine's mutation routes. The copy verb is
+        # the one left, and it reads the transcript rather than a copy kept in the window.
         store = read(STORE)
         self.assertIn("func copyLastMessage()", store)
-        self.assertIn("func editLastMessage()", store)
-        self.assertIn("func deleteLastMessage()", store)
-        self.assertIn("model.requestEditAndResend(entry)", store)
-        self.assertIn("model.requestDelete(entry)", store)
+        self.assertIn("NSPasteboard.general", store)
         # A tool card or the model's reasoning is never "the last message" for these verbs.
         self.assertIn("($0.role == .user || $0.role == .assistant) && !$0.text.isEmpty", store)
 

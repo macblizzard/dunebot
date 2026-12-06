@@ -91,14 +91,6 @@ class LinksStayTappableWithoutTheDetector(unittest.TestCase):
         self.assertIn("public static func bareLinkRanges", render)
 
 
-class ProcessNoticesAreHidden(unittest.TestCase):
-    def test_the_decoder_drops_the_runtimes_banner(self) -> None:
-        decoder = (ROOT / "Sources/DuneKit/GatewayEventDecoder.swift").read_text(encoding="utf-8")
-        self.assertIn('text.hasPrefix("[IMPORTANT: Background process ")', decoder)
-        self.assertIn("if Self.isProcessNotice(text) { return nil }", decoder)
-        self.assertIn("compactMap { index, message in", decoder)
-
-
 class SaveToFilesNeedsAFile(unittest.TestCase):
     def test_ios_shares_a_downloaded_file_not_a_url(self) -> None:
         share = (ROOT / "Sources/DuneUI/DuneFileShareSheet.swift").read_text(encoding="utf-8")
@@ -121,14 +113,16 @@ class FleetApprovalSettings(unittest.TestCase):
         self.assertIn('case .off: return "Allow always"', kit)
 
     def test_every_layer_forwards_the_setting(self) -> None:
-        gateway = (ROOT / "Sources/DuneKit/GatewayClient.swift").read_text(encoding="utf-8")
+        # One client now: the protocol the apps program against and its HTTP implementation are the
+        # same file, and `AppModel` forwards both verbs to whichever client it holds.
         pointer = (ROOT / "Sources/DuneKit/EndlessSessionPointer.swift").read_text(encoding="utf-8")
-        actor = (ROOT / "Sources/DuneKit/GatewayClientActor.swift").read_text(encoding="utf-8")
+        protocol = pointer.split("public protocol HostClientProtocol", 1)[1].split("\n}\n", 1)[0]
+        client = pointer.split("public struct HostHTTPClient: HostClientProtocol {", 1)[1]
         model = (ROOT / "Sources/DuneAppKit/AppModel.swift").read_text(encoding="utf-8")
-        for layer in (gateway, pointer, actor, model):
+        for layer in (protocol, client, model):
             self.assertIn("func approvalSettings()", layer)
             self.assertIn("func setApprovalMode(", layer)
-        self.assertIn('bridgePUT("v1/bots/approvals", body: ["mode": mode.rawValue]', pointer)
+        self.assertIn('bridgePUT("v1/bots/approvals", body: ["mode": mode.rawValue]', client)
 
     def test_both_settings_surfaces_exist(self) -> None:
         ios = (ROOT / "Apps/DuneMobile/Views/SettingsScreen.swift").read_text(encoding="utf-8")

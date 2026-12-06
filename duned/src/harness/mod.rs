@@ -1,9 +1,10 @@
 //! The harness gateway: run a coding-agent CLI as a supervised child, speak ACP to it, and hand it the
 //! host's tools over a loopback MCP server.
 //!
-//! This tree is additive. It sits *beside* the engine path (`duned` still talks to the engine over a
-//! token for bots, sessions and transcripts); nothing here is reachable unless someone runs
-//! `duned harness …`, and no existing route, listener or subcommand changed.
+//! This tree is the only way a bot runs. A bot is a binding plus a harness home, every turn is an
+//! ACP session, and the transcript lives in this daemon's own store; there is no second transport
+//! and no engine process beside it. The `duned harness …` CLI is the same path without the HTTP
+//! surface, for probing one driver.
 //!
 //! Layout:
 //!
@@ -882,7 +883,7 @@ pub async fn run_turn(
     bot: &binding::BoundBot,
     prompt: &str,
     attached: &[String],
-    engine_home: &Path,
+    data_home: &Path,
     // `Send`: the route layer runs a turn as its own task, so the emitter crosses await points.
     emit: &mut (dyn FnMut(Value) + Send),
 ) -> Result<TurnOutcome, HarnessError> {
@@ -890,7 +891,7 @@ pub async fn run_turn(
         bot,
         prompt,
         attached,
-        engine_home,
+        data_home,
         &TurnContext::default(),
         emit,
         None,
@@ -917,14 +918,14 @@ pub async fn run_turn_with(
     bot: &binding::BoundBot,
     prompt: &str,
     attached: &[String],
-    engine_home: &Path,
+    data_home: &Path,
     ctx: &TurnContext,
     // `Send`: the route layer runs a turn as its own task, so the emitter crosses await points.
     emit: &mut (dyn FnMut(Value) + Send),
     approver: Option<&dyn Approver>,
 ) -> Result<TurnOutcome, HarnessError> {
     let (outcome, timing) =
-        run_turn_attempt(bot, prompt, attached, engine_home, ctx, emit, approver, true).await;
+        run_turn_attempt(bot, prompt, attached, data_home, ctx, emit, approver, true).await;
     let Err(error) = outcome else {
         return outcome;
     };
@@ -949,7 +950,7 @@ pub async fn run_turn_with(
     // Cold on purpose: the pool entry was already claimed (and closed) by the attempt above, so
     // this cannot take a second stale one, even if another pre-warm lands while it runs.
     let (retried, _) =
-        run_turn_attempt(bot, prompt, attached, engine_home, ctx, emit, approver, false).await;
+        run_turn_attempt(bot, prompt, attached, data_home, ctx, emit, approver, false).await;
     retried
 }
 
@@ -963,7 +964,7 @@ async fn run_turn_attempt(
     bot: &binding::BoundBot,
     prompt: &str,
     attached: &[String],
-    engine_home: &Path,
+    data_home: &Path,
     ctx: &TurnContext,
     emit: &mut (dyn FnMut(Value) + Send),
     approver: Option<&dyn Approver>,
@@ -974,7 +975,7 @@ async fn run_turn_attempt(
         bot,
         prompt,
         attached,
-        engine_home,
+        data_home,
         ctx,
         emit,
         approver,
@@ -1030,7 +1031,7 @@ async fn run_turn_body(
     bot: &binding::BoundBot,
     prompt: &str,
     attached: &[String],
-    engine_home: &Path,
+    data_home: &Path,
     ctx: &TurnContext,
     emit: &mut (dyn FnMut(Value) + Send),
     approver: Option<&dyn Approver>,
@@ -1191,7 +1192,7 @@ async fn run_turn_body(
         bot,
         prompt,
         attached,
-        engine_home,
+        data_home,
         ctx,
         &host,
         offered.as_ref().map(|(session, token)| (session.as_str(), token.as_str())),
@@ -1254,7 +1255,7 @@ async fn drive(
     bot: &binding::BoundBot,
     prompt: &str,
     attached: &[String],
-    engine_home: &Path,
+    data_home: &Path,
     ctx: &TurnContext,
     host: &mcp_host::McpHost,
     // The live session this turn may prompt, and the bearer its MCP entry names: `(session, token)`.
@@ -1313,7 +1314,7 @@ async fn drive(
     let plan = images::plan(
         &attachments,
         &route,
-        &engine_home.join("profiles"),
+        &data_home.join("profiles"),
         &bot.bot_id,
     );
     if !attachments.is_empty() {
@@ -1904,7 +1905,7 @@ async fn drive(
 
 /// `duned harness …`. Returns the process exit code, so `main` stays a one-liner and the CLI's error
 /// contract (non-zero on failure) lives in one place.
-pub async fn run_cli(dune_home: &Path, engine_home: &Path, command: HarnessCommand) -> i32 {
+pub async fn run_cli(dune_home: &Path, data_home: &Path, command: HarnessCommand) -> i32 {
     match command {
         HarnessCommand::Probe { driver, json: as_json } => match probe(&driver, dune_home).await {
             Ok(report) => {
@@ -1962,7 +1963,7 @@ pub async fn run_cli(dune_home: &Path, engine_home: &Path, command: HarnessComma
             let mut emit = |event: Value| {
                 println!("{event}");
             };
-            match run_turn(&bot, &prompt, &attachments, engine_home, &mut emit).await {
+            match run_turn(&bot, &prompt, &attachments, data_home, &mut emit).await {
                 Ok(outcome) => {
                     eprintln!(
                         "duned harness run: {} finished ({}, {} updates, {} permission requests, session {})",

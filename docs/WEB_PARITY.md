@@ -87,9 +87,8 @@ What shipped, and what a reader can check:
 What shipped, and what a reader can check:
 
 1. **The sidebar is the roster.** Bots are grouped under the host's own categories
-   (`web/roster.rs`), read **per request** from `$DUNE_HOME/categories.json` — or from the engine's
-   `bots.categories` on a host the engine owns, which is the apps' own precedence — so a bot moved in
-   an app is moved here on the next page load. A group with no bots still gets its heading, and
+   (`web/roster.rs`), read **per request** from `$DUNE_HOME/categories.json` — the same file the apps
+   read — so a bot moved in an app is moved here on the next page load. A group with no bots still gets its heading, and
    **Uncategorized** is always last, exactly `BotGrouping.groups`. A host with no categories is one
    heading over everything, and the markup says so (`data-note="no-categories"`).
 2. **Each row is four facts**: the bot's face (a dune tile in the colour the apps' identity hash

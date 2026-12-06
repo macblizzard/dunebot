@@ -4,14 +4,14 @@
 //!
 //! Three facts shape this file:
 //!
-//! * **The binding is the opt-in.** A bot runs on the harness only when it carries
-//!   `$DUNE_HOME/bots/BOTID/harness/binding.json` (`binding::has_binding_file`). A bot without one
-//!   keeps the engine path byte for byte: its `prompt.submit` is proxied to the engine exactly as
-//!   the relay would deliver it, so `POST …/messages` can never change what an engine bot does.
+//! * **The binding is the bot.** A bot exists for this surface when it carries
+//!   `$DUNE_HOME/bots/BOTID/harness/binding.json` (`binding::has_binding_file`); without one the
+//!   routes answer `404 no such bot`, because there is no engine beside this daemon to hand the
+//!   turn to.
 //! * **The store is the transcript.** The harness child holds no database, so every row — the
 //!   user's words, the assistant's own words — is written to `bridge.db`
 //!   (`store::harness_messages`). History, paging, previews and unread counts read that table, so
-//!   a harness bot's conversation survives an engine swap and never touches the engine at all.
+//!   a bot's conversation survives a driver change and is never anything but this store's.
 //! * **The event names are the contract.** A client reads `message.start`, `turn.stage`,
 //!   `message.delta`, `message.thought`, `tool.update`, `server_request`, `request.cancel`,
 //!   `approval`, `message.done`, `cancel`, `error` and `turn.idle` on the SSE stream
@@ -1603,7 +1603,7 @@ async fn run_turn(
     // answers for `ask_owner`. Nobody answering means `cancelled` for the agent, never a deny.
     let outcome = loop {
         let attempt =
-            harness::run_turn_with(&bound, &prompt, &[], &st.engine_home, &ctx, &mut emit, None)
+            harness::run_turn_with(&bound, &prompt, &[], &st.data_home, &ctx, &mut emit, None)
                 .await;
         let joined = match attempt {
             Ok(outcome) => outcome,
@@ -2136,9 +2136,7 @@ pub async fn post_message(
     }
 
     if !binding::has_binding_file(&st.home, &bot) {
-        return engine_path(&st, &bot, &text, value.get("session_id"))
-            .await
-            .map(|answer| (StatusCode::OK, answer));
+        return Err(bad(StatusCode::NOT_FOUND, "no such bot"));
     }
 
     // The driver decides whether a correction can reach this turn, and the conversation the turn
@@ -2330,46 +2328,6 @@ pub(crate) async fn forward_bot_message(
     ))
 }
 
-/// The unchanged engine path: `prompt.submit` proxied to the engine, the reply returned as-is with
-/// the bot's own stored session id attached. An engine that did not answer is a 503; one that
-/// refused the submit is a 502.
-async fn engine_path(
-    st: &AppState,
-    bot: &str,
-    text: &str,
-    session_id: Option<&Value>,
-) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-    let stored = match session_id.and_then(Value::as_str).filter(|s| !s.is_empty()) {
-        Some(explicit) => explicit.to_string(),
-        None => st.store.get_bot_session(bot).ok_or_else(|| {
-            bad(
-                StatusCode::CONFLICT,
-                format!("{bot} has no conversation yet: open it in the app once, then send"),
-            )
-        })?,
-    };
-    let result = crate::engine_client::rpc_strict(
-        &st.engine_ws,
-        st.engine_token(),
-        "prompt.submit",
-        json!({"session_id": stored, "text": text, "queued": false}),
-    )
-    .await
-    .map_err(|e| {
-        if e.code.is_none() {
-            refused(StatusCode::SERVICE_UNAVAILABLE, "engine_unavailable", e.message)
-        } else {
-            refused(StatusCode::BAD_GATEWAY, "engine_refused", e.message)
-        }
-    })?;
-    let status = result.get("status").and_then(Value::as_str).unwrap_or("").to_string();
-    Ok(Json(json!({
-        "bot": bot,
-        "session_id": stored,
-        "turn_id": Value::Null,
-        "status": status,
-    })))
-}
 
 /// `POST /v1/bots/{bot}/prewarm` — open the child and its session **now**, so the owner's first
 /// message does not pay for them.
@@ -2868,6 +2826,22 @@ pub(crate) fn publish_bot_message(bot: &str, row: &HarnessRow) {
     hub().publish(bot, "bot.message", &message_json(row, None));
 }
 
+/// Publish one reaction change on the bot's stream.
+///
+/// The stream is how the other device hears about it while the conversation is open: one frame named
+/// `reaction.updated`, carrying the same four facts the HTTP read answers with. A client that was
+/// closed reads them with `GET /v1/reactions` on its next open.
+pub(crate) fn publish_reaction(bot: &str, session: &str, message: &str, emoji: Option<&str>, by: &str) {
+    let payload = json!({
+        "bot": bot,
+        "session": session,
+        "message": message,
+        "emoji": emoji,
+        "by": by,
+    });
+    hub().publish(bot, "reaction.updated", &payload);
+}
+
 pub async fn get_messages(
     State(st): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -2879,10 +2853,7 @@ pub async fn get_messages(
         return Err(bad(StatusCode::UNPROCESSABLE_ENTITY, "invalid bot"));
     }
     if !binding::has_binding_file(&st.home, &bot) {
-        return Err(bad(
-            StatusCode::NOT_FOUND,
-            "that bot runs on the engine; its history is `session.history` over the socket",
-        ));
+        return Err(bad(StatusCode::NOT_FOUND, "no such bot"));
     }
     let limit = page.limit.unwrap_or(50).clamp(1, 200);
     // Reading the transcript is how a conversation is opened; that is the owner about to type. The
@@ -3483,7 +3454,6 @@ pub(crate) fn claim_queueable_for_tests(bot: &str, turn_id: &str) -> Option<Stri
 mod tests {
     use super::*;
     use crate::auth::{RateLimiter, Tickets};
-    use crate::display::DisplayHub;
     use crate::pairing::Pairing;
     use crate::test_support::scratch;
     use futures_util::StreamExt as _;
@@ -3527,22 +3497,13 @@ mod tests {
             limiter: RateLimiter::new(30, 60.0),
             salt: "test-salt".to_string(),
             public_host: "localhost".to_string(),
-            engine_ws: "ws://127.0.0.1:1/api/ws".to_string(),
-            engine_token_file: dir.join("engine.token"),
-            engine_auth: crate::engine_auth::EngineAuth::Required,
-            engine_probe: Default::default(),
-            engine_home: dir.join("engine"),
+            data_home: dir.join("engine"),
             local_computers: Default::default(),
             browsers: Default::default(),
-            display: DisplayHub::spawn(
-                "ws://127.0.0.1:1/api/ws".to_string(),
-                Some(dir.join("engine.token")),
-            ),
-            display_backend: crate::display_host::default_backend("ws://127.0.0.1:1/api/ws"),
+            display_backend: crate::display_host::Backend::Host,
             // No desktop sidecar in this test's host: the routes answer 503 naming the
             // variable, which is exactly the standalone container's behaviour.
             desktop: None,
-            relay_sockets: Default::default(),
             reactions: crate::reactions::Registry::in_dir(dir),
             home: dir.to_path_buf(),
             attachments_dir: dir.join("attachments"),

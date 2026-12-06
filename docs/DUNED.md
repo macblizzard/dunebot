@@ -1,8 +1,8 @@
 # duned — the host service (Rust)
 
-The layer between the apps and the engine: **pairing, devices, credentials and the WS relay**.
-It holds no agent logic — bots, sessions and transcripts belong to the engine, so an engine swap
-cannot touch pairing.
+The host service: **accounts, devices, bots, conversations and their turns**. It owns the files
+under its state directory — each bot's binding, instructions, memory and transcripts — and runs the
+harnesses that answer. It offers the apps one HTTP API and one live event stream, and nothing else.
 
 ## Why Rust, and why this layer
 
@@ -13,17 +13,15 @@ cannot touch pairing.
 | Install on Linux/macOS | venv per host | copy one file |
 | Build | — | 2m20s cold, ~12s incremental |
 
-The engine stays Python on purpose (it is 47 tools and a working agent loop). The host service is
-small, security-critical and distribution-facing — exactly the shape a single static binary wins.
+A turn is a coding-agent CLI the host supervises (`opencode`, `omp`, `codex`, `dsh`): small,
+security- and distribution-facing, exactly the shape a single static binary wins.
 
 ## The core routes
 
 | Method | Path | Auth | Notes |
 |---|---|---|---|
-| GET | `/v1/health` | none | `{status, protocol_version, ws}` — no device count, no fingerprints |
-| POST | `/v1/pair/start` | **loopback only** | mints a 6-digit, 10-minute, single-use code |
-| POST | `/v1/pair/claim` | code | `{code, public_key, device_name, platform}` → `{device_id, refresh_token}` |
-| POST | `/v1/token` | refresh | → `{access_token, ws_ticket, expires_in}` |
+| GET | `/v1/health` | none | `{status, protocol_version}` — no device count, no fingerprints |
+| POST | `/v1/token` | refresh | `{device_id, public_key, name, platform}` → `{access_token, expires_in}` |
 | GET | `/v1/devices` | bearer | device list (no secrets) |
 | DELETE | `/v1/devices/{id}` | bearer | revoke; nulls the refresh hash in the same statement |
 | POST | `/v1/account/login` | none (throttled) | `{username, password, label?}` → `{token, session_id, expires_at, …}`; create-or-login on a host with no user |
@@ -31,7 +29,7 @@ small, security-critical and distribution-facing — exactly the shape a single 
 | GET | `/v1/account/session` | session bearer | what this bearer is, and when it dies |
 | GET | `/v1/account/sessions` | session bearer | the device list: password sign-ins **and** paired devices |
 | DELETE | `/v1/account/sessions/{id}` | session bearer | revoke one device; a paired session revokes the `devices` row too |
-| GET | `/v1/ws` | **ticket** | single-use 30s ticket (query `?ws_ticket=` or bearer) → spliced onto the engine's `/api/ws` |
+| GET | `/v1/bots/{bot}/events` | bearer | the live turn stream (SSE): text deltas, tool updates, approvals, reactions |
 
 Accounts — username + password alongside pairing, `docs/ACCOUNTS.md` — use the same bearer gate
 (`require_device`), the same `{"detail": …}` error shape, and the same `sessions` row for a device
@@ -148,38 +146,9 @@ change that leaves the version alone. The service is released separately, as tag
 `Tools/release/build_duned_local.sh` — the same assets, no runner — which is what keeps a billing
 hold or a busy queue from stopping a host release while the code is fine.
 
-## WS relay (built)
-
-```
-GET /v1/ws?ws_ticket=<ticket>
-  → consume ticket (single use) → dial ws://127.0.0.1:9121/api/ws?token=<engine per-boot token>
-  → splice frames both ways; whichever side closes tears down the other
-```
-
-The engine's token never reaches a client, and the engine never listens on anything but loopback.
-Close codes a client must model: **4401** ticket missing/unknown/expired/spent, **1011** engine
-unreachable. Config: `DUNED_ENGINE_WS` (default `ws://127.0.0.1:9121/api/ws`) and
-`DUNED_ENGINE_TOKEN_FILE` (default: beside this service's state, else the sibling engine home).
-
-Proven end to end (`scripts/smoke-relay.py`, real HTTP + real sockets + a real model turn):
-
-```
-PASS  pair/start — code 395330
-PASS  pair/claim — device M2C8K3ZA…
-PASS  token — ws_ticket 43 chars, expires_in=300s
-PASS  ws upgrade through relay
-PASS  profiles.list via relay — 2 bot(s)
-PASS  session.create via relay — runtime 719922e3
-PASS  real turn through relay — RELAY-OK
-PASS  ticket is single-use — InvalidStatus
-PASS  bogus ticket refused — InvalidStatus
-RELAY SMOKE OK — pair → ticket → socket → turn
-```
-
 ## Collections duned owns (built)
 
-These are UI state, not agent state: they live in our SQLite `documents` table and survive an engine
-swap. Shapes were taken from the Swift decoders, not invented.
+These are UI state: they live in our SQLite `documents` table and survive an upgrade. Shapes were taken from the Swift decoders, not invented.
 
 | Route | Returns / accepts |
 |---|---|
@@ -193,20 +162,16 @@ swap. Shapes were taken from the Swift decoders, not invented.
 | `PATCH/DELETE /v1/bot-categories/{id}` | old contract: rename / reassign / delete |
 | `PUT /v1/bot-categories/order` | old contract: `{ids:[…]}` |
 
-A host **with** an engine keeps its categories on the engine's socket (`bots.categories`), so the
-`/v1/categories` routes answer `501` with `code: "engine_only"` there; the apps ask the host first and
-fall back on that answer (`Sources/DuneAppKit/BotCategoryRoutes.swift`).
+The host owns the file; there is no second copy anywhere.
 | `GET /v1/bot-defaults` · `PUT /v1/bot-defaults/soul` | `{soul:{text,chars,present,updated_at}, built_in}` — read **at create**: a new bot is seeded with this text as its own `soul.md` (the same document `PUT /v1/bots/{bot}/instructions/soul` writes), an empty default seeds nothing, and an existing bot's soul is never touched |
 | `GET /v1/bot-icons` · `PUT /v1/bot-icons/{bot}` | `{faces:{bot:{avatar, definition?, color?, material?}}, icons:{}}` — `material` is `solid` (absent means this) or `glass`; anything else is a 400, and clearing `definition` clears it |
 | `GET /v1/bots/disabled` · `POST /v1/bots/{bot}/state` | `{disabled:[…]}` / `{enabled:bool}` |
 | `GET/PUT /v1/bots/approvals` | `{mode, profiles, unset, updated, failed}` |
-| `GET/POST /v1/rooms` | the engine's rooms (`groups.list`, limit 50); create names one and picks 2–6 members |
-| `GET /v1/rooms/{id}/log` · `POST …/send` · `POST …/rename` · `POST …/disband` | room log (`?since_seq=`), a message, a rename, a disband — each an engine `groups.*` call |
 | `POST /v1/push/{presence,register,test}` | `{ok:true}` — no relay, says so plainly |
 | `GET /v1/bots/previews` · `POST /v1/bots/previews` | each bot's newest line, read from its own `state.db` against the conversation the app opens; POST adds `{unread:{profile:n}}`. Best-effort: a locked or missing database yields no row for that bot, never an error for the list |
 | `GET /v1/reactions` · `PUT /v1/reactions` | one emoji per message, shared by every device — see below |
 
-`scripts/smoke-app-routes.sh` replays the app's connect sequence (a fresh single-use ticket per call,
+`scripts/smoke-app-routes.sh` replays the app's connect sequence (a bearer per call,
 like the client) and asserts every shape plus persistence across calls.
 
 ## Reactions — `GET/PUT /v1/reactions` (shipped in 0.3.8)
@@ -236,7 +201,7 @@ then `rename`) and capped at 5 000 entries, oldest evicted: a badge on a message
 a year is not worth an unbounded file. A file that cannot be parsed is reported once and treated as
 empty rather than refusing every later write.
 
-Every change is broadcast on `/v1/ws` as the engine's own event envelope, which is what both apps
+Every change is also published on the bot's event stream (`GET /v1/bots/{bot}/events`), which is what both apps
 already decode:
 
 ```json
@@ -248,69 +213,10 @@ An unpaired app has no host, so it keeps writing its own `@AppStorage` document
 (`mac.messageReactions.v1` / `mobile.messageReactions.v1`) — the behaviour it had before — and hands
 those entries to the host once, the first time it opens that conversation paired.
 
-## Editing and deleting a message — `POST /v1/messages/delete` (shipped in 0.8.8)
-
-The engine has no message-level edit or delete, and both apps paint the same rows
-(`SELECT … FROM messages WHERE session_id=? AND (active=1 OR compacted=1)`). So the host owns the two
-verbs. Both are **soft retires**: the transcript stops painting the row on every device, and the
-bytes stay in the file.
-
-```text
-POST /v1/messages/delete    (bearer)
-  {"bot":"cody","session":"20261123_101500_ab12cd","message_ids":[41,42]}
-  -> 200 {"bot":"cody","session":"…","retired":2,"display_count":104}
-
-POST /v1/messages/truncate  (bearer)
-  {"bot":"cody","session":"20261123_101500_ab12cd","from_message_id":41}
-  -> 200 {"bot":"cody","session":"…","retired":6,"display_count":99}
-
-  409 {"error":"turn_running",       "detail": "That conversation is still answering (working) — …"}
-  503 {"error":"engine_unavailable", "detail": "The engine did not answer, so this host cannot …"}
-  502 {"error":"engine_refused",     "detail": "The engine would not close that conversation …"}
-  404 {"error":"no_such_message",    "detail": "No message with that id is in that conversation."}
-  422 {"detail": …}                                   bad bot / session / body / ids
-```
-
-`truncate` is what "edit and resend" is built on: it retires the message the owner wants to rewrite
-*and everything painted after it*, so the re-asked turn has one ask and one answer. `delete` retires
-exactly the ids named. Every refusal says **"Nothing was changed"** in words, because the apps show
-the sentence verbatim.
-
-**The three steps, in this order.**
-
-1. **Ask the engine whether a turn is running.** `session.active_list` is the engine's own live
-   registry — the only place that knows, because a live session keeps its own in-memory copy of the
-   history. A row whose `session_key` is this conversation and whose `status` is not `idle`
-   (`working`, `waiting`, `starting`) is answered **409**. The same row names the **runtime** id, and
-   that is what `session.close` takes: the stored id and the runtime id look alike and are not
-   interchangeable.
-2. **Close it**, so the engine drops its copy before a single row moves. The app then re-resumes,
-   which rebuilds the transcript from the database — that is what makes both devices converge.
-3. **Retire the rows in one transaction**: `UPDATE messages SET active = 0, compacted = 0`. Not a new
-   convention — it is exactly what the engine's own rewind and undo write, and the database's
-   `messages_display_visibility_update` trigger keeps `display_order` coherent while it happens.
-   There is no `DELETE` from `messages` anywhere in the route: a mis-tap costs a repaint, not a
-   conversation.
-
-`display_count` is `COUNT(*)` over the conversation's display set after the retire, which is the same
-number a resume reports as `history.total`.
-
-**Which rows.** The retire is scoped to the conversation's own session and its compression chain
-(`sessions.parent_session_id`, each hop ended `compression`) — never a `/branch` copy, which is a
-different conversation. `truncate` compares `COALESCE(display_order, id)`, the expression the
-transcript orders by, so "and everything after it" means what the reader sees. Nothing takes a path:
-`message_ids` is a bounded list of positive integers, `from_message_id` is one, and the only string is
-the bot's name, which is a key.
-
-**In the apps.** The message menu gains **Edit and resend** (the owner's own messages, any turn) and
-**Delete** (any message), both behind one confirmation that states the true count — computed from the
-transcript and drawn as "…and the 12 messages after it will be retired…". Both verbs are withheld
-while a turn is answering, and a message still streaming has no menu at all.
-
 ## Self-update — `GET/POST /v1/update` (shipped in 0.4.0)
 
 One press updates the host service, and a host that will not start puts itself back. Nothing else
-is touched: the engine, the installer and every other file are off limits — this replaces
+is touched: the installer and every other file are off limits — this replaces
 `/opt/dune/bin/duned` and writes one record in the state directory.
 
 ```text
@@ -387,19 +293,6 @@ and the restore — against a release server on this machine: `scripts/smoke-sel
 Settings ▸ About's host line all come from `GET /v1/update`, and none of them applies anything
 without a press.
 
-## Pitfall that cost the first real device: frames must be NDJSON
-
-The iOS/macOS client decodes WebSocket frames with `NDJSONBuffer`, which **only yields a frame when it
-sees `0x0A`**. The engine does *not* newline-terminate its frames (measured by raw bytes), so a relay
-that forwards them verbatim leaves the app buffering forever: no `gateway.ready`, no
-`client.capabilities`, and the handshake timer closes the socket at ~20 s in a retry loop — the app
-shows **"connecting" forever** while both server logs look healthy (`ws accepted`, `messages=0`).
-The relay now terminates every engine→client text frame with `\n`.
-
-Diagnosis path that found it: engine log `messages=0` + our frame log showing `gateway.ready`
-forwarded → suspicion of framing → read `JSONRPC.swift::NDJSONBuffer` → confirm by printing the last
-bytes of the first frame (`ends_with_newline: False`).
-
 ## Attachments (built)
 
 | Method | Path | Auth | Notes |
@@ -473,7 +366,7 @@ values all come through. A literal `|` inside a cell becomes `/`, because a pipe
 
 | bound | value |
 |---|---|
-| body / per attachment | 8 MiB (`attachments::MAX_ATTACHMENT_BYTES`, the relay's own ceiling) |
+| body / per attachment | 8 MiB (`attachments::MAX_ATTACHMENT_BYTES`) |
 | per document, text | 24 000 characters |
 | per message, all attachments | 48 000 characters |
 | PDF pages | 50 |
@@ -503,49 +396,44 @@ A `.docx` that is really a PDF is refused with both facts in the message. A zip 
 by name — they are formats this host does not read, and pretending otherwise would hand a bot a
 filename where the owner expected a summary.
 
-## The send path: `file.attach`, sniffed (shipped in 0.4.1)
+## The send path: attachment bytes, sniffed
 
-The apps did not change how they send a file: a picked document still travels the relay's
-`file.attach` with `data:application/octet-stream;base64,` and the same **8 MiB** ceiling as before.
-What is new is that the host reads the bytes of the three types the pickers offer *before* the frame
-is forwarded, so a mislabelled file never reaches the engine:
+A picked document travels `POST /v1/bots/{bot}/message` as `attachments: [{name, data_url}]` with
+`data:application/octet-stream;base64,` and the same **8 MiB** ceiling. The host reads the bytes of
+the three types the pickers offer before it parses anything, so a mislabelled file is refused by name:
 
 ```text
-file.attach {name: "budget.xlsx", data_url: "data:application/octet-stream;base64,…"}
-  -> forwarded unchanged                          the bytes really are an .xlsx
-  -> -32602 {"message":"budget.xlsx is named as an Excel workbook (.xlsx) but its contents are a PDF"}
+POST /v1/bots/{bot}/message {"text": "what does Q4 say?", "attachments": [{…}]}
+  -> 200                                          the bytes really are an .xlsx
+  -> 422 {"detail":"budget.xlsx is named as an Excel workbook (.xlsx) but its contents are a PDF"}
 ```
 
-- **Only the sniff echoes its reason.** Every other refusal keeps the bridge's fixed
-  `-32602 invalid attachment`: the Python checks never said why, and the app already handles that
-  shape. The sniff is new, and `invalid attachment` would tell the person who just picked a file
+- **Only the sniff echoes its reason.** Every other refusal keeps the route's fixed
+  `422 invalid attachment`, which the app already handles. The sniff is new, and `invalid attachment` would tell the person who just picked a file
   nothing — so that one message is carried to the app verbatim (it is written for a human, and it
   names the file).
-- **`image.attach_bytes` is untouched** — no sniff, the same decoder, byte-identical behaviour — and
-  any extension outside `pdf`/`docx`/`xlsx` travels exactly as it always has (the Python bridge had
-  no allow-list and this does not invent one for the rest).
+- **Images are untouched** — no sniff, the same decoder, byte-identical behaviour — and any extension
+  outside `pdf`/`docx`/`xlsx` travels exactly as it always has (no allow-list is invented for the
+  rest). The apps' own pickers upload through `POST /v1/bots/{bot}/attachments`, which lands the same
+  bytes as a `@file:`/`@image:` reference.
 - The check runs again wherever those bytes are read (`POST /v1/office/extract`, a message's
   `attachments`, the prompt below), so a file swapped on disk after the send is not read either: its
   block says `[not read: the file could not be parsed as a document]` rather than vanishing.
 
-## The prompt: `prompt.submit` carries the document's text
+## The prompt: the turn carries the document's text
 
-The app puts the `file.attach` receipt's `@file:` reference into the prompt it submits, and the
-engine can only stub a binary as *"binary file, not inlined as text"*. So the relay appends the
-labelled blocks to the `text` it forwards — this is how an attached document reaches the bot:
+The app puts the attachment's `@file:` reference into the prompt it submits, and the host appends
+the labelled blocks to the turn's `text` — this is how an attached document reaches the bot:
 
 ```text
-prompt.submit {text: "@file:/…/profiles/cody/attachments/budget.xlsx\n\nwhat does Q4 say?"}
-  -> {text: "@file:/…/budget.xlsx\n\nwhat does Q4 say?\n\n--- attachment: budget.xlsx (sheet: Q4, 812 rows, 6 columns) ---\nRegion | Units\n…"}
+POST /v1/bots/cody/message {text: "@file:…/attachments/budget.xlsx\n\nwhat does Q4 say?"}
+  -> the turn's text: "@file:…/budget.xlsx\n\nwhat does Q4 say?\n\n--- attachment: budget.xlsx (sheet: Q4, 812 rows, 6 columns) ---\nRegion | Units\n…"
 ```
 
-- `prompt.submit`, `prompt.background` and `session.steer` are looked at; nothing else carries a
-  turn's text.
-- Only **absolute** references that resolve **inside the service's own `engine_home`** are read. A
-  prompt may name any path it likes; the host turns a claim into bytes only inside its own profiles,
-  so a reference pointing at `/etc/…` travels untouched for the engine to refuse as it always did.
+- Only **absolute** references that resolve **inside the service's own data home** are read. A
+  prompt may name any path it likes; the host turns a claim into bytes only inside its own profiles.
 - The `@file:` line itself is **never rewritten**: the stored row's reference is how the app fetches
-  the bytes back on another device (and the engine still resolves it, to its usual stub).
+  the bytes back on another device.
 - Bounds are the message ones — **4 documents, 24 000 characters each, 48 000 in total** — and a
   prompt that already carries a block for that file grows no second copy (a resent prompt is
   forwarded byte-for-byte).
@@ -560,7 +448,7 @@ serves the three document types beside the pictures:
 | extension | looked up in | content type |
 |---|---|---|
 | png/jpg/jpeg/heic/heif/gif/webp/tiff/bmp | `profiles/<p>/images/`, then `images/` — **unchanged** | the image type, unchanged |
-| pdf/docx/xlsx | `profiles/<p>/attachments/`, then `attachments/` (where `file.attach` stages them) | the document's own type |
+| pdf/docx/xlsx | `profiles/<p>/attachments/`, then `attachments/` (where an upload stages them) | the document's own type |
 | anything else | — | `400 {"detail":"not an image attachment"}` — unchanged |
 
 Same device bearer (`require_device`), same 8 MiB ceiling, same one-component name, same symlink
@@ -570,7 +458,7 @@ file staged moments ago is fetchable the moment the transcript quotes its name.
 ## Documents on the bot-to-bot message, `POST /v1/bots/{profile}/message`
 
 The message route takes an optional `attachments` array, and the host extracts each one before the
-message reaches the engine, so the receiving bot sees the **text**, not a path it may not be able to
+turn carries the text, so the receiving bot sees the **text**, not a path it may not be able to
 open:
 
 ```json
@@ -586,17 +474,16 @@ POST /v1/bots/ops/message                                    (loopback only, no 
                    {"name":"terms.pdf","kind":"pdf","chars":9214,"truncated":true}]}
 ```
 
-A bot that runs on this host's harness is delivered by the **turn machinery**, not the engine: the
+A bot is delivered by the **turn machinery**: the
 message becomes a real turn in that bot's own conversation (`conversations`, not the legacy
 `bot_sessions` pointer), and the transcript stores it as a structured `bot-message` row — `in` on the
 receiver, `out` on the sender with the answer — so both chats draw the other bot's face and
 `Message from <Name>` over the bare words. The agent still reads the labelled sentence above. A
-harness bot with no conversation yet gets its first one minted; the `409` remains for an engine bot
-whose pointer was never written.
+harness bot with no conversation yet gets its first one minted.
 
 - one of `data_base64` / `data_url` per attachment, never both; `data_url` must declare a type this
   host reads (or `application/octet-stream`). No other keys: `{"name", "data_base64"}` is the shape,
-  and `path` is refused exactly as the relay refuses it;
+  and `path` is refused;
 - at most **4** attachments per message, **8 MiB** each, at most **48 000** characters of extracted
   text in total. Past that, the surplus attachment arrives as a block that says
   `[not included: this message already carries 48000 characters of attachments]`;
@@ -616,7 +503,7 @@ This is the contract an app implements; the routes themselves already existed.
 1. **The bot writes the file into its own workspace**:
 
    ```
-   <engine home>/profiles/<profile>/workspace/<any sub path>
+   <data home>/profiles/<profile>/workspace/<any sub path>
    ```
 
    That is the bot's working directory, and it is what `GET /v1/workspace/{profile}` lists as
@@ -669,43 +556,13 @@ installed with the other bundled skills on upgrade.
 
 Cross-build note: the Mac already had `cargo` via Homebrew (1.100.0); a cold build took 37s there.
 
-## Rooms (built)
-
-The engine hosts rooms (`groups.*` owns the log and routes to members); duned is the translator,
-which is all the retired bridge ever was here. A small server-side JSON-RPC client (`engine_client.rs`) dials
-the engine per call — low-frequency, idempotent, and no cached socket that a restart invalidates.
-
-| Route | Engine call |
-|---|---|
-| `GET /v1/rooms` | `groups.list {limit:50}` + `groups.log` per room for who spoke last |
-| `POST /v1/rooms` | `groups.create {room_id, name, members[{member_id,profile,handle}]}` |
-| `GET /v1/rooms/{id}/log` | `groups.log {room_id, limit:200, since_seq?}` |
-| `POST /v1/rooms/{id}/send` | `groups.send {room_id, event_id, payload{thread_id,text}}` |
-| `POST /v1/rooms/{id}/rename` | `groups.rename {room_id, name, event_id}` |
-| `POST /v1/rooms/{id}/disband` | `groups.disband` |
-
-Proven live: create → list → send → log returned the owner's line **and a bot's reply**:
-
-```
-CREATE -> 200 room_id: morning-sync-tar2rtkk
-SEND   -> 200
-LOG    -> 200 events: 2
-   message.user   | None    | 'Team, say hi in one short line.'
-   message.member | default | "Morning! 👋 Hi from @default — @scratch, you're up…"
-```
-
-Two engine requirements that are easy to miss: every member needs **`member_id`** (the engine answers
-`5111 member 0 is missing fields: member_id` otherwise), and the log must be **flattened** to
-`{seq, kind, actor{…}, text}` with `turn.*`/`room.*` bookkeeping rows dropped.
-
 ## Skills, MCP and Library — where each actually comes from
 
-Correction worth recording: only **Library** is REST. Skills and MCP are WebSocket JSON-RPC and need
-no route in duned at all — the relay already carries them to the engine.
+All three are host routes now; nothing is carried to another process.
 
 | Page | Transport | Call |
 |---|---|---|
-| Skills / MCP | **WS JSON-RPC** | `profiles.describe {name}` → `skills[]`, `mcp_servers[]`; `skills.manage {action:"list", profile\|session_id}` → host index; `profiles.configure` to toggle |
+| Skills / MCP | **HTTP** | `GET /v1/bots/{bot}/skills` (the host index), `GET/PUT/DELETE /v1/bots/{bot}/mcp-servers` |
 | Library | **REST** | `GET /v1/workspace/{profile}` (+ `/file?source=&path=`) |
 
 What actually populates them (measured, after being wrong about it once):
@@ -717,12 +574,12 @@ What actually populates them (measured, after being wrong about it once):
   it costs 11 MB of source and leaves the Skills page permanently empty.
 
 Populated on the dev host: 5 skills installed into `profiles/scratch/skills/`, and the reddit MCP
-server (`http://127.0.0.1:8765/mcp`) added to that profile's config. Verified through the tailnet
-relay exactly as the app sees it::
+server (`http://127.0.0.1:8765/mcp`) added to that profile's config. Verified through `tailscale serve`
+exactly as the app sees it::
 
 ```
-SKILLS (via relay) -> categories: 1 | names: ['canvas','decision-questionnaire','gif-search','polymarket','songsee']
-MCP    (via relay) -> servers: [{'name': 'reddit', 'enabled': True, 'transport': 'http'}]
+SKILLS (via HTTP) -> categories: 1 | names: ['canvas','decision-questionnaire','gif-search','polymarket','songsee']
+MCP    (via HTTP) -> servers: [{'name': 'reddit', 'enabled': True, 'transport': 'http'}]
 ```
 
 Library is implemented (listing + bytes, traversal and symlink refusal):
@@ -735,28 +592,31 @@ TRAVERSAL -> 422 invalid path
 
 ## Bot computer (display)
 
-`GET/POST /v1/display/{status,thumbnail,start,stop,lease,observe}` translate to the engine's `display.*`
-RPC; `GET /v1/display/ws?display_ticket=…` splices the app's viewer to the engine's `/api/display/ws`
-(RFB inside the WebSocket).
+`GET/POST /v1/display/{status,thumbnail,start,stop,lease,observe}` and `GET /v1/display/ws?display_ticket=…`
+are the host's own desktop backend: a container (`duned-display`) where one is available, else the
+host's X session. RFB runs inside the WebSocket.
 
-Three things that are traps, each measured:
+Two rules that are load-bearing:
 
-1. **`viewer_id` is minted per engine connection.** `display.lease.acquire` refuses an id another
-   connection minted, and the app's flow is observe → lease with the id observe returned. Display calls
-   therefore ride ONE long-lived socket (`DisplayHub`); per-call connections mint on socket A and get
-   refused on socket B, so takeover could never work.
-2. **The viewer socket takes the ticket as its only credential.** Appending `?token=` made the engine
-   refuse the upgrade. And `engine_ws` already ends in `/api/ws`, so the display URL must be built from
-   the origin — appending produced `…/api/ws/api/display/ws` and an instant close.
-3. **The hub must retry once on a fresh socket.** After an engine restart the first display call lands
-   on a dead connection; without the retry the user's first action fails while the next one works.
+1. **`viewer_id` is minted per host connection**, and the app's flow is observe → lease with the id
+   observe returned, so the display calls ride one long-lived connection per viewer.
+2. **The viewer socket takes the ticket as its only credential.** A `?token=` query is refused.
 
-Engine dependencies the display page needs: `pillow` (thumbnails fail with `No module named 'PIL'`)
-and, on Python 3.14, `truststore`, `watchfiles`, `tenacity`, `tomli-w`, `pyjwt`, `cryptography`,
-`httptools<0.9`, `Markdown==3.11.2`, `pathspec`, `ruamel.yaml.clib`.
+## Providers
 
-Verified end to end on 2026-11-20 (15/15): previews, routines, model-settings, library, memory, notes,
-display status/thumbnail/observe/lease/stop-guard/RFB, rooms, skills, mcp.
+The harness panel, and the only provider surface:
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/v1/providers` | one row per driver this host can run: `{id, label, installed, logged_in, providers[], models[]}` |
+| POST | `/v1/providers/{id}/login` · `GET …/{login_id}` · `POST …/cancel` | a driver's own sign-in flow, polled to completion |
+| PUT/DELETE | `/v1/providers/{id}/providers/{provider}` | write or clear one provider key for a driver |
+| GET | `/v1/providers/{id}/models` | that driver's own model catalogue |
+| GET | `/v1/models` | the host's combined catalogue for pickers |
+
+A bot's pin is a field of its binding: `PATCH /v1/bots/{bot}` with `model`/`effort`, and
+`GET/PUT /v1/bots/{bot}/model-settings` for the effort + vision pair. The write is read back from the
+binding; there is no second store.
 
 ## Search, backup, credential cards, transfers
 
@@ -785,8 +645,8 @@ POST /v1/client-logs                                             (bearer)
 ```
 
 Settings → View log's **Send log to host** is the only caller. It is a plain bearer POST — not the
-WS relay — so a conversation streaming a large transcript cannot stand in front of it, and the
-upload cannot hold a relay slot while a chat is open. `text` is byte-for-byte what the sheet's Copy
+conversation's SSE stream — so a conversation streaming a large transcript cannot stand in front of
+it, and the upload cannot hold a stream slot while a chat is open. `text` is byte-for-byte what the sheet's Copy
 action writes (`ClientLog.text(of:header:)`); the envelope adds only the device name, app version and
 build, OS, the capture time, and which filters were on, and the host writes those as a `#` block above
 the log so a file found in `/var/log/duned` explains itself.
@@ -804,38 +664,20 @@ Three properties worth keeping:
    or `vault`: the log has never carried a card or a secret, and this is not the way one gets in.
    `DUNED_LOG_DIR` moves the directory for a scratch host or a non-standard install.
 
-## Fast pet asks — `POST /v1/bots/{profile}/ask` (shipped in 0.5.0)
+## Pet asks — `POST /v1/bots/{profile}/ask`
 
-The desktop pet's balloon asks a bot a question and waits for the answer. Until 0.5.0 that question
-was delivered into **the bot's endless conversation** — the one `bot_sessions` points the apps at —
-so a one-word greeting paid for the whole transcript: measured at **12.55s / 15.51s / 15.16s**,
-always against session `20261103_160851_77da50` (tinker's endless conversation), and 147s the
-first time the model decided to go run a tool.
+The desktop pet's balloon asks a bot a question and waits for the answer. The question arrives with
+`from: "desktop-pet"` (a routing key, `duned/src/bot_message.rs`, `PET_SENDER`), is labelled like any
+other bot-to-bot message, and is answered by **the bot's own turn** — the same harness and the same
+conversation the app opens. There is no second session and no second model: the host's warm pool is
+what makes a repeat question fast.
 
-`from: "desktop-pet"` is now a routing key (`duned/src/bot_message.rs`, `PET_SENDER`) and
-nothing else. What each of the four asks became:
+Bounding the answer is the one thing the pet does differently: `PET_BREVITY` is appended to the
+question, which is how a one-line balloon stays one line.
 
-| Ask | Result |
-|---|---|
-| **Bounded per-bot session** | **Built.** A dedicated `pet_sessions` row per bot (its own table, never `bot_sessions`), minted on the first balloon with `session.create` and resumed on every ask after. Before each delivery the pet's transcript is counted in the bot's own `state.db`; at `PET_WINDOW` (60 rows) the pointer is dropped and a fresh session is minted. Rotation rather than compaction: the gateway's compaction threshold is *profile* config, and a config write would change the bot's normal conversation too. A deleted pet session (`session.resume` −32001) re-mints instead of failing every later question. |
-| **Fast model** | **Built.** `session.create` carries `model`/`provider` read out of that profile's own `config.yaml` by `pet_model` — `model.default` when it already names a fast model, else the first `fallback_providers` entry that does, else no pin at all. A name the config does not have is a provider 404 on the first turn, which is the failure the create-time model×provider gate refuses up front, so nothing is ever invented. |
-| **No tools** | **Not reachable on the wire.** `session.create` has no toolset parameter (`tui_gateway/contracts/sessions.py`, `SessionCreateParams`), `_make_agent` resolves toolsets from `the engine's own toolset variable` and profile config only (`tui_gateway/agent_factory.py`, `_load_enabled_toolsets`), and `tools.configure` writes the profile's `config.yaml` — which would change the bot's normal conversation too. The pet therefore runs with the profile's own toolset. |
-| **Short prompt** | **Not reachable on the wire.** The gateway builds the agent's system prompt from profile config and environment (`tui_gateway/agent_factory.py`, `_startup_system_prompt`); neither `session.create` nor `prompt.submit` carries a prompt parameter. Nothing is sent pretending otherwise. |
-
-**Where the answer lands now — the trade-off, resolved.** Before this change the pet's question
-and the bot's reply were rows in the conversation the app opens, and that is exactly why the pet
-reused it. They are now rows in the pet's own session instead: the balloon still shows the reply,
-but opening the bot in the app no longer shows the exchange. That is the chosen behaviour, and the
-alternative was rejected deliberately — keeping both would mean either a second model turn in the
-bot's conversation (the bot answering the same thing twice) or duned writing rows directly into a
-`state.db` the engine owns and has open. So the pet's session is titled **`Desktop Pet`** and left
-visible in the profile's session list — never hidden — so the exchange stays readable exactly
-where it happened. Rotating at the cap leaves the old one in the list too, for the same reason.
-
-Every other `from` keeps the old response shape, and so does `POST /v1/bots/{profile}/message`:
-`{profile, from, session_id, question, reply, answered}` (or `text` on the message route), with
-`session_id` naming the pet's own key when the question came from the balloon. A question to a bot
-that runs on this host's harness is answered by that bot's own turn, not by an engine submit.
+`POST /v1/bots/{profile}/message` keeps its response shape: `{profile, from, session_id, text,
+reply, delivered}`, and `ask` waits for the `assistant` row because a pet question is delivered as
+`user` and answered as `assistant`.
 
 ## Agent cards — `GET /v1/cards/{card_id}?session=&message=` (shipped in 0.1.621)
 
@@ -860,22 +702,20 @@ two).
 
 **genui** — `POST /session` trades one device ticket for a 120 s card session (a webview cannot mint a
 single-use ticket per subresource), `GET /host` + `/assets/*` serve the React shell **embedded in the
-binary**, `GET /blocks/{id}` and `/blocks/{id}/state` read the plugin's boards, `GET /plugin.js` stays
-live from the engine home so a plugin update reaches the apps without a rebuild. The plugin bundle is
-shipped in this repo (`setup/plugins/dune-genui/`) and installed into `<engine>/plugins/dune-genui`
-by `setup/install.sh` (and by the release's `dune-genui-plugin.tar.gz` asset) — without it every
-card answers 503.
+binary**, `GET /blocks/{id}` and `/blocks/{id}/state` read the plugin's boards. The plugin bundle is
+compiled into `duned` from `setup/plugins/dune-genui/`, and a newer bundle dropped at
+`<data home>/plugins/dune-genui/desktop/plugin.js` wins, so a plugin update reaches the apps without
+a rebuild.
 
 **integrations** — a Composio proxy (`/v1/integrations`, `/{slug}/connect|tools|alias|disconnect`,
 `/run`) with the project key in `$DUNED_HOME/.env` (`DUNE_COMPOSIO_API_KEY`). `connected` is derived
 from the account list, and every active account is returned — showing only the first hid a second Gmail
 and made Disconnect revoke whichever it found.
 
-**The key that works is not the one in `/etc/the engine/.env`.** Measured 2026-11-20:
+**The key that works is not necessarily the one a previous install left in its `.env`.** Measured 2026-11-20:
 
 | Source | Prefix | Result |
 |---|---|---|
-| `/etc/the engine/.env` `COMPOSIO_API_KEY` | `ck_` (23 ch) | `401` on v3.1 and v3, `410` on v2 |
 | `/etc/dune/composio.key` | `ak_` (23 ch) | **`200`** |
 
 A host with a stale consumer key in the environment looks broken even though a working project key is
@@ -921,7 +761,6 @@ Measured 2026-11-20 on the running service:
 ```
 127.0.0.1:8788/v1/browser/targets        -> 404
 127.0.0.1:8790/v1/browser/targets        -> 200 {"browsers":[]}
-https://the engine…:8445/v1/browser/targets  -> 404
 WS peer hello + POST act probe           -> 200 {"ok":true,…}
 ```
 
@@ -955,68 +794,6 @@ This route used to be a placeholder that answered **404** to GET. The Mac reads 
 host did not answer" and drew *Unavailable* beside an Install button whose writes were never
 reported, which is what the owner saw as "the Install button does nothing". A host that has not
 installed yet now answers 200 with `present:false`, and the row says *Not installed*.
-
-## Providers and a bot's provider+model
-
-Sign-in is **not** a client feature: the owner adds keys on the host with the engine's `auth add|refresh|status` command.
-The app reads what that produced and may pin a bot to one of those providers.
-
-| Method | Path | Auth | Notes |
-|---|---|---|---|
-| GET | `/v1/providers[?profile=bot]` | bearer | engine `model.options` (with `include_unconfigured`) → every known provider: `models[]`, `model_count`, `authenticated`, `usable`, `state`, `reason`, `priority`, `limit`, `usage`, `plan_usage`; top-level `default {provider, model}` |
-| GET | `/v1/bots/{profile}/model` | bearer | `profiles.describe` (the pin) + the catalogue for that profile: `provider`, `model`, `provider_known`, `authenticated`, `usable`, `state`, `models[]`, compact `providers[]` |
-| PUT/POST | `/v1/bots/{profile}/model` | bearer | `{provider?, model, confirm_expensive_model?, force?}` → engine `profiles.configure`, then read back with `profiles.describe`. A bare `{model}` keeps the current provider |
-
-`state` is one word a UI switches on: `ready`, `not_authenticated`, `no_models`, `rate_limited`,
-`model_limited`, `warning`. Refusals carry a stable `error` code **and** the bridge's `detail`:
-
-| Status | `error` | Meaning |
-|---|---|---|
-| 404 | `unknown_bot` | the engine has no such profile (`4064` from `profiles.describe`) |
-| 422 | `unknown_provider` | not in the engine's catalogue; `known_providers[]` accompanies it |
-| 409 | `provider_not_authenticated` | known, but no credential on the host; `hint` names the `auth add` command |
-| 409 | `provider_unavailable` | authenticated but the engine advertises no models |
-| 422 | `model_not_offered` | the provider's catalogue does not list that model; `suggestions[]`; `force: true` overrides |
-
-The write is only reported applied after the read-back agrees — `applied: true` never comes from the
-write's own 200. A guarded model answers `200 {applied: false, confirm_required: true}` with the
-engine's message, and the client resends with `confirm_expensive_model: true`.
-
-Measured on the dev host (2026-11-21): 51 catalogue rows, 9 with credentials (openrouter 63 models,
-opencode-zen 111, opencode-go 48, kimi-coding 10, openai-codex 6, minimax 5, minimax-oauth 3,
-deepseek 2, freellmapi 1); `cody` moved opencode-go/`deepseek-v4.1-flash` → deepseek/`deepseek-v4-pro`
-and back, read back through the engine both times, with all 17 owner bots unchanged.
-
-## Running against a stock engine install
-
-duned is supposed to work against the engine as shipped, not only our patched build. Three
-places assumed the patched one (each has tests that pin the behaviour):
-
-1. **`skills.manage` wire shape.** The Skills page sends `session_id` so the engine resolves the
-   *bot's* tree; that field exists only in `patches/0001-…`. A stock engine refuses it with
-   `4000 Extra inputs are not permitted`, and its `search` action raises `5024` because
-   `_skills_search` reads a non-existent `SkillMeta.describe()`. The relay now sends `session_id`
-   optimistically, and on that refusal re-sends the same request id **once** without it and
-   remembers `ProfileOnly` for the life of the process (`skills_dialect.rs`, wired in `relay.rs`).
-   A `5024` (or the `.describe()` message) on `search` becomes `{results: [], degraded: true}`
-   instead of an error card, and later searches are answered locally. Our patched engine still
-   receives `session_id` — a successful reply records `SessionScoped` and nothing changes.
-2. **`.env` location.** `host_env.rs` resolves `$DUNED_HOME/.env` (when set), then
-   `<engine_home>/.env`, then `<engine_home>/../.env`, picks the first that exists, and logs which
-   one at boot (`env: using … (found via DUNED_HOME)`). A missing file is "not configured", never
-   a failure. `integrations.rs` and `voice.rs` read through it; `transfers.rs` was checked and
-   never read a `.env`.
-3. **One cron ticker per engine home.** `gateway run --force` bypasses the full install's
-   host lock, so a host that also runs a full engine gateway for the same the engine home fires every
-   routine twice. `gateway_guard.rs` scans `/proc` for another `gateway run` (both spellings,
-   `…/bin/<engine>` and the engine's own Python entry point) whose engine home or working directory is this engine home, and
-   `duned --gateway-check` exits **75** with the pid, cmdline, home and remedy. Nothing is
-   killed; the check reports the pid, cmdline, home and remedy and exits, so the thing that
-   launches the engine can decide what to do with it.
-
-Vision settings read `auxiliary.vision.provider` / `.model` (the engine's own keys) and fall back
-to the flat `auxiliary.vision_provider` / `vision_model` for a config written before that fix;
-writes always land nested and preserve every sibling (`base_url`, `timeout`, `auxiliary.free_only`).
 
 ## Known limits
 

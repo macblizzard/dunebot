@@ -134,20 +134,11 @@ class NoScreenRouteNeedsAnEngine(unittest.TestCase):
         self.assertNotIn("sandbox::active()", self.code)
         self.assertIn("Backend::Host", self.code)
         self.assertIn("Backend::Container", self.code)
-        self.assertIn("Backend::Engine", self.code)
+        self.assertNotIn("Backend::Engine", self.code)
 
-    def test_only_the_engine_arm_maps_an_engine_failure(self) -> None:
-        # Every place the engine's failure becomes a 502 must be inside a handler that has already
-        # established `Backend::Engine`; on the host arm the same route answers from Xvfb.
-        offenders = [
-            name
-            for name in ("status", "thumbnail", "start", "stop", "observe", "lease", "input")
-            if "engine_err_blocking" in (body := block(self.code, f"pub async fn {name}("))
-            and "Backend::Engine" not in body
-            and "Backend::Host" not in body
-        ]
-        self.assertEqual(offenders, [], "a 502 about the engine outside the arm that dials it")
-        self.assertIn("engine_err_blocking", block(self.code, "pub async fn status("))
+    def test_no_route_maps_a_remote_screen_failure(self) -> None:
+        self.assertNotIn("engine_err_blocking", self.code)
+        self.assertNotIn("st.display.call(", self.code)
 
     def test_the_viewer_socket_splices_a_host_screen(self) -> None:
         body = block(self.code, "pub async fn display_ws(")

@@ -121,7 +121,7 @@ public enum VaultFailure {
         if error is BotAdminUnavailable {
             return "This host's bridge does not serve the vault yet. Update duned on the host."
         }
-        if let failure = error as? BridgeBotSessionPointer.Failure {
+        if let failure = error as? HostHTTPClient.Failure {
             switch failure {
             case .rejected(let status, let detail):
                 let why = detail.map { ": \($0)" } ?? "."
@@ -149,7 +149,7 @@ public enum VaultFailure {
             return "This host's bridge does not serve the vault yet, so nothing was changed. "
                 + "Update duned on the host."
         }
-        if let failure = error as? BridgeBotSessionPointer.Failure {
+        if let failure = error as? HostHTTPClient.Failure {
             switch failure {
             case .rejected(let status, let detail):
                 let why = detail.map { ": \($0)" } ?? "."

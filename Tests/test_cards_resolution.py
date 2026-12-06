@@ -37,16 +37,13 @@ class TheRouteResolvesWhereBotsWrite(unittest.TestCase):
         self.assertIn("fn read_first(bases: &[PathBuf], id: &str)", RUST)
 
     def test_the_workspace_and_the_bot_home_are_candidates(self) -> None:
-        bases = slice_between(RUST, "fn card_bases(", "fn profile_dirs(")
+        bases = slice_between(RUST, "fn card_bases(", "/// The session row:")
         self.assertIn("harness.join(\"workspace\")", bases)
         self.assertIn("bases.push(harness.clone())", bases)
-        # The path the older skill taught is last, not gone: cards already written there still draw.
-        self.assertIn('st.engine_home.join("profiles").join(bot)', bases)
-        self.assertLess(
-            bases.index("harness.join(\"workspace\")"),
-            bases.index('st.engine_home.join("profiles").join(bot)'),
-            "the workspace is looked in before the profile path an older skill taught",
-        )
+        # A profile directory from the engine era is not a candidate any more: every bot writes
+        # under its own harness home.
+        self.assertNotIn('st.data_home.join("profiles")', bases)
+        self.assertIn("harness.join(\"workspace\")", bases)
 
     def test_a_direct_hosts_session_id_names_its_bot(self) -> None:
         # `harness-<bot>` / `conversation-<token>` live in this service's store, so the engine-shaped

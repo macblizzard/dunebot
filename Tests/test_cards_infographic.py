@@ -38,7 +38,6 @@ IOS = (ROOT / "Apps/DuneMobile/Views/MobileTranscript.swift").read_text()
 SKILL = (DAEMON / "assets/agent-skills/agent-cards/SKILL.md").read_text()
 SPEC = (ROOT / "docs/agent-cards.md").read_text()
 LLMS = (ROOT / "llms.txt").read_text()
-ARCHITECTURE = (ROOT / "docs/ARCHITECTURE.md").read_text()
 
 KINDS_TESTS = (ROOT / "Tests/DuneCardsTests/CardKindsTests.swift").read_text()
 
@@ -335,9 +334,11 @@ class DocsTests(unittest.TestCase):
         # it rather than leaving a contradiction in the document.
         self.assertNotIn("no markdown injection, no remote images", SPEC)
 
-    def test_the_one_line_indexes_name_the_kind(self) -> None:
+    def test_the_one_line_index_names_the_kind(self) -> None:
+        # The flat index a reader (or a bot) is handed: `llms.txt` names the kind in its one line
+        # about agent cards. `docs/ARCHITECTURE.md` stopped enumerating card kinds when its module
+        # table was trimmed, and the prose spec (`docs/agent-cards.md`) is pinned above.
         self.assertIn("infographic", LLMS)
-        self.assertIn("infographic", ARCHITECTURE)
 
     def test_the_docs_do_not_invent_a_second_wire_format(self) -> None:
         # The skill is the bot-facing source; the spec describes the same document. Neither may

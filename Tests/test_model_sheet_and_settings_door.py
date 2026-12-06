@@ -107,15 +107,18 @@ class ThePhoneHasOneSettingsDoor(unittest.TestCase):
         self.assertIn("SoulEditorSheet(", DOOR)
         self.assertNotIn("SoulEditorSheet(", LIST)
 
-    def testTheClientForwardsThroughTheActorTheAppHolds(self) -> None:
-        # The route existed and the sheet called it, but `GatewayClientActor` — what AppModel actually
-        # holds — never forwarded, so the protocol's refusal was what the sheet got: "This host's bridge
-        # does not support managing bots. Update the bridge on the host." (reported 2026-11-17, 536).
-        actor = (ROOT / "Sources" / "DuneKit" / "GatewayClientActor.swift").read_text(encoding="utf-8")
-        self.assertIn("public func modelSettings(_ profile: String) async throws -> BotModelSettings", actor)
-        self.assertIn("return try await sessionPointer.modelSettings(profile)", actor)
-        self.assertIn("public func setModelSettings(_ profile: String, effort: String?,", actor)
-        self.assertIn("return try await sessionPointer.setModelSettings(profile, effort: effort,", actor)
+    def testTheClientForwardsThroughTheClientTheAppHolds(self) -> None:
+        # The route existed and the sheet called it, but the client AppModel holds never forwarded,
+        # so the protocol's refusal was what the sheet got (reported 2026-11-17, 536). The model
+        # forwards to `HostClientProtocol` and `HostHTTPClient` implements both calls on the route.
+        model = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
+        self.assertIn("public func modelSettings(for profile: String) async throws -> BotModelSettings", model)
+        self.assertIn("try await client.modelSettings(profile)", model)
+        self.assertIn("public func setModelSettings(for profile: String,", model)
+        self.assertIn("try await client.setModelSettings(profile, effort: effort,", model)
+        self.assertIn("public func modelSettings(_ profile: String) async throws -> BotModelSettings", CLIENT)
+        self.assertIn("public func setModelSettings(_ profile: String, effort: String?,", CLIENT)
+        self.assertIn('bridgePUT("v1/bots/\\(name)/model-settings", body: body)', CLIENT)
 
     def testAnUnreadConfigTicksNoLevel(self) -> None:
         # `settings == nil` used to satisfy `("" == "Provider default")`, so the column claimed a fact

@@ -1,4 +1,4 @@
-"""The bot-activity tracker: the app's one reducer from gateway events to a face.
+"""The bot-activity tracker: the app's one reducer from client events to a face.
 
 `BotActivityTracker` is Swift and needs a toolchain to run, so this file pins the three things a
 source review cannot keep straight on its own:
@@ -176,18 +176,18 @@ class OneTrackerOneAccessor(unittest.TestCase):
 
     def test_events_are_reduced_before_the_open_conversation_guards(self) -> None:
         # Every branch of `apply` returns early for a session that is not on screen. The tracker is
-        # fed first, so a turn on a bot you are not looking at still moves that bot's row.
-        # The signature gained its origin when the daemon's HTTP turn stream joined: one bot is
-        # served by one path, and `apply` is where a frame from the other path is dropped.
-        block = body("private func apply(_ event: ClientEvent, from source: BotTurnRoute) async", APP_MODEL)
+        # fed first, so a turn on a bot you are not looking at still moves that bot's row. The
+        # engine's origin argument died with the engine: one stream, one bot, one path.
+        block = body("private func apply(_ event: ClientEvent) async", APP_MODEL)
         self.assertLess(block.index("trackActivity(event)"), block.index("switch event"))
         self.assertIn("defer { syncActivityWithRunState() }", block)
 
     def test_a_session_is_mapped_back_to_its_bot(self) -> None:
         self.assertIn("private var sessionBots: [SessionID: BotID] = [:]", APP_MODEL)
         self.assertIn("private func noteSessionOwner(", APP_MODEL)
+        # Opening a conversation is what records the owner; the tracker reads the map.
         self.assertIn("noteSessionOwner(id)", APP_MODEL)
-        self.assertIn("noteSessionOwner(session)", APP_MODEL)
+        self.assertIn("sessionBots[session]", APP_MODEL)
 
     def test_the_model_s_resync_is_the_other_authority(self) -> None:
         block = body("private func syncActivityWithRunState()", APP_MODEL)

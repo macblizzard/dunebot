@@ -8,8 +8,8 @@ nowhere in Swift: a harness bot's reply and every approval it asked for were inv
 apps, which only spoke the relay socket.
 
 Swift does not build on this host, so these checks read the source — they fail if the client, the
-answer route, the withdrawal mapping, the stale-card handling or the relay's own symbols are
-removed or weakened. The framing is also exercised: `fixtures/bot-events.sse` is a stream written
+answer route, the withdrawal mapping or the stale-card handling are removed or weakened. The
+framing is also exercised: `fixtures/bot-events.sse` is a stream written
 from the contract in `docs/HARNESS.md` (a fixture, not a recording — there is no daemon on this
 host), and `parse_sse` below is a line-for-line mirror of `SSEFrameParser`, fed the same bytes one
 at a time so a chunk boundary can never be what makes a frame.
@@ -25,7 +25,6 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CLIENT = (ROOT / "Sources" / "DuneKit" / "BotEventsClient.swift").read_text(encoding="utf-8")
 MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
-RELAY = (ROOT / "Sources" / "DuneKit" / "GatewayClientActor.swift").read_text(encoding="utf-8")
 ROUTES = (ROOT / "duned" / "src" / "main.rs").read_text(encoding="utf-8")
 TURN = (ROOT / "duned" / "src" / "harness_turn.rs").read_text(encoding="utf-8")
 FIXTURE = (ROOT / "fixtures" / "bot-events.sse").read_bytes()
@@ -212,7 +211,7 @@ class AWithdrawalIsNotADeny(unittest.TestCase):
 
     def test_the_app_dismisses_on_that_event_without_answering(self):
         dismissal = block(MODEL, "case .requestCancelled(let id, _):",
-                          "case .sessionUpdated:")
+                          "case .sessionUpdated, .state:")
         self.assertIn("pendingRequests.removeAll { $0.id == id }", dismissal)
         # Nothing is answered and nothing is refused: a withdrawal is not a vote either way.
         self.assertNotIn("deliver(", dismissal)
@@ -243,66 +242,16 @@ class AStaleCardSaysSoInsteadOfFailing(unittest.TestCase):
                          "a stale card is a race between devices, not an error alert")
 
 
-class OneBotOnePath(unittest.TestCase):
-    def test_the_rule_is_written_down(self):
-        self.assertIn("One bot, one path", CLIENT)
-        self.assertIn("from the other path is dropped whole", MODEL)
-        self.assertIn("public enum BotTurnRoute", CLIENT)
-
-    def test_the_rule_is_enforced_before_anything_is_drawn(self):
-        apply = block(MODEL, "private func apply(_ event: ClientEvent, from source: BotTurnRoute) async {",
-                      "noteWireEvent(event)")
-        self.assertIn("guard admits(event, from: source) else { return }", apply)
-        admits = block(MODEL, "private func admits(_ event: ClientEvent, from source: BotTurnRoute) -> Bool {",
-                       "// MARK: Activity")
-        self.assertIn("return turnRoute(for: bot) == source", admits)
-        self.assertIn(".messageDelta, .messageComplete", admits, "the transcript cases are the ones that matter")
-
-    def test_the_route_is_the_hosts_answer_and_nothing_else(self):
-        self.assertIn('url(bot: bot, base: base, tail: ["turn"])', CLIENT)
-        route = block(CLIENT, "public func route(for bot: String) async throws -> BotTurnRoute {",
-                      "/// `GET /v1/bots/{bot}/turn`")
-        self.assertIn("case 200:\n            route = .harness", route)
-        self.assertIn("case 404:\n            route = .relay", route)
-        # A host that cannot answer caches nothing: the bot keeps the path it always had.
-        resolve = block(MODEL, "private func resolveTurnRoute(for bot: BotID) async {",
-                        "/// Point the event stream at the bot on screen")
-        self.assertIn("guard let route = try? await events.route(for: bot) else { return }", resolve)
-
-    def test_a_harness_bot_is_not_sent_to_over_the_relay(self):
-        submit = block(MODEL, "private func submitTurn(sid: SessionID, text: String) async throws -> TurnDelivery {",
-                       "/// Ask the host which path serves")
-        # `HostRoute.send` → `.host` is the daemon's own route; the guard names the table, so a
-        # capability cannot be rerouted here without the table saying so.
-        self.assertIn("guard let bot = selectedBotID, case .host = path(for: .send, bot: bot),", submit)
-        self.assertIn("return try await client.submit(session: sid, text: text)", submit)
-        self.assertIn("_ = try await events.send(bot: bot, text: text)", submit)
-        # And a harness bot's transcript is not reconciled through the engine.
-        self.assertIn("if let bot = selectedBotID, turnRoute(for: bot) == .harness { return }", MODEL)
-
-
-class TheRelayPathIsUntouched(unittest.TestCase):
-    def test_the_socket_and_its_symbols_are_still_there(self):
-        transport = (ROOT / "Sources" / "DuneKit" / "GatewayTransport.swift").read_text(encoding="utf-8")
-        self.assertIn("URLSessionWebSocketTask", transport)
-        self.assertIn("public actor GatewayTransport", transport)
-        self.assertIn("public static let answerableServerRequests: Set<String> = [", RELAY)
-        for method in ("approval", "clarify", "sudo", "secret", "vault.code", "terminal.read"):
-            self.assertIn(f'"{method}"', RELAY)
-        self.assertIn("private var openServerRequests: [ServerRequestID: ServerRequest] = [:]", RELAY)
-        self.assertIn("openServerRequests[request.id] = serverRequest", RELAY)
-        self.assertIn("case request(ServerRequest)", RELAY + (ROOT / "Sources" / "DuneKit" / "GatewayClient.swift").read_text(encoding="utf-8"))
-        self.assertIn("public func submit(session: SessionID, text: String) async throws -> TurnDelivery", RELAY)
-
+class ThePendingStoreIsTheOneTheCardsRead(unittest.TestCase):
     def test_the_pending_store_is_the_one_the_cards_read(self):
         self.assertIn("@Published public private(set) var pendingRequests: [ServerRequest] = []", MODEL)
         self.assertIn("case .request(let request):", MODEL)
         self.assertIn("pendingRequests.append(request)", MODEL)
 
     def test_the_event_enum_was_not_forked(self):
-        """One vocabulary for both paths: the SSE client yields `ClientEvent`, it does not invent one."""
+        """One vocabulary: the SSE client yields `ClientEvent`, it does not invent one."""
         enums = set(re.findall(r"^public enum (\w+)", CLIENT, re.MULTILINE))
-        self.assertEqual(enums, {"BotTurnRoute", "BotEventsError", "BotEventDecoder", "BotEventsBackoff"},
+        self.assertEqual(enums, {"BotEventsError", "BotEventDecoder", "BotEventsBackoff"},
                          "a second event enum would be a second set of switches for the same wire")
         self.assertIn("-> [ClientEvent]?", CLIENT)
         self.assertIn("public nonisolated var events: AsyncStream<ClientEvent> { hub.subscribe() }", CLIENT)

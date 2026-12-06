@@ -79,8 +79,9 @@ class PlaintextSockets(unittest.TestCase):
         self.assertNotIn('throw PairingError.unsupportedScheme("ws")', body)
 
     def test_every_socket_builder_goes_through_the_one_upgrade(self) -> None:
-        # webSocketURL, localComputerSocketURL and apiOrigin — the three that dial or mint.
-        self.assertEqual(self.pairing.count("URLComponents(string: securedBaseURL())"), 3)
+        # localComputerSocketURL and apiOrigin — the two that still dial or mint. The pair's own
+        # `/v1/ws` builder went with the gateway transport.
+        self.assertEqual(self.pairing.count("URLComponents(string: securedBaseURL())"), 2)
 
     def test_there_is_no_fallback_to_the_url_as_typed(self) -> None:
         # `?? text` was the silent downgrade: after an upgrade, `text` is still the plaintext URL.
@@ -93,11 +94,11 @@ class PlaintextSockets(unittest.TestCase):
         self.assertIn("LoopbackHost.isLoopback(host)", self.pairing)
 
     def test_the_apps_do_not_derive_a_plaintext_socket_for_a_remote_host(self) -> None:
-        bridge = read("Apps", "DuneMobile", "Networking", "BridgeService.swift")
+        # The phone's ticket-socket builder died with the gateway; the display socket is the one
+        # app-derived WebSocket left, and it is `wss` for anything but this machine.
         display = read("Sources", "DuneKit", "BotComputer.swift")
-        for source, name in ((bridge, "BridgeService"), (display, "BotComputer")):
-            self.assertIn("LoopbackHost.isLoopback(components.host)", source, name)
-            self.assertIn('plaintext ? "ws" : "wss"', source, name)
+        self.assertIn("LoopbackHost.isLoopback(components.host)", display)
+        self.assertIn('plaintext ? "ws" : "wss"', display)
 
 
 class InsecureTLS(unittest.TestCase):

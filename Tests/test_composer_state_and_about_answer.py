@@ -66,7 +66,7 @@ def between(text: str, start: str, end: str) -> str:
 PILL = read("Sources", "DuneUI", "ComposerModelPill.swift")
 ROW = read("Sources", "DuneUI", "ComposerSessionRow.swift")
 MODEL = read("Sources", "DuneAppKit", "AppModel.swift")
-CLIENT = read("Sources", "DuneKit", "GatewayClient.swift")
+CLIENT = read("Sources", "DuneKit", "ClientModels.swift")
 POINTER = read("Sources", "DuneKit", "EndlessSessionPointer.swift")
 KIT_UPDATE = read("Sources", "DuneKit", "HostUpdate.swift")
 ABOUT = read("Apps", "DuneMac", "Views", "AboutSettingsTab.swift")

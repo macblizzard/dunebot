@@ -6,10 +6,7 @@
 //! `0600` write, the case-insensitive duplicate check and the "a deleted group's bots fall back to
 //! Uncategorized" rule are all the host's, not a page's.
 //!
-//! **A host whose engine owns the groups says so in one sentence.** `categories::engine_owns` is the
-//! same test `GET /v1/categories` makes, and on a host with an engine every route here answers `501
-//! engine_only`; rendering that as one sentence (and no forms) is the honest page, where a stack of
-//! buttons would each answer a refusal.
+//! Every host serves its own grouping.
 
 use super::{gate, Gate, Section, Session, Web};
 use axum::extract::{Query, State};
@@ -52,7 +49,6 @@ pub(super) async fn page(
 /// The page, given what the host holds. Shared by the GET and by a POST that refused, so a sentence
 /// is drawn on the page the form was on rather than on a shell of its own.
 async fn render(web: &Web, session: &Session, query: CategoriesQuery) -> Response {
-    let engine_owns = crate::categories::engine_owns(&web.app.engine_home);
     let reading = crate::categories::read(&web.home);
     // One row per bot, already grouped by the roster's own reader: the counts under each heading are
     // the bots that would appear under it in the rail, not a number this page counted separately.
@@ -65,14 +61,13 @@ async fn render(web: &Web, session: &Session, query: CategoriesQuery) -> Respons
         "Categories",
         None,
         Section::Categories,
-        body(session, engine_owns, reading, &bots, &query),
+        body(session, reading, &bots, &query),
     ))
     .into_response()
 }
 
 fn body(
     session: &Session,
-    engine_owns: bool,
     reading: Result<crate::categories::Categories, String>,
     bots: &[super::BotRow],
     query: &CategoriesQuery,
@@ -101,17 +96,6 @@ fn body(
             @if let Some(error) = &query.error {
                 div class="notice bad" role="alert" { (error) }
             }
-            @if engine_owns {
-                // The host's own sentence, once. No form and no button: every write on this host
-                // would answer `501 engine_only`, and a control that can only be refused is a lie.
-                section class="card" {
-                    h2 { "The groups belong to this host's engine" }
-                    p { (crate::categories::ENGINE_ONLY_SENTENCE) }
-                    p class="meta" {
-                        "This page cannot create, rename or reorder groups on a host with an engine."
-                    }
-                }
-            } @else {
                 @match reading {
                     Err(error) => {
                         // A file that exists and does not parse is an error, not "no categories":
@@ -232,9 +216,7 @@ fn body(
                             }
                         }
                     }
-                }
-            }
-        }
+                }        }
     }
 }
 
@@ -255,15 +237,12 @@ fn done(web: &Web, session: &Session, event: &str, what: &str, sentence: &str) -
 
 /// The gate every POST shares: signed in, token valid, and a host that owns its groups.
 fn open_post(
-    web: &Web,
+    _web: &Web,
     session: &Session,
     form: &HashMap<String, String>,
 ) -> Option<Response> {
     if !super::csrf_ok(session, form) {
         return Some(super::csrf_failure());
-    }
-    if crate::categories::engine_owns(&web.app.engine_home) {
-        return Some(refused(web, session, "web.categories", crate::categories::ENGINE_ONLY_SENTENCE));
     }
     None
 }
@@ -451,7 +430,7 @@ mod tests {
     fn groups_are_rows_with_their_bots_and_their_controls() {
         let document = categories(&["work", "lab"]);
         let bots = rows(&[("aria", Some("work")), ("cody", None)]);
-        let markup = body(&session(), false, Ok(document), &bots, &CategoriesQuery { notice: None, error: None })
+        let markup = body(&session(), Ok(document), &bots, &CategoriesQuery { notice: None, error: None })
             .into_string();
         assert!(markup.contains("work") && markup.contains("lab"), "{markup}");
         assert!(markup.contains("aria"), "a group names its bots: {markup}");
@@ -465,29 +444,17 @@ mod tests {
 
     #[test]
     fn an_empty_host_says_so_and_still_offers_the_one_useful_form() {
-        let markup = body(&session(), false, Ok(categories(&[])), &[], &CategoriesQuery { notice: None, error: None })
+        let markup = body(&session(), Ok(categories(&[])), &[], &CategoriesQuery { notice: None, error: None })
             .into_string();
         assert!(markup.contains("No groups yet"), "{markup}");
         assert!(markup.contains("action=\"/app/categories\""), "{markup}");
         assert!(!markup.contains("action=\"/app/categories/delete\""), "no groups, no delete: {markup}");
     }
 
-    /// The engine sentence, once, and not one control under it.
-    #[test]
-    fn an_engine_owned_host_is_one_sentence_and_no_buttons() {
-        let markup = body(&session(), true, Ok(categories(&[])), &[], &CategoriesQuery { notice: None, error: None })
-            .into_string();
-        assert!(markup.contains("belong to this host's engine"), "{markup}");
-        assert!(markup.contains("bots.categories"), "the host's own sentence is used: {markup}");
-        assert!(!markup.contains("<form"), "an engine-owned host must draw no form: {markup}");
-        assert!(!markup.contains("/app/categories/delete"), "{markup}");
-    }
-
     #[test]
     fn a_corrupt_file_is_an_error_and_offers_no_write() {
         let markup = body(
             &session(),
-            false,
             Err(format!("{} is not a categories document", crate::categories::FILE)),
             &[],
             &CategoriesQuery { notice: None, error: None },

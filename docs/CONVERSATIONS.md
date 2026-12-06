@@ -2,19 +2,17 @@
 
 A Dunebot host runs **one endless conversation per bot**. That is the owner's stated preference — there
 is no session list in the UI and no "new chat" button — so a *session capability* on this host is the
-bot's conversation and nothing else. These routes are what the apps used to get from an engine
-(`session.title`, `session.archive`, `session.close`, `session.set_hidden`, `session.create`,
-`session.steer`, `session.compress`, `skills.manage`), implemented by the daemon and read from its own
-store.
+bot's conversation and nothing else. The daemon implements each capability over its own store, and
+the apps call these routes over HTTP.
 
 All of them sit on the same `/v1` surface as everything else: a device ticket (or the on-host local
 token) in the `Authorization` header, `{"detail": …}` (or `{"error", "detail"}`) for a refusal, and a
-harness-bound bot in the path. A bot without a binding runs on the engine, and its conversation is
-`session.*` over the socket — these routes answer `404` with a sentence saying so rather than pretending.
+harness-bound bot in the path. A bot with no `bots/{bot}/harness/binding.json` answers `404 no such
+bot`: there is no other runtime to hand its conversation to.
 
 ## The capabilities
 
-| Capability (engine name) | Route | What it does to **history** | What it does to **context** |
+| Capability | Route | What it does to **history** | What it does to **context** |
 | --- | --- | --- | --- |
 | `session.create` — start a fresh conversation | `POST /v1/bots/{bot}/conversation/reset` | Archives the current conversation: its rows stay in `harness_messages` under its own id, and the new conversation gets a new id. Nothing is deleted. | Empty. The next turn is a `session/new` with no summary, no injected rows and no ACP resume id — the id is forgotten, so nothing is carried over. |
 | `session.title` — rename a conversation | `PATCH /v1/bots/{bot}/conversation` with `{"title": "…"}` | Nothing. A rename is **not** a message; the transcript does not grow a row (tested). | Nothing. |
@@ -33,7 +31,7 @@ POST  /v1/bots/{bot}/conversation/reset
        conversation: {session_id, title, hidden, archived, created_at, updated_at, archived_at, compressed},
        archived: {session_id, title, hidden, messages, archived_at} | null,
        roster:   {…the GET /v1/bots row…}}
-  404  the bot runs on the engine · 409 turn_running · 401 no ticket
+  404  no such bot · 409 turn_running · 401 no ticket
 
 PATCH /v1/bots/{bot}/conversation      {"title": "…" | null, "hidden": true|false}
   200 {bot, conversation: {…}}

@@ -106,9 +106,9 @@ fn env_or_file(name: &str, env_file: &Path, file_text: &str) -> String {
 
 impl VoiceConfig {
     /// The env file is resolved by `host_env` — `DUNE_HOME/.env`, then the engine home's, then
-    /// its parent — not guessed as `engine_home.parent()`. Boot logs which one won.
-    fn load(engine_home: &Path) -> Self {
-        let env_file = crate::host_env::select_from_process(engine_home).path;
+    /// its parent — not guessed as `data_home.parent()`. Boot logs which one won.
+    fn load(data_home: &Path) -> Self {
+        let env_file = crate::host_env::select_from_process(data_home).path;
         let text = std::fs::read_to_string(&env_file).unwrap_or_default();
         let get = |name: &str, default: &str| {
             let v = env_or_file(name, &env_file, &text);
@@ -134,7 +134,7 @@ impl VoiceConfig {
 
 fn config(st: &AppState) -> &'static VoiceConfig {
     static CONFIG: OnceLock<VoiceConfig> = OnceLock::new();
-    CONFIG.get_or_init(|| VoiceConfig::load(&st.engine_home))
+    CONFIG.get_or_init(|| VoiceConfig::load(&st.data_home))
 }
 
 /// The app spends a fresh ticket on every voice request, so this is a one-shot credential — not the

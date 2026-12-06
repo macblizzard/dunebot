@@ -99,7 +99,7 @@ pub async fn upload(
     if !binding::has_binding_file(&st.home, &bot) {
         return Err(bad(
             StatusCode::NOT_FOUND,
-            "that bot runs on the engine; attach through the socket",
+            "no such bot",
         ));
     }
     if body.is_empty() {
@@ -140,7 +140,7 @@ pub async fn upload(
 
     let folder = if image { "images" } else { "attachments" };
     let stored = format!("upload_{}_{}", crate::auth::random_token(8), name);
-    let directory = st.engine_home.join("profiles").join(&bot).join(folder);
+    let directory = st.data_home.join("profiles").join(&bot).join(folder);
     std::fs::create_dir_all(&directory).map_err(|error| {
         bad(
             StatusCode::INTERNAL_SERVER_ERROR,

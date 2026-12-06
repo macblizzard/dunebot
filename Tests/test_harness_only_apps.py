@@ -1,4 +1,4 @@
-"""A harness bot is served with **no engine**: every surface the app used to gate on the relay.
+"""A harness bot is served by the host alone: every surface asks duned, never a relay socket.
 
 The owner's report: a containerised host with no agent engine (`relay: engine unreachable at
 ws://127.0.0.1:9121`), Dunebot 0.1.704 paired to it, and the app showed a placeholder bot name,
@@ -12,22 +12,19 @@ answers over HTTP:
 * the open was `session.resume`, the interrupt `session.interrupt`, the attach `session.attach`;
 * the header fell back to the host's name, because there was no bot to name.
 
-Swift does not build on this host, so these checks read the source. They fail if a surface goes
-back to the socket for a harness bot, if the merge stops merging, or if the header invents a name.
-The relay path itself is pinned just as hard: engine bots must still work exactly as before.
+The engine is gone now, and `duned` is the whole host. These checks read the source and fail if a
+surface goes back to a socket that no longer exists, if the roster stops driving the list, or if
+the header invents a name.
 """
 
 from __future__ import annotations
 
 import pathlib
-import re
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CLIENT = (ROOT / "Sources" / "DuneKit" / "BotEventsClient.swift").read_text(encoding="utf-8")
-GATEWAY = (ROOT / "Sources" / "DuneKit" / "GatewayClient.swift").read_text(encoding="utf-8")
-RELAY = (ROOT / "Sources" / "DuneKit" / "GatewayClientActor.swift").read_text(encoding="utf-8")
-TRANSPORT = (ROOT / "Sources" / "DuneKit" / "GatewayTransport.swift").read_text(encoding="utf-8")
+MODELS = (ROOT / "Sources" / "DuneKit" / "ClientModels.swift").read_text(encoding="utf-8")
 MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
 STORE = (ROOT / "Apps" / "DuneMac" / "Workspace" / "WorkspaceStore.swift").read_text(encoding="utf-8")
 HEADER = (ROOT / "Apps" / "DuneMac" / "Conversation" / "ConversationHeader.swift").read_text(encoding="utf-8")
@@ -56,8 +53,7 @@ class TheConnectionIsTheHostNotTheSocket(unittest.TestCase):
         health = block(CLIENT, "public func health() async throws -> Bool {", "public static func healthURL")
         self.assertIn("guard http.statusCode == 200 else {", health)
         self.assertIn('(object?["status"] as? String) == "ok"', health)
-        # The daemon's own route, unauthenticated, answers exactly that body. (`health` now takes
-        # the state to answer `ws` from the host, so the body is matched rather than the one line.)
+        # The daemon's own route, unauthenticated, answers exactly that body.
         self.assertIn('.route("/v1/health", get(routes::health))', ROUTES)
         health_body = block(
             (ROOT / "duned" / "src" / "routes.rs").read_text(encoding="utf-8"),
@@ -66,93 +62,61 @@ class TheConnectionIsTheHostNotTheSocket(unittest.TestCase):
         )
         self.assertIn('status: "ok"', health_body, "the health body no longer says ok")
 
-    def test_start_asks_the_host_before_it_waits_for_ready(self):
-        start = block(MODEL, "public func start() async {", "/// `GET /v1/health` through the HTTP client's own endpoint.")
+    def test_start_asks_the_host_before_it_reads_the_roster(self):
+        start = block(MODEL, "private func performStart() async {",
+                      "/// `GET /v1/health` through the HTTP client's own endpoint.")
         self.assertIn("hostReachable = await probeHost()", start)
-        self.assertIn("if hostReachable { connection = .connected }", start)
-        # The relay is dialled, but its failure is not the connection's when the host answered.
-        self.assertIn("try await client.connect()", start)
+        self.assertIn("if hostReachable {\n            connection = .connected", start)
+        self.assertLess(start.index("hostReachable = await probeHost()"),
+                        start.index("await loadHarnessRoster()"),
+                        "the host is asked what it is before any list is read")
+        # And a launch that reached nothing still fails, after the roster read, with the reason.
         self.assertIn("if !hostReachable {", start)
-        self.assertIn("relay channel unavailable", start)
-        # And the failure path returns: a model that cannot reach the host at all still fails.
-        failed = block(start, "} catch {", "await observeEvents()")
-        self.assertIn("return", failed)
+        self.assertNotIn("client.connect()", start, "there is no relay socket to dial any more")
 
-    def test_the_sockets_own_state_does_not_undo_the_hosts_answer(self):
-        """The reconnect ladder fires on a harness-only host; its lines are not the connection.
-
-        The rule is now the host's own answer and nothing else: every arm of `applyRelayState`
-        defers to `hostReachable`, with `.open` the one exception (an open wire is proof the process
-        is up). The old guard keyed off `servesOnlyHarness`, which is derived from routes resolved
-        *after* the socket starts talking — so it was false on launch and let the ladder win.
-        """
-        state = block(MODEL, "case .state(let state):", "case .interimMessage")
-        self.assertIn("applyRelayState(state)", state)
-        self.assertNotIn("connection = .", state, "a socket event may not write the connection here")
-        funnel = block(MODEL, "private func applyRelayState(_ state: TransportState) {",
-                       "/// Ask the one question that decides the connection")
-        for arm, guard in (("case .connecting:", "guard !hostReachable else { return }"),
-                           ("case .reconnecting(let attempt):", "guard !hostReachable else {"),
-                           ("case .failed(let why):", "guard !hostReachable else {")):
-            self.assertIn(guard, block(funnel, arm, "case ."), f"{arm} must defer to host health")
-        self.assertIn("case .open:\n            hostReachable = true\n            connection = .connected", funnel,
-                      "an open wire is proof the process is up, and the one arm that wins")
-        self.assertFalse("private var servesOnlyHarness" in MODEL,
-                         "the route-derived proxy is gone; health is the authority")
-
-    def test_a_relay_failure_no_longer_paints_a_dead_host(self):
-        start = block(MODEL, "public func start() async {", "/// `GET /v1/health` through the HTTP client's own endpoint.")
-        catch = block(start, "} catch {", "await observeEvents()")
-        self.assertIn("if !hostReachable {", catch,
-                      "the failure must be conditional on the host not answering /v1/health")
+    def test_only_a_missing_health_answer_paints_a_dead_host(self):
+        start = block(MODEL, "private func performStart() async {",
+                      "/// `GET /v1/health` through the HTTP client's own endpoint.")
+        failed = block(start, "if !hostReachable {", "scheduleLaunchRecovery()")
+        self.assertIn("connection = .failed(", failed,
+                      "the host not answering is the one failure the connection reports")
+        self.assertLess(start.index("connection = .connected"),
+                        start.index("connection = .failed("),
+                        "connected is written before the failure branch, never inside it")
 
 
-class TheBotListIsMergedNotReplaced(unittest.TestCase):
+class TheBotListIsTheRosters(unittest.TestCase):
     def test_the_route_and_its_client_method_exist(self):
         self.assertIn("public static func botsURL(base: URL) -> URL", CLIENT)
-        self.assertIn("public func listBots(since marks: [String: Double] = [:]) async throws -> [HarnessBot]", CLIENT)
+        self.assertIn("public func roster(since marks: [String: Double] = [:]) async throws -> HarnessRosterDocument", CLIENT)
         self.assertIn("public struct HarnessBot: Sendable, Equatable", CLIENT)
         for field in ("harness", "model", "persona", "bound", "live", "lastText", "unread"):
             self.assertIn(f"public let {field}", block(CLIENT, "public struct HarnessBot", "/// One row of `GET"),
                           f"{field} is part of the roster the app draws")
 
-    def test_both_lists_are_read_and_one_merge_function_combines_them(self):
+    def test_the_one_roster_is_read_and_published(self):
         load = block(MODEL, "public func loadBots() async {", "/// The host's own roster, and the route each of its bots uses.")
-        self.assertIn("engine = try await client.listBots()", load)
         self.assertIn("let roster = await readHarnessRoster()", load)
-        self.assertIn("let merged = Self.mergeBots(engine: engine, harness: roster)", load)
+        self.assertIn("let merged = Self.mergedBots(harness: roster)", load)
         self.assertIn("bots = merged", load)
-        # The engine's failure is kept for `botsError` but does not stop the merge.
-        self.assertIn("} else if let engineError {", load)
+        self.assertNotIn("client.listBots", load, "the engine's roster call is gone with the engine")
 
-    def test_the_merge_keeps_engine_order_and_appends_harness_only_bots(self):
-        merge = block(MODEL, "static func mergeBots(engine: [Bot], harness: [HarnessBot]) -> [Bot] {",
+    def test_the_roster_rows_become_the_bot_list(self):
+        merge = block(MODEL, "static func mergedBots(harness: [HarnessBot]) -> [Bot] {",
                       "/// Paint what the roster says")
-        self.assertIn("var merged = engine", merge)
-        self.assertIn("merged.append(row.bot)", merge)
-        self.assertIn("guard let index = merged.firstIndex(where: { $0.id == row.id })", merge)
-        # The binding is the authority for the fields a harness bot has no engine answer for.
-        self.assertIn("model: row.model ?? existing.model", merge)
-        self.assertIn("persona: row.persona ?? existing.persona", merge)
-        # The rule, mirrored: order kept, missing appended, binding wins on model/persona.
-        engine = [{"id": "aria", "model": None}, {"id": "cody", "model": "a"}]
-        harness = [{"id": "cody", "model": "b"}, {"id": "zeta", "model": "c"}]
-        merged = list(engine)
-        for row in harness:
-            index = next((i for i, bot in enumerate(merged) if bot["id"] == row["id"]), None)
-            if index is None:
-                merged.append(row)
-            else:
-                existing = merged[index]
-                merged[index] = dict(existing, model=row["model"] or existing["model"])
-        self.assertEqual([bot["id"] for bot in merged], ["aria", "cody", "zeta"])
-        self.assertEqual(merged[1]["model"], "b")
+        self.assertIn("harness.map { row in", merge)
+        self.assertIn("let bot = row.bot", merge)
+        # The binding is the authority for the fields the roster row knows better than the row it
+        # mirrors; the rest are the row's own values.
+        self.assertIn("model: row.model ?? bot.model", merge)
+        self.assertIn("persona: row.persona ?? bot.persona", merge)
 
-    def test_the_roster_decides_the_transport_for_its_bots(self):
+    def test_the_roster_is_the_hosts_own_answer(self):
         roster = block(MODEL, "private func readHarnessRoster() async -> [HarnessBot] {",
-                       "/// One list from two answers.")
-        self.assertIn("turnRoutes[row.id] = .harness", roster)
-        self.assertIn("await events.rememberRoute(.harness, for: row.id)", roster)
+                       "/// Read the roster and paint it, before the socket and before `loadBots`.")
+        self.assertIn("let document = try await events.roster(since: marks)", roster)
+        self.assertIn("hostServesHarness = document.harness", roster)
+        self.assertIn("return document.bots", roster)
         # A host older than the route is not an error the window shows.
         self.assertIn("catch BotEventsError.notHarnessBacked", roster)
         self.assertIn("return []", roster)
@@ -164,7 +128,7 @@ class TheBotListIsMergedNotReplaced(unittest.TestCase):
         self.assertIn("botPreviewTimes[row.id] = at", apply)
         self.assertIn("unreadCounts[row.id] = row.unread", apply)
         self.assertIn("harnessUnread = roster.reduce", apply)
-        # The engine's feed empties the map every sweep, so the roster's numbers go back on top.
+        # The bridge feed is one source; the roster's numbers go back on top of it.
         previews = block(MODEL, "private func readPreviews(force: Bool) async {", "// Write-through after the host answered")
         self.assertIn("unreadCounts[bot] = bot == visibleBotID ? 0 : count", previews)
 
@@ -191,19 +155,16 @@ class TheConversationIsTheStoredOne(unittest.TestCase):
         self.assertIn('try url(bot: bot, base: base, tail: ["messages"])', CLIENT)
         self.assertIn("public struct HarnessTranscript: Sendable, Equatable", CLIENT)
         self.assertIn("public struct HarnessTranscriptRow: Sendable, Equatable", CLIENT)
-        self.assertIn('get(harness_turn::get_messages)', ROUTES)
+        self.assertIn("get(harness_turn::get_messages)", ROUTES)
 
     def test_the_open_reads_it_instead_of_resuming(self):
         endless = block(MODEL, "public func endlessSession(for botID: String, select: Bool = true) async -> SessionID? {",
-                        "/// What an attempt to open a stored conversation came to.")
-        self.assertIn("if turnRoute(for: botID) == .harness {", endless)
-        self.assertIn("if turnRoutes[botID] == nil { await resolveTurnRoute(for: botID) }", endless,
-                      "an unresolved route is asked of the host before the engine is")
+                        "public func resetEndlessSession(for botID: String)")
+        self.assertTrue(endless)
+        self.assertIn("let restored = restoreConversation(for: botID)", endless)
         self.assertIn("return await openHarnessConversation(botID)", endless)
-        # The branch is before the engine's ladder, not after a failed resume.
-        self.assertLess(endless.index("openHarnessConversation(botID)"),
-                        endless.index("canonicalChatIdentity(for: botID)"),
-                        "a harness bot must not reach the engine's conversation resolver")
+        self.assertNotIn("resumeSession", endless, "there is no engine session to resume")
+        self.assertNotIn("canonicalChatIdentity", endless)
 
     def test_the_read_fills_the_pane_and_pages(self):
         open_fn = block(MODEL, "private func openHarnessConversation(_ botID: String) async -> SessionID? {",
@@ -228,11 +189,8 @@ class TheConversationIsTheStoredOne(unittest.TestCase):
 
 class TheInterruptIsAddressedToTheBot(unittest.TestCase):
     def test_the_stop_route_is_addressed_to_the_bot_not_a_turn(self):
-        # The new route: no `{turn_id}` in the path at all.
-        self.assertIn(
-            '.route(\n            "/v1/bots/{profile}/stop",',
-            ROUTES.replace("\r", ""),
-        )
+        # The route: no `{turn_id}` in the path at all.
+        self.assertIn('.route(\n            "/v1/bots/{profile}/stop",', ROUTES.replace("\r", ""))
         self.assertIn("post(harness_turn::stop_turn)", ROUTES)
         # And the old route is still served, through the same ladder, for a client that has an id.
         self.assertIn('"/v1/bots/{profile}/messages/{turn_id}/cancel"', ROUTES)
@@ -250,15 +208,10 @@ class TheInterruptIsAddressedToTheBot(unittest.TestCase):
                          "Stop must not refuse because no `message.start` was seen")
         self.assertIn("_ = try await events.stop(bot: bot)", interrupt)
         self.assertIn('announceNote("Stopping…")', interrupt)
-        # The harness branch is the capability's `host` path (`HostRoute.cancel`), not a second
-        # boolean: the table decides, and the engine branch below is the `.engine` one.
-        self.assertIn("if let bot = selectedBotID, case .host = path(for: .cancel, bot: bot),", interrupt)
         # The composer returns to idle even when the host had nothing to stop.
         self.assertIn("isStreaming = false", interrupt)
-        # And the engine path is still there, after the harness branch.
-        self.assertIn("try? await client.interrupt(session: sid)", interrupt)
-        self.assertLess(interrupt.index("events.stop(bot: bot)"),
-                        interrupt.index("client.interrupt(session: sid)"))
+        self.assertNotIn("client.interrupt", interrupt,
+                         "the engine's session.interrupt is gone with the engine")
 
 
 class AttachmentsAndPersonaComeFromTheHost(unittest.TestCase):
@@ -275,128 +228,65 @@ class AttachmentsAndPersonaComeFromTheHost(unittest.TestCase):
             self.assertIn(f'"{marker}"', CLIENT)
             self.assertIn(f'"{marker}"', (ROOT / "duned" / "src" / "harness" / "images.rs").read_text(encoding="utf-8"))
 
-    def test_send_uses_the_reference_for_a_harness_bot_and_the_socket_for_an_engine_one(self):
+    def test_send_uploads_the_reference_before_the_turn(self):
         send = block(MODEL, "var refs: [String] = []", "var outgoing = text.isEmpty")
-        self.assertIn("let harness = selectedBotID.map { !isEnginePath(.attach, bot: $0) } ?? false", send)
         self.assertIn("let uploaded = try await events.upload(bot: bot, name: attachment.name,", send)
         self.assertIn("refs.append(uploaded.reference)", send)
-        self.assertIn("let receipt = try await client.attach(session: sid, name: attachment.name,", send)
-        self.assertLess(send.index("events.upload(bot: bot"), send.index("client.attach(session: sid"),
-                        "the relay attach is the fallback, not the first door")
+        self.assertIn("AttachmentImageStore.save(attachment.data, as: location.cacheKey)", send)
+        self.assertNotIn("client.attach", send,
+                         "there is no engine attach to fall back to")
 
     def test_persona_and_model_are_the_bindings(self):
         for field in ("public let model: String?", "public let persona: String?"):
-            self.assertIn(field, block(GATEWAY, "public struct Bot: Identifiable", "/// First letter of the name"))
+            self.assertIn(field, block(MODELS, "public struct Bot: Identifiable", "/// First letter of the name"))
         describe = block(MODEL, "public func describeBot(_ profile: String) async throws -> ProfileDescription {",
-                         "/// Every skill this host offers this bot")
-        # The roster row is the description on the `.host` path; the engine's is `.engine`.
-        self.assertIn("switch path(for: .botEdit, bot: profile) {", describe)
+                         "/// A bot's soul")
+        # The roster row *is* the description: there is no engine profile to ask.
         self.assertIn("guard let row = harnessRoster.first(where: { $0.id == profile }) else {", describe)
         self.assertIn("soul: row.persona ?? \"\"", describe)
         self.assertIn("model: row.model", describe)
-        self.assertIn("return try await client.describeProfile(profile)", describe)
+        self.assertIn("throw BotEventsError.notHarnessBacked", describe)
         label = block(MODEL, "private func loadModelLabel() async {", "// MARK: Unread")
+        self.assertIn("let binding = try await client.botBinding(bot: botID)", label,
+                      "the binding is asked before any catalogue")
+        self.assertIn("answer = (boundModel, nil)", label)
         self.assertIn("answer = (selectedBot?.model, nil)", label)
-        self.assertIn("let current = try await client.modelCatalog(profile: botID).current", label)
 
 
 class NoSurfaceWaitsForTheEngine(unittest.TestCase):
-    def test_the_session_list_is_not_asked_for_a_harness_bot(self):
+    def test_the_session_list_is_the_one_conversation(self):
         sessions = block(MODEL, "public func loadSessions() async {", "/// Fill in the bot list's preview lines")
-        harness = block(sessions, "if let bot, case .host = path(for: .sessionsList, bot: bot) {", "do {")
-        self.assertIn("sessions = [SessionSummary(id: session,", harness)
-        self.assertIn("return", harness)
-        self.assertLess(sessions.index("path(for: .sessionsList, bot: bot)"),
-                        sessions.index("client.listSessions"),
-                        "the harness branch answers before the engine is asked")
+        self.assertIn("let session = BotEventsClient.transcriptSession(for: bot)", sessions)
+        self.assertIn("sessions = [SessionSummary(id: session,", sessions)
+        self.assertNotIn("client.listSessions", sessions, "there is no engine session list")
 
-    def test_the_session_list_asks_the_route_before_the_engine(self):
-        sessions = block(MODEL, "public func loadSessions() async {", "// A harness bot has no engine session list.")
-        self.assertIn("if let bot, botEvents != nil, turnRoutes[bot] == nil {", sessions)
-        self.assertIn("await resolveTurnRoute(for: bot)", sessions)
+    def test_previews_are_the_hosts_own_read(self):
+        previews = block(MODEL, "private func readPreviews(force: Bool) async {", "// Older than an answer this list already has")
+        self.assertIn("try await client.previews(since: marks)", previews,
+                      "the roster's previews come from the host's own route")
+        self.assertNotIn("transportIsUp", previews,
+                         "the HTTP read needs no socket to be up")
 
-    def test_the_engine_preview_feed_is_not_asked_over_a_dead_socket(self):
-        previews = block(MODEL, "private func readPreviews(force: Bool) async {", "// Now, which of the requests already open")
-        self.assertIn("guard await transportIsUp() else { return }", previews)
-
-    def test_an_edit_on_a_harness_bot_does_not_reach_the_engine_truncate(self):
-        send = block(MODEL, "if let edit = pendingEdit, edit.session == sid, harnessOwns(selectedBotID ?? \"\") {",
-                     "if let edit = pendingEdit, edit.session == sid {")
-        self.assertIn("pendingEdit = nil", send)
-        self.assertIn("announceNote(", send)
-        self.assertNotIn("truncateMessages", send)
-
-    def test_the_warm_sweep_needs_a_socket_not_just_a_pairing(self):
-        prefetch = block(MODEL, "public func prefetchConversations() async {", "// A sweep is a convenience")
-        self.assertIn("guard await transportIsUp(), bots.count > 1, !isPrefetching else { return }", prefetch)
-
-    def test_the_sweep_reads_the_roster_when_the_relay_is_down(self):
-        sweep = block(MODEL, "public func startUnreadSweep() {", "/// Whether the socket itself is up")
-        self.assertIn("if await self.transportIsUp() { await self.loadBotPreviews() }", sweep)
-        self.assertIn("else if self.hostReachable { await self.refreshHarnessRoster() }", sweep)
+    def test_the_warm_sweep_is_gone(self):
+        # One endless transcript per bot: there is no second read to warm.
+        prefetch = block(MODEL, "public func prefetchConversations() async {", "func captureConversation(for botID: String?)")
+        self.assertTrue(prefetch)
+        self.assertNotIn("client.", prefetch)
+        self.assertNotIn("events.", prefetch)
 
     def test_select_does_not_resume_a_harness_conversation(self):
         select = block(MODEL, "public func select(_ id: SessionID) async {", "let epoch = botEpoch")
-        self.assertIn("id == BotEventsClient.transcriptSession(for: bot)", select)
         self.assertIn("_ = await refreshHarnessTranscript(bot)", select)
 
 
-class TheRelayPathStillWorksForEngineBots(unittest.TestCase):
-    def test_the_socket_and_its_calls_are_untouched(self):
-        self.assertIn("public actor GatewayTransport", TRANSPORT)
-        self.assertIn("URLSessionWebSocketTask", TRANSPORT)
-        self.assertIn("public actor GatewayClient: GatewayClientProtocol", RELAY)
-        # The engine path is untouched, and its wire names now come from the routing table: the
-        # adapter sends `EngineRPC` tokens, and the table is what spells them.
-        for token in ("promptSubmit", "sessionResume", "imageAttachBytes", "fileAttach",
-                      "sessionInterrupt", "sessionHistory", "profilesList", "modelOptions"):
-            called = re.search(rf"perform(?:Read)?\(\.{token}\b", RELAY) or \
-                     re.search(rf"EngineRPC\.{token}\b", RELAY)
-            self.assertTrue(called, f"{token} is still the engine path")
-        table = (ROOT / "Sources" / "DuneKit" / "HostRoute.swift").read_text(encoding="utf-8")
-        for symbol in ("prompt.submit", "session.resume", "image.attach_bytes", "file.attach",
-                       "session.interrupt", "session.history", "profiles.list", "model.options"):
-            self.assertIn(f'EngineRPC("{symbol}")', table, f"{symbol} is still a wire name")
-        self.assertIn("public func submit(session: SessionID, text: String) async throws -> TurnDelivery", RELAY)
-        self.assertIn("public func listBots() async throws -> [Bot]", RELAY)
-        self.assertIn("public func listSessions(limit: Int, profile: String?, includeHidden: Bool) async throws -> [SessionSummary]", RELAY)
-
-    def test_the_call_sites_are_still_there(self):
-        self.assertIn("return try await client.submit(session: sid, text: text)", MODEL)
-        self.assertIn("let resumed = try await client.resumeSession(id, profile: selectedBotID)", MODEL)
-        self.assertIn("let receipt = try await client.attach(session: sid, name: attachment.name,", MODEL)
-        self.assertIn("let loaded = try await client.listSessions(limit: 50, profile: bot, includeHidden: true)", MODEL)
-        self.assertIn("try? await client.interrupt(session: sid)", MODEL)
-        self.assertIn("let current = try await client.modelCatalog(profile: botID).current", MODEL)
-
-    def test_one_route_switch_decides_and_the_default_is_the_old_path(self):
-        self.assertIn("public func turnRoute(for bot: BotID) -> BotTurnRoute { turnRoutes[bot] ?? .relay }", MODEL)
-        submit = block(MODEL, "private func submitTurn(sid: SessionID, text: String) async throws -> TurnDelivery {",
-                       "/// Ask the host which path serves")
-        self.assertIn("guard let bot = selectedBotID, case .host = path(for: .send, bot: bot),", submit)
-        self.assertIn("return try await client.submit(session: sid, text: text)", submit)
-        self.assertIn("_ = try await events.send(bot: bot, text: text)", submit)
-
-    def test_the_sse_contract_was_not_forked(self):
-        for symbol in ("public actor BotEventsClient", "public enum BotEventDecoder",
-                       "public struct SSEFrameParser", "public func answer(bot: String, request: ServerRequestID"):
-            self.assertIn(symbol, CLIENT)
-        self.assertIn("public nonisolated var events: AsyncStream<ClientEvent> { hub.subscribe() }", CLIENT)
-
-
-class TheDocsSayWhatNeedsNoEngine(unittest.TestCase):
-    def test_the_section_and_the_per_surface_table_are_there(self):
-        self.assertIn("### A harness bot needs no engine", DOCS)
-        for surface in ("Connection", "Bot list", "Open", "Send", "Interrupt", "Attachments",
-                        "Persona / model", "Unread + preview", "Paging"):
-            self.assertIn(f"| {surface} |", DOCS, f"{surface} is one of the surfaces the section maps")
-        self.assertIn("GET /v1/health", DOCS)
-        self.assertIn("GET /v1/bots", DOCS)
-        self.assertIn("POST /v1/bots/{bot}/stop", DOCS,
-                      "the bot-addressed Stop is the documented verb")
-        self.assertIn("messages/{turn_id}/cancel", DOCS,
-                      "the old route that clients still in the field call remains documented")
-        self.assertIn("`@image:` / `@file:`", DOCS)
+class TheDocsSayTheHostIsTheOnlyTransport(unittest.TestCase):
+    def test_the_doc_states_the_one_transport_there_is(self):
+        self.assertIn("# The harness gateway", DOCS)
+        self.assertIn("There is no second transport beside it.", DOCS)
+        self.assertIn("ACP v1", DOCS)
+        # The turn's two halves are the documented routes the client uses.
+        self.assertIn("GET /v1/bots/{bot}/events", DOCS)
+        self.assertIn("POST /v1/bots/{bot}/messages", DOCS)
 
 
 if __name__ == "__main__":

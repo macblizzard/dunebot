@@ -202,46 +202,25 @@ fn valid_session(session: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-/// Where a session's card files live: what the engine recorded, plus where this host's bots
-/// actually write. See [`Session::card_bases`] for the order and the reason for each entry.
+/// Where a session's card files live: the directories this host's bot actually writes.
 #[derive(Debug)]
 struct Session {
-    /// The engine profile that owns the row, when an engine `state.db` has one.
-    profile: Option<String>,
-    cwd: Option<PathBuf>,
-    /// The harness bot whose conversation this id names, when *this* host minted the id.
-    bot: Option<String>,
+    /// The harness bot whose conversation this id names.
+    bot: String,
 }
 
 impl Session {
     /// Every directory whose `cards/` may hold this session's card, nearest first.
     ///
-    /// The engine's recorded `cwd` comes first because that is where the turn that wrote the marker
-    /// ran, and it is the only answer when a session has no bot behind it. Next come the two places
-    /// a harness bot's instructions point it at: its home (`bots/<bot>/harness`, which is its
+    /// A bot's instructions point it at two places: its home (`bots/<bot>/harness`, which is its
     /// `HOME`, so `~/cards` lands there) and its workspace (`bots/<bot>/harness/workspace`, the
-    /// directory the ACP child actually runs in). Last is `profiles/<bot>`: the path `agent-cards`
-    /// taught before this host had bots of its own. It stays because cards written by that skill
-    /// should not vanish, and because a bot honouring the skill it was given is not a bug in the bot.
-    ///
-    /// A candidate may repeat — a harness bot's recorded cwd *is* its workspace — and the first
-    /// spelling wins: a duplicate could otherwise turn one refusal into a later miss.
+    /// directory the ACP child actually runs in). A candidate may repeat, and the first spelling
+    /// wins: a duplicate could otherwise turn one refusal into a later miss.
     fn card_bases(&self, st: &AppState) -> Vec<PathBuf> {
         let mut bases: Vec<PathBuf> = Vec::new();
-        // A relative cwd would resolve against *this service's* working directory, which is not
-        // the bot's; treating it as absent is the only honest reading. The engine writes absolute
-        // paths, so this only fires on a hand-edited row.
-        if let Some(cwd) = self.cwd.as_ref().filter(|p| p.is_absolute()) {
-            bases.push(cwd.clone());
-        } else if let Some(profile) = self.profile.as_ref() {
-            bases.push(st.engine_home.join("profiles").join(profile));
-        }
-        if let Some(bot) = self.bot.as_ref() {
-            let harness = crate::harness::binding::harness_home(&st.home, bot);
-            bases.push(harness.clone());
-            bases.push(harness.join("workspace"));
-            bases.push(st.engine_home.join("profiles").join(bot));
-        }
+        let harness = crate::harness::binding::harness_home(&st.home, &self.bot);
+        bases.push(harness.clone());
+        bases.push(harness.join("workspace"));
         let mut seen: Vec<PathBuf> = Vec::new();
         bases.retain(|base| {
             if seen.contains(base) {
@@ -255,88 +234,16 @@ impl Session {
     }
 }
 
-fn profile_dirs(st: &AppState) -> Vec<String> {
-    let root = st.engine_home.join("profiles");
-    let mut names: Vec<String> = std::fs::read_dir(&root)
-        .map(|rd| {
-            rd.flatten()
-                .filter(|e| e.path().is_dir())
-                .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
-                .map(|e| e.file_name().to_string_lossy().to_string())
-                .collect()
-        })
-        .unwrap_or_default();
-    names.sort();
-    names
-}
-
-fn open_readonly(path: &FsPath) -> Option<Connection> {
-    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
-    conn.busy_timeout(Duration::from_millis(400)).ok()?;
-    Some(conn)
-}
-
-/// The session row, wherever it lives. The route only receives the id, so the owning profile is
-/// whichever `state.db` has that row — the same enumeration the search and preview routes do.
-///
-/// An engine row is not the only kind. A direct host mints its own conversation ids
-/// (`harness-<bot>`, then `conversation-<token>` after a reset) and keeps them in *this* service's
-/// store, so the engine-shaped walk below can never find one. That is the whole of the live
-/// failure this route was fixed for: a `harness-aria` request found no session row, so the route
-/// answered `no_such_card` before it had built a single path, while the card sat in
-/// `bots/aria/harness/workspace/cards/`. Looking the id up in our own conversations table is what
-/// turns the id into a bot, and the bot into directories.
+/// The session row: a conversation this host minted names its bot directly, and that is enough to
+/// know every directory the bot could have written in.
 fn find_session(st: &AppState, session: &str) -> Option<Session> {
     if !valid_session(session) {
         return None;
     }
-    for profile in profile_dirs(st) {
-        let db = st
-            .engine_home
-            .join("profiles")
-            .join(&profile)
-            .join("state.db");
-        if !db.is_file() {
-            continue;
-        }
-        let Some(conn) = open_readonly(&db) else {
-            continue;
-        };
-        let known = conn
-            .query_row(
-                "SELECT 1 FROM sessions WHERE id = ?1",
-                [session],
-                |_| Ok(()),
-            )
-            .is_ok();
-        if !known {
-            continue;
-        }
-        // An older schema has no `cwd`: the column is optional, the session is not.
-        let cwd: Option<String> = conn
-            .query_row("SELECT cwd FROM sessions WHERE id = ?1", [session], |r| {
-                r.get::<_, Option<String>>(0)
-            })
-            .ok()
-            .flatten()
-            .filter(|c| !c.trim().is_empty());
-        return Some(Session {
-            profile: Some(profile),
-            cwd: cwd.map(PathBuf::from),
-            bot: None,
-        });
-    }
-    // Not an engine session. A conversation this host owns names its bot directly, and that is
-    // enough to know every directory the bot could have written in.
     st.store
         .conversation_bot(session)
-        .map(|bot| Session {
-            profile: None,
-            cwd: None,
-            bot: Some(bot),
-        })
+        .map(|bot| Session { bot })
 }
-
 /// The file, its mtime, validated. See the module docs for the order the guards run in.
 fn read_card(base: &FsPath, id: &str) -> Result<(Value, String), CardError> {
     if !valid_id(id) {
@@ -2205,7 +2112,7 @@ pub(crate) fn read_for_bot(
     let bases = [
         harness.clone(),
         harness.join("workspace"),
-        st.engine_home.join("profiles").join(bot),
+        st.data_home.join("profiles").join(bot),
     ];
     read_first(&bases, id)
 }
@@ -2220,7 +2127,6 @@ mod tests {
     use std::path::Path;
 
     const LOCAL: &str = "local-cli-token-0123456789abcdef0123456789abcdef";
-    const SESSION: &str = "20261122_120000_abcdef";
     const CARD: &str = "c-9b";
 
     fn scratch(tag: &str) -> PathBuf {
@@ -2248,11 +2154,7 @@ mod tests {
             limiter: crate::auth::RateLimiter::new(30, 60.0),
             salt: "salt-".repeat(8),
             public_host: "localhost".to_string(),
-            engine_ws: engine_ws.clone(),
-            engine_token_file: token_file.clone(),
-            engine_auth: crate::engine_auth::EngineAuth::Required,
-            engine_probe: Default::default(),
-            engine_home: dir.join("engine"),
+            data_home: dir.join("engine"),
             home: dir.to_path_buf(),
             attachments_dir: dir.join("attachments"),
             local_token: Arc::new(crate::local_token::LocalToken::from_value(
@@ -2261,12 +2163,10 @@ mod tests {
             )),
             local_computers: Default::default(),
             browsers: Default::default(),
-            display: crate::display::DisplayHub::spawn(engine_ws, Some(token_file)),
-            display_backend: crate::display_host::default_backend("ws://127.0.0.1:9121/api/ws"),
+            display_backend: crate::display_host::Backend::Host,
             // No desktop sidecar in this test's host: the routes answer 503 naming the
             // variable, which is exactly the standalone container's behaviour.
             desktop: None,
-            relay_sockets: Default::default(),
             reactions: crate::reactions::Registry::in_dir(dir),
             routines_host: crate::routines_host::RoutineStore::in_dir(dir),
             audit: Arc::new(crate::audit::AuditLog::in_dir(dir)),
@@ -2282,24 +2182,14 @@ mod tests {
         headers
     }
 
-    /// A session row, exactly the columns the engine writes that this route reads.
-    fn session_row(engine_home: &Path, profile: &str, session: &str, cwd: Option<&Path>) {
-        let dir = engine_home.join("profiles").join(profile);
-        std::fs::create_dir_all(&dir).unwrap();
-        let conn = Connection::open(dir.join("state.db")).unwrap();
-        conn.execute_batch(
-            "CREATE TABLE sessions (id TEXT PRIMARY KEY, cwd TEXT, profile_name TEXT)",
-        )
-        .unwrap();
-        conn.execute(
-            "INSERT INTO sessions (id, cwd, profile_name) VALUES (?1, ?2, ?3)",
-            rusqlite::params![
-                session,
-                cwd.map(|p| p.to_string_lossy().to_string()),
-                profile
-            ],
-        )
-        .unwrap();
+    /// The conversation this host minted for `bot` — the id the card route resolves.
+    fn session_row(st: &AppState, bot: &str) -> String {
+        st.store.conversation_ensure(bot).id
+    }
+
+    /// A directory the bot writes cards into: its harness home, which is its `HOME`.
+    fn bot_home(st: &AppState, bot: &str) -> PathBuf {
+        crate::harness::binding::harness_home(&st.home, bot)
     }
 
     fn write_card(dir: &Path, id: &str, body: &str) -> PathBuf {
@@ -2391,24 +2281,24 @@ mod tests {
         })
     }
 
-    fn serve(dir: &Path, tag: &str) -> (Arc<AppState>, PathBuf) {
+    fn serve(dir: &Path, tag: &str) -> (Arc<AppState>, PathBuf, String) {
         let st = state(dir);
-        let cwd = dir.join("bot-cwd");
-        std::fs::create_dir_all(&cwd).unwrap();
-        session_row(&st.engine_home, tag, SESSION, Some(&cwd));
-        (st, cwd)
+        let home = bot_home(&st, tag);
+        std::fs::create_dir_all(&home).unwrap();
+        let session = session_row(&st, tag);
+        (st, home, session)
     }
 
     #[tokio::test]
     async fn a_card_is_served_with_its_mtime_and_is_not_final() {
         let dir = scratch("serve");
         let st = state(&dir);
-        let cwd = dir.join("bot-cwd");
+        let cwd = bot_home(&st, "cody");
         std::fs::create_dir_all(&cwd).unwrap();
         write_card(&cwd, CARD, &valid_card("Book the cabin"));
-        session_row(&st.engine_home, "cody", SESSION, Some(&cwd));
+        let session = session_row(&st, "cody");
 
-        let ok = fetch(&st, auth(), CARD, SESSION, "m-1")
+        let ok = fetch(&st, auth(), CARD, &session, "m-1")
             .await
             .expect("served");
         assert_eq!(ok.0["card"]["title"], "Book the cabin");
@@ -2431,7 +2321,8 @@ mod tests {
     async fn a_request_without_a_device_bearer_is_refused() {
         let dir = scratch("auth");
         let st = state(&dir);
-        let refused = fetch(&st, HeaderMap::new(), CARD, SESSION, "m-1")
+        let session = session_row(&st, "cody");
+        let refused = fetch(&st, HeaderMap::new(), CARD, &session, "m-1")
             .await
             .unwrap_err();
         assert_eq!(refused.0, StatusCode::UNAUTHORIZED);
@@ -2443,9 +2334,9 @@ mod tests {
     async fn ids_that_could_be_paths_are_bad_ids() {
         let dir = scratch("bad-id");
         let st = state(&dir);
-        let cwd = dir.join("bot-cwd");
+        let cwd = bot_home(&st, "cody");
         std::fs::create_dir_all(&cwd).unwrap();
-        session_row(&st.engine_home, "cody", SESSION, Some(&cwd));
+        let session = session_row(&st, "cody");
 
         for id in [
             "..",
@@ -2458,24 +2349,24 @@ mod tests {
             "",
         ] {
             let (status, code) =
-                err_code(fetch(&st, auth(), id, SESSION, "m-1").await.unwrap_err());
+                err_code(fetch(&st, auth(), id, &session, "m-1").await.unwrap_err());
             assert_eq!(status, StatusCode::BAD_REQUEST, "id {id:?}");
             assert_eq!(code, "bad_id", "id {id:?}");
         }
         // 41 characters is one over; 40 is legal.
         let long = "a".repeat(41);
-        let (status, code) = err_code(fetch(&st, auth(), &long, SESSION, "m-1").await.unwrap_err());
+        let (status, code) = err_code(fetch(&st, auth(), &long, &session, "m-1").await.unwrap_err());
         assert_eq!((status, code.as_str()), (StatusCode::BAD_REQUEST, "bad_id"));
         let at_limit = "a".repeat(40);
         let (_, code) = err_code(
-            fetch(&st, auth(), &at_limit, SESSION, "m-1")
+            fetch(&st, auth(), &at_limit, &session, "m-1")
                 .await
                 .unwrap_err(),
         );
         assert_eq!(code, "no_such_card", "40 characters is a legal id");
         // Hyphen and underscore are legal; `c_9-b` must reach the filesystem, not the id guard.
         write_card(&cwd, "c_9-b", &valid_card("Underscore"));
-        let ok = fetch(&st, auth(), "c_9-b", SESSION, "m-1")
+        let ok = fetch(&st, auth(), "c_9-b", &session, "m-1")
             .await
             .expect("served");
         assert_eq!(ok.0["card"]["title"], "Underscore");
@@ -2489,15 +2380,15 @@ mod tests {
     async fn a_symlinked_card_file_out_of_the_base_is_refused() {
         let dir = scratch("symlink-file");
         let st = state(&dir);
-        let cwd = dir.join("bot-cwd");
+        let cwd = bot_home(&st, "cody");
         let cards = cwd.join("cards");
         std::fs::create_dir_all(&cards).unwrap();
         let secret = dir.join("secret.json");
         std::fs::write(&secret, valid_card("Leaked")).unwrap();
         std::os::unix::fs::symlink(&secret, cards.join(format!("{CARD}.json"))).unwrap();
-        session_row(&st.engine_home, "cody", SESSION, Some(&cwd));
+        let session = session_row(&st, "cody");
 
-        let (status, code) = err_code(fetch(&st, auth(), CARD, SESSION, "m-1").await.unwrap_err());
+        let (status, code) = err_code(fetch(&st, auth(), CARD, &session, "m-1").await.unwrap_err());
         assert_eq!(
             (status, code.as_str()),
             (StatusCode::FORBIDDEN, "outside_base")
@@ -2511,14 +2402,14 @@ mod tests {
     async fn a_symlinked_cards_directory_is_refused() {
         let dir = scratch("symlink-dir");
         let st = state(&dir);
-        let cwd = dir.join("bot-cwd");
+        let cwd = bot_home(&st, "cody");
         std::fs::create_dir_all(&cwd).unwrap();
         let elsewhere = dir.join("elsewhere");
         write_card(&elsewhere, CARD, &valid_card("Elsewhere"));
         std::os::unix::fs::symlink(elsewhere.join("cards"), cwd.join("cards")).unwrap();
-        session_row(&st.engine_home, "cody", SESSION, Some(&cwd));
+        let session = session_row(&st, "cody");
 
-        let (status, code) = err_code(fetch(&st, auth(), CARD, SESSION, "m-1").await.unwrap_err());
+        let (status, code) = err_code(fetch(&st, auth(), CARD, &session, "m-1").await.unwrap_err());
         assert_eq!(
             (status, code.as_str()),
             (StatusCode::FORBIDDEN, "outside_base")
@@ -2531,11 +2422,11 @@ mod tests {
     async fn a_missing_file_is_no_such_card() {
         let dir = scratch("missing");
         let st = state(&dir);
-        let cwd = dir.join("bot-cwd");
+        let cwd = bot_home(&st, "cody");
         std::fs::create_dir_all(&cwd).unwrap();
-        session_row(&st.engine_home, "cody", SESSION, Some(&cwd));
+        let session = session_row(&st, "cody");
 
-        let (status, code) = err_code(fetch(&st, auth(), CARD, SESSION, "m-1").await.unwrap_err());
+        let (status, code) = err_code(fetch(&st, auth(), CARD, &session, "m-1").await.unwrap_err());
         assert_eq!(
             (status, code.as_str()),
             (StatusCode::NOT_FOUND, "no_such_card")
@@ -2559,15 +2450,15 @@ mod tests {
     async fn a_file_over_32_kb_is_too_large_and_one_at_the_limit_is_served() {
         let dir = scratch("oversize");
         let st = state(&dir);
-        let cwd = dir.join("bot-cwd");
+        let cwd = bot_home(&st, "cody");
         std::fs::create_dir_all(&cwd).unwrap();
-        session_row(&st.engine_home, "cody", SESSION, Some(&cwd));
+        let session = session_row(&st, "cody");
 
         // 40 KB of well-formed JSON: the size guard answers, not the parser.
         let mut huge = valid_card("Huge");
         huge.push_str(&" ".repeat(MAX_CARD_BYTES as usize));
         write_card(&cwd, CARD, &huge);
-        let (status, code) = err_code(fetch(&st, auth(), CARD, SESSION, "m-1").await.unwrap_err());
+        let (status, code) = err_code(fetch(&st, auth(), CARD, &session, "m-1").await.unwrap_err());
         assert_eq!(
             (status, code.as_str()),
             (StatusCode::PAYLOAD_TOO_LARGE, "too_large")
@@ -2579,7 +2470,7 @@ mod tests {
         exact.push_str(&" ".repeat(pad));
         assert_eq!(exact.len() as u64, MAX_CARD_BYTES);
         write_card(&cwd, CARD, &exact);
-        let ok = fetch(&st, auth(), CARD, SESSION, "m-1")
+        let ok = fetch(&st, auth(), CARD, &session, "m-1")
             .await
             .expect("32 KB is allowed");
         assert_eq!(ok.0["card"]["title"], "Exact");
@@ -2695,12 +2586,12 @@ mod tests {
     async fn a_broken_file_is_bad_card_not_a_card() {
         let dir = scratch("bad-card");
         let st = state(&dir);
-        let cwd = dir.join("bot-cwd");
+        let cwd = bot_home(&st, "cody");
         std::fs::create_dir_all(&cwd).unwrap();
-        session_row(&st.engine_home, "cody", SESSION, Some(&cwd));
+        let session = session_row(&st, "cody");
 
         write_card(&cwd, CARD, "{not json");
-        let (status, code) = err_code(fetch(&st, auth(), CARD, SESSION, "m-1").await.unwrap_err());
+        let (status, code) = err_code(fetch(&st, auth(), CARD, &session, "m-1").await.unwrap_err());
         assert_eq!(
             (status, code.as_str()),
             (StatusCode::UNPROCESSABLE_ENTITY, "bad_card")
@@ -2708,7 +2599,7 @@ mod tests {
 
         // A bare array is JSON but not a card: the client decodes an object.
         write_card(&cwd, CARD, "[]");
-        let (status, code) = err_code(fetch(&st, auth(), CARD, SESSION, "m-1").await.unwrap_err());
+        let (status, code) = err_code(fetch(&st, auth(), CARD, &session, "m-1").await.unwrap_err());
         assert_eq!(
             (status, code.as_str()),
             (StatusCode::UNPROCESSABLE_ENTITY, "bad_card")
@@ -2723,18 +2614,18 @@ mod tests {
     async fn a_snapshot_is_served_after_the_file_is_deleted() {
         let dir = scratch("snapshot");
         let st = state(&dir);
-        let cwd = dir.join("bot-cwd");
+        let cwd = bot_home(&st, "cody");
         std::fs::create_dir_all(&cwd).unwrap();
         let path = write_card(&cwd, CARD, &valid_card("Book the cabin"));
-        session_row(&st.engine_home, "cody", SESSION, Some(&cwd));
+        let session = session_row(&st, "cody");
 
-        let first = fetch(&st, auth(), CARD, SESSION, "m-1")
+        let first = fetch(&st, auth(), CARD, &session, "m-1")
             .await
             .expect("first read");
         let mtime = first.0["mtime"].as_str().unwrap().to_string();
         std::fs::remove_file(&path).unwrap();
 
-        let again = fetch(&st, auth(), CARD, SESSION, "m-1")
+        let again = fetch(&st, auth(), CARD, &session, "m-1")
             .await
             .expect("from snapshot");
         assert_eq!(again.0["card"]["title"], "Book the cabin");
@@ -2743,15 +2634,15 @@ mod tests {
 
         // Two messages naming the same card never share a row: this one was never read, so it has
         // nothing to draw and says so.
-        let (status, code) = err_code(fetch(&st, auth(), CARD, SESSION, "m-2").await.unwrap_err());
+        let (status, code) = err_code(fetch(&st, auth(), CARD, &session, "m-2").await.unwrap_err());
         assert_eq!(
             (status, code.as_str()),
             (StatusCode::NOT_FOUND, "no_such_card")
         );
 
-        // A deleted file does not erase history either: the session row can go too.
-        std::fs::remove_dir_all(st.engine_home.join("profiles")).unwrap();
-        let orphan = fetch(&st, auth(), CARD, SESSION, "m-1")
+        // A deleted file does not erase history either: the bot's whole home can go too.
+        std::fs::remove_dir_all(bot_home(&st, "cody")).unwrap();
+        let orphan = fetch(&st, auth(), CARD, &session, "m-1")
             .await
             .expect("snapshot without a session");
         assert_eq!(orphan.0["card"]["title"], "Book the cabin");
@@ -2765,12 +2656,12 @@ mod tests {
     async fn a_poll_moves_the_snapshot_forward() {
         let dir = scratch("snapshot-forward");
         let st = state(&dir);
-        let cwd = dir.join("bot-cwd");
+        let cwd = bot_home(&st, "cody");
         std::fs::create_dir_all(&cwd).unwrap();
         let path = write_card(&cwd, CARD, &valid_card("Book the cabin"));
-        session_row(&st.engine_home, "cody", SESSION, Some(&cwd));
+        let session = session_row(&st, "cody");
 
-        let _ = fetch(&st, auth(), CARD, SESSION, "m-1")
+        let _ = fetch(&st, auth(), CARD, &session, "m-1")
             .await
             .expect("pending");
 
@@ -2778,14 +2669,14 @@ mod tests {
         resolved["resolved"] = json!({"action": "Approve", "at": 1795222533.1});
         std::fs::write(&path, resolved.to_string()).unwrap();
 
-        let polled = fetch(&st, auth(), CARD, SESSION, "m-1")
+        let polled = fetch(&st, auth(), CARD, &session, "m-1")
             .await
             .expect("poll");
         assert_eq!(polled.0["final"], true, "resolved is final");
         assert_eq!(polled.0["card"]["resolved"]["action"], "Approve");
 
         std::fs::remove_file(&path).unwrap();
-        let after = fetch(&st, auth(), CARD, SESSION, "m-1")
+        let after = fetch(&st, auth(), CARD, &session, "m-1")
             .await
             .expect("snapshot");
         assert_eq!(after.0["final"], true);
@@ -2794,19 +2685,19 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A session with no cwd writes cards beside the profile, which is the settled fallback.
+    /// A conversation id is enough: the bot's own home is where its cards are looked for.
     #[tokio::test]
-    async fn a_session_without_a_cwd_uses_the_profile_directory() {
+    async fn a_session_is_resolved_to_the_bots_home() {
         let dir = scratch("no-cwd");
         let st = state(&dir);
-        session_row(&st.engine_home, "cody", SESSION, None);
-        let profile_dir = st.engine_home.join("profiles").join("cody");
-        write_card(&profile_dir, CARD, &valid_card("Profile card"));
+        let session = session_row(&st, "cody");
+        let home = bot_home(&st, "cody");
+        write_card(&home, CARD, &valid_card("Home card"));
 
-        let ok = fetch(&st, auth(), CARD, SESSION, "m-1")
+        let ok = fetch(&st, auth(), CARD, &session, "m-1")
             .await
-            .expect("profile fallback");
-        assert_eq!(ok.0["card"]["title"], "Profile card");
+            .expect("home fallback");
+        assert_eq!(ok.0["card"]["title"], "Home card");
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2818,10 +2709,10 @@ mod tests {
     #[tokio::test]
     async fn an_infographic_is_served_and_is_already_final() {
         let dir = scratch("info");
-        let (st, cwd) = serve(&dir, "cody");
+        let (st, cwd, session) = serve(&dir, "cody");
         write_card(&cwd, CARD, &infographic().to_string());
 
-        let ok = fetch(&st, auth(), CARD, SESSION, "m-1")
+        let ok = fetch(&st, auth(), CARD, &session, "m-1")
             .await
             .expect("served");
         assert_eq!(ok.0["card"]["kind"], "infographic");
@@ -2836,13 +2727,13 @@ mod tests {
     #[tokio::test]
     async fn an_infographic_with_no_image_still_serves() {
         let dir = scratch("info-no-image");
-        let (st, cwd) = serve(&dir, "cody");
+        let (st, cwd, session) = serve(&dir, "cody");
         let mut card = infographic();
         card.as_object_mut().unwrap().remove("image");
         card.as_object_mut().unwrap().remove("imageCaption");
         write_card(&cwd, CARD, &card.to_string());
 
-        let ok = fetch(&st, auth(), CARD, SESSION, "m-1")
+        let ok = fetch(&st, auth(), CARD, &session, "m-1")
             .await
             .expect("served");
         assert!(ok.0["card"].get("image").is_none());
@@ -2855,7 +2746,7 @@ mod tests {
     #[tokio::test]
     async fn a_field_outside_its_bound_is_refused_by_name() {
         let dir = scratch("info-fields");
-        let (st, cwd) = serve(&dir, "cody");
+        let (st, cwd, session) = serve(&dir, "cody");
 
         let cases: Vec<(&str, Value, &str)> = vec![
             (
@@ -2940,7 +2831,7 @@ mod tests {
 
         for (name, card, expected) in cases {
             write_card(&cwd, CARD, &card.to_string());
-            let (status, body) = fetch(&st, auth(), CARD, SESSION, "m-1").await.unwrap_err();
+            let (status, body) = fetch(&st, auth(), CARD, &session, "m-1").await.unwrap_err();
             let code = body
                 .0
                 .get("error")
@@ -2969,7 +2860,7 @@ mod tests {
     #[tokio::test]
     async fn an_image_that_is_not_http_is_refused() {
         let dir = scratch("info-image");
-        let (st, cwd) = serve(&dir, "cody");
+        let (st, cwd, session) = serve(&dir, "cody");
 
         for url in [
             "file:///etc/passwd",
@@ -2983,7 +2874,7 @@ mod tests {
             let mut card = infographic();
             card["image"] = json!(url);
             write_card(&cwd, CARD, &card.to_string());
-            let refused = fetch(&st, auth(), CARD, SESSION, "m-1").await.unwrap_err();
+            let refused = fetch(&st, auth(), CARD, &session, "m-1").await.unwrap_err();
             assert_eq!(refused.0, StatusCode::UNPROCESSABLE_ENTITY, "{url}");
             assert!(
                 err_detail(refused).contains("image must be an http(s) URL"),
@@ -2995,7 +2886,7 @@ mod tests {
         let mut card = infographic();
         card["image"] = json!(format!("https://example.com/{}", "a".repeat(MAX_CARD_URL)));
         write_card(&cwd, CARD, &card.to_string());
-        let detail = err_detail(fetch(&st, auth(), CARD, SESSION, "m-1").await.unwrap_err());
+        let detail = err_detail(fetch(&st, auth(), CARD, &session, "m-1").await.unwrap_err());
         assert!(
             detail.contains("image must be at most 2048 characters"),
             "{detail}"
@@ -3008,12 +2899,12 @@ mod tests {
     #[tokio::test]
     async fn a_caption_without_an_image_is_refused() {
         let dir = scratch("info-caption");
-        let (st, cwd) = serve(&dir, "cody");
+        let (st, cwd, session) = serve(&dir, "cody");
         let mut card = infographic();
         card.as_object_mut().unwrap().remove("image");
         write_card(&cwd, CARD, &card.to_string());
 
-        let detail = err_detail(fetch(&st, auth(), CARD, SESSION, "m-1").await.unwrap_err());
+        let detail = err_detail(fetch(&st, auth(), CARD, &session, "m-1").await.unwrap_err());
         assert!(detail.contains("imageCaption needs an image"), "{detail}");
 
         let _ = std::fs::remove_dir_all(&dir);
@@ -3023,7 +2914,7 @@ mod tests {
     #[tokio::test]
     async fn a_product_infographic_carries_price_seller_and_availability() {
         let dir = scratch("info-product");
-        let (st, cwd) = serve(&dir, "cody");
+        let (st, cwd, session) = serve(&dir, "cody");
         let card = json!({
             "schema": "card.v1",
             "kind": "infographic",
@@ -3047,7 +2938,7 @@ mod tests {
         });
         write_card(&cwd, CARD, &card.to_string());
 
-        let ok = fetch(&st, auth(), CARD, SESSION, "m-1")
+        let ok = fetch(&st, auth(), CARD, &session, "m-1")
             .await
             .expect("served");
         assert_eq!(ok.0["card"]["highlight"]["value"], "€ 129.99");
@@ -3065,10 +2956,10 @@ mod tests {
     #[tokio::test]
     async fn another_kind_is_not_held_to_the_infographic_schema() {
         let dir = scratch("info-other-kind");
-        let (st, cwd) = serve(&dir, "cody");
+        let (st, cwd, session) = serve(&dir, "cody");
         write_card(&cwd, CARD, &valid_card("Book the cabin"));
 
-        let ok = fetch(&st, auth(), CARD, SESSION, "m-1")
+        let ok = fetch(&st, auth(), CARD, &session, "m-1")
             .await
             .expect("served");
         assert_eq!(ok.0["card"]["kind"], "approval");
@@ -3081,14 +2972,14 @@ mod tests {
     #[tokio::test]
     async fn a_refused_infographic_is_never_snapshotted() {
         let dir = scratch("info-snapshot");
-        let (st, cwd) = serve(&dir, "cody");
+        let (st, cwd, session) = serve(&dir, "cody");
         let mut broken = infographic();
         broken["title"] = json!("t".repeat(MAX_INFO_TITLE + 1));
         let path = write_card(&cwd, CARD, &broken.to_string());
 
-        let _ = fetch(&st, auth(), CARD, SESSION, "m-1").await.unwrap_err();
+        let _ = fetch(&st, auth(), CARD, &session, "m-1").await.unwrap_err();
         std::fs::remove_file(&path).unwrap();
-        let (status, code) = err_code(fetch(&st, auth(), CARD, SESSION, "m-1").await.unwrap_err());
+        let (status, code) = err_code(fetch(&st, auth(), CARD, &session, "m-1").await.unwrap_err());
         assert_eq!(
             (status, code.as_str()),
             (StatusCode::NOT_FOUND, "no_such_card"),
@@ -3160,10 +3051,10 @@ mod tests {
     async fn a_percent_encoded_traversal_is_refused_by_the_mounted_route() {
         let dir = scratch("http");
         let st = state(&dir);
-        let cwd = dir.join("bot-cwd");
+        let cwd = bot_home(&st, "cody");
         std::fs::create_dir_all(&cwd).unwrap();
         std::fs::write(dir.join("secret.json"), valid_card("Leaked")).unwrap();
-        session_row(&st.engine_home, "cody", SESSION, Some(&cwd));
+        let session = session_row(&st, "cody");
 
         let app = axum::Router::new()
             .route("/v1/cards/{card_id}", axum::routing::get(get_card))
@@ -3175,7 +3066,7 @@ mod tests {
         let client = reqwest::Client::new();
         let response = client
             .get(format!(
-                "http://{addr}/v1/cards/..%2F..%2Fsecret.json?session={SESSION}&message=m-1"
+                "http://{addr}/v1/cards/..%2F..%2Fsecret.json?session={session}&message=m-1"
             ))
             .header("authorization", format!("Bearer {LOCAL}"))
             .send()
@@ -3190,7 +3081,7 @@ mod tests {
         write_card(&cwd, CARD, &valid_card("Book the cabin"));
         let response = client
             .get(format!(
-                "http://{addr}/v1/cards/{CARD}?session={SESSION}&message=m-1"
+                "http://{addr}/v1/cards/{CARD}?session={session}&message=m-1"
             ))
             .header("authorization", format!("Bearer {LOCAL}"))
             .send()

@@ -314,11 +314,7 @@ mod tests {
             limiter: crate::auth::RateLimiter::new(30, 60.0),
             salt: "salt-".repeat(8),
             public_host: "localhost".to_string(),
-            engine_ws: engine_ws.clone(),
-            engine_token_file: token_file.clone(),
-            engine_auth: crate::engine_auth::EngineAuth::Required,
-            engine_probe: Default::default(),
-            engine_home: dir.join("engine"),
+            data_home: dir.join("engine"),
             home: dir.to_path_buf(),
             attachments_dir: dir.join("attachments"),
             local_token: Arc::new(crate::local_token::LocalToken::from_value(
@@ -327,12 +323,10 @@ mod tests {
             )),
             local_computers: Default::default(),
             browsers: Default::default(),
-            display: crate::display::DisplayHub::spawn(engine_ws, Some(token_file)),
-            display_backend: crate::display_host::default_backend("ws://127.0.0.1:9121/api/ws"),
+            display_backend: crate::display_host::Backend::Host,
             // No desktop sidecar in this test's host: the routes answer 503 naming the
             // variable, which is exactly the standalone container's behaviour.
             desktop: None,
-            relay_sockets: Default::default(),
             reactions: crate::reactions::Registry::in_dir(dir),
             routines_host: crate::routines_host::RoutineStore::in_dir(dir),
             audit: Arc::new(crate::audit::AuditLog::in_dir(dir)),

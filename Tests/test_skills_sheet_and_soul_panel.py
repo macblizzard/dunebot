@@ -96,9 +96,10 @@ class TheSkillsSheetIsOneList(unittest.TestCase):
         for name, source in (("Mac", MAC_CODE), ("phone", PHONE_CODE)):
             with self.subTest(app=name):
                 self.assertIn("hostSkills = try await model.skills(for: bot.id)", source)
-        # And the model reaches it only on the host path.
+        # And the model reaches it through the host client, with no second store to try.
         skills = block(MODEL_CODE, "public func skills(for bot: BotID)", "\n    }")
-        self.assertIn("guard case .host = path(for: .skillsManage, bot: bot) else {", skills)
+        self.assertIn("guard let events = botEvents else { throw BotEventsError.notHarnessBacked }",
+                      skills)
         self.assertIn("events.getSkills(bot: bot)", skills)
         self.assertIn("ForEach(filteredHostSkills)", MAC_PANE)
         self.assertIn("ForEach(hostSkills)", PHONE_PANE)
@@ -245,10 +246,12 @@ class TheSoulPaneCarriesThePersona(unittest.TestCase):
                 # the persona's text to the soul's route.
                 self.assertNotIn("SoulField(", source)
 
-    def test_an_engine_bot_keeps_its_one_soul_field(self) -> None:
-        # A bot the engine holds has neither store: its prompt is its profile's, on
-        # `profiles.configure`, and the pane draws one field for it.
-        self.assertIn("guard case .host = path(for: .botSoul, bot: bot) else {", FIELDS)
+    def test_the_pane_names_both_host_stores(self) -> None:
+        # There is no engine-held bot to give one field to: every bot's persona and `soul` document
+        # are the daemon's, and the pane draws both from the model.
+        self.assertIn("load: { try await self.soul(for: bot) }", FIELDS)
+        self.assertIn('saveInstruction(text, name: "soul", for: bot)', FIELDS)
+        self.assertNotIn("profiles.configure", FIELDS)
 
 
 class NothingTheOldSectionOpenedWentMissing(unittest.TestCase):

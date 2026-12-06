@@ -25,7 +25,7 @@ TURN = (DAEMON / "src" / "harness_turn.rs").read_text(encoding="utf-8")
 WEB = (DAEMON / "src" / "web" / "mod.rs").read_text(encoding="utf-8")
 CSS = (DAEMON / "assets" / "web" / "app.css").read_text(encoding="utf-8")
 
-KIT_CLIENT = (ROOT / "Sources" / "DuneKit" / "GatewayClient.swift").read_text(encoding="utf-8")
+KIT_CLIENT = (ROOT / "Sources" / "DuneKit" / "ClientModels.swift").read_text(encoding="utf-8")
 KIT_EVENTS = (ROOT / "Sources" / "DuneKit" / "BotEventsClient.swift").read_text(encoding="utf-8")
 KIT_CACHE = (ROOT / "Sources" / "DuneKit" / "CacheModels.swift").read_text(encoding="utf-8")
 KIT_LABEL = (ROOT / "Sources" / "DuneKit" / "BotSearch.swift").read_text(encoding="utf-8")
@@ -49,22 +49,23 @@ class TheHostStoresBothSides(unittest.TestCase):
         self.assertIn("ADD COLUMN kind TEXT NOT NULL DEFAULT 'chat'", STORE)
 
     def test_the_exchange_is_written_to_both_transcripts(self) -> None:
-        body = block(MESSAGE, "fn record_exchange(", "\n/// The `ask` route minus the HTTP plumbing.")
-        self.assertIn('"in"', body, "the receiver's row")
-        self.assertIn('"out"', body, "the sender's row")
-        self.assertIn("sender_bot", body)
-        self.assertIn("reply", body, "the reply rides on the sender's row")
+        outgoing = block(MESSAGE, "fn write_outgoing_exchange(", "/// `POST /v1/bots/{profile}/message`")
+        self.assertIn('"out"', outgoing, "the sender's row")
+        self.assertIn("sender_bot", outgoing)
+        self.assertIn("reply", outgoing, "the reply rides on the sender's row")
         # Two profiles or nothing: a cron job has no chat to draw an exchange in.
-        self.assertIn("let Some(sender_bot) = sender_profile else { return };", body)
-        # And both deliveries call it.
-        self.assertIn("record_exchange(", block(MESSAGE, "pub(crate) async fn run_message", "/// The one exchange"))
-        self.assertIn("record_exchange(", block(MESSAGE, "pub(crate) async fn run_ask", "pub async fn post_message"))
+        self.assertIn("let Some(sender_bot) = sender_profile else { return };", outgoing)
+        # The receiver's row is written by the harness branch, before the turn.
+        self.assertIn('"in"', block(MESSAGE, "async fn run_harness_message", "let forwarded ="))
+        # Both deliveries call it.
+        self.assertIn("write_outgoing_exchange(", block(MESSAGE, "async fn run_harness_message", "/// The ask route"))
+        self.assertIn("write_outgoing_exchange(", block(MESSAGE, "async fn run_harness_ask", "/// The sender's copy"))
 
     def test_the_label_stays_inside_the_agent_visible_payload(self) -> None:
         # The receiver's agent still reads a normal user row: the label is the content, and the bare
         # words are the `bot_text` beside it.
-        body = block(MESSAGE, "fn record_exchange(", "\n/// The `ask` route minus the HTTP plumbing.")
-        self.assertIn("labelled", body)
+        body = block(MESSAGE, "fn write_outgoing_exchange(", "/// `POST /v1/bots/{profile}/message`")
+        self.assertIn("label(sender, target, text, Some(sender_bot))", body)
         self.assertIn("text", body)
         plan = block(MESSAGE, "let mut message =", "Ok(MessagePlan {")
         self.assertIn("label(sender, profile, text, sender_profile.as_deref())", plan,

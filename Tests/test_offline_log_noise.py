@@ -1,19 +1,24 @@
-"""One dead socket says so once — and a sweep never wakes a refresh that cannot be sent.
+"""A sweep never asks a host that is not answering — and a deferred read rechecks first.
 
 The owner's 0.1.698 log carried `transcript refresh failed: not connected` five times in an hour,
 every one of them directly under `sweep saw a newer host message`. Two faults compounding:
 
-* the 25-second cache sweep woke `reconcileOpenChatWithHost` while the socket was down, and the
+* the 25-second cache sweep woke `reconcileOpenChatWithHost` while the wire was down, and the
   refresh it started could only fail — the sweep was the reason there was something to report;
 * the refresh logged every failure, so one dead wire read as five.
 
-The fixes are the two the codebase already uses elsewhere: a one-shot note per disconnect
-(`silenceReported` next door), cleared when the wire comes back, and a sweep that asks the
-transport itself rather than this window's copy of its state — the copy is a frame behind, which
-is exactly the window the paired lines fell into.
+The transport has changed since: a harness conversation is the daemon's HTTP route, served with no
+socket at all, and the stream that says a turn is alive is `GET /v1/bots/{bot}/events`. So the
+sweep gates on the host's own reachability (`hostReachable`, the health probe's flag) rather than
+on the old relay socket, the open-chat reconcile is deliberately not gated (a harness host answers
+it over HTTP), and the deferred read rechecks after its 400 ms.
 
-Swift does not build on this host, so these checks read the source: they fail if the guard, the
-one-shot flag or the transport gate is removed or weakened.
+The one-shot rule survives the move: `refreshHarnessTranscript` logs `harness transcript refresh
+failed: …` only while `refreshFailureNoted` is false, and `.ready` clears the flag, so a stream
+that comes back makes the next failure news again.
+
+Swift does not build on this host, so these checks read the source: they fail if the gate, the
+recheck, the one-shot flag or the one-transport rule is removed or weakened.
 """
 
 import re
@@ -28,8 +33,7 @@ def block(source: str, start: str, end: str) -> str:
     """The text between two anchors, or "" when one is gone.
 
     Empty rather than raising: a removed guard has to fail the test that names it (with the
-    assertion's own message), not the import of the whole file — six other checks in here are
-    about code that is still there.
+    assertion's own message), not the import of the whole file.
     """
     if start not in source:
         return ""
@@ -42,17 +46,18 @@ def flat(source: str) -> str:
     return re.sub(r"\s+", " ", source)
 
 
-REFRESH = block(MODEL, "private func refreshTranscript(_ sid: SessionID) async -> Bool {",
-                "/// Finish a turn the host says is over")
-SWEEP = block(MODEL, "public func startUnreadSweep() {", "/// Whether the socket itself is up")
-GATE = block(MODEL, "private func transportIsUp() async -> Bool {", "public func stopUnreadSweep()")
+SWEEP = block(MODEL, "public func startUnreadSweep() {", "/// Whether the host is answering")
 RECONCILE = block(MODEL, "private func reconcileOpenChatWithHost(_ reason: String = \"the sweep\") async {",
                   "/// Retry a dropped connection")
 OPEN_REFRESH = block(MODEL, "private func scheduleOpenRefresh() {", "/// Re-read the open conversation")
+REFRESH = block(MODEL, "private func refreshHarnessTranscript(_ botID: String) async -> Bool {",
+                "/// One stored harness row as the transcript draws it.")
 READY = block(MODEL, "        case .ready:", "            // A session that could not be opened")
 
 
 class AFailedRefreshIsSaidOncePerConnection(unittest.TestCase):
+    """A dead host fails every sweep identically; it has to be one line, not five."""
+
     def test_the_warning_is_behind_a_one_shot_flag(self):
         self.assertIn("private var refreshFailureNoted = false", MODEL)
         self.assertIn("if !refreshFailureNoted {", REFRESH,
@@ -60,55 +65,52 @@ class AFailedRefreshIsSaidOncePerConnection(unittest.TestCase):
         self.assertIn("refreshFailureNoted = true", REFRESH)
 
     def test_the_flag_is_set_before_the_line_is_written(self):
-        # Otherwise a failure during the write could print twice, which is the bug with extra steps.
+        # Otherwise a second failure inside the same read could print again.
         if ("refreshFailureNoted = true" not in REFRESH
-                or 'ClientLog.note("transcript refresh failed:' not in REFRESH):
+                or 'ClientLog.note("harness transcript refresh failed:' not in REFRESH):
             self.fail("the one-shot flag, or the line it guards, is gone")
         self.assertLess(REFRESH.index("refreshFailureNoted = true"),
-                        REFRESH.index("ClientLog.note(\"transcript refresh failed:"))
+                        REFRESH.index('ClientLog.note("harness transcript refresh failed:'))
 
     def test_the_sentence_is_written_in_exactly_one_place(self):
-        self.assertEqual(1, MODEL.count('ClientLog.note("transcript refresh failed:'))
+        self.assertEqual(1, MODEL.count('ClientLog.note("harness transcript refresh failed:'))
 
     def test_the_next_message_from_the_host_clears_it(self):
         self.assertIn("refreshFailureNoted = false", READY,
                       "a failure after the wire returns is news again")
 
-    def test_an_unknown_session_is_still_reported_every_time(self):
-        # That branch names a conversation that moved, and is a different fault: it keeps its line.
-        unknown = block(REFRESH, "if let gateway = error as? GatewayError, Self.isUnknownSession(gateway) {",
-                        "} else {")
-        self.assertIn("no longer resolves", unknown)
-        self.assertNotIn("refreshFailureNoted", unknown)
+
+class TheSweepAsksTheHostNotTheSocket(unittest.TestCase):
+    def test_the_sweep_skips_an_unreachable_host(self):
+        self.assertIn("if self.hostReachable {", SWEEP,
+                      "a sweep that runs while the host is down is what woke the failing refresh")
+        self.assertIn("await self.loadBotPreviews()", SWEEP)
+        self.assertNotIn("if self.connection.isLive", SWEEP,
+                         "the socket is a channel, not the host: a harness conversation answers "
+                         "over HTTP")
+
+    def test_the_sweep_also_refreshes_the_roster_behind_the_gate(self):
+        # Same gate for both reads: the roster is HTTP too, and a sweep must not spend a round trip
+        # on a host the health probe already says is dark.
+        body = flat(SWEEP)
+        self.assertIn("if self.hostReachable { await self.loadBotPreviews() "
+                      "await self.refreshHarnessRoster() }", body)
 
 
-class TheSweepAsksTheTransportNotTheCopy(unittest.TestCase):
-    def test_the_sweep_skips_a_disconnected_transport(self):
-        self.assertIn("if await self.transportIsUp() { await self.loadBotPreviews() }", SWEEP,
-                      "a sweep that runs while the socket is down is what woke the failing refresh")
-        self.assertNotIn("if self.connection.isLive { await self.loadBotPreviews() }", SWEEP)
-
-    def test_the_gate_reads_the_actors_own_state(self):
-        self.assertIn("switch await client.state {", GATE)
-        self.assertIn("case .open: return true", GATE)
-        self.assertIn("guard connection.isLive else { return false }", GATE)
-
-    def test_the_open_chat_reconcile_is_behind_the_conversations_own_transport(self):
-        # The intent here is unchanged: a sweep must not wake a refresh that cannot be sent. What
-        # changed is which transport that is. `transportIsUp()` is the *relay*, and on a host with no
-        # engine the relay is never dialled — so the gate that was supposed to protect the socket
-        # instead disabled the one read that repairs a missed turn on exactly the host shape where
-        # turns are missed most (a suspended app, a stream between dials). A harness conversation is
-        # the daemon's HTTP route and answers with no socket at all.
+class TheOpenChatRepairIsNotGatedByTheSocket(unittest.TestCase):
+    def test_the_open_chat_reconcile_is_not_behind_the_socket(self):
+        # The gate protected the relay, and on a harness host the relay is never dialled — so it
+        # disabled the one read that repairs a missed turn exactly where turns are missed most.
+        # A harness conversation is the daemon's HTTP route and answers with no socket at all.
         body = flat(RECONCILE)
-        self.assertIn("if !harnessOwns(bot) { guard await transportIsUp() else { return } }", body,
-                      "this is the function that pairs the sweep line with the failure line")
-        self.assertNotIn("guard await transportIsUp(),", body,
+        self.assertNotIn("transportIsUp", body,
                          "the relay alone cannot gate a conversation the daemon serves over HTTP")
+        self.assertIn("await refreshTranscript(sid)", body)
+        self.assertIn("latestHostStamp(for: bot)", body)
 
     def test_the_deferred_open_refresh_rechecks_after_its_delay(self):
         self.assertIn("guard await self.transportIsUp() else {", OPEN_REFRESH,
-                      "400 ms is long enough for the socket to die between scheduling and reading")
+                      "400 ms is long enough for the connection to die between scheduling and reading")
 
 
 if __name__ == "__main__":

@@ -1,8 +1,9 @@
 # Installing a Dunebot host
 
-The host is a machine that already runs the engine. Dunebot adds one loopback service to it — **duned**,
-a single Rust binary that signs accounts in, mints 30-second tickets, relays the engine's WebSocket and
-serves the apps' `/v1` API. Nothing is exposed beyond `127.0.0.1`; reachability is Tailscale's job.
+The host is a machine that runs the bots. Dunebot installs one loopback service on it — **duned**,
+a single Rust binary that signs accounts in, keeps each bot's binding and transcripts, spawns the
+harness CLI per turn and serves the apps' `/v1` API. Nothing is exposed beyond `127.0.0.1`;
+reachability is Tailscale's job.
 
 | | |
 |---|---|
@@ -15,8 +16,8 @@ serves the apps' `/v1` API. Nothing is exposed beyond `127.0.0.1`; reachability 
 
 ## Prerequisites
 
-- **An engine host.** The engine installed and working, with an **engine home** — the directory
-  that contains `profiles/`.
+- **A harness CLI.** `opencode`, `omp`, `codex` or `dsh` installed and on the service account's
+  `PATH`. Nothing else has to be running: the service spawns it per turn over ACP.
 - **Linux with systemd**, or **macOS** with launchd. The installer needs `sudo` either way because it
   writes to `/opt`, `/etc` and `/var/lib`.
 - **Tailscale is optional but recommended.** With it, the installer publishes the service on your
@@ -27,14 +28,13 @@ serves the apps' `/v1` API. Nothing is exposed beyond `127.0.0.1`; reachability 
 Three requirements are worth stating plainly, because each one fails in a way that does not look like
 a setup problem:
 
-1. **One gateway per engine home.** The engine allows a single dashboard/gateway per engine home. If a
-   second one is already running, `duned --gateway-check` exits `75` and the installer warns; every
-   routine would otherwise fire twice. Run the engine for this home with `serve --isolated`.
-2. **`duned` and the engine must share a UID.** duned reads the engine's profiles and writes a
-   bot's skill into them. A different account turns that into a permission error at runtime, not at
-   install time.
-3. **The `dune-genui` plugin ships with us.** Upstream the engine does not have it. The installer puts
-   it in `<engine>/plugins/dune-genui`; without it every generated-UI card answers `503`.
+1. **The harness CLI must run as the service account.** The bot's home, its workspace and its
+   transcripts are owned by that account; a CLI started as another user fails its first turn with a
+   permission error that reads like missing data.
+2. **State is one directory** (`/var/lib/duned`). Bots, accounts and devices live in it; deleting it
+   is how you start over, and it is not a backup.
+3. **One listener, no public port.** `duned` binds loopback and refuses anything else; the browser
+   channel is a second loopback listener. Publishing is `tailscale serve`'s job.
 
 ## The one command
 
@@ -52,22 +52,19 @@ What it does, in order:
    checksum is the whole trust anchor for a prebuilt binary.
 3. **Installs** it to `/opt/dune/bin/duned`.
 4. **Creates state** at `/var/lib/duned` (`0700`, owned by the service account).
-5. **Writes `/etc/dune/duned.env`** with the detected engine home, ports, public host and token
-   path. An existing file is kept on upgrade, so ports and a chosen host name are never reset.
+5. **Writes `/etc/dune/duned.env`** with ports, the public host and the token path. An existing
+   file is kept on upgrade, so ports and a chosen host name are never reset.
 6. **Installs the systemd unit** from the installer's own template (Linux) or writes
    `/etc/dune/dev.dunebot.duned.plist` and prints the two launchd commands (macOS). It does not bootstrap
    a daemon behind your back.
-7. **Installs the `dune-genui` plugin** into `<engine>/plugins/dune-genui`.
-8. **Runs `duned --gateway-check`** and *warns* — does not fail — when another gateway already owns
-   the engine home.
-9. **Publishes the service** with `tailscale serve --bg http://127.0.0.1:8788` — the serve root, so
+7. **Publishes the service** with `tailscale serve --bg http://127.0.0.1:8788` — the serve root, so
    the sign-in URL carries no port — sets `DUNED_PUBLIC_HOST` to the node's MagicDNS name. It
    declines, naming the one command to run, only where it cannot act:
    no `tailscale`, the node is not logged in, or another service already owns the serve root. The
    last line of the install says which of those it is. `--no-serve` skips publishing.
 
-Re-running the same command is the **upgrade** path: same paths, same state, new binary, unit and
-plugin replaced, service restarted.
+Re-running the same command is the **upgrade** path: same paths, same state, new binary and unit,
+service restarted.
 
 **First boot.** The installer creates no account, on purpose. Open `http://127.0.0.1:8788/setup` (or
 the tailnet address it printed) and the host asks for one screen: the username and password you will
@@ -94,8 +91,8 @@ sudo setup/install.sh --from-source
 ```
 
 `--from-source` needs `cargo` (<https://rustup.rs>) and a C compiler — `cargo build --release
---locked` compiles the bundled SQLite. The plugin is installed from `setup/plugins/dune-genui` in
-the same checkout, so a build is self-contained.
+--locked` compiles the bundled SQLite. The card plugin is compiled in from
+`setup/plugins/dune-genui`, so a build is self-contained.
 
 ## Options
 
@@ -107,13 +104,12 @@ Flags mirror environment variables, which matters when the script is piped into 
 | `--version TAG` | `DUNE_VERSION` | `latest` | host release to install: `duned-v0.2.0` (or `0.2.0`), or `latest` — which resolves the newest release of the host service, not the newest release of the apps |
 | `--prefix DIR` | `DUNE_PREFIX` | `/opt/dune` | where the binary goes |
 | `--state-dir DIR` | `DUNE_STATE` | `/var/lib/duned` | state directory (created `0700`) |
-| `--engine-home DIR` | `DUNED_ENGINE_HOME` | detect | engine home (contains `profiles/`) |
-| `--user NAME` | `DUNE_USER` | engine owner | account duned runs as |
+| `--user NAME` | `DUNE_USER` | current owner | account duned runs as |
 | `--no-serve` | `DUNE_SERVE` | publish | do not publish with `tailscale serve` |
-| `--uninstall` | — | — | remove the service, binary, config and plugin; keep state |
+| `--uninstall` | — | — | remove the service, binary and config; keep state |
 | `--purge` | — | — | with `--uninstall`: delete state too |
 
-`DUNED_ENGINE_HOME` is honoured when `--engine-home` is not given. `DUNE_BASE_URL` points the download at
+`DUNE_BASE_URL` points the download at
 a mirror or a local directory of release assets; `DUNE_SRC` points `--from-source` at a checkout.
 `DUNE_UNIT_DIR` overrides `/etc/systemd/system` (for tests and second instances).
 
@@ -133,7 +129,7 @@ written.
 | `/etc/dune/duned.env` | configuration, `0640`, read as an `EnvironmentFile` |
 | `/etc/systemd/system/duned.service` | the unit (Linux) |
 | `/etc/dune/dev.dunebot.duned.plist` | the launchd job to load (macOS) |
-| `<engine>/plugins/dune-genui/` | the card plugin, with its `desktop/plugin.js` bundle |
+| `/var/lib/duned/data/` | what the bots share: `profiles/`, `skills/`, `cards/` |
 
 The config file is environment variables only — duned has no config file of its own:
 
@@ -141,9 +137,7 @@ The config file is environment variables only — duned has no config file of it
 DUNED_HOME=/var/lib/duned
 DUNED_PORT=8788
 DUNED_BROWSER_PORT=8790
-DUNED_ENGINE_HOME=/path/to/engine
-DUNED_ENGINE_WS=ws://127.0.0.1:9121/api/ws
-DUNED_ENGINE_TOKEN_FILE=/path/to/engine.token
+DUNED_DATA_HOME=/var/lib/duned/data
 DUNED_PUBLIC_HOST=localhost
 ```
 
@@ -152,17 +146,14 @@ DUNED_PUBLIC_HOST=localhost
 ```bash
 # 1. alive (unauthenticated, intentionally says nothing else)
 curl -fsS http://127.0.0.1:8788/v1/health
-# {"status":"ok","protocol_version":…,"ws":true}
+# {"status":"ok","protocol_version":…}
 
 # 2. the local bearer exists and is private
 sudo ls -l /var/lib/duned/local.token      # -rw-------  root
 TOKEN=$(sudo cat /var/lib/duned/local.token)
 curl -fsS -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8788/v1/local-computers
 
-# 3. no duplicate gateway for this engine home (exit 0 good, 75 duplicate)
-sudo DUNED_HOME=/var/lib/duned duned --gateway-check; echo $?
-
-# 4. no public listener
+# 3. no public listener
 ss -ltnp | grep -E '8788|8790'               # both on 127.0.0.1 only
 ```
 
@@ -210,11 +201,11 @@ sudo setup/install.sh --uninstall --purge
 | `could not download …/duned-linux-aarch64` | the tag you pointed at carries no host binary — an app release (`v0.1.N`) never does; only `duned-v*` releases do | install from a `duned-v*` tag, or `--from-source` |
 | `SHA256SUMS has no entry for …` | incomplete release | install a complete release, or build |
 | `checksum mismatch` | corrupt download or a replaced asset | re-run once; if it repeats, do not install that release |
-| `cannot find the engine home` | detection found no `profiles/` | `--engine-home /path/to/engine` |
+| `no harness on PATH` | the service account cannot see the CLI it was told to run | install it for that account, or name it in the bot's binding |
 | `unsupported platform` | not one of the four targets | `--from-source` on that platform |
-| warning: gateway-check exited 75 | a second gateway for this engine home | stop it, or `serve --isolated` |
-| cards answer `503` | plugin missing from the engine | re-run the installer; check `<engine>/plugins/dune-genui/desktop/plugin.js` |
-| service restarts in a loop | port taken, engine unreachable, or state unreadable | `journalctl -u duned -n 80 --no-pager` |
+| a turn ends with `harness_refused` | the CLI refused at its own handshake (not signed in, unknown model) | the log names the CLI's sentence; sign in with `duned auth set` |
+| cards answer `503` | an operator pointed `/v1/genui/plugin.js` at a missing bundle | remove `<data home>/plugins/dune-genui` so the compiled-in bundle serves |
+| service restarts in a loop | port taken or state unreadable | `journalctl -u duned -n 80 --no-pager` |
 
 The installer exits non-zero on any of these and never reports success for a host it did not finish
 setting up.

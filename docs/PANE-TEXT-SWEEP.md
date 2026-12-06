@@ -28,8 +28,8 @@ the `remove` rows.
 
 | Decision | Count |
 | --- | --- |
-| remove | 133 |
-| keep | 110 |
+| remove | 132 |
+| keep | 109 |
 
 ---
 
@@ -326,8 +326,6 @@ the `remove` rows.
 | "/app/settings": "Signed in as {user}" | keep | state |
 | "/app/settings": "Set up from the command line (`duned user add`)." | keep | state |
 | "/app/settings": "Dunebot {v} · web app served by this host's duned." | remove | explains the row |
-| `/app/categories`: "The rail still draws the grouping the engine reports …" | remove | explains the engine |
-| `/app/categories`: "This page cannot create, rename or reorder groups on a host with an engine." | keep | the refusal |
 | `/app/categories`: "Nothing was changed and nothing will be written until the file parses. It is `categories.json` …" | remove | second clause ambient |
 | `/app/categories`: "Nothing was changed; nothing is written until the file parses." | keep | outcome |
 | `/app/categories`: "A group is a heading in the rail. Its name is what the apps read as a bot's `category` …" | remove | explains the concept |

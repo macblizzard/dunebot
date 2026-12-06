@@ -424,13 +424,13 @@ pub async fn put_reaction(
 
     // After the write, so a device that sees the event and reloads finds the same value. Publishing
     // first would let the other app's reload answer with the old one.
-    let _ = st.relay_sockets.publish(frame(
+    crate::harness_turn::publish_reaction(
         &plan.bot,
         &plan.session,
         &plan.message,
         plan.emoji.as_deref(),
         &plan.by,
-    ));
+    );
 
     Ok(Json(json!({
         "message": plan.message,
@@ -444,7 +444,6 @@ pub async fn put_reaction(
 mod tests {
     use super::*;
     use crate::auth::{RateLimiter, Tickets};
-    use crate::display::DisplayHub;
     use crate::pairing::Pairing;
     use crate::store::Store;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -478,11 +477,7 @@ mod tests {
             limiter: RateLimiter::new(30, 60.0),
             salt: "salt-".repeat(8),
             public_host: "localhost".to_string(),
-            engine_ws: engine_ws.clone(),
-            engine_token_file: token_file.clone(),
-            engine_auth: crate::engine_auth::EngineAuth::Required,
-            engine_probe: Default::default(),
-            engine_home: dir.join("engine"),
+            data_home: dir.join("engine"),
             home: dir.to_path_buf(),
             attachments_dir: dir.join("attachments"),
             local_token: Arc::new(crate::local_token::LocalToken::from_value(
@@ -491,12 +486,10 @@ mod tests {
             )),
             local_computers: Default::default(),
             browsers: Default::default(),
-            display: DisplayHub::spawn(engine_ws, Some(token_file)),
-            display_backend: crate::display_host::default_backend("ws://127.0.0.1:9121/api/ws"),
+            display_backend: crate::display_host::Backend::Host,
             // No desktop sidecar in this test's host: the routes answer 503 naming the
             // variable, which is exactly the standalone container's behaviour.
             desktop: None,
-            relay_sockets: Default::default(),
             reactions: Registry::in_dir(dir),
             routines_host: crate::routines_host::RoutineStore::in_dir(dir),
             audit: Arc::new(crate::audit::AuditLog::in_dir(dir)),
@@ -881,123 +874,5 @@ mod tests {
         assert!(cleared["params"]["payload"].get("emoji").is_some());
     }
 
-    /// The route publishes on the live registry: a subscribed socket hears the change without
-    /// asking for it.
-    #[tokio::test]
-    async fn a_put_reaches_every_live_socket() {
-        let dir = scratch("publish");
-        let st = state(&dir);
-        let mut heard = st.relay_sockets.subscribe();
 
-        let _ = put_reaction(
-            State(Arc::clone(&st)),
-            auth(),
-            Json(put_body(BOT, SESSION, "row:41", "👍", "Mo's Mac")),
-        )
-        .await
-        .expect("stored");
-
-        let line = tokio::time::timeout(std::time::Duration::from_secs(2), heard.recv())
-            .await
-            .expect("the frame was published")
-            .expect("the channel is open");
-        let value: Value = serde_json::from_str(&line).unwrap();
-        assert_eq!(value["params"]["type"], "reaction.updated");
-        assert_eq!(value["params"]["payload"]["emoji"], "👍");
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// A bearer for one paired device. Access tokens are the long-lived credential the relay and a
-    /// script use, and each names its own device — which is what makes this two devices rather than
-    /// one caller twice.
-    fn device_header(st: &Arc<AppState>, device: &str) -> HeaderMap {
-        let token = st.tickets.mint_access(device);
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            axum::http::header::AUTHORIZATION,
-            format!("Bearer {token}").parse().unwrap(),
-        );
-        headers
-    }
-
-    /// The next frame the host publishes, decoded.
-    async fn next_frame(heard: &mut tokio::sync::broadcast::Receiver<String>) -> Value {
-        let line = tokio::time::timeout(std::time::Duration::from_secs(2), heard.recv())
-            .await
-            .expect("the frame was published")
-            .expect("the channel is open");
-        serde_json::from_str(&line).expect("a JSON frame")
-    }
-
-    /// The report, at the route level: "I gave a thumbs-up on the Mac and it never reached the
-    /// phone; on the phone I gave a heart and it never reached the PC."
-    ///
-    /// Two paired devices, one message. A writes and B reads the same emoji; B replaces it and A's
-    /// socket hears the replacement (one badge, not two); B clears it and both the next read and the
-    /// live frame agree it is gone. This is the part of the path the host owns — the frames it emits
-    /// are the ones both apps decode — so a break in it is a break the apps cannot fix.
-    #[tokio::test]
-    async fn two_devices_agree_on_one_reaction_and_on_its_removal() {
-        let dir = scratch("two-devices");
-        let st = state(&dir);
-        let mac = device_header(&st, "device-mac");
-        let phone = device_header(&st, "device-phone");
-        let mut heard = st.relay_sockets.subscribe();
-
-        let _ = put_reaction(
-            State(Arc::clone(&st)),
-            mac.clone(),
-            Json(put_body(BOT, SESSION, "row:7", "👍", "Mo's Mac")),
-        )
-        .await
-        .expect("the Mac's reaction is stored");
-        let set = next_frame(&mut heard).await;
-        assert_eq!(set["params"]["type"], "reaction.updated");
-        assert_eq!(set["params"]["payload"]["message"], "row:7");
-        assert_eq!(set["params"]["payload"]["emoji"], "👍");
-
-        let on_phone = get_reactions(State(Arc::clone(&st)), phone.clone(), Query(get_q(BOT, SESSION)))
-            .await
-            .expect("the phone can read it");
-        assert_eq!(
-            reactions_of(&on_phone.0),
-            vec![("row:7".to_string(), "👍".to_string(), "Mo's Mac".to_string())]
-        );
-
-        // The phone reacts to the same message: it replaces rather than adding a second badge, and
-        // the Mac's open socket hears it without asking.
-        let _ = put_reaction(
-            State(Arc::clone(&st)),
-            phone.clone(),
-            Json(put_body(BOT, SESSION, "row:7", "❤️", "iPhone")),
-        )
-        .await
-        .expect("the phone's replaces it");
-        let replaced = next_frame(&mut heard).await;
-        assert_eq!(replaced["params"]["payload"]["emoji"], "❤️");
-        assert_eq!(replaced["params"]["payload"]["by"], "iPhone");
-        let on_mac = get_reactions(State(Arc::clone(&st)), mac.clone(), Query(get_q(BOT, SESSION)))
-            .await
-            .expect("the Mac reads the same conversation");
-        assert_eq!(reactions_of(&on_mac.0).len(), 1, "one message wears one reaction");
-
-        // Cleared on the phone: the frame says `null` (not "absent"), and the Mac's next read is
-        // empty — so the badge cannot survive on either device.
-        let _ = put_reaction(
-            State(Arc::clone(&st)),
-            phone.clone(),
-            Json(put_body(BOT, SESSION, "row:7", "", "iPhone")),
-        )
-        .await
-        .expect("cleared");
-        let cleared = next_frame(&mut heard).await;
-        assert!(cleared["params"]["payload"]["emoji"].is_null());
-        let after = get_reactions(State(Arc::clone(&st)), mac, Query(get_q(BOT, SESSION)))
-            .await
-            .expect("read");
-        assert!(reactions_of(&after.0).is_empty(), "a cleared reaction is gone on both");
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
 }

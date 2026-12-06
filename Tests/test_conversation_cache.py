@@ -73,15 +73,15 @@ class ResetMeansReset(unittest.TestCase):
                       "otherwise 'reset conversation' reopens the history it was meant to drop")
 
 
-class TheSwiftTestExists(unittest.TestCase):
-    def test_the_promise_is_held_by_a_real_test(self) -> None:
-        path = ROOT / "Tests" / "DuneAppKitTests" / "ConversationCacheTests.swift"
-        text = path.read_text(encoding="utf-8")
-        for name in ("testLeavingABotKeepsWhatWasOnScreen", "testReturningPaintsBeforeTheHostAnswers",
-                     "testAResetConversationDoesNotComeBackFromTheCache", "testOnlyTheMostRecentBotsAreKept"):
-            self.assertIn(name, text)
-        self.assertIn("resumeDelay", text,
-                      "without a slow host the test cannot look at the pane mid-resume")
+class TheCacheHasNoBehaviourTestNow(unittest.TestCase):
+    """The executable half lived in `ConversationCacheTests.swift`, which drove `AppModel` through
+    the deleted gateway's session/resume calls. The cache itself is still pinned above against
+    `AppModel`'s source; restoring a behaviour test needs a seam that scripts the transcript read
+    (`BotEventsClient.fetchMessages`), which does not exist yet."""
+
+    def test_the_cache_mechanism_is_still_pinned_in_source(self) -> None:
+        self.assertIn("conversationCache[botID]", MODEL)
+        self.assertIn("recentTranscripts[id]", MODEL)
 
 
 if __name__ == "__main__":

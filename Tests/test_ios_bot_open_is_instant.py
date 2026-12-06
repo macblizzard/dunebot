@@ -12,9 +12,10 @@ What the open path actually did, in order:
      `endlessSession(select: true)` on the *one shared* `AppModel`: capture, reset, select, resume.
      Two of them interleave at every `await`, each reset bumps `botEpoch` and makes the other's
      resume answer get dropped, and the pane is left saying "Opening…";
-  3. the tap's resume queues on the host behind the launch sweep, which is walking the whole roster
-     one `session.resume` at a time — and the client's own timer for that call is **120 s**, so a
-     wait of 15-20 s had no end in sight and nothing to press;
+  3. the tap's resume used to queue on the host behind the launch sweep, which walked the whole
+     roster one `session.resume` at a time — and the client's own timer for that call is **120 s**,
+     so a wait of 15-20 s had no end in sight and nothing to press. The sweep is gone (one
+     transcript per bot is served over HTTP), and the open path still keeps its own deadline.
   4. on the main actor, painting a transcript joined the sent-attachment vault (a JSON read plus the
      bytes of every picture the chat sent), and every user row re-read the bytes of every picture it
      referenced **in its body** — a new read on every body pass, including the 25 a second a
@@ -57,7 +58,7 @@ OPEN_PATH = {
     "endOpen": "public func endOpen(_ botID: String) {",
     "restoreConversation": "public func restoreConversation(for botID: String) -> Bool {",
     "endlessSession": "public func endlessSession(for botID: String, select: Bool = true) async -> SessionID? {",
-    "openStoredConversation": "func openStoredConversation(_ stored: SessionID, botID: String,",
+    "openHarnessConversation": "private func openHarnessConversation(_ botID: String) async -> SessionID? {",
     "paintCachedConversation": "private func paintCachedConversation(_ id: SessionID, botID: String? = nil) async -> Bool {",
 }
 
@@ -87,8 +88,8 @@ class TheOpenPathBlocksNothing(unittest.TestCase):
                 self.assertNotIn(sync_door, body, f"{signature} reaches a queue.sync door")
 
     def test_the_host_call_is_honoured_with_a_deadline_and_a_retry(self) -> None:
-        # `session.resume` is answered on a 120 s client timer. The pane stops waiting `openDeadline`
-        # later, says so, and offers the tap — it does not wait the transport out.
+        # The host's transcript read has the client's own long timer. The pane stops waiting
+        # `openDeadline` later, says so, and offers the tap — it does not wait the transport out.
         self.assertIn("public static let openDeadline: TimeInterval = 12", MODEL)
         body = member(MODEL, OPEN_PATH["openNow"])
         self.assertIn("Task.sleep(for: .seconds(Self.openDeadline))", body)
@@ -219,10 +220,10 @@ class NothingRasterisesOrReadsInABody(unittest.TestCase):
                       "an unbounded cache of picture bytes is a leak with extra steps")
 
     def test_the_open_path_uses_the_off_main_join(self) -> None:
+        # The cached paint joins the sent-attachment vault off the main actor, so the first frame
+        # never waits on a JSON read and the bytes of every picture the chat sent.
         self.assertIn("await SentAttachmentVault.decorated(cached.messages, sessionID: id)",
                       member(MODEL, OPEN_PATH["paintCachedConversation"]))
-        warm = member(MODEL, "private func warmConversation(_ botID: String, session: SessionID,")
-        self.assertIn("await SentAttachmentVault.decorated(entries, sessionID: session)", warm)
 
     def test_no_avatar_is_rasterised_on_the_open_path(self) -> None:
         # `ImageRenderer` is main-actor work and belongs to the banner cache at launch, never to a
@@ -231,29 +232,6 @@ class NothingRasterisesOrReadsInABody(unittest.TestCase):
         for forbidden in ("ImageRenderer", "BotAvatarIcon.png", "PushIcon.png", "MobileFaceCache"):
             self.assertNotIn(forbidden, row)
             self.assertNotIn(forbidden, member(SCREEN, "private func openConversation() async {"))
-
-
-class TheSweepYieldsToThePerson(unittest.TestCase):
-    def test_a_user_open_outranks_the_launch_sweep(self) -> None:
-        prefetch = MODEL.split("public func prefetchConversations() async {", 1)[1]
-        prefetch = prefetch.split("    /// The conversation the host says this bot has right now", 1)[0]
-        self.assertIn("guard openingBotID == nil, !Task.isCancelled else { return }", prefetch,
-                      "never start the sweep behind an open")
-        self.assertIn("let sweepUnder = userOpenGeneration", prefetch)
-        loop = prefetch.split("for bot in bots", 1)[1].split("// One line for the whole sweep", 1)[0]
-        # `return`, not `break`: the walk stops *and* nothing behind the tapped resume runs, which
-        # is what "the sweep stands down on a tap" means now that the sweep has its own task.
-        self.assertIn(
-            "if Task.isCancelled || openingBotID != nil || sweepUnder != userOpenGeneration { return }",
-            loop,
-            "a tap has to end the walk, not queue behind it",
-        )
-        self.assertIn("catch is CancellationError {", prefetch)
-        # And the bump itself lives in the gate the tap goes through — which also cancels the walk.
-        gate = member(MODEL, OPEN_PATH["beginOpen"])
-        self.assertIn("userOpenGeneration &+= 1", gate)
-        self.assertIn("prefetchTask?.cancel()", gate,
-                      "a tap must cancel the walk mid-flight, not wait for its next iteration")
 
 
 if __name__ == "__main__":

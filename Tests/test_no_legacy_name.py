@@ -67,8 +67,6 @@ NEEDLES = {
 ENGINE = {
     "fixtures/NOTES.md":
         "the capture notes beside the recorded frames: they quote the engine's version and wording",
-    "duned/src/gateway_guard.rs":
-        "detects the engine's own `gateway run` argv and reads its home variable from /proc",
     "duned/src/attachment_refs.rs":
         "engine profile paths (`~/.hermes/profiles/…`) in the attachment-reference parser's cases",
     "duned/src/harness/images.rs":
@@ -76,20 +74,11 @@ ENGINE = {
     "duned/src/preflight.rs":
         "refuses a state directory that is really an engine home, and says which one it found",
     "duned/src/host_env.rs": "looks for the `.env` beside the engine home and inside DUNE_HOME",
-    "duned/src/bot_message.rs": "falls back to `~/.hermes/profiles` when no engine home is set",
     "duned/src/main.rs": "detects the engine home; prints the engine's own command in its errors",
     "duned/src/cli.rs": "the `duned status` message names the engine command to start",
-    "duned/src/engine_auth.rs": "documents the engine's `/api/ws` auth behaviour it works around",
-    "duned/src/messages.rs": "names the engine's `hermes_state_mutations.py`, whose rows it reads",
-    "duned/src/routes.rs": "documents the engine home (`HERMES_HOME`) the route serves",
     "duned/tests/cli.rs": "asserts the refusal message about an engine home",
-    "duned/assets/agent-skills/bot-desktop/SKILL.md":
-        "the skill's shell reads the engine's home variable and its `~/.hermes` directory",
     "duned/assets/agent-skills/agent-cards/SKILL.md":
         "names the engine's desktop host API (`window.hermes.send`, `data-hermes-send`)",
-    "duned/assets/agent-skills/bin/dune_browser.py":
-        "imports the engine's install root, `/usr/local/lib/hermes-agent`, via its own env var",
-    "duned/assets/agent-skills/bin/dune_desktop.py": "same engine install root as the browser helper",
     "duned/assets/genui/sdk.mjs": "re-exports the slice of the engine's `@hermes/plugin-sdk`",
     "duned/assets/genui/README.md": "names `@hermes/plugin-sdk`, the specifier the plugin imports",
     "duned/assets/genui/host.html": "maps the `@hermes/plugin-sdk` specifier to the local slice",

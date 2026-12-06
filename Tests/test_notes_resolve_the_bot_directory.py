@@ -19,17 +19,17 @@ class BothLayoutsAreKnown(unittest.TestCase):
     def setUp(self) -> None:
         self.text = DOCS.read_text()
 
-    def test_the_engine_layout_is_still_the_first_answer(self) -> None:
-        self.assertIn('st.engine_home.join("profiles").join(profile)', self.text)
+    def test_there_is_one_layout(self) -> None:
+        self.assertNotIn('data_home.join("profiles")', self.text)
 
     def test_a_direct_host_falls_back_to_its_own_bot_directory(self) -> None:
         self.assertIn('st.home.join("bots").join(profile)', self.text,
                       "a direct host keeps bots under <state>/bots, not profiles/")
 
-    def test_the_fallback_is_chosen_by_existence_not_by_a_flag(self) -> None:
+    def test_the_bot_directory_is_the_whole_answer(self) -> None:
         start = self.text.index("fn profile_dir")
         body = self.text[start : self.text.index("\n}\n", start)]
-        self.assertIn("if engine.is_dir()", body, "the first layout wins only when it is really there")
+        self.assertIn('st.home.join("bots").join(profile)', body)
 
     def test_a_write_still_refuses_a_symlinked_note(self) -> None:
         self.assertIn("refusing to write through a symlink", self.text)

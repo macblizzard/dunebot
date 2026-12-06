@@ -67,18 +67,20 @@ class TheDescriptionSaveTakesTheRouteTheHostHas(unittest.TestCase):
         self.assertIn("parts[parts.count - 1] = escaped", body)
         self.assertIn("components.path = parts.joined(separator: \"/\")", body)
 
-    def test_appmodel_configure_description_routes_through_the_table(self):
+    def test_appmodel_configure_description_writes_the_patch_the_host_serves(self):
         body = function_body(MODEL_SRC, "public func configureDescription(botID: String")
-        self.assertIn("path(for: .botEdit, bot: botID)", body)
         self.assertIn("client.editBot(botID, persona: text, model: nil, driver: nil)", body,
                       "a harness bot's description is its binding's persona, written by PATCH bots")
-        # The engine's `profiles.configure` stays as the engine branch, and only there.
-        self.assertIn("client.configureDescription(profile: botID, description: text)", body)
+        # The engine's `profiles.configure` went with the engine; there is no second route to try.
+        self.assertNotIn("configureDescription(profile:", body)
+        self.assertNotIn("path(for:", body,
+                         "the edit is the one route the daemon serves, not a table lookup")
 
     def test_save_soul_uses_its_own_capability_not_the_description_route(self):
         body = function_body(MODEL_SRC, "public func saveSoul(_ text: String, for profile: BotID)")
-        self.assertIn("path(for: .botSoul, bot: profile)", body)
         self.assertIn("events.putInstructions(bot: profile, name: nil, text: text)", body)
+        self.assertNotIn("client.editBot", body,
+                         "the persona write is the instructions route, not the bot PATCH")
 
 
 class TheRefusalNamesTheRouteAndTheBot(unittest.TestCase):

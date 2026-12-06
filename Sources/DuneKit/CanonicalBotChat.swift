@@ -140,21 +140,4 @@ public enum CanonicalBotChat {
         EndlessSessionPolicy.storedID(raw)
     }
 
-    /// Whether a failure means "another session already holds this title".
-    ///
-    /// The host raises `ValueError("Title 'Bot Chat' is already in use by session …")` from
-    /// `_resolve_title_conflict`, which the gateway surfaces as an RPC error rather than a code a
-    /// client can match on. The message is the only witness available, so it is matched literally —
-    /// and the consequence of a false negative is only that the caller tries a plain create.
-    public static func isTitleConflict(_ error: Error) -> Bool {
-        guard case let GatewayError.rpc(rpc) = error else { return false }
-        return rpc.message.lowercased().contains("already in use")
-    }
-
-    /// Whether a failure means "this gateway does not know the parameter/method at all" — an older
-    /// host, which must degrade to the pre-canonical behaviour instead of blocking the open.
-    public static func isUnsupported(_ error: Error) -> Bool {
-        guard case let GatewayError.rpc(rpc) = error else { return false }
-        return rpc.code == -32601 || rpc.code == 4001 && rpc.message.lowercased().contains("unknown")
-    }
 }

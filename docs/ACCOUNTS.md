@@ -71,8 +71,8 @@ What it writes, besides the `users` row:
 | | `tailnet_name` | the address the wizard saw, when there was one |
 | | `completed_at` | when |
 
-A `documents` row because it is written once and read by one key; it survives an engine swap like
-every other bridge-owned fact, and a missing or half-written one is treated as "no record" rather than
+A `documents` row because it is written once and read by one key; it survives a driver change like
+every other host-owned fact, and a missing or half-written one is treated as "no record" rather than
 guessed at.
 
 ### Changing it afterwards
@@ -147,8 +147,7 @@ Same `/v1` prefix and the same `{"detail": "…"}` error shape as every other ro
 * **`sessions`** is the device list — every sign-in, live *and* revoked, with `paired: true` only on a
   legacy device row written before pairing was removed. `current: true` is the row you are using.
 * **`delete`** revokes a sign-in. When the session id is a legacy device id (how `pair/claim` used to
-  write it), it also revokes the `devices` row, nulls its refresh hash and closes its open relay
-  sockets — one action, both tables. `DELETE /v1/devices/{id}` does the mirror image.
+  write it), it also revokes the `devices` row and nulls its refresh hash — one action, both tables. `DELETE /v1/devices/{id}` does the mirror image.
 * **`…/revoked`** is the second step, and only for a row that is already revoked: it forgets the
   session — the row, plus the `devices` row, uploads and banner target when a legacy pairing stands
   behind it — and answers `{removed, id}`. A live session is refused with the sentence that names the
@@ -289,7 +288,7 @@ removal holds.
 
 * call every `/v1` route that accepts a bearer — the bot roster, conversations, sending prompts,
   approvals, uploads, downloads, cards, provider and model settings, the update route;
-* open the WebSocket relay and read the conversation the host relays;
+* open a bot's event stream and read its conversation;
 * list and revoke **other** sessions on this host (that is what the device list is for), so a stolen
   token can sign the owner out of their own devices — a nuisance, and a detectable one;
 * read the web app at `/app/*` if it is pasted into a cookie.

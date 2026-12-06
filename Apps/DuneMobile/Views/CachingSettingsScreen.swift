@@ -204,7 +204,7 @@ struct CachingSettingsScreen: View {
 
 #if DEBUG
 private struct CachingSettingsPreview: View {
-    @StateObject private var model = AppModel(client: PreviewGatewayClient())
+    @StateObject private var model = AppModel(client: PreviewHostClient())
 
     var body: some View {
         NavigationStack {

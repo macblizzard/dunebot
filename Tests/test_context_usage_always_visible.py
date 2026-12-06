@@ -43,8 +43,8 @@ PHONE_SCREEN = (ROOT / "Apps" / "DuneMobile" / "Views" / "ConversationScreen.swi
 MAC_STORE = (ROOT / "Apps" / "DuneMac" / "Workspace" / "WorkspaceStore.swift").read_text(encoding="utf-8")
 PHONE_APP = (ROOT / "Apps" / "DuneMobile" / "DuneMobileApp.swift").read_text(encoding="utf-8")
 ROW = (ROOT / "Sources" / "DuneUI" / "ComposerSessionRow.swift").read_text(encoding="utf-8")
-DECODER = (ROOT / "Sources" / "DuneKit" / "GatewayEventDecoder.swift").read_text(encoding="utf-8")
-CLIENT = (ROOT / "Sources" / "DuneKit" / "GatewayClient.swift").read_text(encoding="utf-8")
+DECODER = (ROOT / "Sources" / "DuneKit" / "BotEventsClient.swift").read_text(encoding="utf-8")
+CLIENT = (ROOT / "Sources" / "DuneKit" / "ClientModels.swift").read_text(encoding="utf-8")
 
 
 def member(text: str, signature: str) -> str:
@@ -116,7 +116,7 @@ class TheNumberIsKeptPerBot(unittest.TestCase):
         self.assertIn("Self.defaults.set(data, forKey: contextUsageKey)", save)
         self.assertIn('private var contextUsageKey: String { "dunebot.contextUsage.\\(hostName)" }', MODEL,
                       "two paired hosts must not share one bot's numbers")
-        self.assertIn("loadContextUsage()", member(MODEL, "public init(client: GatewayClientProtocol,"),
+        self.assertIn("loadContextUsage()", member(MODEL, "public init(client: HostClientProtocol,"),
                       "a record nobody reads on launch is a file, not a feature")
 
 
@@ -188,12 +188,6 @@ class TheSessionTravelsWithTheNumber(unittest.TestCase):
                         "the claim has to be dropped before the id moves, or the pick deletes the "
                         "record of the conversation it will return to")
 
-    def test_the_resolved_conversation_checks_the_stored_number(self) -> None:
-        open = member(MODEL, "private func adoptStoredConversation(_ stored: SessionID, botID: String,")
-        self.assertIn("restoreContextUsage(for: botID, session: stored)", open,
-                      "the host names the conversation on open, and that is when a stored number is "
-                      "either put back or left alone")
-
     def test_a_mismatch_deletes_the_stored_copy(self) -> None:
         forget = member(MODEL, "private func forgetContextUsage(for botID: String?, keeping session: SessionID) {")
         self.assertIn("record.session != session", forget)
@@ -204,9 +198,9 @@ class TheSessionTravelsWithTheNumber(unittest.TestCase):
         reset = member(MODEL, "public func resetEndlessSession(")
         self.assertIn("forgetContextUsage(for: botID)", reset,
                       "a deleted conversation must not come back as a number")
-        compact = MODEL.split("await refreshTranscript(sid)", 1)[1]
+        compact = MODEL.split("private func compressHostConversation(_ bot: BotID) async {", 1)[1]
         compact = compact.split("compactionNotice = \"conversation compacted\"", 1)[0]
-        self.assertIn("forgetContextUsage(for: selectedBotID)", compact,
+        self.assertIn("forgetContextUsage(for: bot)", compact,
                       "a pre-compaction size is not the size of this chat")
 
     def test_a_bot_switch_claims_nothing_on_the_way_out(self) -> None:
@@ -231,9 +225,11 @@ class NothingIsInvented(unittest.TestCase):
             self.assertNotIn("count", value, f"`context{field}` counts rows, not tokens")
 
     def test_the_host_report_is_the_only_shape_it_understands(self) -> None:
-        self.assertIn('guard let usage = payload["usage"]?.objectValue', DECODER)
-        self.assertIn('let used = usage["context_used"]?.intValue', DECODER,
-                      "`context_used` on `message.complete` is the only source")
+        # A harness host reports its running total on the turn's final frame; the only writer is
+        # `claimContextUsage`, reached from that frame's numbers and the catalogue's window.
+        self.assertIn('usage["session_total_tokens"]', DECODER,
+                      "the turn's usage block is the only source")
+        self.assertIn("claimContextUsage(used: sessionTotal, max: 0", MODEL)
         self.assertIn("case .contextUsage(let session, let used, let max, _):", MODEL)
 
     def test_nothing_on_open_reports_it_so_the_stored_number_stands(self) -> None:
@@ -254,8 +250,7 @@ class NothingIsInvented(unittest.TestCase):
 
     def test_a_resume_does_not_wipe_the_restored_number(self) -> None:
         for signature in ("private func adoptResume(",
-                          "private func paintCachedConversation(",
-                          "private func adoptStoredConversation("):
+                          "private func paintCachedConversation(",):
             body = member(MODEL, signature)
             self.assertNotIn("contextUsed = nil", body,
                              f"{signature} clears a number that no open call can replace")

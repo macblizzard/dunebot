@@ -191,30 +191,17 @@ class InstallerCase(unittest.TestCase):
         binary.write_text(fake_binary(), encoding="utf-8")
         binary.chmod(0o755)
 
-        plugin_dir = self.root / "pkg" / "dune-genui" / "desktop"
-        plugin_dir.mkdir(parents=True)
-        (plugin_dir / "plugin.js").write_text("console.log('plugin')\n", encoding="utf-8")
-        tarball = release / "dune-genui-plugin.tar.gz"
-        with tarfile.open(tarball, "w:gz") as archive:
-            archive.add(self.root / "pkg" / "dune-genui", arcname="dune-genui")
-
         (release / "SHA256SUMS").write_text(
-            f"{sha256(binary)}  duned-{HOST}\n"
-            f"{sha256(tarball)}  dune-genui-plugin.tar.gz\n",
+            f"{sha256(binary)}  duned-{HOST}\n",
             encoding="utf-8",
         )
         return release
 
     def install_args(self, name: str = "run") -> list[str]:
         base = self.root / name
-        # The engine home this names has to be a real one: the installer validates --engine-home
-        # (it must exist and contain profiles/) before it writes anything, so a fixture that only
-        # named a path would now be refused before reaching what the test is actually about.
-        (base / "engine" / "profiles").mkdir(parents=True, exist_ok=True)
         return [
             "--prefix", str(base / "opt"),
             "--state-dir", str(base / "state"),
-            "--engine-home", str(base / "engine"),
             "--user", "root",
         ]
 
@@ -253,7 +240,7 @@ class TheInstallerShips2Paths(unittest.TestCase):
         self.assertIn('SOURCE_BIN="$SRC/duned/target/release/$BIN_NAME"', INSTALL)
 
     def test_every_option_the_docs_promise_exists(self) -> None:
-        for flag in ("--from-source", "--prefix", "--state-dir", "--engine-home", "--uninstall"):
+        for flag in ("--from-source", "--prefix", "--state-dir", "--uninstall"):
             self.assertIn(f"{flag})", INSTALL, f"{flag} is documented but not parsed")
         self.assertIn("--purge", INSTALL)
 
@@ -270,19 +257,15 @@ class ItVerifiesWhatItDownloads(InstallerCase):
         self.release = self.make_release()
 
     def test_a_local_release_installs_everything_it_promises(self) -> None:
-        engine = self.root / "run" / "engine"
-        (engine / "profiles" / "default").mkdir(parents=True)
         done = self.run_installer(
             *self.install_args(), DUNE_BASE_URL=f"file://{self.release}"
         )
         self.assertEqual(done.returncode, 0, done.stderr + done.stdout)
         self.assertIn(f"checksum ok: duned-{HOST}", done.stdout)
-        self.assertIn("checksum ok: dune-genui-plugin.tar.gz", done.stdout)
 
         binary = self.root / "run" / "opt" / "bin" / "duned"
         self.assertTrue(binary.is_file())
         self.assertTrue(os.access(binary, os.X_OK))
-        self.assertTrue((engine / "plugins" / "dune-genui" / "desktop" / "plugin.js").is_file())
 
         env_file = (self.root / "conf" / "duned.env").read_text(encoding="utf-8")
         self.assertIn(f"DUNE_HOME={self.root / 'run' / 'state'}", env_file)
@@ -296,11 +279,7 @@ class ItVerifiesWhatItDownloads(InstallerCase):
 
     def test_a_tampered_asset_is_not_installed(self) -> None:
         sums = self.release / "SHA256SUMS"
-        sums.write_text(
-            "0" * 64 + f"  duned-{HOST}\n"
-            + [line for line in sums.read_text().splitlines() if "plugin" in line][0] + "\n",
-            encoding="utf-8",
-        )
+        sums.write_text("0" * 64 + f"  duned-{HOST}\n", encoding="utf-8")
         done = self.run_installer(
             *self.install_args("bad"), DUNE_BASE_URL=f"file://{self.release}"
         )
@@ -308,25 +287,6 @@ class ItVerifiesWhatItDownloads(InstallerCase):
         self.assertIn("checksum mismatch", done.stderr)
         self.assertFalse((self.root / "bad" / "opt" / "bin" / "duned").exists(),
                          "a binary that failed verification was installed")
-
-    def test_an_archive_that_escapes_the_plugin_directory_is_refused(self) -> None:
-        evil = self.root / "pkg" / "escape"
-        evil.mkdir()
-        (evil / "payload").write_text("x", encoding="utf-8")
-        tarball = self.release / "dune-genui-plugin.tar.gz"
-        with tarfile.open(tarball, "w:gz") as archive:
-            archive.add(evil / "payload", arcname="../dune-genui/payload")
-        (self.release / "SHA256SUMS").write_text(
-            f"{sha256(self.release / f'duned-{HOST}')}  duned-{HOST}\n"
-            f"{sha256(tarball)}  dune-genui-plugin.tar.gz\n",
-            encoding="utf-8",
-        )
-        done = self.run_installer(
-            *self.install_args("evil"), DUNE_BASE_URL=f"file://{self.release}"
-        )
-        self.assertEqual(done.returncode, 1)
-        self.assertIn("parent paths", done.stderr)
-
 
 class ItRefusesWhatItCannotRun(InstallerCase):
     def test_an_unsupported_platform_says_what_is_supported(self) -> None:
@@ -344,38 +304,19 @@ class ItRefusesWhatItCannotRun(InstallerCase):
         self.assertEqual(done.returncode, 1)
         self.assertIn("must differ", done.stderr)
 
-    def test_a_missing_engine_home_is_named_not_guessed(self) -> None:
-        write_stubs(self.stubs)
-        empty = self.root / "no-engine"
-        empty.mkdir()
-        done = self.run_installer(
-            "--prefix", str(self.root / "x" / "opt"),
-            "--state-dir", str(self.root / "x" / "state"),
-            "--engine-home", str(empty),
-        )
-        self.assertEqual(done.returncode, 1)
-        self.assertIn("does not exist", done.stderr) if False else None
-        self.assertIn("engine home", done.stderr)
-
-
 class UninstallRemovesWhatWasInstalled(InstallerCase):
     def setUp(self) -> None:
         super().setUp()
         write_stubs(self.stubs)
         base = self.root / "gone"
-        self.prefix, self.state, self.engine = base / "opt", base / "state", base / "engine"
+        self.prefix, self.state = base / "opt", base / "state"
         self.conf = self.root / "conf"
-        for path in (
-            self.prefix / "bin", self.state, self.engine / "plugins" / "dune-genui" / "desktop",
-        ):
+        for path in (self.prefix / "bin", self.state):
             path.mkdir(parents=True)
         (self.prefix / "bin" / "duned").write_text(fake_binary(), encoding="utf-8")
         (self.state / "bridge.db").write_text("devices", encoding="utf-8")
-        (self.engine / "plugins" / "dune-genui" / "desktop" / "plugin.js").write_text("x")
         (self.conf).mkdir(exist_ok=True)
-        (self.conf / "duned.env").write_text(
-            f"DUNE_HOME={self.state}\nDUNED_ENGINE_HOME={self.engine}\n", encoding="utf-8"
-        )
+        (self.conf / "duned.env").write_text(f"DUNE_HOME={self.state}\n", encoding="utf-8")
         unit_dir = Path(self.env["DUNE_UNIT_DIR"])
         unit_dir.mkdir(exist_ok=True)
         (unit_dir / "duned.service").write_text("[Service]\n", encoding="utf-8")
@@ -387,13 +328,12 @@ class UninstallRemovesWhatWasInstalled(InstallerCase):
             "--state-dir", str(self.state),
         )
 
-    def test_it_removes_the_binary_config_and_plugin(self) -> None:
+    def test_it_removes_the_binary_and_config(self) -> None:
         done = self.uninstall()
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertFalse((self.prefix / "bin" / "duned").exists())
         self.assertFalse((Path(self.env["DUNE_UNIT_DIR"]) / "duned.service").exists())
         self.assertFalse((self.conf / "duned.env").exists())
-        self.assertFalse((self.engine / "plugins" / "dune-genui").exists())
 
     def test_it_keeps_state_by_default_and_deletes_it_with_purge(self) -> None:
         self.uninstall()
@@ -441,9 +381,6 @@ class ItPublishesTheService(InstallerCase):
         super().setUp()
         write_stubs(self.stubs)
         self.release = self.make_release()
-        engine = self.root / "run" / "engine"
-        (engine / "profiles" / "default").mkdir(parents=True)
-
     def install(self, *extra: str, **env: str) -> subprocess.CompletedProcess:
         return self.run_installer(
             *self.install_args(), *extra, DUNE_BASE_URL=f"file://{self.release}", **env
@@ -574,13 +511,12 @@ class TheDocsDescribeThisHost(unittest.TestCase):
         self.assertIn("checksum", self.install_doc.lower())
 
     def test_the_three_requirements_are_stated(self) -> None:
-        self.assertIn("One gateway per engine home", self.install_doc)
-        self.assertIn("share a UID", self.install_doc)
-        self.assertIn("dune-genui", self.install_doc)
+        self.assertIn("run as the service account", self.install_doc)
+        self.assertIn("State is one directory", self.install_doc)
+        self.assertIn("no public port", self.install_doc)
 
     def test_it_says_how_to_verify_and_uninstall(self) -> None:
         self.assertIn("/v1/health", self.install_doc)
-        self.assertIn("serve --isolated", self.install_doc)
         self.assertIn("--uninstall", self.install_doc)
         self.assertIn("--purge", self.install_doc)
 
@@ -692,18 +628,12 @@ class TheDeployUnitsMatchWhatIsInstalled(unittest.TestCase):
     def test_the_installer_writes_that_same_shape(self) -> None:
         self.assertIn('BIN="$PREFIX/bin/$BIN_NAME"', INSTALL)
         self.assertIn("EnvironmentFile=-$CONF/duned.env", INSTALL)
-        self.assertIn("ReadWritePaths=$STATE $ENGINE_HOME", INSTALL)
+        self.assertIn("ReadWritePaths=$STATE", INSTALL)
 
     def test_the_launchd_plist_points_at_the_installed_paths(self) -> None:
         plist = (ROOT / "deploy" / "com.duned.plist").read_text(encoding="utf-8")
         self.assertIn("/opt/dune/bin/duned", plist)
         self.assertIn("/var/lib/duned", plist)
-
-    def test_the_plugin_bundle_is_vendored(self) -> None:
-        bundle = ROOT / "setup" / "plugins" / "dune-genui" / "desktop" / "plugin.js"
-        self.assertTrue(bundle.is_file(), "the installer has nothing to put in the engine")
-        self.assertGreater(bundle.stat().st_size, 1024)
-
 
 class TheScriptIsSyntacticallyValid(unittest.TestCase):
     def test_sh_parses_it(self) -> None:
@@ -713,8 +643,7 @@ class TheScriptIsSyntacticallyValid(unittest.TestCase):
     def test_help_lists_every_documented_flag(self) -> None:
         done = subprocess.run(["sh", str(INSTALLER), "--help"], capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stderr)
-        for flag in ("--from-source", "--prefix", "--state-dir", "--engine-home", "--uninstall",
-                     "--no-serve"):
+        for flag in ("--from-source", "--prefix", "--state-dir", "--uninstall", "--no-serve"):
             self.assertIn(flag, done.stdout)
 
     @unittest.skipUnless(shutil.which("shellcheck"), "shellcheck is not installed")

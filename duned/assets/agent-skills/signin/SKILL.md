@@ -82,7 +82,7 @@ The desktop sleeps when idle, so open the page first — this wakes it, clears a
 profile without a connection, launches the browser and waits until the sign-in extension is attached:
 
 ```bash
-@@BIN@@/dune_browser.py open https://www.doctolib.de/patient/login
+duned tool browser open https://www.doctolib.de/patient/login
 ```
 
 Do not start a browser another way. A second Chromium against the same profile only prints "Opening in
@@ -172,7 +172,7 @@ ask the owner to paste the password instead.
 ## When it does not work
 
 - **"no browser connected"** — the desktop slept or the worker was suspended. The CLI already pings and
-  waits two 20 s windows before saying this; if it does, run `dune_browser.py open` again (it wakes the
+  waits two 20 s windows before saying this; if it does, run `duned tool browser open` again (it wakes the
   desktop and waits for the extension) or set `DUNE_BROWSER_WAIT_SECONDS` to wait longer.
 - **"the DevTools browser is showing <url>, not <site>"** — no extension is connected, and the only browser
   with a debugging port is on another page. Nothing was typed: navigate it to the site, then ask again.
@@ -180,7 +180,7 @@ ask the owner to paste the password instead.
   but the extension is not. Open the sign-in form and use `ask` for that one page, or restore the extension.
 - **"no field matching X"** — a browser is connected and its page is the one printed. Re-enter the sign-in
   form (`login` does this), then ask again; the line names the fields the probe saw, so compare them.
-- **A card is raised but nothing lands** — the page moved. Check with `probe` (see the `bot-desktop` skill):
+- **A card is raised but nothing lands** — the page moved. Check with `probe` (see the `bot-computer` skill):
   if there is no sign-in form, `login` re-enters it; if the browser is on a search page, the site redirected.
 - **The extension is stale after an update** — Chrome binds an unpacked extension to its **path**, so new
   files in an old directory are never loaded. The installer writes each version to its own

@@ -74,10 +74,9 @@ class SwitchingBotsResettlesThePill(unittest.TestCase):
                       "the provider is the other half of the wrong-model pill")
 
     def test_deleting_the_open_bot_re_names_the_pill(self) -> None:
-        (delete,) = [m for m in re.finditer(
-            r"public func deleteBot\(_ profile: String\) async throws \{(.*?)\n    \}",
-            MODEL_CODE, re.S)]
-        body = delete.group(1)
+        body = between(MODEL_CODE,
+                       "public func deleteBot(_ profile: String) async throws {",
+                       "public func setBotEnabled(")
         self.assertIn("modelLabel = nil", body)
         self.assertIn("await loadModelLabel()", body,
                       "the replacement bot's model never reaches the pill after a delete")
@@ -107,9 +106,8 @@ class TheAnswerBelongsToTheBotThatAsked(unittest.TestCase):
         self.assertIn("modelProvider = answer.provider", LOAD)
 
     def test_each_read_is_scoped_to_the_bot_it_asked_about(self) -> None:
-        # Both transports take the captured id: the engine's `model.options` per profile, the
-        # host's `GET /v1/models?bot=`. An unscoped read answers for the gateway's default profile.
-        self.assertIn("client.modelCatalog(profile: botID)", LOAD)
+        # The host's `GET /v1/models?bot=` takes the captured id: an unscoped read answers for the
+        # host's default bot, which is the wrong pill on every other row.
         self.assertIn("modelCatalog(for: botID)", LOAD)
         self.assertNotIn("profile: selectedBotID", LOAD)
         self.assertNotIn("for: selectedBotID", LOAD)
@@ -153,21 +151,16 @@ class TheBindingAnswersBeforeAnythingThatCanBeSilent(unittest.TestCase):
         of the other two sources, and `SessionLine.model` leaves a slashed name whole — so the pill
         reads `opencode-go/deepseek-v4.1-flash`, never `Model`.
         """
-        # The binding is asked BEFORE the route table now, so the arm is the first `if` of the whole
-        # chain rather than the first `else if` of the host branch. The earlier version of this guard
-        # passed while the engine branch above it answered first and nothing was ever read — which is
-        # how the pill kept printing `Model`. The claim it must pin is the *order*: the binding read
-        # comes before the branch that can short-circuit it.
+        # The binding is asked before any other source, and its answer is the first branch of the
+        # chain: a bot that has a model can never fall through to a silence.
         self.assertIn("if let boundModel {", LOAD,
                       "the binding's answer is the chain's first branch")
         arm = LOAD.index("if let boundModel {")
         read = LOAD.index("client.botBinding(bot: botID)")
         self.assertLess(read, arm, "the binding is used before it is read")
-        self.assertLess(arm, LOAD.index("isEnginePath(.botEdit)"),
-                        "the route table still decides before the binding is asked")
         self.assertLess(arm, LOAD.index("if !pinned.isEmpty"))
         self.assertLess(arm, LOAD.index("else if let botID, let catalogue"))
-        bound_body = LOAD[arm:LOAD.index("} else if botID == nil || isEnginePath(.botEdit) {", arm)]
+        bound_body = LOAD[arm:LOAD.index("} else {", arm)]
         self.assertNotIn("selectedBot", bound_body,
                          "the binding's arm must not consult the roster it outranks")
         self.assertNotIn("harnessRoster", bound_body,
@@ -182,8 +175,7 @@ class TheBindingAnswersBeforeAnythingThatCanBeSilent(unittest.TestCase):
                       "the client must GET the bot's own route (`duned/src/bot_admin.rs` "
                       "`read_route`), not a second catalogue")
         self.assertIn('HostBotBinding(model: field("model"), harness: field("harness"))', pointer)
-        client = (ROOT / "Sources" / "DuneKit" / "GatewayClient.swift").read_text(encoding="utf-8")
-        self.assertIn("func botBinding(bot: String) async throws -> HostBotBinding", client,
+        self.assertIn("func botBinding(bot: String) async throws -> HostBotBinding", pointer,
                       "the protocol must expose the binding, or the app cannot ask for it")
 
     def test_the_fallback_word_is_reached_only_after_four_answers(self) -> None:

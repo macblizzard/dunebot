@@ -115,7 +115,7 @@ public struct LaunchReadiness: Equatable, Sendable {
     /// Twelve seconds.
     ///
     /// Chosen against the reads this gate waits for, not picked for roundness: `profiles.list` and
-    /// `session.list` each have their own transport timeout in `GatewayClientActor`, and a phone
+    /// `session.list` each have their own transport timeout in the HTTP client, and a phone
     /// coming back from the background re-dials a sleeping host. A cold host that answers at all
     /// answers well inside this; one that does not is not going to, and twelve seconds is about as
     /// long as a splash is believable.

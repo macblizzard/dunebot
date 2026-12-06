@@ -1,6 +1,6 @@
 # Dunebot in a container
 
-The container runs `duned` only: the account sign-in, the device registry, the relay and the web app.
+The container runs `duned` only: the account sign-in, the device registry, conversations and the web app.
 The full deployment detail lives in [`deploy/docker/README.md`](../deploy/docker/README.md); this page
 states the account rules, because they are the same inside a container as on a host.
 
@@ -41,7 +41,6 @@ out. It appears in the account's device list and can be revoked there; nothing c
   shape is `tailscale serve`.
 - On a LAN-only host the **password is the perimeter**: there is no tailnet identity in front of the
   port and no second factor behind it (`docs/ACCOUNTS.md` §4–§5).
-- The engine is separate. `DUNED_ENGINE_WS` must point at its WebSocket API.
 
 ## Keeping the four harnesses current
 

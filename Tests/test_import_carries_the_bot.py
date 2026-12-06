@@ -67,8 +67,8 @@ def test_a_direct_host_schedules_its_own_routines() -> None:
     assert "carries no prompt" in BACKUP, (
         "a routine with nothing to run is dropped without a word"
     )
-    assert BACKUP.count("restart_required = true") == 1, (
-        "restart_required is set on more than one path; this host's scheduler needs no restart"
+    assert BACKUP.count("restart_required = true") == 0, (
+        "this host's scheduler needs no restart; no path may claim one"
     )
 
 

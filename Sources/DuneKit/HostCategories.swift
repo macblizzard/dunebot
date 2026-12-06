@@ -10,7 +10,7 @@ import Foundation
 /// * `404` — a host older than the route. Same meaning for the caller: ask the engine.
 ///
 /// That distinction lives here, in `meansEngineOwns`, and is consulted in exactly one place
-/// (`BotCategoryRoutes`, `Sources/DuneAppKit/BotCategoryRoutes.swift`).
+/// (this file and `Sources/DuneAppKit/AppModel.swift`).
 public enum HostCategoryError: Error, Equatable, LocalizedError {
     case notHTTP
     case engineOnly(String)

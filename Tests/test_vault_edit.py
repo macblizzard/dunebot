@@ -29,8 +29,6 @@ SECRETS_RS = (DUNEBOTD / "secrets.rs").read_text(encoding="utf-8")
 CREDENTIALS_RS = (DUNEBOTD / "credentials.rs").read_text(encoding="utf-8")
 MAIN_RS = (DUNEBOTD / "main.rs").read_text(encoding="utf-8")
 POINTER = (ROOT / "Sources" / "DuneKit" / "EndlessSessionPointer.swift").read_text(encoding="utf-8")
-GATEWAY = (ROOT / "Sources" / "DuneKit" / "GatewayClient.swift").read_text(encoding="utf-8")
-ACTOR = (ROOT / "Sources" / "DuneKit" / "GatewayClientActor.swift").read_text(encoding="utf-8")
 SHARED = (ROOT / "Sources" / "DuneKit" / "VaultItems.swift").read_text(encoding="utf-8")
 APP_MODEL = (ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8")
 MAC_PANE = (ROOT / "Apps" / "DuneMac" / "Credentials" / "VaultPane.swift").read_text(encoding="utf-8")
@@ -147,10 +145,6 @@ class NoRouteReturnsAStoredValue(unittest.TestCase):
         )
         for line in declared:
             self.assertNotIn("->", line, f"an edit must return nothing, got: {line!r}")
-        self.assertIn(
-            "public func editVaultItem(name: String, rename: String, value: String?) async throws",
-            code(ACTOR),
-        )
         self.assertIn(
             "public func editVaultItem(name: String, rename: String, value: String?) async throws",
             code(APP_MODEL),
@@ -287,20 +281,20 @@ class BothPlatformsReachTheSameRoute(unittest.TestCase):
         self.assertIn("if let value, !value.isEmpty", pointer, "a blank value must not be sent at all")
         self.assertIn("Self.pathComponent(name)", pointer, "the name is percent-encoded like a delete's")
 
-        self.assertIn("func editVaultItem(name: String, rename: String, value: String?)", code(GATEWAY))
-        self.assertIn("try await sessionPointer.editVaultItem(", code(ACTOR))
+        # The client is one HTTP store: its protocol declares the call, the store implements the
+        # PATCH, and the model is the only caller.
+        self.assertIn("func editVaultItem(name: String, rename: String, value: String?)", code(POINTER))
         self.assertIn("try await client.editVaultItem(", code(APP_MODEL))
 
     def test_a_client_with_no_bridge_refuses_rather_than_pretending(self) -> None:
         # The stubs on both protocols throw: an edit that silently succeeded would leave the pane saying
         # something was changed when nothing was.
-        for name, source in (("BotSessionPointerStore", POINTER), ("GatewayClientProtocol", GATEWAY)):
-            stub = re.search(
-                r"func editVaultItem\(name: String, rename: String, value: String\?\) async throws \{"
-                r"\s*throw BotAdminUnavailable\(\)",
-                source,
-            )
-            self.assertIsNotNone(stub, f"{name} has no refusing default for an edit")
+        stub = re.search(
+            r"func editVaultItem\(name: String, rename: String, value: String\?\) async throws \{"
+            r"\s*throw BotAdminUnavailable\(\)",
+            POINTER,
+        )
+        self.assertIsNotNone(stub, "HostClientProtocol has no refusing default for an edit")
 
     def test_the_refusal_sentence_is_shared(self) -> None:
         self.assertIn("public static func refused(_ error: Error) -> String", code(SHARED))

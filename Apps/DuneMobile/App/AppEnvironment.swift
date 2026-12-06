@@ -8,13 +8,12 @@ import UIKit
 #endif
 
 /// The app's single owner of state: one `AppModel` (what the user sees) over one
-/// `GatewayClient` (the wire), plus the pairing/device surface the shared model
+/// `HostHTTPClient` (the wire), plus the pairing/device surface the shared model
 /// deliberately does not cover.
 ///
-/// The transport factory is built here because the socket URL is not a constant: every
-/// connection (and every reconnect) has to exchange the device's refresh token for a
-/// fresh 30-second ticket, so the closure reads the current credentials from
-/// `CredentialBox` and asks `BridgeService` for the URL at connect time.
+/// The endpoint closure is built here because the host is not a constant: every call — and
+/// every re-dial of the bot event stream — reads the current credentials from `CredentialBox`
+/// and mints or refreshes the device's access token.
 @MainActor
 final class AppEnvironment: ObservableObject {
 
@@ -84,7 +83,7 @@ final class AppEnvironment: ObservableObject {
     // No default-argument values here on purpose: a default argument is evaluated in a
     // nonisolated context, and both `HostStore()` and `LiveBridgeService()` are
     // main-actor-isolated. They are built inside the body instead.
-    init(client: GatewayClientProtocol? = nil,
+    init(client: HostClientProtocol? = nil,
          store: HostStore? = nil,
          bridge: BridgeServiceProtocol? = nil) {
         let store = store ?? HostStore()
@@ -96,27 +95,18 @@ final class AppEnvironment: ObservableObject {
         // A local first, like `box`: the closures below capture it, and a property read would be a
         // `self` capture before this object is fully initialised.
         let credentials = HostCredentials()
-        let resolvedClient: GatewayClientProtocol
+        // Every bridge read and write for this phone, over the device's access token. The chat
+        // itself is the daemon's turn pipeline; its frames arrive on `model.botEvents` below.
+        let api: @Sendable () async throws -> (baseURL: URL, bearer: String) = {
+            guard let creds = await box.credentials() else { throw BridgeError.noHost }
+            let credential = await credentials.credential(origin: creds.host.baseURL, source: creds.source)
+            return (creds.host.baseURL, try await credential.bearer())
+        }
+        let resolvedClient: HostClientProtocol
         if let client {
             resolvedClient = client
         } else {
-            resolvedClient = GatewayClient(
-                makeTransport: { [box, bridge] in
-                    guard let creds = await box.credentials() else {
-                        throw BridgeError.noHost
-                    }
-                    let url = try await bridge.websocketURL(for: creds.host, source: creds.source)
-                    return GatewayTransport(urlProvider: { url }).bridge()
-                },
-                // The one pointer both devices share, read/written over the bridge's HTTP surface
-                // with this device's access token — one credential for the host, refreshed in
-                // place, resolved per request because the paired host can change; a failure just
-                // means this phone uses its local cache.
-                sessionPointer: BridgeBotSessionPointer(endpoint: {
-                    guard let creds = await box.credentials() else { throw BridgeError.noHost }
-                    let credential = await credentials.credential(origin: creds.host.baseURL, source: creds.source)
-                    return (creds.host.baseURL, try await credential.bearer())
-                }))
+            resolvedClient = HostHTTPClient(endpoint: api)
         }
         self.box = box
         self.credentials = credentials
@@ -843,8 +833,8 @@ final class AppEnvironment: ObservableObject {
     /// A fully paired, network-free environment. Screens preview against this and call
     /// `start()` in a `.task`, exactly as the app does.
     static func preview(paired: Bool = true,
-                        scenario: PreviewGatewayClient.Scenario = .sessions) -> AppEnvironment {
-        AppEnvironment(client: PreviewGatewayClient(scenario: scenario),
+                        scenario: PreviewHostClient.Scenario = .sessions) -> AppEnvironment {
+        AppEnvironment(client: PreviewHostClient(scenario: scenario),
                        store: HostStore.preview(paired: paired),
                        bridge: PreviewBridgeService())
     }

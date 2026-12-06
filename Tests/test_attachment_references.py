@@ -247,9 +247,12 @@ class TheCacheIsKeyedByTheReference(unittest.TestCase):
         # `@image:<path>`) inside the profile that was messaged — so a relaunched device renders
         # what it sent with no host round trip, and never with another profile's bytes.
         source = code(read(ROOT / "Sources" / "DuneAppKit" / "AppModel.swift"))
-        self.assertIn("AttachmentImageStore.save(attachment.data, as: cacheLocation.cacheKey)", source)
-        self.assertIn("AttachmentLocation.reference(profile: sendProfile, path: $0)", source)
-        self.assertIn("AttachmentLocation.uploaded(profile: sendProfile, name: attachment.name)", source)
+        self.assertIn("AttachmentImageStore.save(attachment.data, as: location.cacheKey)", source)
+        # The upload answers the reference the transcript will quote; the cache location is built
+        # from that same `@image:`/`@file:` path, in the profile the turn was sent to.
+        self.assertIn("AttachmentLocation.reference(profile: bot,", source)
+        self.assertIn("path: uploaded.relativePath)", source)
+        self.assertIn("refs.append(uploaded.reference)", source)
 
     def test_the_body_pass_reads_memory_and_nothing_else(self) -> None:
         # `cachedBytes` runs inside the renderer's body. The disk (and the host) are the reader's
@@ -352,12 +355,16 @@ class TheRestOfTheMessageIsUntouched(unittest.TestCase):
         # The send still appends the host's reference to the prompt; only the *cache write* changed
         # (pinned by `TheCacheIsKeyedByTheReference.test_the_send_writes_the_key_the_reader_looks_up`).
         source = code(read(ROOT / "Sources" / "DuneAppKit" / "AppModel.swift"))
-        self.assertIn("if let ref = receipt.refText { refs.append(ref) }", source)
+        # The host's own `@image:`/`@file:` line is what the prompt carries; the send joins those
+        # references above the typed words rather than inlining any bytes.
+        self.assertIn("refs.append(uploaded.reference)", source)
+        self.assertIn('refs.joined(separator: "\\n")', source)
 
     def test_the_upload_path_did_not_grow_a_second_parse(self) -> None:
-        # The send path writes the reference; the reader is the only thing that reads it.
-        for path in (KIT / "GatewayClientActor.swift", ROOT / "Apps/DuneMobile" / "Networking" / "AttachmentPayload.swift"):
-            self.assertNotIn("MessageRefs.attachments(in:", code(read(path)))
+        # The send path writes the reference; the reader is the only thing that reads it. The phone's
+        # upload payloader carries bytes and nothing else.
+        path = ROOT / "Apps" / "DuneMobile" / "Networking" / "AttachmentPayload.swift"
+        self.assertNotIn("MessageRefs.attachments(in:", code(read(path)))
 
 
 if __name__ == "__main__":

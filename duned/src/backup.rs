@@ -20,7 +20,6 @@
 //! that filled only `SOUL.md` and `memories/` left a live host with an imported bot whose panes were
 //! empty while the files on disk were full.
 
-use crate::engine_client::rpc;
 use crate::harness::binding::{self, Binding};
 use crate::routes::{require_device, AppState};
 use axum::extract::State;
@@ -45,20 +44,9 @@ fn valid_profile(name: &str) -> bool {
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-/// This host runs its own bots: `bots/` is the roster it serves. There is no other kind of host —
-/// the engine's `profiles/` was the old answer, and reading it here is what made an export come back
-/// with no bots.
-fn host_owns_bots(_st: &AppState) -> bool {
-    true
-}
-
 /// Where the bots of this host live.
 fn profiles_root(st: &AppState) -> PathBuf {
-    if host_owns_bots(st) {
-        st.home.join("bots")
-    } else {
-        st.engine_home.join("profiles")
-    }
+    st.home.join("bots")
 }
 
 /// Make a bot the import just created a bot this host can serve.
@@ -81,9 +69,6 @@ fn profiles_root(st: &AppState) -> PathBuf {
 /// `profiles/`, and a harness binding there would list one bot twice and route its turns to a child
 /// the engine does not own.
 fn land_created_bot(st: &AppState, bot: &str) -> Result<(), String> {
-    if !host_owns_bots(st) {
-        return Ok(());
-    }
     let file = Binding {
         harness: crate::bot_admin::default_harness(std::env::var_os("PATH").as_deref()).to_string(),
         model: None,
@@ -138,52 +123,19 @@ fn config_fields(dir: &Path) -> (Option<String>, Option<String>) {
 }
 
 async fn routines_for(st: &AppState, profile: &str) -> Vec<Value> {
-    // A direct host schedules its own bots from `routines_host`, so that is where its export must
-    // read them: asking the engine answered "no jobs" and a backup of this host carried no schedules
-    // — the mirror of the import writing them only for an engine host.
-    if host_owns_bots(st) {
-        return st
-            .routines_host
-            .snapshot()
-            .into_iter()
-            .filter(|routine| routine.bot == profile)
-            .map(|routine| {
-                json!({
-                    "name": routine.name,
-                    "schedule": routine.schedule,
-                    "prompt": routine.prompt,
-                    "paused": !routine.enabled,
-                })
+    st.routines_host
+        .snapshot()
+        .into_iter()
+        .filter(|routine| routine.bot == profile)
+        .map(|routine| {
+            json!({
+                "name": routine.name,
+                "schedule": routine.schedule,
+                "prompt": routine.prompt,
+                "paused": !routine.enabled,
             })
-            .collect();
-    }
-    let Ok(result) = rpc(
-        &st.engine_ws,
-        st.engine_token(),
-        "cron.manage",
-        json!({"action": "list", "profile": profile, "include_disabled": true}),
-    )
-    .await
-    else {
-        return vec![];
-    };
-    result
-        .get("jobs")
-        .and_then(|j| j.as_array())
-        .map(|jobs| {
-            jobs.iter()
-                .map(|j| {
-                    json!({
-                        "name": j.get("name"),
-                        "schedule": j.get("schedule"),
-                        "prompt": j.get("prompt"),
-                        "paused": j.get("state").and_then(|s| s.as_str()) == Some("paused")
-                            || j.get("enabled").and_then(|e| e.as_bool()) == Some(false),
-                    })
-                })
-                .collect()
         })
-        .unwrap_or_default()
+        .collect()
 }
 
 pub async fn export(State(st): State<Arc<AppState>>, headers: HeaderMap) -> Result<Json<Value>, Fail> {
@@ -322,9 +274,6 @@ fn accepted_kind(document: &Value) -> Option<&str> {
 /// a restore never erases what a bot has since learned.
 fn land_instructions(st: &AppState, bot: &str, entry: &Value) -> Vec<Value> {
     let mut refused = Vec::new();
-    if !host_owns_bots(st) {
-        return refused;
-    }
     for (name, text) in instruction_texts(entry) {
         let here = crate::instructions::document_text(&st.home, bot, name);
         if name != crate::instructions::SOUL && !here.trim().is_empty() {
@@ -433,10 +382,9 @@ pub async fn restore(
             documents_refused.extend(land_instructions(&st, &profile, bot));
         }
 
-        // Schedules: additive, and only for bots the document carries them for. A direct host keeps
-        // its own `routines_host` records; an engine host its `cron.manage` jobs.
+        // Schedules: additive, and only for bots the document carries them for.
         if let Some(routines) = bot.get("routines").and_then(|r| r.as_array()) {
-            if host_owns_bots(&st) {
+            {
                 let (drafts, refused) = plan_host_routines(&st, &profile, routines);
                 routines_refused.extend(refused);
                 for draft in drafts {
@@ -451,25 +399,6 @@ pub async fn restore(
                                 .and_then(|d| d.as_str())
                                 .unwrap_or("the host refused it"),
                         })),
-                    }
-                }
-            } else {
-                for routine in routines {
-                    let schedule = routine.get("schedule").and_then(|s| s.as_str()).unwrap_or("");
-                    if schedule.is_empty() {
-                        continue;
-                    }
-                    let params = json!({
-                        "action": "add",
-                        "name": routine.get("name").and_then(|n| n.as_str()).unwrap_or(schedule),
-                        "schedule": schedule,
-                        "prompt": routine.get("prompt").and_then(|p| p.as_str()).unwrap_or(""),
-                        "profile": profile,
-                    });
-                    if let Ok(result) = rpc(&st.engine_ws, st.engine_token(), "cron.manage", params).await {
-                        if result.get("success").and_then(|s| s.as_bool()) != Some(false) {
-                            routines_added += 1;
-                        }
                     }
                 }
             }
@@ -505,9 +434,8 @@ pub async fn restore(
         "categories_assigned": assignments,
         "routines_added": routines_added,
         "routines_refused": routines_refused,
-        // The engine's scheduler reads routines at boot; this host's own scheduler reads its store
-        // on every tick, so only an engine needs the restart.
-        "restart_required": routines_added > 0 && !host_owns_bots(&st),
+        // This host's scheduler reads its store on every tick, so a routine is due without a restart.
+        "restart_required": false,
     })))
 }
 
@@ -641,36 +569,6 @@ fn one_line(value: Option<&str>, limit: usize) -> String {
     text.chars().take(limit).collect()
 }
 
-/// The (name, schedule) pairs this profile's scheduler already holds — the import's de-duplicate
-/// set, standing in for the backup ids the engine does not keep.
-async fn known_jobs(st: &AppState, profile: &str) -> std::collections::HashSet<(String, String)> {
-    let Ok(result) = rpc(
-        &st.engine_ws,
-        st.engine_token(),
-        "cron.manage",
-        json!({"action": "list", "profile": profile, "include_disabled": true}),
-    )
-    .await
-    else {
-        return Default::default();
-    };
-    let Some(jobs) = result.get("jobs").and_then(|j| j.as_array()) else {
-        return Default::default();
-    };
-    jobs.iter()
-        .map(|job| {
-            let schedule = match job.get("schedule") {
-                Some(Value::String(s)) => s.clone(),
-                Some(other) => serde_json::to_string(other).unwrap_or_default(),
-                None => String::new(),
-            };
-            (
-                job.get("name").and_then(|n| n.as_str()).unwrap_or("").to_string(),
-                schedule,
-            )
-        })
-        .collect()
-}
 
 /// A category name as this host would store one: whitespace collapsed, bounded to the same length
 /// the categories route accepts. Empty means "unusable", never a group called "".
@@ -1097,7 +995,7 @@ pub(crate) async fn import_backup(
         // `instructions::seed_document`, which reads that same plan — so `documents` names exactly
         // what the import writes, and a document past `MAX_DOCUMENT_BYTES` (or a 33rd) is listed in
         // `documents_refused` rather than dropped in silence.
-        if host_owns_bots(st) {
+        {
             let texts = instruction_texts(entry);
             for (name, text) in instruction_candidates(st, &target, &texts, creating, mode) {
                 let relative = format!("harness/instructions/{name}.md");
@@ -1139,7 +1037,7 @@ pub(crate) async fn import_backup(
         let mut added = 0usize;
         let routines = entry.get("routines").cloned().unwrap_or_else(|| json!([]));
         if let Some(routines) = routines.as_array() {
-            if host_owns_bots(st) {
+            {
                 let (drafts, refused) = plan_host_routines(st, &target, routines);
                 routines_refused.extend(refused);
                 if dry_run {
@@ -1160,60 +1058,10 @@ pub(crate) async fn import_backup(
                         }
                     }
                 }
-            } else if dry_run {
-                // Asked what the engine already knows, so a re-import previews as "nothing new",
-                // which is what the real import then does.
-                let known = known_jobs(st, &target).await;
-                added = routines
-                    .iter()
-                    .filter(|routine| {
-                        let schedule = routine.get("schedule").and_then(|s| s.as_str()).unwrap_or("");
-                        let name = routine.get("name").and_then(|n| n.as_str()).unwrap_or(schedule);
-                        !schedule.is_empty()
-                            && !known.contains(&(name.to_string(), schedule.to_string()))
-                    })
-                    .count();
-            } else {
-                let known = known_jobs(st, &target).await;
-                for routine in routines {
-                    let schedule = routine.get("schedule").and_then(|s| s.as_str()).unwrap_or("");
-                    if schedule.is_empty() {
-                        continue;
-                    }
-                    let name = routine.get("name").and_then(|n| n.as_str()).unwrap_or(schedule);
-                    if known.contains(&(name.to_string(), schedule.to_string())) {
-                        continue;
-                    }
-                    let params = json!({
-                        "action": "add",
-                        "name": name,
-                        "schedule": schedule,
-                        "prompt": routine.get("prompt").and_then(|p| p.as_str()).unwrap_or(""),
-                        "profile": target,
-                    });
-                    if let Ok(result) = crate::engine_client::rpc(
-                        &st.engine_ws,
-                        st.engine_token(),
-                        "cron.manage",
-                        params,
-                    )
-                    .await
-                    {
-                        if result.get("success").and_then(|s| s.as_bool()) != Some(false) {
-                            added += 1;
-                        }
-                    }
-                }
             }
         }
         if added > 0 {
             routines_added += added;
-            // Only the engine's scheduler reads its jobs at boot. This host's own scheduler reads
-            // `routines.json` on every tick, so a routine it added is due without a restart, and
-            // claiming otherwise would send the owner looking for a restart that changes nothing.
-            if !host_owns_bots(st) {
-                restart_required = true;
-            }
         }
 
         let icon = icons.get(&wanted).or_else(|| icons.get(&target)).cloned();
@@ -1407,7 +1255,7 @@ mod tests {
         assert_eq!(
             answer["restart_required"],
             json!(false),
-            "no engine landed a schedule, so nothing needs a restart: {answer}"
+            "the host landed every schedule itself, so nothing needs a restart: {answer}"
         );
 
         // The assertion that failed on the direct host.

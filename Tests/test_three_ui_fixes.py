@@ -221,7 +221,9 @@ class TheComposerNamesTheModelAndItsContext(unittest.TestCase):
 
     def test_the_provider_travels_with_the_model(self) -> None:
         self.assertIn("public private(set) var modelProvider: String?", self.MODEL)
-        self.assertIn("answer = (current?.label, current?.provider)", self.MODEL)
+        # The catalogue's settled entry carries both halves; an empty provider is `nil`, never "".
+        self.assertIn("answer = (settled.label, settled.provider.isEmpty ? nil : settled.provider)",
+                      self.MODEL)
         self.assertIn("modelProvider = answer.provider", self.MODEL)
 
     def test_the_phone_keeps_no_second_formatter(self) -> None:

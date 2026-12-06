@@ -10,10 +10,10 @@ import FoundationNetworking
 /// The apps used to answer that question from their own `UserDefaults`, one key per bot per
 /// device, so the phone and the Mac minted two different sessions for one bot. The bridge now
 /// owns the answer (`GET`/`PUT /v1/bots/{profile}/session`, device-authenticated like `/v1/devices`)
-/// and this protocol is the only thing `GatewayClient` needs from it.
+/// and this protocol is the only thing `HostHTTPClient` needs from it.
 ///
 /// Deliberately tiny and transport-shaped: the decision of *what to do* with the answer lives in
-/// `EndlessSessionPolicy`, and the HTTP leg in `BridgeBotSessionPointer`, so both are testable
+/// `EndlessSessionPolicy`, and the HTTP leg in `HostHTTPClient`, so both are testable
 /// without a socket and without a device.
 /// The newest message of a bot's conversation, as the bridge reads it off the host.
 ///
@@ -103,15 +103,7 @@ public struct HostBotBinding: Sendable, Equatable {
     }
 }
 
-public protocol BotSessionPointerStore: Sendable {
-    /// `GET /v1/bots/{profile}/session` — the shared stored session id, or `nil` when the bridge
-    /// has none for this bot yet (unset, or a route the deployed bridge does not serve).
-    func storedSessionID(for profile: String) async throws -> String?
-
-    /// `PUT /v1/bots/{profile}/session` — publish `storedSessionID` so the other device adopts it.
-    /// `nil` clears the pointer, which is what a reset means.
-    func publish(storedSessionID: String?, for profile: String) async throws
-
+public protocol HostClientProtocol: Sendable {
     /// `GET /v1/bots/previews` — every bot's newest message, keyed by profile.
     ///
     /// Defaulted to empty so a pointer store that predates the route (or a test double) simply
@@ -204,24 +196,7 @@ public protocol BotSessionPointerStore: Sendable {
     func setModelSettings(_ profile: String, effort: String?,
                           visionProvider: String?, visionModel: String?) async throws -> BotModelSettings
 
-    /// `GET /v1/bots/{profile}/routines` — this bot's schedules, soonest first.
-    ///
-    /// Defaulted to a refusal: a store that predates the route must say so, not draw "no routines"
-    /// over a bot that runs four of them every night.
-    func routines(_ profile: String) async throws -> [BotRoutine]
-
-    /// `POST /v1/bots/{profile}/routines` — create one from the New Routine form.
-    func createRoutine(_ profile: String, draft: RoutineDraft) async throws -> BotRoutine
-
-    /// `POST /v1/bots/{profile}/routines/{jobID}/state` — pause one routine, or resume it.
-    func setRoutinePaused(_ profile: String, jobID: String, paused: Bool) async throws
-
-    /// `GET /v1/routines?bot=` — the host's own scheduler, which is the truth on a Dunebot host.
-    ///
-    /// Separate from `routines(_:)` because `duned` answers these itself while the per-bot route
-    /// above may be the engine's proxy; the caller asks here first and only falls back on
-    /// `engine_only`/404 (see `AppModel`, `isHostFirstFallback`). Defaulted to the engine route so
-    /// a store written before the host scheduler still compiles and behaves as it did.
+    /// `GET /v1/routines?bot=` — the host's own scheduler.
     func routinesOnHost(_ profile: String) async throws -> [BotRoutine]
 
     /// `POST /v1/routines` — create one on the host's scheduler.
@@ -304,6 +279,12 @@ public protocol BotSessionPointerStore: Sendable {
     func integrations() async throws -> IntegrationsState
     /// `POST /v1/integrations/{slug}/connect` — the hosted sign-in URL to open.
     func connectIntegration(slug: String, alias: String?) async throws -> String
+    /// `GET /v1/integrations/{slug}/key-fields` — the inputs a key-based sign-in asks for.
+    func integrationKeyFields(slug: String) async throws -> [IntegrationKeyField]
+
+    /// `POST /v1/integrations/{slug}/key-connect` — sign in with the values the owner typed.
+    func connectIntegrationWithKey(slug: String, values: [String: String]) async throws
+
     /// `POST /v1/integrations/{slug}/alias` — name an account so it can be told from another.
     func renameIntegration(slug: String, accountID: String, alias: String) async throws
     /// `POST /v1/integrations/{slug}/disconnect`
@@ -343,22 +324,6 @@ public protocol BotSessionPointerStore: Sendable {
     /// the change on the app socket, so the caller does not have to.
     func setReaction(bot: String, session: SessionID, message: String,
                      emoji: String?, by: String) async throws
-
-    /// `POST /v1/messages/delete` — retire these messages from the conversation on every device.
-    ///
-    /// The host refuses a turn that is running (409), closes the engine's live copy first, and then
-    /// writes `active=0, compacted=0` — a soft retire, never a row gone. The reply carries the
-    /// conversation's new display count. Requirements, not extension-only functions, so a call
-    /// through `any BotSessionPointerStore` reaches the real implementation (see the note on `rooms`).
-    func deleteMessages(bot: String, session: SessionID, messageIDs: [Int64]) async throws
-        -> MessageRetireResult
-
-    /// `POST /v1/messages/truncate` — retire this message and everything painted after it.
-    ///
-    /// What "edit and resend" is built on: the old ask and its answer go, then the owner's new text
-    /// is sent as an ordinary turn against the same conversation.
-    func truncateMessages(bot: String, session: SessionID, fromMessageID: Int64) async throws
-        -> MessageRetireResult
 
     /// `GET /v1/bot-transfers?between=a,b` — the exchanges between two bots, oldest first.
     func botTransfers(between first: String, and second: String, limit: Int) async throws -> [BotTransfer]
@@ -404,7 +369,7 @@ public protocol BotSessionPointerStore: Sendable {
     ///
     /// These four are protocol requirements, not free functions on an extension: a requirement that
     /// only exists in an extension is chosen statically, so a call through `any
-    /// BotSessionPointerStore` would silently take the *default* and report "this host's bridge does
+    /// HostClientProtocol` would silently take the *default* and report "this host's bridge does
     /// not support" while the concrete store had a working implementation all along.
     func rooms() async throws -> [RoomSummary]
 
@@ -427,11 +392,10 @@ public protocol BotSessionPointerStore: Sendable {
     func renameRoom(_ roomID: String, name: String) async throws
 }
 
-public extension BotSessionPointerStore {
+public extension HostClientProtocol {
     func deleteBot(_ profile: String) async throws { throw BotAdminUnavailable() }
     func setBotEnabled(_ profile: String, enabled: Bool) async throws { throw BotAdminUnavailable() }
     func disabledBots() async throws -> Set<String> { [] }
-    func routines(_ profile: String) async throws -> [BotRoutine] { throw BotAdminUnavailable() }
     func routinesOnHost(_ profile: String) async throws -> [BotRoutine] { throw BotAdminUnavailable() }
     func createRoutineOnHost(_ profile: String, draft: RoutineDraft) async throws -> BotRoutine {
         throw BotAdminUnavailable()
@@ -448,12 +412,6 @@ public extension BotSessionPointerStore {
     }
     func setModelSettings(_ profile: String, effort: String?, visionProvider: String?,
                           visionModel: String?) async throws -> BotModelSettings {
-        throw BotAdminUnavailable()
-    }
-    func createRoutine(_ profile: String, draft: RoutineDraft) async throws -> BotRoutine {
-        throw BotAdminUnavailable()
-    }
-    func setRoutinePaused(_ profile: String, jobID: String, paused: Bool) async throws {
         throw BotAdminUnavailable()
     }
     func memory(_ profile: String) async throws -> BotMemory { throw BotAdminUnavailable() }
@@ -566,19 +524,6 @@ public extension BotSessionPointerStore {
         throw ReactionSyncError.noBridge
     }
 
-    /// A store that predates the message routes cannot retire anything. The menus never offer the
-    /// verbs without a bridge, so this is the answer to a caller that asked anyway.
-    func deleteMessages(bot: String, session: SessionID, messageIDs: [Int64]) async throws
-        -> MessageRetireResult {
-        _ = (bot, session, messageIDs)
-        throw MessageRetireError.noBridge
-    }
-
-    func truncateMessages(bot: String, session: SessionID, fromMessageID: Int64) async throws
-        -> MessageRetireResult {
-        _ = (bot, session, fromMessageID)
-        throw MessageRetireError.noBridge
-    }
     func botTransfers(between first: String, and second: String, limit: Int) async throws -> [BotTransfer] {
         throw BotAdminUnavailable()
     }
@@ -628,7 +573,7 @@ public struct BotSettingsRefusal: LocalizedError, Equatable {
 }
 
 
-extension BotSessionPointerStore {
+extension HostClientProtocol {
     public func previews() async throws -> [String: BotConversationPreview] { [:] }
 
     /// A store that predates the route has no child to warm. Doing nothing is the right answer: the
@@ -691,7 +636,7 @@ extension BotSessionPointerStore {
 /// that went to a websocket (or to the previous request) is already spent and the paired host can
 /// change while the client lives. Nothing is cached here, and nothing throws for a merely missing
 /// value: "no pointer" is a normal answer, not an error.
-public struct BridgeBotSessionPointer: BotSessionPointerStore {
+public struct HostHTTPClient: HostClientProtocol {
 
     /// Everything one request needs, resolved per request.
     public typealias Endpoint = @Sendable () async throws -> (baseURL: URL, bearer: String)
@@ -721,63 +666,6 @@ enum Failure: Error, Equatable, LocalizedError {
     public init(endpoint: @escaping Endpoint, session: URLSession = .shared) {
         self.endpoint = endpoint
         self.session = session
-    }
-
-    public func storedSessionID(for profile: String) async throws -> String? {
-        // Resolved once: a ticket is single-use, so asking the provider twice would mint a second
-        // ticket that no request ever spends.
-        let endpoint = try await endpoint()
-        let url = try Self.url(for: profile, base: endpoint.baseURL)
-        var request = URLRequest(url: url)
-        request.httpMethod = "GET"
-        request.timeoutInterval = 8
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("Bearer \(endpoint.bearer)", forHTTPHeaderField: "Authorization")
-
-        let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse else { throw Failure.notHTTP }
-        // An older bridge has no such route; an unset pointer may also be spelled 404. Neither is
-        // an error the user should ever see — it just means "ask the local cache instead".
-        if http.statusCode == 404 || http.statusCode == 204 { return nil }
-        guard (200..<300).contains(http.statusCode) else {
-            throw Self.refusal(status: http.statusCode, data: data)
-        }
-        // A body this client cannot read is "no usable answer", not a failure: the pointer is an
-        // optimisation, and opening a conversation must never depend on parsing it.
-        guard !data.isEmpty,
-              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any]
-        else { return nil }
-        // `stored_session_id` is the contract; `session_id` is tolerated because the bridge's own
-        // session rows spell it that way and a mixed deployment must not fork the conversation.
-        let raw = (object["stored_session_id"] as? String) ?? (object["session_id"] as? String)
-        return EndlessSessionPolicy.storedID(raw)
-    }
-
-    public func publish(storedSessionID: String?, for profile: String) async throws {
-        let endpoint = try await endpoint()
-        let url = try Self.url(for: profile, base: endpoint.baseURL)
-        var request = URLRequest(url: url)
-        request.httpMethod = "PUT"
-        request.timeoutInterval = 8
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        request.setValue("Bearer \(endpoint.bearer)", forHTTPHeaderField: "Authorization")
-        // Explicit `null` clears the pointer; the key is always present so the bridge never has to
-        // guess whether an absent field meant "leave it alone".
-        let body: [String: Any] = ["stored_session_id": storedSessionID.map { $0 as Any } ?? NSNull()]
-        request.httpBody = try JSONSerialization.data(withJSONObject: body)
-
-        let (data, response) = try await session.data(for: request)
-        guard let http = response as? HTTPURLResponse else { throw Failure.notHTTP }
-        if storedSessionID == nil, http.statusCode == 400 || http.statusCode == 422 {
-            // The deployed route has no "clear": a null is rejected rather than deleting the row
-            // ("never a delete" in `bot_sessions.py`). Nothing the caller can act on — the reset
-            // device keeps a local tombstone — and a bridge that learns to clear simply answers 2xx.
-            return
-        }
-        guard (200..<300).contains(http.statusCode) else {
-            throw Self.refusal(status: http.statusCode, data: data)
-        }
     }
 
     /// `POST /v1/bots/{profile}/prewarm` — the host opens the harness early.
@@ -1264,46 +1152,6 @@ enum Failure: Error, Equatable, LocalizedError {
         }
     }
 
-    /// `POST /v1/messages/delete` — retire these messages from the conversation on every device.
-    ///
-    /// The ids are the transcript's own row ids (`TranscriptEntry.rowID`), and they are the only
-    /// thing that travels: the route never accepts a path. A refusal keeps the host's own sentence,
-    /// because `409 turn_running` and `404 no_such_message` ask the owner for different things.
-    public func deleteMessages(bot: String, session sessionID: SessionID,
-                               messageIDs: [Int64]) async throws -> MessageRetireResult {
-        guard !messageIDs.isEmpty else {
-            throw MessageRetireError.refused(status: 422, detail: "no message ids")
-        }
-        return try await retire("v1/messages/delete",
-                                body: ["bot": bot, "session": sessionID, "message_ids": messageIDs])
-    }
-
-    /// `POST /v1/messages/truncate` — retire this message and everything painted after it.
-    public func truncateMessages(bot: String, session sessionID: SessionID,
-                                 fromMessageID: Int64) async throws -> MessageRetireResult {
-        guard fromMessageID > 0 else {
-            throw MessageRetireError.refused(status: 422, detail: "from_message_id must be positive")
-        }
-        return try await retire("v1/messages/truncate",
-                                body: ["bot": bot, "session": sessionID,
-                                       "from_message_id": fromMessageID])
-    }
-
-    /// Both message verbs: one POST, one decoded answer. The timeout is the resume's, because the
-    /// route may have to close a live session first and that waits for the engine.
-    private func retire(_ path: String, body: [String: Any]) async throws -> MessageRetireResult {
-        let data: Data
-        do {
-            data = try await bridgePOST(path, body: body, timeout: 30)
-        } catch Failure.rejected(let status, let detail) {
-            throw MessageRetireError.refused(status: status, detail: detail)
-        }
-        guard let result = MessageRetireResult.decode(data) else {
-            throw MessageRetireError.unreadable
-        }
-        return result
-    }
-
     /// A query value that cannot reshape the request: everything outside the unreserved set is
     /// percent-encoded. A profile name and a session id are both simple today, but an `&` in one
     /// must not become a second parameter.
@@ -1369,84 +1217,36 @@ enum Failure: Error, Equatable, LocalizedError {
 
     // MARK: Routines
 
-    /// The two refusals that mean "the host's own routine store could not answer this — try the
-    /// per-bot route" (`HostRoute.routines` → `hostFallbackRoute`):
-    ///
-    /// * `503 engine_only` — the host points at the engine's `cron.manage` and has no engine to
-    ///   answer it (an older daemon whose routines feature never left the translation);
-    /// * `404` — a daemon older than the host store itself.
-    ///
-    /// Every other failure is the host's own answer and travels unchanged: a transport error is
-    /// not a routing question, and asking a different route of the same host cannot help it.
-    static func isHostFirstFallback(_ error: Error) -> Bool {
-        if error is EngineOnlyRefusal { return true }
-        if case .rejected(let status, _)? = error as? Failure, status == 404 { return true }
-        return false
-    }
-
-    /// `GET /v1/routines?bot={name}` — the host's own scheduler, one bot's rows, with the per-bot
-    /// route as the fallback (`HostRoute.routines`: host first, `engine_only`/404 only). A caller
-    /// routes by bot — `AppModel.routines(for:)` asks the table — so an engine bot's schedules
-    /// come from `routinesOnEngine` and never touch this host-first pair.
+    /// `GET /v1/routines?bot={name}` — the host's own scheduler, one bot's rows.
     public func routinesOnHost(_ profile: String) async throws -> [BotRoutine] {
         let name = try Self.pathComponent(profile)
-        do {
-            let data = try await bridgeGET("v1/routines?bot=\(name)", timeout: 20)
-            return BotRoutine.decodeList(data)
-        } catch {
-            guard Self.isHostFirstFallback(error) else { throw error }
-            return try await routines(profile)
-        }
+        let data = try await bridgeGET("v1/routines?bot=\(name)", timeout: 20)
+        return BotRoutine.decodeList(data)
     }
 
-    /// `POST /v1/routines` — create on the host's store, per-bot proxy as the fallback.
-    ///
-    /// The draft is validated in the app as well, but the route decides: a caller that builds its
-    /// own body gets the same refusal, and the message is the one the form shows. The host body
-    /// carries `bot`; the engine proxy infers the bot from its path, so the fallback sends the
-    /// form's own body untouched.
+    /// `POST /v1/routines` — create on the host's store.
     public func createRoutineOnHost(_ profile: String, draft: RoutineDraft) async throws -> BotRoutine {
         let name = try Self.pathComponent(profile)
         var hostBody = draft.payload()
         hostBody["bot"] = name
-        do {
-            let data = try await bridgePOST("v1/routines", body: hostBody, timeout: 60)
-            guard let routine = BotRoutine.decodeOne(data) else {
-                throw BotAdminUnavailable()
-            }
-            return routine
-        } catch {
-            guard Self.isHostFirstFallback(error) else { throw error }
-            return try await createRoutine(profile, draft: draft)
+        let data = try await bridgePOST("v1/routines", body: hostBody, timeout: 60)
+        guard let routine = BotRoutine.decodeOne(data) else {
+            throw BotAdminUnavailable()
         }
+        return routine
     }
 
-    /// Pause or resume on the host's store — `PATCH /v1/routines/{id}`, whose `enabled` is the
-    /// switch the sheet draws. The per-bot fallback is the engine proxy's own state route.
+    /// Pause or resume on the host's store — `PATCH /v1/routines/{id}`.
     public func setRoutinePausedOnHost(_ profile: String, jobID: String, paused: Bool) async throws {
         let job = try Self.pathComponent(jobID)
-        do {
-            _ = try await bridgePATCH("v1/routines/\(job)",
-                                      body: ["enabled": !paused], timeout: 60)
-        } catch {
-            guard Self.isHostFirstFallback(error) else { throw error }
-            try await setRoutinePaused(profile, jobID: jobID, paused: paused)
-        }
+        _ = try await bridgePATCH("v1/routines/\(job)",
+                                  body: ["enabled": !paused], timeout: 60)
     }
 
-    /// `DELETE /v1/routines/{id}` — gone from the host's store, so the scheduler never fires it
-    /// again. The fallback (`DELETE /v1/bots/{name}/routines/{job}`) removes it from the engine's
-    /// cron, so this one verb serves both kinds of bot: the host store answers 404 for an id it
-    /// does not hold, and the fallback takes it from there.
+    /// `DELETE /v1/routines/{id}` — gone from the host's store.
     public func deleteRoutine(_ profile: String, id: String) async throws {
-        let name = try Self.pathComponent(profile)
         let job = try Self.pathComponent(id)
-        do {
-            _ = try await bridgeDELETE("v1/routines/\(job)", timeout: 60)
-        } catch {
-            guard Self.isHostFirstFallback(error) else { throw error }
-            _ = try await bridgeDELETE("v1/bots/\(name)/routines/\(job)", timeout: 60)
-        }
+        _ = try await bridgeDELETE("v1/routines/\(job)", timeout: 60)
     }
 
     /// `POST /v1/routines/{id}/run` — fire the routine now, once, on the host's own scheduler.
@@ -1456,40 +1256,6 @@ enum Failure: Error, Equatable, LocalizedError {
     public func runRoutine(_ profile: String, id: String) async throws {
         let job = try Self.pathComponent(id)
         _ = try await bridgePOST("v1/routines/\(job)/run", body: [:], timeout: 60)
-    }
-
-    // MARK: Routines on the engine's cron (the per-bot proxy, unchanged)
-
-    /// `GET /v1/bots/{profile}/routines` — the engine's `cron.manage`, through the bridge's
-    /// per-bot proxy. This is the *engine* spelling: `AppModel.routines(for:)` asks the table, and
-    /// an engine-served bot reads its schedules here, exactly as it always has. The host store's
-    /// fallback (see `routinesOnHost`) lands here too.
-    public func routines(_ profile: String) async throws -> [BotRoutine] {
-        let name = try Self.pathComponent(profile)
-        let data = try await bridgeGET("v1/bots/\(name)/routines", timeout: 20)
-        return BotRoutine.decodeList(data)
-    }
-
-    /// `POST /v1/bots/{profile}/routines`.
-    public func createRoutine(_ profile: String, draft: RoutineDraft) async throws -> BotRoutine {
-        let name = try Self.pathComponent(profile)
-        let data = try await bridgePOST("v1/bots/\(name)/routines",
-                                        body: draft.payload(), timeout: 60)
-        guard let routine = BotRoutine.decodeOne(data) else {
-            throw BotAdminUnavailable()
-        }
-        return routine
-    }
-
-    /// `POST /v1/bots/{profile}/routines/{jobID}/state`.
-    ///
-    /// The job id is host data used as a path segment, so it is escaped exactly like a profile name:
-    /// an id that carried a slash would otherwise reshape the request.
-    public func setRoutinePaused(_ profile: String, jobID: String, paused: Bool) async throws {
-        let name = try Self.pathComponent(profile)
-        let job = try Self.pathComponent(jobID)
-        _ = try await bridgePOST("v1/bots/\(name)/routines/\(job)/state",
-                                 body: ["paused": paused], timeout: 60)
     }
 
     /// `GET /v1/bots/{profile}/memory`.
@@ -2038,39 +1804,14 @@ enum Failure: Error, Equatable, LocalizedError {
 
     // MARK: Plumbing
 
-    private static func url(for profile: String, base: URL) throws -> URL {
-        let name = profile.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { throw Failure.noProfile }
-        // Component by component, so a profile with a space or a slash is percent-encoded rather
-        // than reshaping the path.
-        return base
-            .appendingPathComponent("v1")
-            .appendingPathComponent("bots")
-            .appendingPathComponent(name)
-            .appendingPathComponent("session")
-    }
-
     private static func detail(from data: Data) -> String? {
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         return object["detail"] as? String
     }
 
     /// One refused bridge answer, as the error the caller should see.
-    ///
-    /// `503 engine_only` is the one refusal that is **not** a failure: the route is the engine's
-    /// (`cron.manage` for routines) and this host has no engine answering, so nothing the person did
-    /// was wrong and retrying cannot help. It becomes `EngineOnlyRefusal`, whose sentence the sheet
-    /// prints where the list would be. Everything else stays `Failure.rejected`, which carries the
-    /// status and the host's detail as it always has.
     static func refusal(status: Int, data: Data) -> Error {
-        if status == 503,
-           let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           (object["code"] as? String) == "engine_only" {
-            let sentence = ((object["detail"] as? String) ?? "")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            if !sentence.isEmpty { return EngineOnlyRefusal(sentence: sentence) }
-        }
-        return Failure.rejected(status: status, detail: detail(from: data))
+        Failure.rejected(status: status, detail: detail(from: data))
     }
 }
 

@@ -6,21 +6,19 @@ chat stopped opening at all.
 
 What these guard, in the order the brief asks for:
 
-* the count is the **host's** (`live_message_count`), not the denormalised `message_count` — which
-  reports 675 for that same 6,806-message conversation, because compaction retires those rows from
-  the column while they stay in the transcript;
+* the count is the **host's** own painted-row count for the conversation — never a denormalised
+  column that compaction retires rows from while they stay in the transcript;
 * the ceiling is a **setting** ("Start a new chat after", 1,000 / 2,000 / 5,000 / Never, defaulting
   to 2,000), stored per app in `UserDefaults`, and the 2,000 exists once — as the default;
 * the roll happens only when a conversation is over the ceiling and **nothing is in flight**;
-* the new chat **is** the bot's Bot Chat afterwards (the host's name moved to it), and the archived
-  chat is reachable only through Previous conversations;
-* the archived conversation keeps its id and its count, is never deleted, and the list is per bot
-  and newest first;
-* a failed roll leaves the current conversation — the current id — untouched.
+* the roll is the host's own reset: it archives the current conversation and starts an empty one
+  under one call, and the new chat is the conversation every later read resolves;
+* the archived conversation keeps its id and its count, is never deleted, is listed from the host's
+  archive route, and the list is newest first;
+* a failed reset leaves the current conversation — the current id — untouched.
 
 The app target cannot be executed by this suite (it needs an Xcode build on a Mac), so the guards
-are structure checks over the Swift and Rust sources, plus one check against the real oversized
-conversation in this host's `state.db` when that file is present.
+are structure checks over the Swift and Rust sources.
 """
 
 import pathlib
@@ -32,21 +30,13 @@ from _daemon import DAEMON
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 ARCHIVE = ROOT / "Sources" / "DuneKit" / "BotChatArchive.swift"
 APP = ROOT / "Sources" / "DuneAppKit" / "AppModel.swift"
-CLIENT = ROOT / "Sources" / "DuneKit" / "GatewayClient.swift"
-ACTOR = ROOT / "Sources" / "DuneKit" / "GatewayClientActor.swift"
-DECODER = ROOT / "Sources" / "DuneKit" / "GatewayEventDecoder.swift"
 MAC_SETTINGS = ROOT / "Apps" / "DuneMac" / "Views" / "MacSettingsView.swift"
 PHONE_SETTINGS = ROOT / "Apps" / "DuneMobile" / "Views" / "SettingsScreen.swift"
 MAC_MENU = ROOT / "Apps" / "DuneMac" / "Sidebar" / "BotRowMenu.swift"
 PHONE_LIST = ROOT / "Apps" / "DuneMobile" / "Views" / "BotListScreen.swift"
 BRIDGE = DAEMON / "src" / "bot_message.rs"
 BRIDGE_STORE = DAEMON / "src" / "store.rs"
-
-# The conversation named in the brief, in this host's own state database.
-OVERSIZED = (
-    pathlib.Path("/root/.dunebot/profiles/cody/state.db"),
-    "local-9b01b0c8861210fbf1bd65d0061ba8aab5a5493b275eb904ec7cb63331e2a8a9",
-)
+CONVERSATION = DAEMON / "src" / "conversation.rs"
 
 
 def read(path: pathlib.Path) -> str:
@@ -73,86 +63,70 @@ def function_body(text: str, signature: str) -> str:
     raise AssertionError(f"unbalanced braces after {signature}")
 
 
-def should_roll(count, limit, in_flight, current_id, already_archived):
-    """Python port of `BotChatArchive.shouldRoll`, for the decision matrix.
+def should_roll(count, limit, in_flight, selected):
+    """Python port of `AppModel.rollBotChatAfterTurn`'s decision, for the matrix.
 
     Kept in step with the Swift by ``test_the_decision_matrix_matches_the_swift``, which reads the
-    four guards out of the source and asserts this function has the same shape.
+    guards out of the source and asserts this function has the same shape.
     """
     if limit is None or limit <= 0:
         return False
-    if count is None or count < limit:
+    if in_flight or not selected:
         return False
-    if in_flight:
-        return False
-    if not current_id:
-        return False
-    if already_archived:
-        return False
-    return True
+    return count >= limit
 
 
 class TheCount(unittest.TestCase):
 
     def test_the_count_is_the_hosts_display_count_not_the_denormalised_one(self):
-        """`live_message_count` first, `message_count` only as the fallback.
+        """The host counts the rows its transcript paints; the app reads that total.
 
-        Measured on `cody`'s chat: 6,136 vs 675. A ceiling read off the second never fires.
+        The old denormalised `message_count` reported 675 for a 6,806-message chat, because
+        compaction retired rows from the column while they stayed in the transcript. The daemon's
+        count is the rows themselves, and the ceiling trusts the host's page total.
         """
-        decoder = strip_comments(read(DECODER))
-        body = function_body(decoder, "static func botChatRow(")
-        self.assertIn('row["live_message_count"]', body,
-                      "the roll must measure the host's display count")
-        live = body.index('row["live_message_count"]')
-        stored = body.index('row["message_count"]')
-        self.assertLess(live, stored,
-                        "live_message_count is the count; message_count is only the fallback")
-
-    def test_the_host_row_is_one_exact_title_read(self):
-        """One row, one count query — not a listing sweep, and not the app's own array.
-
-        The app's transcript is a *page* once resumes are windowed, so counting it would
-        under-report a long conversation by thousands.
-        """
-        actor = strip_comments(read(ACTOR))
-        body = function_body(actor, "public func botChatRow(profile: String)")
-        self.assertIn('"title": .string(CanonicalBotChat.title)', body)
-        self.assertIn('"limit": .int(1)', body)
-        self.assertIn("perform(.sessionList", body)
+        store = strip_comments(read(BRIDGE_STORE))
+        total = function_body(store, "pub fn conversation_total(")
+        self.assertIn("SELECT COUNT(*) FROM harness_messages", total)
+        self.assertIn("length(trim(content)) > 0", total,
+                      "an empty row is not a message either side counts")
+        app = strip_comments(read(APP))
+        read_back = function_body(app, "private func refreshHarnessTranscript(")
+        self.assertIn("historyTotal = max(page.total, rows.count)", read_back)
+        roll = function_body(app, "func rollBotChatAfterTurn(")
+        self.assertIn("let evidence = max(historyTotal, transcript.count)", roll,
+                      "the roll decides from the host's total, floored by what is on screen")
 
     def test_the_display_count_matches_the_rows_the_transcript_paints(self):
-        """The query the ceiling trusts, checked against a chat this test builds itself.
+        """The host's count, checked against a conversation this test builds itself.
 
         The earlier version of this guard asserted that *this box's* cody chat was over 2,000 rows —
-        an environment fact, not a property of the code: it fails on any host whose chat is small,
-        and it started failing the moment the fleet's chats were trimmed to 200. The semantics it was
-        standing in for are what matter, so it now builds a chat with retired (compacted) rows and
-        duplicate display orders and checks the query counts exactly the rows a transcript paints.
+        an environment fact, not a property of the code: it fails on any host whose chat is small.
+        The semantics it was standing in for are what matter: every non-empty row of one
+        conversation counts, folded and compacted ones included, and nothing else does.
         """
         import tempfile
         with tempfile.TemporaryDirectory() as folder:
             path = pathlib.Path(folder) / "state.db"
             conn = sqlite3.connect(path)
-            conn.execute("CREATE TABLE messages (session_id TEXT, display_order INTEGER, "
-                         "active INTEGER, compacted INTEGER)")
-            rows = []
-            for order in range(1, 2001):                      # 2,000 live rows
-                rows.append(("s1", order, 1, 0))
-            rows.append(("s1", 1, 0, 1))                      # a compacted duplicate: one row painted
-            rows.append(("s1", 5, 1, 0))                      # a second active row on the same order
-            rows.append(("s1", 2001, 0, 0))                   # retired entirely: never painted
-            rows.append(("s2", 1, 1, 0))                      # another session: not counted
-            conn.executemany("INSERT INTO messages VALUES (?, ?, ?, ?)", rows)
+            conn.execute("CREATE TABLE harness_messages "
+                         "(bot TEXT, conversation_id TEXT, content TEXT)")
+            rows = [("s1", "c1", f"row {n}") for n in range(2000)]     # 2,000 painted rows
+            rows.append(("s1", "c1", "   "))                          # blank: not a message
+            rows.append(("s1", "c2", "another conversation"))         # not this chat
+            rows.append(("s2", "c1", "another bot"))                  # not this bot
+            conn.executemany("INSERT INTO harness_messages VALUES (?, ?, ?)", rows)
             conn.commit()
             conn.close()
 
             conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
             count = conn.execute(
-                "SELECT COUNT(*) FROM (SELECT DISTINCT display_order FROM messages "
-                "WHERE session_id = ? AND (active = 1 OR compacted = 1))", ("s1",)).fetchone()[0]
+                "SELECT COUNT(*) FROM harness_messages "
+                "WHERE bot = ?1 AND conversation_id = ?2 AND length(trim(content)) > 0",
+                ("s1", "c1")).fetchone()[0]
             conn.close()
         self.assertEqual(count, 2000,
-                         "2,000 painted rows in one session, whatever the retired rows say")
+                         "2,000 painted rows in one conversation, whatever sits beside them")
 
 class TheSetting(unittest.TestCase):
 
@@ -180,10 +154,10 @@ class TheSetting(unittest.TestCase):
         """The roll reads `botChatLimit`, which is the setting — never a literal."""
         app = strip_comments(read(APP))
         self.assertIn("var botChatLimit: Int? { BotChatCeiling.limit(from: botChatCeiling) }", app)
-        roll = function_body(app, "func rollBotChatIfNeeded(for botID: String)")
-        self.assertIn("guard let limit = botChatLimit else { return nil }", roll,
-                      "Never (no ceiling) must stop the roll before any read")
-        self.assertIn("limit: limit", roll)
+        roll = function_body(app, "func rollBotChatAfterTurn(for botID: String)")
+        self.assertIn("guard let limit = botChatLimit else { return }", roll,
+                      "Never (no ceiling) must stop the roll before any count")
+        self.assertIn("guard evidence >= limit else { return }", roll)
         self.assertNotRegex(roll, r"limit:\s*\d+", "the roll must not carry its own number")
 
     def test_the_setting_is_the_apps_own_defaults_not_the_hosts(self):
@@ -197,22 +171,22 @@ class TheSetting(unittest.TestCase):
         self.assertNotIn("client.", ceiling)
         self.assertNotIn("await", ceiling)
 
-    def test_a_change_applies_on_the_next_open_without_a_restart(self):
-        """The value is read when the open happens, so nothing has to be restarted."""
+    def test_a_change_applies_on_the_next_turn_without_a_restart(self):
+        """The value is read when the roll is decided, so nothing has to be restarted."""
         app = strip_comments(read(APP))
-        open_body = function_body(app, "public func endlessSession(for botID: String, select: Bool = true)")
-        roll_call = open_body.index("rollBotChatIfNeeded(for: botID)")
-        canonical = open_body.index("canonicalChatIdentity(for: botID)")
-        self.assertLess(roll_call, canonical,
-                        "the ceiling is checked before the conversation is resolved for resume")
-        self.assertIn("botChatLimit", function_body(app, "func rollBotChatAfterTurn(for botID: String)"))
+        roll = function_body(app, "func rollBotChatAfterTurn(for botID: String)")
+        self.assertIn("guard let limit = botChatLimit else { return }", roll,
+                      "the setting is read at decision time, not cached at launch")
+        self.assertNotIn("let cachedLimit", roll)
 
     def test_never_turns_the_roll_off_entirely(self):
         archive = strip_comments(read(ARCHIVE))
         limit = function_body(archive, "public static func limit(from raw: Int?)")
         self.assertIn("return value == never ? nil : value", limit)
-        decision = function_body(archive, "public static func shouldRoll(")
-        self.assertIn("guard let limit, limit > 0 else { return false }", decision)
+        app = strip_comments(read(APP))
+        roll = function_body(app, "func rollBotChatAfterTurn(for botID: String)")
+        self.assertIn("guard let limit = botChatLimit else { return }", roll,
+                      "Never is `nil`, and `nil` stops before the count")
 
     def test_both_settings_screens_offer_the_row_and_say_moves(self):
         for path, label in ((MAC_SETTINGS, "Mac"), (PHONE_SETTINGS, "iPhone")):
@@ -242,12 +216,9 @@ class TheRoll(unittest.TestCase):
 
     def test_the_roll_refuses_while_a_turn_is_in_flight(self):
         app = strip_comments(read(APP))
-        archive = strip_comments(read(ARCHIVE))
-        decision = function_body(archive, "public static func shouldRoll(")
-        self.assertIn("guard !inFlight else { return false }", decision)
-        roll = function_body(app, "func rollBotChatIfNeeded(for botID: String)")
-        self.assertIn("let inFlight = turnInFlight(for: botID)", roll)
-        self.assertIn("inFlight: inFlight", roll)
+        roll = function_body(app, "func rollBotChatAfterTurn(for botID: String)")
+        self.assertIn("guard botID == selectedBotID, !turnInFlight(for: botID) else { return }", roll,
+                      "a conversation being written is not the ceiling's to archive")
         tracker = function_body(app, "func turnInFlight(for botID: String)")
         for fact in ("if sending { return true }",
                      "if isStreaming, selectedBotID == botID { return true }",
@@ -264,99 +235,75 @@ class TheRoll(unittest.TestCase):
         self.assertIn("case .idle, .done, .blocked: return false", body)
 
     def test_the_new_chat_is_the_bots_bot_chat(self):
-        """The successor carries the canonical name, and the archived row stops being the bot's.
+        """The host's reset archives the current chat and starts the one every later read resolves.
 
         This is the correction the owner made: a roll that left the identity on the old chat would
         reopen the 6,806-message conversation on the next tap, and the feature would be worthless.
         """
         app = strip_comments(read(APP))
-        roll = function_body(app, "private func rollBotChat(_ row: BotChatRow, count: Int, botID: String)")
-        self.assertIn("client.createCanonicalSession(", roll,
-                      "the successor must be minted as the canonical Bot Chat, not a plain session")
-        self.assertIn('"bot-chat:\\(botID):\\(archived)"', roll,
-                      "a distinct idempotency key: the 300 s dedupe would hand back the archived row")
-        confirm = roll.index("let confirmed = await hostBotChatRow(for: botID)")
-        self.assertIn("if confirmed?.id == archived {", roll,
-                      "the host must agree the archived chat is no longer this bot's chat")
-        self.assertIn("await unarchive(archived, botID: botID)", roll,
-                      "a roll the host did not accept must be undone")
-        # The order the owner asked for: archive (forced by the unique title), create, confirm,
-        # record, then the pointer.
-        self.assertLess(roll.index("client.archiveSession(archived"), confirm)
-        self.assertLess(roll.index("client.createCanonicalSession("), confirm)
-        self.assertLess(confirm, roll.index("recordPrevious("))
-        self.assertLess(roll.index("recordPrevious("), roll.index("canonicalChatIDCache[botID] = created"))
-
-    def test_a_third_bot_chat_is_never_overwritten(self):
-        """If another device rolled the same bot first, this device lists the archive and stands down."""
-        app = strip_comments(read(APP))
-        roll = function_body(app, "private func rollBotChat(_ row: BotChatRow, count: Int, botID: String)")
-        third = roll.index("if let confirmed, confirmed.id != created {")
-        self.assertLess(roll.index("recordPrevious("), third,
-                        "the archived chat is listed whichever Bot Chat the host ended up with")
-        self.assertIn("canonicalChatIDCache.removeValue(forKey: botID)", roll[third:])
-        self.assertLess(third, roll.index("return await adoptCreated(created, botID: botID)"))
+        reset = function_body(app, "private func startHostConversation(")
+        self.assertIn("let answer = try await events.resetConversation(bot: bot)", reset,
+                      "the successor is the host's own reset, not a hand-rolled create")
+        self.assertIn("noteConversation(answer.conversation, for: bot)", reset)
+        self.assertIn("resetEndlessSession(for: bot)", reset)
+        self.assertIn("await openHarnessConversation(bot)", reset)
+        self.assertIn("answer.archived", reset, "the chat that was put away is reported")
+        conversation = read(CONVERSATION)
+        route = function_body(conversation, "pub async fn reset(")
+        self.assertIn("st.store.conversation_reset(&bot)", route,
+                      "one host call archives the old conversation and starts the new one")
 
     def test_the_open_returns_the_fresh_conversation_after_a_roll(self):
         app = strip_comments(read(APP))
-        body = function_body(app, "public func endlessSession(for botID: String, select: Bool = true)")
-        self.assertIn("let knownSize = max(historyTotal, transcript.count)", body,
-                      "the open decides from what this device already knows about the size")
-        self.assertIn("let rolled = await rollBotChatIfNeeded(for: botID)", body)
-        # Above the cached-pane shortcut: a snapshot of a 6,000-row chat must not postpone the roll.
-        self.assertLess(body.index("rollBotChatIfNeeded(for: botID)"),
-                        body.index("already holds the host's newest message"),
-                        "the ceiling is checked before a cached pane is trusted")
-        tail = body[body.index("let rolled = await rollBotChatIfNeeded"):]
-        self.assertIn("return rolled", tail[:400],
-                      "the open must land on the fresh chat, not fall through to the old resume")
-        self.assertIn("pinnedSessionPicks[botID] == nil", body[
-            max(0, body.index("rollBotChatIfNeeded(for: botID)") - 300):
-            body.index("rollBotChatIfNeeded(for: botID)")],
-                      "a pick from All Sessions outranks a roll")
+        roll = function_body(app, "func rollBotChatAfterTurn(for botID: String)")
+        self.assertIn("await resetConversation()", roll,
+                      "the roll is Reset, once the turn has settled")
+        reset = function_body(app, "public func resetConversation()")
+        self.assertIn("startHostConversation(bot", reset)
+        start = function_body(app, "private func startHostConversation(")
+        self.assertLess(start.index("events.resetConversation(bot: bot)"),
+                        start.index("openHarnessConversation(bot)"),
+                        "the open must land on the fresh chat, not the old transcript")
+        self.assertIn("resetEndlessSession(for: bot)", start,
+                      "the device's copy of the old transcript goes before the new one is read")
 
     def test_resolving_the_bot_after_a_roll_answers_the_new_id(self):
-        """Every authority the app reads for "which chat is this bot's" moves to the new id.
-
-        The title is the host's identity, so the canonical create is what moves it; the app's
-        cached lookup and its local key are seeded with the same id in the same block.
-        """
+        """The host's current row is the answer, after a roll as before it: a fresh id is minted
+        and the archived id is no longer current."""
+        store = strip_comments(read(BRIDGE_STORE))
+        start = function_body(store, "pub fn conversation_start(")
+        self.assertIn('format!("conversation-{}", crate::auth::random_token(9))', start,
+                      "a roll's successor gets a new id; the first id stays with the archived chat")
+        current = function_body(store, "pub fn conversation_current(")
+        self.assertIn("WHERE bot = ?1 AND archived = 0", current)
+        self.assertIn("ORDER BY created_at DESC LIMIT 1", current)
         app = strip_comments(read(APP))
-        roll = function_body(app, "private func rollBotChat(_ row: BotChatRow, count: Int, botID: String)")
-        self.assertIn("canonicalChatIDCache[botID] = created", roll)
-        self.assertIn("conversationCache.removeValue(forKey: botID)", roll,
-                      "the archived transcript must not repaint under the fresh chat")
-        self.assertIn("await adoptCreated(created, botID: botID)", roll)
-        adopt = function_body(app, "private func adoptCreated(_ created: SessionID, botID: String)")
-        self.assertIn("Self.defaults.set(created, forKey: Self.endlessKey(botID))", adopt)
-        self.assertIn("await publishSharedSession(created, for: botID)", adopt)
+        open_conv = function_body(app, "private func openHarnessConversation(")
+        self.assertIn("BotEventsClient.transcriptSession(for: botID)", open_conv)
+        self.assertNotIn("Self.endlessKey", open_conv,
+                         "the app resolves the bot's conversation from the host, not a remembered id")
 
-    def test_the_bridge_delivers_to_the_pointer_the_roll_publishes(self):
-        """`duned`'s bot-to-bot route aims at `bot_sessions`, so the roll must publish there."""
+    def test_the_bridge_delivers_to_the_host_conversation_the_roll_reuses(self):
+        """`duned`'s bot-to-bot route writes into the host's own current conversation, so a roll
+        needs no separate pointer published anywhere."""
         bridge = read(BRIDGE)
-        self.assertIn("st.store.get_bot_session(profile)", bridge,
-                      "the bridge reads its own stored pointer for a bot")
-        store = read(BRIDGE_STORE)
-        self.assertIn("SELECT stored_session_id FROM bot_sessions", store)
-        app = strip_comments(read(APP))
-        self.assertIn("await publishSharedSession(created, for: botID)",
-                      function_body(app, "private func adoptCreated(_ created: SessionID, botID: String)"))
+        self.assertIn("st.store.conversation_ensure(profile)", bridge,
+                      "the bridge writes into the host's own conversation")
+        conversation = read(CONVERSATION)
+        route = function_body(conversation, "pub async fn reset(")
+        self.assertIn("st.store.conversation_reset(&bot)", route)
 
-    def test_the_old_chat_is_archived_and_hidden_before_it_is_named_away(self):
-        """The host frees the unique title only for an archived-and-hidden conflict."""
-        roll = strip_comments(read(APP))
-        body = function_body(roll, "private func rollBotChat(_ row: BotChatRow, count: Int, botID: String)")
-        self.assertLess(body.index("client.archiveSession(archived"), body.index("client.createCanonicalSession("),
-                        "the successor cannot take the name until the old row is archived")
-        hidden = body.index("client.setSessionHidden(true, session: archived")
-        self.assertLess(body.index("client.archiveSession(archived"), hidden)
-        self.assertLess(hidden, body.index("client.createCanonicalSession("),
-                        "archived AND hidden is the pair the host needs before it frees the title")
-        actor = strip_comments(read(ACTOR))
-        self.assertIn('"title": .string(CanonicalBotChat.title),', actor,
-                      "the mint carries the canonical name, which is what makes it the bot's chat")
-        self.assertIn('"hidden": .bool(true)', actor,
-                      "the successor is born hidden, like every canonical chat")
+    def test_the_old_chat_is_archived_before_the_new_one_is_started(self):
+        """The reset ends the old conversation first, then starts an empty one."""
+        store = strip_comments(read(BRIDGE_STORE))
+        reset = function_body(store, "pub fn conversation_reset(")
+        archive = reset.index("UPDATE conversations SET archived = 1")
+        self.assertIn("resume_id = NULL", reset[archive:],
+                      "an archived chat cannot be resumed into the new session")
+        self.assertLess(archive, reset.index("self.conversation_start(bot)"))
+        current = function_body(store, "pub fn conversation_current(")
+        self.assertIn("archived = 0", current,
+                      "the archived row stops being the chat a later read resolves")
 
 
 class ThePreviousList(unittest.TestCase):
@@ -413,103 +360,80 @@ class ThePreviousList(unittest.TestCase):
 class TheFailure(unittest.TestCase):
 
     def test_a_failed_roll_leaves_the_current_id_untouched(self):
-        """Nothing is recorded, and no id is written, until the host has agreed.
+        """Nothing on this device moves until the host has answered.
 
-        Each failure path returns `nil` before the document and the local key are touched, so a
-        half-worked roll cannot leave the owner on a conversation this device quietly retired.
+        The reset is one host call; only a success clears `selectedSessionID` and the cached
+        transcript, so a refused roll cannot leave the owner on a conversation this device quietly
+        retired.
         """
         app = strip_comments(read(APP))
-        roll = function_body(app, "private func rollBotChat(_ row: BotChatRow, count: Int, botID: String)")
-        record = roll.index("recordPrevious(")
-        before = roll[:record]
-        # Four ways to die before anything is recorded: the table says this bot's conversation is
-        # the daemon's (so there is no roll to do), the archive refused, the create refused, and the
-        # host still calling the archived row this bot's chat.
-        self.assertEqual(before.count("return nil"), 4)
-        for phrase in ("could not archive", "was refused", "did not take"):
-            self.assertIn(phrase, before)
-        self.assertEqual(before.count("await unarchive(archived, botID: botID)"), 2,
-                         "the create failure and the confirmation failure are both undone")
-        self.assertIn("ClientLog.note(", before)
-        # The roll's own id is never written on a failure path.
-        self.assertNotIn("Self.endlessKey", before)
-        self.assertLess(record, roll.index("return await adoptCreated(created, botID: botID)"))
-
-    def test_the_undo_exists_and_is_used(self):
-        actor = strip_comments(read(ACTOR))
-        body = function_body(actor, "public func unarchiveSession(")
-        self.assertIn('"archived": .bool(false)', body)
-        app = strip_comments(read(APP))
-        undo = function_body(app, "private func unarchive(_ stored: SessionID, botID: String)")
-        self.assertIn("try await client.unarchiveSession(stored, profile: botID)", undo)
+        reset = function_body(app, "private func startHostConversation(")
+        answered = reset.index("try await events.resetConversation(bot: bot)")
+        self.assertLess(answered, reset.index("resetEndlessSession(for: bot)"),
+                        "the device's copy goes only after the host accepted the reset")
+        failure = reset.split("} catch {", 1)[1]
+        self.assertNotIn("resetEndlessSession", failure)
+        self.assertNotIn("selectedSessionID =", failure)
+        self.assertIn("lastSendError = why", failure)
 
     def test_the_failure_is_logged_where_a_person_can_read_it(self):
         app = strip_comments(read(APP))
-        roll = function_body(app, "private func rollBotChat(_ row: BotChatRow, count: Int, botID: String)")
-        self.assertGreaterEqual(roll.count("ClientLog.note("), 3)
-        self.assertGreaterEqual(roll.count("Self.noteSessionSync("), 2)
+        reset = function_body(app, "private func startHostConversation(")
+        self.assertGreaterEqual(reset.count("ClientLog.note("), 2)
+        self.assertIn('category: "conversation"', reset)
+        self.assertIn("announceNote(why)", reset, "the sentence the owner reads")
+        self.assertIn('level: .error', reset)
 
     def test_a_crash_mid_roll_cannot_strand_the_old_conversation(self):
-        """The journal: written before the archive, cleared only once the list holds the entry.
+        """The host's reset is the record: the archived row is the list, and it cannot be lost.
 
-        The host's commit and this device's list write are two writes. A crash between them would
-        leave an archived (therefore unlisted) conversation that nothing in the app can reach; the
-        journal is what the next open reads to finish the bookkeeping.
+        The host writes the archive and the empty successor in one call, and `GET …/conversation/
+        archived` reads the same rows back. There is no second device-side write a crash could fall
+        between, and no archived conversation is reachable only from a document this app never got
+        to write.
         """
+        store = strip_comments(read(BRIDGE_STORE))
+        reset = function_body(store, "pub fn conversation_reset(")
+        self.assertIn("UPDATE conversations SET archived = 1", reset)
+        self.assertIn("archived_at", reset)
+        archived = function_body(store, "pub fn conversation_archived(")
+        self.assertIn("WHERE c.bot = ?1 AND c.archived = 1", archived,
+                      "the archive list is the host's own rows, not this device's memory")
         app = strip_comments(read(APP))
-        roll = function_body(app, "private func rollBotChat(_ row: BotChatRow, count: Int, botID: String)")
-        journal = roll.index("beginRollJournal(")
-        archive = roll.index("client.archiveSession(archived")
-        record = roll.index("recordPrevious(")
-        cleared = roll.index("clearRollJournal(for: botID)", record)
-        self.assertLess(journal, archive, "the journal must exist before anything moves on the host")
-        self.assertLess(record, cleared, "the journal is cleared only after the entry is stored")
-        settle = function_body(app, "private func settleRollJournal(for botID: String, canonical: SessionID)")
-        self.assertIn("guard pending.id != canonical else {", settle)
-        self.assertIn("recordPrevious(pending, for: botID)", settle)
-        self.assertIn("clearRollJournal(for: botID)", settle)
-        open_body = function_body(app, "func rollBotChatIfNeeded(for botID: String)")
-        self.assertIn("settleRollJournal(for: botID, canonical: row.id)", open_body)
-        self.assertLess(open_body.index("settleRollJournal("),
-                        open_body.index("BotChatArchive.shouldRoll("),
-                        "the interrupted roll is settled before a new one is even considered")
-        self.assertIn('static let rollJournalPrefix = "dunebot.rollJournal."', app)
+        read_archive = function_body(app, "public func loadArchivedConversations(")
+        self.assertIn("events.listArchived(bot: bot)", read_archive)
 
 
 class TheDecisionMatrix(unittest.TestCase):
 
     def test_the_decision_matrix_matches_the_swift(self):
-        """The four guards, in the same order, as the Swift has them."""
-        archive = strip_comments(read(ARCHIVE))
-        decision = function_body(archive, "public static func shouldRoll(")
-        guards = [line.strip() for line in decision.splitlines() if line.strip().startswith("guard ")]
+        """The guards, in the same order, as `rollBotChatAfterTurn` has them."""
+        app = strip_comments(read(APP))
+        roll = function_body(app, "func rollBotChatAfterTurn(for botID: String)")
+        guards = [line.strip() for line in roll.splitlines() if line.strip().startswith("guard ")]
         self.assertEqual(guards, [
-            "guard let limit, limit > 0 else { return false }",
-            "guard let count, count >= limit else { return false }",
-            "guard !inFlight else { return false }",
-            "guard let currentID, !currentID.isEmpty else { return false }",
-            "guard !alreadyArchived else { return false }",
+            "guard let limit = botChatLimit else { return }",
+            "guard botID == selectedBotID, !turnInFlight(for: botID) else { return }",
+            "guard evidence >= limit else { return }",
         ])
 
     def test_the_matrix(self):
         cases = [
-            # (count, limit, in flight, current, archived, expected)
-            (1999, 2000, False, "s1", False, False),
-            (2000, 2000, False, "s1", False, True),
-            (6806, 2000, False, "s1", False, True),
-            (1500, 1000, False, "s1", False, True),
-            (1500, 5000, False, "s1", False, False),
-            (9999, None, False, "s1", False, False),        # Never
-            (9999, 2000, True, "s1", False, False),         # a turn is writing
-            (9999, 2000, False, "", False, False),          # nothing to archive
-            (9999, 2000, False, "s1", True, False),         # already rolled
-            (None, 2000, False, "s1", False, False),        # the host could not be asked
+            # (count, limit, in flight, selected, expected)
+            (1999, 2000, False, True, False),
+            (2000, 2000, False, True, True),
+            (6806, 2000, False, True, True),
+            (1500, 1000, False, True, True),
+            (1500, 5000, False, True, False),
+            (9999, None, False, True, False),        # Never
+            (9999, 2000, True, True, False),         # a turn is writing
+            (9999, 2000, False, False, False),       # not the bot on screen
         ]
-        for count, limit, in_flight, current, archived, expected in cases:
+        for count, limit, in_flight, selected, expected in cases:
             self.assertEqual(
-                should_roll(count, limit, in_flight, current, archived), expected,
+                should_roll(count, limit, in_flight, selected), expected,
                 f"count={count} limit={limit} inFlight={in_flight} "
-                f"current={current!r} archived={archived}: expected {expected}")
+                f"selected={selected}: expected {expected}")
 
 
 if __name__ == "__main__":

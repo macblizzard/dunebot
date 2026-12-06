@@ -1,27 +1,27 @@
 """The bot list's ＋ lights up under the pointer, every time, and takes every press.
 
-Reported 2026-11-25, twice. The first report — "the + button on desktop doesnt have a mouseover
-effect, and sometimes click doesnt take" — was answered with two changes:
+Reported 2026-11-25 ("no mouseover effect, and sometimes click doesnt take") and again as a stuck
+hover. Three fixes followed, each answering one symptom:
 
-* the ＋ was the one control in the row built by hand, and the one with **no hover treatment at
-  all**, while the bell beside it gets `hoverFill` from `DuneIconButton`;
-* the title-bar band behind the row was a single full-width `TitlebarDragArea()`, an AppKit `NSView`
-  whose `mouseDown` takes the press and runs the window's drag loop. A band drawn *under* a control
-  is a band that can eat that control's click.
+* the ＋ was the one control in the row with **no hover treatment at all**, while the bell beside it
+  gets `hoverFill` from `DuneIconButton`;
+* the title-bar band behind the row was a full-width `TitlebarDragArea()`, an AppKit `NSView` whose
+  `mouseDown` takes the press and runs the window's drag loop. A band drawn *under* a control is a
+  band that can eat that control's click. The band now stops where the verbs begin;
+* the hover was wired `.onHoverCompat` on a borderless `Menu`, then moved to an `NSTrackingArea`
+  behind it (`HoverReporter`). That reported both crossings but the press still resolved through the
+  label's content shape inside the scroll view: the centre of the square was dead while its edges
+  worked, and the resting `control` fill read as a permanently hovered button on a #0A0A0A panel.
 
-The click fix held. The hover did not: "the hover on sidebar + doesnt seem to have fixed" arrived
-after 0.1.661 shipped. Two faults, and both are asserted here as absent:
+The arrangement pinned here is the one that ended it — draw in SwiftUI, give the input to AppKit:
 
-* **the event never arrived.** It was wired `.onHoverCompat {...}` on the `Menu` itself, which is
-  `onHover` on macOS. A `Menu` with `.borderlessButton` is an `NSPopUpButton`, and a pop-up button's
-  cell runs its own highlight; the crossings SwiftUI translates on the host around that cell were
-  not being delivered to the modified view. Hover is an `NSTrackingArea` **we** install now, in an
-  `NSView` of our own (`HoverReporter`), which no cell can decline to forward;
-* **the change was too small to see.** `control` → `controlHover` on Midnight is `#232323` →
-  `#2B2B2B`: a 3% step next to a bell that hovers `clear` → `controlHover`. The glyph and the
-  hairline move too now.
+* one transparent `NSView` (`PointerButton`) laid over the square returns **itself** from `hitTest`,
+  so its bounds are the press target, and installs its own tracking area so it hears both crossings;
+* `onPress` fires on `mouseDown`, and the menu is popped at the pointer, so the menu's tracking loop
+  owns the mouse-up;
+* at rest the square has no fill and no hairline — hover *adds* both, plus the full-ink glyph.
 
-The SwiftUI sources are read as text here because none of this is something a Linux test can call:
+The Swift sources are read as text here because none of this is something a Linux test can call:
 there is no Swift toolchain in this checkout, and what a tracking area does is AppKit's.
 """
 
@@ -37,7 +37,7 @@ IOS = (ROOT / "Apps" / "DuneMobile" / "Views" / "BotListScreen.swift").read_text
 CONTROLS = (ROOT / "Sources" / "DuneUI" / "Controls.swift").read_text(encoding="utf-8")
 COMPONENTS = (ROOT / "Sources" / "DuneUI" / "Components.swift").read_text(encoding="utf-8")
 DRAG = (ROOT / "Apps" / "DuneMac" / "Support" / "TitlebarDragArea.swift").read_text(encoding="utf-8")
-REPORTER = (ROOT / "Apps" / "DuneMac" / "Support" / "HoverReporter.swift").read_text(encoding="utf-8")
+POINTER = (ROOT / "Apps" / "DuneMac" / "Support" / "PointerButton.swift").read_text(encoding="utf-8")
 
 # The band's height, written the same way the row's is: the traffic-light strip, a 30 pt icon row,
 # and `barInset` above and below it.
@@ -52,114 +52,150 @@ def block(source: str, opening: str, closing: str) -> str:
     return tail.split(closing, 1)[0]
 
 
-class TheHoverComesFromAppKitNotFromTheMenu(unittest.TestCase):
-    """A borderless `Menu` is a control whose cell can swallow SwiftUI's hover. Ours cannot."""
+class ThePressBelongsToOneAppKitView(unittest.TestCase):
+    """No `Menu`, no `Button`, no reporter behind one: the overlay *is* the target."""
 
     def setUp(self) -> None:
         self.plus = block(MAC, "private var addMenu: some View {", "    /// The top of the list's dissolve")
 
-    def test_the_plus_no_longer_asks_swiftui_for_hover(self) -> None:
-        # The exact wiring that shipped in 0.1.661 and did not light the button. `onHoverCompat` is
-        # `onHover` on macOS, and a pop-up button's own cell is what the pointer lands in.
-        self.assertNotIn(".onHoverCompat", self.plus,
-                         "the ＋ went back to SwiftUI's onHover: that is the wiring that did nothing")
+    def test_the_plus_is_drawn_not_a_menu(self) -> None:
+        self.assertNotIn("Menu {", self.plus,
+                         "a borderless Menu is an NSPopUpButton whose cell owns the highlight and "
+                         "hit-tests its title rect, not the square")
+        self.assertNotIn(".menuStyle(", self.plus)
+        self.assertIn('Image(systemName: "plus")', self.plus)
 
-    def test_the_plus_is_watched_by_our_own_reporter(self) -> None:
-        self.assertIn(".background(HoverReporter { isAddMenuHovered = $0 })", self.plus)
-        # A background, not an overlay: the reporter must sit behind the control so the control
-        # keeps the press in front of it.
-        self.assertNotIn(".overlay(HoverReporter", self.plus)
+    def test_the_input_goes_to_a_pointer_button_overlay(self) -> None:
+        self.assertIn("PointerButton(label: \"Bot list menu\"", self.plus)
+        self.assertIn("onHover: { isAddMenuHovered = $0 }", self.plus)
+        self.assertIn("onPress: { presentAddMenu() }", self.plus)
+        self.assertNotIn("HoverReporter", self.plus.split("private func presentAddMenu", 1)[0],
+                         "the tracking-area-behind-a-control shape came back")
 
-    def test_the_reporter_installs_a_tracking_area_of_its_own(self) -> None:
-        self.assertIn("struct HoverReporter: NSViewRepresentable", REPORTER)
-        self.assertIn("NSTrackingArea(", REPORTER)
-        self.assertIn("addTrackingArea(area)", REPORTER)
-        # Removed before it is re-installed: tracking areas do not replace each other, and two of
-        # them on one view is two `exit`s for every leave.
-        self.assertIn("removeTrackingArea(", REPORTER)
-        # The three options that make it a hover and not a promise: both directions, only while
-        # the window is key, and a rect AppKit keeps current through every resize.
-        for option in (".mouseEnteredAndExited", ".activeInKeyWindow", ".inVisibleRect"):
-            self.assertIn(option, REPORTER, f"the tracking area is missing {option}")
+    def test_the_view_answers_for_its_own_whole_box(self) -> None:
+        self.assertIn("struct PointerButton: NSViewRepresentable", POINTER)
+        hit = block(POINTER, "override func hitTest(_ point: NSPoint) -> NSView? {", "\n        }")
+        self.assertIn("bounds.contains(convert(point, from: superview)) ? self : nil", hit,
+                      "the view must return itself inside its bounds and nil outside them, or it "
+                      "either misses the centre or swallows a neighbour's press")
 
-    def test_a_crossing_is_not_the_only_way_to_learn_the_truth(self) -> None:
-        # A tracking area fires on a *crossing*. Rebuilt under a resting pointer (the sidebar
-        # redraws on every bot state change) there is none, so the pointer is read directly.
-        self.assertIn("mouseLocationOutsideOfEventStream", REPORTER)
-        install = block(REPORTER, "override func updateTrackingAreas() {", "override func mouseEntered")
-        self.assertIn("schedulePointerSync()", install,
-                      "the area is installed without reading where the pointer already is")
+    def test_a_press_fires_on_the_way_down(self) -> None:
+        self.assertIn("override func mouseDown(with event: NSEvent) { onPress?() }", POINTER)
+        self.assertIn("override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }", POINTER)
+        # The menu is popped where the press just was, in screen coordinates (`in: nil`).
+        self.assertIn("menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)", MAC)
 
-    def test_the_reporter_is_never_a_click_target(self) -> None:
-        # The measured keep-out above the row exists because an AppKit view under a control eats
-        # its press. This one sits under a control by design, so it must refuse every hit.
-        self.assertRegex(REPORTER, r"override func hitTest\(_ point: NSPoint\) -> NSView\? \{ nil \}")
+    def test_the_menu_target_outlives_the_popup(self) -> None:
+        # `NSMenuItem.target` is not a strong reference: the router is held while `popUp` tracks.
+        present = block(MAC, "private func presentAddMenu() {", "\n    }")
+        self.assertIn("addMenuRouter = router", present)
+        self.assertIn("addMenuRouter = nil", present)
+        self.assertLess(present.index("addMenuRouter = router"), present.index("popUp("))
+        self.assertGreater(present.index("addMenuRouter = nil"), present.index("popUp("))
 
 
 class TheHoverIsVisibleAtAGlance(unittest.TestCase):
-    """Fill, glyph and hairline all step, so a glance catches it on a dark chrome."""
+    """Hover adds fill, hairline and ink; rest carries no chrome at all."""
 
     def setUp(self) -> None:
         self.plus = block(MAC, "private var addMenu: some View {", "    /// The top of the list's dissolve")
-        self.label = block(self.plus, "} label: {", ".menuStyle(.borderlessButton)")
 
-    def test_the_fill_steps(self) -> None:
-        self.assertIn(".fill(isAddMenuHovered ? Tokens.controlHover : Tokens.control)", self.label)
-        self.assertNotIn(".fill(Tokens.surface)", self.label,
-                         "the ＋ went back to a flat fill: it has no hover state then")
+    def test_the_rest_fill_is_nothing(self) -> None:
+        self.assertIn(".fill(isAddMenuHovered ? Tokens.controlHover : Color.clear)", self.plus,
+                      "a resting fill on this panel reads as a permanently hovered button")
+
+    def test_the_rest_hairline_is_nothing(self) -> None:
+        self.assertIn(".strokeBorder(isAddMenuHovered ? Tokens.borderStrong : Color.clear, lineWidth: 1)",
+                      self.plus)
 
     def test_the_glyph_steps_from_a_dimmed_rest_to_full_ink(self) -> None:
-        # A fill step alone is what was reported as no hover. The glyph was `textPrimary` at rest
-        # and stayed there, so the brightest thing in the button never moved.
         self.assertIn(".foregroundStyle(isAddMenuHovered ? Tokens.textPrimary : Tokens.textSecondary)",
-                      self.label)
-        self.assertNotIn(".foregroundStyle(Tokens.textPrimary)\n", self.label,
-                         "the glyph is full ink at rest again: only the fill can change")
-
-    def test_the_hairline_steps(self) -> None:
-        self.assertIn(".strokeBorder(isAddMenuHovered ? Tokens.borderStrong : Tokens.border, lineWidth: 1)",
-                      self.label)
+                      self.plus)
 
     def test_all_three_move_together(self) -> None:
-        # One state, three channels: a channel left on a plain token is a channel that stays put.
-        self.assertEqual(self.label.count("isAddMenuHovered ?"), 3,
+        self.assertEqual(self.plus.count("isAddMenuHovered ?"), 3,
                          "the hover must change exactly the fill, the glyph and the border")
 
+    def test_a_window_opens_at_rest(self) -> None:
+        # A window that opens with the pointer already over the ＋ must not start bright.
+        self.assertIn(".onAppear { isAddMenuHovered = false }", self.plus)
 
-class TheHoverIsWiredBothWays(unittest.TestCase):
+
+class TheTrackingAreaHearsBothWays(unittest.TestCase):
     """Enter and exit both reach SwiftUI, so a fast pass cannot leave it bright."""
 
-    def setUp(self) -> None:
-        self.plus = block(MAC, "private var addMenu: some View {", "    /// The top of the list's dissolve")
+    def test_the_area_watches_both_directions_while_key(self) -> None:
+        for option in (".mouseEnteredAndExited", ".activeInKeyWindow", ".inVisibleRect"):
+            self.assertIn(option, POINTER, f"the tracking area is missing {option}")
+        self.assertIn("removeTrackingArea(", POINTER,
+                      "two areas on one view are two exits for every leave")
 
     def test_enter_reports_true_and_exit_reports_false(self) -> None:
-        entered = block(REPORTER, "override func mouseEntered(with event: NSEvent) {", "}")
-        exited = block(REPORTER, "override func mouseExited(with event: NSEvent) {", "}")
+        entered = block(POINTER, "override func mouseEntered(with event: NSEvent) {", "}")
+        exited = block(POINTER, "override func mouseExited(with event: NSEvent) {", "}")
         self.assertIn("report(true)", entered)
         self.assertIn("report(false)", exited)
 
-    def test_the_reporter_calls_back_in_both_directions(self) -> None:
-        # One closure, one bool, passed straight through — never an `if inside { ... }` that drops
-        # the way back out.
-        report = block(REPORTER, "private func report(_ inside: Bool) {", "private func removeWindowObservers")
-        self.assertIn("onChange?(inside)", report)
-        self.assertNotIn("if inside", report)
-
-    def test_the_swiftui_side_assigns_straight_through(self) -> None:
-        self.assertIn("isAddMenuHovered = $0", self.plus)
-        self.assertNotIn("if $0", self.plus)
+    def test_a_crossing_is_not_the_only_way_to_learn_the_truth(self) -> None:
+        # Rebuilt under a resting pointer there is no crossing, so the pointer is read once.
+        install = block(POINTER, "override func updateTrackingAreas() {", "override func mouseEntered")
+        self.assertIn("syncToPointer()", install)
+        self.assertIn("mouseLocationOutsideOfEventStream", POINTER)
 
     def test_a_window_that_stops_being_key_clears_it(self) -> None:
-        # `.activeInKeyWindow` stops tracking when the window is not key and sends no `exit`.
-        self.assertIn("NSWindow.didResignKeyNotification", REPORTER)
-        self.assertIn("NSWindow.didBecomeKeyNotification", REPORTER)
+        self.assertIn("NSWindow.didResignKeyNotification", POINTER)
+        self.assertIn("NSWindow.didBecomeKeyNotification", POINTER)
+
+    def test_an_open_menu_neither_holds_it_bright_nor_leaves_it_dim(self) -> None:
+        # A menu runs its own event loop in its own window: neither crossing is guaranteed, so both
+        # ends of the menu's tracking are read and the state re-sampled after.
+        for name in ("didBeginTrackingNotification", "didEndTrackingNotification"):
+            self.assertIn(f"NSMenu.{name}", POINTER)
+        end = block(POINTER, "NSMenu.didEndTrackingNotification,", "},")
+        self.assertIn("syncToPointer()", end)
+
+    def test_a_repeated_crossing_is_not_a_state_write(self) -> None:
+        report = block(POINTER, "private func report(_ inside: Bool) {", "private func removeWindowObservers")
+        self.assertIn("guard reported != inside", report)
+        self.assertIn("onHover?(inside)", report)
+        self.assertNotIn("if inside", report)
+
+
+class TheMenuKeepsEveryVerb(unittest.TestCase):
+    """The NSMenu replacement is the same menu: one row per verb, in the row's order."""
+
+    def setUp(self) -> None:
+        self.router = block(MAC, "func menu(showsHidden: Bool, hasUnread: Bool) -> NSMenu {", "\n    }")
+
+    def test_every_verb_is_there(self) -> None:
+        for title in ("Add bot…", "Start group chat…", "Manage bots…", "New category…",
+                      "Show hidden bots", "Mark all as read"):
+            self.assertIn(f'"{title}"', self.router, f"{title} left the ＋'s menu")
+
+    def test_the_switch_and_the_disabled_row_survive(self) -> None:
+        self.assertIn('let hidden = add(menu, .hidden, "Show hidden bots"', self.router)
+        self.assertIn("hidden.state = showsHidden ? .on : .off", self.router)
+        self.assertIn("read.isEnabled = hasUnread", self.router,
+                      "Mark all as read must be disabled when nothing is unread")
+
+    def test_the_verbs_call_the_same_doors(self) -> None:
+        present = block(MAC, "private func presentAddMenu() {", "\n    }")
+        for closure in ("store.isAddBotPresented = true",
+                        "store.isStartGroupChatPresented = true",
+                        "store.isManageBotsPresented = true",
+                        "BotMenuRouter.shared.requestNewCategory()",
+                        "showsHiddenBots.toggle()",
+                        "store.model.markAllRead()"):
+            self.assertIn(closure, present, f"{closure} is no longer wired")
+
+    def test_each_row_carries_its_glyph(self) -> None:
+        self.assertIn('NSImage(systemSymbolName: symbol, accessibilityDescription: title)', MAC)
 
 
 class ThePlusAndTheBellAreTheSameFamily(unittest.TestCase):
-    """The neighbouring reference, and the one case the reporter cannot see: the menu it opens."""
+    """The neighbouring reference: a plain `DuneIconButton` with a shared hover fill."""
 
     def setUp(self) -> None:
-        self.plus = block(MAC, "private var addMenu: some View {", "    /// The top of the list's dissolve")
         self.bell = block(MAC, "private var notificationsButton: some View {", "    // MARK: Floor")
 
     def test_the_bell_brightens_its_fill(self) -> None:
@@ -168,14 +204,12 @@ class ThePlusAndTheBellAreTheSameFamily(unittest.TestCase):
         self.assertIn(".onHoverCompat { hovering = $0 }", COMPONENTS,
                       "hover is one implementation (`HoverFill`), not a second copy per control")
 
-    def test_an_open_menu_neither_holds_it_bright_nor_leaves_it_dim(self) -> None:
-        # A menu runs its own event loop in its own window, so the `false` that would put the fill
-        # back can be suspended while it is up. Both ends of the tracking clear it.
-        self.assertIn("NSMenu.didBeginTrackingNotification", self.plus)
-        self.assertIn("NSMenu.didEndTrackingNotification", self.plus)
-        for name in ("didBeginTrackingNotification", "didEndTrackingNotification"):
-            call = block(self.plus, f"NSMenu.{name})) {{ _ in", "}")
-            self.assertIn("isAddMenuHovered = false", call, f"{name} does not put the ＋ back to rest")
+    def test_both_verbs_have_a_hover(self) -> None:
+        plus = block(MAC, "private var addMenu: some View {", "    /// The top of the list's dissolve")
+        for name, source, treatment in (("notificationsButton", self.bell, "DuneIconButton("),
+                                        ("addMenu", plus, "PointerButton(")):
+            with self.subTest(control=name):
+                self.assertIn(treatment, source, f"{name} has no hover treatment")
 
 
 class TheTitleBarBandCannotReachAControl(unittest.TestCase):
@@ -187,19 +221,13 @@ class TheTitleBarBandCannotReachAControl(unittest.TestCase):
         self.verbs = block(self.header, "// The verbs as one measured box.", "Color.clear.preference")
 
     def test_the_catcher_is_still_a_title_bar(self) -> None:
-        # Not deleted: #237 asked for the whole top band to zoom the window on a double-click, and
-        # the AppKit view is what makes that exist. It keeps the row's full height.
         self.assertIn("TitlebarDragArea()", self.band)
         self.assertIn(f".frame(height: {BAND_HEIGHT})", self.band)
         self.assertIn("window.performDrag(with: event)", DRAG)
 
     def test_the_band_stops_at_the_verbs(self) -> None:
-        # [the row's empty width][the verbs' width]. The second half is `Color.clear` — not a view
-        # that declines the press, but no drag view at all, so there is nothing to lose a race with.
         self.assertIn("Color.clear", self.band,
                       "the band runs under the verbs again: a drag view there eats their clicks")
-        # The hole starts at the verbs' leading edge, which is `barInset` in from the band's right
-        # edge — sized to the glyphs alone it would still cover the bell's outer 10 pt.
         self.assertIn(".frame(width: verbsWidth + Self.barInset)", self.band,
                       "the hole in the band does not reach the verbs' leading edge")
         drag = self.band.index("TitlebarDragArea()")
@@ -209,22 +237,16 @@ class TheTitleBarBandCannotReachAControl(unittest.TestCase):
         self.assertLess(keep_out, width)
 
     def test_no_control_is_drawn_inside_the_catcher(self) -> None:
-        # The band is one `HStack(spacing: 0)` of a drag area and a hole. A control inside it would
-        # be a control whose press the drag view's `mouseDown` can take first.
-        for control in ("notificationsButton", "addMenu", "DuneIconButton", "Menu {"):
+        for control in ("notificationsButton", "addMenu", "DuneIconButton", "PointerButton"):
             self.assertNotIn(control, self.band, f"{control} is inside the title-bar band")
 
     def test_the_keep_out_is_measured_not_typed(self) -> None:
-        # 62 pt of arithmetic would rot the day a third verb lands in the row; the width comes off
-        # the verbs' own frame, so the hole follows whatever is in it.
         self.assertIn("Color.clear.preference(key: VerbsWidthKey.self, value: proxy.size.width)",
                       self.header)
         self.assertIn("if abs(width - verbsWidth) > 0.5 { verbsWidth = width }", self.header)
         self.assertNotIn("frame(width: 62)", self.band)
 
     def test_the_row_is_still_exactly_the_two_verbs(self) -> None:
-        # Every child of the measured box had to be reviewed for hover and for dead corners. A new
-        # one has to be reviewed too: adding it fails here first.
         inner = self.verbs.split("HStack(spacing: 2) {", 1)[1].split("}", 1)[0]
         children = [line.strip() for line in inner.strip().splitlines() if line.strip()]
         self.assertEqual(children, ["notificationsButton", "addMenu"])
@@ -236,25 +258,16 @@ class TheClickBoxIsTheDrawnBox(unittest.TestCase):
     def setUp(self) -> None:
         self.plus = block(MAC, "private var addMenu: some View {", "    /// The top of the list's dissolve")
 
-    def test_the_hit_shape_is_a_rectangle_over_the_square(self) -> None:
-        # Rectangle, not Circle: a circular content shape on a square leaves its four corners dead,
-        # and the corner is where a hand lands when it is aiming at the glyph.
-        label = block(self.plus, "} label: {", ".menuStyle(.borderlessButton)")
-        frame = label.index(".frame(width: BarIconScale.of(24), height: BarIconScale.of(24))")
-        shape = label.index(".contentShape(Rectangle())")
-        self.assertLess(frame, shape, "the hit shape must cover the whole framed box, not the glyph")
-        self.assertNotIn("contentShape(Circle()", self.plus)
-        # The visual is that same box: a rounded square of the same size and radius.
-        self.assertIn("RoundedRectangle(cornerRadius: BarIconScale.of(7), style: .continuous)", label)
-
-    def test_the_control_declares_its_own_box_too(self) -> None:
-        # The label's shape decides what SwiftUI hit-tests; the modifier on the menu says the box
-        # out loud instead of leaving it to an AppKit cell's idea of where its glyph is.
-        after = self.plus.split(".menuStyle(.borderlessButton)", 1)[1]
-        self.assertIn(".contentShape(Rectangle())", after.split(".help(", 1)[0])
+    def test_the_visual_box_and_the_press_box_are_the_same(self) -> None:
+        # The overlay is applied to the same framed square the fill is drawn in, so what the hand
+        # aims at and what receives the press cannot drift apart.
+        frame = self.plus.index(".frame(width: BarIconScale.of(24), height: BarIconScale.of(24))")
+        overlay = self.plus.index(".overlay(\n                PointerButton(")
+        self.assertLess(frame, overlay, "the press target must cover the framed square")
+        self.assertIn("RoundedRectangle(cornerRadius: BarIconScale.of(7), style: .continuous)",
+                      self.plus)
 
     def test_the_bell_is_the_same_box(self) -> None:
-        # The reference: 30 pt frame, hover fill, then a rectangular content shape — in that order.
         icon = CONTROLS.split("public struct DuneIconButton", 1)[1]
         body = block(icon, "public var body: some View {", "/// An inline text action")
         frame = body.index(".frame(width: side, height: side)")
@@ -264,94 +277,35 @@ class TheClickBoxIsTheDrawnBox(unittest.TestCase):
         self.assertLess(hover, shape)
 
 
-class EveryControlInTheRowHovers(unittest.TestCase):
-    """The row has no hover-blind control left in it."""
-
-    def setUp(self) -> None:
-        self.bell = block(MAC, "private var notificationsButton: some View {", "    // MARK: Floor")
-        self.plus = block(MAC, "private var addMenu: some View {", "    /// The top of the list's dissolve")
-
-    def test_both_verbs_have_a_hover(self) -> None:
-        for name, source in (("notificationsButton", self.bell), ("addMenu", self.plus)):
-            with self.subTest(control=name):
-                # Either the shared glyph button (which carries `hoverFill` itself) or the
-                # tracking-area reporter. Nothing in this row is allowed to have neither.
-                self.assertTrue("DuneIconButton(" in source or "HoverReporter" in source,
-                                f"{name} has no hover treatment")
-
-    def test_the_hover_is_on_the_control_and_covers_the_click_box(self) -> None:
-        # On the menu rather than inside its label, so the brightened box and the clickable box are
-        # the same 30 pt square — and behind it, so the press still lands on the menu.
-        label_end = self.plus.index(".menuStyle(.borderlessButton)")
-        self.assertNotIn("HoverReporter", self.plus[:label_end])
-        self.assertIn(".background(HoverReporter", self.plus[label_end:])
-
-
 class ThePhoneIsUntouched(unittest.TestCase):
     """The Mac panel's own view; nothing here is shared with the phone's list."""
 
     def test_the_phone_has_none_of_this(self) -> None:
         for identifier in ("isAddMenuHovered", "VerbsWidthKey", "didBeginTrackingNotification",
-                           "HoverReporter", "NSTrackingArea"):
+                           "PointerButton", "NSTrackingArea"):
             self.assertNotIn(identifier, IOS, f"{identifier} leaked into the phone's list")
 
     def test_the_phones_plus_keeps_its_toolbar_behaviour(self) -> None:
-        # A toolbar menu on iOS: the bar draws the chrome and the system gives the press feedback.
         add = block(IOS, 'Image(systemName: "plus")', ".accessibilityIdentifier(\"botList.add\")")
         self.assertIn(".frame(width: 36, height: 36)", add)
         self.assertIn(".buttonStyle(.plain)", add)
         self.assertNotIn("onHover", add, "there is no pointer on the phone")
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-class TheHoverCannotBeStarved(unittest.TestCase):
-    """The menu cell in front must not be able to hide the pointer from us.
-
-    The first fix used a tracking area on our own NSView, which still depends on crossings
-    AppKit chooses to send *to that view*. A borderless NSPopUpButton reports no mouseover
-    after it shipped, so the sample now comes from the window's own event stream as well —
-    the belt to the area's braces. Both must exist: the area keeps it cheap, the monitor
-    makes it true.
-    """
-
-    def reporter(self):
-        return REPORTER
-
-    def test_the_pointer_is_sampled_from_the_windows_own_stream(self):
-        src = self.reporter()
-        self.assertIn("addLocalMonitorForEvents", src,
-                      "the hover fell back to tracking areas alone: a menu cell can starve those")
-        self.assertIn(".mouseMoved", src, "the monitor does not watch pointer moves")
-        self.assertIn("mouseLocationOutsideOfEventStream", src,
-                      "the monitor does not read the pointer's real position")
-
-    def test_the_monitor_is_removed_with_the_view(self):
-        src = self.reporter()
-        self.assertIn("removeMonitor", src, "a local monitor outlives the view that installed it")
-        self.assertGreaterEqual(src.count("removeMonitor"), 2,
-                                "the monitor is only released on one path")
-
-    def test_the_sample_is_deduped(self):
-        src = self.reporter()
-        self.assertIn("guard reported != inside", src,
-                      "every pointer move would write state, and the sidebar repaints constantly")
-
-
 class TheComposerStillOffersBothDoors(unittest.TestCase):
-    """Mohammad asked for the two-entry attach menu back after the single panel shipped.
+    """The two-entry attach menu (Photos, Files), not the single panel that replaced it."""
 
-    One panel could not reach the Photos library, and the library is where his pictures are.
-    """
-
-    def test_the_menu_has_a_photos_entry_and_a_files_entry(self):
-        menu = (ROOT / "Apps" / "DuneMac" / "Conversation" / "MacAttachmentMenu.swift")
+    def test_the_menu_has_a_photos_entry_and_a_files_entry(self) -> None:
+        menu = ROOT / "Apps" / "DuneMac" / "Conversation" / "MacAttachmentMenu.swift"
         self.assertTrue(menu.exists(), "the two-entry attach menu is gone again")
-        src = menu.read_text(encoding="utf-8")
-        self.assertIn("Photos", src)
-        self.assertIn("Files", src)
+        source = menu.read_text(encoding="utf-8")
+        self.assertIn("Photos", source)
+        self.assertIn("Files", source)
 
-    def test_the_single_panel_is_gone(self):
+    def test_the_single_panel_is_gone(self) -> None:
         picker = ROOT / "Apps" / "DuneMac" / "Conversation" / "MacComposerPicker.swift"
         self.assertFalse(picker.exists(), "the single-panel picker is back; the menu is what he asked for")
+
+
+if __name__ == "__main__":
+    unittest.main()

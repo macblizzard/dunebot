@@ -66,12 +66,11 @@ class TheDecisionLivesInOnePlace(unittest.TestCase):
         self.assertIn("public static let unreadSweepInterval", MODEL)
         sweep = MODEL.split("public func startUnreadSweep()", 1)[1].split("\n    }", 1)[0]
         self.assertIn("loadBotPreviews()", sweep)
-        # A dead socket must not be polled — and the sweep asks the transport itself, because this
-        # window's copy of its state is a frame behind the close (`transportIsUp`, which starts from
-        # `connection.isLive` and then reads the actor's own `.open`).
-        self.assertIn("await self.transportIsUp()", sweep,
-                      "a dead socket must not be polled")
-        self.assertIn("connection.isLive", MODEL.split("private func transportIsUp()", 1)[1])
+        # A host that is not answering must not be polled. HTTP is the whole connection now: there
+        # is no second channel whose state could be a frame behind.
+        self.assertIn("if self.hostReachable {", sweep,
+                      "an unreachable host must not be polled")
+        self.assertIn("await self.refreshHarnessRoster()", sweep)
         # Started by the one door into the wire (a start that no longer wraps every step in one
         # `do` — the host's HTTP answer opens it), and stopped with it.
         start = MODEL.split("private func performStart() async {", 1)[1].split("\n    }", 1)[0]

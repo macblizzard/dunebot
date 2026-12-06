@@ -31,7 +31,7 @@ use axum::extract::ws::{CloseFrame, Message, WebSocket};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::io::Read;
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Mutex, OnceLock};
@@ -110,14 +110,10 @@ pub fn refusal(absent: &[String]) -> String {
 
 // ---- which backend this process serves the bot's computer with ---------------------------------
 
-/// Where a host's bot computer comes from. Chosen once at boot and printed, never inferred per call:
-/// a request that half-dialled an engine and half-started a screen would be two answers to one
-/// question, and the app polls this route every three seconds.
+/// Where a host's bot computer comes from. Chosen once at boot and printed, never inferred per call,
+/// because the app polls these routes every three seconds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Backend {
-    /// `display.*` over the engine socket. The original path, and still the default on a host whose
-    /// engine answered at boot.
-    Engine,
     /// One container per bot through the `docker` CLI (`display_container.rs`). Kept for hosts whose
     /// own image has no X — a Mac.
     Container,
@@ -128,37 +124,32 @@ pub enum Backend {
 impl Backend {
     pub fn as_str(&self) -> &'static str {
         match self {
-            Backend::Engine => "engine",
             Backend::Container => "container",
             Backend::Host => "host",
         }
     }
 }
 
-/// `DUNE_DISPLAY_BACKEND` (or, for a host with no engine, the default).
+/// `DUNE_DISPLAY_BACKEND`, or the default for this platform.
 ///
-/// * `engine` / `container` / `host` — forced. An operator who says which one gets that one, even if
-///   it cannot work: the refusal then says what is missing instead of quietly changing the answer.
-/// * `auto` (the default): the engine when something is listening on its socket, otherwise this
-///   host's own screen. A harness-only host has no engine to dial, and that — not a preference — is
-///   the condition the feature was missing.
-pub fn choose(engine_listening: bool) -> Backend {
+/// * `container` / `host` — forced. An operator who says which one gets that one, even if it cannot
+///   work: the refusal then says what is missing instead of quietly changing the answer.
+/// * `auto` (the default): this host's own screen on Linux, a container per bot where the host's
+///   image has no X.
+pub fn choose() -> Backend {
     let forced = std::env::var("DUNE_DISPLAY_BACKEND").ok();
-    choose_with(forced.as_deref(), engine_listening)
+    choose_with(forced.as_deref())
 }
 
-fn choose_with(forced: Option<&str>, engine_listening: bool) -> Backend {
+fn choose_with(forced: Option<&str>) -> Backend {
     let forced = forced
         .map(|value| value.trim().to_ascii_lowercase())
         .filter(|value| !value.is_empty());
     match forced.as_deref() {
-        Some("engine") => Backend::Engine,
         Some("container") | Some("docker") => Backend::Container,
         Some("host") | Some("local") | Some("inprocess") => Backend::Host,
         _ => {
-            if engine_listening {
-                Backend::Engine
-            } else if cfg!(target_os = "linux") {
+            if cfg!(target_os = "linux") {
                 Backend::Host
             } else if container_runtime() {
                 Backend::Container
@@ -169,18 +160,10 @@ fn choose_with(forced: Option<&str>, engine_listening: bool) -> Backend {
     }
 }
 
-/// The decision the daemon makes at boot with nothing forced — the one expression every test
-/// fixture must use, so a fixture cannot quietly test a backend the host would never pick.
-pub(crate) fn default_backend(engine_ws: &str) -> Backend {
-    choose(engine_listening(engine_ws))
-}
-
 /// The boot line: which backend, and why. One line, because an operator reading a journal needs to
-/// know what is serving the screen without opening the app. It names the screen, not a socket
-/// protocol: this host runs its own bots and has no engine to announce.
-pub fn boot_line(backend: Backend, engine_ws: &str) -> String {
+/// know what is serving the screen without opening the app.
+pub fn boot_line(backend: Backend) -> String {
     match backend {
-        Backend::Engine => format!("display: over the desktop socket ({engine_ws})"),
         Backend::Container => "display: container (one bot desktop container per screen, via docker)".to_string(),
         Backend::Host => {
             let absent = missing();
@@ -190,36 +173,6 @@ pub fn boot_line(backend: Backend, engine_ws: &str) -> String {
                 format!("display: host — {}", refusal(&absent))
             }
         }
-    }
-}
-
-/// Whether anything at all is listening on the engine's socket.
-///
-/// Deliberately a TCP connect, not the WebSocket probe: a refused connection is the one unambiguous
-/// "there is no engine here", which is exactly the state that used to answer the app with
-/// `502 engine unreachable`.
-pub fn engine_listening(engine_ws: &str) -> bool {
-    let Some((host, port)) = socket_address(engine_ws) else { return false };
-    let Ok(addresses) = (host.as_str(), port).to_socket_addrs() else { return false };
-    addresses
-        .into_iter()
-        .any(|addr| TcpStream::connect_timeout(&addr, Duration::from_millis(1500)).is_ok())
-}
-
-/// `ws://127.0.0.1:9121/api/ws` -> `("127.0.0.1", 9121)`.
-fn socket_address(engine_ws: &str) -> Option<(String, u16)> {
-    let rest = engine_ws.split("://").nth(1).unwrap_or(engine_ws);
-    let authority = rest.split('/').next()?;
-    let authority = authority.rsplit('@').next()?;
-    if let Some(tail) = authority.strip_prefix('[') {
-        // IPv6 literal: [::1]:9121
-        let (host, rest) = tail.split_once(']')?;
-        let port = rest.strip_prefix(':')?.parse().ok()?;
-        return Some((host.to_string(), port));
-    }
-    match authority.rsplit_once(':') {
-        Some((host, port)) => Some((host.to_string(), port.parse().ok()?)),
-        None => Some((authority.to_string(), 80)),
     }
 }
 
@@ -896,9 +849,7 @@ pub async fn splice_viewer(mut client: WebSocket, ticket: String) {
 
 #[cfg(test)]
 pub(crate) mod tests {
-    use super::{
-        choose_with, missing_from, refusal, socket_address, Backend, InputEvent,
-    };
+    use super::{choose_with, missing_from, refusal, Backend, InputEvent};
 
     /// Serialises the tests that write `DUNE_XVFB_BIN` / `DUNE_X11VNC_BIN`: the process environment
     /// is shared by every test thread, so a test that says "this image has no display" must not run
@@ -908,14 +859,6 @@ pub(crate) mod tests {
         LOCK.get_or_init(|| std::sync::Mutex::new(()))
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
-    #[test]
-    fn engine_socket_addresses_are_parsed_not_guessed() {
-        assert_eq!(socket_address("ws://127.0.0.1:9121/api/ws"), Some(("127.0.0.1".into(), 9121)));
-        assert_eq!(socket_address("wss://dune.ts.net:8443/api/ws"), Some(("dune.ts.net".into(), 8443)));
-        assert_eq!(socket_address("ws://[::1]:9121/api/ws"), Some(("::1".into(), 9121)));
-        assert_eq!(socket_address("ws://127.0.0.1:9121"), Some(("127.0.0.1".into(), 9121)));
     }
 
     /// A human take-over lapses to the bot after `LEASE_TTL`, so a tab that was killed without a
@@ -936,30 +879,18 @@ pub(crate) mod tests {
         leases().lock().unwrap().remove(&profile);
     }
 
-    /// The state the owner's host was in: nothing on the engine socket. `auto` must pick the host
-    /// backend, not the engine — that choice is the whole bug.
     #[test]
-    fn auto_with_no_engine_serves_the_screen_here() {
-        assert_eq!(choose_with(None, false), Backend::Host);
-        assert_eq!(choose_with(Some("auto"), false), Backend::Host);
-        assert_eq!(choose_with(None, true), Backend::Engine);
+    fn auto_serves_the_screen_here() {
+        if cfg!(target_os = "linux") {
+            assert_eq!(choose_with(None), Backend::Host);
+            assert_eq!(choose_with(Some("auto")), Backend::Host);
+        }
     }
 
     #[test]
-    fn an_operator_can_force_any_backend() {
-        assert_eq!(choose_with(Some("engine"), false), Backend::Engine, "a forced engine is not second-guessed");
-        assert_eq!(choose_with(Some(" HOST "), true), Backend::Host);
-        assert_eq!(choose_with(Some("container"), false), Backend::Container);
-    }
-
-    /// A closed port is the signal. Bound but idle counts as listening; refused does not.
-    #[test]
-    fn a_refused_port_is_no_engine() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        assert!(super::engine_listening(&format!("ws://127.0.0.1:{port}/api/ws")));
-        drop(listener);
-        assert!(!super::engine_listening(&format!("ws://127.0.0.1:{port}/api/ws")));
+    fn an_operator_can_force_a_backend() {
+        assert_eq!(choose_with(Some(" HOST ")), Backend::Host);
+        assert_eq!(choose_with(Some("container")), Backend::Container);
     }
 
     #[test]

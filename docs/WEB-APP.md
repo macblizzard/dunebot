@@ -132,7 +132,7 @@ constant-time.
 
 | surface | route | state |
 |---|---|---|
-| bot list | `GET /app/bots` | every `bots/<id>` and every engine `profiles/<id>`; harness and model; live marker |
+| bot list | `GET /app/bots` | every `bots/<id>` and every legacy `profiles/<id>`; harness and model; live marker |
 | conversation | `GET /app/bots/{bot}` | the bot's harness transcript — the same rows `GET /v1/bots/{bot}/messages` serves the apps — newest 40, `?before=<id>` for older pages |
 | send | `POST /app/bots/{bot}/send` | starts one harness turn for that bot |
 | streaming | `GET /app/bots/{bot}/events/{turn}` | SSE; whole turn replayed from `n=1`, then live |
@@ -143,7 +143,7 @@ constant-time.
 | first boot | `GET`/`POST /setup` | the one-time wizard: account, connection mode, host name. `404` once a user exists |
 | settings | `GET /app/settings` | this host's name, and the connection mode first boot recorded, with a Change control that records only what the host is running |
 | bot defaults | `GET /app/defaults`, `POST /app/defaults/soul` | the one default the host keeps — the soul every new bot is seeded with (`bot_defaults.soul`, the document the Mac's "What a new bot starts from" pane writes). Persona and memory are per bot; the page says so and links the bot panel rather than drawing a field that writes nowhere |
-| categories | `GET /app/categories`, `POST /app/categories`, `POST /app/categories/rename`, `POST /app/categories/delete`, `POST /app/categories/move` | the owner's groups, created, renamed, moved one slot at a time and deleted through `categories.rs`'s own verbs on `categories.json`. A host whose engine owns the groups is one sentence and no forms (`501 engine_only` there) |
+| categories | `GET /app/categories`, `POST /app/categories`, `POST /app/categories/rename`, `POST /app/categories/delete`, `POST /app/categories/move` | the owner's groups, created, renamed, moved one slot at a time and deleted through `categories.rs`'s own verbs on `categories.json` |
 | routines | `GET /app/routines`, `GET /app/bots/{bot}/routines`, `POST /app/routines`, `POST /app/routines/update`, `POST /app/routines/toggle`, `POST /app/routines/delete` | the host's own `routines.json`: add a routine (prompt, schedule, optional zone), edit it, pause it, delete it — through `routines_host`'s handlers. The page says a routine fires only while `duned` is up, and that a missed window runs once, late |
 | skills | `GET /app/bots/{bot}/skills`, `POST /app/bots/{bot}/skills/install`, `POST /app/bots/{bot}/skills/remove`, `POST /app/bots/{bot}/skills/toggle` | the skills this bot's harness loads (`GET /v1/bots/{bot}/skills`'s document); install a bundled one with the bytes the boot install writes, remove one the owner added. A bundled skill is read-only on the page and says so, because the host rewrites it at every boot |
 | MCP servers | `GET /app/bots/{bot}/mcp`, `POST /app/bots/{bot}/mcp/add`, `POST /app/bots/{bot}/mcp/toggle`, `POST /app/bots/{bot}/mcp/remove` | the servers this bot's sessions are given, through `bot_mcp`'s handlers: add a stdio command or an http address, switch one off, remove one. `env`/`headers` values go in and only their key names come back |
@@ -200,18 +200,13 @@ different history.
 This is a first slice that a person can use, and the list below is what it is not. Each line is a real
 difference from the Mac and iOS apps, not a styling gap.
 
-1. **No *engine* server requests.** `theme.pick`, `setup_beat`, `tour` and the rest arrive as
-   JSON-RPC server requests on the relay. The web app does not sit on the relay, so those cannot
-   reach it. It does answer the **harness's** owner requests (`ask_owner`: `approval`, `clarify`,
-   `sudo`, `secret`, `vault.code`, `terminal.read`) through the same `OwnerHub` the HTTP turn route
-   uses — one store, one timeout, two ways of drawing the card.
-2. **Attachments are stored, not sent to the agent.** Upload, list and download are real, and a
+1. **Attachments are stored, not sent to the agent.** Upload, list and download are real, and a
    picture is drawn nowhere: the shelf is a table of name, MIME, size, date and a download link
    (`web-thumbnails`). The harness turn *would* carry the bytes — `harness/images.rs` turns an
    `@image:`/`@file:` line in the prompt into a content block, or a sentence explaining why not — but
    the page offers no way to write that line, so the bytes never reach the turn. The page records the
    label beside the row it sent (`marks.jsonl`) so nothing pretends otherwise.
-3. **Markdown is drawn, and code has its copy control.** A reply is rendered by
+2. **Markdown is drawn, and code has its copy control.** A reply is rendered by
    `duned/src/web/markdown.rs` — the apps' subset of headings, lists, quotes, fenced code (with its
    language and a Copy button) and pipe tables, plus bold/italic/inline code/links — escaped before
    it is structured, so a `<script>` in a message is text. Cards (`card.v1`) are drawn by
@@ -219,13 +214,13 @@ difference from the Mac and iOS apps, not a styling gap.
    message reads the same here as in the Mac and on the phone. A kind it has no renderer for keeps
    "Card not available" in one line. A2UI-only surfaces and inline attachments are still not here,
    and a message that is still streaming is drawn as plain text until the turn's reload renders it.
-4. **No bot administration.** Create/rename/delete a bot, edit its persona or model, memory, notes,
+3. **No bot administration.** Create/rename/delete a bot, edit its persona or model, memory, notes,
    routines, icons, voice, local computers, display/takeover: all absent. The web app runs the bots
    that exist; it does not manage them. Categories are the exception in one direction only: the
    sidebar **reads** the host's own groups and files every bot under them (`duned/src/web/roster.rs`),
    so a move made in an app shows up here on the next page load — but nothing here creates, renames,
    reorders or assigns a group.
-5. **Reactions and group chats are wired; message edit/delete, transfers, backup and update are
+4. **Reactions and group chats are wired; message edit/delete, transfers, backup and update are
    not.** The six reactions post through `POST /app/bots/{bot}/react` into the host's own registry,
    and Read aloud / dictation use the browser's `speechSynthesis` / `SpeechRecognition`. A **group
    chat** is a real surface: the rail lists the host's rooms under the bots, a room has the same
@@ -234,10 +229,10 @@ difference from the Mac and iOS apps, not a styling gap.
    room, renaming it and disbanding it all go through the bodies of the `/v1/rooms` routes, so the
    browser cannot make a room the apps would refuse. The remaining verbs exist on `/v1` and have no
    web surface.
-6. **No push and no notification. Unread is per browser, and only for group chats.** A room whose
+5. **No push and no notification. Unread is per browser, and only for group chats.** A room whose
    newest line is past what this browser recorded in `localStorage` is marked in the rail, and
    opening it clears the mark; a closed tab still learns nothing, and a bot has no unread state.
-7. **One harness turn, no session continuity.** This slice calls `harness::run_turn_with` with
+6. **One harness turn, no session continuity.** This slice calls `harness::run_turn_with` with
    `TurnContext::default()`: no resume id, no cancel switch, no attachments. Each send is a fresh
    child and a fresh session, and the child remembers the previous turn only through the context the
    host injects. The daemon's `/v1/bots/{bot}/messages` route already does better — it mints or
@@ -254,7 +249,7 @@ difference from the Mac and iOS apps, not a styling gap.
 
 ### Against the feature map
 
-`docs/PARITY.md` carries one row per surface under **Web app** (`web-*`), each with a status, so the
+`docs/FEATURE_MATRIX.md` carries one row per surface under **Web app**, so the
 gap list above and the map cannot drift apart. The eight surfaces the browser has are `WORKS_AS_IS`
 — `web-signin`, `web-bots`, `web-chat`, `web-approvals`, `web-cards`, `web-attachments`,
 `web-paging`, `web-routines` — and these are the ones it does not:

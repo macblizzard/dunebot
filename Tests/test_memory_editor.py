@@ -40,8 +40,6 @@ MAIN_RS = code((DUNED / "main.rs").read_text(encoding="utf-8"))
 KIT = ROOT / "Sources" / "DuneKit"
 MEMORY_KIT = code((KIT / "BotMemory.swift").read_text(encoding="utf-8"))
 POINTER = code((KIT / "EndlessSessionPointer.swift").read_text(encoding="utf-8"))
-GATEWAY = code((KIT / "GatewayClient.swift").read_text(encoding="utf-8"))
-ACTOR = code((KIT / "GatewayClientActor.swift").read_text(encoding="utf-8"))
 APP_MODEL = code((ROOT / "Sources" / "DuneAppKit" / "AppModel.swift").read_text(encoding="utf-8"))
 
 UI = ROOT / "Sources" / "DuneUI"

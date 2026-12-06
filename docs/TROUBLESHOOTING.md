@@ -19,20 +19,18 @@ up; a `401` from any other `/v1` route means the caller sent no local bearer
 | `address already in use` | something else holds the port — `sudo ss -ltnp \| grep -E '8788\|8790'`; change `DUNED_PORT`/`DUNED_BROWSER_PORT` in `/etc/dune/duned.env` and restart |
 | `duned refuses DUNED_BROWSER_PORT=…` | the browser channel was given the published port; they must differ |
 | `duned refuses to bind …` | `DUNED_BIND` is not loopback. Only `127.0.0.1`, `::1` or `localhost` are accepted |
-| `"event":"upstream_error"`, `"reason":"connect_failed"` in the audit log | the engine is not answering on `ws://127.0.0.1:9121/api/ws`, or restarted with a different token. Start it with `serve --isolated`; check `DUNED_ENGINE_WS` and `DUNED_ENGINE_TOKEN_FILE` |
-| `Permission denied` on a profile or skill file | duned runs as a different UID from the engine's owner. It must share that UID — see [`INSTALL.md`](INSTALL.md) |
+| `"event":"harness_refused"` in the audit log | the harness CLI refused its own handshake — not signed in, or a model it does not offer. The log carries the CLI's sentence; sign in with `duned auth set`. |
+| `Permission denied` on a profile or skill file | duned runs as a different UID from the owner of the bot's directory. The service account must own it — see [`INSTALL.md`](INSTALL.md) |
 
 After editing `/etc/dune/duned.env`: `sudo systemctl restart duned` (macOS:
 `sudo launchctl kickstart -k system/dev.dunebot.duned`).
 
-## `duned --gateway-check` exits 75
+## A turn never starts
 
-A second engine gateway already serves this engine home, so every routine would fire twice. Nothing
-was killed. Either stop that process, or run the engine isolated for this home — its `serve`
-subcommand takes `--isolated`, and one gateway per engine home is the rule.
-
-The check is `sudo DUNED_HOME=/var/lib/duned DUNED_ENGINE_HOME=<engine> duned --gateway-check`;
-exit `75` is the duplicate, anything else non-zero is a different failure the output names.
+`duned status` names the service, the token file and the devices. If all three are fine, the host log
+has the harness's own refusal: a CLI that is not installed on the service account's `PATH`, or one
+that is installed and not signed in (`duned auth list`). Nothing retries a harness that never
+answered; send the message again after fixing it.
 
 ## `tailscale serve` refused
 
@@ -190,14 +188,15 @@ Two different things wear that message.
 
 ## Cards are blank, or `/v1/genui/plugin.js` answers 503
 
-The `dune-genui` plugin is missing from the engine. It ships with this repository, not with
-the upstream engine:
+The bundle served here is the one compiled into `duned`, unless an operator put a newer one at
+`<data home>/plugins/dune-genui/desktop/plugin.js`. A 503 means that path exists and cannot be
+read:
 
 ```bash
-ls <engine>/plugins/dune-genui/desktop/plugin.js
+ls -l /var/lib/duned/data/plugins/dune-genui/desktop/plugin.js
 ```
 
-Re-run the installer to restore it. The React shell itself is embedded in the binary, so a 503 here
+Remove the directory to fall back to the compiled-in bundle. The React shell itself is embedded in the binary, so a 503 here
 is always the plugin bundle, never the card page.
 
 ## The Mac's computer says "Reconnecting" and will not connect

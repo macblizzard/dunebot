@@ -7,22 +7,14 @@ Mac, paired to a containerised host with **no engine at all**: the sidebar liste
 Dunebot profile`) — so the token, the pairing and `GET /v1/bots` all worked — while the main pane said
 `Not connected / Connect to <engine> to load its bots.` with a `Connect` button, and a banner said
 `Reconnecting to <engine> — attempt 4.` with `Retry`. `AppModel.start()` already asked
-`GET /v1/health` first and set `.connected`, so the answer was being **written over later**:
+`GET /v1/health` first and set `.connected`, so the answer was being **written over later** by the
+engine's relay socket and by `loadSessions`' catch on the engine's `session.list`.
 
-* `case .state` in the event loop assigned `connection` unconditionally for `.connecting`, and
-  conditionally for `.reconnecting`/`.failed` on `servesOnlyHarness` — a property derived from
-  `turnRoutes`, which is resolved *after* the socket starts talking. On launch it was `false`, so the
-  ladder's first attempts won and latched the app at `.reconnecting(4)` over a host that had answered.
-  `connection.isLive` then false meant `WorkspaceStore.connect()` never opened the bot, which is why
-  the pane also showed the empty-state "Connect to …" prompt.
-* `loadSessions`' catch assigned `connection = .failed(...)` from the **engine's** `session.list` —
-  the route a host with no engine does not serve — so a working host could be painted dead by an
-  engine failure too.
-
-The fix is one funnel: `applyRelayState(_:)` is the only place a `TransportState` may write
-`connection`, every arm defers to `hostReachable`, and `.open` is the single exception (an open wire is
-its own proof the process is up). Health is re-asked only when the socket complains, so a host that has
-really gone still says so and still offers Retry, and one that is still answering changes nothing.
+That second channel is gone with the engine: there is no relay socket, no `applyRelayState` funnel,
+and no engine session list to fail. `GET /v1/health` is the whole connection: `performStart` sets
+`.connected` when it answers, `.failed` with the host's sentence when it does not, and a bounded
+launch-recovery probe re-asks until the host answers or the window closes. Nothing else may write a
+downgrade.
 
 **2. The provider picker was a fixed list.** `ProviderCatalog.common` (and the web app's `PROVIDERS`)
 offered ten ids, so `opencode-go` — a real id `opencode` writes into `auth.json` — could not be picked.
@@ -82,11 +74,6 @@ def copy_strings(source: str) -> list[str]:
     return re.findall(r'"((?:[^"\\]|\\.)*)"', source)
 
 
-FUNNEL = block(MODEL,
-               "private func applyRelayState(_ state: TransportState) {",
-               "/// Ask the one question that decides the connection")
-STATE_CASE = block(MODEL, "case .state(let state):", "case .interimMessage")
-REPROBE = block(MODEL, "private func scheduleHostReprobe() {", "public func stop() async {")
 START = block(MODEL, "private func performStart() async {",
               "/// `GET /v1/health` through the HTTP client's own endpoint.")
 
@@ -111,58 +98,46 @@ class HealthDecidesTheConnection(unittest.TestCase):
 
     def test_start_asks_health_first_and_a_200_is_connected(self):
         self.assertIn("hostReachable = await probeHost()", START)
-        self.assertIn("if hostReachable { connection = .connected }", START)
+        self.assertIn("if hostReachable {", START)
+        self.assertIn("connection = .connected", START)
         # `hostReachable` is published, so the launch gate and the views read one answer.
         self.assertIn("public private(set) var hostReachable = false", MODEL)
         # One route, one bearer: health is the client's own call, not a socket probe.
         events = (ROOT / "Sources" / "DuneKit" / "BotEventsClient.swift").read_text(encoding="utf-8")
         self.assertIn("public func health() async throws -> Bool", events)
 
-    def test_the_socket_cannot_write_over_the_hosts_answer(self):
-        self.assertTrue(FUNNEL, "applyRelayState is the one funnel for a transport state")
-        self.assertIn("applyRelayState(state)", STATE_CASE)
-        self.assertNotIn("connection = .", STATE_CASE,
-                         "the event loop must not assign the connection itself")
-        # Every arm that could downgrade the app defers to the host.
-        self.assertIn("guard !hostReachable else { return }",
-                      block(FUNNEL, "case .connecting:", "case .reconnecting"))
-        self.assertIn("guard !hostReachable else {",
-                      block(FUNNEL, "case .reconnecting(let attempt):", "case .closed"))
-        self.assertIn("guard !hostReachable else {",
-                      block(FUNNEL, "case .failed(let why):", "/// Ask the one question"))
-        # And `.open` is the single arm that wins, because an open wire proves the process is up.
-        self.assertIn("hostReachable = true", block(FUNNEL, "case .open:", "case .connecting"))
-        # The route-derived proxy is gone: it was false at launch, which is why the ladder won.
-        self.assertFalse("private var servesOnlyHarness" in MODEL,
-                         "health is the authority; the route proxy is not")
-        # Nothing else in the model writes `.reconnecting` — no attempt counter may own the state.
-        writers = [line for line in MODEL.splitlines()
-                   if "connection = .reconnecting" in line and "private func" not in line]
-        self.assertEqual(len(writers), 1, f"one writer, in the funnel: {writers}")
+    def test_no_second_channel_can_write_a_downgrade(self):
+        # The relay socket, its attempt ladder and `applyRelayState` went with the engine. There is
+        # no other writer of a live-ish state: `.reconnecting` has no producer in the model, and the
+        # two places that touch `connection` are the start pass, the deliberate stop, and a retry.
+        self.assertFalse("applyRelayState" in MODEL,
+                         "the relay funnel is the engine transport's, and that transport is gone")
+        self.assertFalse("connection = .reconnecting" in MODEL,
+                         "nothing reconnects a channel that no longer exists")
+        writers = [line.strip() for line in MODEL.splitlines()
+                   if "connection = ." in line and "case .failed(let why)" not in line]
+        for line in writers:
+            self.assertRegex(line, r"connection = \.(connecting|connected|failed\(|offline)")
 
     def test_no_relay_reconnect_when_the_host_answered(self):
-        # The banner only exists for a wire that is not open, and the wire's state is only allowed to
-        # reach `connection` when health has not answered.
+        # The banner's vocabulary still maps `.reconnecting` to a banner, but health never produces
+        # the state, so an answered host never reaches it.
         self.assertIn("case .reconnecting(let attempt): return .reconnecting(attempt: attempt)", BANNER)
         self.assertIn("case .open, .connecting, .idle: return nil", BANNER)
-        self.assertIn("guard !hostReachable else {", block(FUNNEL, "case .reconnecting(let attempt):", "case .closed"))
         # `Retry` is the banner's, and the banner is drawn from `connection`: an answered host never
         # reaches it. Assert the view's own gate so a caller cannot paint one anyway.
         self.assertIn("return ConnectionBanner.kind(for: model.connection.transportState)", PANE)
         self.assertIn("if case .failed = model.connection { return nil }", PANE)
-        # The ladder itself stays: it is a second channel, and its lines go to the log.
-        self.assertIn('ClientLog.note("socket reconnecting (attempt \\(attempt))"', FUNNEL)
 
     def test_a_host_that_is_really_unreachable_still_says_so_and_offers_retry(self):
-        self.assertTrue(REPROBE, "a socket failure re-asks the host, once")
-        self.assertIn("guard hostReachable else { return }", REPROBE)
-        self.assertIn("if await self.probeHost() {", REPROBE)
-        self.assertIn("self.hostReachable = false", REPROBE)
-        self.assertIn("self.connection = .failed(", REPROBE)
-        self.assertIn("is not answering", REPROBE)
-        # At most one probe per interval, so a ladder failing every two seconds is not a poll.
-        self.assertIn("private static let hostReprobeInterval: TimeInterval = 10", MODEL)
-        self.assertIn("now.timeIntervalSince(lastHostReprobeAt) >= Self.hostReprobeInterval", REPROBE)
+        # The launch pass asks health; a failure is reported at once, named after the host, and a
+        # bounded recovery probe keeps asking so a cold start heals itself.
+        self.assertIn("is not answering", START)
+        self.assertIn("connection = .failed(", START)
+        self.assertIn("scheduleLaunchRecovery()", START)
+        self.assertIn("private static let launchRecoveryWindow: TimeInterval = 60", MODEL)
+        self.assertIn("private static let launchRecoveryBeat: TimeInterval = 3", MODEL)
+        self.assertIn("let reachable = await self.probeHost()", MODEL)
         # The retry the person can press, in both shells.
         self.assertIn('TextButton("Retry"', BANNER)
         self.assertIn('"Try again"', SIDEBAR)
@@ -173,13 +148,6 @@ class HealthDecidesTheConnection(unittest.TestCase):
         self.assertIn("if model.hostReachable {", notice)
         self.assertIn('MacInlineNotice(message: why, actionTitle: "Try again")', notice)
         self.assertIn("Task { await store.reconnect() }", notice)
-
-    def test_a_failed_engine_read_is_not_the_connection(self):
-        load = block(MODEL, "public func loadSessions() async {", "/// Fill in the bot list's preview lines")
-        catch = block(load, "} catch {\n            guard epoch == botEpoch else { return }", "ClientLog.note(\"session.list failed")
-        self.assertIn("if !hostReachable {", catch,
-                      "the engine's session list may only fail the connection when the host is down")
-        self.assertIn("connection = .failed(", catch)
 
 
 class NoEngineNameInConnectionCopy(unittest.TestCase):
@@ -313,9 +281,14 @@ class TheProviderIdIsFreeForm(unittest.TestCase):
 
 class TheDocsSayWhatTheCodeDoes(unittest.TestCase):
     def test_health_not_the_relay_is_the_connection(self):
-        self.assertIn("Connection state comes from host health, not from the engine relay", DOCS)
-        self.assertIn("applyRelayState", DOCS)
-        self.assertIn("No reconnect banner on a host with no engine", DOCS)
+        # The relay is gone; the doc names health as the one authority and says what a real outage
+        # still does differently from a dropped stream.
+        flat = " ".join(DOCS.split())
+        self.assertIn("Connection state comes from host health.", flat)
+        self.assertIn("`hostReachable` is the authority from then on", flat)
+        self.assertIn("A genuinely unreachable host still says so", flat)
+        self.assertNotIn("applyRelayState", DOCS,
+                         "the relay funnel is the deleted engine transport's")
 
     def test_any_provider_id_opencode_accepts_can_be_configured(self):
         self.assertIn("**Any provider id `opencode` accepts can be configured.**", DOCS)

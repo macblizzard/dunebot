@@ -74,9 +74,9 @@ struct PairedHost: Codable, Equatable, Identifiable {
     /// drawn when this can be built.
     var webAppURL: URL? { baseURL.appendingPathComponent("app/bots") }
 
-    /// `https://host` in, `wss://host/v1/ws` out. Anything that parsed as http(s) maps to
-    /// its socket twin; a bare host gets https unless it is a loopback address, which is
-    /// the only case the bridge itself allows in the clear.
+    /// `https://host` in, `https://host` out. Anything that parsed as http(s) keeps its origin;
+    /// a bare host gets https unless it is a loopback address, which is the only case the bridge
+    /// itself allows in the clear.
     ///
     /// The rules themselves live in `HostAddress`, which both apps and both onboarding screens use:
     /// `host:port`, `http://…` and `https://…` in, a canonical origin out, and a refusal sentence for
@@ -408,16 +408,16 @@ final class HostStore: ObservableObject {
     }
 }
 
-/// The transport factory runs off the main actor, so the current credentials are mirrored
+/// The endpoint closure runs off the main actor, so the current credentials are mirrored
 /// into this actor whenever they change. One writer (`AppEnvironment`), one reader (the
-/// `GatewayClient` factory).
+/// `HostHTTPClient` endpoint closure).
 actor CredentialBox {
     private var host: PairedHost?
     private var source: HostCredential.Source?
 
-    /// One writer (`AppEnvironment`), one reader (the `GatewayClient` factory). The source is the
-    /// credential itself — a device pair or an account session — so the reader never has to know
-    /// which kind of host this is.
+    /// One writer (`AppEnvironment`), one reader (the `HostHTTPClient` endpoint closure). The
+    /// source is the credential itself — a device pair or an account session — so the reader never
+    /// has to know which kind of host this is.
     func update(host: PairedHost?, source: HostCredential.Source?) {
         self.host = host
         self.source = source

@@ -1,10 +1,9 @@
 """The feature matrix is a fact, not a wish: every row's route exists, and every route has a row.
 
-`Tests/test_engine_routes.py` keeps one capability table honest, and
-`Tests/test_wire_surface_inventory.py` closes the *engine* surface. Neither could see the features
-that own a channel of their own, which is how three of them broke the same way: the local-computer
-channel, the secure-entry card answer, and the install that puts a bot's instructions on disk. Each
-had a route, an app control and no row anywhere saying whether the two met on a host with no engine.
+A row-per-feature list cannot see the features that own a channel of their own, which is how three
+of them broke the same way: the local-computer channel, the secure-entry card answer, and the
+install that puts a bot's instructions on disk. Each had a route, an app control and no row anywhere
+saying whether the two met.
 
 `docs/FEATURE_MATRIX.md` is that row-per-feature inventory. This file is its guard, and it reads
 sources only (Swift does not build on every host that runs the suite):
@@ -13,10 +12,6 @@ sources only (Swift does not build on every host that runs the suite):
   `duned/src/main.rs` — the `Router::new()` chain, verbs and all — never from a hand list, so a
   route that is removed or renamed turns the row red instead of leaving the doc describing a
   daemon that no longer exists;
-* **a `gateway RPC` row is never claimed as `host`.** That is the shape of the bug the matrix was
-  written for: a feature that only the engine socket can answer, offered on a host with no engine.
-  Such a row must be `engineOnly` (or `MISSING`), and `AppModel` must gate it — the transport
-  column and the state column cannot disagree;
 * **nothing is served without a row.** Every route in the router is named by at least one row
   (the handshake routes in `INFRASTRUCTURE` excepted), and every page in `duned/src/web/mod.rs` by
   a web row. A new route with no row is a red test — the "add the row in the same commit" rule,
@@ -50,7 +45,6 @@ MODEL = ROOT / "Sources" / "DuneAppKit" / "AppModel.swift"
 #: one place a route may exist without a feature row.
 INFRASTRUCTURE = {
     ("GET", "/v1/health"),
-    ("GET", "/v1/ws"),
     ("POST", "/v1/token"),
     ("GET", "/v1/pair/host"),
     ("POST", "/v1/pair/start"),
@@ -70,15 +64,13 @@ INFRASTRUCTURE = {
 #: an eighth is describing a channel nobody has written down.
 TRANSPORTS = (
     "bridge HTTP",
-    "bridge HTTP → engine",
-    "gateway RPC",
     "local-computer channel",
     "card answer",
     "web (server-rendered)",
     "client-only",
 )
 
-STATES = ("host", "engineOnly", "MISSING", "impossible-in-browser", "client-only")
+STATES = ("host", "MISSING", "impossible-in-browser", "client-only")
 
 
 def strip_comments(source: str) -> str:
@@ -205,9 +197,7 @@ class EveryRowNamesSomethingReal(unittest.TestCase):
         # is a route by the back door; `bridge HTTP → engine` with `host` is a proxy called a
         # daemon. Each transport can only be in the states it can actually deliver.
         allowed = {
-            "bridge HTTP": {"host", "engineOnly", "MISSING"},
-            "bridge HTTP → engine": {"engineOnly", "MISSING"},
-            "gateway RPC": {"engineOnly", "MISSING"},
+            "bridge HTTP": {"host", "MISSING"},
             "local-computer channel": {"host", "MISSING"},
             "card answer": {"host", "MISSING"},
             "web (server-rendered)": {"host", "MISSING", "impossible-in-browser"},
@@ -275,25 +265,6 @@ class HostRowsNameServedRoutes(unittest.TestCase):
                     wrong.append(f"{row['feature'][:44]}: {verb} {path} → {sorted(served or [])}")
         self.assertEqual(sorted(wrong), [],
                          "a `host` row claims a method the router does not answer")
-
-    def test_a_gateway_rpc_row_is_never_claimed_as_host(self) -> None:
-        # The whole point of the matrix. A feature whose only transport is the engine socket cannot
-        # be `host`: on a host with no engine it does not answer, and saying it does is how the app
-        # offered controls that could only fail.
-        offenders = [row["feature"] for row in ROWS
-                     if "gateway RPC" in row["transport"] and state_of(row) not in ("engineOnly", "MISSING")]
-        self.assertEqual(offenders, [],
-                         "these rows call the engine socket and claim to work without one")
-
-    def test_an_engine_only_row_says_where_the_engine_is_involved(self) -> None:
-        for row in ROWS:
-            if state_of(row) != "engineOnly":
-                continue
-            with self.subTest(feature=row["feature"][:60]):
-                involves = ("gateway RPC" in row["transport"]
-                            or "engine" in row["transport"]
-                            or rows_says(row, "engine"))
-                self.assertTrue(involves, "an `engineOnly` row that never says why")
 
     def test_a_client_only_row_names_no_route(self) -> None:
         for row in ROWS:
@@ -408,102 +379,15 @@ class TheThreeChannelsAreCheckedEndToEnd(unittest.TestCase):
     # ---- the install ----------------------------------------------------------------------------
 
     def test_the_skill_install_row_matches_the_installer(self) -> None:
-        # The row claims `MISSING` because `skills::targets` enumerates `profiles/*` only, so a
-        # host-owned bot (`<dune>/bots/<id>/harness`) never receives its instructions. Both
-        # directions are asserted: flipping the row to `host` without teaching the installer about
-        # `bots/` fails here, and teaching it about `bots/` without flipping the row fails too.
+        # The row claims the install reaches every bot. Boot, `POST /v1/bots` and the backup import
+        # all call `install_for_bot`, which asks the driver where that bot's skills live; the
+        # shared root is still written for whoever reads it.
         row = self.row("install the instructions")
-        targets = strip_comments(SKILLS.read_text(encoding="utf-8"))
-        body = targets.split("pub fn targets(", 1)[1].split("\n}", 1)[0]
-        reaches_host_bots = 'join("bots")' in body or '"bots"' in body
-        if state_of(row) == "host":
-            self.assertTrue(reaches_host_bots,
-                            "the row says the install reaches every bot; `skills::targets` reads "
-                            "`profiles/*` only — teach it `bots/` in the same commit")
-        else:
-            self.assertEqual(state_of(row), "MISSING")
-            self.assertFalse(reaches_host_bots,
-                             "`skills::targets` now enumerates host-owned bots — the install row in "
-                             "docs/FEATURE_MATRIX.md can be `host` now, and should be")
-        self.assertIn("profiles", body, "the target scan no longer reads the engine home")
-
-    def test_the_install_row_is_owned_by_a_branch(self) -> None:
-        # Being honest about a broken feature is not the same as forgetting it: the state cell
-        # names the branch that owns the fix, so the next reader knows whom to ask.
-        row = self.row("install the instructions")
-        self.assertIn("fix/", row["state"] + row["route"])
-
-
-class AnEngineHostedSubsystemIsNotCalledHost(unittest.TestCase):
-    """A handler that dials the engine is not a host route, however ordinary its path looks.
-
-    `rooms.rs` translates `groups.*`; `display.rs` still translates `display.*` when the host has an
-    engine. Both are registered on `main.rs` like every other route, so a reader — and an earlier
-    version of the matrix — took them for `host`. The rule is written against the handler, not the
-    doc: while a module dials the engine **and has no branch that runs without one**, no row may
-    claim its routes work without an engine.
-
-    The escape is deliberately narrow and mechanical. `display.rs` left this list by growing
-    `display_host.rs` — this process starts Xvfb and x11vnc itself on a host with no engine — and the
-    rows say `host` because that branch exists, not because the wording changed. `rooms.rs` left by
-    dropping its engine half altogether: the roster and the log live in `bridge.db` and a send fans
-    out to the members' harnesses, so it no longer dials anything and needs no branch. Any module
-    that dials the engine without such a branch still turns its rows red.
-    """
-
-    SUBSYSTEMS = (
-        ("rooms.rs", "/v1/rooms", "group chat"),
-        ("display.rs", "/v1/display/", "the bot's computer"),
-    )
-
-    #: The branch each subsystem grew, named as the source spells it. Adding a module here is a
-    #: claim that it can serve its feature with no engine; the route's own test (`test_host_rooms.py`
-    #: for rooms) is what proves the feature runs without one.
-    HOST_BRANCHES = {
-        "display.rs": ("display_host::", "Backend::Host"),
-    }
-
-    def test_an_engine_dialling_subsystem_is_never_marked_host(self) -> None:
-        for module, prefix, feature in self.SUBSYSTEMS:
-            source = strip_comments((ROOT / "duned" / "src" / module).read_text(encoding="utf-8"))
-            dials = bool(re.search(r"engine_client::|\brpc_strict\(|st\.engine_ws|display\.call\(", source))
-            if not dials:
-                continue  # the daemon grew its own store for it; the rows may be `host` now
-            # A branch that serves the feature with no engine: for the display that is
-            # `display_host`, decided once at boot and dispatched on `st.display_backend`; for
-            # rooms it is `rooms_host`, chosen per request by the same predicate categories uses.
-            needles = self.HOST_BRANCHES.get(module)
-            if needles and all(needle in source for needle in needles):
-                continue
-            offenders = [
-                row["feature"] for row in ROWS
-                if state_of(row) == "host"
-                and any(prefix in path for _verb, path in verbs_and_paths(row["route"]))
-            ]
-            self.assertEqual(offenders, [],
-                             f"{feature}: `{module}` still dials the engine, so no row may call "
-                             f"these routes `host`")
-
-
-class TheModelCannotBecomeAnUngatedEngineCall(unittest.TestCase):
-    """`AppModel` is the one door to the socket; the matrix says which rows go through it."""
-
-    def test_every_gateway_rpc_row_has_a_model_method_that_gates(self) -> None:
-        # Not a spelling test: it proves the transport column is not aspirational. A row that says
-        # `gateway RPC` must be a call the model refuses on a host with no engine — `requireRoute`,
-        # `requireEngineRoute`, `path(for:)` or `isEnginePath` before the call.
-        source = strip_comments(MODEL.read_text(encoding="utf-8"))
-        for gate in ("requireEngineRoute(", "requireRoute(", "path(for:", "isEnginePath("):
-            self.assertIn(gate, source, f"the model no longer gates on `{gate}`")
-        # The engine-only capabilities the matrix leans on are exactly the ones the table declares
-        # engine-only (`docs/APP_ROUTING.md`); a capability that drifts to `host` with an engine
-        # RPC still in `GatewayClientActor` is what `Tests/test_engine_routes.py` watches. Here the
-        # narrower claim: the three rows this audit added must not be engine rows.
-        for feature in ("dictate", "answer a password", "the bot's computer"):
-            row = next((r for r in ROWS if feature in r["feature"].lower()), None)
-            if row is None:
-                continue
-            self.assertNotIn("gateway RPC", row["transport"], f"{feature} became an engine call")
+        source = strip_comments(SKILLS.read_text(encoding="utf-8"))
+        self.assertEqual(state_of(row), "host")
+        self.assertIn("install_for_bot(", source)
+        self.assertIn("fn bot_targets(", source)
+        self.assertIn("harness_skills_root(", source)
 
 
 if __name__ == "__main__":

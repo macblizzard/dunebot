@@ -361,7 +361,7 @@ struct MobileApprovalSheet: View {
 
 #if DEBUG
 #Preview("Inline approval") {
-    let model = AppModel(client: PreviewGatewayClient())
+    let model = AppModel(client: PreviewHostClient())
     ScrollView {
         MobilePendingRequestCard(model: model,
                                  request: ServerRequest(id: .int(7),
@@ -383,7 +383,7 @@ struct MobileApprovalSheet: View {
 #Preview("Approval sheet") {
     Tokens.canvas
         .sheet(isPresented: .constant(true)) {
-            MobileApprovalSheet(model: AppModel(client: PreviewGatewayClient()),
+            MobileApprovalSheet(model: AppModel(client: PreviewHostClient()),
                                 request: ServerRequest(id: .int(8),
                                                        method: "approval",
                                                        params: .object([

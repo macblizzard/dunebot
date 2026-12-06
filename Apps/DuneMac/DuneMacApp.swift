@@ -437,16 +437,6 @@ struct WorkspaceCommands: Commands {
             }
             .duneShortcut("message.copyLast", using: shortcuts)
 
-            Button("Edit Last Message") {
-                store.editLastMessage()
-            }
-            .duneShortcut("message.editLast", using: shortcuts)
-
-            Button("Delete Last Message") {
-                store.deleteLastMessage()
-            }
-            .duneShortcut("message.deleteLast", using: shortcuts)
-
             Divider()
 
             Button(store.model.connection.isLive ? "Disconnect" : "Connect") {
