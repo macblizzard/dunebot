@@ -29,6 +29,8 @@ class TestTheManifest(unittest.TestCase):
         self.assertLessEqual(set(manifest["permissions"]),
                              {"scripting", "tabs", "storage", "alarms"})
         self.assertNotIn("activeTab", manifest["permissions"])
+        self.assertEqual(set(manifest["host_permissions"]), {"http://*/*", "https://*/*"},
+                         "a sign-in is an HTTP(S) page; file and other schemes are not its job")
 
     def test_every_file_it_names_exists(self) -> None:
         manifest = json.loads((EXT / "manifest.json").read_text(encoding="utf-8"))

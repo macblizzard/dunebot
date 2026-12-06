@@ -167,6 +167,13 @@ The extension needs no launch flags, so it reaches a browser the owner started t
 the same component on the Mac, where launch flags cannot reach at all. It never stores, logs or resends
 a value, and its reply is an id and a boolean.
 
+It asks for `http://*/*` and `https://*/*`, not `<all_urls>`: a sign-in is always an HTTP(S) page, so
+the narrower grant removes file and other schemes it would never touch. It cannot use `activeTab`
+instead, because the bridge fills the page on its own schedule rather than on a click, and Chrome only
+grants `activeTab` or an optional host permission from a user gesture. A per-site grant would therefore
+break the unattended login the extension exists for; the site scope it does ask for is the whole of its
+job.
+
 ## When it cannot work
 
 | case | behaviour |
