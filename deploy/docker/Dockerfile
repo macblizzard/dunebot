@@ -61,6 +61,9 @@ ENV CARGO_TERM_COLOR=never \
 COPY duned/Cargo.toml duned/Cargo.lock ./
 COPY duned/src ./src
 COPY duned/assets ./assets
+# `src/genui.rs` embeds the plugin bundle from `setup/` with `include_bytes!`, so it has to be in the
+# build context at the same relative path it has in the repository.
+COPY setup/plugins/dune-genui/desktop/plugin.js /setup/plugins/dune-genui/desktop/plugin.js
 
 RUN cargo rustc --release --locked --target-dir /build --bin duned -- -C relocation-model=static \
  && install -D -m 0755 /build/release/duned /out/duned \

@@ -1,6 +1,7 @@
-# The container build needs four things from this repository: the crate, its lockfile, its assets and
-# the Dockerfiles. Everything else — the Swift apps, the tests, the docs site, `.git` — would only be
-# sent to the daemon and thrown away, so the context is an allow-list rather than a deny-list.
+# The container build needs five things from this repository: the crate, its lockfile, its assets, the
+# GenUI plugin bundle `genui.rs` embeds, and the Dockerfiles. Everything else — the Swift apps, the
+# tests, the docs site, `.git` — would only be sent to the daemon and thrown away, so the context is an
+# allow-list rather than a deny-list.
 #
 # `src/bin/desktopd/` rides along inside `duned/src/` without an entry of its own: it is a second
 # binary of this same crate, built by `deploy/docker/Dockerfile.desktop`.
@@ -9,4 +10,9 @@
 !duned/Cargo.lock
 !duned/src/
 !duned/assets/
+!setup/
+!setup/plugins/
+!setup/plugins/dune-genui/
+!setup/plugins/dune-genui/desktop/
+!setup/plugins/dune-genui/desktop/plugin.js
 !deploy/docker/

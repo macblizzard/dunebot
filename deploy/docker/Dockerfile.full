@@ -108,6 +108,9 @@ RUN --mount=type=cache,target=/cargo/registry,sharing=locked \
 
 COPY duned/src ./src
 COPY duned/assets ./assets
+# `src/genui.rs` embeds the plugin bundle from `setup/` with `include_bytes!`; the stub build above
+# never reaches it, this one does.
+COPY setup/plugins/dune-genui/desktop/plugin.js /setup/plugins/dune-genui/desktop/plugin.js
 
 RUN --mount=type=cache,target=/cargo/registry,sharing=locked \
     --mount=type=cache,target=/cargo/git,sharing=locked \
