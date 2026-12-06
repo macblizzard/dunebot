@@ -11,6 +11,13 @@ name: duned release
 #
 # There is no cache step, for the same reason `ci.yml` has none: `duned/target` is a build tree,
 # and this account's 500 MB of Actions storage is shared with the artifacts the apps publish.
+#
+# **This release is not the feed a host updates from.** The installer and the daemon both read
+# `macblizzard/dunebot-releases`, and this token writes only to this repository, so a fresh tag
+# lands here and nowhere a host looks. Mirror it with
+# `Tools/release/publish_duned_assets.sh duned-v<version>` — that uploads the same assets, puts the
+# app feed back on top (a host release would otherwise take `releases/latest`), and reads every URL
+# back anonymously. Skipping it is silent: 0.11.3 through 0.11.17 never reached the host feed.
 
 on:
   push:

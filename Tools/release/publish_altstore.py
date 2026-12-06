@@ -28,6 +28,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -297,6 +298,10 @@ def main() -> int:
     # to a small Pages repo whose URL is a plain 200 with Content-Length and no redirect at all.
     parser.add_argument("--downloads-repo", help="owner/name whose gh-pages branch carries the image")
     parser.add_argument("--repo", required=True)
+    # The repository the installed apps read (`releases/latest/download/…`). It is not `--repo`:
+    # the source repo's release page is for people, this feed is for devices. Publishing only to the
+    # source is what left 0.1.747 invisible to every phone and Mac while the release page was current.
+    parser.add_argument("--public-repo", help="owner/name the apps' update feed is served from")
     parser.add_argument("--notes", default="")
     parser.add_argument("--keep", type=int, default=5)
     # A copy on the host's own file server, which answers `Cache-Control: no-store`. GitHub's raw
@@ -542,7 +547,52 @@ def main() -> int:
     print(f"\n  source   https://github.com/{args.repo}/releases/latest/download/altstore.json")
     print(f"  ipa      {download}  ({len(data)} bytes)")
     ensure_duned_tag(args.repo)
+    if args.public_repo and args.public_repo != args.repo:
+        publish_public_feed(args.public_repo, args, notes, build)
     return 0
+
+
+def publish_public_feed(repo: str, args, notes: str, build: str) -> None:
+    """Publish the same artifacts into the repository the *installed* apps read.
+
+    The apps ask `macblizzard/dunebot-releases`, not the source repository: a publish that lands in
+    the source only rewrites a release page no device opens. 0.1.747 shipped that way — the release
+    page was current, every phone and Mac was still offered 0.1.746, and nothing failed, because the
+    feed the apps read had not been written at all.
+
+    So this is a second publish of the *same* bytes into that repository, followed by the read a
+    device makes: `releases/latest/download/mac.json`, cache-busted, must name the build inside the
+    IPA. An upload is not a published feed — `latest` picks the newest release of any kind, and a
+    host release landing there afterwards moves it.
+    """
+    print(f"\npublic feed: {repo}")
+    command = [sys.executable, str(Path(__file__).resolve()),
+               "--ipa", str(args.ipa), "--repo", repo, "--notes", notes,
+               "--keep", str(args.keep)]
+    if args.mac_dmg and args.mac_dmg.exists():
+        command += ["--mac-dmg", str(args.mac_dmg)]
+    if args.skip_release_verify:
+        command += ["--skip-release-verify"]
+    # Its output is the record of what the second publish measured; captured, it would vanish with
+    # the subprocess and the run would look like one publish.
+    print(run(command).rstrip())
+
+    feed = f"https://github.com/{repo}/releases/latest/download/mac.json"
+    seen = ""
+    for attempt in range(1, 13):
+        try:
+            document = json.loads(publish_dist.fetch(
+                f"{feed}?cb={int(time.time())}{attempt}").decode("utf-8"))
+            seen = str(document.get("build", ""))
+        except Exception as error:  # noqa: BLE001 — a feed that does not answer yet is not a verdict
+            seen = f"unreachable ({error})"
+        if seen == str(build):
+            print(f"public feed: {repo} advertises build {build}")
+            return
+        if attempt < 12:
+            time.sleep(10)
+    raise SystemExit(f"public feed still advertises {seen or 'nothing'}, not build {build}: "
+                     f"no device can see this release — {feed}")
 
 
 def ensure_duned_tag(repo: str) -> str | None:

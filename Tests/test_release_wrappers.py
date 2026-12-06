@@ -31,16 +31,27 @@ class PublishWrapperTests(unittest.TestCase):
         self.assertNotIn("dune.example.ts.net", text)
 
     def test_the_public_feed_is_published_and_read_back(self):
-        # The apps read `macblizzard/dunebot-releases`, not the repo the wrapper publishes the release
-        # page to. 0.1.747 shipped to the latter alone: every device was still offered 0.1.746 and the
-        # publish exited 0. The wrapper therefore has to publish the same artifacts there, and then
-        # read the feed anonymously and fail unless it advertises the build inside the IPA.
+        # The apps read `macblizzard/dunebot-releases`, not the repo the release page is cut in.
+        # 0.1.747 shipped to the latter alone: every device was still offered 0.1.746 and the publish
+        # exited 0. Both entry points therefore pass the public repo to the publisher, which mirrors
+        # the same artifacts there and then reads the feed a device reads.
         text = WRAPPER.read_text()
         self.assertIn('PUBLIC_REPO=${PUBLIC_REPO-macblizzard/dunebot-releases}', text)
-        self.assertIn('--repo "$PUBLIC_REPO"', text)
-        self.assertIn('"https://github.com/$PUBLIC_REPO/releases/latest/download/mac.json', text)
-        self.assertIn('[ "$seen" != "$BUILD" ]', text)
-        self.assertIn("exit 1", text.split('[ "$seen" != "$BUILD" ]', 1)[1])
+        self.assertIn('PUBLIC_ARGS=(--public-repo "$PUBLIC_REPO")', text)
+        self.assertIn('${PUBLIC_ARGS[@]+"${PUBLIC_ARGS[@]}"}', text)
+
+        publisher = (ROOT / "Tools" / "release" / "publish_altstore.py").read_text()
+        self.assertIn('parser.add_argument("--public-repo"', publisher)
+        self.assertIn("def publish_public_feed(", publisher)
+        self.assertIn('f"https://github.com/{repo}/releases/latest/download/mac.json"', publisher)
+        self.assertIn("if seen == str(build):", publisher)
+        self.assertIn("raise SystemExit(", publisher.split("def publish_public_feed(", 1)[1])
+
+        # A release cut on the owner's Mac is published by the command the build prints.
+        build = (ROOT / "Tools" / "release" / "build_on_mac.sh").read_text()
+        hint = [line for line in build.splitlines() if "publish_altstore.py --ipa" in line]
+        self.assertTrue(hint, "build_on_mac.sh prints no publish command")
+        self.assertIn("--public-repo macblizzard/dunebot-releases", hint[0])
 
 
 if __name__ == "__main__":
