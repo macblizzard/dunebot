@@ -12,18 +12,13 @@ registry, short-lived WS tickets and the relay front door — on Linux, macOS an
 | State | `/var/lib/duned` | the `duned-data` volume, one `/data` directory |
 | Platforms | Linux, macOS | Linux, macOS, Windows — amd64 and arm64 |
 
-Two tags:
+The supported image is **`full`**, on both **amd64** and **arm64**. It includes OpenCode, Oh My Pi,
+Codex with an ACP adapter, and DeepSeek Harness. Docker Compose uses this image directly. New
+releases also publish the same image as `latest`.
 
-* **`slim`** — `duned` only, on `distroless/static`. **19 MB on disk, 4.8 MB to pull.** Use it when the
-  engine and the harness already run somewhere you trust (this is the normal Dunebot shape: the engine
-  on your Mac, `duned` in a container on a small always-on box).
-* **`full`** — `duned` + the first harness, `opencode`, on `alpine`. **461 MB on disk, 120 MB to pull**,
-  and 262 MB of that is the harness's own single binary. Use it when you want the container to be the
-  *whole* host: a bot that can read a repo, run a command and answer, with nothing on the machine
-  underneath it.
-
-Both images carry **no Python and no Node**. The daemon is a single static Rust binary
-(`not a dynamic executable`), and the harness is a single self-contained binary.
+Existing installations can switch to `full` while keeping the `duned-data` volume. Configure a
+provider for your chosen harness before running a bot. Older image references in this guide
+describe earlier releases.
 
 ---
 
@@ -51,7 +46,7 @@ From a checkout of this repository:
 
 ```sh
 cd deploy/docker
-docker compose up -d          # builds the slim image from this checkout the first time
+docker compose up -d          # starts DuneBot with the bundled harnesses
 docker compose ps             # STATUS: Up (healthy)
 open http://127.0.0.1:8788/setup   # first boot: the owner's account, and how the host is reached
 ```
@@ -78,9 +73,7 @@ docker run -d --name duned \
   -p 127.0.0.1:8788:8788 \
   -v duned-data:/data \
   -e DUNED_PUBLIC_HOST=my-host.example.ts.net \
-  -e DUNED_ENGINE_WS=ws://host.docker.internal:9121/api/ws \
-  --add-host host.docker.internal:host-gateway \
-  ghcr.io/macblizzard/dunebot:slim
+  ghcr.io/macblizzard/dunebot:full
 ```
 
 `--add-host host.docker.internal:host-gateway` is what makes an engine running on the host reachable

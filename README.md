@@ -52,9 +52,7 @@ docker compose up -d
 docker compose ps
 ```
 
-For a standalone agent host, follow the full-image instructions in the Compose file to use the image that bundles OpenCode, then configure a provider and select a harness for your bot. The Docker guide also covers connecting an existing engine, persistent state, and tailnet access. [Docker deployment](deploy/docker/README.md)
-
-For a native Linux or macOS deployment alongside an existing engine, follow the installer guide. [Native installation](docs/INSTALL.md)
+The Compose configuration uses the image that bundles OpenCode, Oh My Pi, Codex through its ACP adapter, and DeepSeek Harness. Configure a provider and select a harness for your bot. The Docker guide covers persistent state and private remote access. [Docker deployment](deploy/docker/README.md)
 
 ### 2. Create the first account
 

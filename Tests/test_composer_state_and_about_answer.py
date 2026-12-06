@@ -334,9 +334,9 @@ class TheVersionPinsAgree(unittest.TestCase):
         for name, found in pins.items():
             self.assertIsNotNone(found, f"{name} has no version pin")
             self.assertEqual(found.group(1), version, f"{name} disagrees with Cargo.toml")
-        # Both spellings in the compose file: the live service and the commented tailscale example.
+        # Compose passes the same version to the full image build.
         compose = re.findall(r'DUNED_VERSION: "([\w.]+)"', COMPOSE)
-        self.assertEqual(len(compose), 2, COMPOSE)
+        self.assertEqual(len(compose), 1, COMPOSE)
         self.assertEqual(set(compose), {version}, "the compose file disagrees with Cargo.toml")
 
     def test_the_guard_that_pinned_the_old_number_moved_with_it(self) -> None:

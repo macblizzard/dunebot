@@ -38,7 +38,6 @@ services:
       - duned-data:/data
     environment:
       DUNED_PUBLIC_HOST: ${DUNED_PUBLIC_HOST:-localhost}
-      DUNED_ENGINE_WS: ${DUNED_ENGINE_WS:-ws://host.docker.internal:9121/api/ws}
       # The desktop sidecar's address, by service name on the shared network. With this set, the
       # `/v1/bots/{bot}/desktop/*` routes proxy; without it they answer `503 desktop_unavailable`.
       DUNED_DESKTOP_URL: http://dunebot-desktop:8791

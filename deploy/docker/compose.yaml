@@ -12,10 +12,10 @@ name: dunebot
 
 services:
   duned:
-    image: ghcr.io/macblizzard/dunebot:latest
+    image: ghcr.io/macblizzard/dunebot:full
     build:
       context: ../..
-      dockerfile: deploy/docker/Dockerfile
+      dockerfile: deploy/docker/Dockerfile.full
       args:
         DUNED_VERSION: "0.11.16"
 
@@ -32,42 +32,16 @@ services:
       - duned-data:/data
 
     environment:
-      # The name the apps dial. Set it to this host's tailnet name; `localhost` only pairs devices
-      # on the same machine.
+      # The address native clients use to reach the host.
       DUNED_PUBLIC_HOST: ${DUNED_PUBLIC_HOST:-localhost}
-      # Where the engine's WebSocket API is. The engine runs on the host (or in another container);
-      # `host.docker.internal` is mapped below for Linux, and exists natively on Docker Desktop.
-      DUNED_ENGINE_WS: ${DUNED_ENGINE_WS:-ws://host.docker.internal:9121/api/ws}
-      # Set by the image already, repeated here so `docker compose config` shows the whole contract:
-      #   DUNE_HOME=/data  DUNED_HOME=/data  DUNED_BIND=0.0.0.0  DUNED_ALLOW_NON_LOOPBACK=1
-
-    extra_hosts:
-      # Linux only (harmless elsewhere): lets the container reach the engine on the host.
-      - "host.docker.internal:host-gateway"
-
     healthcheck:
       # The image's own probe, stated here so `docker compose ps` shows the status without an
-      # inspect of the image. There is no shell in the slim image — this is a subcommand, not a script.
+      # inspect of the image.
       test: ["CMD", "/usr/local/bin/duned", "healthcheck"]
       interval: 30s
       timeout: 5s
       retries: 3
       start_period: 10s
-
-    # --- the full image: duned + the opencode harness, one container that can run a bot -----------
-    # Replace the two lines above with these (and drop the `build:` block, or point it at
-    # Dockerfile.full) to run a bot without anything on the host:
-    #
-    #   image: ghcr.io/macblizzard/dunebot:full
-    #   build:
-    #     context: ../..
-    #     dockerfile: deploy/docker/Dockerfile.full
-    #     args:
-    #       DUNED_VERSION: "0.11.16"
-    #       OPENCODE_VERSION: "2.4.3"
-    #
-    # The full image also needs the model provider's credentials in the volume (`/data/.env`) or in
-    # `environment:`; see "Adding a harness" in the README.
 
 volumes:
   duned-data:
