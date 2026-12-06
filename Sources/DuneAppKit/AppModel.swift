@@ -280,6 +280,15 @@ public final class AppModel: ObservableObject {
         botActivityTracker.activity(for: botID)
     }
 
+    /// How long the bot's current turn has been going — the clock beside its state word.
+    ///
+    /// `nil` when there is no turn to time. The start is the tracker's own, anchored to the host's
+    /// `started_at` whenever this app learns it (a resume, a foreground return, a reconnect), so the
+    /// number is the turn's length and not the time since this window last heard from it.
+    public func turnClock(forBot botID: BotID) -> TurnClock? {
+        botActivityTracker.turnClock(for: botID)
+    }
+
     /// The model's reasoning for the turn in flight, accumulated **separately** from the reply.
     ///
     /// `thinking.delta` is its own stream on the wire (`{"text"}` — plus an empty `{"text":""}`
@@ -1971,6 +1980,11 @@ public final class AppModel: ObservableObject {
         // has said so far. Only into an empty bubble, so a pane that already has the words is not
         // folded onto itself.
         if status.running {
+            // The host knows when this turn began and this window may not have seen it: take its
+            // instant so the clock beside the state word covers the whole turn, not this dial.
+            if let started = status.startedAt {
+                botActivityTracker.anchorRun(botID: bot, startedAt: started)
+            }
             if !sending { isStreaming = true }
             if let sid = selectedSessionID { runningSessions.insert(sid) }
             if streamedText.isEmpty, let live = status.text, !live.isEmpty {
@@ -1978,6 +1992,9 @@ public final class AppModel: ObservableObject {
                 ClientLog.note("GET /v1/bots/\(bot)/turn resumed a live turn with \(live.count) characters",
                                level: .info, category: "session")
             }
+            // A window that just learned about a live turn is a window whose face is busy now: the
+            // clock it was anchored to must reach the roster even before the next event does.
+            syncActivityWithRunState()
             return
         }
 
@@ -2978,6 +2995,9 @@ public final class AppModel: ObservableObject {
             compactionNotice = nil
             isStreaming = true
             runningSessions.insert(sid)
+            // The turn's clock starts here, not at the host's first frame: a model that thinks for
+            // half a minute before saying anything is still a turn that began when the person sent.
+            syncActivityWithRunState()
         }
         do {
             try await submitTurn(sid: sid, text: outgoing)
@@ -3001,6 +3021,11 @@ public final class AppModel: ObservableObject {
                 return
             }
             if !isMidTurn { isStreaming = false }
+            // Nothing reached the host: take the turn back off the face. A `setStreaming(false)`
+            // here would show "Done (00:00:00)" over a message that was never sent.
+            if !isMidTurn, let bot = sessionBots[sid] ?? selectedBotID {
+                botActivityTracker.abandonRun(for: bot)
+            }
             lastSendError = error.localizedDescription
             ClientLog.note("send failed: \(error.localizedDescription)",
                            level: .error, category: "send")

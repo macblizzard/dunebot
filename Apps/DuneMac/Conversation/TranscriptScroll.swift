@@ -439,7 +439,8 @@ struct TranscriptScroll: View {
                 StreamingAssistantBubble(text: model.visibleStreamingText,
                                          bot: model.selectedBot?.id,
                                          color: model.selectedBot.flatMap { faces[$0.id]?.raw },
-                                         activity: model.selectedBot.map { model.activity(forBot: $0.id) } ?? .working)
+                                         activity: model.selectedBot.map { model.activity(forBot: $0.id) } ?? .working,
+                                         clock: model.selectedBot.flatMap { model.turnClock(forBot: $0.id) })
                     .id(streamingID)
                     .background(fill([streamingID], among: matched, selected: selected))
                     .transition(.opacity)
@@ -792,11 +793,17 @@ struct StreamingAssistantBubble: View {
     var color: String?
     /// What the bot is doing right now, so the row's face is the same activity the roster shows.
     var activity: BotAvatarActivity = .working
+    /// The turn's clock: drawn beside the state word, and kept above the streamed text so the
+    /// duration survives the moment the spinner gives way to words.
+    var clock: TurnClock?
 
     var body: some View {
-        Group {
+        VStack(alignment: .leading, spacing: 6) {
+            if !text.isEmpty, let clock {
+                TurnStatusLine(activity: activity, clock: clock)
+            }
             if text.isEmpty {
-                WorkingStatus(bot: bot, activity: activity, color: color)
+                WorkingStatus(bot: bot, activity: activity, color: color, clock: clock)
             } else {
                 MarkdownTextView(text: text, isStreaming: true)
             }

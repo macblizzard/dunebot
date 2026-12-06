@@ -148,7 +148,7 @@ class TheStateRowIsOneLine(unittest.TestCase):
 
     def test_both_shells_draw_this_one_row(self) -> None:
         for shell, name in ((MAC_SCROLL, "Mac"), (PHONE_MARKDOWN, "phone")):
-            self.assertIn("WorkingStatus(bot: bot, activity: activity, color: color)", shell,
+            self.assertIn("WorkingStatus(bot: bot, activity: activity, color: color, clock: clock)", shell,
                           f"the {name} shell no longer draws the state row this file guards")
 
 

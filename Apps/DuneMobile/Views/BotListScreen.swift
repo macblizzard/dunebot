@@ -432,9 +432,11 @@ struct BotListScreen: View {
                               color: app.botFaces[bot.id]?.raw,
                               activity: model.activity(forBot: bot.id),
                               size: metrics.avatar,
-                              // Same rule as the Mac: idle rows must not animate.
-                              animates: (model.isStreaming && model.selectedBotID == bot.id)
-                                  || bot.id == model.selectedBotID)
+                              // Same rule as the Mac: only a bot that is actually working moves.
+                              // The selected row used to animate whatever it was doing, which is
+                              // one forever-moving `TimelineView` inside the list you are trying
+                              // to scroll — the measured cause of the list feeling jerky.
+                              animates: model.activity(forBot: bot.id) != .idle)
                     // The count sits on the face, bottom-right, nudged out so it reads as a badge on
                     // the avatar rather than a chip inside it. It was dropped in the roster restyle
                     // (2026-11-13) on the theory that the app badge was enough — it is not: the app
@@ -465,7 +467,8 @@ struct BotListScreen: View {
 
                         // The same word the face wears, from the same table (see `BotStateBadge`).
                         BotStateBadge(activity: model.activity(forBot: bot.id),
-                                      size: (metrics.metaSize * 0.92).rounded())
+                                      size: (metrics.metaSize * 0.92).rounded(),
+                                      clock: model.turnClock(forBot: bot.id))
 
                         Spacer(minLength: 6)
 

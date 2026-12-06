@@ -63,6 +63,13 @@ public struct BotActivityTracker: Sendable {
         /// When the last turn ended, while `done` is still worth drawing. `nil` before one has, and
         /// cleared when the next turn starts or the hold expires.
         public var finishedAt: Date?
+        /// When the turn now on the face began. Set by the first work of a run and kept across every
+        /// state it passes through, so the clock beside the state word measures the *turn*, not the
+        /// word: `working`, then `writing`, then `running` all print one growing duration.
+        public var runStartedAt: Date?
+        /// When that turn ended — `nil` while it is still running. A finished or failed turn keeps
+        /// it so its length stays readable; the next turn's first work starts a new clock.
+        public var runEndedAt: Date?
         /// Tools with a `toolStart` and no `toolComplete` yet, in the order they started.
         public var openCalls: [OpenCall]
         /// The model is writing a message.
@@ -75,6 +82,8 @@ public struct BotActivityTracker: Sendable {
                     waitingOnUser: Bool = false,
                     blocked: Bool = false,
                     finishedAt: Date? = nil,
+                    runStartedAt: Date? = nil,
+                    runEndedAt: Date? = nil,
                     openCalls: [OpenCall] = [],
                     composing: Bool = false,
                     thinking: Bool = false) {
@@ -83,6 +92,8 @@ public struct BotActivityTracker: Sendable {
             self.waitingOnUser = waitingOnUser
             self.blocked = blocked
             self.finishedAt = finishedAt
+            self.runStartedAt = runStartedAt
+            self.runEndedAt = runEndedAt
             self.openCalls = openCalls
             self.composing = composing
             self.thinking = thinking
@@ -147,6 +158,18 @@ public struct BotActivityTracker: Sendable {
         activity(for: botID) != .idle
     }
 
+    /// The clock for the turn this bot is on, or `nil` when there is no run to time.
+    ///
+    /// It is the run's clock and not the state's: the same start instant is returned while the face
+    /// moves through `working`, `writing` and every tool, and `endedAt` freezes the length once the
+    /// turn is over. A finished turn's clock is dropped with its `done` hold, and a failure's stays
+    /// as long as the face says `blocked`.
+    public func turnClock(for botID: BotID) -> TurnClock? {
+        let state = state(for: botID)
+        guard let started = state.runStartedAt else { return nil }
+        return TurnClock(startedAt: started, endedAt: state.runEndedAt)
+    }
+
     // MARK: - Writing
 
     /// Set the run's lifecycle directly. `failed` is the one status no event carries, so a caller
@@ -159,6 +182,7 @@ public struct BotActivityTracker: Sendable {
         if BotAvatarActivity.isWorking(status: status) {
             state.blocked = false
             state.finishedAt = nil
+            beginRunIfNeeded(&state)
         }
         states[botID] = state
     }
@@ -176,6 +200,7 @@ public struct BotActivityTracker: Sendable {
             // including the one that just failed, so a clear here would wash a failure away in the
             // same breath. The next turn's own work (`setComposing`, `toolStarted`) clears it.
             state.finishedAt = nil
+            beginRunIfNeeded(&state)
         } else if BotAvatarActivity.isWorking(status: state.status) {
             state.status = "completed"
             state.openCalls = []
@@ -183,6 +208,7 @@ public struct BotActivityTracker: Sendable {
             state.thinking = false
             // The reply landed. `done` is drawn from this instant for `doneHold` seconds.
             state.finishedAt = clock()
+            endRunIfOpen(&state)
         }
         states[botID] = state
     }
@@ -201,6 +227,7 @@ public struct BotActivityTracker: Sendable {
             // error cannot outrank the question.
             state.blocked = false
             state.finishedAt = nil
+            beginRunIfNeeded(&state)
         }
         states[botID] = state
     }
@@ -293,6 +320,7 @@ public struct BotActivityTracker: Sendable {
         state.thinking = false
         state.waitingOnUser = false
         state.finishedAt = clock()
+        endRunIfOpen(&state)
         states[botID] = state
     }
 
@@ -310,6 +338,21 @@ public struct BotActivityTracker: Sendable {
         state.openCalls = []
         state.composing = false
         state.thinking = false
+        endRunIfOpen(&state)
+        states[botID] = state
+    }
+
+    /// The turn never reached the host: take it back off the face without a `done` hold.
+    ///
+    /// A send that failed locally set the face busy before the request left. Calling
+    /// `setStreaming(false)` there would print `Done (00:00:00)` for four seconds over a message
+    /// that was never sent; the run did not happen, so nothing about it may be drawn.
+    public mutating func abandonRun(for botID: BotID) {
+        guard var state = states[botID] else { return }
+        state.status = nil
+        state.finishedAt = nil
+        state.runStartedAt = nil
+        state.runEndedAt = nil
         states[botID] = state
     }
 
@@ -317,9 +360,27 @@ public struct BotActivityTracker: Sendable {
     ///
     /// Called by the app after `doneHold`, so the face actually changes without another host event.
     /// A turn that began in the meantime cleared `finishedAt` already, and this is a no-op for it.
+    /// The run's clock goes with the word: nothing draws a duration over an idle face.
     public mutating func expireDone(for botID: BotID) {
         guard var state = states[botID], state.finishedAt != nil else { return }
         state.finishedAt = nil
+        state.runStartedAt = nil
+        state.runEndedAt = nil
+        states[botID] = state
+    }
+
+    /// Take the host's own start instant for the running turn.
+    ///
+    /// A reconnect, a foreground return or a resume mid-turn means the client never saw the turn
+    /// begin; the host's `GET /v1/bots/{bot}/turn` says when it did (`started_at`), so the clock
+    /// beside the state word measures the whole turn rather than the time since the app reattached.
+    /// Only a live turn may be anchored, and only forward: an answer that predates what this client
+    /// has already timed is ignored.
+    public mutating func anchorRun(botID: BotID, startedAt: Date) {
+        var state = states[botID] ?? State()
+        guard state.runEndedAt == nil else { return }
+        if let known = state.runStartedAt, known <= startedAt { return }
+        state.runStartedAt = startedAt
         states[botID] = state
     }
 
@@ -393,5 +454,65 @@ public struct BotActivityTracker: Sendable {
         if !BotAvatarActivity.isWorking(status: state.status), state.status != "failed" {
             state.status = "running"
         }
+        beginRunIfNeeded(&state)
     }
+
+    // MARK: - The run's clock
+
+    /// Open the clock at the first work of a turn, and leave it alone for every state of that turn.
+    ///
+    /// The state the face shows changes several times in one turn (`working` → `writing` → a tool),
+    /// and the duration must not restart at each of them. A previous run's clock is closed
+    /// (`runEndedAt`) when its turn ends, so finding one closed — or none at all — is exactly "this
+    /// event is the next turn's first work".
+    private func beginRunIfNeeded(_ state: inout State) {
+        guard state.runStartedAt == nil || state.runEndedAt != nil else { return }
+        state.runStartedAt = clock()
+        state.runEndedAt = nil
+    }
+
+    /// Close the clock — first close wins, so a settled turn's length cannot be overwritten by a
+    /// later duplicate frame.
+    private func endRunIfOpen(_ state: inout State) {
+        guard state.runStartedAt != nil, state.runEndedAt == nil else { return }
+        state.runEndedAt = clock()
+    }
+}
+
+/// One turn's clock: when it began, and when it ended (`nil` while it is still going).
+///
+/// A value, not a timer: the start and the end are facts the tracker already keeps, and each surface
+/// samples `elapsed(at:)` with the instant its own one-second view publishes. That is what lets a
+/// roster row, the chat's status row and the host's own `started_at` agree without any of them
+/// running a clock of its own.
+public struct TurnClock: Equatable, Sendable {
+    public let startedAt: Date
+    /// `nil` while the turn is running; frozen at the end so the length stops changing.
+    public let endedAt: Date?
+
+    public init(startedAt: Date, endedAt: Date? = nil) {
+        self.startedAt = startedAt
+        self.endedAt = endedAt
+    }
+
+    /// Seconds since the turn began — frozen once it is over, and never negative, so a device clock
+    /// that steps backwards cannot print a duration pointing the wrong way.
+    public func elapsed(at now: Date) -> TimeInterval {
+        max(0, (endedAt ?? now).timeIntervalSince(startedAt))
+    }
+
+    /// `HH:MM:SS`, hours always present.
+    ///
+    /// Hours are not dropped under the hour: a turn can run for one, and a format that grew a field
+    /// at 60 minutes would make two rows impossible to compare at a glance.
+    public static func stamp(_ seconds: TimeInterval) -> String {
+        let whole = Int(seconds.rounded(.down))
+        // Padded by hand rather than through `String(format:)`: a `%d` and a Swift `Int` are two
+        // widths on a 64-bit platform, and this number is too cheap to be worth that argument.
+        func two(_ value: Int) -> String { value < 10 ? "0\(value)" : "\(value)" }
+        return "\(two(whole / 3600)):\(two((whole / 60) % 60)):\(two(whole % 60))"
+    }
+
+    /// The form a surface draws at `now`.
+    public func stamp(at now: Date) -> String { Self.stamp(elapsed(at: now)) }
 }

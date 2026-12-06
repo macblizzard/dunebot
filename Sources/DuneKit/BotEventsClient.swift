@@ -605,7 +605,14 @@ public actor BotEventsClient {
                 ?? (object?["running"] as? NSNumber)?.boolValue
                 ?? false
             let text = (object?["text"] as? String).flatMap { $0.isEmpty ? nil : $0 }
-            return HarnessTurnStatus(running: running, turnID: object?["turn_id"] as? String, text: text)
+            // Unix seconds, as the daemon writes them; `JSONSerialization` hands every number back
+            // as an `NSNumber`, so both spellings are read.
+            let started = (object?["started_at"] as? NSNumber)?.doubleValue
+                ?? (object?["started_at"] as? Double)
+            return HarnessTurnStatus(running: running,
+                                     turnID: object?["turn_id"] as? String,
+                                     text: text,
+                                     startedAt: started.map(Date.init(timeIntervalSince1970:)))
         case 404:
             throw BotEventsError.notHarnessBacked
         default:
@@ -1207,11 +1214,17 @@ public struct HarnessTurnStatus: Sendable, Equatable {
     /// window precisely so a client that switched to another bot and came back can draw the turn it
     /// is missing; empty or `nil` means "nothing said yet", never "no turn".
     public let text: String?
+    /// When the running turn began, on the host's clock. The one honest anchor for a client that
+    /// attached mid-turn: a duration measured from the app's own first frame would restart every
+    /// reconnect.
+    public let startedAt: Date?
 
-    public init(running: Bool, turnID: String? = nil, text: String? = nil) {
+    public init(running: Bool, turnID: String? = nil, text: String? = nil,
+                startedAt: Date? = nil) {
         self.running = running
         self.turnID = turnID
         self.text = text
+        self.startedAt = startedAt
     }
 }
 

@@ -14,10 +14,14 @@ public struct BotStateBadge: View {
     public var activity: BotAvatarActivity
     /// The word's point size. The roster passes its row metrics; the pet is smaller than a row.
     public var size: CGFloat
+    /// The turn behind the word: how long it has been running, or how long it took. `nil` where the
+    /// caller has no clock (a preview, or a pet that only knows its own state).
+    public var clock: TurnClock?
 
-    public init(activity: BotAvatarActivity, size: CGFloat = 9) {
+    public init(activity: BotAvatarActivity, size: CGFloat = 9, clock: TurnClock? = nil) {
         self.activity = activity
         self.size = size
+        self.clock = clock
     }
 
     /// Waiting and blocked are the two states that want the owner; done is history. The tone says
@@ -36,13 +40,24 @@ public struct BotStateBadge: View {
         if activity == .idle {
             EmptyView()
         } else {
-            Text(activity.label)
-                .font(.system(size: size, weight: .semibold, design: .rounded))
-                .foregroundStyle(tone)
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .fixedSize(horizontal: true, vertical: false)
-                .accessibilityLabel(activity.label)
+            // The word and the run's clock, in that order: the word is what is happening, the clock
+            // is how long it has been happening. It is the *run's* clock, so it keeps counting
+            // through `working` → `writing` → a tool, and freezes at the turn's end.
+            HStack(spacing: 4) {
+                Text(activity.label)
+                    .font(.system(size: size, weight: .semibold, design: .rounded))
+                    .foregroundStyle(tone)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                    .fixedSize(horizontal: true, vertical: false)
+                if let clock {
+                    TurnClockLabel(clock: clock)
+                        .font(.system(size: size, weight: .medium, design: .rounded))
+                        .foregroundStyle(Tokens.textDim)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(activity.label)
         }
     }
 }

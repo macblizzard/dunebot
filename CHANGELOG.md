@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.751
+
+- **The bot list scrolls without a face moving in every row.** Idle rows on the Mac were drifting
+  on the list's shared 3 Hz clock, and the phone kept its selected row's face animating whatever it
+  was doing — always-on motion inside the list being scrolled. Both lists now draw an idle face at
+  rest; a bot that is actually working still moves, and the pointer still wakes the row under it.
+
+- **Every state word counts its turn.** `Working`, `Writing`, `Running …` now carry the turn's
+  duration beside them — `working (00:04:12)` in the roster and in the chat's status line — and the
+  clock keeps running across every state the turn passes through, instead of restarting with each
+  word. It stops at the turn's end, and it is anchored to the host's own `started_at` when the app
+  attaches to a turn already in flight, so a reconnect does not reset it.
+
 ## 0.1.750
 
 - **The host row proves it checked.** On a host whose answer has not changed, pressing **Check now**

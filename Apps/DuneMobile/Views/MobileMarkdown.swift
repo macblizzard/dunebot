@@ -355,6 +355,9 @@ struct MobileStreamingBubble: View {
     var color: String?
     /// What the bot is doing right now, from `AppModel.activity(forBot:)`.
     var activity: BotAvatarActivity = .working
+    /// The turn's clock, from `AppModel.turnClock(forBot:)`: beside the status word while there is
+    /// nothing to read, and above the text once there is.
+    var clock: TurnClock?
 
     @State private var markdown = IncrementalMarkdown()
     @State private var caretOn = false
@@ -363,8 +366,11 @@ struct MobileStreamingBubble: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if markdown.blocks.isEmpty {
-                WorkingStatus(bot: bot, activity: activity, color: color)
+                WorkingStatus(bot: bot, activity: activity, color: color, clock: clock)
             } else {
+                if let clock {
+                    TurnStatusLine(activity: activity, clock: clock)
+                }
                 MobileMarkdownText(blocks: markdown.blocks)
                     .textSelection(.enabled)
                 caret

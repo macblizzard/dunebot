@@ -17,6 +17,9 @@ public struct WorkingStatus: View {
     public var activity: BotAvatarActivity
     /// The bot's stored face, so the row and the roster cannot disagree about which body it wears.
     public var color: String?
+    /// The turn this row is standing in for: its duration beside the phrase, counting for as long as
+    /// the turn runs. `nil` where the caller has no clock.
+    public var clock: TurnClock?
 
 
     /// One line of the phrase, in points.
@@ -54,7 +57,7 @@ public struct WorkingStatus: View {
     /// say what the work is. The vocabulary is `BotStateWord`'s, so the row, the roster badge, the
     /// pet's balloon and the Live Activity cannot drift apart; the trailing ellipsis is added here
     /// because this row is only drawn while something is in flight.
-    static func phrase(for activity: BotAvatarActivity) -> String {
+    public static func phrase(for activity: BotAvatarActivity) -> String {
         // One vocabulary: the word comes from `BotStateWord`, the same table the roster badge, the
         // pet's balloon and the Live Activity read. Only the ellipsis is this row's own, because a
         // finished or paused state has nothing pending to trail off.
@@ -67,10 +70,12 @@ public struct WorkingStatus: View {
 
     public init(bot: String? = nil,
                 activity: BotAvatarActivity = .working,
-                color: String? = nil) {
+                color: String? = nil,
+                clock: TurnClock? = nil) {
         self.bot = bot
         self.activity = activity
         self.color = color
+        self.clock = clock
     }
 
     public var body: some View {
@@ -108,6 +113,12 @@ public struct WorkingStatus: View {
                 // stack's centre be the *first* line's centre (see the comment above the `HStack`).
                 .lineLimit(1)
                 .contentTransition(.opacity)
+
+            if let clock {
+                TurnClockLabel(clock: clock)
+                    .font(TypeScale.font(Tokens.textMD))
+                    .foregroundStyle(Tokens.textDim)
+            }
         }
         .padding(.vertical, 2)
         .accessibilityLabel("Dunebot is working")
