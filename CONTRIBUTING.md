@@ -20,10 +20,14 @@ Thanks for taking a look. This is a small project with a strict bar: changes shi
    swift build && swift test                               # Swift packages
    cd duned && cargo test && cargo build --release       # host service
    bash -n setup/install.sh                                # installer syntax
-   python3 -m unittest discover -s Tests -p 'test_*.py'    # the source guards
+   python3 -m pytest Tests -q                              # every guard and Python test
    ```
+   The Python suite needs `pytest`, `pyyaml` and `markdown-it-py`; CI installs them, and a
+   virtualenv keeps a managed system Python untouched.
 4. Open a PR. CI must be green: Swift packages, both apps (the unsigned `.ipa` and `.dmg`), the
-   `duned` Rust tests with the version-bump guard, the source guards, and the secret and script scan.
+   `duned` Rust tests with the version-bump guard, the full Python suite, and the secret and script
+   scan. The hosted macOS jobs are manual until the runner allowance resets, so a macOS or iOS
+   change must carry a recorded local `swift build && swift test` and app build in its PR.
 
 ## Style
 

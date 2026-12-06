@@ -9,7 +9,9 @@
 ## Checks
 
 - [ ] `swift build && swift test`
-- [ ] `.venv/bin/pytest Bridge/tests`
+- [ ] `python3 -m pytest Tests -q`
+- [ ] macOS/iOS changes: `swift build && swift test`, plus a recorded macOS and simulator build
+      (the hosted macOS jobs are manual — see `.github/workflows/ci.yml`)
 - [ ] `bash -n setup/install.sh`
 - [ ] No credential, hostname or personal detail added to the tree
 - [ ] `CHANGELOG.md` updated if a user would notice the change

@@ -354,6 +354,25 @@ jobs:
       - name: Source guards
         run: python3 -m unittest discover -s Tests -p 'test_*.py'
 
+  python:
+    name: Python guard suite
+    runs-on: ubuntu-latest
+    # The whole suite, not the source-guard subset `hygiene` runs: these modules are the repository's
+    # own specification, and until this job existed a Python regression could only be found on the
+    # maintainer's machine. No macOS minutes are involved.
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: The modules the suite imports
+        # `--target` for the same reason as `hygiene`: the self-hosted runners' Python may be
+        # externally managed (PEP 668), and a private directory plus PYTHONPATH works everywhere.
+        run: |
+          target="$RUNNER_TEMP/tests-py"
+          python3 -m pip install --quiet --target "$target" pytest pyyaml markdown-it-py
+          echo "PYTHONPATH=$target" >> "$GITHUB_ENV"
+      - name: Test
+        run: python3 -m pytest Tests -q
+
   published-docs:
     name: Published pages and README match the release
     # Only on main: the check compares what gh-pages and README advertise against the newest
