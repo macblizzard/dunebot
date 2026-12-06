@@ -231,11 +231,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // be *ignored*: `docker stop` would wait out its ten seconds and SIGKILL.
     let stop = Stop::install();
 
-    // Where this host keeps the files its bots share (`profiles/`, `skills/`, `cards/`). Resolved
-    // first because the `.env` lookup and the skills install below both read it; an upgrade carries
-    // the old tree over once. See `data_root.rs`.
-    let data_home = data_root::resolve(&home);
-
     let port: u16 = std::env::var("DUNED_PORT").ok().and_then(|v| v.parse().ok()).unwrap_or(8788);
     // The browser channel's own listener. Separate because the routes below carry no credential and
     // the main port is what `tailscale serve` publishes.
@@ -335,6 +330,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         // No `current_exe` is a sandbox oddity; nothing to decide about a binary we cannot name.
         None => {}
     }
+
+    // Where this host keeps the files its bots share (`profiles/`, `skills/`, `cards/`). Resolved
+    // only now — after the refusals above and the first-run line — because resolving it creates
+    // `$DUNED_HOME/data`, and a boot that refuses to bind must leave the filesystem as it found it.
+    // An upgrade carries the old tree over once. See `data_root.rs`.
+    let data_home = data_root::resolve(&home);
 
     // Named once at boot, so "integrations are not configured" always has the file it looked for
     // next to it in the log.

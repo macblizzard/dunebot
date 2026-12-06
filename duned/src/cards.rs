@@ -207,8 +207,6 @@ fn valid_session(session: &str) -> bool {
 struct Session {
     /// The harness bot whose conversation this id names.
     bot: String,
-    /// A pre-migration row's recorded working directory, when it had one.
-    cwd: Option<PathBuf>,
 }
 
 impl Session {
@@ -220,17 +218,9 @@ impl Session {
     /// wins: a duplicate could otherwise turn one refusal into a later miss.
     fn card_bases(&self, st: &AppState) -> Vec<PathBuf> {
         let mut bases: Vec<PathBuf> = Vec::new();
-        // A relative cwd would resolve against *this service's* working directory, which is not
-        // the bot's; treating it as absent is the only honest reading.
-        if let Some(cwd) = self.cwd.as_ref().filter(|p| p.is_absolute()) {
-            bases.push(cwd.clone());
-        }
         let harness = crate::harness::binding::harness_home(&st.home, &self.bot);
         bases.push(harness.clone());
         bases.push(harness.join("workspace"));
-        // The migrated profile directory: the old skill told bots to write under `profiles/<bot>/`,
-        // and those files survive the data-root move, so they must still be readable.
-        bases.push(st.data_home.join("profiles").join(&self.bot));
         let mut seen: Vec<PathBuf> = Vec::new();
         bases.retain(|base| {
             if seen.contains(base) {
@@ -250,69 +240,10 @@ fn find_session(st: &AppState, session: &str) -> Option<Session> {
     if !valid_session(session) {
         return None;
     }
-    if let Some(bot) = st.store.conversation_bot(session) {
-        return Some(Session { bot, cwd: None });
-    }
-    // A session an engine minted before this host owned its bots. The row is in the profile's
-    // `state.db`, which the data-root move carries over untouched; its `cwd` is where the bot
-    // wrote, and the profile name is the bot.
-    for profile in profile_dirs(st) {
-        let db = st.data_home.join("profiles").join(&profile).join("state.db");
-        if !db.is_file() {
-            continue;
-        }
-        let Some(conn) = open_readonly(&db) else {
-            continue;
-        };
-        let known = conn
-            .query_row(
-                "SELECT 1 FROM sessions WHERE id = ?1",
-                [session],
-                |_| Ok(()),
-            )
-            .is_ok();
-        if !known {
-            continue;
-        }
-        // An older schema has no `cwd`: the column is optional, the session is not.
-        let cwd: Option<String> = conn
-            .query_row("SELECT cwd FROM sessions WHERE id = ?1", [session], |r| {
-                r.get::<_, Option<String>>(0)
-            })
-            .ok()
-            .flatten()
-            .filter(|c| !c.trim().is_empty());
-        return Some(Session {
-            bot: profile,
-            cwd: cwd.map(PathBuf::from),
-        });
-    }
-    None
+    st.store
+        .conversation_bot(session)
+        .map(|bot| Session { bot })
 }
-
-fn profile_dirs(st: &AppState) -> Vec<String> {
-    let root = st.data_home.join("profiles");
-    let mut names: Vec<String> = std::fs::read_dir(&root)
-        .map(|rd| {
-            rd.flatten()
-                .filter(|e| e.path().is_dir())
-                .filter(|e| !e.file_name().to_string_lossy().starts_with('.'))
-                .map(|e| e.file_name().to_string_lossy().to_string())
-                .filter(|name| crate::parity_gaps::valid_profile(name))
-                .collect()
-        })
-        .unwrap_or_default();
-    names.sort();
-    names
-}
-
-/// The profile's `state.db`, read-only and bounded: a locked database is a miss, not an error.
-fn open_readonly(path: &FsPath) -> Option<Connection> {
-    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
-    conn.busy_timeout(std::time::Duration::from_millis(400)).ok()?;
-    Some(conn)
-}
-
 /// The file, its mtime, validated. See the module docs for the order the guards run in.
 fn read_card(base: &FsPath, id: &str) -> Result<(Value, String), CardError> {
     if !valid_id(id) {

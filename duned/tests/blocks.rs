@@ -3,8 +3,8 @@
 //! `agent-blocks` skill is listed for a bot this host created.
 //!
 //! This boots the real `duned` binary on an ephemeral port with its own state directory — the same
-//! shape `tests/web.rs` uses — and nothing else: no engine, no harness child. The card route reads a
-//! file and validates it, which is exactly the half of the contract a card is.
+//! shape `tests/web.rs` uses — and nothing else: no harness child. The card route reads a file and
+//! validates it, which is exactly the half of the contract a card is.
 
 use serde_json::Value;
 use std::fs;
@@ -73,12 +73,9 @@ fn boot(home: &Path) -> Server {
             .env_clear()
             .env("HOME", home)
             .env("DUNE_HOME", home)
-            .env("DUNED_ENGINE_HOME", home.join("engine"))
             .env("DUNED_PORT", port.to_string())
             .env("DUNED_BROWSER_PORT", browser_port.to_string())
             .env("DUNED_PUBLIC_HOST", "localhost")
-            // A closed port: the engine probe fails fast and nothing here talks to a real engine.
-            .env("DUNED_ENGINE_WS", format!("ws://127.0.0.1:{}/api/ws", free_port()))
             .env("PATH", std::env::var("PATH").unwrap_or_default())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -128,21 +125,6 @@ fn boot(home: &Path) -> Server {
     panic!("duned did not print DUNED_READY after four tries; its stderr:\n{said}");
 }
 
-/// `profiles/<bot>/state.db` with one session row whose `cwd` is the bot's own home — the shape the
-/// engine leaves behind, and what `GET /v1/cards/{id}` resolves a base from.
-fn session_row(engine_home: &Path, profile: &str, session: &str, cwd: &Path) {
-    let dir = engine_home.join("profiles").join(profile);
-    fs::create_dir_all(&dir).expect("profile");
-    let conn = rusqlite::Connection::open(dir.join("state.db")).expect("state.db");
-    conn.execute_batch("CREATE TABLE sessions (id TEXT PRIMARY KEY, cwd TEXT, profile_name TEXT);")
-        .expect("schema");
-    conn.execute(
-        "INSERT INTO sessions (id, cwd, profile_name) VALUES (?1, ?2, ?3)",
-        rusqlite::params![session, cwd.to_string_lossy(), profile],
-    )
-    .expect("session row");
-}
-
 fn local_token(home: &Path) -> String {
     fs::read_to_string(home.join("local.token"))
         .expect("the local token is written at boot")
@@ -183,19 +165,42 @@ fn write_card(base: &Path, id: &str, body: &str) {
 async fn a_written_blocks_card_comes_back_and_a_broken_one_is_refused() {
     let home = scratch("route");
     set_up(&home);
-    let engine = home.join("engine");
-    let profile = engine.join("profiles").join("aria");
-    session_row(&engine, "aria", "20261201_090000_abcdef", &profile);
-    write_card(&profile, "nov-spend", VALID);
-
     let server = boot(&home);
     let token = local_token(&home);
     let http = client();
 
+    // The bot, through the route (which also installs its skills), and its endless conversation:
+    // the host mints the id the app then asks the card route about.
+    let created = http
+        .post(format!("{}/v1/bots", server.base))
+        .header("authorization", format!("Bearer {token}"))
+        .json(&serde_json::json!({"name": "aria", "driver": "opencode"}))
+        .send()
+        .await
+        .expect("create");
+    assert!(created.status().is_success(), "a bot is created: {}", created.status());
+    let patched = http
+        .patch(format!("{}/v1/bots/aria/conversation", server.base))
+        .header("authorization", format!("Bearer {token}"))
+        .json(&serde_json::json!({}))
+        .send()
+        .await
+        .expect("conversation");
+    assert!(patched.status().is_success(), "the conversation exists: {}", patched.status());
+    let convo: Value = patched.json().await.expect("json");
+    let session = convo["conversation"]["session_id"]
+        .as_str()
+        .expect("a session id")
+        .to_string();
+
+    // The home the bot writes in: `bots/<bot>/harness`, which is its `HOME`.
+    let harness = home.join("bots").join("aria").join("harness");
+    write_card(&harness, "nov-spend", VALID);
+
     // 1. The route the apps already call, unchanged: the card, its mtime, and `final`.
     let served = http
         .get(format!(
-            "{}/v1/cards/nov-spend?session=20261201_090000_abcdef&message=m-1",
+            "{}/v1/cards/nov-spend?session={session}&message=m-1",
             server.base
         ))
         .header("authorization", format!("Bearer {token}"))
@@ -211,10 +216,10 @@ async fn a_written_blocks_card_comes_back_and_a_broken_one_is_refused() {
     assert!(body["mtime"].as_str().unwrap_or_default().ends_with('Z'));
 
     // 2. The same file, broken. The refusal names the block and the rule, and it is one sentence.
-    write_card(&profile, "nov-spend", r#"{"kind":"blocks","blocks":[{"type":"chartt"}]}"#);
+    write_card(&harness, "nov-spend", r#"{"kind":"blocks","blocks":[{"type":"chartt"}]}"#);
     let refused = http
         .get(format!(
-            "{}/v1/cards/nov-spend?session=20261201_090000_abcdef&message=m-2",
+            "{}/v1/cards/nov-spend?session={session}&message=m-2",
             server.base
         ))
         .header("authorization", format!("Bearer {token}"))
@@ -234,7 +239,7 @@ async fn a_written_blocks_card_comes_back_and_a_broken_one_is_refused() {
     // 3. A card that is gone is `no_such_card`, and an id that could be a path is refused earlier.
     let missing = http
         .get(format!(
-            "{}/v1/cards/nothing-here?session=20261201_090000_abcdef",
+            "{}/v1/cards/nothing-here?session={session}",
             server.base
         ))
         .header("authorization", format!("Bearer {token}"))
@@ -243,7 +248,7 @@ async fn a_written_blocks_card_comes_back_and_a_broken_one_is_refused() {
         .expect("card");
     assert_eq!(missing.status(), 404, "no file, no snapshot: not found");
     let traversal = http
-        .get(format!("{}/v1/cards/..%2Fstate?session=20261201_090000_abcdef", server.base))
+        .get(format!("{}/v1/cards/..%2Fstate?session={session}", server.base))
         .header("authorization", format!("Bearer {token}"))
         .send()
         .await
