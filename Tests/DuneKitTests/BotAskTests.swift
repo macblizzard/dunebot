@@ -27,9 +27,9 @@ final class BotAskTests: XCTestCase {
 
     // MARK: - Helpers
 
-    private func pointer() -> BridgeBotSessionPointer {
+    private func pointer() -> HostHTTPClient {
         let base = URL(string: "http://127.0.0.1:8765")!
-        return BridgeBotSessionPointer(endpoint: { [weak self] in
+        return HostHTTPClient(endpoint: { [weak self] in
             guard let self else { throw BotAskError.unreachable }
             self.issuedTickets += 1
             return (baseURL: base, bearer: "ticket-\(self.issuedTickets)")

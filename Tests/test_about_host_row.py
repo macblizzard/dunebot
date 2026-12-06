@@ -62,7 +62,7 @@ class TheRowIsOneLine(unittest.TestCase):
         self.assertEqual(ABOUT.count("Text(hostLine)"), 1,
                          "the host line is drawn once, not once per state")
         self.assertIn('"\\(status.current) · \\(latest) available"', LINE)
-        self.assertIn('"\\(status.current) · \\(latest) is out; this host does not update itself"', LINE)
+        self.assertIn('"\\(status.current) · \\(latest) is out; update this host where it runs"', LINE)
         # An answered "nothing is published for this platform" is a sentence; "could not check" is
         # reserved for a check that really failed (a press the host never answered).
         self.assertIn('"\\(status.current) · \\(status.noPublishedBuildSentence)"', LINE)
@@ -86,6 +86,33 @@ class TheRowIsOneLine(unittest.TestCase):
         self.assertIn(".buttonStyle(.bordered)", ACTION)
         self.assertIn(".controlSize(.small)", ACTION)
         self.assertIn("checkHostUpdate(refresh: true)", ACTION)
+
+
+class TheTwoPressesAreNotTheSamePress(unittest.TestCase):
+    """The app's updater and the host's updater are separate programs and separate buttons.
+
+    The About tab had one report of them looking crossed: a press on the host's **Check now** that
+    changed nothing, and an app check that seemed to refresh the host row as well. The host press
+    did run (its answer was identical to the line already on screen), and the app check never
+    touches the host — these guards keep both facts true: each button keeps its own action, and a
+    host press always leaves a visible stamp.
+    """
+
+    def test_the_app_button_runs_the_injected_app_checker(self) -> None:
+        self.assertIn("Button(\"Check for Updates\") {\n                    checkForUpdates()", ABOUT)
+        self.assertNotIn("checkHostUpdate", ABOUT.split("Button(\"Check for Updates\")")[1].split("}")[0],
+                         "the app's updater must not be wired to the host's")
+
+    def test_the_host_button_runs_the_host_check(self) -> None:
+        self.assertIn("Button(\"Check now\") {", ACTION)
+        self.assertIn("checkHostUpdate(refresh: true)", ACTION)
+        self.assertNotIn("checkForUpdates(", ACTION,
+                         "the host's press must not run the app's checker")
+
+    def test_a_host_press_leaves_a_stamp_even_when_the_answer_is_unchanged(self) -> None:
+        self.assertIn("hostCheckedAt = Date()", CHECK)
+        self.assertIn("aboutHostChecked", SECTION)
+        self.assertIn("checked \\(checked.formatted", SECTION)
 
 
 class TheThreeAnswersReadDifferently(unittest.TestCase):
@@ -126,7 +153,10 @@ class TheThreeAnswersReadDifferently(unittest.TestCase):
     def test_a_host_that_cannot_update_itself_is_not_painted_as_an_offer(self) -> None:
         # Accent means "there is something to press"; this host has nothing to press.
         self.assertIn("status.canSelfUpdate ? Tokens.accentText : Tokens.warning", TONE)
-        self.assertIn("does not update itself", LINE)
+        self.assertIn("update this host where it runs", LINE)
+        # And the row says what to do about it, rather than stopping at "cannot update itself".
+        self.assertIn("Update its container or service", ABOUT)
+        self.assertIn("cannot replace its own binary", ABOUT)
 
 
 class TheRowDoesNotMoveBetweenStates(unittest.TestCase):
@@ -170,8 +200,8 @@ class ACheckInFlightSaysSo(unittest.TestCase):
         self.assertIn("guard !hostCheckRunning else { return }", CHECK)
         self.assertIn("hostCheckRunning = true", CHECK)
         # The reset has to leave on every exit, including a thrown request.
-        self.assertIn("defer { if refresh { hostCheckRunning = false } }", CHECK)
-        self.assertLess(CHECK.index("defer { if refresh { hostCheckRunning = false } }"),
+        self.assertIn("defer { if refresh { hostCheckRunning = false; hostCheckedAt = Date() } }", CHECK)
+        self.assertLess(CHECK.index("defer { if refresh { hostCheckRunning = false; hostCheckedAt = Date() } }"),
                         CHECK.index("do {"),
                         "a defer inside the `if` above would run the moment that block ended")
 

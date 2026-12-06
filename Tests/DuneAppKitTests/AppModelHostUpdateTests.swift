@@ -77,6 +77,36 @@ final class AppModelHostUpdateTests: XCTestCase {
         XCTAssertNotNil(model.hostCheckFailure)
     }
 
+    // MARK: - A press that changed nothing still left the app
+
+    /// The reported case: a container host, 0.11.20 running, 0.11.21 published, and the host cannot
+    /// replace its own binary. The button did ask; the answer was the same line it started with, so
+    /// the row looked untouched. The stamp is what proves the press happened.
+    func testAPressWhoseAnswerIsUnchangedStillLeavesAStamp() async {
+        let model = model("stamp")
+        let status = HostUpdateStatus(current: "0.11.20", latest: "0.11.21", available: true,
+                                      notesURL: URL(string: "https://example.test/tag"),
+                                      checkedAt: Date(), canSelfUpdate: false,
+                                      arch: "linux-x86_64")
+        model.hostUpdateClient = client(status)
+        XCTAssertNil(model.hostCheckedAt, "nothing was pressed yet")
+
+        await model.checkHostUpdate(refresh: true)
+
+        XCTAssertNotNil(model.hostCheckedAt, "a manual press must leave a visible stamp")
+        XCTAssertEqual(model.hostVersion, "0.11.20")
+        XCTAssertNil(model.hostUpdate, "a host that cannot install is never drawn as an offer")
+        XCTAssertNil(model.hostCheckFailure, "the host answered; nothing failed")
+    }
+
+    func testABackgroundCheckDoesNotClaimAPress() async {
+        let model = model("no-stamp")
+        model.hostUpdateClient = client(liveAnswer())
+        await model.checkHostUpdate()
+        XCTAssertNil(model.hostCheckedAt,
+                     "launch, reconnect and `ready` are not a press anyone is waiting on")
+    }
+
     // MARK: - Waiting at the wrong number
 
     private func clientFailing() -> HostUpdateClient {
