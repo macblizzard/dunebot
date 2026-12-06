@@ -228,7 +228,13 @@ jobs:
           rm -rf Payload && mkdir -p Payload dist
           cp -R "$APP" Payload/
           # The directory inside the IPA is what an installer shows, so it carries the product name.
-          mv "Payload/$(basename "$APP")" "Payload/$PRODUCT.app"
+          # Rename only when it differs: the archive is already `Dunebot.app` whenever PRODUCT_NAME
+          # and the release name agree, and `mv a a` fails with "Invalid argument" — which is how a
+          # green compile still produced no .ipa (2026-12-06).
+          BUILT="Payload/$(basename "$APP" .app)"
+          if [ "$BUILT.app" != "Payload/$PRODUCT.app" ]; then
+            mv "$BUILT.app" "Payload/$PRODUCT.app"
+          fi
           # Ad-hoc signature so the binary is valid on arm64 even before FlareStore re-signs it.
           codesign --force --deep --sign - "Payload/$PRODUCT.app" || echo "ad-hoc signing skipped"
           zip -qry "dist/$PRODUCT-unsigned.ipa" Payload

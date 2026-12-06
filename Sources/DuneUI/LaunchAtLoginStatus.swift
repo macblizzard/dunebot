@@ -32,7 +32,7 @@ public enum LaunchAtLoginStatus: String, Equatable, Sendable, CaseIterable {
     public var detail: String {
         switch self {
         case .on:
-            return "Dunebot starts when you log in."
+            return "Dunebot starts when you log in. It does not wake a sleeping Mac — launchd runs nothing while macOS is asleep."
         case .off:
             return "Dunebot does not start by itself."
         case .needsApproval:

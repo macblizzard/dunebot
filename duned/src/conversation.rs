@@ -376,7 +376,7 @@ async fn summarise(
     let ctx = harness::TurnContext {
         // No resume, no injected history: the transcript is already in the prompt, and loading a session
         // would both double it and write the summary into the bot's session rather than a fresh one.
-        hard_deadline: Some(harness::turn_ceiling() + harness::INIT_TIMEOUT + harness::SESSION_TIMEOUT),
+        hard_deadline: Some(harness::turn_ceiling()),
         // The slot's own switch and child handle: a Stop aimed at the bot ends a compaction too.
         cancel,
         handle,
