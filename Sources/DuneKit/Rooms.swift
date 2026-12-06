@@ -119,6 +119,9 @@ public extension HostClientProtocol {
     func roomPage(_ roomID: String, since seq: Int?) async throws -> RoomPage {
         throw BotAdminUnavailable()
     }
+    func sendRoomMessage(_ roomID: String, text: String) async throws {
+        throw BotAdminUnavailable()
+    }
     func sendRoomMessage(_ roomID: String, text: String, attachments: [RoomAttachment]) async throws {
         try await sendRoomMessage(roomID, text: text)
     }

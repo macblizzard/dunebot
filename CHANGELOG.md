@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.749
+
+- **The app talks to the host, and only the host.** The separate agent engine is gone: the bot list,
+  conversations, routines, backups and the bot's own screen all come from the DuneBot host over one
+  connection, so a host running entirely in a container works with the app exactly like any other.
+
+- **A tool row keeps its name.** While a tool ran, its row briefly lost the name the driver had
+  already given it; it now keeps the title from the call itself.
+
 ## 0.1.748
 
 - **The sidebar ＋ answers every part of its square.** It is drawn in SwiftUI but its press was
