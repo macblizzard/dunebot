@@ -68,11 +68,14 @@ use std::time::{Duration, Instant};
 /// that is what this cancels. `DUNE_HARNESS_TURN_TIMEOUT` (seconds) overrides it.
 pub const DEFAULT_TURN_TIMEOUT: Duration = Duration::from_secs(600);
 /// The backstop over a whole turn, however busy it is: a turn that never stops talking must still
-/// end, or one bot holds its slot forever. An hour is past any real build or research pass, so a
-/// turn reaching it is a runaway rather than work. `DUNE_HARNESS_TURN_CEILING` (seconds) overrides
-/// it. This clock measures wall time from the turn's start and is never restarted by activity, so
-/// `wait`/job-widget traffic cannot keep a turn alive past it the way it restarts the silence window.
-pub const DEFAULT_TURN_CEILING: Duration = Duration::from_secs(60 * 60);
+/// end, or one bot holds its slot forever. Six hours is past any real build, release pass or
+/// research job; one hour was not, and a release cut off mid-flight twice on 2026-12-06 (fix, build,
+/// CI, publish and verify is a longer pass than a single build). The silence window above is still
+/// what ends a wedged turn, in ten minutes, so a child that is working is never mistaken for a
+/// runaway. `DUNE_HARNESS_TURN_CEILING` (seconds) overrides it. This clock measures wall time from
+/// the turn's start and is never restarted by activity, so `wait`/job-widget traffic cannot keep a
+/// turn alive past it the way it restarts the silence window.
+pub const DEFAULT_TURN_CEILING: Duration = Duration::from_secs(6 * 60 * 60);
 pub const INIT_TIMEOUT: Duration = Duration::from_secs(30);
 pub const SESSION_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long `probe` waits for `initialize` before calling the harness broken.
@@ -2056,6 +2059,8 @@ mod tests {
         // window is measured in minutes, the backstop in hours.
         assert_eq!(turn_ceiling(), DEFAULT_TURN_CEILING.max(turn_ceiling()));
         assert!(DEFAULT_TURN_CEILING > DEFAULT_TURN_TIMEOUT);
+        // Pinned: a release pass (fix, build, CI, publish, verify) outgrew an hour twice.
+        assert_eq!(DEFAULT_TURN_CEILING, Duration::from_secs(6 * 60 * 60));
     }
 
     /// A `usage_update` that fits the window it names is the request's occupancy and is taken as

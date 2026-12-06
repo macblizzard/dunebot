@@ -314,7 +314,7 @@ CI; see "Building"). "On disk" is what `docker images` reports; "to pull" is the
 
 | Tag | Base (on disk) | `docker images` size | Compressed (pull) | Notes |
 |---|---|---|---|---|
-| `slim` | `gcr.io/distroless/static-debian12:nonroot` (6.2 MB) | **19 MB** | **4.8 MB** | one static binary: `duned` 0.11.17, 8.5 MB stripped |
+| `slim` | `gcr.io/distroless/static-debian12:nonroot` (6.2 MB) | **19 MB** | **4.8 MB** | one static binary: `duned` 0.11.18, 8.5 MB stripped |
 | `full` | `docker.io/library/alpine:3.22` (12.9 MB) | **461 MB** | **120 MB** | + `opencode` 2.4.3 (musl, 262 MB single binary) + `bash`, `git`, `libstdc++`, `tini` |
 | sidecar (tailnet profile, not an image of this repo) | `tailscale/tailscale:v1.104.7` (alpine) | **64 MB** | **~60 MB** | official Tailscale image, added as a second container by `compose.tailnet.yaml`; userspace networking (no `NET_ADMIN`, no `/dev/net/tun`, no kernel changes); ~30 MB idle RSS |
 

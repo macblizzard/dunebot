@@ -172,7 +172,7 @@ ENVIRONMENT
                                      (default 600). Updates restart the clock, so a working turn is
                                      never cut off.
   DUNE_HARNESS_TURN_CEILING        Whole-turn wall-clock cap, in seconds, whatever the turn is doing
-                                     (default 3600). On expiry the turn is cancelled through the
+                                     (default 21600). On expiry the turn is cancelled through the
                                      usual ladder, its background jobs are killed, and an `error`
                                      with code `turn_ceiling` is published.
 
@@ -286,7 +286,7 @@ BINDING
 ENVIRONMENT
   DUNED_HOME / DUNE_HOME       State directory; bots live under <home>/bots/BOTID/harness.
   DUNE_HARNESS_TURN_TIMEOUT    Seconds a turn may be silent, then cancelled (default 600).
-  DUNE_HARNESS_TURN_CEILING    Whole-turn wall-clock cap, however busy the agent is (default 3600).
+  DUNE_HARNESS_TURN_CEILING    Whole-turn wall-clock cap, however busy the agent is (default 21600, six hours).
 "
     .to_string()
 }

@@ -99,7 +99,8 @@
 //!   refuses with a sentence naming the bound and the position, never a silent drop. The explicit
 //!   route still refuses a slot with no app behind it (a routine's turn, a room turn, a
 //!   compaction); a **send** onto such a slot queues in the sender's own conversation instead;
-//! * a whole-turn ceiling (`DUNE_HARNESS_TURN_CEILING`, an hour by default, independent of activity)
+//! * a whole-turn ceiling (`DUNE_HARNESS_TURN_CEILING`, six hours by default, independent of
+//!   activity)
 //!   ends a wedged or eternally chatty turn through the normal cancel ladder, reports `error` with
 //!   code `turn_ceiling`, and leaves the bot idle with any queued message firing next;
 //! * a child that dies mid-turn surfaces as `error` (`harness_closed`), the partial text stays in
@@ -1550,12 +1551,14 @@ async fn run_turn(
         }
     };
 
-    // The ceiling: a backstop over the whole turn (two hours by default), covering the init/session
+    // The ceiling: a backstop over the whole turn (six hours by default), covering the init/session
     // steps before the prompt as well. The clock the harness actually enforces is **silence** — a
     // turn that keeps producing updates is never cut off — so this is only here for a child that
-    // talks forever, and a wedged child therefore always ends in an error event too.
+    // talks forever, and a wedged child therefore always ends in an error event too. The deadline is
+    // the ceiling itself, not ceiling + the pre-prompt steps: adding them made the turn stop at
+    // 3660 s while the error named 3660, and neither number was the one an operator configured.
     let ceiling = harness::turn_ceiling();
-    let hard_deadline = Some(ceiling + harness::INIT_TIMEOUT + harness::SESSION_TIMEOUT);
+    let hard_deadline = Some(ceiling);
     let mut ctx = harness::TurnContext {
         conversation: session.clone(),
         context,

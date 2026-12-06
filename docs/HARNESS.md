@@ -67,7 +67,7 @@ which starts nothing. A turn that goes **silent** for `DUNE_HARNESS_TURN_TIMEOUT
 default) sends `session/cancel`, reports `harness_stalled` with the sentence "no output for 600s; sent
 `session/cancel`", and exits `1`; the child is then SIGTERM'd, given 5 s, and SIGKILL'd. A turn that
 keeps producing updates is **never** cancelled for its length — only the whole-turn backstop
-(`DUNE_HARNESS_TURN_CEILING`, an hour by default) ends it, and that one reports `turn_ceiling`.
+(`DUNE_HARNESS_TURN_CEILING`, six hours by default) ends it, and that one reports `turn_ceiling`.
 The backstop is wall-clock time from the turn's start and nothing restarts it, so `wait`/job-widget
 traffic cannot keep a turn alive past it; on expiry the normal cancel ladder runs (so the turn's
 background jobs die with its process group) and the bot goes idle.
@@ -1478,10 +1478,11 @@ session_new_ms=0` with `prompt_bytes` down from the context-carrying 173 to the 
   restarts it, so a build, a routine or a research pass that keeps reporting itself runs as long as
   it needs. `session/prompt` is sent with no clock of its own, because a number chosen for chat
   replies cannot tell a working turn from a wedged one.
-* **A whole-turn backstop.** `DUNE_HARNESS_TURN_CEILING` (3600 s) ends a turn that never stops
-  talking, and says so: `turn_ceiling`, "reached its 3600-second whole-turn ceiling". It is wall
-  time, never restarted by activity, and it runs the cancel ladder so the turn's background work
-  dies with its process group.
+* **A whole-turn backstop.** `DUNE_HARNESS_TURN_CEILING` (21600 s, six hours) ends a turn that
+  never stops talking, and says so: `turn_ceiling`, "reached its 21600-second whole-turn ceiling".
+  It is wall time, never restarted by activity, and it runs the cancel ladder so the turn's
+  background work dies with its process group. Six hours, because a release pass — fix, build, CI,
+  publish, verify — is a longer turn than a single build, and an hour cut two of them off.
 * **A child that dies mid-turn** surfaces `error` (`harness_closed`), keeps whatever partial text
   it streamed, marks the bot idle, and the next send spawns a fresh child. The integration test
   (`tests/harness_turn.rs`) drives all of this against the fake ACP child.

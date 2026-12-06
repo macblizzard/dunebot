@@ -74,7 +74,8 @@ final class TranscriptStreamingStabilityTests: XCTestCase {
 
         XCTAssertEqual(Array(second.map(\.id).prefix(2)), ["r1", "r2"],
                        "the rows above the new one must keep the identity SwiftUI diffs on")
-        XCTAssertEqual(second.count, 3, "one new message row, and the live card is its own row")
+        XCTAssertEqual(second.count, 4,
+                       "three message rows, and the live card is a row of its own")
         XCTAssertTrue(second.map(\.id).contains("tool-1"))
     }
 
