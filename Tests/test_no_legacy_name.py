@@ -71,6 +71,8 @@ ENGINE = {
         "engine profile paths (`~/.hermes/profiles/…`) in the attachment-reference parser's cases",
     "duned/src/harness/images.rs":
         "engine profile paths (`~/.hermes/profiles/…`) in the same stored-reference shapes the attachment parser reads",
+    "duned/src/data_root.rs":
+        "migrates a legacy engine home once, and reads the old program's own directory names",
     "duned/src/preflight.rs":
         "refuses a state directory that is really an engine home, and says which one it found",
     "duned/src/host_env.rs": "looks for the `.env` beside the engine home and inside DUNE_HOME",
